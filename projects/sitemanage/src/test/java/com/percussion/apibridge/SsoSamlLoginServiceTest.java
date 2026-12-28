@@ -336,6 +336,52 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
+  void encryptedAssertionRoundTripsWithCbcLegacyOaepExplicitParams() throws Exception {
+    // #9376: AES-CBC + legacy rsa-oaep-mgf1p URI carrying explicit SHA-256 DigestMethod
+    // and MGF elements (the legacy shape real IdPs emit) decrypts and validates; only the
+    // omitted-parameter SHA-1-default form is rejected (see the omitted-parameters case).
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc-legacy");
+    SignedResponse signed = sign(validSpecFor("corp-enc-legacy"));
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptAssertionLegacyOaepExplicitParams(signed, spEncryption);
+    assertTrue(encrypted.xml.contains("http://www.w3.org/2001/04/xmlenc#aes256-cbc"));
+    assertTrue(encrypted.xml.contains("http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"));
+    assertTrue(encrypted.xml.contains("mgf1sha256"), "explicit MGF must be present");
+
+    PSSsoSamlLoginResult result =
+        service.completeLogin(
+            "corp-enc-legacy", encrypted.base64, pendingFor("corp-enc-legacy"), BASE_URL);
+    assertEquals("alice", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+  }
+
+  @Test
+  void encryptedAssertionWithMultipleKeysFirstWrongKeyRoundTrips() throws Exception {
+    // #9376 key-rollover advertisement: the session key is wrapped first to a superseded
+    // SP key the server does not hold, then to the configured SP key. Trial unwrap must
+    // skip the failing entry and sign in with the second.
+    KeyMaterial spEncryption = configureEncryptionProvider("corp-enc-rollover");
+    KeyMaterial supersededSp = SsoSamlTestSupport.newKeyMaterial();
+    SignedResponse signed = sign(validSpecFor("corp-enc-rollover"));
+    SignedResponse encrypted =
+        SsoSamlTestSupport.encryptAssertionWithMultipleKeys(
+            signed, List.of(supersededSp, spEncryption));
+    var encryptedDoc = SsoSamlTestSupport.parseXml(encrypted.xml);
+    assertEquals(
+        2,
+        encryptedDoc
+            .getElementsByTagNameNS("http://www.w3.org/2001/04/xmlenc#", "EncryptedKey")
+            .getLength(),
+        "fixture must carry two EncryptedKey entries");
+
+    PSSsoSamlLoginResult result =
+        service.completeLogin(
+            "corp-enc-rollover", encrypted.base64, pendingFor("corp-enc-rollover"), BASE_URL);
+    assertEquals("alice", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+  }
+
+  @Test
   void encryptedAssertionWithWrongSpKeyIsRejected() throws Exception {
     configureEncryptionProvider("corp-enc");
     KeyMaterial otherSp = SsoSamlTestSupport.newKeyMaterial();

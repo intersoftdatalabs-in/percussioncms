@@ -403,3 +403,341 @@ test.describe("SAML login page and SP endpoints (#9123)", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// EncryptedAssertion variants (#9376, parent #8977): a pure-Node mock IdP
+// (tests/helpers/mock-saml-idp.js) emits enterprise-IdP encrypted responses and
+// each variant completes a real SP-initiated round trip in the H2 QA cell:
+// login-start redirect (request ID + RelayState captured in-browser) -> mock
+// SAMLResponse POSTed to the ACS from the same browser context -> session
+// issued, JIT user provisioned, groups -> Editor role mapping applied.
+// The literal legacy rsa-oaep-mgf1p form with omitted DigestMethod/MGF
+// parameters resolves to SHA-1 defaults and is REJECTED fail-closed by the
+// production allowlist (#9272); that rejection is asserted explicitly below
+// instead of weakening the server crypto posture for a test fixture.
+// Surface-filtered only:
+//   npm run test:surface -- --path tests/login-sso-saml.spec.js
+// ---------------------------------------------------------------------------
+
+const mockSamlIdp = require("./helpers/mock-saml-idp");
+
+const ENC_PROVIDER_ID = `qa-saml-enc-${Date.now()}`;
+const ENC_ENTITY_ID = "https://idp.example.com/saml";
+// Run-specific NameID: every suite load JIT-provisions a brand-new user, so the
+// provisioning proof cannot pass vacuously against an account a prior run left
+// behind (and teardown deletes the account again; Codex P2, #9376 review).
+const ENC_NAME_ID = `qaenc${Date.now()}`;
+
+let encMaterial;
+let encAdminContext;
+let encAdminPage;
+
+test.describe("SAML EncryptedAssertion variants (#9376)", () => {
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(180_000);
+    encMaterial = mockSamlIdp.createMockSamlMaterial();
+    encAdminContext = await browser.newContext();
+    encAdminPage = await encAdminContext.newPage();
+    await loginAsAdmin(encAdminPage);
+    await encAdminPage.goto(
+      `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=sso&_=${Date.now()}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(
+      encAdminPage.getByTestId("perc-sso-idp-section"),
+    ).toBeVisible({ timeout: 30_000 });
+
+    const saved = await apiViaPage(
+      encAdminPage,
+      "PUT",
+      `/sso/idp-configs/${ENC_PROVIDER_ID}`,
+      {
+        SsoIdpConfig: {
+          id: ENC_PROVIDER_ID,
+          displayName: "QA SAML Encrypted",
+          type: "SAML",
+          enabled: true,
+          policy: "HYBRID",
+          jitProvisioningEnabled: true,
+          entityId: ENC_ENTITY_ID,
+          ssoServiceUrl: "https://idp.example.com/saml/sso",
+          sloServiceUrl: "https://idp.example.com/saml/slo",
+          idpCertificate: encMaterial.idp.certificate.pem,
+          encryptionCertificate: encMaterial.spEncryption.certificate.pem,
+          encryptionPrivateKey: encMaterial.spEncryption.privateKeyPem,
+          claimRoleMappings: [
+            {
+              sourceClaim: "groups",
+              externalValue: "qa-editors",
+              roleName: "Editor",
+            },
+          ],
+        },
+      },
+    );
+    ensureOk(saved, "create QA SAML encrypted provider");
+  });
+
+  test.afterAll(async () => {
+    try {
+      if (encAdminPage) {
+        // Remove the JIT-provisioned user too, so no run-specific account or
+        // role survives the suite (Codex P2, #9376 review).
+        const deletedUser = await apiViaPage(
+          encAdminPage,
+          "DELETE",
+          `/users/${ENC_NAME_ID}`,
+        );
+        if (!deletedUser.ok && deletedUser.status !== 404) {
+          console.warn(
+            `sso-saml-enc cleanup user delete -> HTTP ${deletedUser.status} ${deletedUser.text.slice(0, 200)}`,
+          );
+        }
+        const deleted = await apiViaPage(
+          encAdminPage,
+          "DELETE",
+          `/sso/idp-configs/${ENC_PROVIDER_ID}`,
+        );
+        if (!deleted.ok && deleted.status !== 404) {
+          console.warn(
+            `sso-saml-enc cleanup delete -> HTTP ${deleted.status} ${deleted.text.slice(0, 200)}`,
+          );
+        }
+      }
+    } catch (err) {
+      console.warn(`sso-saml-enc cleanup failed: ${err.message}`);
+    } finally {
+      await encAdminContext?.close().catch((err) => {
+        console.warn(`sso-saml-enc admin context close failed: ${err.message}`);
+      });
+    }
+  });
+
+  // One full SP-initiated round trip for a variant: start login in a fresh
+  // context, capture the AuthnRequest redirect, forge the mock IdP response,
+  // and POST it to the ACS from the same context (correlation cookie intact).
+  async function runEncryptedVariant(browser, variantName) {
+    test.setTimeout(180_000);
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    let authnLocation = null;
+    page.on("response", (res) => {
+      try {
+        if (
+          res.status() === 302 &&
+          res.url().includes(`/auth/saml/${ENC_PROVIDER_ID}/login`)
+        ) {
+          const location = res.headers()["location"];
+          if (location) authnLocation = location;
+        }
+      } catch (err) {
+        console.warn(
+          `sso-saml-enc login-start capture failed: ${err.message}`,
+        );
+      }
+    });
+
+    try {
+      await page.goto(`${BASE_URL}/Rhythmyx/login`, {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.getByTestId("perc-login-form")).toBeVisible({
+        timeout: 30_000,
+      });
+      await page.getByTestId(`perc-login-sso-${ENC_PROVIDER_ID}`).click();
+      await expect
+        .poll(() => authnLocation, { timeout: 30_000 })
+        .toBeTruthy();
+
+      const started = new URL(authnLocation);
+      const authnXml = inflateRawSync(
+        Buffer.from(started.searchParams.get("SAMLRequest") || "", "base64"),
+      ).toString("utf8");
+      const requestId = (authnXml.match(/ID="([^"]+)"/) || [])[1];
+      const relayState = started.searchParams.get("RelayState") || "";
+      expect(requestId).toBeTruthy();
+      expect(relayState.length).toBeGreaterThanOrEqual(20);
+
+      // Destination/Audience must equal the server-derived SP endpoints (which
+      // honor auth.publicBaseUrl when configured); take the ACS URL straight
+      // from the AuthnRequest the SP just issued instead of guessing BASE_URL.
+      const acsUrl = (
+        authnXml.match(/AssertionConsumerServiceURL="([^"]+)"/) || []
+      )[1];
+      expect(acsUrl).toBeTruthy();
+      const spEntity = acsUrl.replace(/\/acs$/, "");
+      const { xml, base64: samlResponseBase64 } =
+        mockSamlIdp.buildSamlResponse(
+        {
+          issuer: ENC_ENTITY_ID,
+          destination: `${spEntity}/acs`,
+          audience: spEntity,
+          recipient: `${spEntity}/acs`,
+          inResponseTo: requestId,
+          nameId: ENC_NAME_ID,
+          attributes: {
+            groups: ["qa-editors"],
+            email: [`${ENC_NAME_ID}@example.com`],
+            displayName: ["QA Encrypted 9376"],
+          },
+        },
+        encMaterial,
+        variantName,
+      );
+      expect(xml).toContain("EncryptedAssertion");
+      expect(xml).not.toContain(ENC_NAME_ID);
+
+      // The browser is now navigating to the unroutable example IdP; return to
+      // the same-origin login page in the same context and POST to the ACS.
+      await page.goto(`${BASE_URL}/Rhythmyx/login`, {
+        waitUntil: "domcontentloaded",
+      });
+      const acs = await page.evaluate(
+        async ({ baseUrl, providerId, samlResponseBase64, relay }) => {
+          const body = new URLSearchParams({
+            SAMLResponse: samlResponseBase64,
+            RelayState: relay,
+          });
+          const res = await fetch(
+            `${baseUrl}/Rhythmyx/auth/saml/${providerId}/acs`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              credentials: "same-origin",
+              body: body.toString(),
+            },
+          );
+          return { status: res.status, url: res.url };
+        },
+        {
+          baseUrl: BASE_URL,
+          providerId: ENC_PROVIDER_ID,
+          samlResponseBase64,
+          relay: relayState,
+        },
+      );
+      return { page, context, pageErrors, acs };
+    } catch (err) {
+      await context
+        .close()
+        .catch((closeErr) =>
+          console.warn(`sso-saml-enc error-path close failed: ${closeErr.message}`),
+        );
+      throw err;
+    }
+  }
+
+  async function expectSignedIn(page, variantName) {
+    await page.goto(
+      `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=home&_=${Date.now()}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(page.getByTestId("perc-spa-user-menu")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("perc-login-form")).toHaveCount(0);
+
+    // User/role mapping proof via the admin REST surface: the JIT-provisioned
+    // NameID user exists and carries the Editor role mapped from groups.
+    const userRes = await apiViaPage(
+      encAdminPage,
+      "GET",
+      `/users/${ENC_NAME_ID}`,
+    );
+    ensureOk(userRes, `fetch JIT user after ${variantName}`);
+    const user = JSON.parse(userRes.text).User || JSON.parse(userRes.text);
+    expect(user.userName).toBe(ENC_NAME_ID);
+    expect(user.roles || []).toContain("Editor");
+
+    await page.screenshot({
+      path: `test-results/live-proof-9376-saml-encrypted-${variantName}.png`,
+    });
+  }
+
+  test("AES-256-GCM + RSA-OAEP-SHA256 encrypted assertion signs in (#9376)", async ({
+    browser,
+  }) => {
+    const { page, context, pageErrors, acs } = await runEncryptedVariant(
+      browser,
+      "gcm-oaep-sha256",
+    );
+    try {
+      expect(acs.url).not.toContain("j_error");
+      await expectSignedIn(page, "gcm-oaep-sha256");
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("AES-CBC + legacy rsa-oaep-mgf1p (explicit SHA-256 params) signs in (#9376)", async ({
+    browser,
+  }) => {
+    const { page, context, pageErrors, acs } = await runEncryptedVariant(
+      browser,
+      "cbc-legacy-oaep-explicit",
+    );
+    try {
+      expect(acs.url).not.toContain("j_error");
+      await expectSignedIn(page, "cbc-legacy-oaep-explicit");
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("legacy rsa-oaep-mgf1p with omitted params (SHA-1 defaults) is rejected fail-closed (#9376)", async ({
+    browser,
+  }) => {
+    const { page, context, acs } = await runEncryptedVariant(
+      browser,
+      "cbc-legacy-oaep-omitted",
+    );
+    try {
+      expect(acs.url).toContain("/login?j_error=");
+      // No session was issued: the protected home surface bounces to login.
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=home`, {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.getByTestId("perc-login-form")).toBeVisible({
+        timeout: 30_000,
+      });
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("response-signed encrypted assertion signs in (#9376)", async ({
+    browser,
+  }) => {
+    const { page, context, pageErrors, acs } = await runEncryptedVariant(
+      browser,
+      "response-signed-gcm",
+    );
+    try {
+      expect(acs.url).not.toContain("j_error");
+      await expectSignedIn(page, "response-signed-gcm");
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("multiple EncryptedKeys during rollover signs in via the configured key (#9376)", async ({
+    browser,
+  }) => {
+    const { page, context, pageErrors, acs } = await runEncryptedVariant(
+      browser,
+      "gcm-multi-key-rollover",
+    );
+    try {
+      expect(acs.url).not.toContain("j_error");
+      await expectSignedIn(page, "gcm-multi-key-rollover");
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+});
