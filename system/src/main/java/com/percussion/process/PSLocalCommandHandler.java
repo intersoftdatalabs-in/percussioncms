@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.logging.log4j.LogManager;
@@ -330,11 +331,20 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
    *     (or they don't exist), the supplied path otherwise.
    */
   static void doRemoveFileSystemObject(File path) throws PSProcessException {
+    doRemoveFileSystemObject(path, null);
+  }
+
+  /**
+   * Trusted-base variant used by {@link PSProcessDaemon}, whose already containment-validated
+   * paths are absolute files under the daemon's virtual root. A {@code null} trusted base keeps
+   * the relative-only validation of {@link #doRemoveFileSystemObject(File)}.
+   */
+  static void doRemoveFileSystemObject(File path, File trustedBase) throws PSProcessException {
     if (null == path) {
       throw new IllegalArgumentException("path cannot be null");
     }
     try {
-      validatePath(path, "doRemoveFileSystemObject");
+      validatePath(path, "doRemoveFileSystemObject", trustedBase);
     } catch (SecurityException | IOException e) {
       throw new PSProcessException("Invalid path: " + e.getMessage(), e);
     }
@@ -344,12 +354,12 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
     // try/catch to the sink (alert #708). Re-validating immediately before the sink
     // gives CodeQL an unambiguous sanitizer at the sink site.
     try {
-      validatePath(path, "doRemoveFileSystemObject");
+      validatePath(path, "doRemoveFileSystemObject", trustedBase);
     } catch (IOException e) {
       throw new PSProcessException("Invalid path: " + e.getMessage(), e);
     }
     if (path.exists()) { // codeql[java/path-injection]
-      File result = removeRecursive(path);
+      File result = removeRecursive(path, trustedBase);
       if (null != result) {
         throw new PSProcessException(
             "Failed to remove file or directory identified by this path: "
@@ -367,6 +377,10 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
    *     (or they don't exist), the supplied path otherwise.
    */
   private static File removeRecursive(File path) {
+    return removeRecursive(path, null);
+  }
+
+  private static File removeRecursive(File path, File trustedBase) {
     // Defense-in-depth (CWE-22): validate path at every recursive iteration. The public
     // entry point doRemoveFileSystemObject already calls validatePath, but CodeQL's
     // inter-procedural analysis does not always propagate the sanitizer through this
@@ -374,7 +388,7 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
     // as taint sinks (alerts #710, #711, #712). Adding validatePath here gives every
     // recursive iteration an explicit sanitizer at the sink.
     try {
-      validatePath(path, "removeRecursive");
+      validatePath(path, "removeRecursive", trustedBase);
     } catch (IOException ioe) {
       // Treat the validator's IOException as a SecurityException so it surfaces the same
       // way the upstream validation does; doRemoveFileSystemObject wraps it in
@@ -390,7 +404,7 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
     else {
       File[] files = path.listFiles();
       for (int i = 0; i < files.length; i++) {
-        if (null != removeRecursive(files[i])) return path;
+        if (null != removeRecursive(files[i], trustedBase)) return path;
       }
       path.delete(); // codeql[java/path-injection]
     }
@@ -404,11 +418,17 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
    * @throws PSProcessException If any directory can't be created.
    */
   static void doMakeDirectories(File path) throws PSProcessException {
+    doMakeDirectories(path, null);
+  }
+
+  /** Trusted-base variant for {@link PSProcessDaemon}; see {@link #doRemoveFileSystemObject(File,
+   * File)}. */
+  static void doMakeDirectories(File path, File trustedBase) throws PSProcessException {
     if (null == path) {
       throw new IllegalArgumentException("path cannot be null");
     }
     try {
-      validatePath(path, "doMakeDirectories");
+      validatePath(path, "doMakeDirectories", trustedBase);
     } catch (SecurityException | IOException e) {
       throw new PSProcessException("Invalid path: " + e.getMessage(), e);
     }
@@ -428,10 +448,16 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
    * @throws IOException If any problems writing to file.
    */
   static void doSaveTextFile(File path, String content) throws IOException {
-    validatePath(path, "doSaveTextFile");
+    doSaveTextFile(path, content, null);
+  }
+
+  /** Trusted-base variant for {@link PSProcessDaemon}; see {@link #doRemoveFileSystemObject(File,
+   * File)}. */
+  static void doSaveTextFile(File path, String content, File trustedBase) throws IOException {
+    validatePath(path, "doSaveTextFile", trustedBase);
     if (null == content) content = "";
     InputStream src = new ByteArrayInputStream(content.getBytes());
-    saveFile(path, src);
+    saveFile(path, src, trustedBase);
   }
 
   /**
@@ -443,9 +469,16 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
    * @throws IOException If any problems writing to file.
    */
   static void doSaveBinaryFile(File path, InputStream content) throws IOException {
-    validatePath(path, "doSaveBinaryFile");
+    doSaveBinaryFile(path, content, null);
+  }
+
+  /** Trusted-base variant for {@link PSProcessDaemon}; see {@link #doRemoveFileSystemObject(File,
+   * File)}. */
+  static void doSaveBinaryFile(File path, InputStream content, File trustedBase)
+      throws IOException {
+    validatePath(path, "doSaveBinaryFile", trustedBase);
     if (null == content) content = new ByteArrayInputStream(new byte[0]);
-    saveFile(path, content);
+    saveFile(path, content, trustedBase);
   }
 
   /**
@@ -457,6 +490,10 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
    * @throws IOException If any problems writing to file.
    */
   private static void saveFile(File path, InputStream src) throws IOException {
+    saveFile(path, src, null);
+  }
+
+  private static void saveFile(File path, InputStream src, File trustedBase) throws IOException {
     if (null == path) {
       throw new IllegalArgumentException("path cannot be null");
     }
@@ -466,7 +503,7 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
     // CodeQL's inter-procedural analysis does not always propagate the sanitizer
     // through this private helper (alert #715). Adding validatePath here gives the
     // FileOutputStream sink an explicit sanitizer at the call site.
-    validatePath(path, "saveFile");
+    validatePath(path, "saveFile", trustedBase);
 
     FileOutputStream fos = null;
     try {
@@ -492,11 +529,17 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
    * @throws IOException If any problems reading from file.
    */
   static String doGetTextFile(File path) throws IOException {
+    return doGetTextFile(path, null);
+  }
+
+  /** Trusted-base variant for {@link PSProcessDaemon}; see {@link #doRemoveFileSystemObject(File,
+   * File)}. */
+  static String doGetTextFile(File path, File trustedBase) throws IOException {
     if (null == path) {
       throw new IllegalArgumentException("path cannot be null");
     }
     // Validate path to prevent traversal attacks (CWE-22)
-    validatePath(path, "doGetTextFile");
+    validatePath(path, "doGetTextFile", trustedBase);
 
     InputStream fis = null;
     ByteArrayOutputStream bos = null;
@@ -571,6 +614,39 @@ public class PSLocalCommandHandler implements IPSCommandHandler {
                 + ": "
                 + pathString);
       }
+    }
+  }
+
+  /**
+   * Validates {@code path} for the {@code doXxx} helpers. With a {@code null} trusted base this
+   * delegates to the relative-only {@link #validatePath(File, String)} used by the public
+   * instance API. {@link PSProcessDaemon} instead passes its virtual root as the trusted base:
+   * the daemon has already containment-validated the (absolute) path under that root, and this
+   * check re-verifies canonical containment before the file operation, so absolute paths are
+   * only ever accepted inside the explicitly trusted base (CWE-22).
+   *
+   * @param path The path to validate. Must not be null.
+   * @param methodName The calling method name for logging/error messages.
+   * @param trustedBase The base directory the canonical path must stay under, or {@code null}.
+   * @throws IOException If the canonical path cannot be resolved or lies outside the base.
+   */
+  private static void validatePath(File path, String methodName, File trustedBase)
+      throws IOException {
+    if (trustedBase == null) {
+      validatePath(path, methodName);
+      return;
+    }
+    if (null == path) {
+      throw new IllegalArgumentException("path cannot be null");
+    }
+    Path trustedRoot = trustedBase.getCanonicalFile().toPath();
+    Path canonicalPath = path.getCanonicalFile().toPath();
+    if (!canonicalPath.startsWith(trustedRoot)) {
+      throw new SecurityException(
+          "Invalid path - outside trusted base (CWE-22) in "
+              + methodName
+              + ": "
+              + path.getPath());
     }
   }
 

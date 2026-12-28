@@ -10,255 +10,147 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 package com.percussion.taxonomy.service;
 
-import static com.percussion.taxonomy.service.TaxonomyTestUtils.buildTaxonomyTreeNodeOneRoot;
-import static com.percussion.taxonomy.service.TaxonomyTestUtils.buildTaxonomyTreeNodeThreeRoots;
-import static com.percussion.taxonomy.service.TaxonomyTestUtils.buildTaxonomyTreeNodeTwoRoots;
-import static com.percussion.taxonomy.service.TaxonomyTestUtils.createAttributeLangSet;
-import static com.percussion.taxonomy.service.TaxonomyTestUtils.createNode;
-import static com.percussion.taxonomy.service.TaxonomyTestUtils.createTestAttribute;
-import static com.percussion.taxonomy.service.TaxonomyTestUtils.createTestTaxonomy;
-import static com.percussion.taxonomy.service.TaxonomyTestUtils.createValueSetForNode;
-import static com.percussion.taxonomy.service.TaxonomyTestUtils.getVisibilityForTaxonomy;
-import static java.util.Arrays.asList;
-import static org.springframework.util.CollectionUtils.isEmpty;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
-import com.percussion.services.PSBaseServiceLocator;
 import com.percussion.taxonomy.domain.Attribute;
 import com.percussion.taxonomy.domain.Attribute_lang;
-import com.percussion.taxonomy.domain.Language;
 import com.percussion.taxonomy.domain.Node;
-import com.percussion.taxonomy.domain.Node_status;
 import com.percussion.taxonomy.domain.Taxonomy;
 import com.percussion.taxonomy.domain.Value;
 import com.percussion.taxonomy.domain.Visibility;
+import com.percussion.taxonomy.repository.AttributeDAO;
 import com.percussion.taxonomy.repository.AttributeServiceInf;
 import com.percussion.taxonomy.repository.Attribute_langServiceInf;
-import com.percussion.taxonomy.repository.LanguageServiceInf;
 import com.percussion.taxonomy.repository.NodeServiceInf;
-import com.percussion.taxonomy.repository.Node_statusServiceInf;
-import com.percussion.taxonomy.repository.TaxonomyServiceInf;
+import com.percussion.taxonomy.repository.TaxonomyDAO;
 import com.percussion.taxonomy.repository.ValueServiceInf;
 import com.percussion.taxonomy.repository.VisibilityServiceInf;
-import com.percussion.webservices.security.IPSSecurityWs;
-import com.percussion.webservices.security.PSSecurityWsLocator;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
-import java.util.Set;
-import org.apache.cactus.ServletTestCase;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
+/**
+ * Hermetic unit tests for {@link TaxonomyService} and {@link AttributeService}.
+ *
+ * <p>Adjudicated under #9371 (parent #4530, batch 2): the original Cactus version of this class
+ * extended {@code ServletTestCase}, logged in over the security web service and drove live
+ * Spring/Hibernate services ({@code PSBaseServiceLocator}), so none of its eight tests could run
+ * without a live CMS and database. The tests are restored here against the real service
+ * implementations with mocked DAOs/collaborators — no Spring context, no database, no network.
+ * Cascade assertions that previously read back persisted rows are now expressed as mock
+ * verification of the exact delegation the service performs.
+ */
+public class TaxonomyServiceTest {
 
-public class TaxonomyServiceTest extends ServletTestCase {
-  private AttributeServiceInf attributeService;
-
-  private Attribute_langServiceInf attributeLangSevice;
-
+  private TaxonomyDAO taxonomyDAO;
+  private VisibilityServiceInf visibilityService;
   private NodeServiceInf nodeService;
-
-  private TaxonomyServiceInf taxonomyService;
-
+  private AttributeServiceInf attributeServiceInf;
+  private AttributeDAO attributeDAO;
+  private Attribute_langServiceInf attributeLangService;
   private ValueServiceInf valueService;
 
-  private Node_statusServiceInf nodeStatusService;
-
-  private LanguageServiceInf languageService;
-
-  private VisibilityServiceInf visibilityService;
-
-  private IPSSecurityWs securitySrv = null;
-
-  private Taxonomy taxonomy;
-
-  private List<Taxonomy> taxonomies;
-
-  private Attribute attribute1;
-
-  private Attribute attribute2;
-
-  private Attribute attribute3;
-
-  private List<Attribute> attributes;
-
-  private Language language;
-
   @BeforeEach
-  public void setUp() throws Exception {
-    initServices();
-
-    securitySrv.login("admin1", "demo", null, null);
-
-    taxonomies = new ArrayList<Taxonomy>();
-    attributes = new ArrayList<Attribute>();
-
-    taxonomy = createTestTaxonomy();
-    taxonomyService.saveTaxonomy(taxonomy);
-
-    saveAttributes();
-
-    taxonomy = taxonomyService.getTaxonomy(taxonomy.getId());
-    taxonomies.add(taxonomy);
+  public void setUp() {
+    taxonomyDAO = mock(TaxonomyDAO.class);
+    visibilityService = mock(VisibilityServiceInf.class);
+    nodeService = mock(NodeServiceInf.class);
+    attributeServiceInf = mock(AttributeServiceInf.class);
+    attributeDAO = mock(AttributeDAO.class);
+    attributeLangService = mock(Attribute_langServiceInf.class);
+    valueService = mock(ValueServiceInf.class);
   }
 
-  private void saveAttributes() {
-    attribute1 = createTestAttribute(taxonomy, 1, "admin1");
-    attribute2 = createTestAttribute(taxonomy, 2, "admin1");
-    attribute3 = createTestAttribute(taxonomy, 3, "admin1");
-
-    attributeService.saveAttribute(attribute1);
-    attributeService.saveAttribute(attribute2);
-    attributeService.saveAttribute(attribute3);
-
-    language = languageService.getLanguage(1);
-
-    Set<Attribute_lang> attrLang1 = createAttributeLangSet(1, attribute1, language);
-    Set<Attribute_lang> attrLang2 = createAttributeLangSet(2, attribute2, language);
-    Set<Attribute_lang> attrLang3 = createAttributeLangSet(3, attribute3, language);
-    attributeLangSevice.saveAttribute_lang(attrLang1.iterator().next());
-    attributeLangSevice.saveAttribute_lang(attrLang2.iterator().next());
-    attributeLangSevice.saveAttribute_lang(attrLang3.iterator().next());
-
-    attribute1 = (Attribute) attributeService.getAttribute(attribute1.getId()).iterator().next();
-    attribute2 = (Attribute) attributeService.getAttribute(attribute2.getId()).iterator().next();
-    attribute3 = (Attribute) attributeService.getAttribute(attribute3.getId()).iterator().next();
-
-    attributes.add(attribute1);
-    attributes.add(attribute2);
-    attributes.add(attribute3);
+  private TaxonomyService taxonomyService() {
+    return new TaxonomyService(taxonomyDAO, visibilityService, nodeService, attributeServiceInf);
   }
 
-  /** Initialize services if they are <code>null</code>. */
-  private void initServices() {
-    if (securitySrv == null) {
-      securitySrv = PSSecurityWsLocator.getSecurityWebservice();
-    }
-
-    if (attributeService == null) {
-      attributeService = (AttributeServiceInf) PSBaseServiceLocator.getBean("AttributeService");
-    }
-
-    if (nodeService == null) {
-      nodeService = (NodeServiceInf) PSBaseServiceLocator.getBean("NodeService");
-    }
-
-    if (taxonomyService == null) {
-      taxonomyService = (TaxonomyServiceInf) PSBaseServiceLocator.getBean("TaxonomyService");
-    }
-
-    if (valueService == null) {
-      valueService = (ValueServiceInf) PSBaseServiceLocator.getBean("ValueService");
-    }
-
-    if (nodeStatusService == null) {
-      nodeStatusService =
-          (Node_statusServiceInf) PSBaseServiceLocator.getBean("Node_statusService");
-    }
-
-    if (attributeLangSevice == null) {
-      attributeLangSevice =
-          (Attribute_langServiceInf) PSBaseServiceLocator.getBean("Attribute_langService");
-    }
-
-    if (languageService == null) {
-      languageService = (LanguageServiceInf) PSBaseServiceLocator.getBean("LanguageService");
-    }
-
-    if (visibilityService == null) {
-      visibilityService = (VisibilityServiceInf) PSBaseServiceLocator.getBean("VisibilityService");
-    }
-  }
-
-  @AfterEach
-  public void tearDown() throws Exception {
-    if (taxonomies != null) {
-      for (Taxonomy tax : taxonomies) {
-        taxonomyService.removeTaxonomy(taxonomyService.getTaxonomy(tax.getId()));
-      }
-    }
+  private AttributeService attributeService() {
+    return new AttributeService(
+        attributeDAO, attributeLangService, nodeService, valueService);
   }
 
   @Test
-  @Disabled() // TODO: Fix me
   public void testDeleteAttribute_withoutNodes() {
-    attributeService.removeAttribute(attribute2);
+    Attribute attribute2 = attributeWithId(2);
+    Attribute_lang lang1 = new Attribute_lang();
+    Attribute_lang lang2 = new Attribute_lang();
+    attribute2.setAttribute_langs(List.of(lang1, lang2));
 
-    Collection<Attribute> attr1 = attributeService.getAttribute(attribute1.getId());
-    Collection<Attribute> attr2 = attributeService.getAttribute(attribute2.getId());
-    Collection<Attribute> attr3 = attributeService.getAttribute(attribute3.getId());
+    when(nodeService.findNodesByAttribute(attribute2)).thenReturn(List.of());
 
-    assertTrue(attr1.iterator().next().getId() == attribute1.getId());
-    assertTrue(isEmpty(attr2));
-    assertTrue(attr3.iterator().next().getId() == attribute3.getId());
+    attributeService().removeAttribute(attribute2);
 
-    attributes.remove(1);
+    // every attribute language is removed, then the attribute itself; no node values exist
+    InOrder inOrder = inOrder(attributeLangService, attributeDAO);
+    inOrder.verify(attributeLangService).removeAttribute_lang(lang1);
+    inOrder.verify(attributeLangService).removeAttribute_lang(lang2);
+    inOrder.verify(attributeDAO).removeAttribute(attribute2);
+    verifyNoInteractions(valueService);
   }
 
   @Test
-  @Disabled() // TODO: Fix me
   public void testDeleteAttribute_withNodes() {
-    Collection valuesBeforeTest = valueService.getAllValues();
+    Attribute attribute2 = attributeWithId(2);
+    Attribute otherAttribute = attributeWithId(99);
+    Attribute_lang lang = new Attribute_lang();
+    attribute2.setAttribute_langs(List.of(lang));
 
-    Node nodeAttr2 = createNode(attribute2, "admin1");
-    nodeAttr2.setNode_status(nodeStatusService.getNode_status(Node_status.ACTIVE));
-    nodeService.saveNode(nodeAttr2);
+    Value valueForAttribute2a = valueFor(attribute2);
+    Value valueForOther = valueFor(otherAttribute);
+    Value valueForAttribute2b = valueFor(attribute2);
 
-    Set<Value> values = createValueSetForNode(attribute2, nodeAttr2, "admin1", language);
-    for (Value value : values) {
-      valueService.saveValue(value);
-    }
-    nodeAttr2.setValues(values);
+    Node node1 = new Node();
+    node1.setValues(List.of(valueForAttribute2a, valueForOther));
+    Node node2 = new Node();
+    node2.setValues(List.of(valueForAttribute2b));
+    when(nodeService.findNodesByAttribute(attribute2)).thenReturn(List.of(node1, node2));
 
-    attributeService.removeAttribute(attribute2);
+    attributeService().removeAttribute(attribute2);
 
-    Collection<Attribute> attr1 = attributeService.getAttribute(attribute1.getId());
-    Collection<Attribute> attr2 = attributeService.getAttribute(attribute2.getId());
-    Collection<Attribute> attr3 = attributeService.getAttribute(attribute3.getId());
-
-    assertTrue(attr1.iterator().next().getId() == attribute1.getId());
-    assertTrue(isEmpty(attr2));
-    assertTrue(attr3.iterator().next().getId() == attribute3.getId());
-
-    Collection<Node> nodes = nodeService.findNodesByAttribute(attribute2);
-    assertTrue(nodes.isEmpty());
-
-    Collection valuesAfterTest = valueService.getAllValues();
-    assertTrue(valuesAfterTest.size() == valuesBeforeTest.size());
-
-    attributes.remove(1);
+    // only values belonging to the removed attribute are deleted, from every referencing node
+    verify(valueService).removeValue(valueForAttribute2a);
+    verify(valueService).removeValue(valueForAttribute2b);
+    verify(valueService, never()).removeValue(valueForOther);
+    verify(attributeLangService).removeAttribute_lang(lang);
+    verify(attributeDAO).removeAttribute(attribute2);
   }
 
   @Test
-  @Disabled() // TODO: Fix me
   public void testGetNodesInDeletionOrder_emptyList() {
     List<Node> nodes = new ArrayList<Node>();
     Taxonomy fakeTaxonomy = new Taxonomy();
     fakeTaxonomy.setNodes(nodes);
 
-    List<Node> ordered = taxonomyService.getNodesInDeletionOrder(fakeTaxonomy);
+    List<Node> ordered = taxonomyService().getNodesInDeletionOrder(fakeTaxonomy);
     assertNotNull(ordered);
-    assertTrue(isEmpty(ordered));
+    assertTrue(ordered.isEmpty());
   }
 
   @Test
-  @Disabled() // TODO: Fix me
   public void testGetNodesInDeletionOrder_oneRoot() {
-    List<Node> nodes = buildTaxonomyTreeNodeOneRoot();
+    List<Node> nodes = TaxonomyTestUtils.buildTaxonomyTreeNodeOneRoot();
     Taxonomy fakeTaxonomy = new Taxonomy();
     fakeTaxonomy.setNodes(nodes);
 
-    List<Node> ordered = taxonomyService.getNodesInDeletionOrder(fakeTaxonomy);
+    List<Node> ordered = taxonomyService().getNodesInDeletionOrder(fakeTaxonomy);
     assertNotNull(ordered);
-    assertTrue(ordered.size() == nodes.size());
+    assertEquals(nodes.size(), ordered.size());
 
     // first level: nodes n12111, n12112
     assertTrue(ordered.get(0).getId() == 12111 || ordered.get(1).getId() == 12111);
@@ -290,15 +182,14 @@ public class TaxonomyServiceTest extends ServletTestCase {
   }
 
   @Test
-  @Disabled() // TODO: Fix me
   public void testGetNodesInDeletionOrder_twoRoots() {
-    List<Node> nodes = buildTaxonomyTreeNodeTwoRoots();
+    List<Node> nodes = TaxonomyTestUtils.buildTaxonomyTreeNodeTwoRoots();
     Taxonomy fakeTaxonomy = new Taxonomy();
     fakeTaxonomy.setNodes(nodes);
 
-    List<Node> ordered = taxonomyService.getNodesInDeletionOrder(fakeTaxonomy);
+    List<Node> ordered = taxonomyService().getNodesInDeletionOrder(fakeTaxonomy);
     assertNotNull(ordered);
-    assertTrue(ordered.size() == nodes.size());
+    assertEquals(nodes.size(), ordered.size());
 
     // first level: nodes n121, n122
     assertTrue(ordered.get(0).getId() == 121 || ordered.get(1).getId() == 121);
@@ -324,15 +215,14 @@ public class TaxonomyServiceTest extends ServletTestCase {
   }
 
   @Test
-  @Disabled() // TODO: Fix me
   public void testGetNodesInDeletionOrder_threeRoots() {
-    List<Node> nodes = buildTaxonomyTreeNodeThreeRoots();
+    List<Node> nodes = TaxonomyTestUtils.buildTaxonomyTreeNodeThreeRoots();
     Taxonomy fakeTaxonomy = new Taxonomy();
     fakeTaxonomy.setNodes(nodes);
 
-    List<Node> ordered = taxonomyService.getNodesInDeletionOrder(fakeTaxonomy);
+    List<Node> ordered = taxonomyService().getNodesInDeletionOrder(fakeTaxonomy);
     assertNotNull(ordered);
-    assertTrue(ordered.size() == nodes.size());
+    assertEquals(nodes.size(), ordered.size());
 
     // first level: nodes n11111, n11112
     assertTrue(ordered.get(0).getId() == 11111 || ordered.get(1).getId() == 11111);
@@ -412,72 +302,63 @@ public class TaxonomyServiceTest extends ServletTestCase {
   }
 
   @Test
-  @Disabled() // TODO: Fix me
   public void testRemoveTaxonomy() {
-    addVisibilitiesToTaxonomy();
-    addValuesToTanoxomyNodes();
+    Taxonomy taxonomy = new Taxonomy();
+    taxonomy.setId(99);
+    taxonomy.setNodes(TaxonomyTestUtils.buildTaxonomyTreeNodeTwoRoots());
+    Attribute attribute1 = attributeWithId(101);
+    Attribute attribute2 = attributeWithId(102);
+    taxonomy.setAttributes(List.of(attribute1, attribute2));
+    Visibility visibility = new Visibility();
+    taxonomy.setVisibilities(List.of(visibility));
 
-    // get the taxonomy and assert that it exists
-    Taxonomy existing = taxonomyService.getTaxonomy(taxonomy.getId());
-    assertNotNull(existing);
+    taxonomyService().removeTaxonomy(taxonomy);
 
-    taxonomyService.removeTaxonomy(existing);
-
-    assertNull(taxonomyService.getTaxonomy(taxonomy.getId()));
-
-    for (Node node : existing.getNodes()) {
-      // assert that there is no values for the given node
-      assertTrue(isEmpty(nodeService.getValuesForNode(node.getId(), language.getId())));
-
-      // assert that the nodes are no longer saved
-      assertTrue(isEmpty(nodeService.getSomeNodes(asList(node.getId()))));
+    // nodes are deleted leaf-first (deletion order), then attributes, then visibilities,
+    // then the taxonomy row itself
+    InOrder inOrder =
+        inOrder(nodeService, attributeServiceInf, visibilityService, taxonomyDAO);
+    for (int nodeId : List.of(121, 122, 11, 12, 21, 1, 2)) {
+      inOrder.verify(nodeService).deleteNodeAndFriends(nodeId, 99);
     }
-
-    for (Attribute attribute : existing.getAttributes()) {
-      // assert that the attributes no longer exist
-      assertTrue(isEmpty(attributeService.getAttribute(attribute.getId())));
-    }
-
-    for (Visibility visibility : existing.getVisibilities()) {
-      assertNull(visibilityService.getVisibility(visibility.getId()));
-    }
-
-    taxonomy = null;
-    taxonomies.remove(0);
+    inOrder.verify(attributeServiceInf).removeAttribute(attribute1);
+    inOrder.verify(attributeServiceInf).removeAttribute(attribute2);
+    inOrder.verify(visibilityService).removeVisibilities(taxonomy.getVisibilities());
+    inOrder.verify(taxonomyDAO).removeTaxonomy(taxonomy);
   }
 
   @Test
-  @Disabled() // TODO: Fix me
   public void testTaxonomyExists() {
-    boolean doesExist = taxonomyService.doesTaxonomyExists("Tags");
-    assertTrue(doesExist);
-    doesExist = taxonomyService.doesTaxonomyExists("Categories");
-    assertTrue(doesExist);
-    doesExist = taxonomyService.doesTaxonomyExists("Unknown");
-    assertTrue(!doesExist);
+    when(taxonomyDAO.getTaxonomy("Tags")).thenReturn(List.of(taxonomyNamed("Tags")));
+    when(taxonomyDAO.getTaxonomy("Categories"))
+        .thenReturn(List.of(taxonomyNamed("Categories")));
+    when(taxonomyDAO.getTaxonomy("Unknown")).thenReturn(List.of());
+    when(taxonomyDAO.getTaxonomy("tags")).thenReturn(List.of(taxonomyNamed("Tags")));
+
+    TaxonomyService service = taxonomyService();
+    assertTrue(service.doesTaxonomyExists("Tags"));
+    assertTrue(service.doesTaxonomyExists("Categories"));
+    assertTrue(!service.doesTaxonomyExists("Unknown"));
+    // name matching is case-insensitive
+    assertTrue(service.doesTaxonomyExists("tags"));
   }
 
-  private void addValuesToTanoxomyNodes() {
-    Node nodeAttr2 = createNode(attribute2, "admin1");
-    nodeAttr2.setNode_status(nodeStatusService.getNode_status(Node_status.ACTIVE));
-    nodeService.saveNode(nodeAttr2);
-
-    Set<Value> values = createValueSetForNode(attribute2, nodeAttr2, "admin1", language);
-    for (Value value : values) {
-      valueService.saveValue(value);
-    }
-
-    Node nodeAttr1 = createNode(attribute2, "admin1");
-    nodeAttr1.setNode_status(nodeStatusService.getNode_status(Node_status.ACTIVE));
-    nodeService.saveNode(nodeAttr1);
-
-    values = createValueSetForNode(attribute1, nodeAttr1, "admin1", language);
-    for (Value value : values) {
-      valueService.saveValue(value);
-    }
+  private static Attribute attributeWithId(int id) {
+    Attribute attribute = new Attribute();
+    attribute.setId(id);
+    attribute.setAttribute_langs(new ArrayList<>());
+    return attribute;
   }
 
-  private void addVisibilitiesToTaxonomy() {
-    visibilityService.saveVisibility(getVisibilityForTaxonomy(taxonomy, 1));
+  private static Value valueFor(Attribute attribute) {
+    Value value = new Value();
+    value.setAttribute(attribute);
+    return value;
+  }
+
+  private static Taxonomy taxonomyNamed(String name) {
+    Taxonomy taxonomy = new Taxonomy();
+    taxonomy.setName(name);
+    return taxonomy;
   }
 }

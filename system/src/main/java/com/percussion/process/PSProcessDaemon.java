@@ -777,7 +777,7 @@ public class PSProcessDaemon extends Thread {
      */
     private String handleRm(List<byte[]> params) throws Exception {
       File path = validatePath(params.get(0));
-      PSLocalCommandHandler.doRemoveFileSystemObject(path);
+      PSLocalCommandHandler.doRemoveFileSystemObject(path, m_pathRoot);
       return "";
     }
 
@@ -808,7 +808,7 @@ public class PSProcessDaemon extends Thread {
      */
     private String handleMkdir(List<byte[]> params) throws Exception {
       File dirs = validatePath(params.get(0));
-      PSLocalCommandHandler.doMakeDirectories(dirs);
+      PSLocalCommandHandler.doMakeDirectories(dirs, m_pathRoot);
       return "";
     }
 
@@ -866,7 +866,7 @@ public class PSProcessDaemon extends Thread {
     private String handlePut(List<byte[]> params) throws Exception {
       File path = validatePath(params.get(0));
       String content = new String(params.get(1), "UTF8");
-      PSLocalCommandHandler.doSaveTextFile(path, content);
+      PSLocalCommandHandler.doSaveTextFile(path, content, m_pathRoot);
       return "";
     }
 
@@ -883,7 +883,7 @@ public class PSProcessDaemon extends Thread {
     private String handlePutBinary(List<byte[]> params) throws Exception {
       File path = validatePath(params.get(0));
       InputStream content = new ByteArrayInputStream(params.get(1));
-      PSLocalCommandHandler.doSaveBinaryFile(path, content);
+      PSLocalCommandHandler.doSaveBinaryFile(path, content, m_pathRoot);
       return "";
     }
 
@@ -899,7 +899,7 @@ public class PSProcessDaemon extends Thread {
      */
     private String handleGet(List<byte[]> params) throws Exception {
       File path = validatePath(params.get(0));
-      return PSLocalCommandHandler.doGetTextFile(path);
+      return PSLocalCommandHandler.doGetTextFile(path, m_pathRoot);
     }
 
     /**
