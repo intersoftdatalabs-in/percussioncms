@@ -2537,6 +2537,8 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
     async ({ page }) => {
       test.setTimeout(120_000);
       const consoleErrors = watchConsole(page);
+      await loginAsEditor(page);
+      await page.evaluate(() => localStorage.clear());
       await installAssemblyRoutes(page);
       const lifecycle = await installAssemblyLifecycleRoutes(page);
       await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
