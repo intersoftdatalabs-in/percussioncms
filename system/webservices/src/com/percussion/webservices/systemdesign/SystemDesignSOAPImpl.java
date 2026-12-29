@@ -168,6 +168,31 @@ public class SystemDesignSOAPImpl extends PSBaseSOAPImpl implements SystemDesign
     *
     * @return the converted categories, never <code>null</code>.
     */
+   /**
+    * Finds the shared property whose name exactly equals the supplied name.
+    *
+    * <p>The service lookup supports SQL {@code %} wildcards, so mutation callers that resolve the
+    * persisted GUID/version for a literal property name must filter for an exact name match.
+    * Otherwise a name such as {@code a_b} could resolve to the wildcard-matching {@code axb} row.
+    *
+    * @param service the system service, assumed not <code>null</code>
+    * @param name the literal property name, may be <code>null</code> or empty
+    * @return the exact-name match, or <code>null</code> when none exists
+    */
+   static com.percussion.services.system.data.PSSharedProperty findExactSharedProperty(
+      IPSSystemService service, String name)
+   {
+      if (name == null || name.isEmpty())
+         return null;
+      for (com.percussion.services.system.data.PSSharedProperty candidate :
+         service.findSharedPropertiesByName(name))
+      {
+         if (name.equals(candidate.getName()))
+            return candidate;
+      }
+      return null;
+   }
+
    private List<String> getRelationshipCategories(RelationshipCategory[] cats)
    {
       List<String> categories = new ArrayList<>();
@@ -295,12 +320,10 @@ public class SystemDesignSOAPImpl extends PSBaseSOAPImpl implements SystemDesign
          // get the correct guid / version for existing properties
          for (com.percussion.services.system.data.PSSharedProperty property : properties)
          {
-            java.util.List<com.percussion.services.system.data.PSSharedProperty> existingProperties =
-               service.findSharedPropertiesByName(property.getName());
-            if (!existingProperties.isEmpty())
+            com.percussion.services.system.data.PSSharedProperty existingProperty =
+               findExactSharedProperty(service, property.getName());
+            if (existingProperty != null)
             {
-               com.percussion.services.system.data.PSSharedProperty existingProperty =
-                  existingProperties.get(0);
                property.setGUID(existingProperty.getGUID());
                property.setVersion(existingProperty.getVersion());
             }
@@ -1020,10 +1043,10 @@ public class SystemDesignSOAPImpl extends PSBaseSOAPImpl implements SystemDesign
          // get the correct guid / version for existing properties
          for (com.percussion.services.system.data.PSSharedProperty property : properties)
          {
-            List<com.percussion.services.system.data.PSSharedProperty> existingProperties = service.findSharedPropertiesByName(property.getName());
-            if (!existingProperties.isEmpty())
+            com.percussion.services.system.data.PSSharedProperty existingProperty =
+               findExactSharedProperty(service, property.getName());
+            if (existingProperty != null)
             {
-               com.percussion.services.system.data.PSSharedProperty existingProperty = existingProperties.get(0);
                property.setGUID(existingProperty.getGUID());
                property.setVersion(existingProperty.getVersion());
             }
