@@ -1515,38 +1515,61 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     return first;
   }
 
-  /** Merge incoming emails into existing ones by address, per RFC 7644 add semantics. */
+  /**
+   * Merge incoming emails into existing ones by address, per RFC 7644 add semantics (#9167;
+   * formerly cognitive 22). Existing entries are seeded first (null/blank addresses dropped);
+   * each candidate then either merges into the first case-insensitive address match or is
+   * appended, with {@code primary: true} demoting any other primary in both paths.
+   */
   private static List<ScimEmail> mergeEmails(List<ScimEmail> existing, List<ScimEmail> incoming) {
+    List<ScimEmail> merged = seedKeptEmails(existing);
+    for (ScimEmail candidate : incoming) {
+      addOrMergeEmailCandidate(merged, candidate);
+    }
+    return merged;
+  }
+
+  /** Seed the merge result with the existing emails that carry a non-blank address. */
+  private static List<ScimEmail> seedKeptEmails(List<ScimEmail> existing) {
     List<ScimEmail> merged = new ArrayList<>();
     for (ScimEmail email : existing) {
       if (email != null && StringUtils.isNotBlank(email.getValue())) {
         merged.add(email);
       }
     }
-    for (ScimEmail candidate : incoming) {
-      ScimEmail match = null;
-      for (ScimEmail kept : merged) {
-        if (kept.getValue().equalsIgnoreCase(candidate.getValue())) {
-          match = kept;
-          break;
-        }
-      }
-      if (match == null) {
-        if (Boolean.TRUE.equals(candidate.getPrimary())) {
-          demoteOtherPrimaries(merged, null);
-        }
-        merged.add(candidate);
-      } else {
-        if (StringUtils.isNotBlank(candidate.getType())) {
-          match.setType(candidate.getType());
-        }
-        if (Boolean.TRUE.equals(candidate.getPrimary())) {
-          demoteOtherPrimaries(merged, match);
-          match.setPrimary(Boolean.TRUE);
-        }
+    return merged;
+  }
+
+  /** First kept email whose address equals {@code value} ignoring case, or {@code null}. */
+  private static ScimEmail findKeptEmailByValue(List<ScimEmail> merged, String value) {
+    for (ScimEmail kept : merged) {
+      if (kept.getValue().equalsIgnoreCase(value)) {
+        return kept;
       }
     }
-    return merged;
+    return null;
+  }
+
+  /**
+   * Add one incoming candidate: merge type/primary into the address match when present, else
+   * append it (demoting other primaries first when the candidate is primary).
+   */
+  private static void addOrMergeEmailCandidate(List<ScimEmail> merged, ScimEmail candidate) {
+    ScimEmail match = findKeptEmailByValue(merged, candidate.getValue());
+    if (match == null) {
+      if (Boolean.TRUE.equals(candidate.getPrimary())) {
+        demoteOtherPrimaries(merged, null);
+      }
+      merged.add(candidate);
+      return;
+    }
+    if (StringUtils.isNotBlank(candidate.getType())) {
+      match.setType(candidate.getType());
+    }
+    if (Boolean.TRUE.equals(candidate.getPrimary())) {
+      demoteOtherPrimaries(merged, match);
+      match.setPrimary(Boolean.TRUE);
+    }
   }
 
   /**
