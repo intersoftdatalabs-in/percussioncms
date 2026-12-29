@@ -17,6 +17,7 @@
 
 package com.percussion.tools.simple;
 
+import com.percussion.security.xml.PSXmlSecurityOptions;
 import com.percussion.utils.xml.PSSaxParseException;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import com.percussion.xml.PSXmlTreeWalker;
@@ -30,6 +31,8 @@ import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -48,6 +51,15 @@ import org.xml.sax.SAXParseException;
  * optionally be specified, and if so it is used to validate the new Xml after it has been
  * extracted. This class has a main method so that it may be used both from java or from the command
  * line.
+ *
+ * <p>Security note (#9465): DTD validation is confined to a trusted <em>local</em> DTD. The {@code
+ * dtd} URL supplied by the caller must be a {@code file:} URL naming an existing local file; that
+ * file's directory becomes the allow-listed trusted directory (see {@link
+ * PSXmlSecurityOptions#secureWithTrustedLocalDtd(Path...)}) so the DTD may include sibling files
+ * such as {@code sys_BasicObjects.dtd} by relative name, but nothing outside that directory and
+ * never a network URL. Non-local or missing DTDs fail validation closed with an error string
+ * (the extracted file is still written, as before). This keeps the CWE-611 external-DTD/entity
+ * protections of the default parsers intact for untrusted input.
  */
 public class PSXmlExtractor {
 
@@ -296,6 +308,21 @@ public class PSXmlExtractor {
      */
     String result = null;
 
+    // Trusted-local-DTD gate (#9465, CWE-611): validation may only proceed against a
+    // caller-supplied local file DTD. Its directory is the explicit allow-list, so
+    // sibling includes (sys_BasicObjects.dtd) resolve locally while any other
+    // external identifier — network URLs included — is blocked by the resolver.
+    Path trustedDirectory = trustedLocalDtdDirectory(dtd);
+    if (trustedDirectory == null) {
+      return "Document has failed to validate: \n"
+          + "Error: trusted local DTD required — the dtd must be a file: URL naming an"
+          + " existing local DTD file; refusing non-local DTD protocol: "
+          + (dtd == null ? "null" : dtd.getProtocol())
+          + "\n";
+    }
+    PSXmlSecurityOptions trustedOptions =
+        PSXmlSecurityOptions.secureWithTrustedLocalDtd(trustedDirectory);
+
     try {
       // write doc to buffer
       ByteArrayOutputStream bout = new ByteArrayOutputStream();
@@ -304,7 +331,7 @@ public class PSXmlExtractor {
       ByteArrayInputStream docIn = null;
       try {
         docIn = new ByteArrayInputStream(bout.toByteArray());
-        PSXmlDocumentBuilder.createXmlDocument(docIn, true);
+        PSXmlDocumentBuilder.createXmlDocumentWithTrustedLocalDtd(docIn, trustedOptions);
       } catch (SAXException e) {
         if (e instanceof PSSaxParseException) {
           result = "Document has failed to validate: \n";
@@ -345,6 +372,32 @@ public class PSXmlExtractor {
     }
 
     return result;
+  }
+
+  /**
+   * Vets a caller-supplied DTD URL for the trusted-local-DTD path and returns its containing
+   * directory (the allow-listed trusted directory), or {@code null} when the URL is not an
+   * existing local file: non-{@code file:} protocols (including {@code http:}), malformed URIs,
+   * missing files, directories, and files with no parent directory are all refused fail-closed.
+   *
+   * @param dtd the DTD URL supplied by the caller, may be {@code null}
+   * @return the normalized containing directory of an existing local DTD file, or {@code null}
+   */
+  private static Path trustedLocalDtdDirectory(URL dtd) {
+    if (dtd == null || !"file".equalsIgnoreCase(dtd.getProtocol())) {
+      return null;
+    }
+    Path dtdPath;
+    try {
+      dtdPath = Path.of(dtd.toURI());
+    } catch (Exception e) {
+      return null;
+    }
+    Path normalized = dtdPath.toAbsolutePath().normalize();
+    if (!Files.isRegularFile(normalized)) {
+      return null;
+    }
+    return normalized.getParent();
   }
 
   /**

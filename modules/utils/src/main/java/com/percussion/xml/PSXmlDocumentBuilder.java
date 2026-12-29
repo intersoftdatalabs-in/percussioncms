@@ -490,6 +490,93 @@ public class PSXmlDocumentBuilder {
   }
 
   /**
+   * Create an XML document by parsing the specified input stream with DTD validation against a
+   * trusted <em>local</em> DTD (#9465). Delegates to {@link
+   * #createXmlDocumentWithTrustedLocalDtd(InputSource, PSXmlSecurityOptions)} with the
+   * Rhythmyx standard encoding, mirroring {@link #createXmlDocument(InputStream, boolean)}.
+   *
+   * @param in the byte input stream to read from, not <code>null</code>
+   * @param trustedOptions options from {@link
+   *     PSXmlSecurityOptions#secureWithTrustedLocalDtd(java.nio.file.Path...)} whose allow-listed
+   *     directories are the only ones the parser may load DTD files from
+   * @return the parsed document, never <code>null</code>
+   * @throws IllegalArgumentException if <code>in</code> or <code>trustedOptions</code> is {@code
+   *     null}, or the options carry no trusted-directory allow-list
+   * @throws IOException if an I/O error occurs
+   * @throws SAXException if a parsing/validation error occurs
+   */
+  public static Document createXmlDocumentWithTrustedLocalDtd(
+      InputStream in, PSXmlSecurityOptions trustedOptions) throws IOException, SAXException {
+    if (null == in) {
+      throw new IllegalArgumentException("Input stream may not be null");
+    }
+    InputSource src = new InputSource(in);
+    src.setEncoding(IPSUtilsConstants.RX_STANDARD_ENC);
+    return createXmlDocumentWithTrustedLocalDtd(src, trustedOptions);
+  }
+
+  /**
+   * Create an XML document by parsing the specified input source with DTD validation confined to
+   * a trusted <em>local</em> DTD allow-list (#9465).
+   *
+   * <p>Unlike {@link #createXmlDocument(InputSource, boolean)}, this path deliberately does
+   * <em>not</em> use the pooled builders/factories or the catalog resolver: a fresh builder from
+   * {@link PSSecureXMLUtils#getTrustedLocalDtdDocumentBuilder(PSXmlSecurityOptions)} is created
+   * per call (never cached, so a trusted builder can never leak into an untrusted parse pool),
+   * and its {@code PSTrustedLocalDtdEntityResolver} is left installed untouched. Only existing
+   * regular DTD files below the allow-listed directories in {@code trustedOptions} are served;
+   * every other external identifier (including any network URL) resolves to an empty source and
+   * fails validation closed. General external entities and XInclude remain disabled.
+   *
+   * <p>Only use this when the document's DTD is a caller-vetted local file — never for
+   * untrusted input.
+   *
+   * @param in the input source to use, not <code>null</code>
+   * @param trustedOptions options from {@link
+   *     PSXmlSecurityOptions#secureWithTrustedLocalDtd(java.nio.file.Path...)}
+   * @return the created document, never <code>null</code>
+   * @throws IllegalArgumentException if <code>in</code> or <code>trustedOptions</code> is {@code
+   *     null}, or the options carry no trusted-directory allow-list
+   * @throws IOException if an I/O error occurs
+   * @throws SAXException if a parsing/validation error occurs
+   */
+  public static Document createXmlDocumentWithTrustedLocalDtd(
+      InputSource in, PSXmlSecurityOptions trustedOptions) throws IOException, SAXException {
+    if (in == null) {
+      throw new IllegalArgumentException("in may not be null");
+    }
+    if (trustedOptions == null) {
+      throw new IllegalArgumentException("trustedOptions may not be null");
+    }
+
+    PSSaxErrorHandler errHandler = new PSSaxErrorHandler();
+    errHandler.throwOnFatalErrors(false);
+
+    DocumentBuilder db;
+    try {
+      db = PSSecureXMLUtils.getTrustedLocalDtdDocumentBuilder(trustedOptions);
+    } catch (ParserConfigurationException e) {
+      throw new SAXException("Could not create trusted-local-DTD document builder", e);
+    }
+    db.setErrorHandler(errHandler);
+    // NOTE: intentionally no db.setEntityResolver(...) here — the trusted resolver
+    // installed by getTrustedLocalDtdDocumentBuilder must remain in effect.
+
+    Document doc = db.parse(in);
+
+    List<SAXParseException> errors = null;
+    if (errHandler.numFatalErrors() > 0) {
+      errors = errHandler.getFatalErrorList();
+    } else if (errHandler.numErrors() > 0) {
+      errors = errHandler.getErrorList();
+    }
+    if (errors != null) {
+      throw new PSSaxParseException(errors);
+    }
+    return doc;
+  }
+
+  /**
    * Create an XML document for the supplied source <code>String</code>. If valid properties are
    * supplied, the source will be tidied. If the the XML header and the document entities element
    * are not present, they will be added.

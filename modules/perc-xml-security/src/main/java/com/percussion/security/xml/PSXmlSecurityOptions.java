@@ -17,6 +17,9 @@
 
 package com.percussion.security.xml;
 
+import java.nio.file.Path;
+import java.util.Objects;
+
 /**
  * Allows for the setting of XML security options.
  *
@@ -24,6 +27,11 @@ package com.percussion.security.xml;
  * Note that {@link PSSecureXMLUtils} will <em>always</em> hard-disable external entities and
  * external parameter entities regardless of the values set here, as a defense-in-depth measure
  * against XXE (CWE-611).
+ *
+ * <p>The one exception is {@link #secureWithTrustedLocalDtd(Path...)}: an explicit allow-list of
+ * local directories whose DTD files — and only files below those directories — may be loaded for
+ * DTD validation through {@link PSTrustedLocalDtdEntityResolver}. General external entities stay
+ * disabled even on that path, and no allow-list means no trusted DTD loading (fail-closed).
  *
  * @author Percussion Software
  */
@@ -78,6 +86,66 @@ public class PSXmlSecurityOptions {
    */
   public static PSXmlSecurityOptions secureWithDtd() {
     return new PSXmlSecurityOptions(false, true, true, true, false, false);
+  }
+
+  /**
+   * Returns options for DTD validation against an explicit allow-list of trusted <em>local</em>
+   * directories (#9465). DTD declarations, external DTD references and validation are enabled;
+   * external general entities and the external-parameter-entity <em>flags</em> stay disabled —
+   * parameter-entity inclusion inside a trusted DTD is mediated solely by {@link
+   * PSTrustedLocalDtdEntityResolver}, which resolves only regular files below the allow-listed
+   * directories and returns an empty source for everything else (including any network URL).
+   *
+   * <p>Fail-closed: at least one trusted directory is required; {@code null}/empty input is
+   * rejected rather than silently producing options that trust nothing or everything. Directory
+   * paths are stored as normalized absolute paths so later comparisons are portable across
+   * platforms (Windows drive letters included) and immune to {@code ..} segments.
+   *
+   * @param trustedDirectories local directories trusted to contain DTD files; must be non-empty
+   * @return a new trusted-local-DTD {@link PSXmlSecurityOptions} instance
+   * @throws IllegalArgumentException if no trusted directory is supplied, or an entry is {@code
+   *     null}
+   */
+  public static PSXmlSecurityOptions secureWithTrustedLocalDtd(Path... trustedDirectories) {
+    if (trustedDirectories == null || trustedDirectories.length == 0) {
+      throw new IllegalArgumentException(
+          "secureWithTrustedLocalDtd requires at least one trusted local directory");
+    }
+    String[] allowed = new String[trustedDirectories.length];
+    for (int i = 0; i < trustedDirectories.length; i++) {
+      Objects.requireNonNull(trustedDirectories[i], "trustedDirectories[" + i + "]");
+      allowed[i] = trustedDirectories[i].toAbsolutePath().normalize().toString();
+    }
+    PSXmlSecurityOptions options = new PSXmlSecurityOptions(false, true, true, true, false, true);
+    options.setAllowedPathsForDtdDeclarations(allowed);
+    return options;
+  }
+
+  /**
+   * Reports whether {@code candidate} is a path strictly below one of the allow-listed trusted
+   * DTD directories (see {@link #setAllowedPathsForDtdDeclarations}). Comparison is on normalized
+   * absolute {@link Path}s, never on raw strings, so it is separator- and drive-letter-portable.
+   * A {@code null} candidate, or a missing/empty allow-list, is never trusted (fail-closed).
+   *
+   * @param candidate the candidate DTD file path, may be {@code null}
+   * @return {@code true} only when the normalized candidate lies below a trusted directory
+   */
+  public boolean isPathAllowedForDtdDeclarations(Path candidate) {
+    if (candidate == null || allowedPathsForDtdDeclarations == null) {
+      return false;
+    }
+    Path normalizedCandidate = candidate.toAbsolutePath().normalize();
+    for (String allowed : allowedPathsForDtdDeclarations) {
+      if (allowed == null || allowed.isBlank()) {
+        continue;
+      }
+      Path trustedDir = Path.of(allowed).toAbsolutePath().normalize();
+      if (normalizedCandidate.startsWith(trustedDir)
+          && !normalizedCandidate.equals(trustedDir)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private boolean enableExternalEntities;
@@ -205,21 +273,22 @@ public class PSXmlSecurityOptions {
   }
 
   /**
-   * Returns the allow-list of filesystem paths from which {@code <!DOCTYPE>} declarations may load
-   * DTDs.
+   * Returns the allow-list of filesystem directories from which {@code <!DOCTYPE>} declarations may
+   * load DTDs on the trusted-local-DTD path (see {@link #secureWithTrustedLocalDtd(Path...)}).
    *
-   * @return the configured paths, or {@code null} when no allow-list is configured
+   * @return the configured paths, or {@code null} when no allow-list is configured (fail-closed:
+   *     the trusted-local-DTD path then trusts nothing)
    */
   public String[] getAllowedPathsForDtdDeclarations() {
     return allowedPathsForDtdDeclarations;
   }
 
   /**
-   * Sets the allow-list of filesystem paths from which {@code <!DOCTYPE>} declarations may load
-   * DTDs.
+   * Sets the allow-list of filesystem directories from which {@code <!DOCTYPE>} declarations may
+   * load DTDs on the trusted-local-DTD path.
    *
-   * @param allowedPathsForDtdDeclarations the paths to allow, or {@code null} to disable path
-   *     filtering
+   * @param allowedPathsForDtdDeclarations the directories to allow, or {@code null}/empty to trust
+   *     no directory (fail-closed)
    */
   public void setAllowedPathsForDtdDeclarations(String[] allowedPathsForDtdDeclarations) {
     this.allowedPathsForDtdDeclarations = allowedPathsForDtdDeclarations;

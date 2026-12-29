@@ -1,6 +1,11 @@
 # Models PSSecureXMLUtils secured factory/source helpers as XXE barriers.
 # Runtime: getSecuredSaxSource / getSecuredSaxParserFactory disable doctype and
 # external-entity features (alert #1710 / T039 residual).
+# getTrustedLocalDtdDocumentBuilder (#9465) enables external parameter entities at
+# the parser-feature level only so a caller-vetted local DTD can include siblings;
+# PSTrustedLocalDtdEntityResolver (installed by that method) serves only existing
+# regular files below the options allow-list and an empty source for everything
+# else, so no network URL is ever opened. General external entities stay disabled.
 extensions:
   - addsTo:
       pack: codeql/java-all
@@ -45,6 +50,17 @@ extensions:
           false,
           "getSecuredSaxParserFactory",
           "(String,ClassLoader,PSXmlSecurityOptions)",
+          "",
+          "ReturnValue",
+          "xxe",
+          "manual",
+        ]
+      - [
+          "com.percussion.security.xml",
+          "PSSecureXMLUtils",
+          false,
+          "getTrustedLocalDtdDocumentBuilder",
+          "(PSXmlSecurityOptions)",
           "",
           "ReturnValue",
           "xxe",
