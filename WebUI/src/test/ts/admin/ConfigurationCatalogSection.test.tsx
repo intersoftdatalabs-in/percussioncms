@@ -32,6 +32,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
   return {
     ...actual,
     listConfigurationCatalog: vi.fn(),
+    getConfigurationCatalogFacets: vi.fn(),
     getConfigurationCatalogEntry: vi.fn(),
     updateConfigurationCatalogEntry: vi.fn(),
     rollbackConfigurationCatalogEntry: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
 });
 
 const mockedList = vi.mocked(configApi.listConfigurationCatalog);
+const mockedFacets = vi.mocked(configApi.getConfigurationCatalogFacets);
 const mockedGet = vi.mocked(configApi.getConfigurationCatalogEntry);
 const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
 const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
@@ -106,9 +108,122 @@ const MAIL_SECRET = {
   modifiedFromDefault: true,
 };
 
+/**
+ * Server-driven facets fixture (#9482): the full catalog facet set the server returns for an
+ * Admin. Tests override this to prove new backend categories/sources surface with no TS edits.
+ */
+const DEFAULT_FACETS = {
+  categories: [
+    "Server",
+    "Threading",
+    "Logging",
+    "Security",
+    "Publishing",
+    "Assembly",
+    "Import",
+    "Licensing",
+    "Session",
+    "Search",
+    "Cache",
+    "Diagnostics",
+    "Datasources",
+    "HTTP/TLS",
+    "JVM",
+    "Shutdown",
+    "Outbound",
+    "Audit",
+    "ObjectStore",
+    "Auth",
+    "Tomcat",
+    "Messaging",
+  ],
+  sourceFiles: [
+    "server.properties",
+    "config.xml",
+    "log4j2.xml",
+    "perc-datasources.properties",
+    "perc-datasources.xml",
+    "perc-ds.properties",
+    "perc-ds.xml",
+    "installation.properties",
+    "perc-ssl.xml",
+    "jvm.ini",
+    "perc.ini",
+    "shutdown.ini",
+    "allowedUrls.properties",
+    "blockedUrls.properties",
+    "proxy-config.xml",
+    "delivery-servers.xml",
+    "audit-log.properties",
+    "perc-auditlog.conf",
+    "rxlogger.properties",
+    "objectstore.properties",
+    "authtypes.properties",
+    "perc-catalina.properties",
+    "perc-security.properties",
+    "caching-log4j2.xml",
+    "comments-log4j2.xml",
+    "feeds-log4j2.xml",
+    "forms-log4j2.xml",
+    "membership-log4j2.xml",
+    "metadata-log4j2.xml",
+    "polls-log4j2.xml",
+    "catalina.properties",
+    "context.xml",
+    "server.xml",
+    "log4j2-tomcat.xml",
+    "rxrepository.properties",
+    "startupProcessManager.properties",
+    "tika-config.xml",
+    "featureset.xml",
+    "stylesheetCleanupFilter.xml",
+    "sys_createTranslations.properties",
+    "contentconnector.xml",
+    "broker.xml",
+    "perc-mq.xml",
+    "jetty-rewrite.xml",
+    "login.conf",
+    "perc-logging.ini",
+    "dts-realm.properties",
+    "dts-realm.xml",
+    "tomcat-users.xml",
+    "addThumbnailURL.properties",
+    "RequestHandlers.xml",
+    "activeassembly.xml",
+    "agentmanager.xml",
+    "compare.xml",
+    "globaltemplates.xml",
+    "jobhandler.xml",
+    "storedActions.xml",
+    "webservices.xml",
+    "mimemap.properties",
+    "sys_PackageConfiguration.xml",
+    "sys_DependencyMap.xml",
+    "sys_library_loader.xml",
+    "csmaps.xml",
+    "rw_processes.xml",
+    "sys_processes.xml",
+    "perc-context.properties",
+    "perc-form-processor.properties",
+    "perc-email.properties",
+    "perc-membership-services.properties",
+    "cacheManage.properties",
+    "perc-metadata-services.properties",
+    "perc-polls-services.properties",
+    "perc-encryption.properties",
+    "perc-secured-sections.properties",
+  ],
+  total: 3,
+  modifiedCount: 1,
+  pendingRestartCount: 0,
+  readOnlyCount: 1,
+  writableCount: 2,
+};
+
 describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mockedFacets.mockResolvedValue(DEFAULT_FACETS);
   });
 
   it("renders rows with restart indicator and masked secret (never raw)", async () => {
@@ -3086,5 +3201,398 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.change(input, { target: { value: "65535" } });
     fireEvent.click(screen.getByTestId("config-save-button"));
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("bindPort", "65535"));
+  });
+
+  it("populates category/source filters and pill counts from server facets (#9482)", async () => {
+    mockedFacets.mockResolvedValue({
+      categories: ["AlphaDomain", "Server"],
+      sourceFiles: ["alpha.properties", "server.properties"],
+      total: 7,
+      modifiedCount: 2,
+      pendingRestartCount: 3,
+      readOnlyCount: 4,
+      writableCount: 3,
+    });
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    await waitFor(() =>
+      expect(
+        screen
+          .getByTestId("config-category-filter")
+          .querySelector('option[value="AlphaDomain"]'),
+      ).not.toBeNull(),
+    );
+    expect(
+      screen
+        .getByTestId("config-source-filter")
+        .querySelector('option[value="alpha.properties"]'),
+    ).not.toBeNull();
+    expect(screen.getByTestId("config-access-all").textContent).toContain("(7)");
+    expect(screen.getByTestId("config-access-writable").textContent).toContain("(3)");
+    expect(screen.getByTestId("config-access-readonly").textContent).toContain("(4)");
+    expect(screen.getByTestId("config-modified-only").parentElement?.textContent).toContain(
+      "(2)",
+    );
+    expect(
+      screen.getByTestId("config-pending-restart-only").parentElement?.textContent,
+    ).toContain("(3)");
+  });
+
+  it("sends browse filter toggles to GET /configcatalog as server-side params (#9482)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    fireEvent.click(screen.getByTestId("config-modified-only"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ modifiedOnly: true }),
+      ),
+    );
+
+    fireEvent.click(screen.getByTestId("config-pending-restart-only"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ modifiedOnly: true, pendingRestart: true }),
+      ),
+    );
+
+    fireEvent.click(screen.getByTestId("config-access-readonly"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          modifiedOnly: true,
+          pendingRestart: true,
+          readOnly: true,
+        }),
+      ),
+    );
+
+    fireEvent.click(screen.getByTestId("config-access-writable"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ readOnly: false }),
+      ),
+    );
+
+    fireEvent.change(screen.getByTestId("config-visibility-filter"), {
+      target: { value: "DEVELOPER" },
+    });
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ visibility: "DEVELOPER", readOnly: false }),
+      ),
+    );
+
+    fireEvent.click(screen.getByTestId("config-clear-filters"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith({
+        query: "",
+        category: undefined,
+        sourceFile: undefined,
+      }),
+    );
+  });
+
+  it("falls back to entry-derived filter options when facets are unavailable (#9482)", async () => {
+    mockedFacets.mockRejectedValue(new Error("facets unavailable"));
+    const custom = {
+      ...PORT,
+      key: "customKey",
+      category: "CustomDomain",
+      sourceFile: "custom.properties",
+    };
+    mockedList.mockResolvedValue([custom]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-customKey");
+
+    expect(
+      screen
+        .getByTestId("config-category-filter")
+        .querySelector('option[value="CustomDomain"]'),
+    ).not.toBeNull();
+    expect(
+      screen
+        .getByTestId("config-source-filter")
+        .querySelector('option[value="custom.properties"]'),
+    ).not.toBeNull();
+    // No facets counts when the facets request failed.
+    expect(screen.getByTestId("config-access-all").textContent).not.toContain("(");
+  });
+
+  it("reconciles a filtered-out row when a save makes it match the active filter (#9482)", async () => {
+    const unmodified = {
+      ...PORT,
+      key: "responseCloseDelay",
+      displayName: "Response close delay",
+      category: "Threading",
+      defaultValue: "10",
+      currentValue: "10",
+      modifiedFromDefault: false,
+    };
+    mockedList.mockResolvedValueOnce([unmodified]).mockResolvedValueOnce([]);
+    mockedGet.mockResolvedValue(unmodified);
+    mockedUpdate.mockResolvedValue({
+      ...unmodified,
+      currentValue: "25",
+      modifiedFromDefault: true,
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-responseCloseDelay"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-modified-only"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("config-row-responseCloseDelay")).toBeNull(),
+    );
+
+    fireEvent.change(screen.getByTestId("config-edit-input"), {
+      target: { value: "25" },
+    });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+
+    expect(await screen.findByTestId("config-row-responseCloseDelay")).toBeDefined();
+    expect(
+      screen.getByTestId("config-current-responseCloseDelay").textContent,
+    ).toContain("25");
+  });
+
+  it("ignores stale facet responses that resolve after a newer one (#9482)", async () => {
+    const first = deferred<typeof DEFAULT_FACETS>();
+    const second = deferred<typeof DEFAULT_FACETS>();
+    mockedFacets.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-refresh"));
+    await waitFor(() => expect(mockedFacets).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      second.resolve({ ...DEFAULT_FACETS, total: 12, modifiedCount: 5 });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("config-access-all").textContent).toContain("(12)"),
+    );
+
+    await act(async () => {
+      first.resolve({ ...DEFAULT_FACETS, total: 3, modifiedCount: 1 });
+    });
+    expect(screen.getByTestId("config-access-all").textContent).toContain("(12)");
+  });
+
+  it("reconciles writes against applied filters, not unsubmitted search drafts (#9482)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedUpdate.mockResolvedValue({ ...PORT, currentValue: "9090" });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    // Typing a search draft does not reload the table; a save must not drop the row.
+    fireEvent.change(screen.getByTestId("config-search-input"), {
+      target: { value: "consoleColumns" },
+    });
+    fireEvent.change(screen.getByTestId("config-edit-input"), {
+      target: { value: "9090" },
+    });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9090"),
+    );
+  });
+
+  it("keeps a reset row in the All view when Modified-only was disabled mid-write (#9482)", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const resetDeferred = deferred<typeof PORT>();
+    try {
+      mockedList.mockResolvedValue([PORT]);
+      mockedGet.mockResolvedValue(PORT);
+      mockedReset.mockReturnValue(resetDeferred.promise);
+      render(<ConfigurationCatalogSection />);
+      fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+      await screen.findByTestId("config-detail");
+
+      fireEvent.click(screen.getByTestId("config-modified-only"));
+      await waitFor(() =>
+        expect(mockedList).toHaveBeenLastCalledWith(
+          expect.objectContaining({ modifiedOnly: true }),
+        ),
+      );
+
+      fireEvent.click(screen.getByTestId("config-reset-button"));
+      await waitFor(() => expect(mockedReset).toHaveBeenCalled());
+
+      // Disable Modified-only while the reset request is still in flight.
+      fireEvent.click(screen.getByTestId("config-modified-only"));
+      await waitFor(() =>
+        expect(screen.getByTestId("config-modified-only") as HTMLInputElement).toHaveProperty(
+          "checked",
+          false,
+        ),
+      );
+
+      await act(async () => {
+        resetDeferred.resolve({
+          ...PORT,
+          currentValue: "9992",
+          modifiedFromDefault: false,
+          pendingRestart: false,
+        });
+      });
+
+      await waitFor(() =>
+        expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9992"),
+      );
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
+
+  it("keeps a completed write when a pending filter response returns a pre-write snapshot (#9482)", async () => {
+    const unmodified = {
+      ...PORT,
+      key: "responseCloseDelay",
+      displayName: "Response close delay",
+      category: "Threading",
+      defaultValue: "10",
+      currentValue: "10",
+      modifiedFromDefault: false,
+    };
+    const pendingFilter = deferred<typeof PORT[]>();
+    mockedList.mockResolvedValueOnce([unmodified]).mockReturnValueOnce(pendingFilter.promise);
+    mockedGet.mockResolvedValue(unmodified);
+    mockedUpdate.mockResolvedValue({
+      ...unmodified,
+      currentValue: "25",
+      modifiedFromDefault: true,
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-responseCloseDelay"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-modified-only"));
+    await waitFor(() => expect(mockedList).toHaveBeenCalledTimes(2));
+
+    fireEvent.change(screen.getByTestId("config-edit-input"), {
+      target: { value: "25" },
+    });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    expect(await screen.findByTestId("config-row-responseCloseDelay")).toBeDefined();
+
+    // The earlier filter request resolves late with the pre-save empty list.
+    await act(async () => {
+      pendingFilter.resolve([]);
+    });
+    expect(screen.getByTestId("config-row-responseCloseDelay")).toBeDefined();
+    expect(
+      screen.getByTestId("config-current-responseCloseDelay").textContent,
+    ).toContain("25");
+  });
+
+  it("reloads after import with the latest applied filters, not the captured ones (#9482)", async () => {
+    const applyJson = JSON.stringify({
+      schemaVersion: "1",
+      entries: [{ key: "bindPort", currentValue: "8080" }],
+    });
+    const applyDeferred = deferred<Awaited<ReturnType<typeof configApi.importConfigurationCatalog>>>();
+    mockedList.mockResolvedValue([PORT]);
+    mockedImport
+      .mockResolvedValueOnce({
+        dryRun: true,
+        schemaVersion: "1",
+        applied: false,
+        changedCount: 1,
+        unchangedCount: 0,
+        invalidCount: 0,
+        skippedCount: 0,
+        appliedCount: 0,
+        restartRequiredKeys: [],
+        backupFileNames: [],
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            currentValue: "9992",
+            proposedValue: "8080",
+            status: "CHANGED",
+            restartRequired: true,
+          },
+        ],
+      })
+      .mockReturnValueOnce(applyDeferred.promise);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    fireEvent.click(screen.getByTestId("config-modified-only"));
+    fireEvent.click(screen.getByTestId("config-import-button"));
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: applyJson },
+    });
+    fireEvent.click(screen.getByTestId("config-import-preview-button"));
+    await screen.findByTestId("config-import-apply-button");
+    fireEvent.click(screen.getByTestId("config-import-apply-button"));
+    fireEvent.click(screen.getByTestId("config-import-confirm-button"));
+    await waitFor(() => expect(mockedImport).toHaveBeenCalledTimes(2));
+
+    // User disables Modified-only while the apply is still pending.
+    fireEvent.click(screen.getByTestId("config-modified-only"));
+    await waitFor(() =>
+      expect(
+        mockedList.mock.calls[mockedList.mock.calls.length - 1][0]?.modifiedOnly,
+      ).toBeUndefined(),
+    );
+
+    await act(async () => {
+      applyDeferred.resolve({
+        dryRun: false,
+        schemaVersion: "1",
+        applied: true,
+        changedCount: 1,
+        unchangedCount: 0,
+        invalidCount: 0,
+        skippedCount: 0,
+        appliedCount: 1,
+        restartRequiredKeys: [],
+        backupFileNames: [],
+        rows: [],
+      });
+    });
+    await screen.findByTestId("config-import-success");
+
+    const lastFilters = mockedList.mock.calls[mockedList.mock.calls.length - 1][0];
+    expect(lastFilters?.modifiedOnly).toBeUndefined();
+    expect(lastFilters?.query).toBe("");
+  });
+
+  it("keeps the pending-restart banner when a server-side browse filter excludes the pending key (#9482)", async () => {
+    const pendingPort = { ...PORT, pendingRestart: true, changedBy: "adminUser" };
+    const readonlyProbe = {
+      ...PORT,
+      key: "readonlyProbe",
+      readOnly: true,
+      restartRequired: false,
+      pendingRestart: false,
+    };
+    mockedList
+      .mockResolvedValueOnce([pendingPort, readonlyProbe])
+      .mockResolvedValueOnce([readonlyProbe]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain(
+      "bindPort",
+    );
+
+    fireEvent.click(screen.getByTestId("config-access-readonly"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ readOnly: true }),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByTestId("config-row-bindPort")).toBeNull());
+    expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain(
+      "bindPort",
+    );
   });
 });

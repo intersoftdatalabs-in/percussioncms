@@ -21,6 +21,7 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditPage;
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
+import com.percussion.rest.configcatalog.ConfigurationCatalogFacets;
 import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
@@ -32,6 +33,7 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
@@ -46,7 +48,92 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
 
   @Override
   public List<ConfigurationCatalogEntry> listEntries(
-      String query, String category, String sourceFile) {
+      String query,
+      String category,
+      String sourceFile,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean readOnly,
+      String visibility) {
+    String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+    String cat = category == null ? "" : category.trim();
+    String src = sourceFile == null ? "" : sourceFile.trim();
+    String vis = visibility == null ? "" : visibility.trim();
+    if (!vis.isEmpty()
+        && !"ADMIN".equalsIgnoreCase(vis)
+        && !"DEVELOPER".equalsIgnoreCase(vis)) {
+      throw new IllegalArgumentException(
+          "Invalid visibility '" + vis + "': expected ADMIN or DEVELOPER");
+    }
+    List<ConfigurationCatalogEntry> out = new ArrayList<>();
+    for (ConfigurationCatalogEntry entry : sampleEntries()) {
+      if (!cat.isEmpty() && !cat.equalsIgnoreCase(entry.getCategory())) {
+        continue;
+      }
+      if (!src.isEmpty() && !src.equalsIgnoreCase(entry.getSourceFile())) {
+        continue;
+      }
+      if (!vis.isEmpty() && !vis.equalsIgnoreCase(entry.getVisibility())) {
+        continue;
+      }
+      if (readOnly != null && Boolean.TRUE.equals(entry.getReadOnly()) != readOnly) {
+        continue;
+      }
+      if (Boolean.TRUE.equals(modifiedOnly)
+          && !Boolean.TRUE.equals(entry.getModifiedFromDefault())) {
+        continue;
+      }
+      if (pendingRestart != null
+          && !pendingRestart.equals(Boolean.TRUE.equals(entry.getPendingRestart()))) {
+        continue;
+      }
+      if (!q.isEmpty()
+          && !containsIgnoreCase(entry.getKey(), q)
+          && !containsIgnoreCase(entry.getDisplayName(), q)
+          && !containsIgnoreCase(entry.getCategory(), q)
+          && !containsIgnoreCase(entry.getSourceFile(), q)) {
+        continue;
+      }
+      out.add(entry);
+    }
+    return out;
+  }
+
+  private static boolean containsIgnoreCase(String value, String lowerQuery) {
+    return value != null && value.toLowerCase(Locale.ROOT).contains(lowerQuery);
+  }
+
+  @Override
+  public ConfigurationCatalogFacets facets() {
+    List<ConfigurationCatalogEntry> entries = sampleEntries();
+    ConfigurationCatalogFacets facets = new ConfigurationCatalogFacets();
+    facets.setCategories(
+        entries.stream()
+            .map(ConfigurationCatalogEntry::getCategory)
+            .filter(c -> c != null && !c.isBlank())
+            .distinct()
+            .sorted(String.CASE_INSENSITIVE_ORDER)
+            .toList());
+    facets.setSourceFiles(
+        entries.stream()
+            .map(ConfigurationCatalogEntry::getSourceFile)
+            .filter(s -> s != null && !s.isBlank())
+            .distinct()
+            .sorted(String.CASE_INSENSITIVE_ORDER)
+            .toList());
+    int readOnlyCount =
+        (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getReadOnly())).count();
+    facets.setTotal(entries.size());
+    facets.setModifiedCount(
+        (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getModifiedFromDefault())).count());
+    facets.setPendingRestartCount(
+        (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getPendingRestart())).count());
+    facets.setReadOnlyCount(readOnlyCount);
+    facets.setWritableCount(entries.size() - readOnlyCount);
+    return facets;
+  }
+
+  private static List<ConfigurationCatalogEntry> sampleEntries() {
     ConfigurationCatalogEntry port = new ConfigurationCatalogEntry();
     port.setKey("bindPort");
     port.setDisplayName("Bind port");

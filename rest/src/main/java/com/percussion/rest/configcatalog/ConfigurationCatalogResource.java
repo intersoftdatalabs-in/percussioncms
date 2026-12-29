@@ -86,10 +86,15 @@ public class ConfigurationCatalogResource {
   @Operation(
       summary = "Search the configuration catalog",
       description =
-          "Lists Server/JVM catalog entries (server.properties + config.xml) filtered by free"
-              + " text, category, and source file. Secret current values are always masked"
-              + " (********). Admin or Designer role required; non-Admin Designer callers only"
-              + " receive DEVELOPER-visibility entries.",
+          "Lists Server/JVM catalog entries (server.properties + config.xml plus discovered"
+              + " read-only domains) filtered by free text, category, and source file, plus the"
+              + " server-side browse filters modifiedOnly (true = only entries differing from the"
+              + " shipped default), pendingRestart (true = only pending restart, false = only not"
+              + " pending), readOnly (true = only read-only discovery entries, false = only"
+              + " writable entries), and visibility (ADMIN or DEVELOPER, case-insensitive)."
+              + " Invalid boolean or visibility values are 400. Secret current values are always"
+              + " masked (********). Admin or Designer role required; non-Admin Designer callers"
+              + " only receive DEVELOPER-visibility entries regardless of the visibility filter.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -99,6 +104,9 @@ public class ConfigurationCatalogResource {
                     array =
                         @ArraySchema(
                             schema = @Schema(implementation = ConfigurationCatalogEntry.class)))),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Invalid modifiedOnly/pendingRestart/readOnly boolean or visibility value"),
         @ApiResponse(responseCode = "403", description = "Admin or Designer role required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
@@ -106,16 +114,112 @@ public class ConfigurationCatalogResource {
   public List<ConfigurationCatalogEntry> listEntries(
       @QueryParam("q") String query,
       @QueryParam("category") String category,
-      @QueryParam("sourceFile") String sourceFile) {
+      @QueryParam("sourceFile") String sourceFile,
+      @Parameter(
+              description =
+                  "true = only entries modified from the shipped default; false/absent = all")
+          @QueryParam("modifiedOnly")
+          String modifiedOnly,
+      @Parameter(
+              description =
+                  "true = only pending-restart entries; false = only entries not pending restart; absent = all")
+          @QueryParam("pendingRestart")
+          String pendingRestart,
+      @Parameter(
+              description =
+                  "true = only read-only discovery entries; false = only writable entries; absent = all")
+          @QueryParam("readOnly")
+          String readOnly,
+      @Parameter(description = "Primary visibility filter: ADMIN or DEVELOPER (case-insensitive)")
+          @QueryParam("visibility")
+          String visibility) {
     try {
+      Boolean modifiedOnlyFlag = parseOptionalBoolean(modifiedOnly, "modifiedOnly");
+      Boolean pendingRestartFlag = parseOptionalBoolean(pendingRestart, "pendingRestart");
+      Boolean readOnlyFlag = parseOptionalBoolean(readOnly, "readOnly");
       List<ConfigurationCatalogEntry> entries =
-          requireAdaptor().listEntries(query, category, sourceFile);
+          requireAdaptor()
+              .listEntries(
+                  query,
+                  category,
+                  sourceFile,
+                  modifiedOnlyFlag,
+                  pendingRestartFlag,
+                  readOnlyFlag,
+                  visibility);
       return entries != null ? entries : List.of();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Server-driven browse facets (#9482). The literal {@code facets} segment wins over the {@code
+   * {key}} template (JAX-RS literal-over-template precedence; no catalog key is named {@code
+   * facets}). Read requires Admin or Designer role; the adaptor applies the same visibility
+   * filtering as the list endpoint, so a Designer-only caller's facets never reflect ADMIN-only
+   * entries. Categories and source files are distinct visible values sorted case-insensitively;
+   * summary counts (total, modifiedCount, pendingRestartCount, readOnlyCount, writableCount)
+   * summarize the full visible catalog.
+   */
+  @GET
+  @Path("/facets")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List configuration catalog browse facets",
+      description =
+          "Returns the server-driven browse facets for the configuration catalog: distinct"
+              + " visible categories and source files plus summary counts (total, modifiedCount,"
+              + " pendingRestartCount, readOnlyCount, writableCount) over the entries visible to"
+              + " the caller. Read requires Admin or Designer role; Designer-only callers never"
+              + " see facets derived from ADMIN-visibility entries.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(schema = @Schema(implementation = ConfigurationCatalogFacets.class))),
+        @ApiResponse(responseCode = "403", description = "Admin or Designer role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ConfigurationCatalogFacets getFacets() {
+    try {
+      ConfigurationCatalogFacets facets = requireAdaptor().facets();
+      if (facets == null) {
+        facets = new ConfigurationCatalogFacets();
+      }
+      if (facets.getCategories() == null) {
+        facets.setCategories(List.of());
+      }
+      if (facets.getSourceFiles() == null) {
+        facets.setSourceFiles(List.of());
+      }
+      return facets;
     } catch (WebApplicationException e) {
       throw e;
     } catch (Exception e) {
       throw new WebApplicationException(e, 500);
     }
+  }
+
+  /** Strict optional boolean query-param parser (#9482): blank/null = absent, else true/false. */
+  private static Boolean parseOptionalBoolean(String raw, String name) {
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    String trimmed = raw.trim();
+    if ("true".equalsIgnoreCase(trimmed)) {
+      return Boolean.TRUE;
+    }
+    if ("false".equalsIgnoreCase(trimmed)) {
+      return Boolean.FALSE;
+    }
+    throw new IllegalArgumentException(name + " must be true or false");
   }
 
   /**

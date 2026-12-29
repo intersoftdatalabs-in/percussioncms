@@ -36,7 +36,52 @@ public interface IConfigurationCatalogAdaptor {
    * @param sourceFile exact source-file filter (case-insensitive); blank/null matches all
    * @return matching entries with masked secret values, never {@code null}
    */
-  List<ConfigurationCatalogEntry> listEntries(String query, String category, String sourceFile);
+  default List<ConfigurationCatalogEntry> listEntries(
+      String query, String category, String sourceFile) {
+    return listEntries(query, category, sourceFile, null, null, null, null);
+  }
+
+  /**
+   * Search/list catalog entries with server-side browse filters (#9482, child of #9029). The
+   * browse filters combine with (AND) the free-text/category/source-file filters and preserve the
+   * read RBAC and visibility rules: Designer-only callers never receive ADMIN-visibility entries
+   * regardless of the requested {@code visibility} filter.
+   *
+   * @param query free text matched against key, display name, description, category, source file;
+   *     blank/null matches all
+   * @param category exact category filter (case-insensitive); blank/null matches all
+   * @param sourceFile exact source-file filter (case-insensitive); blank/null matches all
+   * @param modifiedOnly when {@code true}, only entries whose live value differs from the shipped
+   *     default; {@code null}/{@code false} adds no restriction
+   * @param pendingRestart tri-state: {@code true} only pending-restart entries, {@code false}
+   *     only entries not pending restart, {@code null} no restriction
+   * @param readOnly tri-state: {@code true} only read-only (discovered domain) entries, {@code
+   *     false} only writable entries, {@code null} no restriction
+   * @param visibility exact primary-visibility filter ({@code ADMIN} or {@code DEVELOPER},
+   *     case-insensitive); blank/null matches all. Any other non-blank value raises {@link
+   *     IllegalArgumentException} (mapped to 400 by the resource) after the RBAC check.
+   * @return matching entries with masked secret values, never {@code null}
+   */
+  List<ConfigurationCatalogEntry> listEntries(
+      String query,
+      String category,
+      String sourceFile,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean readOnly,
+      String visibility);
+
+  /**
+   * Server-driven browse facets (#9482, child of #9029): distinct visible categories and source
+   * files plus summary counts (total, modifiedCount, pendingRestartCount, readOnlyCount,
+   * writableCount). Read requires Admin or Designer role and honors the same visibility rules as
+   * {@link #listEntries(String, String, String)}: facets never reveal categories or counts derived
+   * only from entries hidden from the caller. Counts summarize the full visible catalog (not
+   * narrowed by browse filters). Never {@code null}.
+   *
+   * @return the facets for the caller's visible catalog, never {@code null}
+   */
+  ConfigurationCatalogFacets facets();
 
   /**
    * Redacted export snapshot (#9068). Same filters, RBAC, visibility filtering, and secret masking

@@ -21,6 +21,7 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditPage;
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
+import com.percussion.rest.configcatalog.ConfigurationCatalogFacets;
 import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
@@ -448,18 +449,84 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   @Override
   public List<ConfigurationCatalogEntry> listEntries(
-      String query, String category, String sourceFile) {
+      String query,
+      String category,
+      String sourceFile,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean readOnly,
+      String visibility) {
     requireReadAccess();
     boolean admin = canSeeAdminEntries();
     Map<String, String> xmlValues = configXmlLookup.get();
     ReadOnlyConfigDomains.Discovery discovery = discovery();
     List<ConfigurationCatalog.Definition> filtered =
-        ConfigurationCatalog.filter(combinedDefinitions(discovery), query, category, sourceFile)
+        ConfigurationCatalog.filter(
+                combinedDefinitions(discovery),
+                query,
+                category,
+                sourceFile,
+                visibility,
+                readOnly)
             .stream()
             .filter(d -> isVisibleToCaller(d, admin))
             .toList();
-    List<ConfigurationCatalogEntry> entries = new ArrayList<>(filtered.size());
-    for (ConfigurationCatalog.Definition definition : filtered) {
+    List<ConfigurationCatalogEntry> entries = toEnrichedEntries(filtered, xmlValues, discovery);
+    return entries.stream()
+        .filter(entry -> matchesEntryFilters(entry, modifiedOnly, pendingRestart))
+        .toList();
+  }
+
+  /**
+   * Server-driven facets (#9482): distinct visible categories and source files plus summary
+   * counts over the full visible catalog. RBAC and visibility apply exactly as on {@link
+   * #listEntries(String, String, String, Boolean, Boolean, Boolean, String)} — a Designer-only
+   * caller's facets are derived solely from DEVELOPER entries.
+   */
+  @Override
+  public ConfigurationCatalogFacets facets() {
+    requireReadAccess();
+    boolean admin = canSeeAdminEntries();
+    Map<String, String> xmlValues = configXmlLookup.get();
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    List<ConfigurationCatalog.Definition> visible =
+        combinedDefinitions(discovery).stream()
+            .filter(d -> isVisibleToCaller(d, admin))
+            .toList();
+    List<ConfigurationCatalogEntry> entries = toEnrichedEntries(visible, xmlValues, discovery);
+    ConfigurationCatalogFacets facets = new ConfigurationCatalogFacets();
+    facets.setCategories(
+        visible.stream()
+            .map(ConfigurationCatalog.Definition::category)
+            .filter(StringUtils::isNotBlank)
+            .distinct()
+            .sorted(String.CASE_INSENSITIVE_ORDER)
+            .toList());
+    facets.setSourceFiles(
+        visible.stream()
+            .map(ConfigurationCatalog.Definition::sourceFile)
+            .filter(StringUtils::isNotBlank)
+            .distinct()
+            .sorted(String.CASE_INSENSITIVE_ORDER)
+            .toList());
+    int readOnlyCount = (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getReadOnly())).count();
+    facets.setTotal(entries.size());
+    facets.setModifiedCount(
+        (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getModifiedFromDefault())).count());
+    facets.setPendingRestartCount(
+        (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getPendingRestart())).count());
+    facets.setReadOnlyCount(readOnlyCount);
+    facets.setWritableCount(entries.size() - readOnlyCount);
+    return facets;
+  }
+
+  /** Build masked wire entries for the given definitions and stamp pending-restart metadata. */
+  private List<ConfigurationCatalogEntry> toEnrichedEntries(
+      List<ConfigurationCatalog.Definition> definitions,
+      Map<String, String> xmlValues,
+      ReadOnlyConfigDomains.Discovery discovery) {
+    List<ConfigurationCatalogEntry> entries = new ArrayList<>(definitions.size());
+    for (ConfigurationCatalog.Definition definition : definitions) {
       entries.add(
           ConfigurationCatalog.toEntry(
               definition, rawValue(definition, xmlValues, discovery.rawValues())));
@@ -470,6 +537,24 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         effectivePendingRestarts();
     entries.forEach(entry -> enrich(entry, pending));
     return entries;
+  }
+
+  /**
+   * Entry-level server-side browse filters (#9482): {@code modifiedOnly=true} keeps entries whose
+   * live value differs from the shipped default; {@code pendingRestart} is tri-state ({@code
+   * true} = only pending restart, {@code false} = only not pending, {@code null} = all).
+   */
+  private static boolean matchesEntryFilters(
+      ConfigurationCatalogEntry entry, Boolean modifiedOnly, Boolean pendingRestart) {
+    if (Boolean.TRUE.equals(modifiedOnly)
+        && !Boolean.TRUE.equals(entry.getModifiedFromDefault())) {
+      return false;
+    }
+    if (pendingRestart != null
+        && !pendingRestart.equals(Boolean.TRUE.equals(entry.getPendingRestart()))) {
+      return false;
+    }
+    return true;
   }
 
   @Override

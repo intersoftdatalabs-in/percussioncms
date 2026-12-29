@@ -118,6 +118,119 @@ function assertQuietConsole(consoleErrors) {
   expect(serious, `JS console errors: ${serious.join(" | ")}`).toEqual([]);
 }
 
+/**
+ * Server-driven catalog facets (#9482) returned for `GET /services/configcatalog/facets`.
+ * Reflects the full backend catalog so deterministic intercepts keep the category/source
+ * filter options and pill counts that the server would return.
+ */
+const FACETS_PAYLOAD = {
+  categories: [
+  "Server",
+  "Threading",
+  "Logging",
+  "Security",
+  "Publishing",
+  "Assembly",
+  "Import",
+  "Licensing",
+  "Session",
+  "Search",
+  "Cache",
+  "Diagnostics",
+  "Datasources",
+  "HTTP/TLS",
+  "JVM",
+  "Shutdown",
+  "Outbound",
+  "Audit",
+  "ObjectStore",
+  "Auth",
+  "Tomcat",
+  "Messaging",
+  ],
+  sourceFiles: [
+  "server.properties",
+  "config.xml",
+  "log4j2.xml",
+  "perc-datasources.properties",
+  "perc-datasources.xml",
+  "perc-ds.properties",
+  "perc-ds.xml",
+  "installation.properties",
+  "perc-ssl.xml",
+  "jvm.ini",
+  "perc.ini",
+  "shutdown.ini",
+  "allowedUrls.properties",
+  "blockedUrls.properties",
+  "proxy-config.xml",
+  "delivery-servers.xml",
+  "audit-log.properties",
+  "perc-auditlog.conf",
+  "rxlogger.properties",
+  "objectstore.properties",
+  "authtypes.properties",
+  "perc-catalina.properties",
+  "perc-security.properties",
+  "caching-log4j2.xml",
+  "comments-log4j2.xml",
+  "feeds-log4j2.xml",
+  "forms-log4j2.xml",
+  "membership-log4j2.xml",
+  "metadata-log4j2.xml",
+  "polls-log4j2.xml",
+  "catalina.properties",
+  "context.xml",
+  "server.xml",
+  "log4j2-tomcat.xml",
+  "rxrepository.properties",
+  "startupProcessManager.properties",
+  "tika-config.xml",
+  "featureset.xml",
+  "stylesheetCleanupFilter.xml",
+  "sys_createTranslations.properties",
+  "contentconnector.xml",
+  "broker.xml",
+  "perc-mq.xml",
+  "jetty-rewrite.xml",
+  "login.conf",
+  "perc-logging.ini",
+  "dts-realm.properties",
+  "dts-realm.xml",
+  "tomcat-users.xml",
+  "addThumbnailURL.properties",
+  "RequestHandlers.xml",
+  "activeassembly.xml",
+  "agentmanager.xml",
+  "compare.xml",
+  "globaltemplates.xml",
+  "jobhandler.xml",
+  "storedActions.xml",
+  "webservices.xml",
+  "mimemap.properties",
+  "sys_PackageConfiguration.xml",
+  "sys_DependencyMap.xml",
+  "sys_library_loader.xml",
+  "csmaps.xml",
+  "rw_processes.xml",
+  "sys_processes.xml",
+  "perc-context.properties",
+  "perc-form-processor.properties",
+  "perc-email.properties",
+  "perc-membership-services.properties",
+  "cacheManage.properties",
+  "perc-metadata-services.properties",
+  "perc-polls-services.properties",
+  "perc-encryption.properties",
+  "perc-secured-sections.properties",
+  ],
+  total: 3,
+  modifiedCount: 1,
+  pendingRestartCount: 0,
+  readOnlyCount: 1,
+  writableCount: 2,
+};
+
 const SECRET_ENTRY = {
   key: "auth.mail.password",
   displayName: "Auth mail password",
@@ -848,6 +961,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     // must re-mask it (defense in depth) so it can never render.
     const rawSecret = "raw-secret-must-never-render-9029";
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -898,6 +1019,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -1179,6 +1308,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   }) => {
     // Deterministic intercept: one ADMIN and one DEVELOPER entry on the wire.
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -1228,6 +1365,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       pendingRestart: true,
     };
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -1714,6 +1859,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     // explanation naming the source file. Writable peers keep enabled controls.
     const consoleErrors = watchConsole(page);
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -1847,6 +2000,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     // source files. Inspection of the TLS keystore password keeps edit controls disabled.
     const consoleErrors = watchConsole(page);
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -2008,6 +2169,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     // filter options, and a disabled editor naming the source file.
     const consoleErrors = watchConsole(page);
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -2266,6 +2435,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     // secrets masked, and the filters must offer the new categories and source files.
     const consoleErrors = watchConsole(page);
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -2535,6 +2712,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   }) => {
     const consoleErrors = watchConsole(page);
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -2665,6 +2850,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     // Read-only badge, and the filters must offer the new source files and categories.
     const consoleErrors = watchConsole(page);
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -2931,6 +3124,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     // (live-reload) entry on the wire, plus the detail payload for bindPort.
     const consoleErrors = watchConsole(page);
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -3218,6 +3419,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     const rawBackup = "raw-history-backup-secret-9121";
     const consoleErrors = watchConsole(page);
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -3773,6 +3982,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       restartRequiredSince: "2026-01-01T10:00:00Z",
     };
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -3915,6 +4132,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       CONTENT_CONNECTOR_SECRET_ENTRY,
     ];
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -4065,6 +4290,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       PERC_LOGGING_ENTRY,
     ];
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -4230,6 +4463,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       DEPENDENCY_MAP_ENTRY,
     ];
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -4409,6 +4650,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       LDAP_PWD_ENTRY,
     ];
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       if (route.request().method() !== "GET") {
         return route.continue();
       }
@@ -4589,6 +4838,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     const entries = [modifiedPort, CONSOLE_ENTRY, readonlyModified];
     let resetPosts = 0;
     await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
       const request = route.request();
       if (request.method() === "POST" && request.url().includes("/bindPort/reset")) {
         resetPosts += 1;
@@ -4764,5 +5021,72 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       timeout: 15_000,
     });
     await expect(page.getByTestId("perc-admin-shell")).toHaveCount(0);
+  });
+
+  test("server-driven facets populate filter options and pill counts (#9482)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    const catalogRequests = [];
+    const CUSTOM_FACETS = {
+      categories: ["CustomDomain", "Server"],
+      sourceFiles: ["custom.properties", "server.properties"],
+      total: 9,
+      modifiedCount: 4,
+      pendingRestartCount: 2,
+      readOnlyCount: 5,
+      writableCount: 4,
+    };
+    page.on("request", (request) => {
+      if (request.url().includes("/services/configcatalog")) {
+        catalogRequests.push(request.url());
+      }
+    });
+    await page.route("**/configcatalog**", async (route) => {
+      const url = route.request().url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(CUSTOM_FACETS),
+        });
+      }
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([{ ...PORT_ENTRY }]),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Server facets drive the dropdowns: a category/source absent from any TS constant appears.
+    await expect(
+      page.locator('#perc-config-category option[value="CustomDomain"]'),
+    ).toHaveCount(1, { timeout: 20_000 });
+    await expect(
+      page.locator('#perc-config-source option[value="custom.properties"]'),
+    ).toHaveCount(1);
+    // Summary counts render on the Show pills and browse toggles.
+    await expect(page.getByTestId("config-access-all")).toContainText("(9)");
+    await expect(page.getByTestId("config-access-writable")).toContainText("(4)");
+    await expect(page.getByTestId("config-access-readonly")).toContainText("(5)");
+
+    // Toggling Show/Read-only and Modified-only sends the server-side browse filter params.
+    await page.getByTestId("config-access-readonly").click();
+    await page.getByTestId("config-modified-only").check();
+    await expect
+      .poll(() => catalogRequests.some((url) => url.includes("readOnly=true")))
+      .toBe(true);
+    await expect
+      .poll(() => catalogRequests.some((url) => url.includes("modifiedOnly=true")))
+      .toBe(true);
+
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
   });
 });

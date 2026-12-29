@@ -27,6 +27,7 @@ import {
   exportConfigurationCatalogAudit,
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
+  getConfigurationCatalogFacets,
   importConfigurationCatalog,
   listConfigurationCatalog,
   listConfigurationCatalogAudit,
@@ -39,6 +40,8 @@ import {
   type ConfigurationCatalogAuditExportFormat,
   type ConfigurationCatalogAuditPage,
   type ConfigurationCatalogEntry,
+  type ConfigurationCatalogFacets,
+  type ConfigurationCatalogFilters,
   type ConfigurationCatalogHistoryEntry,
   type ConfigurationCatalogImportResult,
 } from "../../api/configcatalog";
@@ -51,43 +54,21 @@ import {
 import { ADMIN_MSG } from "../messages";
 
 /**
- * Catalog categories shipped in the Server/JVM domain (#9029 Slice 1; Diagnostics added #9067;
- * Cache added with the config.xml operational sections #9235; Datasources is the read-only
- * perc-datasources domain, #9122; HTTP/TLS, JVM and Shutdown are the read-only CMS Jetty
- * domains, #9236; Outbound is the read-only outbound security domain, #9237 — delivery
- * servers remain under the existing Publishing category; Assembly, Import and Licensing are
- * the #9268 remaining static categories, so every catalog category and all 152 static keys
- * are reachable from the filter; Audit, ObjectStore and Auth are the read-only
- * system/config operational domains, #9270; Tomcat is the read-only DTS Tomcat 11
- * configuration domain, #9271; Messaging is the read-only CMS Jetty Artemis MQ domain,
- * #9398).
+ * Category and source-file filter options are server-driven (#9482): fetched from
+ * {@code GET /services/configcatalog/facets} so adding a catalog category or discovered
+ * source file on the backend automatically appears here with no TypeScript list edit.
+ * When the facets request is unavailable, the options fall back to the distinct values
+ * present in the rows the server returned.
  */
-const CATEGORIES = [
-  "Server",
-  "Threading",
-  "Logging",
-  "Security",
-  "Publishing",
-  "Assembly",
-  "Import",
-  "Licensing",
-  "Session",
-  "Search",
-  "Cache",
-  "Diagnostics",
-  "Datasources",
-  "HTTP/TLS",
-  "JVM",
-  "Shutdown",
-  "Outbound",
-  "Audit",
-  "ObjectStore",
-  "Auth",
-  "Tomcat",
-  "Messaging",
-] as const;
 
 const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
+
+/** Distinct sorted non-blank option values (fallback when facets are unavailable). */
+function distinctSorted(values: Array<string | undefined>): string[] {
+  return Array.from(
+    new Set(values.filter((v): v is string => typeof v === "string" && v.trim() !== "")),
+  ).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
 
 /**
  * Writability browse filter (#9358): "all" shows every row the server returned,
@@ -146,105 +127,6 @@ function visibilityLabel(visibility: string | undefined): string {
   }
   return visibility ?? message(ADMIN_MSG.CONFIG_NOT_SET);
 }
-
-/**
- * Source-file filter values: the writable Server/JVM pair plus the read-only domains (#9122:
- * log4j2.xml + DTS perc-datasources; #9236: CMS Jetty perc-ds, installation.properties,
- * perc-ssl.xml and start.d ini files; #9237 outbound URL lists, proxy, delivery servers;
- * #9270: audit-log.properties, perc-auditlog.conf, rxlogger.properties,
- * objectstore.properties and authtypes.properties; #9271: DTS perc-catalina,
- * perc-security, per-service *-log4j2, and Tomcat 11 catalina.properties,
- * context.xml, server.xml, and log4j2-tomcat.xml; #9314: rxrepository.properties and
- * startupProcessManager.properties; #9357: tika-config.xml, featureset.xml,
- * stylesheetCleanupFilter.xml, sys_createTranslations.properties and
- * contentconnector.xml; #9398: broker.xml, perc-mq.xml, jetty-rewrite.xml,
- * login.conf and perc-logging.ini; #9399: dts-realm.properties, dts-realm.xml,
- * tomcat-users.xml, addThumbnailURL.properties, RequestHandlers.xml, the
- * requestHandlers/*.xml files, mimemap.properties, sys_PackageConfiguration.xml,
- * sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml
- * and sys_processes.xml; #9480: DTS service-webapp perc-context.properties,
- * perc-form-processor.properties, perc-email.properties,
- * perc-membership-services.properties, cacheManage.properties,
- * perc-metadata-services.properties and perc-polls-services.properties, plus CMS
- * secure-webapp perc-email.properties, perc-encryption.properties and
- * perc-secured-sections.properties).
- */
-const SOURCE_FILES = [
-  "server.properties",
-  "config.xml",
-  "log4j2.xml",
-  "perc-datasources.properties",
-  "perc-datasources.xml",
-  "perc-ds.properties",
-  "perc-ds.xml",
-  "installation.properties",
-  "perc-ssl.xml",
-  "jvm.ini",
-  "perc.ini",
-  "shutdown.ini",
-  "allowedUrls.properties",
-  "blockedUrls.properties",
-  "proxy-config.xml",
-  "delivery-servers.xml",
-  "audit-log.properties",
-  "perc-auditlog.conf",
-  "rxlogger.properties",
-  "objectstore.properties",
-  "authtypes.properties",
-  "perc-catalina.properties",
-  "perc-security.properties",
-  "caching-log4j2.xml",
-  "comments-log4j2.xml",
-  "feeds-log4j2.xml",
-  "forms-log4j2.xml",
-  "membership-log4j2.xml",
-  "metadata-log4j2.xml",
-  "polls-log4j2.xml",
-  "catalina.properties",
-  "context.xml",
-  "server.xml",
-  "log4j2-tomcat.xml",
-  "rxrepository.properties",
-  "startupProcessManager.properties",
-  "tika-config.xml",
-  "featureset.xml",
-  "stylesheetCleanupFilter.xml",
-  "sys_createTranslations.properties",
-  "contentconnector.xml",
-  "broker.xml",
-  "perc-mq.xml",
-  "jetty-rewrite.xml",
-  "login.conf",
-  "perc-logging.ini",
-  "dts-realm.properties",
-  "dts-realm.xml",
-  "tomcat-users.xml",
-  "addThumbnailURL.properties",
-  "RequestHandlers.xml",
-  "activeassembly.xml",
-  "agentmanager.xml",
-  "compare.xml",
-  "globaltemplates.xml",
-  "jobhandler.xml",
-  "storedActions.xml",
-  "webservices.xml",
-  "mimemap.properties",
-  "sys_PackageConfiguration.xml",
-  "sys_DependencyMap.xml",
-  "sys_library_loader.xml",
-  "csmaps.xml",
-  "rw_processes.xml",
-  "sys_processes.xml",
-  "perc-context.properties",
-  "perc-form-processor.properties",
-  "perc-email.properties",
-  "perc-membership-services.properties",
-  "cacheManage.properties",
-  "perc-metadata-services.properties",
-  "perc-polls-services.properties",
-  "perc-encryption.properties",
-  "perc-secured-sections.properties",
-] as const;
 
 const inputStyle: React.CSSProperties = {
   padding: "6px 10px",
@@ -436,14 +318,14 @@ function initialEditValue(entry: ConfigurationCatalogEntry): string {
 /**
  * Admin/Developer Configuration browser with typed edits (#9029 Slices 1–2, Server/JVM domain)
  * plus the redacted JSON export button (Slice 3, #9068).
- * Search/filter server-side (`q`/`category`/`sourceFile`), inspect via the detail endpoint,
- * modified-from-default applied client-side over the returned rows. The detail panel carries an
- * inline typed editor: saves are validated server-side (400 surfaces inline, nothing written),
- * secret fields start blank meaning "keep the stored secret", and restart-required edits raise a
- * pending-restart banner distinguishing them from live-reload keys. Browse filters are
- * server-side search/category/source-file plus client-side modified, visibility, and the
- * #9358 Show (All/Writable/Read-only) pills with Pending-restart-only toggle and Clear
- * filters reset.
+ * Search/filter server-side (`q`/`category`/`sourceFile`), inspect via the detail endpoint.
+ * The detail panel carries an inline typed editor: saves are validated server-side (400 surfaces
+ * inline, nothing written), secret fields start blank meaning "keep the stored secret", and
+ * restart-required edits raise a pending-restart banner distinguishing them from live-reload
+ * keys. Browse filters are server-side: search/category/source-file plus the #9482
+ * modifiedOnly/pendingRestart/readOnly/visibility query params, with the #9358 Show
+ * (All/Writable/Read-only) pills and Clear filters reset. Category/source-file dropdown options
+ * and pill counts are server-driven from `GET /services/configcatalog/facets` (#9482).
  */
 export const ConfigurationCatalogSection: React.FC = () => {
   const [query, setQuery] = useState("");
@@ -453,6 +335,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [visibility, setVisibility] = useState("");
   const [accessFilter, setAccessFilter] = useState<AccessFilter>("all");
   const [pendingRestartOnly, setPendingRestartOnly] = useState(false);
+  // Server-driven catalog facets (#9482): category/source filter options + pill counts.
+  const [facets, setFacets] = useState<ConfigurationCatalogFacets | null>(null);
   const [entries, setEntries] = useState<ConfigurationCatalogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -529,25 +413,223 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // from a previous filter or pagination request must never overwrite the current page.
   const auditLoadGen = useRef(0);
 
-  // `overrides` lets Clear filters (#9358) reload with cleared server params in the
-  // same tick it resets the draft state, instead of reading the stale closure values.
+  // Facet-load generation (#9482): overlapping facet requests (mount + post-write refresh)
+  // must not let an older response overwrite newer counts.
+  const facetsLoadGen = useRef(0);
+
+  // Server-driven browse facets (#9482): a failure is non-fatal — the dropdowns fall back to
+  // distinct values from the returned rows and the counts simply hide.
+  const loadFacets = useCallback(async () => {
+    const gen = ++facetsLoadGen.current;
+    try {
+      const result = await getConfigurationCatalogFacets();
+      if (result && gen === facetsLoadGen.current) {
+        setFacets(result);
+      }
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      // Facets are a convenience overlay; keep previous/entry-derived options on failure.
+    }
+  }, []);
+
+  // Catalog-load generation (#9482): browse-filter toggles trigger reloads in quick succession,
+  // so a stale/late response must never overwrite the latest filtered result.
+  const catalogLoadGen = useRef(0);
+
+  // Write generation + latest write results (#9482): a browse filter request that started
+  // before a write completed can return a pre-write snapshot; the load path overlays any
+  // newer write result so a completed save/rollback/reset is never erased by a late response.
+  const catalogWriteSeq = useRef(0);
+  const recentWriteResults = useRef<
+    Map<string, { seq: number; entry: ConfigurationCatalogEntry }>
+  >(new Map());
+
+  // Snapshot of the latest applied catalog filters (the filters the current row set reflects).
+  // Write reconciliation reads this ref — never draft form values — so an unsubmitted search
+  // draft or a filter toggled while a write is in flight cannot drop a row from the table.
+  const appliedCatalogFilters = useRef<{
+    query: string;
+    category: string;
+    sourceFile: string;
+    modifiedOnly: boolean;
+    visibility: string;
+    accessFilter: AccessFilter;
+    pendingRestartOnly: boolean;
+  }>({
+    query: "",
+    category: "",
+    sourceFile: "",
+    modifiedOnly: false,
+    visibility: "",
+    accessFilter: "all",
+    pendingRestartOnly: false,
+  });
+
+  // Whether an entry returned by a write still matches the latest applied server-side filters
+  // (#9482): writes can change modified/pending state, so the filtered row set is reconciled
+  // locally using the applied filter snapshot (never draft form values) instead of refetching
+  // (which would race the pending write detail update).
+  const matchesActiveEntryFilters = useCallback(
+    (entry: ConfigurationCatalogEntry): boolean => {
+      const applied = appliedCatalogFilters.current;
+      if (applied.modifiedOnly && entry.modifiedFromDefault !== true) {
+        return false;
+      }
+      if (applied.pendingRestartOnly && entry.pendingRestart !== true) {
+        return false;
+      }
+      if (applied.accessFilter === "readonly" && entry.readOnly !== true) {
+        return false;
+      }
+      if (applied.accessFilter === "writable" && entry.readOnly === true) {
+        return false;
+      }
+      if (applied.visibility && entry.visibility !== applied.visibility) {
+        return false;
+      }
+      const q = applied.query.trim().toLowerCase();
+      if (q) {
+        const matchesQuery = [
+          entry.key,
+          entry.displayName,
+          entry.description,
+          entry.category,
+          entry.sourceFile,
+        ].some((value) => typeof value === "string" && value.toLowerCase().includes(q));
+        if (!matchesQuery) {
+          return false;
+        }
+      }
+      if (
+        applied.category &&
+        (entry.category ?? "").toLowerCase() !== applied.category.toLowerCase()
+      ) {
+        return false;
+      }
+      if (
+        applied.sourceFile &&
+        (entry.sourceFile ?? "").toLowerCase() !== applied.sourceFile.toLowerCase()
+      ) {
+        return false;
+      }
+      return true;
+    },
+    [],
+  );
+
+  // `overrides` lets toggle handlers and Clear filters (#9358/#9482) reload with the new server
+  // params in the same tick they update state, instead of reading stale closure values.
   const load = useCallback(
-    async (overrides?: { query?: string; category?: string; sourceFile?: string }) => {
+    async (overrides?: {
+      query?: string;
+      category?: string;
+      sourceFile?: string;
+      modifiedOnly?: boolean;
+      visibility?: string;
+      accessFilter?: AccessFilter;
+      pendingRestartOnly?: boolean;
+    }) => {
+      const gen = ++catalogLoadGen.current;
+      const loadWriteSeq = catalogWriteSeq.current;
       setLoading(true);
       setError(null);
       setForbidden(false);
       try {
-        const result = await listConfigurationCatalog({
-          query: overrides?.query ?? query,
-          category: (overrides?.category ?? category) || undefined,
-          sourceFile: (overrides?.sourceFile ?? sourceFile) || undefined,
-        });
-        setEntries(result);
-        setPendingRestartKeys(
-          result.filter((e) => e.pendingRestart && e.key).map((e) => e.key as string),
+        const nextQuery = overrides?.query ?? query;
+        const nextCategory = overrides?.category ?? category;
+        const nextSourceFile = overrides?.sourceFile ?? sourceFile;
+        const nextModifiedOnly = overrides?.modifiedOnly ?? modifiedOnly;
+        const nextVisibility = overrides?.visibility ?? visibility;
+        const nextAccessFilter = overrides?.accessFilter ?? accessFilter;
+        const nextPendingRestartOnly = overrides?.pendingRestartOnly ?? pendingRestartOnly;
+        appliedCatalogFilters.current = {
+          query: nextQuery,
+          category: nextCategory,
+          sourceFile: nextSourceFile,
+          modifiedOnly: nextModifiedOnly,
+          visibility: nextVisibility,
+          accessFilter: nextAccessFilter,
+          pendingRestartOnly: nextPendingRestartOnly,
+        };
+        // Server-side browse filters (#9482): active toggles are sent to GET /configcatalog;
+        // inactive filters are omitted from the query string.
+        const filters: ConfigurationCatalogFilters = {
+          query: nextQuery,
+          category: nextCategory || undefined,
+          sourceFile: nextSourceFile || undefined,
+        };
+        if (nextModifiedOnly) {
+          filters.modifiedOnly = true;
+        }
+        if (nextPendingRestartOnly) {
+          filters.pendingRestart = true;
+        }
+        if (nextAccessFilter !== "all") {
+          filters.readOnly = nextAccessFilter === "readonly";
+        }
+        if (nextVisibility) {
+          filters.visibility = nextVisibility;
+        }
+        const result = await listConfigurationCatalog(filters);
+        if (gen !== catalogLoadGen.current) {
+          return;
+        }
+        // Overlay write results that completed while this request was in flight (#9482).
+        const writesDuringLoad = Array.from(recentWriteResults.current.values()).filter(
+          (write) => write.seq > loadWriteSeq,
         );
+        let effectiveEntries = result;
+        if (writesDuringLoad.length > 0) {
+          const byKey = new Map(result.map((entry) => [entry.key, entry]));
+          for (const write of writesDuringLoad) {
+            const written = write.entry;
+            if (!written.key) {
+              continue;
+            }
+            if (matchesActiveEntryFilters(written)) {
+              byKey.set(written.key, written);
+            } else {
+              byKey.delete(written.key);
+            }
+          }
+          effectiveEntries = Array.from(byKey.values());
+        }
+        setEntries(effectiveEntries);
+        // Pending-restart banner state must survive filtered browse responses (#9482): a
+        // Show=Read-only or Modified-only request legitimately omits pending writable keys,
+        // but the restart warning still applies. Only an unfiltered catalog response replaces
+        // the key set; filtered responses merge new pending keys into the existing set.
+        const pendingKeysFromResult = effectiveEntries
+          .filter((e) => e.pendingRestart && e.key)
+          .map((e) => e.key as string);
+        const unfilteredRequest =
+          !filters.query?.trim() &&
+          !filters.category &&
+          !filters.sourceFile &&
+          !filters.modifiedOnly &&
+          !filters.pendingRestart &&
+          filters.readOnly === undefined &&
+          !filters.visibility;
+        if (unfilteredRequest) {
+          setPendingRestartKeys(pendingKeysFromResult);
+        } else {
+          setPendingRestartKeys((prev) => {
+            const next = [...prev];
+            for (const pendingKey of pendingKeysFromResult) {
+              if (!next.includes(pendingKey)) {
+                next.push(pendingKey);
+              }
+            }
+            return next;
+          });
+        }
       } catch (err) {
         if (isSessionRedirectError(err)) {
+          return;
+        }
+        if (gen !== catalogLoadGen.current) {
           return;
         }
         if (err instanceof ConfigurationCatalogForbiddenError) {
@@ -557,16 +639,29 @@ export const ConfigurationCatalogSection: React.FC = () => {
           setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
         }
       } finally {
-        setLoading(false);
+        if (gen === catalogLoadGen.current) {
+          setLoading(false);
+        }
       }
     },
-    [query, category, sourceFile],
+    [
+      query,
+      category,
+      sourceFile,
+      modifiedOnly,
+      visibility,
+      accessFilter,
+      pendingRestartOnly,
+      matchesActiveEntryFilters,
+    ],
   );
 
   useEffect(() => {
     void load();
+    void loadFacets();
     // Load once on mount with the initial (blank) filters; later loads are
-    // driven by the Refresh/Search controls so typing does not refetch per keystroke.
+    // driven by the Refresh/Search controls and browse-filter toggles so typing
+    // does not refetch per keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -581,13 +676,21 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setVisibility("");
     setAccessFilter("all");
     setPendingRestartOnly(false);
-    void load({ query: "", category: "", sourceFile: "" });
+    void load({
+      query: "",
+      category: "",
+      sourceFile: "",
+      modifiedOnly: false,
+      visibility: "",
+      accessFilter: "all",
+      pendingRestartOnly: false,
+    });
   }, [load]);
 
-  // Visibility filter is client-side over the returned rows: the server already withholds
-  // ADMIN entries from non-Admin Designer callers (#9067); for Admins it narrows the browse.
-  // The #9358 access (writable/read-only) and pending-restart-only filters ride the same
-  // client-side narrowing over the returned rows (absent readOnly counts as writable).
+  // The server applies the browse filters (#9482: modifiedOnly/pendingRestart/readOnly/
+  // visibility are sent to GET /configcatalog). This same-predicate guard keeps the UI
+  // immediately consistent over the returned rows (absent readOnly counts as writable) and
+  // never widens what the server/RBAC returned.
   const visibleEntries = useMemo(
     () =>
       entries.filter(
@@ -599,6 +702,17 @@ export const ConfigurationCatalogSection: React.FC = () => {
           (!pendingRestartOnly || e.pendingRestart === true),
       ),
     [entries, modifiedOnly, visibility, accessFilter, pendingRestartOnly],
+  );
+
+  // Server-driven filter options (#9482): facets first, falling back to the distinct values in
+  // the rows the server returned when the facets endpoint is unavailable.
+  const categoryOptions = useMemo(
+    () => (facets ? facets.categories : distinctSorted(entries.map((e) => e.category))),
+    [facets, entries],
+  );
+  const sourceFileOptions = useMemo(
+    () => (facets ? facets.sourceFiles : distinctSorted(entries.map((e) => e.sourceFile))),
+    [facets, entries],
   );
 
   const resetHistory = useCallback(() => {
@@ -653,16 +767,41 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // admin has since closed the detail or inspected another key. Detail /
   // editor application stays in applyUpdatedEntry, gated by callers on the
   // inspection generation still being current.
-  const applyUpdatedEntryToCatalog = useCallback((updated: ConfigurationCatalogEntry) => {
-    setEntries((prev) =>
-      prev.map((e) => (e.key === updated.key ? { ...e, ...updated } : e)),
-    );
-    if (updated.pendingRestart && updated.key) {
-      setPendingRestartKeys((prev) =>
-        prev.includes(updated.key as string) ? prev : [...prev, updated.key as string],
-      );
-    }
-  }, []);
+  const applyUpdatedEntryToCatalog = useCallback(
+    (updated: ConfigurationCatalogEntry) => {
+      if (updated.key) {
+        recentWriteResults.current.set(updated.key, {
+          seq: ++catalogWriteSeq.current,
+          entry: updated,
+        });
+      }
+      setEntries((prev) => {
+        const exists = prev.some((e) => e.key === updated.key);
+        const included = matchesActiveEntryFilters(updated);
+        if (exists) {
+          if (!included) {
+            return prev.filter((e) => e.key !== updated.key);
+          }
+          return prev.map((e) => (e.key === updated.key ? { ...e, ...updated } : e));
+        }
+        // Reconcile a write that makes a previously filtered-out key match the active filters
+        // (for example saving a value while Modified-only is on).
+        return included ? [...prev, updated] : prev;
+      });
+      if (updated.key) {
+        if (updated.pendingRestart) {
+          setPendingRestartKeys((prev) =>
+            prev.includes(updated.key as string) ? prev : [...prev, updated.key as string],
+          );
+        } else {
+          setPendingRestartKeys((prev) => prev.filter((k) => k !== updated.key));
+        }
+      }
+      // Writes change modified/pending counts: refresh the server-driven pill counts (#9482).
+      void loadFacets();
+    },
+    [loadFacets, matchesActiveEntryFilters],
+  );
 
   const applyUpdatedEntry = useCallback(
     (updated: ConfigurationCatalogEntry) => {
@@ -1003,7 +1142,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
       setImportResult(result);
       setImportConfirming(false);
       setImportSuccess(message(ADMIN_MSG.CONFIG_IMPORT_APPLIED, [result.appliedCount]));
-      await load();
+      // Reload with the LATEST applied filter snapshot (#9482): filters toggled while the
+      // import was in flight must win over this callback's captured state values.
+      await load({ ...appliedCatalogFilters.current });
+      void loadFacets();
       if (result.restartRequiredKeys.length > 0) {
         setPendingRestartKeys((prev) => {
           const next = [...prev];
@@ -1030,7 +1172,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setImportApplying(false);
     }
-  }, [importText, load]);
+  }, [importText, load, loadFacets]);
 
   const rollbackEdit = useCallback(async () => {
     if (!selected?.key || selected.readOnly || writeBusy) {
@@ -1239,6 +1381,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         onSubmit={(e) => {
           e.preventDefault();
           void load();
+          void loadFacets();
         }}
       >
         <div>
@@ -1267,7 +1410,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
             onChange={(e) => setCategory(e.target.value)}
           >
             <option value="">{message(ADMIN_MSG.CONFIG_CATEGORY_ALL)}</option>
-            {CATEGORIES.map((c) => (
+            {categoryOptions.map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>
@@ -1286,7 +1429,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
             onChange={(e) => setSourceFile(e.target.value)}
           >
             <option value="">{message(ADMIN_MSG.CONFIG_SOURCE_ALL)}</option>
-            {SOURCE_FILES.map((s) => (
+            {sourceFileOptions.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
@@ -1302,7 +1445,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
             data-testid="config-visibility-filter"
             style={inputStyle}
             value={visibility}
-            onChange={(e) => setVisibility(e.target.value)}
+            onChange={(e) => {
+              const nextVisibility = e.target.value;
+              setVisibility(nextVisibility);
+              void load({ visibility: nextVisibility });
+            }}
           >
             <option value="">{message(ADMIN_MSG.CONFIG_VISIBILITY_ALL)}</option>
             {VISIBILITY_OPTIONS.filter(Boolean).map((v) => (
@@ -1326,9 +1473,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
             type="checkbox"
             data-testid="config-modified-only"
             checked={modifiedOnly}
-            onChange={(e) => setModifiedOnly(e.target.checked)}
+            onChange={(e) => {
+              const nextModifiedOnly = e.target.checked;
+              setModifiedOnly(nextModifiedOnly);
+              void load({ modifiedOnly: nextModifiedOnly });
+            }}
           />
           {message(ADMIN_MSG.CONFIG_MODIFIED_ONLY)}
+          {facets ? ` (${facets.modifiedCount})` : ""}
         </label>
         <div
           role="group"
@@ -1344,27 +1496,39 @@ export const ConfigurationCatalogSection: React.FC = () => {
             data-testid="config-access-all"
             aria-pressed={accessFilter === "all"}
             style={pillStyleFor(accessFilter === "all")}
-            onClick={() => setAccessFilter("all")}
+            onClick={() => {
+              setAccessFilter("all");
+              void load({ accessFilter: "all" });
+            }}
           >
             {message(ADMIN_MSG.CONFIG_ACCESS_ALL)}
+            {facets ? ` (${facets.total})` : ""}
           </button>
           <button
             type="button"
             data-testid="config-access-writable"
             aria-pressed={accessFilter === "writable"}
             style={pillStyleFor(accessFilter === "writable")}
-            onClick={() => setAccessFilter("writable")}
+            onClick={() => {
+              setAccessFilter("writable");
+              void load({ accessFilter: "writable" });
+            }}
           >
             {message(ADMIN_MSG.CONFIG_ACCESS_WRITABLE)}
+            {facets ? ` (${facets.writableCount})` : ""}
           </button>
           <button
             type="button"
             data-testid="config-access-readonly"
             aria-pressed={accessFilter === "readonly"}
             style={pillStyleFor(accessFilter === "readonly")}
-            onClick={() => setAccessFilter("readonly")}
+            onClick={() => {
+              setAccessFilter("readonly");
+              void load({ accessFilter: "readonly" });
+            }}
           >
             {message(ADMIN_MSG.CONFIG_READ_ONLY)}
+            {facets ? ` (${facets.readOnlyCount})` : ""}
           </button>
         </div>
         <label
@@ -1381,15 +1545,19 @@ export const ConfigurationCatalogSection: React.FC = () => {
             type="checkbox"
             data-testid="config-pending-restart-only"
             checked={pendingRestartOnly}
-            onChange={(e) => setPendingRestartOnly(e.target.checked)}
+            onChange={(e) => {
+              const nextPendingRestartOnly = e.target.checked;
+              setPendingRestartOnly(nextPendingRestartOnly);
+              void load({ pendingRestartOnly: nextPendingRestartOnly });
+            }}
           />
           {message(ADMIN_MSG.CONFIG_PENDING_RESTART_ONLY)}
+          {facets ? ` (${facets.pendingRestartCount})` : ""}
         </label>
         <button
           type="button"
           data-testid="config-clear-filters"
           style={buttonStyle}
-          disabled={loading}
           onClick={clearFilters}
         >
           {message(ADMIN_MSG.CONFIG_CLEAR_FILTERS)}
@@ -1760,7 +1928,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 disabled={auditLoading}
               >
                 <option value="">{message(ADMIN_MSG.CONFIG_SOURCE_ALL)}</option>
-                {SOURCE_FILES.map((s) => (
+                {sourceFileOptions.map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -1961,7 +2129,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         </p>
       )}
 
-      {loading ? (
+      {loading && entries.length === 0 ? (
         <p data-testid="config-catalog-loading">{message(ADMIN_MSG.CONFIG_LOADING)}</p>
       ) : visibleEntries.length === 0 ? (
         <>
