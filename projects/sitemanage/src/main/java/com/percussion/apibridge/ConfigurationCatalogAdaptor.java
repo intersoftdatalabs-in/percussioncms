@@ -1308,6 +1308,12 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     return Math.min(limit, AUDIT_MAX_LIMIT);
   }
 
+  /**
+   * Whether {@code entry} satisfies every set audit filter (#9167; formerly cognitive 21). Filters
+   * are evaluated in key/actor/source/action/timestamp order with the same semantics as the former
+   * inline ladder: exact key match, trimmed case-insensitive actor/source/action match, and an
+   * inclusive timestamp range that an unreadable stored timestamp cannot satisfy.
+   */
   private static boolean matchesAuditFilters(
       ConfigurationCatalogAuditEntry entry,
       String keyFilter,
@@ -1316,37 +1322,52 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       String actionFilter,
       Instant since,
       Instant until) {
-    if (keyFilter != null && !keyFilter.equals(entry.getKey())) {
+    if (!matchesExactFilter(keyFilter, entry.getKey())) {
       return false;
     }
-    if (actorFilter != null
-        && (entry.getActor() == null || !actorFilter.equalsIgnoreCase(entry.getActor().trim()))) {
+    if (!matchesTrimmedIgnoreCaseFilter(actorFilter, entry.getActor())) {
       return false;
     }
-    if (sourceFilter != null
-        && (entry.getSourceFile() == null
-            || !sourceFilter.equalsIgnoreCase(entry.getSourceFile().trim()))) {
+    if (!matchesTrimmedIgnoreCaseFilter(sourceFilter, entry.getSourceFile())) {
       return false;
     }
-    if (actionFilter != null
-        && (entry.getAction() == null
-            || !actionFilter.equalsIgnoreCase(entry.getAction().trim()))) {
+    if (!matchesTrimmedIgnoreCaseFilter(actionFilter, entry.getAction())) {
       return false;
     }
-    if (since != null || until != null) {
-      Instant ts = parseStoredInstant(entry.getTimestamp());
-      if (ts == null) {
-        // A row with an unreadable timestamp cannot satisfy an explicit date range.
-        return false;
-      }
-      if (since != null && ts.isBefore(since)) {
-        return false;
-      }
-      if (until != null && ts.isAfter(until)) {
-        return false;
-      }
+    return matchesAuditTimestampRange(entry.getTimestamp(), since, until);
+  }
+
+  /** Exact-match filter: an unset ({@code null}) filter passes; otherwise {@code equals}. */
+  private static boolean matchesExactFilter(String filter, String value) {
+    return filter == null || filter.equals(value);
+  }
+
+  /**
+   * Trimmed case-insensitive filter (actor/source/action): an unset filter passes; a set filter
+   * never matches a {@code null} stored value. The stored value is trimmed before comparison;
+   * the filter is compared as supplied (callers pre-trim it).
+   */
+  private static boolean matchesTrimmedIgnoreCaseFilter(String filter, String value) {
+    return filter == null || (value != null && filter.equalsIgnoreCase(value.trim()));
+  }
+
+  /**
+   * Timestamp-range filter: no bounds always passes; with any bound set, an unreadable stored
+   * timestamp cannot satisfy the range, and {@code since}/{@code until} are inclusive bounds
+   * (a timestamp exactly on a bound passes, as {@code isBefore}/{@code isAfter} are strict).
+   */
+  private static boolean matchesAuditTimestampRange(String timestamp, Instant since, Instant until) {
+    if (since == null && until == null) {
+      return true;
     }
-    return true;
+    Instant ts = parseStoredInstant(timestamp);
+    if (ts == null) {
+      return false;
+    }
+    if (since != null && ts.isBefore(since)) {
+      return false;
+    }
+    return until == null || !ts.isAfter(until);
   }
 
   private static Instant parseStoredInstant(String raw) {
