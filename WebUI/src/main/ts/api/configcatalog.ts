@@ -210,6 +210,34 @@ export type ConfigurationCatalogFilters = {
   query?: string;
   category?: string;
   sourceFile?: string;
+  /**
+   * Server-side browse filters (#9482): true keeps only entries modified from the shipped
+   * default; undefined/false adds no restriction.
+   */
+  modifiedOnly?: boolean;
+  /**
+   * Tri-state pending-restart filter (#9482): true = only pending restart, false = only entries
+   * not pending restart, undefined = all.
+   */
+  pendingRestart?: boolean;
+  /**
+   * Tri-state read-only filter (#9482): true = only read-only discovery entries, false = only
+   * writable entries, undefined = all.
+   */
+  readOnly?: boolean;
+  /** Primary visibility filter ({@code ADMIN} or {@code DEVELOPER}); blank/undefined = all. */
+  visibility?: string;
+};
+
+/** Server-driven browse facets returned by {@code GET /configcatalog/facets} (#9482). */
+export type ConfigurationCatalogFacets = {
+  categories: string[];
+  sourceFiles: string[];
+  total: number;
+  modifiedCount: number;
+  pendingRestartCount: number;
+  readOnlyCount: number;
+  writableCount: number;
 };
 
 /** Thrown when a typed write value fails server validation (HTTP 400; nothing was written). */
@@ -365,6 +393,21 @@ function filterSuffix(filters: ConfigurationCatalogFilters): string {
   if (sourceFile) {
     params.set("sourceFile", sourceFile);
   }
+  // Server-side browse filters (#9482). modifiedOnly is a "only" flag so only `true` is sent;
+  // pendingRestart/readOnly are tri-state and sent whenever explicitly set.
+  if (filters.modifiedOnly === true) {
+    params.set("modifiedOnly", "true");
+  }
+  if (filters.pendingRestart !== undefined) {
+    params.set("pendingRestart", String(filters.pendingRestart));
+  }
+  if (filters.readOnly !== undefined) {
+    params.set("readOnly", String(filters.readOnly));
+  }
+  const visibility = filters.visibility?.trim();
+  if (visibility) {
+    params.set("visibility", visibility);
+  }
   return params.toString();
 }
 
@@ -376,6 +419,60 @@ export async function listConfigurationCatalog(
   try {
     const payload = await get<unknown>(url);
     return asConfigurationCatalogList(payload);
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+function countField(value: unknown): number {
+  const parsed = numberField(value);
+  return parsed !== undefined && parsed >= 0 ? Math.floor(parsed) : 0;
+}
+
+/**
+ * Coerce a facets wire payload (#9482, never throws on junk). Tolerates the CXF/Jackson root wrap
+ * ({@code ConfigurationCatalogFacets}) and single-string list unwrapping; unknown/junk fields
+ * degrade to empty lists and zero counts.
+ */
+export function asConfigurationCatalogFacets(value: unknown): ConfigurationCatalogFacets {
+  const rec = asRecord(value);
+  if (!rec) {
+    return {
+      categories: [],
+      sourceFiles: [],
+      total: 0,
+      modifiedCount: 0,
+      pendingRestartCount: 0,
+      readOnlyCount: 0,
+      writableCount: 0,
+    };
+  }
+  const inner =
+    asRecord(rec.ConfigurationCatalogFacets) ?? asRecord(rec.configurationCatalogFacets);
+  const body = inner ?? rec;
+  const categories = stringList(body.categories).filter((c) => c.trim() !== "");
+  const sourceFiles = stringList(body.sourceFiles).filter((s) => s.trim() !== "");
+  return {
+    categories,
+    sourceFiles,
+    total: countField(body.total),
+    modifiedCount: countField(body.modifiedCount),
+    pendingRestartCount: countField(body.pendingRestartCount),
+    readOnlyCount: countField(body.readOnlyCount),
+    writableCount: countField(body.writableCount),
+  };
+}
+
+/**
+ * Fetch the server-driven browse facets (#9482): distinct visible categories/source files and
+ * summary counts for the configuration catalog's filter controls and pill counts.
+ * {@code GET /services/configcatalog/facets}. RBAC is enforced server-side (403 →
+ * {@link ConfigurationCatalogForbiddenError}).
+ */
+export async function getConfigurationCatalogFacets(): Promise<ConfigurationCatalogFacets> {
+  try {
+    const payload = await get<unknown>(`${PATHS.CONFIG_CATALOG}/facets`);
+    return asConfigurationCatalogFacets(payload);
   } catch (err) {
     rethrowMapped(err);
   }

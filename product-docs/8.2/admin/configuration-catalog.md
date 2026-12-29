@@ -107,21 +107,30 @@ detail panel repeats it, so you can see at a glance who can see a key.
 
 - **Search** matches key, display name, description, category, and source
   file. **Category**, **Source file**, and **Visibility** (All / Admin /
-  Developer) filters narrow the list further; the visibility filter works
-  over the rows the server returned for your role (Designer callers never
-  receive Admin rows to filter). The **Category** filter offers every catalog
-  category — including **Assembly**, **Import**, and **Licensing** (#9268) —
-  so all 152 static Server/JVM keys are reachable by category as well as
-  search. **Modified from default only** shows only keys whose live value
-  differs from the shipped default. The **Show** pills (**All** /
-  **Writable** / **Read-only**, #9358) isolate editable keys from the
-  read-only discovery rows, and **Pending restart only** shows just the
-  keys that were edited for a restart and have not taken effect yet; like
-  **Visibility**, both work over the rows the server returned for your
-  role. **Clear filters** resets the search text, category, source file,
-  visibility, modified, access, and pending-restart filters and reloads
-  the full catalog — it is also offered from the empty-results message
-  when no rows match the current filters.
+  Developer) filters narrow the list further. The **Category** and
+  **Source file** dropdown options are **server-driven** (#9482): the screen
+  reads `GET /services/configcatalog/facets` at open time, so adding a config
+  category or a read-only source file on the backend automatically appears in
+  the dropdowns with no UI list edit. The **Category** filter offers every
+  catalog category — including **Assembly**, **Import**, and **Licensing**
+  (#9268) — so all static Server/JVM keys are reachable by category as well
+  as search. **Modified from default only** shows only keys whose live value
+  differs from the shipped default; **Show** (**All** / **Writable** /
+  **Read-only**, #9358) isolates editable keys from the read-only discovery
+  rows; and **Pending restart only** shows just the keys that were edited for
+  a restart and have not taken effect yet. All four browse filters are applied
+  **server-side** (`modifiedOnly`, `pendingRestart`, `readOnly`, and
+  `visibility` query parameters on `GET /services/configcatalog`) and combine
+  with the search text, category, and source-file filters while preserving the
+  role visibility rules — a Designer-only caller never receives Admin rows
+  even when requesting `visibility=ADMIN`. The facets response's summary counts
+  (`total`, `modifiedCount`, `pendingRestartCount`, `readOnlyCount`,
+  `writableCount`) are shown next to the **All** / **Writable** / **Read-only**
+  pills and the **Modified from default only** / **Pending restart only**
+  toggles for the full catalog visible to your role. **Clear filters** resets
+  the search text, category, source file, visibility, modified, access, and
+  pending-restart filters and reloads the full catalog — it is also offered
+  from the empty-results message when no rows match the current filters.
 - Select a key to inspect its detail: current and default values, data
   type, visibility, restart behavior, and secret state, and to edit it.
 - The **Restart** column flags each key as *Restart required* or *No
@@ -1073,7 +1082,24 @@ REST (secrets masked in every response):
   keystore/truststore/key-manager and Tomcat `keystorePass` passphrases, the
   Jetty and Tomcat shutdown secrets, password-named XML keys/attributes, and
   credential-bearing values are masked, and JDBC and connection URLs are
-  credential-free host summaries.
+  credential-free host summaries. The optional server-side browse filters
+  (#9482) combine with `q`/`category`/`sourceFile`:
+  `modifiedOnly=true` (only entries differing from the shipped default),
+  `pendingRestart=true|false` (only pending restart / only not pending),
+  `readOnly=true|false` (only read-only discovery entries / only writable
+  entries), and `visibility=ADMIN|DEVELOPER` (case-insensitive primary
+  visibility; any other value is 400). Invalid booleans are 400. The filters
+  never bypass RBAC: Designer-only callers still receive only `DEVELOPER`
+  entries (an explicit `visibility=ADMIN` returns an empty list rather than
+  Admin rows).
+- `GET /services/configcatalog/facets` (#9482) — Admin or Designer role
+  required. Returns the server-driven browse facets for the caller's visible
+  catalog: `categories` (distinct visible categories sorted
+  case-insensitively), `sourceFiles` (distinct visible source files sorted
+  case-insensitively), and summary counts `total`, `modifiedCount`,
+  `pendingRestartCount`, `readOnlyCount`, and `writableCount` over the full
+  visible catalog (not narrowed by browse filters). A Designer-only caller's
+  facets are derived only from `DEVELOPER`-visibility entries.
 - `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties>`
   — **redacted JSON download** of the filtered catalog as
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`

@@ -787,15 +787,49 @@ final class ConfigurationCatalog {
    */
   static List<Definition> filter(
       List<Definition> definitions, String query, String category, String sourceFile) {
+    return filter(definitions, query, category, sourceFile, null, null);
+  }
+
+  /**
+   * Filter a combined definition set by free text, exact category/source file, primary
+   * visibility, and read-only tri-state (#9482). All text comparisons are case-insensitive;
+   * input order is preserved.
+   *
+   * @param visibility optional primary-visibility filter ({@code ADMIN} or {@code DEVELOPER},
+   *     case-insensitive); blank/null matches all; any other non-blank value raises {@link
+   *     IllegalArgumentException} (mapped to 400 by the resource)
+   * @param readOnly tri-state: {@code true} only read-only definitions, {@code false} only
+   *     writable definitions, {@code null} no restriction
+   */
+  static List<Definition> filter(
+      List<Definition> definitions,
+      String query,
+      String category,
+      String sourceFile,
+      String visibility,
+      Boolean readOnly) {
     String q = StringUtils.trimToEmpty(query).toLowerCase(Locale.ROOT);
     String cat = StringUtils.trimToEmpty(category);
     String src = StringUtils.trimToEmpty(sourceFile);
+    String vis = StringUtils.trimToEmpty(visibility);
+    if (!vis.isEmpty()
+        && !VISIBILITY_ADMIN.equalsIgnoreCase(vis)
+        && !VISIBILITY_DEVELOPER.equalsIgnoreCase(vis)) {
+      throw new IllegalArgumentException(
+          "Invalid visibility '" + vis + "': expected ADMIN or DEVELOPER");
+    }
     List<Definition> out = new ArrayList<>();
     for (Definition d : definitions) {
       if (!cat.isEmpty() && !d.category().equalsIgnoreCase(cat)) {
         continue;
       }
       if (!src.isEmpty() && !d.sourceFile().equalsIgnoreCase(src)) {
+        continue;
+      }
+      if (!vis.isEmpty() && !d.visibility().equalsIgnoreCase(vis)) {
+        continue;
+      }
+      if (readOnly != null && d.readOnly() != readOnly) {
         continue;
       }
       if (!q.isEmpty() && !matchesQuery(d, q)) {

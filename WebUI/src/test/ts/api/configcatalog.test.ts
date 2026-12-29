@@ -21,6 +21,7 @@ import {
   asConfigurationCatalogAuditPage,
   asConfigurationCatalogEntry,
   asConfigurationCatalogExport,
+  asConfigurationCatalogFacets,
   asConfigurationCatalogHistoryEntry,
   asConfigurationCatalogHistoryList,
   asConfigurationCatalogImportResult,
@@ -42,6 +43,7 @@ import {
   exportConfigurationCatalogAudit,
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
+  getConfigurationCatalogFacets,
   importConfigurationCatalog,
   listConfigurationCatalog,
   listConfigurationCatalogAudit,
@@ -1024,5 +1026,76 @@ describe("configcatalog api", () => {
     await expect(
       exportConfigurationCatalogAudit({ action: "DELETE" }, "json"),
     ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+  });
+
+  it("list sends server-side browse filter params (#9482)", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse([PORT_ENTRY], 200));
+    vi.stubGlobal("fetch", fetchMock);
+    await listConfigurationCatalog({
+      modifiedOnly: true,
+      pendingRestart: true,
+      readOnly: false,
+      visibility: "ADMIN",
+    });
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("modifiedOnly=true");
+    expect(url).toContain("pendingRestart=true");
+    expect(url).toContain("readOnly=false");
+    expect(url).toContain("visibility=ADMIN");
+  });
+
+  it("list omits inactive browse filters from the query string (#9482)", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse([], 200));
+    vi.stubGlobal("fetch", fetchMock);
+    await listConfigurationCatalog({ modifiedOnly: false });
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url.endsWith("/configcatalog")).toBe(true);
+  });
+
+  it("fetch facets unwraps the root and coerces lists/counts (#9482)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          ConfigurationCatalogFacets: {
+            categories: ["Logging", "Server"],
+            sourceFiles: "log4j2.xml",
+            total: 3,
+            modifiedCount: 1,
+            pendingRestartCount: 0,
+            readOnlyCount: "1",
+            writableCount: 2,
+          },
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const facets = await getConfigurationCatalogFacets();
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/configcatalog/facets");
+    expect(facets.categories).toEqual(["Logging", "Server"]);
+    expect(facets.sourceFiles).toEqual(["log4j2.xml"]);
+    expect(facets.total).toBe(3);
+    expect(facets.modifiedCount).toBe(1);
+    expect(facets.pendingRestartCount).toBe(0);
+    expect(facets.readOnlyCount).toBe(1);
+    expect(facets.writableCount).toBe(2);
+  });
+
+  it("facets coercion degrades junk payloads to empty lists and zero counts (#9482)", () => {
+    const junk = asConfigurationCatalogFacets({ categories: 5, sourceFiles: [1, "x"], total: -2 });
+    expect(junk.categories).toEqual([]);
+    expect(junk.sourceFiles).toEqual(["x"]);
+    expect(junk.total).toBe(0);
+    expect(asConfigurationCatalogFacets(null).categories).toEqual([]);
+  });
+
+  it("facets maps 403 to forbidden (#9482)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin or Designer role required" }, 403)),
+    );
+    await expect(getConfigurationCatalogFacets()).rejects.toBeInstanceOf(
+      ConfigurationCatalogForbiddenError,
+    );
   });
 });

@@ -56,27 +56,31 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void listDelegatesQueryCategoryAndSourceFile() {
-    when(adaptor.listEntries("bind", "Server", "server.properties"))
+    when(adaptor.listEntries(
+            "bind", "Server", "server.properties", null, null, null, null))
         .thenReturn(List.of(entry("bindPort")));
     List<ConfigurationCatalogEntry> out =
-        resource.listEntries("bind", "Server", "server.properties");
+        resource.listEntries(
+            "bind", "Server", "server.properties", null, null, null, null);
     assertEquals(1, out.size());
     assertEquals("bindPort", out.get(0).getKey());
-    verify(adaptor).listEntries("bind", "Server", "server.properties");
+    verify(adaptor).listEntries("bind", "Server", "server.properties", null, null, null, null);
   }
 
   @Test
   public void listNullFromAdaptorBecomesEmpty() {
-    when(adaptor.listEntries(null, null, null)).thenReturn(null);
-    assertTrue(resource.listEntries(null, null, null).isEmpty());
+    when(adaptor.listEntries(null, null, null, null, null, null, null)).thenReturn(null);
+    assertTrue(resource.listEntries(null, null, null, null, null, null, null).isEmpty());
   }
 
   @Test
   public void listForbiddenPassesThrough() {
-    when(adaptor.listEntries(null, null, null))
+    when(adaptor.listEntries(null, null, null, null, null, null, null))
         .thenThrow(new WebApplicationException("Admin or Designer required", 403));
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.listEntries(null, null, null));
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.listEntries(null, null, null, null, null, null, null));
     assertEquals(403, ex.getResponse().getStatus());
   }
 
@@ -112,10 +116,12 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void unexpectedFailureIs500() {
-    when(adaptor.listEntries(null, null, null)).thenThrow(new IllegalStateException("boom"));
+    when(adaptor.listEntries(null, null, null, null, null, null, null))
+        .thenThrow(new IllegalStateException("boom"));
     WebApplicationException ex =
         assertThrows(
-            WebApplicationException.class, () -> resource.listEntries(null, null, null));
+            WebApplicationException.class,
+            () -> resource.listEntries(null, null, null, null, null, null, null));
     assertEquals(500, ex.getResponse().getStatus());
     assertNull(ex.getResponse().getEntity());
   }
@@ -144,10 +150,12 @@ public class ConfigurationCatalogResourceTest {
     expected.setChangedBy("adminUser");
     expected.setChangedAt("2026-01-01T10:00:00Z");
     expected.setRestartRequiredSince("2026-01-01T10:00:00Z");
-    when(adaptor.listEntries(null, null, null)).thenReturn(List.of(expected));
+    when(adaptor.listEntries(null, null, null, null, null, null, null))
+        .thenReturn(List.of(expected));
     when(adaptor.updateValue("bindPort", "8080")).thenReturn(expected);
 
-    ConfigurationCatalogEntry listed = resource.listEntries(null, null, null).get(0);
+    ConfigurationCatalogEntry listed =
+        resource.listEntries(null, null, null, null, null, null, null).get(0);
     assertEquals("adminUser", listed.getChangedBy());
     assertEquals("2026-01-01T10:00:00Z", listed.getChangedAt());
     assertEquals("2026-01-01T10:00:00Z", listed.getRestartRequiredSince());
@@ -168,7 +176,8 @@ public class ConfigurationCatalogResourceTest {
     expected.setMinValue(1L);
     expected.setMaxValue(65535L);
     when(adaptor.findEntryByKey("bindPort")).thenReturn(expected);
-    when(adaptor.listEntries(null, null, null)).thenReturn(List.of(expected));
+    when(adaptor.listEntries(null, null, null, null, null, null, null))
+        .thenReturn(List.of(expected));
 
     ConfigurationCatalogEntry detail = resource.getEntry("bindPort");
     assertEquals(List.of("1"), detail.getAllowedValues());
@@ -176,7 +185,8 @@ public class ConfigurationCatalogResourceTest {
     assertEquals(1L, detail.getMinValue());
     assertEquals(65535L, detail.getMaxValue());
 
-    ConfigurationCatalogEntry listed = resource.listEntries(null, null, null).get(0);
+    ConfigurationCatalogEntry listed =
+        resource.listEntries(null, null, null, null, null, null, null).get(0);
     assertEquals(Boolean.FALSE, listed.getAllowEmpty());
     assertEquals(1L, listed.getMinValue());
     assertEquals(65535L, listed.getMaxValue());
@@ -799,7 +809,8 @@ public class ConfigurationCatalogResourceTest {
     ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
     WebApplicationException ex =
         assertThrows(
-            WebApplicationException.class, () -> unconfigured.listEntries(null, null, null));
+            WebApplicationException.class,
+            () -> unconfigured.listEntries(null, null, null, null, null, null, null));
     assertEquals(503, ex.getResponse().getStatus());
     assertEquals(503, Response.Status.SERVICE_UNAVAILABLE.getStatusCode());
     WebApplicationException exportEx =
@@ -828,5 +839,106 @@ public class ConfigurationCatalogResourceTest {
             WebApplicationException.class,
             () -> unconfigured.getAudit(null, null, null, null, null, null, 0, 50));
     assertEquals(503, auditEx.getResponse().getStatus());
+  }
+
+  @Test
+  public void listDelegatesBrowseFiltersToAdaptor() {
+    when(adaptor.listEntries("bind", "Server", "server.properties", true, true, false, "ADMIN"))
+        .thenReturn(List.of(entry("bindPort")));
+    List<ConfigurationCatalogEntry> out =
+        resource.listEntries(
+            "bind", "Server", "server.properties", "true", "true", "false", "ADMIN");
+    assertEquals(1, out.size());
+    verify(adaptor)
+        .listEntries("bind", "Server", "server.properties", true, true, false, "ADMIN");
+  }
+
+  @Test
+  public void listInvalidBooleanQueryParamIs400() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.listEntries(
+                    null, null, null, "maybe", null, null, null));
+    assertEquals(400, ex.getResponse().getStatus());
+    WebApplicationException ex2 =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.listEntries(
+                    null, null, null, null, "yes", null, null));
+    assertEquals(400, ex2.getResponse().getStatus());
+    WebApplicationException ex3 =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.listEntries(null, null, null, null, null, "1", null));
+    assertEquals(400, ex3.getResponse().getStatus());
+  }
+
+  @Test
+  public void listInvalidVisibilityFromAdaptorIs400() {
+    when(adaptor.listEntries(null, null, null, null, null, null, "public"))
+        .thenThrow(new IllegalArgumentException("Invalid visibility 'public': expected ADMIN or DEVELOPER"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.listEntries(null, null, null, null, null, null, "public"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void facetsReturnsAdaptorFacets() {
+    ConfigurationCatalogFacets expected = new ConfigurationCatalogFacets();
+    expected.setCategories(List.of("Logging", "Server"));
+    expected.setSourceFiles(List.of("log4j2.xml", "server.properties"));
+    expected.setTotal(3);
+    expected.setModifiedCount(1);
+    expected.setPendingRestartCount(0);
+    expected.setReadOnlyCount(1);
+    expected.setWritableCount(2);
+    when(adaptor.facets()).thenReturn(expected);
+    ConfigurationCatalogFacets out = resource.getFacets();
+    assertEquals(List.of("Logging", "Server"), out.getCategories());
+    assertEquals(List.of("log4j2.xml", "server.properties"), out.getSourceFiles());
+    assertEquals(3, out.getTotal());
+    assertEquals(1, out.getModifiedCount());
+    assertEquals(0, out.getPendingRestartCount());
+    assertEquals(1, out.getReadOnlyCount());
+    assertEquals(2, out.getWritableCount());
+  }
+
+  @Test
+  public void facetsNullFromAdaptorBecomesEmpty() {
+    when(adaptor.facets()).thenReturn(null);
+    ConfigurationCatalogFacets out = resource.getFacets();
+    assertTrue(out.getCategories().isEmpty());
+    assertTrue(out.getSourceFiles().isEmpty());
+    assertEquals(0, out.getTotal());
+  }
+
+  @Test
+  public void facetsForbiddenPassesThrough403() {
+    when(adaptor.facets())
+        .thenThrow(new WebApplicationException("Admin or Designer required", 403));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getFacets());
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void facetsUnexpectedFailureIs500() {
+    when(adaptor.facets()).thenThrow(new IllegalStateException("boom"));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getFacets());
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void facetsWithoutAdaptorIs503() {
+    ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> unconfigured.getFacets());
+    assertEquals(503, ex.getResponse().getStatus());
   }
 }
