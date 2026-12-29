@@ -1264,7 +1264,8 @@ final class ReadOnlyConfigDomains {
 
   /**
    * First delimiter character outside single/double quotes and brace-delimited values (so a
-   * quoted credential containing {@code ;}/{@code ?}/{@code @} is not split early).
+   * quoted credential containing {@code ;}/{@code ?}/{@code @} is not split early). The per-char
+   * state machine is switch-driven (#9167, formerly cognitive 30); matching semantics unchanged.
    */
   private static int firstUnquotedDelimiter(String value, int from, String delimiters) {
     char quote = 0;
@@ -1272,21 +1273,25 @@ final class ReadOnlyConfigDomains {
     for (int i = from; i < value.length(); i++) {
       char c = value.charAt(i);
       if (quote != 0) {
-        if (c == quote) {
-          quote = 0;
-        }
+        quote = (c == quote) ? 0 : quote;
         continue;
       }
-      if (c == '"' || c == '\'') {
-        quote = c;
-      } else if (c == '{') {
-        braceDepth++;
-      } else if (c == '}') {
-        if (braceDepth > 0) {
-          braceDepth--;
+      // Structural characters (quotes/braces) are handled before the delimiter
+      // check, exactly as the former if/else-if ladder did — a delimiter char
+      // is only matched in the default branch, outside quotes and braces.
+      switch (c) {
+        case '"', '\'' -> quote = c;
+        case '{' -> braceDepth++;
+        case '}' -> {
+          if (braceDepth > 0) {
+            braceDepth--;
+          }
         }
-      } else if (braceDepth == 0 && delimiters.indexOf(c) >= 0) {
-        return i;
+        default -> {
+          if (braceDepth == 0 && delimiters.indexOf(c) >= 0) {
+            return i;
+          }
+        }
       }
     }
     return value.length();
