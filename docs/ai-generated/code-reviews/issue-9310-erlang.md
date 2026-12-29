@@ -25,4 +25,4 @@ _No issues._
 
 ### Codex review
 
-The helper extraction preserves existing foreign-key SQL behavior, and no actionable regressions were identified. A clean Maven package build on JDK 25 passed all 10 tests in PSJdbcStatementFactoryStatementTest.
+The helper extractions preserve existing SQL generation behavior and execution ordering. The focused Maven package build passed with all 17 statement-factory tests successful; no actionable regressions were identified.
