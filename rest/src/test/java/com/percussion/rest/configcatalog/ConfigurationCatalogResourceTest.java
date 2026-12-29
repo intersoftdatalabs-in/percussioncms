@@ -295,6 +295,62 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void resetDelegatesAndReturnsDefaultEntry9481() {
+    ConfigurationCatalogEntry expected = entry("bindPort");
+    expected.setCurrentValue("9992");
+    expected.setDefaultValue("9992");
+    expected.setModifiedFromDefault(false);
+    expected.setPendingRestart(true);
+    expected.setRestartRequired(true);
+    when(adaptor.resetToDefault("bindPort")).thenReturn(expected);
+    ConfigurationCatalogEntry out = resource.resetEntry("bindPort");
+    assertEquals("9992", out.getCurrentValue());
+    assertEquals(Boolean.TRUE, out.getPendingRestart());
+    verify(adaptor).resetToDefault("bindPort");
+  }
+
+  @Test
+  public void resetUnknownKeyIs4049481() {
+    when(adaptor.resetToDefault("no.such.key")).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.resetEntry("no.such.key"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void resetReadOnlyKeyIs4059481() {
+    when(adaptor.resetToDefault("log4j2.logger.com.percussion.level"))
+        .thenThrow(new WebApplicationException("read-only", 405));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.resetEntry("log4j2.logger.com.percussion.level"));
+    assertEquals(405, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void resetForbiddenIs403Not4049481() {
+    // RBAC runs in the adaptor before lookup, so a non-admin caller must not learn
+    // whether a key exists (no existence oracle) — same contract as update/rollback.
+    when(adaptor.resetToDefault("bindPort"))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.resetEntry("bindPort"));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void resetCrossKeyViolationIs4009481() {
+    when(adaptor.resetToDefault("allowedOrigins"))
+        .thenThrow(new IllegalArgumentException("Invalid value for 'allowedOrigins'"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.resetEntry("allowedOrigins"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void historyDelegatesAndReturnsMaskedSnapshots() {
     ConfigurationCatalogHistoryEntry snapshot = new ConfigurationCatalogHistoryEntry();
     snapshot.setKey("auth.mail.password");
@@ -763,6 +819,10 @@ public class ConfigurationCatalogResourceTest {
             WebApplicationException.class,
             () -> unconfigured.rollbackEntry("bindPort", null));
     assertEquals(503, rollbackEx.getResponse().getStatus());
+    WebApplicationException resetEx =
+        assertThrows(
+            WebApplicationException.class, () -> unconfigured.resetEntry("bindPort"));
+    assertEquals(503, resetEx.getResponse().getStatus());
     WebApplicationException auditEx =
         assertThrows(
             WebApplicationException.class,

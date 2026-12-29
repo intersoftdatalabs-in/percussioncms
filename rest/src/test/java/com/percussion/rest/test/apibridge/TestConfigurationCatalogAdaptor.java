@@ -337,7 +337,10 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
     return trimmed.isEmpty() ? null : trimmed;
   }
 
-  /** Mirror the production adaptor (#9269): only UPDATE/IMPORT/ROLLBACK (any case) are accepted. */
+  /**
+   * Mirror the production adaptor (#9269, #9481): only UPDATE/IMPORT/ROLLBACK/RESET (any case)
+   * are accepted.
+   */
   private static String normalizeStubAction(String action) {
     String trimmed = trimToNull(action);
     if (trimmed == null) {
@@ -346,11 +349,12 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
     String normalized = trimmed.toUpperCase(java.util.Locale.ROOT);
     if (ConfigurationCatalogAuditEntry.ACTION_UPDATE.equals(normalized)
         || ConfigurationCatalogAuditEntry.ACTION_IMPORT.equals(normalized)
-        || ConfigurationCatalogAuditEntry.ACTION_ROLLBACK.equals(normalized)) {
+        || ConfigurationCatalogAuditEntry.ACTION_ROLLBACK.equals(normalized)
+        || ConfigurationCatalogAuditEntry.ACTION_RESET.equals(normalized)) {
       return normalized;
     }
     throw new IllegalArgumentException(
-        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, or ROLLBACK");
+        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, ROLLBACK, or RESET");
   }
 
   private static Instant parseStubInstant(String raw, String name) {
@@ -399,6 +403,32 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
     update.setRestartRequired(true);
     update.setBackupFileName("server.properties.bak.20260101000000000");
     return List.of(rollback, secretUpdate, update);
+  }
+
+  @Override
+  public ConfigurationCatalogEntry resetToDefault(String key) {
+    ConfigurationCatalogEntry entry = findEntryByKey(key);
+    if (entry == null) {
+      return null;
+    }
+    // Test stub (#9481): mirror the production adaptor — read-only keys reject reset with 405.
+    if (Boolean.TRUE.equals(entry.getReadOnly())) {
+      throw new WebApplicationException(
+          "Configuration key '" + key + "' is read-only and cannot be reset",
+          Response.Status.METHOD_NOT_ALLOWED);
+    }
+    // Test stub (#9481): restore the sample default; secrets stay masked (never raw).
+    if (!Boolean.TRUE.equals(entry.getSecret())) {
+      entry.setCurrentValue(entry.getDefaultValue());
+    }
+    entry.setModifiedFromDefault(false);
+    entry.setPendingRestart(entry.getRestartRequired());
+    if (Boolean.TRUE.equals(entry.getPendingRestart())) {
+      entry.setChangedBy("adminUser");
+      entry.setChangedAt("2026-01-01T00:00:00Z");
+      entry.setRestartRequiredSince("2026-01-01T00:00:00Z");
+    }
+    return entry;
   }
 
   @Override

@@ -27,6 +27,7 @@ import {
   asConfigurationCatalogList,
   buildConfigurationCatalogExportJson,
   CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
+  CONFIG_CATALOG_AUDIT_ACTION_RESET,
   CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
   CONFIG_CATALOG_AUDIT_ACTION_UPDATE,
   CONFIG_CATALOG_EXPORT_FILENAME,
@@ -47,6 +48,7 @@ import {
   listConfigurationCatalogHistory,
   parseConfigurationCatalogAuditExportFilename,
   parseConfigurationCatalogImportJson,
+  resetConfigurationCatalogEntry,
   rollbackConfigurationCatalogEntry,
   updateConfigurationCatalogEntry,
 } from "../../../main/ts/api/configcatalog";
@@ -310,6 +312,34 @@ describe("configcatalog api", () => {
     );
     await expect(rollbackConfigurationCatalogEntry("bindPort")).rejects.toBeInstanceOf(
       ConfigurationCatalogNotFoundError,
+    );
+  });
+
+  it("reset POSTs to /{key}/reset and maps 404/400 (#9481)", async () => {
+    expect(CONFIG_CATALOG_AUDIT_ACTION_RESET).toBe("RESET");
+    const fetchMock = vi.fn(async () => jsonResponse(PORT_ENTRY, 200));
+    vi.stubGlobal("fetch", fetchMock);
+    const entry = await resetConfigurationCatalogEntry("bindPort");
+    expect(entry.key).toBe("bindPort");
+    expect(entry.currentValue).toBe("9992");
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/configcatalog/bindPort/reset");
+    expect(init.method).toBe("POST");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Configuration key not found" }, 404)),
+    );
+    await expect(resetConfigurationCatalogEntry("no.such.key")).rejects.toBeInstanceOf(
+      ConfigurationCatalogNotFoundError,
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Invalid value for 'allowedOrigins'" }, 400)),
+    );
+    await expect(resetConfigurationCatalogEntry("allowedOrigins")).rejects.toBeInstanceOf(
+      ConfigurationCatalogValidationError,
     );
   });
 

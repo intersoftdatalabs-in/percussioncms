@@ -138,6 +138,7 @@ export type ConfigurationCatalogHistoryEntry = {
 export const CONFIG_CATALOG_AUDIT_ACTION_UPDATE = "UPDATE";
 export const CONFIG_CATALOG_AUDIT_ACTION_IMPORT = "IMPORT";
 export const CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK = "ROLLBACK";
+export const CONFIG_CATALOG_AUDIT_ACTION_RESET = "RESET";
 
 /**
  * One durable configuration change audit record (#9190), returned by
@@ -170,7 +171,7 @@ export type ConfigurationCatalogAuditFilters = {
   key?: string;
   actor?: string;
   sourceFile?: string;
-  /** Action filter: {@code UPDATE}, {@code IMPORT}, or {@code ROLLBACK} (#9269). */
+  /** Action filter: {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK}, or {@code RESET} (#9269/#9481). */
   action?: string;
   since?: string;
   until?: string;
@@ -1144,6 +1145,33 @@ export async function rollbackConfigurationCatalogEntry(
   const url =
     `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/rollback` +
     (trimmedBackupId ? `?backupId=${encodeURIComponent(trimmedBackupId)}` : "");
+  try {
+    const payload = await post<unknown>(url);
+    const entry = asConfigurationCatalogEntry(payload);
+    if (!entry?.key) {
+      throw new ConfigurationCatalogNotFoundError();
+    }
+    return entry;
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/**
+ * Reset a key to its shipped catalog default (#9481): {@code POST
+ * /services/configcatalog/{key}/reset}. Admin required server-side; read-only keys are 405
+ * and a reset that would violate a cross-key rule is 400 (→
+ * {@link ConfigurationCatalogValidationError}). The prior file is backed up first server-side, so a reset
+ * can be undone by rolling back; secret values stay masked in the returned entry.
+ */
+export async function resetConfigurationCatalogEntry(
+  key: string,
+): Promise<ConfigurationCatalogEntry> {
+  const trimmed = (key ?? "").trim();
+  if (!trimmed) {
+    throw new ConfigurationCatalogNotFoundError();
+  }
+  const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/reset`;
   try {
     const payload = await post<unknown>(url);
     const entry = asConfigurationCatalogEntry(payload);

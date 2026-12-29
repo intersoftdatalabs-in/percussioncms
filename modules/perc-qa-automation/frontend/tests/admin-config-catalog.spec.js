@@ -4574,6 +4574,188 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
   });
 
+  test("Reset to default confirms first and is disabled when unmodified or read-only (#9481)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: a modified bindPort (resettable), an unmodified
+    // consoleColumns (already at default), and a read-only logger entry.
+    const consoleErrors = watchConsole(page);
+    const modifiedPort = {
+      ...PORT_ENTRY,
+      currentValue: "8080",
+      modifiedFromDefault: true,
+    };
+    const readonlyModified = { ...LOGGER_ENTRY, modifiedFromDefault: true };
+    const entries = [modifiedPort, CONSOLE_ENTRY, readonlyModified];
+    let resetPosts = 0;
+    await page.route("**/configcatalog**", async (route) => {
+      const request = route.request();
+      if (request.method() === "POST" && request.url().includes("/bindPort/reset")) {
+        resetPosts += 1;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ...modifiedPort,
+            currentValue: "9992",
+            modifiedFromDefault: false,
+            pendingRestart: true,
+          }),
+        });
+      }
+      if (request.method() !== "GET") {
+        return route.continue();
+      }
+      // Single-key inspect GET returns the entry object; the list GET returns the array
+      // (peer intercept pattern, e.g. the #9067 visibility test).
+      const url = request.url();
+      const single = entries.find((e) => url.includes(`/configcatalog/${e.key}`));
+      if (single && !url.includes("/history")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(single),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    const dialogMessages = [];
+    let acceptDialog = false;
+    page.on("dialog", async (dialog) => {
+      dialogMessages.push(dialog.message());
+      if (acceptDialog) {
+        await dialog.accept();
+      } else {
+        await dialog.dismiss();
+      }
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Unmodified entry: reset disabled (already at its shipped default).
+    await page.getByTestId("config-inspect-consoleColumns").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-reset-button")).toBeDisabled();
+    await page.getByTestId("config-detail-close").click();
+
+    // Modified entry: reset enabled; declining the confirmation sends no request.
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-reset-button")).toBeEnabled();
+    await page.getByTestId("config-reset-button").click();
+    await expect
+      .poll(() => dialogMessages.length, { timeout: 10_000 })
+      .toBe(1);
+    expect(dialogMessages[0]).toContain("bindPort");
+    expect(resetPosts).toBe(0);
+    await expect(page.getByTestId("config-detail-current")).toContainText("8080");
+
+    // Accepting the confirmation POSTs the reset and restores the shipped default (9992).
+    acceptDialog = true;
+    await page.getByTestId("config-reset-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-edit-success")).toContainText("Reset");
+    await expect(page.getByTestId("config-detail-current")).toContainText("9992");
+    await expect(page.getByTestId("config-reset-button")).toBeDisabled();
+    expect(resetPosts).toBe(1);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9481-config-reset.png",
+      ),
+    });
+
+    // Read-only entry: reset disabled even though modified-from-default.
+    await page.getByTestId("config-detail-close").click();
+    await page
+      .getByTestId("config-inspect-log4j2.logger.com.percussion.level")
+      .click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-reset-button")).toBeDisabled();
+
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live reset restores the shipped default and audits RESET (#9481)", async ({ page }) => {
+    const consoleErrors = watchConsole(page);
+    const dialogMessages = [];
+    page.on("dialog", async (dialog) => {
+      dialogMessages.push(dialog.message());
+      await dialog.accept();
+    });
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // responseCloseDelay is a live-reload integer key shipping with default 10: safe to
+    // edit on the QA cell and to reset back to the shipped default at the end of the test.
+    await page.getByTestId("config-search-input").fill("responseCloseDelay");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-responseCloseDelay")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-responseCloseDelay").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+
+    const editInput = page.getByTestId("config-edit-input");
+    const initial = await editInput.inputValue();
+    const edited = initial === "25" ? "30" : "25";
+    await editInput.fill(edited);
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-current")).toContainText(edited);
+    await expect(page.getByTestId("config-reset-button")).toBeEnabled();
+
+    // One-click reset: confirmation names the key, then the shipped default (10) returns.
+    await page.getByTestId("config-reset-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-edit-success")).toContainText("Reset");
+    await expect(dialogMessages[0]).toContain("responseCloseDelay");
+    await expect(page.getByTestId("config-detail-current")).toContainText("10");
+    await expect(page.getByTestId("config-edit-input")).toHaveValue("10", {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-reset-button")).toBeDisabled();
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9481-config-reset-live.png",
+      ),
+    });
+
+    // The durable audit trail records the reset as action=RESET with the default as new
+    // value (peer pattern: authenticated page.request + WRAP_ROOT_VALUE unwrap).
+    const auditResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/audit?key=responseCloseDelay&action=RESET`,
+    );
+    expect(auditResponse.ok()).toBeTruthy();
+    const auditBody = await auditResponse.json();
+    const audit = auditBody.ConfigurationCatalogAuditPage || auditBody;
+    expect(Array.isArray(audit.entries)).toBe(true);
+    expect(audit.entries.length).toBeGreaterThanOrEqual(1);
+    for (const row of audit.entries) {
+      expect(row.action).toBe("RESET");
+      expect(row.key).toBe("responseCloseDelay");
+    }
+    // Newest first: the reset just performed restored the shipped default 10. (The audit
+    // JSON layer may carry numeric-looking values unquoted, so compare textually.)
+    expect(String(audit.entries[0].newValueMasked)).toBe("10");
+
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
+
   test("non-Admin never mounts the configuration tab", async ({ page }) => {
     await loginAsEditor(page);
     await gotoConfigurationCatalogShell(page);

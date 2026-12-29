@@ -35,6 +35,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     getConfigurationCatalogEntry: vi.fn(),
     updateConfigurationCatalogEntry: vi.fn(),
     rollbackConfigurationCatalogEntry: vi.fn(),
+    resetConfigurationCatalogEntry: vi.fn(),
     listConfigurationCatalogHistory: vi.fn(),
     listConfigurationCatalogAudit: vi.fn(),
     exportConfigurationCatalogAudit: vi.fn(),
@@ -47,6 +48,7 @@ const mockedList = vi.mocked(configApi.listConfigurationCatalog);
 const mockedGet = vi.mocked(configApi.getConfigurationCatalogEntry);
 const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
 const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
+const mockedReset = vi.mocked(configApi.resetConfigurationCatalogEntry);
 const mockedHistory = vi.mocked(configApi.listConfigurationCatalogHistory);
 const mockedAudit = vi.mocked(configApi.listConfigurationCatalogAudit);
 const mockedAuditExport = vi.mocked(configApi.exportConfigurationCatalogAudit);
@@ -573,6 +575,84 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
     expect(mockedRollback).toHaveBeenCalledWith("bindPort");
     expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
+  });
+
+  it("reset to default confirms first, then restores the shipped default (#9481)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedReset.mockResolvedValue({
+      ...PORT,
+      currentValue: "9992",
+      modifiedFromDefault: false,
+      pendingRestart: true,
+    });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    // PORT is modified from default (8080 vs 9992), so reset is enabled.
+    const resetButton = screen.getByTestId("config-reset-button") as HTMLButtonElement;
+    expect(resetButton.disabled).toBe(false);
+    fireEvent.click(resetButton);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
+    );
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("bindPort"));
+    expect(mockedReset).toHaveBeenCalledWith("bindPort");
+    expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Reset to the shipped/);
+    // After the reset the entry is back at its default, so the button disables again.
+    expect((screen.getByTestId("config-reset-button") as HTMLButtonElement).disabled).toBe(true);
+    confirmSpy.mockRestore();
+  });
+
+  it("declining the reset confirmation sends no request (#9481)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-reset-button"));
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(mockedReset).not.toHaveBeenCalled();
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+    confirmSpy.mockRestore();
+  });
+
+  it("reset is disabled for unmodified and read-only entries (#9481)", async () => {
+    const readonlyModified = { ...PORT, key: "readonlyResetProbe", readOnly: true };
+    mockedList.mockResolvedValue([CONSOLE_COLUMNS, readonlyModified]);
+    mockedGet.mockResolvedValue(CONSOLE_COLUMNS);
+    render(<ConfigurationCatalogSection />);
+
+    // Unmodified entry (already at its default): reset disabled.
+    fireEvent.click(await screen.findByTestId("config-inspect-consoleColumns"));
+    await screen.findByTestId("config-detail");
+    expect((screen.getByTestId("config-reset-button") as HTMLButtonElement).disabled).toBe(true);
+
+    // Read-only entry (even though modified-from-default): reset disabled.
+    mockedGet.mockResolvedValue(readonlyModified);
+    fireEvent.click(screen.getByTestId("config-detail-close"));
+    fireEvent.click(await screen.findByTestId("config-inspect-readonlyResetProbe"));
+    await screen.findByTestId("config-detail");
+    expect((screen.getByTestId("config-reset-button") as HTMLButtonElement).disabled).toBe(true);
+    expect(mockedReset).not.toHaveBeenCalled();
+  });
+
+  it("audit action filter offers RESET so resets are filterable (#9481)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedAudit.mockResolvedValue({ entries: [], total: 0, offset: 0, limit: 25 });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-audit-button"));
+    await screen.findByTestId("config-audit-panel");
+
+    const actionSelect = screen.getByTestId("config-audit-filter-action") as HTMLSelectElement;
+    const values = Array.from(actionSelect.options).map((o) => o.value);
+    expect(values).toEqual(["", "UPDATE", "IMPORT", "ROLLBACK", "RESET"]);
   });
 
   it("history panel shows masked before/after diffs and rolls back to the selected snapshot (#9121)", async () => {
