@@ -985,6 +985,126 @@ class PageAdaptorLayoutStyleOverridesTest {
   }
 
   @Test
+  void updatePage_duplicateLocalAssetClonesTypedFieldsWhenSourceRemovedInSameSave()
+      throws Exception {
+    // #9370 / residual #9506 (Erlang BLOCK): the full-page save path must
+    // resolve duplicateOfId against the PRE-change asset map, like the
+    // overrides path does. Here the source widget (100, main) is removed
+    // in the same save that places its id-less duplicate in sidebar, so a
+    // post-save getUsedPageAssets re-query no longer contains the source;
+    // the copy must still clone the source asset's typed multi-valued
+    // fields instead of falling back to the lossy wire string "[a, b]".
+    PSPage page = newPage(null, twoRegionBranches());
+
+    PSCurrentUser admin = new PSCurrentUser();
+    admin.setName("admin1");
+    when(userService.getCurrentUser()).thenReturn(admin);
+    when(userService.isAdminUser("admin1")).thenReturn(true);
+
+    PSPathItem pathItem = mock(PSPathItem.class);
+    when(pathItem.getType()).thenReturn("percPage");
+    when(pathService.find(anyString())).thenReturn(pathItem);
+    PSItemProperties props = new PSItemProperties();
+    props.setId(PAGE_ID);
+    props.setStatus("Draft");
+    when(pathService.findItemProperties(anyString())).thenReturn(props);
+
+    when(pageService.findPageByPath(anyString())).thenReturn(page);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(twoRegionTemplate());
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    PSItemStateTransition transitions = mock(PSItemStateTransition.class);
+    when(transitions.getStateName()).thenReturn("Draft");
+    when(itemWorkflowService.getTransitions(PAGE_ID)).thenReturn(transitions);
+    stubSaveEchoWithGeneratedWidgetIds();
+
+    PSContentItem contentItem = new PSContentItem();
+    contentItem.setFields(new HashMap<>());
+    when(contentItemDao.find(anyString())).thenReturn(contentItem);
+
+    PSRelationshipConfig config = mock(PSRelationshipConfig.class);
+    when(config.getName()).thenReturn("LocalContent");
+    PSRelationship sourceRel = mock(PSRelationship.class);
+    when(sourceRel.getConfig()).thenReturn(config);
+    when(sourceRel.getDependent())
+        .thenReturn(mock(com.percussion.design.objectstore.PSLocator.class));
+    when(idMapper.getString(any(com.percussion.design.objectstore.PSLocator.class)))
+        .thenReturn("55-101-3");
+
+    PSAsset sourceAsset = new PSAsset();
+    sourceAsset.setId("55-101-3");
+    sourceAsset.setType("percRichTextAsset");
+    sourceAsset.setName("local-hero");
+    sourceAsset.getFields().put("tags", new ArrayList<>(List.of("a", "b")));
+    when(assetService.load("55-101-3", true)).thenReturn(sourceAsset);
+    when(assetService.save(any(PSAsset.class)))
+        .thenAnswer(
+            invocation -> {
+              PSAsset savedAsset = invocation.getArgument(0, PSAsset.class);
+              savedAsset.setId("66-101-3");
+              return savedAsset;
+            });
+
+    IPSWorkflowService workflowService = mock(IPSWorkflowService.class);
+    PSWorkflow workflow = mock(PSWorkflow.class);
+    when(workflow.getName()).thenReturn("Simple Workflow");
+    when(workflowService.loadWorkflow(any())).thenReturn(workflow);
+
+    Widget copy = overrideWidget(null, "Hero 2", WIDGET_DEF);
+    copy.setDuplicateOfId("100");
+    Asset asset = new Asset();
+    com.percussion.rest.assets.AssetField field = new com.percussion.rest.assets.AssetField();
+    field.setName("tags");
+    field.setValue("[a, b]");
+    asset.setFields(new com.percussion.rest.assets.AssetFieldList(List.of(field)));
+    copy.setAsset(asset);
+
+    Page toPage = new Page();
+    toPage.setName("home");
+    toPage.setSiteName("mysite");
+    toPage.setFolderPath("/folder");
+    // main is submitted empty: the source widget is removed in the same
+    // save that places its duplicate in sidebar.
+    toPage.setBody(
+        new ArrayList<>(
+            List.of(
+                namedRegion("main"),
+                namedRegion(
+                    "sidebar", overrideWidget("200", "Side", WIDGET_DEF), copy))));
+
+    MockedStatic<PSPreviewPageUtils> preview = mockStatic(PSPreviewPageUtils.class);
+    // First (pre-change) snapshot still resolves the source; every later
+    // (post-save) query sees the page without it.
+    preview
+        .when(() -> PSPreviewPageUtils.getUsedPageAssets(any(PSPage.class), any(PSTemplate.class)))
+        .thenReturn(Map.of("100", sourceRel), Map.of());
+    preview
+        .when(() -> PSPreviewPageUtils.getEmptyTemplateWidgets(any(PSTemplate.class)))
+        .thenReturn(Set.of());
+    preview
+        .when(
+            () ->
+                PSPreviewPageUtils.getOrphanedAssetsSummaries(
+                    any(PSPage.class), any(PSTemplate.class)))
+        .thenReturn(Set.of());
+    try (preview;
+        var workflowLocator = mockStatic(PSWorkflowServiceLocator.class)) {
+      workflowLocator.when(PSWorkflowServiceLocator::getWorkflowService).thenReturn(workflowService);
+      adaptor.updatePage(BASE, toPage);
+    }
+
+    ArgumentCaptor<PSAsset> savedAsset = ArgumentCaptor.forClass(PSAsset.class);
+    verify(assetService, times(1)).save(savedAsset.capture());
+    assertEquals(List.of("a", "b"), savedAsset.getValue().getFields().get("tags"));
+    ArgumentCaptor<PSAssetWidgetRelationship> rel =
+        ArgumentCaptor.forClass(PSAssetWidgetRelationship.class);
+    verify(assetService, times(1)).createAssetWidgetRelationship(rel.capture());
+    assertEquals(999L, rel.getValue().getWidgetId());
+    assertEquals("66-101-3", rel.getValue().getAssetId());
+  }
+
+  @Test
   void updatePageLayoutStyleOverrides_unknownWidgetIdStillFailsClosed() throws Exception {
     PSPage page = newPage(null, twoRegionBranches());
     stubAssigneeEditablePage(page);

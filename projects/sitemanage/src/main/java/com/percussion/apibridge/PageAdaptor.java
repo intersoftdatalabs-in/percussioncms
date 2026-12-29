@@ -1028,8 +1028,11 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     // this payload, and the renamed PDU_WIDGET_NAME must be re-synced
     // after the save or the by-name content finder orphans the moved
     // widget's content. This is the full-page counterpart of the
-    // overrides-path sync in updatePageLayoutStyleOverrides. A brand-new
-    // page has neither pre-existing assets nor relocations.
+    // overrides-path sync in updatePageLayoutStyleOverrides. The same
+    // snapshot must also resolve duplicateOfId in the asset pass after
+    // the save (#9506): a source widget removed in this payload is
+    // absent from any post-save re-query. A brand-new page has neither
+    // pre-existing assets nor relocations.
     Map<String, PSRelationship> preChangeAssetWidgets =
         !newPage && toPage.getBody() != null && !toPage.getBody().isEmpty()
             ? getUsedPageAssets(page, template)
@@ -1052,7 +1055,15 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
     // getRegionInfo(toPage, page, template, false);
 
-    updateAssetInfo(baseUri, toPage, page, template);
+    // Resolve assets against the pre-change snapshot (see above), not a
+    // post-save re-query, so a duplicate whose source was removed in
+    // this same save still resolves duplicateOfId (#9506), mirroring
+    // the overrides path. New pages keep the post-save query.
+    if (preChangeAssetWidgets != null) {
+      updateAssetInfo(baseUri, toPage, page, template, preChangeAssetWidgets);
+    } else {
+      updateAssetInfo(baseUri, toPage, page, template);
+    }
 
     CalendarInfo calInfo = toPage.getCalendar();
     List<String> categories = toPage.getSeo() == null ? null : toPage.getSeo().getCategories();
