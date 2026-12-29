@@ -77,6 +77,27 @@ export interface PageRegionOverridesPanelProps {
    * buttons remain the accessible keyboard equivalent either way.
    */
   onReorder?: (regionName: string, fromIndex: number, toIndex: number) => void;
+  /**
+   * Cross-region widget move (#9370): drags and the keyboard
+   * move-to-region control move a widget between unlocked regions
+   * (same-region drops delegate to {@code onReorder} when wired).
+   * Optional so panel-only callers/tests keep intra-region behavior;
+   * locked target regions are never offered and the guarded model
+   * helper refuses them again. AssemblyHost wires it into the bounded
+   * Layout override undo/redo history with a live-region announcement.
+   */
+  onMoveToRegion?: (
+    fromRegionName: string,
+    fromIndex: number,
+    toRegionName: string,
+    toIndex?: number,
+  ) => void;
+  /**
+   * Duplicate one widget inside its region (#9370). Optional so
+   * panel-only callers/tests render no duplicate button; AssemblyHost
+   * wires it to {@code duplicatePageRegionWidget} (undo/redo + notice).
+   */
+  onDuplicate?: (regionName: string, widgetIndex: number) => void;
   onRemove: (regionName: string, widgetIndex: number) => void;
   onAdd: (regionName: string, option: LayoutWidgetOption) => void;
   onSave: () => void;
@@ -174,6 +195,8 @@ export function PageRegionOverridesPanel({
   noticeRole,
   onMove,
   onReorder,
+  onMoveToRegion,
+  onDuplicate,
   onRemove,
   onAdd,
   onSave,
@@ -204,12 +227,35 @@ export function PageRegionOverridesPanel({
   /** Widget drag reorder state (#9323): source + hovered drop target. */
   const [draggingWidget, setDraggingWidget] = useState<WidgetDragPosition | null>(null);
   const [dropTargetWidget, setDropTargetWidget] = useState<WidgetDragPosition | null>(null);
+  /** Region-level append drop target for cross-region drags (#9370). */
+  const [dropTargetRegion, setDropTargetRegion] = useState<string | null>(null);
+  /** Keyboard move-to-region destination per widget row (#9370). */
+  const [moveDestinationByKey, setMoveDestinationByKey] = useState<Record<string, string>>({});
   const draggingWidgetRef = useRef<WidgetDragPosition | null>(null);
 
   const clearWidgetDrag = (): void => {
     draggingWidgetRef.current = null;
     setDraggingWidget(null);
     setDropTargetWidget(null);
+    setDropTargetRegion(null);
+  };
+
+  /**
+   * True when {@code source} names a movable widget in the current
+   * working regions: the source region exists and is unlocked and the
+   * widget itself is editable. Fail-closed for cross-region payloads
+   * naming unknown/locked sources (#9370).
+   */
+  const isMovableDragSource = (source: WidgetDragPosition | null): boolean => {
+    if (source == null || regions == null) {
+      return false;
+    }
+    const sourceRegion = regions.find((row) => row.name === source.regionName);
+    if (sourceRegion == null || isPageRegionLocked(sourceRegion)) {
+      return false;
+    }
+    const sourceWidget = sourceRegion.widgets[source.index];
+    return sourceWidget != null && !isPageWidgetLocked(sourceRegion, sourceWidget);
   };
 
   /**
@@ -313,8 +359,14 @@ export function PageRegionOverridesPanel({
             const dragHintId = `assembly-region-drag-hint-${region.name}`;
             const hasDraggableWidget =
               !locked &&
-              onReorder != null &&
+              (onReorder != null || onMoveToRegion != null) &&
               region.widgets.some((widget) => !isPageWidgetLocked(region, widget));
+            const dragHint = onMoveToRegion
+              ? message(ASSEMBLY_MSG.REGION_WIDGET_DRAG_HINT)
+              : message(ASSEMBLY_MSG.SLOT_DRAG_HINT);
+            const otherUnlockedRegions = (regions ?? []).filter(
+              (row) => row.name !== region.name && !isPageRegionLocked(row),
+            );
             return (
               <div
                 key={region.name}
@@ -324,38 +376,86 @@ export function PageRegionOverridesPanel({
                 data-shared-asset-drop={
                   !locked && onDropSharedAsset ? "true" : undefined
                 }
+                data-widget-drop-target={
+                  !locked && dropTargetRegion === region.name ? "true" : undefined
+                }
                 onDragOver={
-                  !locked && onDropSharedAsset
-                    ? (event) => {
+                  locked
+                    ? undefined
+                    : (event) => {
                         const types = Array.from(event.dataTransfer.types ?? []).map(String);
                         if (types.includes(SHARED_ASSET_DRAG_MIME)) {
-                          event.preventDefault();
-                          event.dataTransfer.dropEffect = "copy";
+                          if (onDropSharedAsset) {
+                            event.preventDefault();
+                            event.dataTransfer.dropEffect = "copy";
+                          }
+                          return;
+                        }
+                        // Cross-region widget append drop (#9370): row
+                        // handlers stop propagation, so this fires only
+                        // outside widget rows (empty regions / gaps).
+                        if (
+                          !saving &&
+                          onMoveToRegion &&
+                          isMovableDragSource(widgetDragSource(event))
+                        ) {
+                          const source = widgetDragSource(event)!;
+                          if (source.regionName !== region.name) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            try {
+                              event.dataTransfer.dropEffect = "move";
+                            } catch {
+                              // Drop effect is best-effort feedback only.
+                            }
+                            setDropTargetRegion(region.name);
+                          }
                         }
                       }
-                    : undefined
                 }
                 onDrop={
-                  !locked && onDropSharedAsset
-                    ? (event) => {
+                  locked
+                    ? undefined
+                    : (event) => {
                         const types = Array.from(
                           event.dataTransfer.types ?? [],
                         ).map(String);
-                        // Only shared-asset drags are handled here; widget
-                        // row reorders stop propagation on the row itself
-                        // (#9323), so a widget drag never places an asset.
-                        if (!types.includes(SHARED_ASSET_DRAG_MIME)) {
+                        if (types.includes(SHARED_ASSET_DRAG_MIME)) {
+                          // Shared-asset drops are handled here; widget
+                          // row reorders stop propagation on the row (#9323).
+                          if (!onDropSharedAsset) {
+                            return;
+                          }
+                          event.preventDefault();
+                          const payload = parseSharedAssetDrag(
+                            event.dataTransfer.getData(SHARED_ASSET_DRAG_MIME),
+                          );
+                          if (payload != null) {
+                            onDropSharedAsset(region.name, payload);
+                          }
+                          return;
+                        }
+                        if (saving || !onMoveToRegion) {
+                          return;
+                        }
+                        const source = widgetDragSource(event);
+                        if (
+                          source == null ||
+                          source.regionName === region.name ||
+                          !isMovableDragSource(source)
+                        ) {
                           return;
                         }
                         event.preventDefault();
-                        const payload = parseSharedAssetDrag(
-                          event.dataTransfer.getData(SHARED_ASSET_DRAG_MIME),
+                        event.stopPropagation();
+                        clearWidgetDrag();
+                        onMoveToRegion(
+                          source.regionName,
+                          source.index,
+                          region.name,
+                          region.widgets.length,
                         );
-                        if (payload != null) {
-                          onDropSharedAsset(region.name, payload);
-                        }
                       }
-                    : undefined
                 }
               >
                 <div className={styles.overrideRegionHead}>
@@ -393,7 +493,7 @@ export function PageRegionOverridesPanel({
                       className={styles.srOnly}
                       data-testid={`assembly-region-drag-hint-${region.name}`}
                     >
-                      {message(ASSEMBLY_MSG.SLOT_DRAG_HINT)}
+                      {dragHint}
                     </span>
                   ) : null}
                 </div>
@@ -403,7 +503,11 @@ export function PageRegionOverridesPanel({
                       const label = widgetLabel(widget);
                       const editableWidget = !isPageWidgetLocked(region, widget);
                       const canReorderRow =
-                        editableWidget && onReorder != null && !saving;
+                        editableWidget &&
+                        (onReorder != null || onMoveToRegion != null) &&
+                        !saving;
+                      const widgetKey = `${region.name}:${index}`;
+                      const moveDestination = moveDestinationByKey[widgetKey] ?? "";
                       const isDraggingRow =
                         draggingWidget?.regionName === region.name &&
                         draggingWidget.index === index;
@@ -434,11 +538,7 @@ export function PageRegionOverridesPanel({
                           data-dragging={isDraggingRow ? "true" : undefined}
                           data-drop-target={isDropTargetRow ? "true" : undefined}
                           draggable={canReorderRow ? true : undefined}
-                          title={
-                            canReorderRow
-                              ? message(ASSEMBLY_MSG.SLOT_DRAG_HINT)
-                              : undefined
-                          }
+                          title={canReorderRow ? dragHint : undefined}
                           aria-describedby={canReorderRow ? dragHintId : undefined}
                           onDragStart={
                             canReorderRow
@@ -450,10 +550,16 @@ export function PageRegionOverridesPanel({
                             canReorderRow
                               ? (event) => {
                                   const source = widgetDragSource(event);
+                                  // Cross-region drops (#9370) require the
+                                  // move-to-region handler; same-region drops
+                                  // accept either reorder/move handler. The
+                                  // source widget must be movable fail-closed.
+                                  const sameRegion = source?.regionName === region.name;
                                   if (
                                     source == null ||
-                                    source.regionName !== region.name ||
-                                    source.index === index
+                                    (sameRegion && source.index === index) ||
+                                    (!sameRegion && onMoveToRegion == null) ||
+                                    !isMovableDragSource(source)
                                   ) {
                                     return;
                                   }
@@ -488,18 +594,39 @@ export function PageRegionOverridesPanel({
                                   const source = widgetDragSource(event);
                                   // Foreign drags (notably shared-asset drops)
                                   // bubble to the region drop handler.
-                                  if (
-                                    source == null ||
-                                    source.regionName !== region.name
-                                  ) {
+                                  if (source == null || !isMovableDragSource(source)) {
                                     return;
                                   }
                                   event.preventDefault();
                                   event.stopPropagation();
+                                  const fromRegionName = source.regionName;
                                   const fromIndex = source.index;
                                   clearWidgetDrag();
-                                  if (fromIndex !== index && fromIndex >= 0) {
-                                    onReorder?.(region.name, fromIndex, index);
+                                  if (fromIndex < 0) {
+                                    return;
+                                  }
+                                  if (fromRegionName === region.name) {
+                                    if (fromIndex !== index) {
+                                      if (onReorder) {
+                                        onReorder(region.name, fromIndex, index);
+                                      } else {
+                                        onMoveToRegion?.(
+                                          fromRegionName,
+                                          fromIndex,
+                                          region.name,
+                                          index,
+                                        );
+                                      }
+                                    }
+                                  } else {
+                                    // Cross-region drop inserts before the
+                                    // target row in the unlocked target (#9370).
+                                    onMoveToRegion?.(
+                                      fromRegionName,
+                                      fromIndex,
+                                      region.name,
+                                      index,
+                                    );
                                   }
                                 }
                               : undefined
@@ -570,6 +697,23 @@ export function PageRegionOverridesPanel({
                               >
                                 {message(ASSEMBLY_MSG.SLOT_REMOVE)}
                               </button>
+                              {onDuplicate ? (
+                                <button
+                                  type="button"
+                                  className={styles.slotBtn}
+                                  data-testid={`assembly-region-widget-duplicate-${region.name}-${index}`}
+                                  aria-label={message(
+                                    ASSEMBLY_MSG.REGION_WIDGET_DUPLICATE_LABEL,
+                                    [label],
+                                  )}
+                                  disabled={saving}
+                                  onClick={() => onDuplicate(region.name, index)}
+                                >
+                                  {message(ASSEMBLY_MSG.REGION_WIDGET_DUPLICATE)}
+                                  {" "}
+                                  <span className={styles.srOnly}>{label}</span>
+                                </button>
+                              ) : null}
                               {assetScope === "local" && onPromoteWidgetAsset ? (
                                 <button
                                   type="button"
@@ -636,6 +780,62 @@ export function PageRegionOverridesPanel({
                                 />
                               ) : null}
                             </>
+                          ) : null}
+                          {editableWidget && onMoveToRegion && otherUnlockedRegions.length > 0 ? (
+                            <span className={styles.overrideAddRow}>
+                              <label
+                                htmlFor={`assembly-region-widget-move-region-${region.name}-${index}`}
+                              >
+                                {message(DESIGN_MSG.LAYOUT_WIDGET_MOVE_DESTINATION)}
+                              </label>
+                              <select
+                                id={`assembly-region-widget-move-region-${region.name}-${index}`}
+                                className={styles.slotBtn}
+                                data-testid={`assembly-region-widget-move-region-${region.name}-${index}`}
+                                value={moveDestination}
+                                disabled={saving}
+                                onChange={(event) =>
+                                  setMoveDestinationByKey((prev) => ({
+                                    ...prev,
+                                    [widgetKey]: event.target.value,
+                                  }))
+                                }
+                              >
+                                <option value="">
+                                  {message(
+                                    DESIGN_MSG.LAYOUT_WIDGET_MOVE_DESTINATION_CHOOSE,
+                                  )}
+                                </option>
+                                {otherUnlockedRegions.map((row) => (
+                                  <option key={row.name} value={row.name}>
+                                    {row.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                className={styles.slotBtn}
+                                data-testid={`assembly-region-widget-move-to-region-${region.name}-${index}`}
+                                aria-label={message(
+                                  ASSEMBLY_MSG.REGION_WIDGET_MOVE_TO_REGION_LABEL,
+                                  [label, moveDestination],
+                                )}
+                                disabled={saving || !moveDestination}
+                                onClick={() => {
+                                  if (!moveDestination) {
+                                    return;
+                                  }
+                                  onMoveToRegion(region.name, index, moveDestination);
+                                  setMoveDestinationByKey((prev) => {
+                                    const next = { ...prev };
+                                    delete next[widgetKey];
+                                    return next;
+                                  });
+                                }}
+                              >
+                                {message(DESIGN_MSG.LAYOUT_WIDGET_MOVE_TO_REGION)}
+                              </button>
+                            </span>
                           ) : null}
                           {promoteKey === assetKey && editableWidget ? (
                             <span

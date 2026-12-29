@@ -97,9 +97,10 @@ Snippet chips are draggable (**Drag to reorder**):
 - **In-frame drag/drop protocol.** The preview iframe reports the
   annotated drop target while a drag is over the canvas
   (`canvas/drop-target`) and the dropped item on release (`canvas/drop`).
-  The host accepts drops only on **unlocked** page regions: a widget or
-  shared-asset drop on an unlocked page region adds or reorders the widget
-  in the Layout working copy (saved with **Save layout overrides**), while
+  The host accepts drops only on **unlocked** page regions: a widget drop
+  on an unlocked page region adds, reorders, or moves the widget across
+  regions, and a shared-asset drop places the asset, in the Layout
+  working copy (saved with **Save layout overrides**), while
   a drop on a **locked** template region is refused with the locked hint
   and changes nothing. A drag from a foreign payload or an unverified
   frame is ignored.
@@ -121,7 +122,18 @@ switching tabs never loses an unsaved edit):
   row onto another widget to reorder it (a visible drop indicator outlines
   the target row), move widgets up/down with the keyboard-accessible
   **Move up** / **Move down** buttons (the keyboard equivalent of the
-  drag), and remove widgets; **Save layout overrides** persists those
+  drag), and remove widgets. You can also drag a widget row onto a widget
+  in **another unlocked region** to move the widget across regions
+  (dropping on the region itself appends it there), or use the
+  keyboard-accessible **Move to region** destination picker on the row —
+  locked regions are never offered as destinations and reject every
+  drop. The **Duplicate** button copies a widget inside its region
+  (immediately after the original, with a fresh instance identity) —
+  cross-region moves and duplicates record the same layout undo step as
+  reordering (**Undo**/**Redo**, or Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z) and
+  every completed move or duplicate is announced to screen readers.
+  On Page Templates, the layout editor's widget cards carry the same
+  **Duplicate widget** action next to Move/Remove. **Save layout overrides** persists those
   page-level changes on the page itself. Dragging a widget row and using
   **Move up** / **Move down** both record the same layout undo step, and
   widget reorder drags never conflict with shared-asset drops. **Locked**

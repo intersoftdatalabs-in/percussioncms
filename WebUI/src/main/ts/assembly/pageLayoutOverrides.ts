@@ -168,6 +168,126 @@ export function reorderPageRegionWidget(
   return withRegionWidgets(regions, regionName, widgets);
 }
 
+function clonePageWidgetAsset(
+  asset: PageWidgetWire["asset"],
+): PageWidgetWire["asset"] {
+  if (asset == null || typeof asset !== "object" || Array.isArray(asset)) {
+    return asset;
+  }
+  return JSON.parse(JSON.stringify(asset)) as PageWidgetWire["asset"];
+}
+
+/**
+ * Move one widget from one unlocked page region to another (#9370).
+ * {@code toIndex} is the final index the widget occupies in the target
+ * region; when omitted the widget is appended. Same-region moves delegate
+ * to {@link reorderPageRegionWidget}. Locked source/target regions, locked
+ * widgets, unknown regions, and out-of-range/non-integer indices return
+ * the input unchanged (same reference). A moved widget keeps its server
+ * id, but gains a region-unique instance name when its name already
+ * exists in the target region (the server matches id-less widgets by
+ * name, so a collision would silently reuse the existing widget).
+ */
+export function movePageRegionWidgetToRegion(
+  regions: readonly PageRegionWire[],
+  fromRegionName: string,
+  fromIndex: number,
+  toRegionName: string,
+  toIndex?: number,
+): PageRegionWire[] {
+  if (
+    !Number.isInteger(fromIndex) ||
+    (toIndex !== undefined && !Number.isInteger(toIndex))
+  ) {
+    return regions as PageRegionWire[];
+  }
+  const source = regions.find((row) => row.name === fromRegionName);
+  const target = regions.find((row) => row.name === toRegionName);
+  if (
+    source == null ||
+    target == null ||
+    isPageRegionLocked(source) ||
+    isPageRegionLocked(target)
+  ) {
+    return regions as PageRegionWire[];
+  }
+  const widget = source.widgets[fromIndex];
+  if (widget == null || isPageWidgetLocked(source, widget)) {
+    return regions as PageRegionWire[];
+  }
+  if (fromRegionName === toRegionName) {
+    return reorderPageRegionWidget(
+      regions,
+      fromRegionName,
+      fromIndex,
+      toIndex ?? source.widgets.length - 1,
+    );
+  }
+  const insertAt = toIndex ?? target.widgets.length;
+  if (insertAt < 0 || insertAt > target.widgets.length) {
+    return regions as PageRegionWire[];
+  }
+  const moved: PageWidgetWire = {
+    ...widget,
+    asset: clonePageWidgetAsset(widget.asset),
+    name: (widget.name ?? "").trim()
+      ? uniquePageWidgetName(target, (widget.name ?? "").trim())
+      : widget.name,
+  };
+  const sourceWidgets = source.widgets.filter(
+    (_row, index) => index !== fromIndex,
+  );
+  const targetWidgets = target.widgets.slice();
+  targetWidgets.splice(insertAt, 0, moved);
+  return regions.map((region) => {
+    if (region.name === fromRegionName) {
+      return { ...region, widgets: sourceWidgets };
+    }
+    if (region.name === toRegionName) {
+      return { ...region, widgets: targetWidgets };
+    }
+    return region;
+  });
+}
+
+/**
+ * Duplicate one widget inside its unlocked region (#9370), inserted
+ * immediately after the source. The copy drops the server id (the server
+ * creates a fresh widget from name/type on save), deep-clones the asset
+ * wire, and gets a region-unique instance name so a repeated name cannot
+ * silently reuse the source widget. Locked input (region, widget,
+ * unknown region, bad index) returns the input unchanged.
+ */
+export function duplicatePageRegionWidget(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+): PageRegionWire[] {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return regions as PageRegionWire[];
+  }
+  const widget = region.widgets[widgetIndex];
+  if (widget == null || isPageWidgetLocked(region, widget)) {
+    return regions as PageRegionWire[];
+  }
+  const baseName = (widget.name ?? "").trim() || (widget.type ?? "").trim();
+  if (!baseName) {
+    return regions as PageRegionWire[];
+  }
+  const copy: PageWidgetWire = {
+    ...widget,
+    asset: clonePageWidgetAsset(widget.asset),
+    name: uniquePageWidgetName(region, baseName),
+    editable: true,
+  };
+  delete copy.id;
+  const widgets = region.widgets.slice();
+  widgets.splice(widgetIndex + 1, 0, copy);
+  return withRegionWidgets(regions, regionName, widgets);
+}
+
+
 /** MIME type carrying the JSON page-region widget reorder drag payload (#9323). */
 export const PAGE_REGION_WIDGET_DRAG_MIME =
   "application/x-perc-page-region-widget";
