@@ -146,7 +146,13 @@ public class PSTrustedLocalDtdEntityResolver implements EntityResolver {
       }
       candidates.add(fromUri);
     } else {
-      Path asPath = Path.of(trimmed);
+      Path asPath;
+      try {
+        asPath = Path.of(trimmed);
+      } catch (RuntimeException e) {
+        log.warn("Blocking malformed path identifier for trusted DTD validation: {}", trimmed);
+        return null;
+      }
       if (asPath.isAbsolute()) {
         candidates.add(asPath);
       } else {

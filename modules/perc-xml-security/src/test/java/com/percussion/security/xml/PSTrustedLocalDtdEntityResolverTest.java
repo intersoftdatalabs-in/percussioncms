@@ -142,6 +142,8 @@ class PSTrustedLocalDtdEntityResolverTest {
     assertEquals("", readRemaining(resolver.resolveEntity(null, trustedDir.toUri().toString())));
     assertEquals("", readRemaining(resolver.resolveEntity(null, null)));
     assertEquals("", readRemaining(resolver.resolveEntity(null, "  ")));
+    // Malformed path identifiers (e.g. embedded NUL) block instead of throwing.
+    assertEquals("", readRemaining(resolver.resolveEntity(null, "bad\u0000name.dtd")));
   }
 
   @Test

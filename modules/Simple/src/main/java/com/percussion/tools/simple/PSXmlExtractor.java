@@ -316,9 +316,9 @@ public class PSXmlExtractor {
     if (trustedDirectory == null) {
       return "Document has failed to validate: \n"
           + "Error: trusted local DTD required — the dtd must be a file: URL naming an"
-          + " existing local DTD file; refusing non-local DTD protocol: "
+          + " existing local DTD file; refusing DTD (protocol: "
           + (dtd == null ? "null" : dtd.getProtocol())
-          + "\n";
+          + ")\n";
     }
     PSXmlSecurityOptions trustedOptions =
         PSXmlSecurityOptions.secureWithTrustedLocalDtd(trustedDirectory);
