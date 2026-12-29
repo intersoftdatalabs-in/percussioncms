@@ -75,6 +75,14 @@ function pageDocument(): PageLayoutStyleOverridesWire {
         ],
       },
       {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [
+          { id: "w9", name: "Side", type: "side", editable: true },
+        ],
+      },
+      {
         name: "Header",
         type: "PAGE",
         editable: false,
@@ -993,5 +1001,43 @@ describe("AssemblyHost canvas protocol wiring (#9405)", () => {
       expect(screen.getByTestId("assembly-region-widget-Main-1").textContent)
         .toContain("Hero");
     });
+  });
+
+  it("moves widgets across regions on canvas drops honoring after position (#9370)", async () => {
+    renderHost(baseProps());
+    const frame = (await waitFor(() =>
+      screen.getByTestId("assembly-preview-frame"),
+    )) as HTMLIFrameElement;
+    fireEvent.click(screen.getByTestId("assembly-mode-tab-layout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-page-regions")).toBeTruthy();
+      expect(screen.getByTestId("assembly-region-widget-Sidebar-0")).toBeTruthy();
+    });
+
+    // Drop Text (Main index 1) after Side (Sidebar index 0): the moved
+    // widget lands at Sidebar index 1, announced in the layout notice.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/drop", {
+        target: { kind: "widget", regionId: "Sidebar", widgetId: "w9" },
+        position: "after",
+        item: {
+          kind: "widget-move",
+          sourceRegionId: "Main",
+          sourceWidgetIndex: 1,
+        },
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-region-widget-Sidebar-1").textContent)
+        .toContain("Text");
+      expect(
+        screen.getByTestId("assembly-layout-override-notice").textContent,
+      ).toMatch(/moved to region Sidebar/);
+    });
+    expect(screen.queryByTestId("assembly-region-widget-Main-1")).toBeNull();
+    expect(screen.getByTestId("assembly-region-widget-Main-0").textContent).toContain(
+      "Hero",
+    );
   });
 });

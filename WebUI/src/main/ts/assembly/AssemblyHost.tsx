@@ -7880,7 +7880,9 @@ export function AssemblyHost({
           item.sourceRegionId,
           item.sourceWidgetIndex,
           regionName,
-          crossTargetIndex >= 0 ? crossTargetIndex : undefined,
+          crossTargetIndex >= 0
+            ? crossTargetIndex + (position === "after" ? 1 : 0)
+            : undefined,
         );
         if (next === pageRegions) {
           return;

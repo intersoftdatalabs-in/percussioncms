@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -29,6 +30,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.assetmanagement.data.PSAssetWidgetRelationship;
 import com.percussion.assetmanagement.service.IPSAssetService;
 import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
 import com.percussion.assetmanagement.service.impl.PSPreviewPageUtils;
@@ -54,6 +56,8 @@ import com.percussion.rest.assets.IAssetAdaptor;
 import com.percussion.rest.errors.BackendException;
 import com.percussion.rest.errors.NotAuthorizedException;
 import com.percussion.rest.errors.PageNotFoundException;
+import com.percussion.pathmanagement.data.PSPathItem;
+import com.percussion.rest.assets.Asset;
 import com.percussion.rest.pages.PageLayoutStyleOverrides;
 import com.percussion.rest.pages.Region;
 import com.percussion.rest.pages.Widget;
@@ -101,6 +105,7 @@ class PageAdaptorLayoutStyleOverridesTest {
   private IPSWorkflowHelper wfHelper;
   private IPSWidgetService widgetService;
   private IPSItemWorkflowService itemWorkflowService;
+  private IPSAssetService assetService;
   private IPSSiteDataService siteDataService;
   private PageAdaptor adaptor;
 
@@ -119,7 +124,7 @@ class PageAdaptorLayoutStyleOverridesTest {
         mock(IPSWidgetAssetRelationshipService.class);
     IPSNameGenerator nameGenerator = mock(IPSNameGenerator.class);
     itemWorkflowService = mock(IPSItemWorkflowService.class);
-    IPSAssetService assetService = mock(IPSAssetService.class);
+    assetService = mock(IPSAssetService.class);
     IPSUserService userService = mock(IPSUserService.class);
     IAssetAdaptor assetAdaptor = mock(IAssetAdaptor.class);
     siteDataService = mock(IPSSiteDataService.class);
@@ -229,6 +234,55 @@ class PageAdaptorLayoutStyleOverridesTest {
     PageLayoutStyleOverrides overrides = new PageLayoutStyleOverrides();
     overrides.setBody(new ArrayList<>(List.of(regions)));
     return overrides;
+  }
+
+
+  private PSTemplate twoRegionTemplate() {
+    PSTemplate template = new PSTemplate();
+    template.setName("tpl2");
+    PSRegionTree tree = new PSRegionTree();
+    PSRegion root = new PSRegion();
+    root.setRegionId(REGION_ID);
+    PSRegion outer = new PSRegion();
+    outer.setRegionId("outer");
+    PSRegion main = new PSRegion();
+    main.setRegionId("main");
+    PSRegion sidebar = new PSRegion();
+    sidebar.setRegionId("sidebar");
+    outer.setChildren(new ArrayList<>(List.of(main, sidebar)));
+    root.setChildren(new ArrayList<>(List.of(outer)));
+    tree.setRootRegion(root);
+    template.setRegionTree(tree);
+    return template;
+  }
+
+  private PSRegionBranches twoRegionBranches() {
+    PSRegionBranches branches = new PSRegionBranches();
+    PSRegion main = new PSRegion();
+    main.setRegionId("main");
+    PSRegion sidebar = new PSRegion();
+    sidebar.setRegionId("sidebar");
+    branches.setRegions(new ArrayList<>(List.of(main, sidebar)));
+    branches.setRegionWidgets("main", new ArrayList<>(List.of(widgetItem("100", "Hero", WIDGET_DEF))));
+    branches.setRegionWidgets(
+        "sidebar", new ArrayList<>(List.of(widgetItem("200", "Side", WIDGET_DEF))));
+    return branches;
+  }
+
+  private Region namedRegion(String name, Widget... widgets) {
+    Region region = new Region();
+    region.setName(name);
+    region.setWidgets(new ArrayList<>(List.of(widgets)));
+    return region;
+  }
+
+  private void stubAssigneeEditablePage(PSPage page) throws Exception {
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(false);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(twoRegionTemplate());
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
   }
 
   private void stubSummaryCheckout(String checkoutUser) throws Exception {
@@ -462,6 +516,110 @@ class PageAdaptorLayoutStyleOverridesTest {
     verify(pageService, never()).save(any(PSPage.class));
     verify(itemWorkflowService, never()).checkOut(anyString());
     verify(itemWorkflowService, never()).checkIn(anyString());
+  }
+
+
+  @Test
+  void updatePageLayoutStyleOverrides_crossRegionMoveRelocatesExistingWidget() throws Exception {
+    // #9370: Hero (id 100) submitted under sidebar instead of main must
+    // relocate the existing instance instead of failing "Cannot find
+    // widget id ... on region sidebar".
+    PSPage page = newPage(null, twoRegionBranches());
+    stubAssigneeEditablePage(page);
+    stubSaveEcho();
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            namedRegion("main"),
+            namedRegion(
+                "sidebar",
+                overrideWidget("200", "Side", WIDGET_DEF),
+                overrideWidget("100", "Hero", WIDGET_DEF)));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      PageLayoutStyleOverrides result =
+          adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+      Region sidebar = result.getBody().stream()
+          .filter(r -> r.getName().equals("sidebar"))
+          .findFirst()
+          .orElseThrow();
+      assertEquals(
+          List.of("Side", "Hero"),
+          sidebar.getWidgets().stream().map(Widget::getName).toList());
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    verify(pageService).save(saved.capture());
+    PSRegionBranches branches = saved.getValue().getRegionBranches();
+    PSRegionWidgets mainWidgets = branches.getRegion("main");
+    assertTrue(mainWidgets == null || mainWidgets.getWidgetItems().isEmpty());
+    assertEquals(
+        List.of("200", "100"),
+        branches.getRegion("sidebar").getWidgetItems().stream()
+            .map(item -> item.getId())
+            .toList());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_unknownWidgetIdStillFailsClosed() throws Exception {
+    PSPage page = newPage(null, twoRegionBranches());
+    stubAssigneeEditablePage(page);
+    stubSaveEcho();
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            namedRegion("sidebar", overrideWidget("424242", "Ghost", WIDGET_DEF)));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      RuntimeException ex =
+          assertThrows(
+              RuntimeException.class,
+              () -> adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request));
+      assertTrue(ex.getMessage().contains("Cannot find widget id 424242"));
+    }
+    verify(pageService, never()).save(any(PSPage.class));
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_duplicateSharedAssetWidgetPersistsRelationship()
+      throws Exception {
+    // #9370: a duplicated asset-backed widget (id-less, unique name) must
+    // run the asset pass after save so its shared-asset relationship is
+    // created against the persisted widget id.
+    PSPage page = newPage(null, pageBranches("Hero"));
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(false);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+    stubSaveEchoWithGeneratedWidgetIds();
+
+    PSPathItem pathItem = mock(PSPathItem.class);
+    when(pathItem.getId()).thenReturn("77-101-9");
+    when(pathService.find("Assets/SiteA/shared-hero")).thenReturn(pathItem);
+
+    Widget copy = overrideWidget(null, "Hero 2", WIDGET_DEF);
+    Asset asset = new Asset();
+    asset.setFolderPath("Assets/SiteA");
+    asset.setName("shared-hero");
+    copy.setAsset(asset);
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            overrideRegion(overrideWidget("100", "Hero", WIDGET_DEF), copy));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+    }
+
+    ArgumentCaptor<PSAssetWidgetRelationship> rel =
+        ArgumentCaptor.forClass(PSAssetWidgetRelationship.class);
+    verify(assetService, times(1)).createAssetWidgetRelationship(rel.capture());
+    assertEquals(PAGE_ID, rel.getValue().getOwnerId());
+    assertEquals(999L, rel.getValue().getWidgetId());
+    assertEquals("77-101-9", rel.getValue().getAssetId());
   }
 
   @Test
