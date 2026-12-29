@@ -8,8 +8,7 @@ They are **not compiled and not run** by the standalone `perc-system` Maven buil
 `system/pom.xml` sets `<testSourceDirectory>src/test/java</testSourceDirectory>`, so sources
 under `src/test/legacy-batch3-9324/` are outside the test source tree. Moving a file here is
 not a deletion — the source is preserved byte-for-byte from `origin/main` at adjudication time
-(verified per-file against the pre-move blobs; `PSSharedPropertyTest.java` is the verbatim
-original including its live `testCRUD` method).
+(verified per-file against the pre-move blobs).
 
 ## Why these cannot run hermetically (issue #9324)
 
@@ -36,7 +35,6 @@ when its hermetic replacement lands.
 | `sitemgr.PSSiteManagerTest` | Seeded site 301, publishing contexts and location schemes |
 | `system.PSAssignmentTypeHelperTest` | Adhoc/community assignment flows persisted via workflow/system services (pure `PSBackendRoleInfo` caching logic salvaged hermetically as `PSBackendRoleInfoTest` in `src/test/java`) |
 | `system.PSSystemServiceLocalTest` | Content-status history for seeded content 471; UI component `cmp_banner` |
-| `system.data.PSSharedPropertyTest` (original) | Live `testCRUD` via system service (pure `testContracts` restored in `src/test/java`) |
 | `ui.data.PSHierarchyNodeTest` | Hierarchy-node CRUD/move/delete via UI service |
 | `utils.hibernate.PSHibernateInterceptorTest` | Filter-service + cache eviction/clear/deletion |
 | `utils.orm.PSDataCollectionHelperTest` | Temp-id-set persistence through a live Hibernate `SessionFactory` bean |
@@ -50,6 +48,9 @@ when its hermetic replacement lands.
 - `system.PSBackendRoleInfoTest` (new) — salvaged `testBackEndRoleInfo` assertions with
   locator-stubbed role/GUID managers.
 - `system.data.PSSharedPropertyTest#testContracts` — pure validation contracts.
+- `system.data.PSSharedPropertyTest#testCRUD` — pilot restoration on the hermetic H2/Spring
+  harness (`com.percussion.testing.hermetic`, #9507); the archived verbatim copy was removed for
+  the pilot only. Remaining Batch-3 classes stay archived for #9451.
 - `utils.xml.PSXStreamObjectStreamTest` — secure-default XStream opt-in
   (`allowTypes(PSPubItem.class)`); production `PSXStreamObjectStream` no longer registers the
   CGLIB proxy permission when cglib is absent (it failed every deserialization with

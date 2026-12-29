@@ -18,6 +18,8 @@ package com.percussion.services.system.data;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.percussion.services.system.IPSSystemService;
+import com.percussion.testing.hermetic.PSHermeticH2SpringTestSupport;
 import com.percussion.webservices.PSErrorsException;
 import com.percussion.webservices.system.IPSSystemDesignWs;
 import com.percussion.webservices.system.PSSystemWsLocator;
@@ -27,7 +29,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.Test;
 
 /** Unit tests for the {@link PSSharedProperty} class. */
-public class PSSharedPropertyTest {
+public class PSSharedPropertyTest extends PSHermeticH2SpringTestSupport {
   /** Test all object contracts. */
   @Test
   public void testContracts() {
@@ -77,10 +79,45 @@ public class PSSharedPropertyTest {
     }
   }
 
-  // testCRUD (live system-service DB CRUD) was archived verbatim to
-  // system/src/test/legacy-batch3-9324/com/percussion/services/system/data/PSSharedPropertyTest.java
-  // in #9324; live-DB integration coverage is tracked by #9451. The pure
-  // contract checks above remain hermetic and run in the standalone build.
+  /**
+   * Test all CRUD services.
+   *
+   * <p>Pilot restoration of the archived Batch-3 live-DB test (#9507 / #9451): runs against the
+   * hermetic H2/Spring harness instead of a live CMS database. The archived copy under {@code
+   * system/src/test/legacy-batch3-9324/} was removed for this pilot only.
+   */
+  @Test
+  public void testCRUD() throws Exception {
+    IPSSystemService service = bean(IPSSystemService.class);
+
+    // find all properties (blank name returns every seeded and created row)
+    List<PSSharedProperty> properties = service.findSharedPropertiesByName(null);
+    int count = properties.size();
+
+    // create and save property
+    PSSharedProperty property = new PSSharedProperty("name", "value");
+    service.saveSharedProperty(property);
+
+    // find properties
+    properties = service.findSharedPropertiesByName(null);
+    assertNotNull(properties);
+    assertEquals(count + 1, properties.size());
+
+    // save the property
+    property.setValue("new value");
+    service.saveSharedProperty(property);
+    // JPA merge leaves the detached caller copy's @Version stale; assert the persisted row.
+    PSSharedProperty reloaded = service.loadSharedProperty(property.getGUID());
+    assertEquals(property.getGUID(), reloaded.getGUID());
+    assertEquals(property.getName(), reloaded.getName());
+    assertEquals("new value", reloaded.getValue());
+
+    // delete the property
+    service.deleteSharedProperty(property.getGUID());
+    properties = service.findSharedPropertiesByName(null);
+    assertNotNull(properties);
+    assertEquals(count, properties.size());
+  }
 
   /**
    * Create a new shared property for the supplied parameters and save it to the repository.
