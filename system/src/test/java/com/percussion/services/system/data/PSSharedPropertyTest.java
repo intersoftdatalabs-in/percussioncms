@@ -18,6 +18,8 @@ package com.percussion.services.system.data;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.percussion.services.system.IPSSystemService;
+import com.percussion.testing.hermetic.PSHermeticH2SpringTestSupport;
 import com.percussion.webservices.PSErrorsException;
 import com.percussion.webservices.system.IPSSystemDesignWs;
 import com.percussion.webservices.system.PSSystemWsLocator;
@@ -27,7 +29,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.Test;
 
 /** Unit tests for the {@link PSSharedProperty} class. */
-public class PSSharedPropertyTest {
+public class PSSharedPropertyTest extends PSHermeticH2SpringTestSupport {
   /** Test all object contracts. */
   @Test
   public void testContracts() {
@@ -77,10 +79,98 @@ public class PSSharedPropertyTest {
     }
   }
 
-  // testCRUD (live system-service DB CRUD) was archived verbatim to
-  // system/src/test/legacy-batch3-9324/com/percussion/services/system/data/PSSharedPropertyTest.java
-  // in #9324; live-DB integration coverage is tracked by #9451. The pure
-  // contract checks above remain hermetic and run in the standalone build.
+  /**
+   * Test all CRUD services.
+   *
+   * <p>Pilot restoration of the archived Batch-3 live-DB test (#9507 / #9451): runs against the
+   * hermetic H2/Spring harness instead of a live CMS database. The archived copy under {@code
+   * system/src/test/legacy-batch3-9324/} was removed for this pilot only.
+   */
+  @Test
+  public void testCRUD() throws Exception {
+    IPSSystemService service = bean(IPSSystemService.class);
+
+    // find all properties (blank name returns every seeded and created row)
+    List<PSSharedProperty> properties = service.findSharedPropertiesByName(null);
+    int count = properties.size();
+
+    // create and save property
+    PSSharedProperty property = new PSSharedProperty("name", "value");
+    service.saveSharedProperty(property);
+
+    // find properties
+    properties = service.findSharedPropertiesByName(null);
+    assertNotNull(properties);
+    assertEquals(count + 1, properties.size());
+
+    // save the property
+    property.setValue("new value");
+    service.saveSharedProperty(property);
+    // JPA merge leaves the detached caller copy's @Version stale; assert the persisted row.
+    PSSharedProperty reloaded = service.loadSharedProperty(property.getGUID());
+    assertEquals(property.getGUID(), reloaded.getGUID());
+    assertEquals(property.getName(), reloaded.getName());
+    assertEquals("new value", reloaded.getValue());
+
+    // delete the property
+    service.deleteSharedProperty(property.getGUID());
+    properties = service.findSharedPropertiesByName(null);
+    assertNotNull(properties);
+    assertEquals(count, properties.size());
+  }
+
+  /**
+   * Exact-name lookup treats the supplied name as a literal on every dialect (#9528 Erlang
+   * BLOCK): SQL {@code LIKE} wildcards ({@code %}, {@code _}) and the T-SQL character class in a
+   * bracketed name ({@code a[b]}) must not change which row resolves. H2 does not reproduce
+   * T-SQL bracket semantics, so this pins the equality logic itself; the SQL Server regression
+   * came from routing literal names through {@code LIKE} instead of {@code equal}.
+   */
+  @Test
+  public void testExactNameLookupTreatsNameLiterally() {
+    IPSSystemService service = bean(IPSSystemService.class);
+
+    PSSharedProperty bracketed = new PSSharedProperty("a[b]", "brackets");
+    PSSharedProperty plainSibling = new PSSharedProperty("ab", "plain");
+    PSSharedProperty underscore = new PSSharedProperty("a_b", "underscore");
+    PSSharedProperty wildcardSibling = new PSSharedProperty("axb", "wildcard-sibling");
+    PSSharedProperty percent = new PSSharedProperty("a%b", "percent");
+    List<PSSharedProperty> created =
+        new ArrayList<>(List.of(bracketed, plainSibling, underscore, wildcardSibling, percent));
+
+    try {
+      for (PSSharedProperty property : created) {
+        service.saveSharedProperty(property);
+      }
+
+      // "[b]" is a T-SQL LIKE character class: LIKE would match "ab", never the literal row.
+      PSSharedProperty resolvedBracketed = service.findSharedPropertyByExactName("a[b]");
+      assertNotNull(resolvedBracketed);
+      assertEquals(bracketed.getGUID(), resolvedBracketed.getGUID());
+      assertEquals("a[b]", resolvedBracketed.getName());
+
+      // "_" is a single-character LIKE wildcard: it must resolve only the literal row.
+      PSSharedProperty resolvedUnderscore = service.findSharedPropertyByExactName("a_b");
+      assertNotNull(resolvedUnderscore);
+      assertEquals(underscore.getGUID(), resolvedUnderscore.getGUID());
+
+      // "%" is a multi-character LIKE wildcard: it must resolve only the literal row.
+      PSSharedProperty resolvedPercent = service.findSharedPropertyByExactName("a%b");
+      assertNotNull(resolvedPercent);
+      assertEquals(percent.getGUID(), resolvedPercent.getGUID());
+
+      assertNull(service.findSharedPropertyByExactName("a[c]"));
+      assertNull(service.findSharedPropertyByExactName(null));
+      assertNull(service.findSharedPropertyByExactName(""));
+      assertNull(service.findSharedPropertyByExactName("no.such.property"));
+    } finally {
+      for (PSSharedProperty property : created) {
+        if (property.getGUID() != null) {
+          service.deleteSharedProperty(property.getGUID());
+        }
+      }
+    }
+  }
 
   /**
    * Create a new shared property for the supplied parameters and save it to the repository.

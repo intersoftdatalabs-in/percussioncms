@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Hermetic H2/Spring integration-test harness persistence unit (#9507 pilot).
+
+  Lists only the JPA entities required by the archived Batch-3 classes migrated
+  onto the harness. Extend this list (plus schema.sql / fastforward-fixtures.sql)
+  as #9451 restores the remaining classes; never point it at production
+  persistence units.
+-->
+<persistence xmlns="https://jakarta.ee/xml/ns/persistence"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_3_1.xsd"
+             version="3.1">
+  <persistence-unit name="percHermetic" transaction-type="RESOURCE_LOCAL">
+    <class>com.percussion.services.system.data.PSSharedProperty</class>
+    <exclude-unlisted-classes>true</exclude-unlisted-classes>
+  </persistence-unit>
+</persistence>

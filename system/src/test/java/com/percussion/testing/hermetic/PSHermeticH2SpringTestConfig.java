@@ -1,0 +1,218 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.percussion.testing.hermetic;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.guidmgr.IPSGuidManager;
+import com.percussion.services.guidmgr.data.PSGuid;
+import com.percussion.services.jms.IPSQueueSender;
+import com.percussion.services.legacy.IPSCmsObjectMgr;
+import com.percussion.services.system.IPSSystemService;
+import com.percussion.services.system.impl.PSSystemService;
+import com.percussion.services.workflow.IPSWorkflowService;
+import com.percussion.utils.jdbc.IPSDatasourceManager;
+import com.percussion.utils.jdbc.PSJdbcUtils;
+import jakarta.persistence.EntityManagerFactory;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import javax.sql.DataSource;
+import org.h2.jdbcx.JdbcDataSource;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.datasource.init.DatabasePopulatorUtils;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.orm.jpa.JpaTransactionManager;
+import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
+import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+
+/**
+ * Hermetic H2/Spring integration-test harness for the {@code system} module (#9507 pilot).
+ *
+ * <p>Boots a private in-memory H2 database (unique name per context), seeds the schema from
+ * {@code com/percussion/testing/hermetic/schema.sql} and baseline fixtures from {@code
+ * com/percussion/testing/hermetic/fastforward-fixtures.sql}, and wires a real JPA/Hibernate
+ * entity manager plus Spring transaction management for the restored Batch-3 service classes.
+ *
+ * <p>Non-database collaborators are Mockito fakes; the database layer is the real Hibernate
+ * stack over H2 with the product {@code NON_KEYWORDS=VALUE,DAY} JDBC keyword setting. Extend the
+ * {@code persistence.xml} managed-class list and the SQL seed scripts as #9451 restores the
+ * remaining archived classes.
+ */
+@Configuration
+@EnableTransactionManagement
+public class PSHermeticH2SpringTestConfig {
+
+  /** Classpath location of the hermetic persistence unit. */
+  public static final String HERMETIC_PERSISTENCE_UNIT_LOCATION =
+      "classpath*:com/percussion/testing/hermetic/persistence.xml";
+
+  /** Name of the hermetic persistence unit. */
+  public static final String HERMETIC_PERSISTENCE_UNIT = "percHermetic";
+
+  /**
+   * Creates the private in-memory H2 data source and seeds the schema plus FastForward fixtures.
+   *
+   * @return seeded data source, never {@code null}
+   */
+  @Bean
+  public DataSource dataSource() {
+    String dbName = "perc_hermetic_" + UUID.randomUUID().toString().replace("-", "");
+    String serverFragment = "mem:" + dbName + ";DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE";
+    String jdbcUrl = PSJdbcUtils.getJdbcUrl(PSJdbcUtils.H2_DRIVER, serverFragment);
+
+    JdbcDataSource dataSource = new JdbcDataSource();
+    dataSource.setURL(jdbcUrl);
+    dataSource.setUser("sa");
+    dataSource.setPassword("");
+
+    seed(dataSource);
+    return dataSource;
+  }
+
+  /**
+   * Builds the hermetic JPA entity manager factory (H2 dialect, no DDL generation, no second-level
+   * cache).
+   *
+   * @param dataSource seeded data source, never {@code null}
+   * @return factory bean backed by the hermetic persistence unit
+   */
+  @Bean
+  public LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource dataSource) {
+    LocalContainerEntityManagerFactoryBean emf = new LocalContainerEntityManagerFactoryBean();
+    emf.setDataSource(dataSource);
+    emf.setPersistenceXmlLocation(HERMETIC_PERSISTENCE_UNIT_LOCATION);
+    emf.setPersistenceUnitName(HERMETIC_PERSISTENCE_UNIT);
+
+    HibernateJpaVendorAdapter adapter = new HibernateJpaVendorAdapter();
+    adapter.setGenerateDdl(false);
+    emf.setJpaVendorAdapter(adapter);
+    emf.setJpaPropertyMap(
+        Map.of(
+            "hibernate.dialect", "org.hibernate.dialect.H2Dialect",
+            "hibernate.hbm2ddl.auto", "none",
+            "hibernate.cache.use_second_level_cache", "false",
+            "hibernate.show_sql", "false"));
+    return emf;
+  }
+
+  /**
+   * Spring transaction manager wired to the hermetic entity manager factory so {@code
+   * @Transactional} service beans run real H2 transactions.
+   *
+   * @param entityManagerFactory hermetic entity manager factory, never {@code null}
+   * @return JPA transaction manager
+   */
+  @Bean
+  public PlatformTransactionManager transactionManager(EntityManagerFactory entityManagerFactory) {
+    return new JpaTransactionManager(entityManagerFactory);
+  }
+
+  /**
+   * Mocked datasource manager collaborator for service beans that only hold the reference.
+   *
+   * @return Mockito fake, never {@code null}
+   */
+  @Bean
+  public IPSDatasourceManager hermeticDatasourceManager() {
+    return mock(IPSDatasourceManager.class);
+  }
+
+  /**
+   * GUID manager that hands out deterministic, unique shared-property ids from H2 persistence.
+   *
+   * @return Mockito fake with a stateful {@code createGuid(PSTypeEnum)} answer
+   */
+  @Bean
+  public IPSGuidManager hermeticGuidManager() {
+    IPSGuidManager guidManager = mock(IPSGuidManager.class);
+    AtomicLong nextId = new AtomicLong(1000L);
+    when(guidManager.createGuid(any(PSTypeEnum.class)))
+        .thenAnswer(
+            invocation -> {
+              PSTypeEnum type = invocation.getArgument(0);
+              return new PSGuid(type, nextId.getAndIncrement());
+            });
+    return guidManager;
+  }
+
+  /**
+   * Mocked workflow service collaborator for the system service bean.
+   *
+   * @return Mockito fake, never {@code null}
+   */
+  @Bean
+  public IPSWorkflowService hermeticWorkflowService() {
+    return mock(IPSWorkflowService.class);
+  }
+
+  /**
+   * Mocked legacy CMS object manager collaborator for the system service bean.
+   *
+   * @return Mockito fake, never {@code null}
+   */
+  @Bean
+  public IPSCmsObjectMgr hermeticCmsObjectMgr() {
+    return mock(IPSCmsObjectMgr.class);
+  }
+
+  /**
+   * Mocked email queue sender required by {@code PSSystemService#setEmailSender} (produces a
+   * notification queue message; never invoked by the CRUD path).
+   *
+   * @return Mockito fake, never {@code null}
+   */
+  @Bean(name = "sys_emailQueueSender")
+  public IPSQueueSender hermeticEmailQueueSender() {
+    return mock(IPSQueueSender.class);
+  }
+
+  /**
+   * Real {@link PSSystemService} bean wired to the hermetic entity manager and Spring
+   * transactions (the production bean id {@code sys_systemService}).
+   *
+   * @param datasourceManager mocked datasource manager
+   * @param guidManager hermetic GUID manager
+   * @param workflowService mocked workflow service
+   * @param cmsObjectMgr mocked legacy CMS object manager
+   * @return transactional system service bean
+   */
+  @Bean(name = "sys_systemService")
+  public IPSSystemService systemService(
+      IPSDatasourceManager datasourceManager,
+      IPSGuidManager guidManager,
+      IPSWorkflowService workflowService,
+      IPSCmsObjectMgr cmsObjectMgr) {
+    return new PSSystemService(datasourceManager, guidManager, workflowService, cmsObjectMgr);
+  }
+
+  private static void seed(DataSource dataSource) {
+    ResourceDatabasePopulator populator =
+        new ResourceDatabasePopulator(
+            new ClassPathResource("com/percussion/testing/hermetic/schema.sql"),
+            new ClassPathResource("com/percussion/testing/hermetic/fastforward-fixtures.sql"));
+    populator.setSqlScriptEncoding("UTF-8");
+    DatabasePopulatorUtils.execute(populator, dataSource);
+  }
+}
