@@ -162,18 +162,13 @@ public class SystemDesignSOAPImpl extends PSBaseSOAPImpl implements SystemDesign
    }
 
    /**
-    * Convertes relationship categories from webservice to objectstore format.
-    *
-    * @param cats the to be converted categories, assumed not <code>null</code>.
-    *
-    * @return the converted categories, never <code>null</code>.
-    */
-   /**
     * Finds the shared property whose name exactly equals the supplied name.
     *
-    * <p>The service lookup supports SQL {@code %} wildcards, so mutation callers that resolve the
-    * persisted GUID/version for a literal property name must filter for an exact name match.
-    * Otherwise a name such as {@code a_b} could resolve to the wildcard-matching {@code axb} row.
+    * <p>Mutation callers that resolve the persisted GUID/version for a literal property name must
+    * use the equality-based service lookup, not the wildcard search: under SQL {@code LIKE} a name
+    * such as {@code a_b} could resolve to the wildcard-matching {@code axb} row, and on SQL Server
+    * a bracketed name such as {@code a[b]} would never self-match ({@code [b]} is a T-SQL
+    * character class).
     *
     * @param service the system service, assumed not <code>null</code>
     * @param name the literal property name, may be <code>null</code> or empty
@@ -184,15 +179,16 @@ public class SystemDesignSOAPImpl extends PSBaseSOAPImpl implements SystemDesign
    {
       if (name == null || name.isEmpty())
          return null;
-      for (com.percussion.services.system.data.PSSharedProperty candidate :
-         service.findSharedPropertiesByName(name))
-      {
-         if (name.equals(candidate.getName()))
-            return candidate;
-      }
-      return null;
+      return service.findSharedPropertyByExactName(name);
    }
 
+   /**
+    * Convertes relationship categories from webservice to objectstore format.
+    *
+    * @param cats the to be converted categories, assumed not <code>null</code>.
+    *
+    * @return the converted categories, never <code>null</code>.
+    */
    private List<String> getRelationshipCategories(RelationshipCategory[] cats)
    {
       List<String> categories = new ArrayList<>();

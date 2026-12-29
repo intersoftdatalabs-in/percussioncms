@@ -18,45 +18,63 @@ package com.percussion.webservices.systemdesign;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.percussion.services.system.IPSSystemService;
 import com.percussion.services.system.data.PSSharedProperty;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
  * Behavioral tests for the SOAP shared-property exact-name resolution (#9507).
  *
  * <p>{@code IPSSystemService.findSharedPropertiesByName} supports SQL {@code %} wildcards (and a
- * blank name returns all rows). SOAP save/delete resolve an existing property's GUID/version from
- * the client-supplied literal name, so they must not adopt a wildcard sibling row such as {@code
- * axb} for the name {@code a_b}.
+ * blank name returns all rows), so SOAP save/delete must resolve an existing property's
+ * GUID/version through the equality-based {@code findSharedPropertyByExactName} lookup instead.
+ * Passing a literal name through the wildcard search would let {@code a_b} adopt the {@code axb}
+ * row, and on SQL Server a bracketed name such as {@code a[b]} would never self-match because
+ * T-SQL {@code LIKE} treats {@code [b]} as a character class.
  */
 public class SystemDesignSOAPImplSharedPropertyLookupTest {
 
   @Test
-  public void exactNameWinsOverWildcardSibling() {
+  public void exactLookupReturnsExactNameMatch() {
     IPSSystemService service = mock(IPSSystemService.class);
-    PSSharedProperty wildcardMatch = new PSSharedProperty("axb", "wrong");
     PSSharedProperty exactMatch = new PSSharedProperty("a_b", "right");
-    when(service.findSharedPropertiesByName("a_b"))
-        .thenReturn(List.of(wildcardMatch, exactMatch));
+    when(service.findSharedPropertyByExactName("a_b")).thenReturn(exactMatch);
 
-    PSSharedProperty resolved =
-        SystemDesignSOAPImpl.findExactSharedProperty(service, "a_b");
+    PSSharedProperty resolved = SystemDesignSOAPImpl.findExactSharedProperty(service, "a_b");
 
     assertEquals(exactMatch, resolved);
+    // The wildcard search must not be consulted for a literal mutation name.
+    verify(service, never()).findSharedPropertiesByName(anyString());
   }
 
   @Test
-  public void wildcardOnlyResultsResolveToNull() {
+  public void noExactMatchResolvesToNull() {
     IPSSystemService service = mock(IPSSystemService.class);
-    when(service.findSharedPropertiesByName("a_b"))
-        .thenReturn(List.of(new PSSharedProperty("axb", "wrong")));
+    // Even if the wildcard search would return the "axb" sibling for pattern "a_b", the
+    // equality lookup correctly reports that no literal "a_b" row exists.
+    when(service.findSharedPropertyByExactName("a_b")).thenReturn(null);
 
     assertNull(SystemDesignSOAPImpl.findExactSharedProperty(service, "a_b"));
+    verify(service, never()).findSharedPropertiesByName(anyString());
+  }
+
+  @Test
+  public void bracketedLiteralNameUsesExactLookup() {
+    IPSSystemService service = mock(IPSSystemService.class);
+    PSSharedProperty bracketed = new PSSharedProperty("a[b]", "brackets");
+    when(service.findSharedPropertyByExactName("a[b]")).thenReturn(bracketed);
+
+    PSSharedProperty resolved = SystemDesignSOAPImpl.findExactSharedProperty(service, "a[b]");
+
+    assertEquals(bracketed, resolved);
+    verify(service, never()).findSharedPropertiesByName(anyString());
   }
 
   @Test
@@ -65,5 +83,6 @@ public class SystemDesignSOAPImplSharedPropertyLookupTest {
 
     assertNull(SystemDesignSOAPImpl.findExactSharedProperty(service, null));
     assertNull(SystemDesignSOAPImpl.findExactSharedProperty(service, ""));
+    verifyNoInteractions(service);
   }
 }

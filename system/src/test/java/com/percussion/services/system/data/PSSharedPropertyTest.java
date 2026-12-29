@@ -120,6 +120,59 @@ public class PSSharedPropertyTest extends PSHermeticH2SpringTestSupport {
   }
 
   /**
+   * Exact-name lookup treats the supplied name as a literal on every dialect (#9528 Erlang
+   * BLOCK): SQL {@code LIKE} wildcards ({@code %}, {@code _}) and the T-SQL character class in a
+   * bracketed name ({@code a[b]}) must not change which row resolves. H2 does not reproduce
+   * T-SQL bracket semantics, so this pins the equality logic itself; the SQL Server regression
+   * came from routing literal names through {@code LIKE} instead of {@code equal}.
+   */
+  @Test
+  public void testExactNameLookupTreatsNameLiterally() {
+    IPSSystemService service = bean(IPSSystemService.class);
+
+    PSSharedProperty bracketed = new PSSharedProperty("a[b]", "brackets");
+    PSSharedProperty plainSibling = new PSSharedProperty("ab", "plain");
+    PSSharedProperty underscore = new PSSharedProperty("a_b", "underscore");
+    PSSharedProperty wildcardSibling = new PSSharedProperty("axb", "wildcard-sibling");
+    PSSharedProperty percent = new PSSharedProperty("a%b", "percent");
+    List<PSSharedProperty> created =
+        new ArrayList<>(List.of(bracketed, plainSibling, underscore, wildcardSibling, percent));
+
+    try {
+      for (PSSharedProperty property : created) {
+        service.saveSharedProperty(property);
+      }
+
+      // "[b]" is a T-SQL LIKE character class: LIKE would match "ab", never the literal row.
+      PSSharedProperty resolvedBracketed = service.findSharedPropertyByExactName("a[b]");
+      assertNotNull(resolvedBracketed);
+      assertEquals(bracketed.getGUID(), resolvedBracketed.getGUID());
+      assertEquals("a[b]", resolvedBracketed.getName());
+
+      // "_" is a single-character LIKE wildcard: it must resolve only the literal row.
+      PSSharedProperty resolvedUnderscore = service.findSharedPropertyByExactName("a_b");
+      assertNotNull(resolvedUnderscore);
+      assertEquals(underscore.getGUID(), resolvedUnderscore.getGUID());
+
+      // "%" is a multi-character LIKE wildcard: it must resolve only the literal row.
+      PSSharedProperty resolvedPercent = service.findSharedPropertyByExactName("a%b");
+      assertNotNull(resolvedPercent);
+      assertEquals(percent.getGUID(), resolvedPercent.getGUID());
+
+      assertNull(service.findSharedPropertyByExactName("a[c]"));
+      assertNull(service.findSharedPropertyByExactName(null));
+      assertNull(service.findSharedPropertyByExactName(""));
+      assertNull(service.findSharedPropertyByExactName("no.such.property"));
+    } finally {
+      for (PSSharedProperty property : created) {
+        if (property.getGUID() != null) {
+          service.deleteSharedProperty(property.getGUID());
+        }
+      }
+    }
+  }
+
+  /**
    * Create a new shared property for the supplied parameters and save it to the repository.
    *
    * @param name the property name, not <code>null</code> or empty.

@@ -137,6 +137,22 @@ public interface IPSSystemService
     *    name.
     */
    public List<PSSharedProperty> findSharedPropertiesByName(String name);
+
+   /**
+    * Find the shared property whose name is exactly equal to the supplied name.
+    *
+    * <p>Unlike {@link #findSharedPropertiesByName(String)}, the supplied name is treated as a
+    * literal on every database dialect: SQL {@code LIKE} wildcards and dialect-specific pattern
+    * syntax (for example the T-SQL character class in {@code a[b]}) have no special meaning.
+    * Mutation callers that resolve the persisted GUID/version for a client-supplied literal name
+    * must use this lookup instead of the wildcard search.
+    *
+    * @param name the literal name of the property to find, may be <code>null</code> or empty in
+    *    which case no property is found.
+    * @return the shared property with the exact supplied name, or <code>null</code> when none
+    *    exists. When more than one row matches, the first in ascending name order.
+    */
+   public PSSharedProperty findSharedPropertyByExactName(String name);
    
    /**
     * Load the shared property for the specified id.

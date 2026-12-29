@@ -156,6 +156,26 @@ public class PSSystemService
    }
 
    /* (non-Javadoc)
+    * @see IPSSystemService#findSharedPropertyByExactName(String)
+    */
+   public PSSharedProperty findSharedPropertyByExactName(String name)
+   {
+      if (StringUtils.isBlank(name))
+         return null;
+
+      Session session = getSession();
+      CriteriaBuilder builder = session.getCriteriaBuilder();
+      CriteriaQuery<PSSharedProperty> criteria = builder.createQuery(PSSharedProperty.class);
+      Root<PSSharedProperty> critRoot = criteria.from(PSSharedProperty.class);
+      // Equality, not LIKE: a literal name must self-match on every dialect. Under T-SQL LIKE,
+      // "[b]" is a character class, so "a[b]" would match "ab" and never the stored "a[b]" row.
+      criteria.where(builder.equal(critRoot.get("name"), name));
+      criteria.orderBy(builder.asc(critRoot.get("name")));
+      List<PSSharedProperty> properties = entityManager.createQuery(criteria).getResultList();
+      return properties.isEmpty() ? null : properties.get(0);
+   }
+
+   /* (non-Javadoc)
     * @see IPSSystemService#loadHierarchyNode(IPSGuid)
     */
 
