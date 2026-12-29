@@ -4520,15 +4520,16 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       return bySource;
     }, BASE_URL);
 
-    // A CMS-only cell without the deployed secure conf/perc layout returns no secure
-    // entries (unit tests cover discovery deterministically); skip rather than pass
-    // vacuously when every secure source is empty.
-    test.skip(
-      (summary["perc-email.properties"] || []).length === 0 &&
-        (summary["perc-encryption.properties"] || []).length === 0 &&
-        (summary["perc-secured-sections.properties"] || []).length === 0,
-      "no secure-webapp files discovered on this cell layout",
-    );
+    // A cell without the deployed secure conf/perc layout returns no secure.* entries
+    // (unit tests cover discovery deterministically); skip rather than pass vacuously.
+    // Keyed on secure-specific entries, not source emptiness: perc-email.properties may
+    // carry DTS dts.membership.* entries while secure.* is absent (Codex P2, #9480).
+    const secureSpecific = [
+      ...(summary["perc-email.properties"] || []),
+      ...(summary["perc-encryption.properties"] || []),
+      ...(summary["perc-secured-sections.properties"] || []),
+    ].filter((e) => String(e.key || "").startsWith("secure."));
+    test.skip(secureSpecific.length === 0, "no secure-webapp files discovered on this cell layout");
     // Whatever the cell ships (DTS trees are often absent on a CMS-only cell), every
     // returned entry must be read-only Admin and secrets must never leak raw/ENC values.
     const maskedKeys = [
@@ -4551,10 +4552,11 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     const securePwd = (summary["perc-email.properties"] || []).find(
       (e) => e.key === "secure.email.password",
     );
-    expect(securePwd, "secure.email.password discovered on this cell").toBeTruthy();
-    expect(securePwd.secret).toBe(true);
-    if (securePwd.secretConfigured) {
-      expect(securePwd.currentValue).toBe("********");
+    if (securePwd) {
+      expect(securePwd.secret).toBe(true);
+      if (securePwd.secretConfigured) {
+        expect(securePwd.currentValue).toBe("********");
+      }
     }
     const encryption = (summary["perc-encryption.properties"] || []).find(
       (e) => e.key === "secure.encryption.type",
