@@ -2064,6 +2064,161 @@ describe("DisplayFormatDetailPanel", () => {
     expect("properties" in body).toBe(false);
   });
 
+  it("blocks create progression on invalid property rows and sends valid rows on create (#9458)", async () => {
+    createDisplayFormat.mockResolvedValue({
+      name: "MyFmtProps",
+      label: "MyFmtProps",
+      columns: [{ source: "sys_title", displayName: "Content Title", position: 0 }],
+      properties: [{ propertyName: "customKey", propertyValue: "customValue" }],
+    });
+    render(<DisplayFormatDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-df-name"), {
+      target: { value: "MyFmtProps" },
+    });
+    const next = screen.getByTestId(
+      "developer-df-create-wizard-next",
+    ) as HTMLButtonElement;
+    expect(next.disabled).toBe(false);
+
+    // A blank row is invalid: Continue is blocked before any create call, so
+    // the row can neither be silently discarded nor rejected by the server.
+    fireEvent.click(screen.getByTestId("developer-df-property-add"));
+    expect(screen.getByTestId("developer-df-properties-invalid")).toBeTruthy();
+    expect(next.disabled).toBe(true);
+
+    // A named row with a blank value is still invalid.
+    fireEvent.change(screen.getByTestId("developer-df-property-name-0"), {
+      target: { value: "customKey" },
+    });
+    expect(screen.getByTestId("developer-df-properties-invalid")).toBeTruthy();
+    expect(next.disabled).toBe(true);
+
+    // Naming and valuing the row makes it valid.
+    fireEvent.change(screen.getByTestId("developer-df-property-value-0"), {
+      target: { value: "customValue" },
+    });
+    expect(screen.queryByTestId("developer-df-properties-invalid")).toBeNull();
+    expect(next.disabled).toBe(false);
+
+    // A duplicate name (case-insensitive) blocks again.
+    fireEvent.click(screen.getByTestId("developer-df-property-add"));
+    expect(next.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-df-property-name-1"), {
+      target: { value: "CUSTOMKEY" },
+    });
+    fireEvent.change(screen.getByTestId("developer-df-property-value-1"), {
+      target: { value: "dup" },
+    });
+    expect(screen.getByTestId("developer-df-properties-invalid")).toBeTruthy();
+    expect(next.disabled).toBe(true);
+    expect(createDisplayFormat).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("developer-df-property-remove-1"));
+    expect(screen.queryByTestId("developer-df-properties-invalid")).toBeNull();
+    expect(next.disabled).toBe(false);
+
+    // The valid row is carried into the create body, not discarded.
+    fireEvent.click(next);
+    expect(screen.getByTestId("developer-df-create-wizard-step-1")).toBeTruthy();
+    expect((screen.getByTestId("developer-df-save") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    fireEvent.click(screen.getByTestId("developer-df-save"));
+    await waitFor(() => {
+      expect(createDisplayFormat).toHaveBeenCalledTimes(1);
+    });
+    const body = createDisplayFormat.mock.calls[0][0] as {
+      properties?: { propertyName: string; propertyValue: string }[];
+    };
+    expect(body.properties).toEqual([
+      { propertyName: "customKey", propertyValue: "customValue" },
+    ]);
+  });
+
+  it("allows an unrelated label save with a legacy empty-valued property untouched (#9458)", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "qa9458legacy",
+      label: "Old label",
+      properties: [{ propertyName: "legacyKey", propertyValue: "" }],
+    };
+    getDisplayFormatDetail.mockResolvedValue(userDetail);
+    saveDisplayFormat.mockResolvedValue({ ...userDetail, label: "New label" });
+    render(<DisplayFormatDetailPanel idOrName="qa9458legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+    // The legacy empty value is flagged in the properties section, but the
+    // property draft is untouched, so the toolbar save must not be blocked.
+    expect(screen.getByTestId("developer-df-properties-invalid")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-df-label"), {
+      target: { value: "New label" },
+    });
+    const lockSave = screen.getByTestId("developer-df-lock-save") as HTMLButtonElement;
+    expect(lockSave.disabled).toBe(false);
+    fireEvent.click(lockSave);
+    await waitFor(() => {
+      expect(saveDisplayFormat).toHaveBeenCalledTimes(1);
+    });
+    const [, body] = saveDisplayFormat.mock.calls[0];
+    expect(body.label).toBe("New label");
+    // Unrelated writes omit `properties`; the server preserves the stored set.
+    expect("properties" in body).toBe(false);
+  });
+
+  it("blocks the toolbar save only while dirty properties are invalid, then sends them when fixed (#9458)", async () => {
+    const userDetail = {
+      ...sampleDetail,
+      name: "qa9458dirty",
+      label: "Dirty Props",
+      properties: [{ propertyName: "customKey", propertyValue: "customValue" }],
+    };
+    getDisplayFormatDetail.mockResolvedValue(userDetail);
+    saveDisplayFormat.mockResolvedValue({
+      ...userDetail,
+      label: "Renamed label",
+      properties: [
+        { propertyName: "customKey", propertyValue: "customValue" },
+        { propertyName: "addedKey", propertyValue: "addedValue" },
+      ],
+    });
+    render(<DisplayFormatDetailPanel idOrName="qa9458dirty" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-df-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-df-lock-edit"));
+    const lockSave = screen.getByTestId("developer-df-lock-save") as HTMLButtonElement;
+
+    // Dirty + blank new row: the property-bearing toolbar save is blocked
+    // before any mutate call.
+    fireEvent.click(screen.getByTestId("developer-df-property-add"));
+    expect(lockSave.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("developer-df-property-name-1"), {
+      target: { value: "addedKey" },
+    });
+    expect(lockSave.disabled).toBe(true);
+    expect(saveDisplayFormat).not.toHaveBeenCalled();
+
+    // Completing the row unblocks the toolbar, and the save carries the rows.
+    fireEvent.change(screen.getByTestId("developer-df-property-value-1"), {
+      target: { value: "addedValue" },
+    });
+    expect(lockSave.disabled).toBe(false);
+    fireEvent.change(screen.getByTestId("developer-df-label"), {
+      target: { value: "Renamed label" },
+    });
+    fireEvent.click(lockSave);
+    await waitFor(() => {
+      expect(saveDisplayFormat).toHaveBeenCalledTimes(1);
+    });
+    const [, body] = saveDisplayFormat.mock.calls[0];
+    expect(body.properties).toEqual([
+      { propertyName: "customKey", propertyValue: "customValue" },
+      { propertyName: "addedKey", propertyValue: "addedValue" },
+    ]);
+  });
+
   it("releases lock and offers Retry on 409 conflict", async () => {
     getDisplayFormatDetail.mockResolvedValue({
       name: "User_Format",

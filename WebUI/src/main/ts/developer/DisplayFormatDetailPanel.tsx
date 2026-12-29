@@ -370,14 +370,37 @@ export function DisplayFormatDetailPanel({
     label !== loadedLabel ||
     description !== loadedDescription ||
     usageDirty;
+  const loadedProperties = editableDisplayFormatProperties(detail?.properties);
+  const propertiesDirty =
+    !isNew &&
+    detail != null &&
+    !displayFormatPropertiesEqual(draftProperties, loadedProperties);
+  const propertiesValid = isValidDisplayFormatProperties(draftProperties);
+  // Property validity gates only writes that carry `properties`: on create when
+  // draft rows are present, and on an existing format only when the property
+  // draft differs from the loaded set. Unrelated saves omit `properties` (the
+  // server preserves the stored set), so a legacy empty-valued property that
+  // the native API permits must not block label/column/community edits, while
+  // an invalid row that would be written is blocked before any mutate call
+  // instead of being silently discarded or rejected by the server (#9458).
+  const propertyWriteValid = isNew
+    ? draftProperties.length === 0 || propertiesValid
+    : !propertiesDirty || propertiesValid;
+  const canSaveProperties =
+    !busy && propertiesDirty && detail != null && propertiesValid;
   const hasCreateColumn =
     !isNew || draftColumns.some((c) => isValidColumnSource(c.source));
   const canSave =
-    !busy && dirty && isDisplayFormatWriteReady({ isNew, name }) && hasCreateColumn;
-  // Step-0 Continue gate mirrors the identity half of canSave: name readiness.
+    !busy &&
+    dirty &&
+    isDisplayFormatWriteReady({ isNew, name }) &&
+    hasCreateColumn &&
+    propertyWriteValid;
+  // Step-0 Continue gate mirrors the identity half of canSave: name readiness
+  // plus property validity (the property editor lives on the identity step).
   // Columns stay on step 1 where the save button enforces full readiness.
   const canAdvanceCreate =
-    !busy && isDisplayFormatWriteReady({ isNew: true, name });
+    !busy && isDisplayFormatWriteReady({ isNew: true, name }) && propertyWriteValid;
   const writeKey = idOrName || createdKey || normalizeDisplayFormatName(name);
   const loadedColumns = useMemo(
     () => (detail != null ? reindexColumns(normalizeColumns(detail.columns)) : []),
@@ -411,14 +434,6 @@ export function DisplayFormatDetailPanel({
   const canSaveCommunities =
     !busy && communitiesDirty && detail != null && (allCommunities || selectedCommunityKeys.size > 0);
   const fieldsLocked = !isNew && (packaged || !heldLock);
-  const loadedProperties = editableDisplayFormatProperties(detail?.properties);
-  const propertiesDirty =
-    !isNew &&
-    detail != null &&
-    !displayFormatPropertiesEqual(draftProperties, loadedProperties);
-  const propertiesValid = isValidDisplayFormatProperties(draftProperties);
-  const canSaveProperties =
-    !busy && propertiesDirty && detail != null && propertiesValid;
   const anyDirty = dirty || columnsDirty || communitiesDirty || propertiesDirty;
 
   useEffect(() => {
@@ -688,7 +703,7 @@ export function DisplayFormatDetailPanel({
       heldLock &&
       anyDirty &&
       communitiesValid &&
-      propertiesValid &&
+      propertyWriteValid &&
       !labelEditing &&
       !descriptionEditing &&
       isDisplayFormatWriteReady({ isNew: false, name })
@@ -2391,7 +2406,7 @@ export function DisplayFormatDetailPanel({
         dirty={
           anyDirty &&
           communitiesValid &&
-          propertiesValid &&
+          propertyWriteValid &&
           !labelEditing &&
           !descriptionEditing &&
           isDisplayFormatWriteReady({ isNew: false, name })
