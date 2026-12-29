@@ -1452,6 +1452,55 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
+   * Semantic copy-edits for issue #8487 (Codex review round-6 P2 findings): the create-site help
+   * text transliterated or split the literal configuration identifiers virtual.sourceKind /
+   * git-filesystem in ar/hi/ru/zh-cn/zh-tw; both identifiers are restored verbatim so operators
+   * can match them to the setting. The ru/uk "Not every selected item was staged" cells used
+   * theatrical senses (произведения были поставлены / інсценований); corrected to
+   * staging/deployment wording (размещены в staging / розміщено в staging). TMX and cache updated
+   * together.
+   */
+  private static final Map<String, Map<String, String>> SEMANTIC_COPY_EDIT_8487_ROUND6 =
+      Map.ofEntries(
+          Map.entry("Not every selected item was staged. {detail}", Map.ofEntries(Map.entry("ru", "Не все выбранные элементы были размещены в staging. {detail}"), Map.entry("uk", "Не кожен вибраний елемент було розміщено в staging. {detail}"))),
+          Map.entry("Optional filesystem path for virtual.sourceKind git-filesystem. Leave blank to finish source settings on Developer → Sites.", Map.ofEntries(Map.entry("ar", "مسار نظام ملفات اختياري لـ virtual.sourceKind git-filesystem. اتركه فارغًا لإنهاء إعدادات المصدر على المطور → المواقع."), Map.entry("hi", "virtual.sourceKind git-filesystem के लिए वैकल्पिक फाइलसिस्टम पथ। डेवलपर → साइट्स पर स्रोत सेटिंग समाप्त करने के लिए खाली छोड़ दें।"), Map.entry("ru", "Необязательный путь к файловой системе для virtual.sourceKind git-filesystem. Оставьте пустым, чтобы завершить настройку источника в разделе «Разработчик» → «Сайты»."), Map.entry("zh-cn", "virtual.sourceKind git-filesystem的可选文件系统路径。留空以完成开发人员 → 站点上的源设置。"), Map.entry("zh-tw", "virtual.sourceKind git-filesystem的可選文件系統路徑。留空以完成開發人員 → 站點上的源設置。"))));
+
+  @Test
+  public void semanticCopyEdit8487Round6_usesCorrectSense() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND6.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "CmsUi.tmx #8487 round-6 semantic copy-edit regressed: " + offenders);
+  }
+
+  @Test
+  public void semanticCopyEdit8487Round6Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND6.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8487 round-6 semantic copy-edit: " + offenders);
+  }
+
+  /**
    * Review-driven copy-edit for issue #8514 (follow-up to #8502 batch-A nit): the machine
    * translation for {@code perc.ui.explorer@Use Rename Site to rename a site. Folder Rename does
    * not rename sites.} left the English UI action label "Folder Rename" in the {@code fr}, {@code
