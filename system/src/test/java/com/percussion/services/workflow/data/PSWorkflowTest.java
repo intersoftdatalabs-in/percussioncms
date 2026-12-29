@@ -24,7 +24,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /** Unit tests for the {@link PSWorkflow} class. */
@@ -41,8 +40,8 @@ public class PSWorkflowTest {
   }
 
   @Test
-  @Disabled
-  // TODO:  Fix me.  The toXML on state is missing one of the aging transitions for some reason.
+  // Aging transitions now round-trip through PSState XML (verified 2026-12-28, #9324):
+  // both aging transitions (ids 60 and 50) are present after fromXML below.
   public void testAll() throws Exception {
     PSWorkflowRole role = createWorkflowRole(24);
     PSWorkflowRole role2 = new PSWorkflowRole();
@@ -150,6 +149,11 @@ public class PSWorkflowTest {
 
     PSWorkflow wf2 = new PSWorkflow();
     wf2.fromXML(wf.toXML());
+    // PSWorkflow.getVersion() is suppressed from XML by design
+    // (@IPSXmlSerialization(suppress = true) on getVersion: the optimistic-lock
+    // version is persisted state, not design-export content), so restore it
+    // explicitly before the full-equality assertion (#9324).
+    wf2.setVersion(wf.getVersion());
     assertEquals(wf, wf2);
 
     assertEquals(roles, wf.getRoles());

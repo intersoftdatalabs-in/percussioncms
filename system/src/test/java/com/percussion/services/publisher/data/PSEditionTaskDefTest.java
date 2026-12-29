@@ -20,13 +20,35 @@ package com.percussion.services.publisher.data;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.guidmgr.data.PSGuid;
-import org.junit.jupiter.api.Disabled;
+import com.percussion.services.guidmgr.impl.PSGuidManager;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+
+import static org.mockito.Mockito.mockStatic;
 
 /** Unit test for the {@link PSEditionTaskDef} object. */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSEditionTaskDefTest {
+
+  // PSEditionTaskDef derives GUIDs via PSGuidUtils -> PSGuidManagerLocator (Spring bean).
+  // GUID construction itself is pure (PSGuidManager.makeGuid delegates to the PSGuid constructor),
+  // so stub the locator with a real PSGuidManager to keep the XML round-trip test hermetic (#9324).
+  private static MockedStatic<PSGuidManagerLocator> guidLocatorMock;
+
+  @BeforeAll
+  static void mockGuidManagerLocator() {
+    guidLocatorMock = mockStatic(PSGuidManagerLocator.class);
+    guidLocatorMock.when(PSGuidManagerLocator::getGuidMgr).thenReturn(new PSGuidManager());
+  }
+
+  @AfterAll
+  static void closeGuidManagerLocatorMock() {
+    guidLocatorMock.close();
+  }
+
   /**
    * Test equals and hashcode
    *
