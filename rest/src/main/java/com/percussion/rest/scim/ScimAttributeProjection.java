@@ -231,8 +231,27 @@ public final class ScimAttributeProjection {
     }
   }
 
+  /** A token split at its last {@code :}: schema-URN prefix ({@code null} when absent) and name. */
+  private record QualifiedName(String prefix, String rest) {}
+
   /** Validate and record one comma-separated attribute name token. */
   private void parseToken(String rawToken, String parameterName, String schemaUrn) {
+    String token = trimmedToken(rawToken, parameterName);
+    if (ScimEnterpriseUser.SCHEMA.equalsIgnoreCase(token)) {
+      // The whole Enterprise User extension requested by its URN (#9365).
+      enterpriseWholeAttributes.addAll(ENTERPRISE_ATTRIBUTES);
+      return;
+    }
+    QualifiedName qualified = splitQualifiedName(token, parameterName);
+    String[] segments = validatedSegments(qualified.rest(), parameterName);
+    if (isUnsupportedSchema(qualified.prefix(), schemaUrn)) {
+      // Qualified with a schema this resource does not carry: unsupported, hence ignored.
+      return;
+    }
+    recordAttribute(segments, isEnterprise(qualified.prefix(), segments[0], schemaUrn));
+  }
+
+  private static String trimmedToken(String rawToken, String parameterName) {
     String token = rawToken.trim();
     if (token.isEmpty()) {
       throw ScimException.invalidValue(parameterName + " contains an empty attribute name");
@@ -241,21 +260,23 @@ public final class ScimAttributeProjection {
       throw ScimException.invalidValue(
           parameterName + " contains an attribute name that is too long");
     }
-    if (ScimEnterpriseUser.SCHEMA.equalsIgnoreCase(token)) {
-      // The whole Enterprise User extension requested by its URN (#9365).
-      enterpriseWholeAttributes.addAll(ENTERPRISE_ATTRIBUTES);
-      return;
-    }
-    String prefix = null;
-    String rest = token;
+    return token;
+  }
+
+  private static QualifiedName splitQualifiedName(String token, String parameterName) {
     int colon = token.lastIndexOf(':');
-    if (colon >= 0) {
-      prefix = token.substring(0, colon);
-      rest = token.substring(colon + 1);
-      if (prefix.isEmpty() || rest.isEmpty() || !SCHEMA_PREFIX.matcher(prefix).matches()) {
-        throw invalidName(parameterName);
-      }
+    if (colon < 0) {
+      return new QualifiedName(null, token);
     }
+    String prefix = token.substring(0, colon);
+    String rest = token.substring(colon + 1);
+    if (prefix.isEmpty() || rest.isEmpty() || !SCHEMA_PREFIX.matcher(prefix).matches()) {
+      throw invalidName(parameterName);
+    }
+    return new QualifiedName(prefix, rest);
+  }
+
+  private static String[] validatedSegments(String rest, String parameterName) {
     String[] segments = rest.split("\\.", -1);
     if (segments.length > 2) {
       throw invalidName(parameterName);
@@ -265,35 +286,31 @@ public final class ScimAttributeProjection {
         throw invalidName(parameterName);
       }
     }
-    boolean enterpriseQualified =
-        prefix != null && prefix.equalsIgnoreCase(ScimEnterpriseUser.SCHEMA);
-    if (prefix != null
-        && !enterpriseQualified
-        && (schemaUrn == null || !prefix.equalsIgnoreCase(schemaUrn))) {
-      // Qualified with a schema this resource does not carry: unsupported, hence ignored.
-      return;
+    return segments;
+  }
+
+  private static boolean isUnsupportedSchema(String prefix, String schemaUrn) {
+    return prefix != null
+        && !prefix.equalsIgnoreCase(ScimEnterpriseUser.SCHEMA)
+        && (schemaUrn == null || !prefix.equalsIgnoreCase(schemaUrn));
+  }
+
+  private static boolean isEnterprise(String prefix, String firstSegment, String schemaUrn) {
+    if (prefix != null) {
+      return prefix.equalsIgnoreCase(ScimEnterpriseUser.SCHEMA);
     }
+    String base = firstSegment.toLowerCase(Locale.ROOT);
+    return ScimUser.SCHEMA.equalsIgnoreCase(schemaUrn) && ENTERPRISE_ATTRIBUTES.contains(base);
+  }
+
+  private void recordAttribute(String[] segments, boolean enterprise) {
     String base = segments[0].toLowerCase(Locale.ROOT);
-    boolean enterprise =
-        enterpriseQualified
-            || (prefix == null
-                && ScimUser.SCHEMA.equalsIgnoreCase(schemaUrn)
-                && ENTERPRISE_ATTRIBUTES.contains(base));
-    if (enterprise) {
-      if (segments.length == 1) {
-        enterpriseWholeAttributes.add(base);
-      } else {
-        enterpriseSubAttributes
-            .computeIfAbsent(base, ignored -> new LinkedHashSet<>())
-            .add(segments[1].toLowerCase(Locale.ROOT));
-      }
-      return;
-    }
+    Set<String> whole = enterprise ? enterpriseWholeAttributes : wholeAttributes;
+    Map<String, Set<String>> subs = enterprise ? enterpriseSubAttributes : subAttributes;
     if (segments.length == 1) {
-      wholeAttributes.add(base);
+      whole.add(base);
     } else {
-      subAttributes
-          .computeIfAbsent(base, ignored -> new LinkedHashSet<>())
+      subs.computeIfAbsent(base, ignored -> new LinkedHashSet<>())
           .add(segments[1].toLowerCase(Locale.ROOT));
     }
   }
