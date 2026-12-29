@@ -28,8 +28,8 @@
  * draft — the same two sources {@code syncSessionDraft} folds into the
  * unified dirty session. This module only merges those sources into
  * drawer rows; it never touches the DOM, so Vitest can pin the merge
- * (owner keying, later-source-wins, unchanged filtering) without mounting
- * the host.</p>
+ * (owner keying, changed-over-unchanged precedence, unchanged filtering)
+ * without mounting the host.</p>
  *
  * <p>Same-named fields owned by different items (page vs. snippet) stay
  * separate rows: the entry key is the owner-keyed overlay identity, so a
@@ -128,12 +128,17 @@ function labelFor(
  * order. Later sources win for the new value (field-bar edits already win
  * inside {@code visibleEdits}; metadata edits append after, mirroring
  * {@code syncSessionDraft}), while the row keeps its first-seen position,
- * matching the dirty-badge ordering. Rows whose new value equals the old
- * value are omitted; rows with no known old value stay listed (changed,
- * with {@code oldKnown: false}) so the author still sees the change. A
- * per-field revert of a non-owner unknown-old row is a no-op (no safe
- * restore value — see {@link resolveAssemblyRevertValue}); bulk Cancel
- * remains the path that repaints every overlay field.
+ * matching the dirty-badge ordering — with one precedence rule: a changed
+ * occurrence is never overwritten by a later unchanged occurrence of the
+ * same key. Divergent duplicates are routine (an inline preview edit does
+ * not mirror into the field bar, so {@code visibleEdits} can carry
+ * [changed iframe occurrence, unchanged bar occurrence]); pure
+ * later-wins would drop a change the save path persists. Rows whose new
+ * value equals the old value are omitted; rows with no known old value
+ * stay listed (changed, with {@code oldKnown: false}) so the author still
+ * sees the change. A per-field revert of a non-owner unknown-old row is a
+ * no-op (no safe restore value — see {@link resolveAssemblyRevertValue});
+ * bulk Cancel remains the path that repaints every overlay field.
  */
 export function buildAssemblyReviewEntries(
   input: AssemblyReviewEntriesInput,
@@ -144,6 +149,20 @@ export function buildAssemblyReviewEntries(
   const overlayByName = new Map<string, AssemblyReviewStoredField>(
     input.overlayFields.map((field) => [field.name, field]),
   );
+  // An occurrence is unchanged only when its old value is known (baseline,
+  // else the owner's stored fallback) and equals the occurrence value —
+  // the same rule the row filter below applies. Unknown-old occurrences
+  // count as changed, mirroring {@code changedOverlayEdits}.
+  const isUnchangedOccurrence = (edit: OverlayFieldEdit): boolean => {
+    const key = overlayEditKey(edit);
+    const baselineValue = input.baseline.get(key);
+    const fallback =
+      edit.contentId === input.ownerId
+        ? storedFallback(edit.name, metadataByName, overlayByName)
+        : undefined;
+    const oldValue = baselineValue ?? fallback;
+    return oldValue !== undefined && edit.value === oldValue;
+  };
   const merged = new Map<string, OverlayFieldEdit>();
   const order: string[] = [];
   for (const edit of [...input.visibleEdits, ...input.metadataEdits]) {
@@ -151,10 +170,18 @@ export function buildAssemblyReviewEntries(
       continue;
     }
     const key = overlayEditKey(edit);
-    if (!merged.has(key)) {
+    const existing = merged.get(key);
+    if (existing === undefined) {
       order.push(key);
+      merged.set(key, edit);
+    } else if (
+      !isUnchangedOccurrence(edit) ||
+      isUnchangedOccurrence(existing)
+    ) {
+      // Later wins — except a later unchanged occurrence never overwrites
+      // an earlier changed one (changed > unchanged, regardless of order).
+      merged.set(key, edit);
     }
-    merged.set(key, edit);
   }
   const entries: AssemblyReviewEntry[] = [];
   for (const key of order) {

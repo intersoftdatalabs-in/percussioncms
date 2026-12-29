@@ -276,6 +276,55 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     });
   });
 
+  it("bulk revert does not touch a same-named snippet field (#9474)", async () => {
+    const previewDoc = document.implementation.createHTMLDocument("preview");
+    previewDoc.body.innerHTML =
+      `<h1 data-perc-field="displaytitle">Welcome</h1>` +
+      `<span data-perc-field="displaytitle" data-assembly-content-id="77">Snippet title</span>`;
+    renderHost(baseProps({ getPreviewDocument: () => previewDoc }));
+    // Wait for the overlay paint (page node + same-named snippet node
+    // stamped, baseline snapshot taken). After paint the page field is
+    // inline-editable in the preview, so the edit happens there — the
+    // field bar swaps its input for an inline chip at paint time.
+    await waitFor(() => {
+      expect(
+        previewDoc
+          .querySelector('[data-assembly-content-id="77"]')
+          ?.getAttribute("data-assembly-field"),
+      ).toBe("displaytitle");
+    });
+    const pageNode = previewDoc.querySelector(
+      '[data-assembly-field="displaytitle"]:not([data-assembly-content-id="77"])',
+    );
+    expect(pageNode?.textContent).toBe("Welcome");
+    pageNode!.textContent = "Edited title";
+    // Native dispatch (fireEvent cannot use a window-less preview
+    // document): the host's preview input listener re-syncs the session.
+    const inputEvent = previewDoc.createEvent("Event");
+    inputEvent.initEvent("input", true, false);
+    pageNode!.dispatchEvent(inputEvent);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-review-open")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-review-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-review-revert-all")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-review-revert-all"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
+    });
+    // The page field returns to its stored value...
+    expect(pageNode?.textContent).toBe("Welcome");
+    // ...but the same-named snippet field keeps its own value: bulk
+    // revert must not paint the page value into it (and the baseline
+    // re-snapshot must not adopt such a value as clean).
+    expect(
+      previewDoc.querySelector('[data-assembly-content-id="77"]')?.textContent,
+    ).toBe("Snippet title");
+  });
+
   it("Escape closes the drawer, changes nothing, and restores focus to the opener", async () => {
     renderHost(baseProps());
     const title = await awaitField("displaytitle");

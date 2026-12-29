@@ -7049,12 +7049,31 @@ export function AssemblyHost({
     }
     const ownerId = String(contentId);
     const doc = getPreviewDocument(frameRef.current);
-    if (doc != null) {
-      restoreOverlayValues(doc, overlayFields);
-    }
     const bar = fieldBarNode();
+    // Owner-scoped restore (#9474): the page owner's stored values go
+    // only to nodes owned by this item. The bare-name restore wrote the
+    // page value into same-named snippet nodes, and the baseline
+    // re-snapshot below then adopted the corrupted value as clean.
+    if (doc != null) {
+      restoreOverlayValuesForOwner(doc, overlayFields, ownerId);
+    }
     if (bar != null) {
-      restoreOverlayValues(bar, overlayFields);
+      restoreOverlayValuesForOwner(bar, overlayFields, ownerId);
+    }
+    // Non-owner (snippet) painted fields revert to their own baseline
+    // values through an owner-keyed draft, so a changed snippet field is
+    // discarded with its own old value — never the page owner's — and an
+    // unchanged snippet field keeps its painted value. Baseline-less
+    // non-owner keys have no safe restore value and stay untouched.
+    const snippetRestoreDraft: Record<string, string> = {};
+    for (const [key, value] of fieldBaselineRef.current) {
+      const separator = key.indexOf("\n");
+      if (separator > 0 && key.slice(0, separator) !== ownerId) {
+        snippetRestoreDraft[key] = value;
+      }
+    }
+    if (Object.keys(snippetRestoreDraft).length > 0) {
+      applyOverlayDraftDetailed([doc, bar], snippetRestoreDraft);
     }
     fieldBaselineRef.current = snapshotFieldBaseline(ownerId, [doc, bar]);
     setFieldErrors({});

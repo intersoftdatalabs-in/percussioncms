@@ -137,6 +137,46 @@ describe("buildAssemblyReviewEntries (#9404)", () => {
     expect(rows[0].oldValue).toBe("Welcome");
   });
 
+  it("keeps a changed inline edit when a later unchanged occurrence follows (#9505)", () => {
+    // Routine divergence: the inline preview edit does not mirror into
+    // the field bar, so visibleEdits carries [changed iframe, unchanged
+    // bar]. The change Save persists must stay listed (changed wins over
+    // unchanged regardless of order).
+    const rows = entries({
+      visibleEdits: [
+        { contentId: "42", name: "displaytitle", value: "Inline edit" },
+        { contentId: "42", name: "displaytitle", value: "Welcome" },
+      ],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].oldValue).toBe("Welcome");
+    expect(rows[0].newValue).toBe("Inline edit");
+  });
+
+  it("keeps a changed visible edit when a later unchanged metadata occurrence follows (#9505)", () => {
+    const rows = entries({
+      visibleEdits: [
+        { contentId: "42", name: "displaytitle", value: "Inline edit" },
+      ],
+      metadataEdits: [
+        { contentId: "42", name: "displaytitle", value: "Welcome" },
+      ],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].newValue).toBe("Inline edit");
+  });
+
+  it("lets a later changed occurrence win over an earlier unchanged one (#9505)", () => {
+    const rows = entries({
+      visibleEdits: [
+        { contentId: "42", name: "displaytitle", value: "Welcome" },
+        { contentId: "42", name: "displaytitle", value: "Bar edit" },
+      ],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].newValue).toBe("Bar edit");
+  });
+
   it("keeps first-change order across visible then metadata edits", () => {
     const rows = entries({
       visibleEdits: [
