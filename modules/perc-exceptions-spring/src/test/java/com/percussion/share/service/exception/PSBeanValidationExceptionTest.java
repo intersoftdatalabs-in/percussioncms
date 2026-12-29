@@ -61,4 +61,66 @@ public class PSBeanValidationExceptionTest {
     PSBeanValidationException ex = new PSBeanValidationException(new Object(), "bean");
     assertSame(ex, ex.throwIfInvalid());
   }
+
+  @Test
+  @DisplayName("rejectValue with leaf field of a nested bean records a global error (#9282)")
+  void rejectValueWithUnreadableNestedFieldRecordsGlobalErrorInsteadOfThrowing() {
+    // Oval reports nested violations by leaf name ("templateId"), which Spring cannot bind
+    // against the root bean. Pre-fix this threw NotReadablePropertyException, masking the
+    // validation failure; the wrapper must fall back to a global rejection.
+    PSBeanValidationException ex = new PSBeanValidationException(new RootBean(), "root");
+    ex.rejectValue("templateId", "assign.badTemplateId", "Template id must not be blank");
+
+    assertTrue(ex.hasErrors());
+    assertTrue(ex.hasGlobalErrors());
+    assertEquals("assign.badTemplateId", ex.getGlobalError().getCode());
+    assertEquals("Template id must not be blank", ex.getGlobalError().getDefaultMessage());
+  }
+
+  @Test
+  @DisplayName("rejectValue with a readable root field still records a field error")
+  void rejectValueWithReadableFieldStillRecordsFieldError() {
+    PSBeanValidationException ex = new PSBeanValidationException(new RootBean(), "root");
+    ex.rejectValue("name", "root.badName", "Name must not be blank");
+
+    assertTrue(ex.hasErrors());
+    assertTrue(ex.hasFieldErrors());
+    assertEquals("name", ex.getFieldError().getField());
+    assertEquals("root.badName", ex.getFieldError().getCode());
+  }
+
+  /** Root bean whose nested entries own leaf properties the root itself does not expose. */
+  public static class RootBean {
+    private String name;
+    private java.util.List<ChildBean> children = new java.util.ArrayList<>();
+
+    public String getName() {
+      return name;
+    }
+
+    public void setName(String name) {
+      this.name = name;
+    }
+
+    public java.util.List<ChildBean> getChildren() {
+      return children;
+    }
+
+    public void setChildren(java.util.List<ChildBean> children) {
+      this.children = children;
+    }
+  }
+
+  /** Nested entry bean: {@code templateId} is readable on the child, not on the root. */
+  public static class ChildBean {
+    private String templateId;
+
+    public String getTemplateId() {
+      return templateId;
+    }
+
+    public void setTemplateId(String templateId) {
+      this.templateId = templateId;
+    }
+  }
 }
