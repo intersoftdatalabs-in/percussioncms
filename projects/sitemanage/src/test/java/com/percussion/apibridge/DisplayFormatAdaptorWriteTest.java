@@ -35,6 +35,7 @@ import static org.mockito.Mockito.when;
 import com.percussion.cms.PSCmsException;
 import com.percussion.cms.objectstore.IPSDbComponent;
 import com.percussion.cms.objectstore.PSDbComponent;
+import com.percussion.cms.objectstore.PSDFMultiProperty;
 import com.percussion.cms.objectstore.PSDisplayColumn;
 import com.percussion.cms.objectstore.PSDisplayFormat;
 import com.percussion.cms.objectstore.PSKey;
@@ -56,6 +57,7 @@ import com.percussion.webservices.PSErrorResultsException;
 import com.percussion.webservices.PSErrorsException;
 import com.percussion.webservices.PSLockErrorException;
 import com.percussion.webservices.ui.IPSUiDesignWs;
+import com.percussion.xml.PSXmlDocumentBuilder;
 import jakarta.ws.rs.WebApplicationException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -68,6 +70,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.w3c.dom.Document;
 
 /**
  * UI-05 POST create / PUT update / DELETE persist via {@code createDisplayFormats}/{@code
@@ -1418,6 +1421,52 @@ class DisplayFormatAdaptorWriteTest {
     assertEquals("newValue", custom.getPropertyValue());
     assertEquals("about newKey", custom.getDescription());
     assertNull(customProperty(out, "oldKey"));
+  }
+
+  /**
+   * Round-2 erlang-fix (#9458): the in-memory save response carries the wrapper description even
+   * when it never reaches the persisted child rows, so assert the description after a
+   * serialize/parse reload of the saved property wrapper (the child-row path {@code toDbXml}
+   * persists and the DB load rebuilds).
+   */
+  @Test
+  void update_propertyDescription_survivesSerializationRoundTrip() throws Exception {
+    PSDisplayFormat nativeDf = nativeDisplayFormat(42, "MyFmt");
+    when(designWs.findDisplayFormat(eq("MyFmt"))).thenReturn(nativeDf);
+    when(designWs.loadDisplayFormats(anyList(), eq(true), eq(false), any(), any()))
+        .thenReturn(List.of(nativeDf));
+
+    DisplayFormat body = new DisplayFormat();
+    DisplayFormatPropertyList props = new DisplayFormatPropertyList();
+    props.add(dtoProperty("describedKey", "describedValue", "about describedKey"));
+    DisplayFormatProperty multi = dtoProperty("multiDescribedKey", null, "about multiDescribedKey");
+    multi.setPropertyValues(new ValueList(List.of("alpha", "beta")));
+    props.add(multi);
+    body.setProperties(props);
+
+    adaptor.updateDisplayFormat("MyFmt", body);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<PSDisplayFormat>> saved = ArgumentCaptor.forClass(List.class);
+    verify(designWs).saveDisplayFormats(saved.capture(), eq(true), eq("test-session"), eq("Admin"));
+    PSDisplayFormat persisted = saved.getValue().get(0);
+
+    // Serialize/parse the written property wrappers — the child-row path toDbXml persists.
+    // (A full-format round-trip is covered in system; this mock's reflection-set persisted key
+    // on a NEW-state format is not a legal XML state combination.)
+    Document doc = PSXmlDocumentBuilder.createXmlDocument();
+    PSDFMultiProperty described =
+        new PSDFMultiProperty(
+            DisplayFormatAdaptor.findNativeProperty(persisted, "describedKey").toXml(doc));
+    assertEquals("about describedKey", described.getDescription());
+    assertTrue(described.contains("describedValue"));
+
+    PSDFMultiProperty multiRestored =
+        new PSDFMultiProperty(
+            DisplayFormatAdaptor.findNativeProperty(persisted, "multiDescribedKey").toXml(doc));
+    assertEquals("about multiDescribedKey", multiRestored.getDescription());
+    assertTrue(multiRestored.contains("alpha"));
+    assertTrue(multiRestored.contains("beta"));
   }
 
   @Test
