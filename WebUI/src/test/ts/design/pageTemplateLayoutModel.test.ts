@@ -49,6 +49,11 @@ import {
   moveWidget,
   moveWidgetToRegion,
   duplicateWidget,
+  copyWidgetToClipboard,
+  pasteWidgetFromClipboard,
+  resolveWidgetPasteRegionId,
+  layoutWidgetShortcutAction,
+  isEditableKeyboardTarget,
   nestRegion,
   nextRegionId,
   pushLayoutHistory,
@@ -1540,6 +1545,206 @@ describe("pageTemplateLayoutModel drag-and-drop widget mutations (#8964)", () =>
     expect(duplicateWidget(layout, "ghost", 0)).toBe(layout);
     expect(duplicateWidget(layout, "content", 9)).toBe(layout);
     expect(duplicateWidget(layout, "content", -1)).toBe(layout);
+  });
+
+  it("copies a deep snapshot and pastes it with a fresh id, unique name, and intact properties/CSS (#9489)", () => {
+    const layout = sample();
+    const clipboard = copyWidgetToClipboard(layout, "content", 0);
+    expect(clipboard).not.toBeNull();
+    const source = widgetsForRegion(layout, "content")[0]!;
+    expect(clipboard!.sourceRegionId).toBe("content");
+    expect(clipboard!.widget).toEqual(source);
+    expect(clipboard!.widget).not.toBe(source);
+    expect(clipboard!.widget.properties).not.toBe(source.properties);
+    expect(clipboard!.widget.cssProperties).not.toBe(source.cssProperties);
+
+    const pasted = pasteWidgetFromClipboard(layout, clipboard, "content");
+    const widgets = widgetsForRegion(pasted, "content");
+    expect(widgets.map((w) => w.name)).toEqual(["Hero", "Sidebar", "Hero 2"]);
+    const copy = widgets[2]!;
+    expect(copy.id).not.toBe(source.id);
+    expect(copy.id.trim()).not.toBe("");
+    expect(copy.definitionId).toBe("percWidgetOne");
+    expect(copy.description).toBe(source.description);
+    expect(copy.properties).toEqual(source.properties);
+    expect(copy.properties).not.toBe(clipboard!.widget.properties);
+    expect(copy.cssProperties).toEqual(source.cssProperties);
+    expect(validatePageTemplateLayout(pasted).ok).toBe(true);
+    // Source layout untouched.
+    expect(widgetsForRegion(layout, "content")).toHaveLength(2);
+  });
+
+  it("pastes into another region and uniquifies repeated pastes (#9489)", () => {
+    const layout = sample();
+    const clipboard = copyWidgetToClipboard(layout, "content", 0);
+    const once = pasteWidgetFromClipboard(layout, clipboard, "container");
+    expect(widgetsForRegion(once, "container").map((w) => w.name)).toEqual([
+      "Hero 2",
+    ]);
+    const twice = pasteWidgetFromClipboard(once, clipboard, "container");
+    const containerWidgets = widgetsForRegion(twice, "container");
+    expect(containerWidgets.map((w) => w.name)).toEqual(["Hero 2", "Hero 3"]);
+    expect(containerWidgets[0]!.id).not.toBe(containerWidgets[1]!.id);
+    expect(validatePageTemplateLayout(twice).ok).toBe(true);
+    // Explicit insert index lands mid-region.
+    const inserted = pasteWidgetFromClipboard(layout, clipboard, "content", 1);
+    expect(widgetsForRegion(inserted, "content").map((w) => w.name)).toEqual([
+      "Hero",
+      "Hero 2",
+      "Sidebar",
+    ]);
+  });
+
+  it("falls paste back to the source region when the target is stale (#9489)", () => {
+    const layout = sample();
+    const clipboard = copyWidgetToClipboard(layout, "content", 0);
+    expect(resolveWidgetPasteRegionId(layout, clipboard, "ghost")).toBe(
+      "content",
+    );
+    expect(resolveWidgetPasteRegionId(layout, clipboard, null)).toBe("content");
+    expect(resolveWidgetPasteRegionId(layout, clipboard, "container")).toBe(
+      "container",
+    );
+    const pasted = pasteWidgetFromClipboard(layout, clipboard, "ghost");
+    expect(widgetsForRegion(pasted, "content")).toHaveLength(3);
+
+    // Source region gone too: paste is a no-op (same reference).
+    const orphaned = {
+      widget: clipboard!.widget,
+      sourceRegionId: "ghost-source",
+    };
+    expect(resolveWidgetPasteRegionId(layout, orphaned, "ghost")).toBeNull();
+    expect(pasteWidgetFromClipboard(layout, orphaned, "ghost")).toBe(layout);
+    expect(pasteWidgetFromClipboard(layout, null, "content")).toBe(layout);
+    expect(resolveWidgetPasteRegionId(layout, null, "content")).toBeNull();
+  });
+
+  it("refuses copy for unknown regions and bad indices (#9489)", () => {
+    const layout = sample();
+    expect(copyWidgetToClipboard(layout, "ghost", 0)).toBeNull();
+    expect(copyWidgetToClipboard(layout, "content", 9)).toBeNull();
+    expect(copyWidgetToClipboard(layout, "content", -1)).toBeNull();
+  });
+
+  it("keeps the clipboard snapshot isolated from later source edits (#9489)", () => {
+    const layout = sample();
+    const clipboard = copyWidgetToClipboard(layout, "content", 0);
+    const edited = updateWidget(layout, "content", 0, (widget) => ({
+      ...widget,
+      properties: [{ name: "title", valueJson: '{"text":"Changed"}' }],
+    }));
+    const pasted = pasteWidgetFromClipboard(edited, clipboard, "content");
+    const copy = widgetsForRegion(pasted, "content")[2]!;
+    expect(copy.properties).toEqual([
+      { name: "title", valueJson: '{"text":"Hello"}' },
+      { name: "count", valueJson: "3" },
+    ]);
+  });
+
+  it("routes paste through LayoutHistory undo/redo (#9489)", () => {
+    const layout = sample();
+    const clipboard = copyWidgetToClipboard(layout, "content", 0);
+    const pasted = pasteWidgetFromClipboard(layout, clipboard, "content");
+    const history = pushLayoutHistory(createLayoutHistory(layout), pasted);
+    expect(canUndoLayoutHistory(history)).toBe(true);
+    const undone = undoLayoutHistory(history);
+    expect(
+      widgetsForRegion(undone.present, "content").map((w) => w.name),
+    ).toEqual(["Hero", "Sidebar"]);
+    expect(canRedoLayoutHistory(undone)).toBe(true);
+    const redone = redoLayoutHistory(undone);
+    expect(
+      widgetsForRegion(redone.present, "content").map((w) => w.name),
+    ).toEqual(["Hero", "Sidebar", "Hero 2"]);
+  });
+
+  it("classifies Ctrl/Cmd widget shortcuts and undo/redo chords (#9489)", () => {
+    const button = { tagName: "BUTTON", closest: () => null };
+    expect(layoutWidgetShortcutAction({ key: "d", ctrlKey: true }, button)).toBe(
+      "duplicate",
+    );
+    expect(layoutWidgetShortcutAction({ key: "C", metaKey: true }, button)).toBe(
+      "copy",
+    );
+    expect(layoutWidgetShortcutAction({ key: "v", metaKey: true }, button)).toBe(
+      "paste",
+    );
+    expect(layoutWidgetShortcutAction({ key: "z", ctrlKey: true }, button)).toBe(
+      "undo",
+    );
+    expect(
+      layoutWidgetShortcutAction(
+        { key: "Z", ctrlKey: true, shiftKey: true },
+        button,
+      ),
+    ).toBe("redo");
+    expect(layoutWidgetShortcutAction({ key: "y", ctrlKey: true }, button)).toBe(
+      "redo",
+    );
+    // No modifier, Alt chords, and unmapped keys never classify.
+    expect(layoutWidgetShortcutAction({ key: "d" }, button)).toBeNull();
+    expect(
+      layoutWidgetShortcutAction(
+        { key: "d", ctrlKey: true, altKey: true },
+        button,
+      ),
+    ).toBeNull();
+    expect(
+      layoutWidgetShortcutAction({ key: "x", ctrlKey: true }, button),
+    ).toBeNull();
+    expect(
+      layoutWidgetShortcutAction({ key: "s", ctrlKey: true }, button),
+    ).toBeNull();
+  });
+
+  it("never classifies widget shortcuts from editable targets (#9489)", () => {
+    const editableTargets = [
+      { tagName: "INPUT" },
+      { tagName: "TEXTAREA" },
+      { tagName: "SELECT" },
+      { tagName: "DIV", isContentEditable: true },
+      // Descendant of a contentEditable host: only closest() sees it.
+      {
+        tagName: "SPAN",
+        isContentEditable: false,
+        closest: (selector: string) =>
+          selector.includes("contenteditable") ? {} : null,
+      },
+      // Descendant of a form control.
+      {
+        tagName: "SPAN",
+        closest: (selector: string) => (selector.includes("input") ? {} : null),
+      },
+    ];
+    for (const target of editableTargets) {
+      expect(isEditableKeyboardTarget(target)).toBe(true);
+      expect(
+        layoutWidgetShortcutAction({ key: "c", ctrlKey: true }, target),
+      ).toBeNull();
+      expect(
+        layoutWidgetShortcutAction({ key: "v", ctrlKey: true }, target),
+      ).toBeNull();
+      expect(
+        layoutWidgetShortcutAction({ key: "d", ctrlKey: true }, target),
+      ).toBeNull();
+      expect(
+        layoutWidgetShortcutAction({ key: "z", ctrlKey: true }, target),
+      ).toBeNull();
+    }
+    expect(isEditableKeyboardTarget(null)).toBe(false);
+    expect(isEditableKeyboardTarget(undefined)).toBe(false);
+    expect(isEditableKeyboardTarget({ tagName: "DIV", closest: () => null })).toBe(
+      false,
+    );
+    // A throwing closest() must not break shortcut handling.
+    expect(
+      isEditableKeyboardTarget({
+        tagName: "DIV",
+        closest: () => {
+          throw new Error("boom");
+        },
+      }),
+    ).toBe(false);
   });
 
   it("locates widgets by id for the properties drawer", () => {

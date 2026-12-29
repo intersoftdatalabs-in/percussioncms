@@ -329,6 +329,17 @@ const KEYS = {
     "perc.ui.design.modern@Duplicate widget {0}",
   LAYOUT_WIDGET_DUPLICATED:
     "perc.ui.design.modern@Widget {0} duplicated.",
+  /** Copy/paste widget actions and shortcuts on the template layout editor (#9489). */
+  LAYOUT_WIDGET_COPY: "perc.ui.design.modern@Copy widget",
+  LAYOUT_WIDGET_COPY_ARIA: "perc.ui.design.modern@Copy widget {0}",
+  LAYOUT_WIDGET_COPIED: "perc.ui.design.modern@Widget {0} copied.",
+  LAYOUT_WIDGET_PASTE: "perc.ui.design.modern@Paste widget",
+  LAYOUT_WIDGET_PASTE_ARIA:
+    "perc.ui.design.modern@Paste widget into region {0}",
+  LAYOUT_WIDGET_PASTED:
+    "perc.ui.design.modern@Widget {0} pasted into region {1}.",
+  LAYOUT_WIDGET_CLIPBOARD_HINT:
+    "perc.ui.design.modern@Widget shortcuts: Ctrl+D duplicates the selected widget, Ctrl+C copies it, and Ctrl+V pastes it into the selected region. These shortcuts do not apply while typing in a text field.",
   LAYOUT_PROPERTY_NAME: "perc.ui.design.modern@Property name",
   LAYOUT_PROPERTY_VALUE: "perc.ui.design.modern@JSON value",
   LAYOUT_PROPERTY_ADD: "perc.ui.design.modern@Add property",

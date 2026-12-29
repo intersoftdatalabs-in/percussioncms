@@ -503,6 +503,23 @@ Choose **Edit layout** to open the editor:
   region without dragging (the widget keeps its name, id, and configuration;
   the move is announced and focus moves to the destination region), or
   **Remove widget** to delete.
+  **Duplicate widget** inserts a copy immediately after the widget.
+  **Copy widget** snapshots the widget (definition, name, description,
+  properties, and CSS properties) onto the editor's internal clipboard, and
+  **Paste widget** — on a widget card, next to a region's **Add widget**, or
+  on the selected widget's canvas toolbar — appends a copy to the target
+  region. Every duplicated or pasted widget receives a fresh widget id and,
+  when names collide, a uniquified name (`Hero`, `Hero 2`, …), because the
+  server rejects duplicate widget names anywhere in the template; pasting
+  into a region that no longer exists falls back to the region the widget
+  was copied from. The same actions have keyboard equivalents when focus is
+  on the canvas or in the region tree: `Ctrl+D` (macOS: `Cmd+D`) duplicates
+  the selected widget, `Ctrl+C` copies it, and `Ctrl+V` pastes it into the
+  selected widget's region (or the selected region). These shortcuts never
+  apply while typing in a text field, select, or editable area, and they do
+  nothing (leaving the browser's own copy/bookmark behavior alone) when no
+  widget is selected or nothing has been copied. Duplicate and paste are
+  normal undoable edits.
   For each widget you can edit its definition, name, description, and
   **Properties** / **CSS properties** rows (the property value is a JSON value,
   for example `"Welcome"`, `3`, or `true`).

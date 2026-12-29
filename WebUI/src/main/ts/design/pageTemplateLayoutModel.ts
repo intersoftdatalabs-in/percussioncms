@@ -2100,20 +2100,17 @@ export function moveWidgetToRegion(
 }
 
 /**
- * Duplicate a widget inside its region (#9370), inserted immediately
- * after the source. The copy clones definition, name, description, and
- * property/cssProperty rows (deep-copied), receives a fresh unique
- * widget id, and gets a layout-unique name when the source name is
- * non-blank (the server rejects duplicate widget names anywhere in the
- * template). Unknown regions and bad indices return the layout unchanged.
+ * Build a deep copy of {@code source} ready to insert into {@code layout}
+ * (#9370 duplicate, #9489 copy/paste): definition, description, and
+ * property/cssProperty rows are cloned, the copy receives a fresh unique
+ * widget id, and a non-blank source name is uniquified against every name
+ * already present in the layout (the server rejects duplicate widget names
+ * anywhere in the template).
  */
-export function duplicateWidget(
+function prepareWidgetCopy(
   layout: PageTemplateLayout,
-  regionId: string,
-  index: number,
-): PageTemplateLayout {
-  const source = widgetsForRegion(layout, regionId)[index];
-  if (!source || !hasRegionId(layout, regionId)) return layout;
+  source: LayoutWidgetItem,
+): LayoutWidgetItem {
   const copy = cloneWidgetItem(source);
   copy.id = generateWidgetId(layout);
   const baseName = (copy.name ?? "").trim();
@@ -2133,11 +2130,203 @@ export function duplicateWidget(
       copy.name = `${baseName} ${suffix}`;
     }
   }
+  return copy;
+}
+
+/**
+ * Duplicate a widget inside its region (#9370), inserted immediately
+ * after the source. The copy clones definition, name, description, and
+ * property/cssProperty rows (deep-copied), receives a fresh unique
+ * widget id, and gets a layout-unique name when the source name is
+ * non-blank. Unknown regions and bad indices return the layout unchanged.
+ */
+export function duplicateWidget(
+  layout: PageTemplateLayout,
+  regionId: string,
+  index: number,
+): PageTemplateLayout {
+  const source = widgetsForRegion(layout, regionId)[index];
+  if (!source || !hasRegionId(layout, regionId)) return layout;
+  const copy = prepareWidgetCopy(layout, source);
   return updateWidgetsForRegion(layout, regionId, (widgets) => {
     const next = widgets.slice();
     next.splice(index + 1, 0, cloneWidgetItem(copy));
     return next;
   });
+}
+
+/**
+ * Internal widget clipboard snapshot (#9489). {@code widget} is a deep
+ * clone captured at copy time, so later edits or removal of the source
+ * widget never mutate the clipboard; {@code sourceRegionId} remembers
+ * where the widget was copied from so a paste with no (or a stale)
+ * requested target can fall back to the source region.
+ */
+export interface WidgetClipboard {
+  readonly widget: LayoutWidgetItem;
+  readonly sourceRegionId: string;
+}
+
+/**
+ * Copy the widget at {@code regionId}/{@code index} onto the internal
+ * clipboard (#9489), or {@code null} for unknown regions/bad indices.
+ */
+export function copyWidgetToClipboard(
+  layout: PageTemplateLayout,
+  regionId: string,
+  index: number,
+): WidgetClipboard | null {
+  const source = widgetsForRegion(layout, regionId)[index];
+  if (!source || !hasRegionId(layout, regionId)) return null;
+  return { widget: cloneWidgetItem(source), sourceRegionId: regionId };
+}
+
+/**
+ * Resolve the region a paste should land in (#9489): the requested target
+ * when it still exists in the layout, else the clipboard's source region
+ * when that still exists, else {@code null} (paste is a no-op).
+ */
+export function resolveWidgetPasteRegionId(
+  layout: PageTemplateLayout,
+  clipboard: WidgetClipboard | null | undefined,
+  requestedRegionId?: string | null,
+): string | null {
+  if (!clipboard) return null;
+  if (requestedRegionId && hasRegionId(layout, requestedRegionId)) {
+    return requestedRegionId;
+  }
+  if (
+    clipboard.sourceRegionId &&
+    hasRegionId(layout, clipboard.sourceRegionId)
+  ) {
+    return clipboard.sourceRegionId;
+  }
+  return null;
+}
+
+/**
+ * Paste the clipboard widget into {@code targetRegionId} (#9489), falling
+ * back to the clipboard's source region when the requested target is
+ * missing/unknown (see {@link resolveWidgetPasteRegionId}). Every paste
+ * prepares a fresh copy — new unique widget id and a layout-unique name —
+ * with the copied definition, properties, and CSS properties intact, so
+ * repeated pastes never collide. {@code insertIndex} (clamped to the
+ * target region's widget list) overrides the default append-at-end
+ * position. A null clipboard or unresolvable target returns the layout
+ * unchanged. The result is an ordinary immutable layout edit, so it
+ * flows through {@link LayoutHistory} undo/redo like every other edit.
+ */
+export function pasteWidgetFromClipboard(
+  layout: PageTemplateLayout,
+  clipboard: WidgetClipboard | null | undefined,
+  targetRegionId?: string | null,
+  insertIndex?: number,
+): PageTemplateLayout {
+  const regionId = resolveWidgetPasteRegionId(
+    layout,
+    clipboard,
+    targetRegionId,
+  );
+  if (!regionId || !clipboard) return layout;
+  const copy = prepareWidgetCopy(layout, clipboard.widget);
+  return updateWidgetsForRegion(layout, regionId, (widgets) => {
+    const next = widgets.slice();
+    const at =
+      insertIndex === undefined
+        ? next.length
+        : Math.max(0, Math.min(Math.trunc(insertIndex), next.length));
+    next.splice(at, 0, cloneWidgetItem(copy));
+    return next;
+  });
+}
+
+/** Layout-editor keyboard actions behind Ctrl/Cmd chords (#9489). */
+export type LayoutWidgetShortcutAction =
+  | "duplicate"
+  | "copy"
+  | "paste"
+  | "undo"
+  | "redo";
+
+/** Structural view of a keyboard event (#9489); a real {@code KeyboardEvent} satisfies it. */
+export interface LayoutShortcutKeyboardEvent {
+  readonly key: string;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly altKey?: boolean;
+  readonly shiftKey?: boolean;
+}
+
+/**
+ * Structural view of a DOM event target for editable-field detection
+ * (#9489). A real {@code HTMLElement} satisfies it; tests can pass plain
+ * objects with {@code tagName}/{@code isContentEditable}/{@code closest}.
+ */
+export interface EditableKeyboardTargetLike {
+  readonly tagName?: string;
+  readonly isContentEditable?: boolean;
+  readonly closest?: (selector: string) => unknown;
+}
+
+/**
+ * True when {@code target} is (or sits inside) a text-entry surface —
+ * {@code <input>}, {@code <textarea>}, {@code <select>}, or any
+ * {@code contentEditable} element — so layout shortcuts must never
+ * intercept typing there (#9489). The {@code closest} probe also catches
+ * descendants of a contentEditable host, whose own {@code isContentEditable}
+ * is true but whose tag is a plain inline element.
+ */
+export function isEditableKeyboardTarget(
+  target: EditableKeyboardTargetLike | null | undefined,
+): boolean {
+  if (!target) return false;
+  if (target.isContentEditable === true) return true;
+  const tag = (target.tagName ?? "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    return true;
+  }
+  if (typeof target.closest === "function") {
+    try {
+      return Boolean(
+        target.closest(
+          'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]',
+        ),
+      );
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Classify a keyboard event as a layout-editor shortcut (#9489): requires
+ * Ctrl or Cmd, never fires with Alt held, and never fires from an editable
+ * target (see {@link isEditableKeyboardTarget}) — native text undo/copy/
+ * paste and browser chords (e.g. Alt+D in the address bar) keep working in
+ * fields. {@code Ctrl/Cmd+D} duplicates, {@code Ctrl/Cmd+C} copies, and
+ * {@code Ctrl/Cmd+V} pastes the selected/clipboard widget;
+ * {@code Ctrl/Cmd+Z} undoes, {@code Ctrl/Cmd+Shift+Z} and
+ * {@code Ctrl/Cmd+Y} redo. Returns {@code null} for anything else. Callers
+ * must still only {@code preventDefault} when the action is currently
+ * doable (a widget is selected / the clipboard resolves to a region), so
+ * bare browser copy/bookmark chords are never hijacked with nothing to act
+ * on.
+ */
+export function layoutWidgetShortcutAction(
+  event: LayoutShortcutKeyboardEvent,
+  target?: EditableKeyboardTargetLike | null,
+): LayoutWidgetShortcutAction | null {
+  if (!event.ctrlKey && !event.metaKey) return null;
+  if (event.altKey) return null;
+  if (isEditableKeyboardTarget(target)) return null;
+  const key = (event.key ?? "").toLowerCase();
+  if (key === "d") return "duplicate";
+  if (key === "c") return "copy";
+  if (key === "v") return "paste";
+  if (key === "z") return event.shiftKey ? "redo" : "undo";
+  if (key === "y") return "redo";
+  return null;
 }
 
 

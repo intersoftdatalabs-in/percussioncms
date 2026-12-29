@@ -1646,4 +1646,149 @@ test.describe("Design page template layout editor (#8395)", () => {
     }
   });
 
+  test("copies and pastes a widget via buttons, canvas toolbar, and guarded shortcuts with undo (#9489) @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.layout.copy.${marker}`;
+    let templateId = null;
+    try {
+      const opened = await openCreatedTemplateEditor(page, templateName);
+      if (opened.skip) {
+        test.skip(true, opened.reason || "No writable page template fixture");
+        return;
+      }
+      templateId = opened.templateId;
+
+      // Place one widget from the palette (same flow as #9370).
+      await page.locator('[data-testid="design-layout-palette-item-0"]').click();
+      const addToRegion = page.locator('[data-testid="design-layout-palette-add"]');
+      await expect(addToRegion).toBeEnabled({ timeout: 10_000 });
+      await addToRegion.click();
+      await expect
+        .poll(
+          () =>
+            page
+              .locator('[data-testid^="design-layout-widget-def-label-"]')
+              .count(),
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+
+      const copyButton = page
+        .locator('[data-testid^="design-layout-widget-copy-"]')
+        .first();
+      await expect(copyButton).toBeVisible({ timeout: 15_000 });
+      const match = /design-layout-widget-copy-(\d+)-(\d+)$/.exec(
+        (await copyButton.getAttribute("data-testid")) || "",
+      );
+      expect(match).toBeTruthy();
+      const [, regionIndex, widgetIndex] = match;
+
+      const labelCount = () =>
+        page
+          .locator('[data-testid^="design-layout-widget-def-label-"]')
+          .count();
+      const before = await labelCount();
+
+      // Tree button copy announces the snapshot; the per-region Paste button
+      // (same region here) appends a fresh copy and announces the region.
+      await copyButton.click();
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        "copied.",
+        { timeout: 10_000 },
+      );
+      const pasteRegionButton = page.locator(
+        `[data-testid="design-layout-widget-paste-region-${regionIndex}"]`,
+      );
+      await expect(pasteRegionButton).toBeEnabled({ timeout: 10_000 });
+      await pasteRegionButton.click();
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        "pasted into region",
+        { timeout: 10_000 },
+      );
+      await expect.poll(labelCount, { timeout: 10_000 }).toBe(before + 1);
+
+      // Canvas selected-widget toolbar: select the source chip, then Copy and
+      // Paste from the toolbar (the toolbar only mounts for the selection).
+      await page
+        .locator(
+          `[data-testid="design-layout-canvas-widget-${regionIndex}-${widgetIndex}"]`,
+        )
+        .click();
+      const canvasToolbar = page.locator(
+        `[data-testid="design-layout-canvas-widget-toolbar-${regionIndex}"]`,
+      );
+      await expect(canvasToolbar).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator(
+          `[data-testid="design-layout-canvas-widget-copy-${regionIndex}-${widgetIndex}"]`,
+        )
+        .click();
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        "copied.",
+        { timeout: 10_000 },
+      );
+      await page
+        .locator(
+          `[data-testid="design-layout-canvas-widget-paste-${regionIndex}-${widgetIndex}"]`,
+        )
+        .click();
+      await expect.poll(labelCount, { timeout: 10_000 }).toBe(before + 2);
+
+      // Keyboard path: select the source widget in the tree, then
+      // Ctrl+C / Ctrl+V / Ctrl+D act on layout state (internal clipboard).
+      await page
+        .locator(
+          `[data-testid="design-layout-widget-select-${regionIndex}-${widgetIndex}"]`,
+        )
+        .click();
+      await page.keyboard.press("Control+c");
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        "copied.",
+        { timeout: 10_000 },
+      );
+      await page.keyboard.press("Control+v");
+      await expect.poll(labelCount, { timeout: 10_000 }).toBe(before + 3);
+      await page.keyboard.press("Control+d");
+      await expect.poll(labelCount, { timeout: 10_000 }).toBe(before + 4);
+
+      // Paste/duplicate join the layout undo history. Assert this BEFORE the
+      // name-field guard below: filling the name input is itself an undoable
+      // edit, so an undo after the fill would restore the name instead of
+      // removing the duplicate.
+      const undo = page.locator('[data-testid="design-layout-undo"]');
+      await expect(undo).toBeEnabled();
+      await undo.click();
+      await expect.poll(labelCount, { timeout: 10_000 }).toBe(before + 3);
+
+      // Inside the widget-name text field the same chords keep their native
+      // meaning: no paste, count unchanged.
+      await page
+        .locator(
+          `[data-testid="design-layout-widget-name-${regionIndex}-${widgetIndex}"]`,
+        )
+        .fill("Guarded");
+      await page.keyboard.press("Control+v");
+      await page.waitForTimeout(300);
+      expect(await labelCount()).toBe(before + 3);
+
+      await proofScreenshot(
+        page.locator('[data-testid="design-layout-canvas"]'),
+        "issue-9489-template-widget-copy-paste.png",
+      );
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
 });
