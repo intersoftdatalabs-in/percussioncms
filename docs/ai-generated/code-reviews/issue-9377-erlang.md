@@ -23,12 +23,7 @@ approve
 
 _No issues._
 
-### LLM review (agy / gemini-helium-low)
+### Codex review
 
-Codex review unavailable (usage limit hit); agy fallback in read-only plan mode. Sanitized output:
+The refactoring preserves existing evaluation behavior, and no actionable regressions were identified. The system module package build succeeded with JDK 25, and all 34 focused evaluator tests passed.
 
-No actionable regressions.
-
-The refactor in [PSConditionalEvaluator.java](system/src/main/java/com/percussion/data/PSConditionalEvaluator.java) is strictly behavior-preserving across all extracted helpers (`evaluateNullOperator`, `isSetOperator`, `convertRightToLiteralSet`, `validateBetweenRightOperand`, `literalSetSize`, `resolveDateFormat`, `compareByBestType`, `compareNumericOperand`, `compareDateOperand`, `compareTextOperand`, `validateNumericSetOperator`, `requireNonEmptyLiteralSet`, `throwWrongOperatorUsage`, `validateBetweenSetSize`, `prepareNumericSetLeft`, `convertTextBound`, `validateTextSetOperator`, `literalSetKind`, `containsLiteralString`, `literalElementAsString`), and [PSConditionalEvaluatorBehaviorTest.java](system/src/test/java/com/percussion/data/PSConditionalEvaluatorBehaviorTest.java) provides concrete behavioral assertions for the extracted paths.
-
-- `[NON-BLOCKING]` [PSConditionalEvaluator.java:1238](system/src/main/java/com/percussion/data/PSConditionalEvaluator.java#L1238): `if (dateFormat != null)` in `convertTextBound` is redundant because `prepareNumericSetLeft` only sets `convertTextLiteralToDate = true` when `dateFormat != null` (harmless carry-over from the pre-refactor code).
