@@ -170,7 +170,10 @@ import org.w3c.dom.NodeList;
  * PSConfigurableApplicationContext} checks for {@code perc-context.properties}) and falls back to
  * the exploded webapp {@code webapps/<service>/WEB-INF/} copy; CMS secure resolution prefers
  * {@code sys_resources/webapps/secure/conf/perc/} under the install root and falls back to the
- * exploded Jetty {@code webapps/secure/conf/perc/} copy. Catalog keys are service/file-scoped
+ * exploded Jetty {@code webapps/secure/conf/perc/} copy. The packaged {@code WEB-INF} values
+ * and the {@code conf/perc} override are merged per key (override wins), matching the {@code
+ * beans.xml} property-placeholder loading, so a partial operator override never hides packaged
+ * settings. Catalog keys are service/file-scoped
  * ({@code dts.<service>.<rawKey>}, {@code secure.<rawKey>}) so identical raw keys in different
  * services never collide. {@code recaptcha.secret}, {@code email.password}, {@code
  * cacheMgr.password} and {@code ldap.manager.password} are always masked, as is any value
@@ -5999,40 +6002,56 @@ final class ReadOnlyConfigDomains {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Resolved DTS service-webapp properties (#9480; any component may be {@code null}/absent).
-   * {@code perc-context.properties} is resolved per service (the shared {@code conf/perc}
-   * operator override wins over each service's exploded {@code WEB-INF} copy, matching {@code
-   * PSConfigurableApplicationContext}); the remaining files prefer the {@code conf/perc}
-   * operator override the service {@code beans.xml} loads after the packaged {@code WEB-INF}
-   * copy. Tests supply fixture paths through {@link #of}.
+   * Resolved DTS service-webapp properties (#9480; each component is an ordered source list in
+   * low-to-high precedence: exploded {@code WEB-INF} copy first, {@code conf/perc} operator
+   * override last; merged per key at discovery). Tests supply fixture paths through {@link #of}.
    */
   record DtsWebappConfigFiles(
-      Path commentsContext,
-      Path feedsContext,
-      Path formsContext,
-      Path formsFormProcessor,
-      Path membershipContext,
-      Path membershipEmail,
-      Path membershipServices,
-      Path metadataContext,
-      Path metadataCacheManage,
-      Path metadataServices,
-      Path pollsContext,
-      Path pollsServices) {
+      List<Path> commentsContext,
+      List<Path> feedsContext,
+      List<Path> formsContext,
+      List<Path> formsFormProcessor,
+      List<Path> membershipContext,
+      List<Path> membershipEmail,
+      List<Path> membershipServices,
+      List<Path> metadataContext,
+      List<Path> metadataCacheManage,
+      List<Path> metadataServices,
+      List<Path> pollsContext,
+      List<Path> pollsServices) {
+
+    DtsWebappConfigFiles {
+      commentsContext = commentsContext == null ? List.of() : List.copyOf(commentsContext);
+      feedsContext = feedsContext == null ? List.of() : List.copyOf(feedsContext);
+      formsContext = formsContext == null ? List.of() : List.copyOf(formsContext);
+      formsFormProcessor =
+          formsFormProcessor == null ? List.of() : List.copyOf(formsFormProcessor);
+      membershipContext = membershipContext == null ? List.of() : List.copyOf(membershipContext);
+      membershipEmail = membershipEmail == null ? List.of() : List.copyOf(membershipEmail);
+      membershipServices =
+          membershipServices == null ? List.of() : List.copyOf(membershipServices);
+      metadataContext = metadataContext == null ? List.of() : List.copyOf(metadataContext);
+      metadataCacheManage =
+          metadataCacheManage == null ? List.of() : List.copyOf(metadataCacheManage);
+      metadataServices =
+          metadataServices == null ? List.of() : List.copyOf(metadataServices);
+      pollsContext = pollsContext == null ? List.of() : List.copyOf(pollsContext);
+      pollsServices = pollsServices == null ? List.of() : List.copyOf(pollsServices);
+    }
 
     static DtsWebappConfigFiles of(
-        Path commentsContext,
-        Path feedsContext,
-        Path formsContext,
-        Path formsFormProcessor,
-        Path membershipContext,
-        Path membershipEmail,
-        Path membershipServices,
-        Path metadataContext,
-        Path metadataCacheManage,
-        Path metadataServices,
-        Path pollsContext,
-        Path pollsServices) {
+        List<Path> commentsContext,
+        List<Path> feedsContext,
+        List<Path> formsContext,
+        List<Path> formsFormProcessor,
+        List<Path> membershipContext,
+        List<Path> membershipEmail,
+        List<Path> membershipServices,
+        List<Path> metadataContext,
+        List<Path> metadataCacheManage,
+        List<Path> metadataServices,
+        List<Path> pollsContext,
+        List<Path> pollsServices) {
       return new DtsWebappConfigFiles(
           commentsContext,
           feedsContext,
@@ -6049,31 +6068,33 @@ final class ReadOnlyConfigDomains {
     }
 
     static DtsWebappConfigFiles none() {
-      return of(null, null, null, null, null, null, null, null, null, null, null, null);
+      return of(
+          List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+          List.of(), List.of(), List.of(), List.of());
     }
 
     /** Resolve the DTS webapp files under one deployed {@code Deployment/Server} directory. */
     static DtsWebappConfigFiles under(Path dtsServerRoot) {
       return of(
-          dtsWebappFile(dtsServerRoot, "perc-comments-services", SOURCE_PERC_CONTEXT_PROPERTIES),
-          dtsWebappFile(dtsServerRoot, "feeds", SOURCE_PERC_CONTEXT_PROPERTIES),
-          dtsWebappFile(dtsServerRoot, "perc-form-processor", SOURCE_PERC_CONTEXT_PROPERTIES),
-          dtsWebappFile(
+          dtsWebappSources(dtsServerRoot, "perc-comments-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(dtsServerRoot, "feeds", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(dtsServerRoot, "perc-form-processor", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(
               dtsServerRoot, "perc-form-processor", SOURCE_PERC_FORM_PROCESSOR_PROPERTIES),
-          dtsWebappFile(
+          dtsWebappSources(
               dtsServerRoot, "perc-membership-services", SOURCE_PERC_CONTEXT_PROPERTIES),
-          dtsWebappFile(dtsServerRoot, "perc-membership-services", SOURCE_PERC_EMAIL_PROPERTIES),
-          dtsWebappFile(
+          dtsWebappSources(dtsServerRoot, "perc-membership-services", SOURCE_PERC_EMAIL_PROPERTIES),
+          dtsWebappSources(
               dtsServerRoot,
               "perc-membership-services",
               SOURCE_PERC_MEMBERSHIP_SERVICES_PROPERTIES),
-          dtsWebappFile(dtsServerRoot, "perc-metadata-services", SOURCE_PERC_CONTEXT_PROPERTIES),
-          dtsWebappFile(
+          dtsWebappSources(dtsServerRoot, "perc-metadata-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(
               dtsServerRoot, "perc-metadata-services", SOURCE_CACHE_MANAGE_PROPERTIES),
-          dtsWebappFile(
+          dtsWebappSources(
               dtsServerRoot, "perc-metadata-services", SOURCE_PERC_METADATA_SERVICES_PROPERTIES),
-          dtsWebappFile(dtsServerRoot, "perc-polls-services", SOURCE_PERC_CONTEXT_PROPERTIES),
-          dtsWebappFile(
+          dtsWebappSources(dtsServerRoot, "perc-polls-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(
               dtsServerRoot, "perc-polls-services", SOURCE_PERC_POLLS_SERVICES_PROPERTIES));
     }
   }
@@ -6105,20 +6126,32 @@ final class ReadOnlyConfigDomains {
   }
 
   /**
-   * One DTS webapp file under a DTS server root: the {@code conf/perc} operator override when it
-   * exists, otherwise the exploded {@code webapps/<war>/WEB-INF} copy (which may be absent, in
-   * which case discovery skips it).
+   * The DTS webapp sources for one file under a DTS server root in low-to-high precedence order:
+   * the exploded {@code webapps/<war>/WEB-INF} copy first, then the {@code conf/perc} operator
+   * override. Discovery merges them per key (override wins), matching the service {@code
+   * beans.xml} placeholder loading order; absent files are skipped.
    */
-  private static Path dtsWebappFile(Path dtsServerRoot, String warName, String fileName) {
-    Path confPerc = dtsServerRoot.resolve("conf").resolve("perc").resolve(fileName);
-    if (Files.isRegularFile(confPerc)) {
-      return confPerc;
+  private static List<Path> dtsWebappSources(Path dtsServerRoot, String warName, String fileName) {
+    return List.of(
+        dtsServerRoot.resolve("webapps").resolve(warName).resolve("WEB-INF").resolve(fileName),
+        dtsServerRoot.resolve("conf").resolve("perc").resolve(fileName));
+  }
+
+  /**
+   * Merge ordered properties sources low-to-high precedence: each existing file's keys are
+   * layered over earlier ones, so a partial {@code conf/perc} override never hides packaged
+   * {@code WEB-INF} settings it does not restate (Codex P2, #9480).
+   */
+  private static Map<String, String> mergeOrderedProperties(List<Path> paths) {
+    Map<String, String> merged = new LinkedHashMap<>();
+    if (paths != null) {
+      for (Path path : paths) {
+        if (isRegular(path)) {
+          merged.putAll(parseOrderedProperties(path));
+        }
+      }
     }
-    return dtsServerRoot
-        .resolve("webapps")
-        .resolve(warName)
-        .resolve("WEB-INF")
-        .resolve(fileName);
+    return merged;
   }
 
   /** One CMS secure-webapp file under an install root: {@code sys_resources} layout first. */
@@ -6290,11 +6323,11 @@ final class ReadOnlyConfigDomains {
    * services).
    */
   private static void addDtsWebappProperties(
-      Path path, String service, String sourceFile, String category, Accumulator acc) {
-    if (!isRegular(path)) {
+      List<Path> paths, String service, String sourceFile, String category, Accumulator acc) {
+    if (paths == null || paths.isEmpty()) {
       return;
     }
-    for (Map.Entry<String, String> entry : parseOrderedProperties(path).entrySet()) {
+    for (Map.Entry<String, String> entry : mergeOrderedProperties(paths).entrySet()) {
       String rawKey = StringUtils.trimToNull(entry.getKey());
       if (rawKey == null) {
         continue;
@@ -6425,31 +6458,54 @@ final class ReadOnlyConfigDomains {
   static DtsWebappConfigFiles dtsWebappConfigFiles() {
     List<Path> roots = dtsServerRootCandidates();
     return DtsWebappConfigFiles.of(
-        firstExistingDtsWebapp(roots, "perc-comments-services", SOURCE_PERC_CONTEXT_PROPERTIES),
-        firstExistingDtsWebapp(roots, "feeds", SOURCE_PERC_CONTEXT_PROPERTIES),
-        firstExistingDtsWebapp(roots, "perc-form-processor", SOURCE_PERC_CONTEXT_PROPERTIES),
-        firstExistingDtsWebapp(
+        firstExistingDtsWebappSources(
+            roots, "perc-comments-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(roots, "feeds", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-form-processor", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(
             roots, "perc-form-processor", SOURCE_PERC_FORM_PROCESSOR_PROPERTIES),
-        firstExistingDtsWebapp(
+        firstExistingDtsWebappSources(
             roots, "perc-membership-services", SOURCE_PERC_CONTEXT_PROPERTIES),
-        firstExistingDtsWebapp(roots, "perc-membership-services", SOURCE_PERC_EMAIL_PROPERTIES),
-        firstExistingDtsWebapp(
+        firstExistingDtsWebappSources(
+            roots, "perc-membership-services", SOURCE_PERC_EMAIL_PROPERTIES),
+        firstExistingDtsWebappSources(
             roots, "perc-membership-services", SOURCE_PERC_MEMBERSHIP_SERVICES_PROPERTIES),
-        firstExistingDtsWebapp(roots, "perc-metadata-services", SOURCE_PERC_CONTEXT_PROPERTIES),
-        firstExistingDtsWebapp(roots, "perc-metadata-services", SOURCE_CACHE_MANAGE_PROPERTIES),
-        firstExistingDtsWebapp(
+        firstExistingDtsWebappSources(
+            roots, "perc-metadata-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-metadata-services", SOURCE_CACHE_MANAGE_PROPERTIES),
+        firstExistingDtsWebappSources(
             roots, "perc-metadata-services", SOURCE_PERC_METADATA_SERVICES_PROPERTIES),
-        firstExistingDtsWebapp(roots, "perc-polls-services", SOURCE_PERC_CONTEXT_PROPERTIES),
-        firstExistingDtsWebapp(
+        firstExistingDtsWebappSources(
+            roots, "perc-polls-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(
             roots, "perc-polls-services", SOURCE_PERC_POLLS_SERVICES_PROPERTIES));
   }
 
-  private static Path firstExistingDtsWebapp(List<Path> roots, String warName, String fileName) {
-    return firstExistingUnderAny(
-        roots,
-        List.of(
-            List.of("conf", "perc", fileName),
-            List.of("webapps", warName, "WEB-INF", fileName)));
+  /**
+   * The existing DTS webapp sources for one file across the candidate roots, from the first root
+   * (production before staging) that has either layout: packaged {@code WEB-INF} copy first, then
+   * the {@code conf/perc} override (merged per key at discovery). Empty when absent everywhere.
+   */
+  private static List<Path> firstExistingDtsWebappSources(
+      List<Path> roots, String warName, String fileName) {
+    for (Path root : roots) {
+      List<Path> sources = new ArrayList<>();
+      Path packaged =
+          root.resolve("webapps").resolve(warName).resolve("WEB-INF").resolve(fileName);
+      if (Files.isRegularFile(packaged)) {
+        sources.add(packaged);
+      }
+      Path override = root.resolve("conf").resolve("perc").resolve(fileName);
+      if (Files.isRegularFile(override)) {
+        sources.add(override);
+      }
+      if (!sources.isEmpty()) {
+        return List.copyOf(sources);
+      }
+    }
+    return List.of();
   }
 
   /**

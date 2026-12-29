@@ -189,18 +189,22 @@ class ConfigurationCatalogSecureWebapp9480Test {
 
   private ReadOnlyConfigDomains.DtsWebappConfigFiles dtsWebappFiles() throws Exception {
     return ReadOnlyConfigDomains.DtsWebappConfigFiles.of(
-        write("comments/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES),
-        write("feeds/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES),
-        write("forms/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES),
-        write("forms/WEB-INF/perc-form-processor.properties", FORM_PROCESSOR_PROPERTIES),
-        write("membership/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES),
-        write("membership/WEB-INF/perc-email.properties", DTS_EMAIL_PROPERTIES),
-        write("membership/WEB-INF/perc-membership-services.properties", MEMBERSHIP_SERVICES_PROPERTIES),
-        write("metadata/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES),
-        write("metadata/WEB-INF/cacheManage.properties", CACHE_MANAGE_PROPERTIES),
-        write("metadata/WEB-INF/perc-metadata-services.properties", METADATA_SERVICES_PROPERTIES),
-        write("polls/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES),
-        write("polls/WEB-INF/perc-polls-services.properties", POLLS_SERVICES_PROPERTIES));
+        List.of(write("comments/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES)),
+        List.of(write("feeds/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES)),
+        List.of(write("forms/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES)),
+        List.of(write("forms/WEB-INF/perc-form-processor.properties", FORM_PROCESSOR_PROPERTIES)),
+        List.of(write("membership/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES)),
+        List.of(write("membership/WEB-INF/perc-email.properties", DTS_EMAIL_PROPERTIES)),
+        List.of(
+            write(
+                "membership/WEB-INF/perc-membership-services.properties",
+                MEMBERSHIP_SERVICES_PROPERTIES)),
+        List.of(write("metadata/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES)),
+        List.of(write("metadata/WEB-INF/cacheManage.properties", CACHE_MANAGE_PROPERTIES)),
+        List.of(
+            write("metadata/WEB-INF/perc-metadata-services.properties", METADATA_SERVICES_PROPERTIES)),
+        List.of(write("polls/WEB-INF/perc-context.properties", CONTEXT_PROPERTIES)),
+        List.of(write("polls/WEB-INF/perc-polls-services.properties", POLLS_SERVICES_PROPERTIES)));
   }
 
   private ReadOnlyConfigDomains.SecureWebappConfigFiles secureWebappFiles() throws Exception {
@@ -496,7 +500,10 @@ class ConfigurationCatalogSecureWebapp9480Test {
                 null,
                 null,
                 null,
-                write("polls/WEB-INF/perc-polls-services.properties", POLLS_SERVICES_CREDENTIAL_URL_PROPERTIES)));
+                List.of(
+                    write(
+                        "polls/WEB-INF/perc-polls-services.properties",
+                        POLLS_SERVICES_CREDENTIAL_URL_PROPERTIES))));
     ConfigurationCatalogAdaptor adaptor = adaptor(true, discovery);
     ConfigurationCatalogEntry jdbcUrl = entry(adaptor, "dts.polls.jdbcUrl");
     assertMasked(jdbcUrl, RAW_JDBC_URL_SECRET);
@@ -534,6 +541,43 @@ class ConfigurationCatalogSecureWebapp9480Test {
   }
 
   @Test
+  void partialConfPercOverrideMergesWithPackagedWebappDefaults() throws Exception {
+    // Codex P2 (#9480): a conf/perc override restating only one key must not hide packaged
+    // settings (beans.xml loads WEB-INF first, then the override per key).
+    String packagedEmail =
+        "email.hostName=packaged.example.test\nemail.password="
+            + RAW_DTS_EMAIL_PWD
+            + "\nemail.TLS=true\n";
+    String partialOverride = "email.password=" + RAW_ENC_PWD + "\n";
+    ReadOnlyConfigDomains.Discovery discovery =
+        ReadOnlyConfigDomains.discoverDtsWebapp(
+            ReadOnlyConfigDomains.DtsWebappConfigFiles.of(
+                null,
+                null,
+                null,
+                null,
+                null,
+                List.of(
+                    write("membership/WEB-INF/perc-email.properties", packagedEmail),
+                    write("conf/perc/perc-email.properties", partialOverride)),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null));
+    ConfigurationCatalogAdaptor adaptor = adaptor(true, discovery);
+    // Packaged-only keys survive the partial override.
+    assertEquals(
+        "packaged.example.test", entry(adaptor, "dts.membership.email.hostName").getCurrentValue());
+    assertEquals("true", entry(adaptor, "dts.membership.email.TLS").getCurrentValue());
+    // The override value wins for the restated (secret) key and stays masked.
+    ConfigurationCatalogEntry pwd = entry(adaptor, "dts.membership.email.password");
+    assertMasked(pwd, RAW_ENC_PWD);
+    assertNoFieldContains(pwd, RAW_DTS_EMAIL_PWD);
+  }
+
+  @Test
   void deployedLayoutsResolveConfPercOverrideBeforeExplodedWebapp() throws Exception {
     // DTS Deployment/Server tree: conf/perc override wins over the exploded WEB-INF copy.
     Path serverRoot = tempDir.resolve("Deployment").resolve("Server");
@@ -551,11 +595,17 @@ class ConfigurationCatalogSecureWebapp9480Test {
 
     ReadOnlyConfigDomains.DtsWebappConfigFiles resolved =
         ReadOnlyConfigDomains.DtsWebappConfigFiles.under(serverRoot);
+    // Sources are ordered low-to-high precedence: exploded WEB-INF first, conf/perc last.
     assertEquals(
-        confPerc.resolve("perc-email.properties"), resolved.membershipEmail());
-    assertEquals(confPerc.resolve("perc-context.properties"), resolved.commentsContext());
+        List.of(
+            explodedWebInf.resolve("perc-email.properties"),
+            confPerc.resolve("perc-email.properties")),
+        resolved.membershipEmail());
     assertEquals(
-        explodedWebInf.resolve("perc-membership-services.properties"), resolved.membershipServices());
+        confPerc.resolve("perc-context.properties"), resolved.commentsContext().get(1));
+    assertEquals(
+        explodedWebInf.resolve("perc-membership-services.properties"),
+        resolved.membershipServices().get(0));
 
     // CMS install-root tree: sys_resources/secure layout resolves first.
     Path installRoot = tempDir.resolve("install");
@@ -587,6 +637,10 @@ class ConfigurationCatalogSecureWebapp9480Test {
                 ReadOnlyConfigDomains.DtsWebappConfigFiles.of(
                     null, null, null, null, null, resolved.membershipEmail(), null, null, null,
                     null, null, null)));
+    // Codex P2 (#9480): the conf/perc copy (DTS_EMAIL_PROPERTIES) merged over the exploded
+    // copy (SECURE_EMAIL_PROPERTIES) — override wins per key, packaged-only keys survive.
+    assertEquals(
+        "smtp.example.test", entry(adaptor, "dts.membership.email.hostName").getCurrentValue());
     assertMasked(entry(adaptor, "dts.membership.email.password"), RAW_DTS_EMAIL_PWD);
   }
 }
