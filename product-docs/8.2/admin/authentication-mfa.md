@@ -534,7 +534,13 @@ refreshes can reuse it without retyping, and stamps the last successful refresh 
 record a sanitized error (host and HTTP status only — never a response body, stack trace, or
 credentials) that the provider form shows as **Last metadata refresh** / **Last metadata refresh
 error**, and both result fields are server-maintained (values sent on save are ignored) and
-audited as `SSO-2009`/`SSO-2010`. With a positive interval, a bounded background refresher
+audited as `SSO-2009`/`SSO-2010`. A failed manual **Refresh Metadata** with an ad-hoc URL
+entered in the refresh field (distinct from the persisted **IdP Metadata URL** field) likewise
+stores that ad-hoc URL as the retry target for the next attempt, keeping the currently active
+certificates. The open editor reconciles the persisted URL, last-refresh time, and error
+immediately — without a reload and without discarding unrelated unsaved edits — so saving the
+provider afterwards keeps the retry target instead of silently reverting it to the previously
+persisted URL. With a positive interval, a bounded background refresher
 checks hourly (on a single daemon thread) for due providers — URL set, interval elapsed since
 the last *successful* refresh — and re-fetches the persisted URL under exactly the same
 SSRF-safe rules as a manual refresh (`https` only, loopback `http` only for mock IdPs, no

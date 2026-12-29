@@ -851,6 +851,13 @@ export const SsoIdpSection: React.FC = () => {
    * SSRF-safe refresh of the edited provider from an https metadata URL (#9193). The ad-hoc
    * refresh URL wins when typed; otherwise the provider's persisted metadata URL (the form's
    * saved value, #9364) is reused for one-click refresh.
+   *
+   * <p>Failure reconciliation (#9449): a fetch/parse failure still persists the URL used as
+   * the retry target plus the sanitized error/timestamp server-side (#9364) before the server
+   * rethrows, so the catch refetches the config and merges only those server-maintained
+   * fields back into the still-open editor. Without this the form kept the pre-refresh
+   * {@code metadataUrl} and a later save silently reverted the persisted retry target (and
+   * the displayed last-refresh error stayed stale until reload).
    */
   const onRefreshMetadata = async (): Promise<void> => {
     const targetId = editingId;
@@ -860,6 +867,10 @@ export const SsoIdpSection: React.FC = () => {
       return;
     }
     const seq = editorSeq.current;
+    // Persisted metadata URL at click time (#9449): if the admin retypes the persisted
+    // field while this refresh is in flight, that newer unsaved value must win over the
+    // server-persisted retry target reconciled below.
+    const metadataUrlAtStart = form.metadataUrl?.trim() ?? "";
     setMetadataBusy(true);
     setError(null);
     try {
@@ -867,6 +878,48 @@ export const SsoIdpSection: React.FC = () => {
       await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_REFRESHED, seq);
     } catch (err) {
       handleApiError(err);
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      try {
+        const fresh = await fetchSsoIdpConfigs();
+        setConfigs(fresh);
+        // A switch/cancel/create/save-close during the await bumped editorSeq: the fresh
+        // list above is still fine to show, but this editor session's form must not be
+        // touched by a completion from a superseded session (#9219 guard).
+        if (editorSeq.current !== seq) {
+          return;
+        }
+        const persisted = fresh.find((c) => c.id === targetId);
+        if (!persisted) {
+          return;
+        }
+        // The server persists the attempted URL only on a recorded fetch/parse
+        // failure; pre-persistence rejections (unsafe URL, wrong type) leave the
+        // stored URL untouched. Reconciling that unchanged stored URL would
+        // overwrite an unsaved edit to the persisted field made before the click,
+        // so the retry target is merged only when the server actually persisted
+        // the attempted URL.
+        const serverPersistedAttempt =
+          (persisted.metadataUrl?.trim() ?? "") === effectiveMetadataUrl;
+        setForm((prev) => {
+          const metadataUrlEditedDuringFlight =
+            (prev.metadataUrl?.trim() ?? "") !== metadataUrlAtStart;
+          return {
+            ...prev,
+            // Unrelated unsaved edits survive: only the server-maintained refresh fields
+            // are reconciled, and the URL only when it is the persisted retry target.
+            ...(metadataUrlEditedDuringFlight || !serverPersistedAttempt
+              ? {}
+              : { metadataUrl: persisted.metadataUrl }),
+            metadataLastRefreshedAt: persisted.metadataLastRefreshedAt,
+            metadataLastRefreshError: persisted.metadataLastRefreshError,
+          };
+        });
+      } catch {
+        // The refetch failed (e.g. forbidden, already surfaced by handleApiError above):
+        // keep the original refresh error visible; the editor resyncs on the next load.
+      }
     } finally {
       setMetadataBusy(false);
     }
