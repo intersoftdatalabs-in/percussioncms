@@ -3626,6 +3626,34 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     modifiedFromDefault: false,
   };
 
+  const WEBAUTHN_ORIGINS_LIST = {
+    key: "auth.webauthn.allowedOrigins",
+    displayName: "WebAuthn allowed origins",
+    category: "Security",
+    sourceFile: "server.properties",
+    dataType: "list",
+    defaultValue: "",
+    currentValue: "https://example.com",
+    secret: false,
+    restartRequired: false,
+    visibility: "ADMIN",
+    modifiedFromDefault: true,
+  };
+
+  const NO_CACHE_TEMPLATES_LIST = {
+    key: "noCacheTemplates",
+    displayName: "No-cache templates",
+    category: "Cache",
+    sourceFile: "server.properties",
+    dataType: "list",
+    defaultValue: "",
+    currentValue: "article",
+    secret: false,
+    restartRequired: false,
+    visibility: "DEVELOPER",
+    modifiedFromDefault: true,
+  };
+
   const AAGUID_UUID = "123e4567-e89b-12d3-a456-426614174000";
 
   it("renders list keys as chips with add/remove, blank+duplicate guards, and a clean save round-trip (#9483)", async () => {
@@ -3730,6 +3758,62 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       expect(screen.getByTestId("config-list-error").textContent).toContain("Duplicate entry"),
     );
     expect(mockedUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a wildcard-free hint for WebAuthn origins and keeps case-insensitive duplicates (#9483 Erlang fix)", async () => {
+    mockedList.mockResolvedValue([WEBAUTHN_ORIGINS_LIST]);
+    mockedGet.mockResolvedValue(WEBAUTHN_ORIGINS_LIST);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-auth.webauthn.allowedOrigins"));
+    await screen.findByTestId("config-detail");
+
+    // '*' would make PSWebAuthnConfigResolver.parseOriginsCsv throw (no scheme/host),
+    // so the WebAuthn hint must not repeat the CORS "allow any origin" advice.
+    const hint = screen.getByTestId("config-list-hint").textContent ?? "";
+    expect(hint).toContain("origin URL");
+    expect(hint).toContain("not allowed");
+    expect(hint).not.toContain("allow any origin");
+
+    // Origin comparison stays case-insensitive (the server lower-cases scheme/host).
+    const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
+    fireEvent.change(draft, { target: { value: "HTTPS://EXAMPLE.COM" } });
+    fireEvent.click(screen.getByTestId("config-list-add-button"));
+    expect(screen.getByTestId("config-list-error").textContent).toContain("Duplicate entry");
+    expect(screen.queryByTestId("config-list-token-1")).toBeNull();
+  });
+
+  it("allows case-distinct noCacheTemplates entries but rejects exact duplicates (#9483 Erlang fix)", async () => {
+    mockedList.mockResolvedValue([NO_CACHE_TEMPLATES_LIST]);
+    mockedGet.mockResolvedValue(NO_CACHE_TEMPLATES_LIST);
+    mockedUpdate.mockResolvedValue({
+      ...NO_CACHE_TEMPLATES_LIST,
+      currentValue: "article,Article,ARTICLE",
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-noCacheTemplates"));
+    await screen.findByTestId("config-detail");
+
+    // PSVelocityAssembler matches template names with case-sensitive List.contains,
+    // so 'Article' is a distinct valid entry next to 'article'.
+    const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
+    fireEvent.change(draft, { target: { value: "Article" } });
+    fireEvent.click(screen.getByTestId("config-list-add-button"));
+    expect(screen.queryByTestId("config-list-error")).toBeNull();
+    expect(screen.getByTestId("config-list-token-1").textContent).toContain("Article");
+
+    // An exact-case duplicate is still rejected inline; nothing is added.
+    fireEvent.change(draft, { target: { value: "article" } });
+    fireEvent.click(screen.getByTestId("config-list-add-button"));
+    expect(screen.getByTestId("config-list-error").textContent).toContain("Duplicate entry");
+    expect(screen.queryByTestId("config-list-token-2")).toBeNull();
+
+    // The save-folded draft gets the same case-sensitive guard ('ARTICLE' is distinct).
+    fireEvent.change(draft, { target: { value: "ARTICLE" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(mockedUpdate).toHaveBeenCalledWith("noCacheTemplates", "article,Article,ARTICLE"),
+    );
+    await screen.findByTestId("config-edit-success");
   });
 
   it("disables chip add/remove controls for read-only list keys (#9483)", async () => {

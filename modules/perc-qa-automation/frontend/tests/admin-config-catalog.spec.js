@@ -5110,6 +5110,47 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-edit-input")).toHaveCount(0);
     await expect(page.getByTestId("config-list-token-0")).toContainText("*");
     await expect(page.getByTestId("config-list-hint")).toContainText("origin URL");
+    await expect(page.getByTestId("config-list-hint")).toContainText("allow any origin");
+    await page.getByTestId("config-detail-close").click();
+
+    // auth.webauthn.allowedOrigins is also an origin list, but '*' is invalid there
+    // (PSWebAuthnConfigResolver rejects an origin with no scheme/host): the hint must be
+    // wildcard-free and must not repeat the CORS advice (inspect only — nothing saved).
+    await page.getByTestId("config-search-input").fill("auth.webauthn.allowedOrigins");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-auth.webauthn.allowedOrigins")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-auth.webauthn.allowedOrigins").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-list-editor")).toBeVisible();
+    await expect(page.getByTestId("config-list-hint")).toContainText("origin URL");
+    await expect(page.getByTestId("config-list-hint")).toContainText("not allowed");
+    await expect(page.getByTestId("config-list-hint")).not.toContainText("allow any origin");
+    await page.getByTestId("config-detail-close").click();
+
+    // noCacheTemplates template names match case-sensitively on the server
+    // (PSVelocityAssembler List.contains): 'Article' must be accepted next to 'article'
+    // as a chip (inspect only — close without saving so the cell value is untouched).
+    await page.getByTestId("config-search-input").fill("noCacheTemplates");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-noCacheTemplates")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-noCacheTemplates").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-list-editor")).toBeVisible();
+    const noCacheInitial = await page.locator("[data-testid^='config-list-token-']").count();
+    const noCacheDraft = page.getByTestId("config-list-input");
+    await noCacheDraft.fill("article");
+    await page.getByTestId("config-list-add-button").click();
+    await expect(page.getByTestId("config-list-error")).toHaveCount(0);
+    await noCacheDraft.fill("Article");
+    await page.getByTestId("config-list-add-button").click();
+    await expect(page.getByTestId("config-list-error")).toHaveCount(0);
+    await expect(page.locator("[data-testid^='config-list-token-']")).toHaveCount(
+      noCacheInitial + 2,
+    );
     await page.getByTestId("config-detail-close").click();
 
     // auth.webauthn.allowedAaguids is a live-reload list key shipping empty: safe to edit on

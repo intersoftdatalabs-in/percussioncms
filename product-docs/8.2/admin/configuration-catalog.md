@@ -172,10 +172,14 @@ In the detail panel, set **New value** and choose **Save**:
   entries adds them together); each chip's **×** button removes that entry, and
   the remove buttons are keyboard-focusable. Entries are trimmed, and blank or
   duplicate entries are rejected inline with an explanation before anything is
-  saved. A contextual hint under the editor shows the expected format where one
-  applies (an origin URL such as `https://example.com`, or `*`, for CORS/WebAuthn
-  origin lists; a canonical authenticator AAGUID UUID for the WebAuthn AAGUID
-  lists). Saving serializes the chips back to the comma-separated value the
+  saved. Duplicate comparison is case-insensitive except for `noCacheTemplates`,
+  whose template names the server matches case-sensitively (`article` and
+  `Article` are distinct entries). A contextual hint under the editor shows the
+  expected format where one applies (an origin URL such as
+  `https://example.com`, or `*` to allow any origin, for the CORS
+  `allowedOrigins` list only — `auth.webauthn.allowedOrigins` must list explicit
+  origin URLs and does not accept the `*` wildcard; a canonical authenticator
+  AAGUID UUID for the WebAuthn AAGUID lists). Saving serializes the chips back to the comma-separated value the
   server stores, so a save/reload round-trip preserves exactly the listed
   entries. Read-only list keys show their chips with the add/remove controls
   disabled.

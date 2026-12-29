@@ -349,30 +349,57 @@ function serializeListValue(tokens: string[]): string {
 }
 
 /**
- * Validate candidate new entries against the current chips (#9483): blank entries and duplicates
- * (case-insensitive, because origins/methods/AAGUID UUIDs compare case-insensitively) are rejected
- * with a localized inline error before anything is added. Returns null when every candidate may
- * be added.
+ * True when the server matches this list key's entries case-sensitively: `noCacheTemplates`
+ * template names are checked with `List.contains` in `PSVelocityAssembler.isCacheTemplateOff`
+ * (and deduped the same way when loaded), so `article` and `Article` are distinct valid
+ * entries there. Every other list key compares case-insensitively server-side (origins are
+ * lower-cased when parsed, AAGUIDs are UUIDs, HTTP methods/headers/ciphers/cohort names are
+ * matched without regard to case), so duplicates stay case-insensitive for them.
  */
-function newListTokenError(existing: string[], segments: string[]): string | null {
+function isCaseSensitiveListEntry(entry: ConfigurationCatalogEntry): boolean {
+  return (entry.key ?? "").toLowerCase() === "nocachetemplates";
+}
+
+/**
+ * Validate candidate new entries against the current chips (#9483): blank entries and duplicates
+ * are rejected with a localized inline error before anything is added. Duplicate comparison is
+ * case-insensitive except for keys the server matches case-sensitively (see
+ * {@link isCaseSensitiveListEntry}). Returns null when every candidate may be added.
+ */
+function newListTokenError(
+  entry: ConfigurationCatalogEntry,
+  existing: string[],
+  segments: string[],
+): string | null {
   if (segments.some((segment) => segment === "")) {
     return message(ADMIN_MSG.CONFIG_LIST_EMPTY_ERROR);
   }
-  const seen = new Set(existing.map((token) => token.toLowerCase()));
+  const normalize = isCaseSensitiveListEntry(entry)
+    ? (token: string) => token
+    : (token: string) => token.toLowerCase();
+  const seen = new Set(existing.map(normalize));
   for (const segment of segments) {
-    if (seen.has(segment.toLowerCase())) {
+    if (seen.has(normalize(segment))) {
       return message(ADMIN_MSG.CONFIG_LIST_DUPLICATE_ERROR, [segment]);
     }
-    seen.add(segment.toLowerCase());
+    seen.add(normalize(segment));
   }
   return null;
 }
 
-/** Contextual format hint under the chip editor (#9483): AAGUID UUIDs, origin URLs, else generic. */
+/**
+ * Contextual format hint under the chip editor (#9483): AAGUID UUIDs, origin URLs, else generic.
+ * WebAuthn origins get a separate wildcard-free hint: unlike CORS `allowedOrigins` (where `*`
+ * allows any origin), `PSWebAuthnConfigResolver.parseSingleOrigin("*")` yields no scheme/host
+ * and `parseOriginsCsv` throws, so `*` must never be suggested for `auth.webauthn.allowedOrigins`.
+ */
 function listFormatHint(entry: ConfigurationCatalogEntry): string {
   const key = entry.key ?? "";
   if (/aaguid/i.test(key)) {
     return message(ADMIN_MSG.CONFIG_LIST_HINT_AAGUID);
+  }
+  if (/^auth\.webauthn\.allowedOrigins$/i.test(key)) {
+    return message(ADMIN_MSG.CONFIG_LIST_HINT_WEBAUTHN_ORIGIN);
   }
   if (/(^|\.)allowedOrigins$/i.test(key)) {
     return message(ADMIN_MSG.CONFIG_LIST_HINT_ORIGIN);
@@ -1085,7 +1112,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
     const segments = listDraft.split(",").map((token) => token.trim());
     const existing = parseListValue(editValue);
-    const error = newListTokenError(existing, segments);
+    const error = newListTokenError(selected, existing, segments);
     if (error) {
       setListError(error);
       return;
@@ -1131,7 +1158,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       let valueToSave = editValue;
       if (isListEntry(selected) && listDraft.trim() !== "") {
         const segments = listDraft.split(",").map((token) => token.trim());
-        const draftError = newListTokenError(parseListValue(editValue), segments);
+        const draftError = newListTokenError(selected, parseListValue(editValue), segments);
         if (draftError) {
           setListError(draftError);
           return;

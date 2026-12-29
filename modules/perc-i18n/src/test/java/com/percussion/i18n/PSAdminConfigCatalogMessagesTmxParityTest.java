@@ -64,7 +64,10 @@ import org.xml.sax.InputSource;
  * (Reset to default / Resetting... / Reset to the shipped default value. / the reset
  * confirmation prompt), bringing the namespace to 128 TUs. Issue #9483 added 7 list chip-editor
  * keys (Add entry / Remove {0} / blank-entry and duplicate-entry guards / generic comma-separated
- * hint / origin-URL hint / AAGUID-UUID hint), bringing the namespace to 135 TUs. This test pins
+ * hint / origin-URL hint / AAGUID-UUID hint), bringing the namespace to 135 TUs. The #9483
+ * Erlang-fix follow-up added 1 wildcard-free WebAuthn origin hint key (the CORS origin hint's
+ * `*` advice is invalid for `auth.webauthn.allowedOrigins`, which `PSWebAuthnConfigResolver`
+ * rejects), bringing the namespace to 136 TUs. This test pins
  * the #9119/#9234/#9269/#9268/#9358/#9397/#9481/#9483
  * backfill: every TU in scope
  * must ship a non-blank segment
@@ -96,7 +99,8 @@ import org.xml.sax.InputSource;
  * Issue #9481 added 4 reset-to-default keys in the same lockstep (128 TUs). Issue #9483 added
  * the 7 list chip-editor keys in the same lockstep (135 TUs); cells whose (source, locale) pair
  * already had an accepted cache entry (for example the common-word Add/Remove terms) reuse that
- * cached wording verbatim.
+ * cached wording verbatim. The #9483 Erlang-fix follow-up added the wildcard-free WebAuthn origin
+ * hint in the same lockstep (136 TUs; `zh-tw` derived from `zh-cn` via OpenCC `s2tw`).
  */
 public class PSAdminConfigCatalogMessagesTmxParityTest {
 
@@ -114,9 +118,10 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
    * #9119 plus 31 backfilled by #9234 plus 5 audit action/export keys added by #9269 plus
    * 2 ISO-8601 placeholder examples externalized by #9268 plus 5 browse-filter keys added
    * by #9358 plus 5 constraint-editor keys added by #9397 plus 4 reset-to-default keys
-   * added by #9481 plus 7 list chip-editor keys added by #9483.
+   * added by #9481 plus 7 list chip-editor keys added by #9483 plus 1 wildcard-free WebAuthn
+   * origin hint key added by the #9483 Erlang-fix follow-up.
    */
-  private static final int EXPECTED_TOTAL_COUNT = 135;
+  private static final int EXPECTED_TOTAL_COUNT = 136;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
