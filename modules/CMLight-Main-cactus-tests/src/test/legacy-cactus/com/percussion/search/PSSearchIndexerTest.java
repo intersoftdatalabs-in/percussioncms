@@ -25,7 +25,6 @@ import com.percussion.testing.IPSServerBasedJunitTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
-import org.junit.jupiter.api.Disabled;
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Tag;
 
@@ -49,7 +48,7 @@ import java.util.Map;
  */
 
 @TestInstance(Lifecycle.PER_CLASS)
-@Disabled("Temporarily disabled — failing in perc-system test run")
+// ARCHIVED by #9372 (batch 3): live-server Cactus test, preserved outside the compiled test tree.
 public class PSSearchIndexerTest
    implements IPSServerBasedJunitTest
 {

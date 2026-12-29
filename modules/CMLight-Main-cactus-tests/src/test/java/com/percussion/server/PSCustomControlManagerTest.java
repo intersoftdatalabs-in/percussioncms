@@ -14,232 +14,153 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package com.percussion.server;
-
-import com.percussion.util.IOTools;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Disabled;
-
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-
-import java.io.File;
-import java.io.FileWriter;
-import java.io.IOException;
-import java.util.List;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Tests the custom control manager.
+ *
+ * <p>Adjudicated under #9372 (parent #4530, batch 3). The original test mixed {@code
+ * tempFolder.getAbsolutePath() + RESOURCE_PATH} for some files with CWD-relative (and on Unix,
+ * root-anchored) paths for others, so it wrote outside the temp directory and could not run
+ * hermetically. The restored test builds the whole Rhythmyx layout under {@code @TempDir}, writes
+ * minimal valid control XSL fixtures, and asserts the same import/touch/control behavior.
  */
-public class PSCustomControlManagerTest
-{
-   @TempDir
-   public File tempFolder;
+public class PSCustomControlManagerTest {
 
-   public PSCustomControlManagerTest(){}
+  @Test
+  public void testAll(@TempDir Path tempFolder) throws Exception {
+    Path sysStylesheetsDir = tempFolder.resolve(Path.of(PSCustomControlManager.SYS_STYLESHEETS_DIR));
+    Files.createDirectories(sysStylesheetsDir);
 
-   /**
-    * Tests all control mgr functionality
-    *
-    * @throws Exception if there are any errors.
-    */
-   @Test
-   //TODO: Fix me - test is currently failing
-   @Disabled
-   public void testAll() throws Exception
-   {
-      FileWriter fw = null;
-      PSCustomControlManager ctrlMgr = null;
+    Path importsFile =
+        tempFolder.resolve(Path.of(PSCustomControlManager.CUSTOM_CONTROL_IMPORTS_FILE));
+    Files.writeString(importsFile, CONTROL_IMPORTS_CONTENT, StandardCharsets.UTF_8);
 
-      try
-      {
-         // create temporary directories
-         File sysStylesheetsDir = new File(tempFolder.getAbsolutePath() + RESOURCE_PATH + '/' +
-               PSCustomControlManager.SYS_STYLESHEETS_DIR);
-         sysStylesheetsDir.deleteOnExit();
-         assertTrue(sysStylesheetsDir.mkdirs());
+    String touchXsl =
+        "<xsl:stylesheet xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"/>";
+    Path activeEdit = sysStylesheetsDir.resolve("activeEdit.xsl");
+    Files.writeString(activeEdit, touchXsl, StandardCharsets.UTF_8);
+    long activeEditMod = System.currentTimeMillis() - 60_000L;
+    assertTrue(activeEdit.toFile().setLastModified(activeEditMod));
 
-         // create temporary imports file
-         File importsFile = File.createTempFile("imports", null, tempFolder);
-         importsFile.deleteOnExit();
-         fw = new FileWriter(importsFile);
-         fw.write(CONTROL_IMPORTS_CONTENT);
-         fw.close();
+    Path singleFieldEdit = sysStylesheetsDir.resolve("singleFieldEdit.xsl");
+    Files.writeString(singleFieldEdit, touchXsl, StandardCharsets.UTF_8);
+    long singleFieldEditMod = System.currentTimeMillis() - 60_000L;
+    assertTrue(singleFieldEdit.toFile().setLastModified(singleFieldEditMod));
 
+    Path controlsDir = tempFolder.resolve(Path.of(PSCustomControlManager.CUSTOM_CONTROLS_DIR));
+    Files.createDirectories(controlsDir);
+    Files.writeString(
+        controlsDir.resolve("control1.xsl"), controlXsl("control1"), StandardCharsets.UTF_8);
+    Files.writeString(
+        controlsDir.resolve("control2.xsl"), controlXsl("control2"), StandardCharsets.UTF_8);
 
-         File activeEdit = new File(sysStylesheetsDir.getAbsolutePath(),"/activeEdit.xsl");
-         assertTrue(activeEdit.createNewFile());
-         activeEdit.deleteOnExit();
+    // get custom control manager, initialize
+    PSCustomControlManager ctrlMgr = PSCustomControlManager.getInstance();
+    ctrlMgr.init(tempFolder.toFile());
 
-         long activeEditMod = activeEdit.lastModified();
+    // touch files should have been modified
+    assertTrue(activeEdit.toFile().lastModified() > activeEditMod);
+    assertTrue(singleFieldEdit.toFile().lastModified() > singleFieldEditMod);
 
-         File singleFieldEdit = new File(sysStylesheetsDir.getAbsolutePath(), "/singleFieldEdit.xsl");
-         assertTrue(singleFieldEdit.createNewFile());
-         singleFieldEdit.deleteOnExit();
+    // initially two imports
+    Set<String> imports = ctrlMgr.getImports();
+    assertEquals(2, imports.size());
+    String ctrlFile1Path = PSCustomControlManager.CUSTOM_CONTROLS_DIR + "/control1.xsl";
+    String ctrlFile2Path = PSCustomControlManager.CUSTOM_CONTROLS_DIR + "/control2.xsl";
+    assertTrue(imports.contains(ctrlMgr.createImport(ctrlFile1Path)));
+    assertTrue(imports.contains(ctrlMgr.createImport(ctrlFile2Path)));
 
-         long singleFieldEditMod = singleFieldEdit.lastModified();
+    // check multiple calls to init
+    assertThrows(IllegalStateException.class, () -> ctrlMgr.init(tempFolder.toFile()));
 
-         // get custom control manager, initialize
-         ctrlMgr = PSCustomControlManager.getInstance();
-         ctrlMgr.init(tempFolder);
+    // create temporary control file
+    String ctrl3Name = "control3.xsl";
+    // mkd-code-review[paths.hardcoded_sep]: CMS logical import path for createImport (production
+    // writeImports joins CUSTOM_CONTROLS_DIR with '/'), not an OS filesystem path (#9372, cf. #5927).
+    String ctrlFile3Path = PSCustomControlManager.CUSTOM_CONTROLS_DIR + '/' + ctrl3Name;
+    Path ctrlFile3 = controlsDir.resolve(ctrl3Name);
+    Files.writeString(ctrlFile3, controlXsl("control3"), StandardCharsets.UTF_8);
 
-         // touch files should have been modified
-         assertTrue(activeEdit.lastModified() > activeEditMod);
-         assertTrue(singleFieldEdit.lastModified() > singleFieldEditMod);
+    // create temporary non-control file
+    String nonControlName = "file.xml";
+    // mkd-code-review[paths.hardcoded_sep]: CMS logical import path for createImport (production
+    // writeImports joins CUSTOM_CONTROLS_DIR with '/'), not an OS filesystem path (#9372, cf. #5927).
+    String filePath = PSCustomControlManager.CUSTOM_CONTROLS_DIR + '/' + nonControlName;
+    Path file = controlsDir.resolve(nonControlName);
+    Files.writeString(file, "<file/>", StandardCharsets.UTF_8);
 
-         // initially two imports
-         Set<String> imports = ctrlMgr.getImports();
-         assertEquals(2, imports.size());
-         String ctrlFile1Path = PSCustomControlManager.CUSTOM_CONTROLS_DIR
-               + "/control1.xsl";
-         String ctrlFile2Path = PSCustomControlManager.CUSTOM_CONTROLS_DIR
-               + "/control2.xsl";
-         assertTrue(imports.contains(ctrlMgr.createImport(ctrlFile1Path)));
-         assertTrue(imports.contains(ctrlMgr.createImport(ctrlFile2Path)));
+    // should be three control files
+    List<File> ctrlFiles = ctrlMgr.getControlFiles();
+    assertEquals(3, ctrlFiles.size());
+    assertTrue(ctrlFiles.contains(controlsDir.resolve("control1.xsl").toFile()));
+    assertTrue(ctrlFiles.contains(controlsDir.resolve("control2.xsl").toFile()));
+    assertTrue(ctrlFiles.contains(ctrlFile3.toFile()));
 
-         // check multiple calls to init
-         boolean didThrow = false;
-         try
-         {
-            ctrlMgr.init(tempFolder);
-         }
-         catch (IllegalStateException e)
-         {
-            didThrow = true;
-         }
-         assertTrue(didThrow);
+    ctrlMgr.writeImports();
 
-         // create temporary control file
-         File ctrlFile1 = new File(tempFolder, ctrlFile1Path);
-         ctrlFile1.getParentFile().mkdirs();
-         ctrlFile1.createNewFile();
-         File ctrlFile2 = new File(tempFolder, ctrlFile2Path);
-         ctrlFile2.getParentFile().mkdirs();
-         ctrlFile2.createNewFile();
-         String ctrlFile1Content = IOTools.getFileContent(ctrlFile1);
-         String ctrlFile3Content = ctrlFile1Content.replaceAll("control1",
-               CTRL3_NAME);
-         fw = new FileWriter(CTRL_FILE3);
-         fw.write(ctrlFile3Content);
-         fw.close();
+    // should be three imports
+    imports = ctrlMgr.getImports();
+    assertEquals(3, imports.size());
+    assertTrue(imports.contains(ctrlMgr.createImport(ctrlFile3Path)));
+    assertFalse(imports.contains(ctrlMgr.createImport(filePath)));
 
-         // create temporary non-control file
-         String filePath = PSCustomControlManager.CUSTOM_CONTROLS_DIR
-              + "/file.xml";
-         File file = new File(RESOURCE_PATH + '/' + filePath);
-         file.createNewFile();
+    // remove third control file, non-control file
+    Files.delete(ctrlFile3);
+    Files.delete(file);
 
-         // should be three control files
-         List<File> ctrlFiles = ctrlMgr.getControlFiles();
-         assertEquals(3, ctrlFiles.size());
-         assertTrue(ctrlFiles.contains(ctrlFile1));
-         assertTrue(ctrlFiles.contains(ctrlFile2));
-         assertTrue(ctrlFiles.contains(CTRL_FILE3));
+    ctrlMgr.writeImports();
 
-         ctrlMgr.writeImports();
+    // third control import should not be there
+    imports = ctrlMgr.getImports();
+    assertEquals(2, imports.size());
+    assertFalse(imports.contains(ctrlMgr.createImport(ctrlFile3Path)));
 
-         // should be three imports
-         imports = ctrlMgr.getImports();
-         assertEquals(3, imports.size());
-         assertTrue(imports.contains(ctrlMgr.createImport(CTRL_FILE3_PATH)));
-         assertFalse(imports.contains(ctrlMgr.createImport(filePath)));
+    // test get control from file with one control
+    assertNotNull(ctrlMgr.getControl("control1"));
 
-         // remove third control file, non-control file
-         IOTools.deleteFile(CTRL_FILE3);
-         IOTools.deleteFile(file);
+    // test non-existent control
+    assertNull(ctrlMgr.getControl("foo"));
 
-         ctrlMgr.writeImports();
+    // test get control file
+    assertNotNull(ctrlMgr.getControlFile("control1"));
+    assertNull(ctrlMgr.getControlFile("foo"));
+  }
 
-         // third control import should not be there
-         imports = ctrlMgr.getImports();
-         assertEquals(2, imports.size());
-         assertFalse(imports.contains(ctrlMgr.createImport(CTRL_FILE3_PATH)));
+  private static String controlXsl(String name) {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        + "<xsl:stylesheet version=\"1.1\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"\n"
+        + "  xmlns:psxctl=\"urn:percussion.com/control\">\n"
+        + "  <psxctl:ControlMeta name=\""
+        + name
+        + "\" dimension=\"single\" choiceset=\"none\"/>\n"
+        + "</xsl:stylesheet>\n";
+  }
 
-         // test get control from file with one control
-         assertNotNull(ctrlMgr.getControl("control1"));
-
-         // test non-existent control
-         assertNull(ctrlMgr.getControl("foo"));
-
-         // test get control file
-         assertNotNull(ctrlMgr.getControlFile("control1"));
-         assertNull(ctrlMgr.getControlFile("foo"));
-      }
-      finally
-      {
-         if (fw != null)
-         {
-            try
-            {
-               fw.close();
-            }
-            catch (IOException e)
-            {
-
-            }
-         }
-      }
-   }
-
-   @AfterEach
-   public void tearDown()
-   {
-      File resourcesDir = new File(RESOURCE_PATH + "/sys_resources");
-      IOTools.deleteFile(resourcesDir);
-
-      IOTools.deleteFile(CTRL_FILE3);
-   }
-
-   /**
-    * Defines the path to the files used by this unit test.
-    */
-   private static final String RESOURCE_PATH =
-      "/com/percussion/server/";
-
-   /**
-    * The initial custom control imports file content.
-    */
-   private static final String CONTROL_IMPORTS_CONTENT =
-      "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n" +
-      "<!DOCTYPE xsl:stylesheet [\n" +
-         "<!ENTITY % HTMLlat1 SYSTEM \"./../../DTD/HTMLlat1x.ent\">\n" +
-            "%HTMLlat1;\n" +
-         "<!ENTITY % HTMLsymbol SYSTEM \"./../../DTD/HTMLsymbolx.ent\">\n" +
-            "%HTMLsymbol;\n" +
-         "<!ENTITY % HTMLspecial SYSTEM \"./../../DTD/HTMLspecialx.ent\">\n" +
-            "%HTMLspecial;\n" +
-      "]>\n" +
-      "<xsl:stylesheet version=\"1.1\" " +
-      "xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" " +
-      "xmlns:psxctl=\"urn:percussion.com/control\" " +
-      "xmlns=\"http://www.w3.org/1999/xhtml\" " +
-      "exclude-result-prefixes=\"psxi18n\" " +
-      "xmlns:psxi18n=\"urn:www.percussion.com/i18n\" >\n" +
-      "</xsl:stylesheet>";
-
-   /**
-    * The name of the temporary control.
-    */
-   private static final String CTRL3_NAME = "control3";
-
-   /**
-    * The relative path of the temporary control file.
-    */
-   private static final String CTRL_FILE3_PATH =
-      PSCustomControlManager.CUSTOM_CONTROLS_DIR + '/' + CTRL3_NAME + ".xsl";
-
-   /**
-    * The temporary control file.
-    */
-   private static final File CTRL_FILE3 = new File(RESOURCE_PATH + '/'
-      + CTRL_FILE3_PATH);
+  /** The initial custom control imports file content. */
+  private static final String CONTROL_IMPORTS_CONTENT =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n"
+          + "<xsl:stylesheet version=\"1.1\" "
+          + "xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" "
+          + "xmlns:psxctl=\"urn:percussion.com/control\" "
+          + "xmlns=\"http://www.w3.org/1999/xhtml\" "
+          + "exclude-result-prefixes=\"psxi18n\" "
+          + "xmlns:psxi18n=\"urn:www.percussion.com/i18n\" >\n"
+          + "</xsl:stylesheet>";
 }

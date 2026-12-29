@@ -16,118 +16,94 @@
  */
 package com.percussion.server;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 import com.percussion.services.notification.PSNotificationEvent;
 import com.percussion.services.notification.PSNotificationEvent.EventType;
-
 import java.io.File;
-import java.io.FileNotFoundException;
-import java.io.FileReader;
 import java.io.IOException;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Properties;
-
-
-import org.apache.commons.io.FileUtils;
-import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
 
 /**
- * @author JaySeletz
- *
+ * Adjudicated under #9372 (parent #4530, batch 3). The original TestFileLoadAndSave copied a
+ * classpath-relative fixture into the live Rhythmyx root ({@code PSServer.getRxDir()}) and read a
+ * relative {@code /com/percussion/server} path, which fails in a standalone Surefire run. The
+ * restored test creates the properties file under a JUnit {@code @TempDir}, stubs {@code
+ * PSServer.getRxDir()} to that directory, and verifies the load/run/save round trip.
  */
+public class PSStartupProcessManagerTest {
+  private static final String YES = "yes";
+  private static final String NO = "no";
+  private static final String TEST_PROP = "tested";
 
-@Disabled("Temporarily disabled — failing in perc-system test run")
-public class PSStartupProcessManagerTest
-{
-   private static final String YES = "yes";
-   private static final String NO = "no";
-   private static final String TEST_PROP = "tested";
+  @Test
+  public void testProcess() {
+    PSStartupProcessManager mgr = new PSStartupProcessManager();
+    Properties props = new Properties();
+    props.setProperty(TEST_PROP, NO);
+    mgr.setStartupProperties(props);
 
-   @Test
-   public void testProcess()
-   {
-      PSStartupProcessManager mgr = new PSStartupProcessManager();
-      Properties props = new Properties();
-      props.setProperty(TEST_PROP, NO);
-      mgr.setStartupProperties(props);
-
-      mgr.addStartupProcess(new IPSStartupProcess()
-      {
-
-         public void doStartupWork(Properties startupProps) throws Exception
-         {
-            if (NO.equals(startupProps.getProperty(TEST_PROP)))
-            {
-               startupProps.setProperty(TEST_PROP, YES);
+    mgr.addStartupProcess(
+        new IPSStartupProcess() {
+          public void doStartupWork(Properties startupProps) throws Exception {
+            if (NO.equals(startupProps.getProperty(TEST_PROP))) {
+              startupProps.setProperty(TEST_PROP, YES);
             }
-         }
+          }
 
-         public void setStartupProcessManager(IPSStartupProcessManager mgr)
-         {
-            //noop
-         }
-      });
+          public void setStartupProcessManager(IPSStartupProcessManager mgr) {
+            // noop
+          }
+        });
 
-      mgr.runStartupProcesses(props);
-      assertEquals(YES, props.getProperty(TEST_PROP));
-   }
+    mgr.runStartupProcesses(props);
+    assertEquals(YES, props.getProperty(TEST_PROP));
+  }
 
-   @Test
-   public void testFileLoadAndSave() throws Exception
-   {
-      // copy file to temp file so we can write to it
-      File testDir = new File("/com/percussion/server");
-      File src = new File(testDir, "PSStartupProcessManager.properties");
-      File tmpFile = new File(testDir, "test.properties");
-      File tgtFile = new File(PSServer.getRxDir(), tmpFile.getPath());
+  @Test
+  public void testFileLoadAndSave(@TempDir Path tempDir) throws Exception {
+    Path propFile = tempDir.resolve("test.properties");
+    Files.writeString(propFile, TEST_PROP + "=" + NO + "\n", StandardCharsets.UTF_8);
 
-      FileUtils.copyFile(src, tgtFile);
-      assertTrue(tgtFile.exists(), "tmpFile does not exist");
-      assertTrue(tgtFile.canRead(), "cannot read tmpFile");
-      assertTrue(tgtFile.canWrite(), "cannot write to tmpFile");
-
-      validateProperty(tgtFile, TEST_PROP, NO);
+    try (MockedStatic<PSServer> server = mockStatic(PSServer.class)) {
+      server.when(PSServer::getRxDir).thenReturn(tempDir.toFile());
 
       PSStartupProcessManager mgr = new PSStartupProcessManager();
-      mgr.setPropFilePath(tmpFile.getPath());
-      mgr.addStartupProcess(new IPSStartupProcess()
-      {
-
-         public void doStartupWork(Properties startupProps) throws Exception
-         {
-            if (NO.equals(startupProps.getProperty(TEST_PROP)))
-            {
-               startupProps.setProperty(TEST_PROP, YES);
+      mgr.setPropFilePath("test.properties");
+      mgr.addStartupProcess(
+          new IPSStartupProcess() {
+            public void doStartupWork(Properties startupProps) throws Exception {
+              if (NO.equals(startupProps.getProperty(TEST_PROP))) {
+                startupProps.setProperty(TEST_PROP, YES);
+              }
             }
-         }
 
-         public void setStartupProcessManager(IPSStartupProcessManager mgr)
-         {
-            // TODO Auto-generated method stub
-            mgr.addStartupProcess(this);
-         }
-      });
+            public void setStartupProcessManager(IPSStartupProcessManager mgr) {
+              // noop
+            }
+          });
 
       mgr.notifyEvent(new PSNotificationEvent(EventType.CORE_SERVER_INITIALIZED, null));
 
-      validateProperty(tgtFile, TEST_PROP, YES);
-   }
+      validateProperty(propFile.toFile(), TEST_PROP, YES);
+    }
+  }
 
-   protected void validateProperty(File tmpFile, String name, String value) throws IOException, FileNotFoundException
-   {
-      Properties props = new Properties();
-      FileReader reader = new FileReader(tmpFile);
-      try
-      {
-         props.load(reader);
-         assertEquals(value, props.getProperty(name));
-      }
-      finally
-      {
-         IOUtils.closeQuietly(reader);
-      }
-   }
+  protected void validateProperty(File tmpFile, String name, String value) throws IOException {
+    Properties props = new Properties();
+    try (Reader reader = Files.newBufferedReader(tmpFile.toPath(), StandardCharsets.UTF_8)) {
+      props.load(reader);
+    }
+    assertTrue(tmpFile.exists(), "tmpFile does not exist");
+    assertEquals(value, props.getProperty(name));
+  }
 }

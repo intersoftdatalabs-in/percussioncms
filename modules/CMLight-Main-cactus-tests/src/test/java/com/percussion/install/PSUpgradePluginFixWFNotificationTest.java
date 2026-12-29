@@ -16,8 +16,15 @@
  */
 package com.percussion.install;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
+import com.percussion.services.PSBaseServiceLocator;
 import com.percussion.services.workflow.IPSWorkflowService;
 import com.percussion.services.workflow.PSWorkflowServiceLocator;
 import com.percussion.services.workflow.data.PSAssignedRole;
@@ -25,55 +32,49 @@ import com.percussion.services.workflow.data.PSNotification;
 import com.percussion.services.workflow.data.PSState;
 import com.percussion.services.workflow.data.PSTransition;
 import com.percussion.services.workflow.data.PSWorkflow;
-
-import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
-
-import com.percussion.util.PSResourceUtils;
-
-import org.apache.commons.io.FileUtils;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.Tag;
+import org.mockito.MockedStatic;
 import org.xml.sax.SAXException;
 
 /**
- * Loads a test workflow from xml and runs the plugin against it to ensure expected
- * changes are made.
+ * Loads a test workflow from xml and runs the plugin against it to ensure expected changes are
+ * made.
  *
- * @author JaySeletz
- *
+ * <p>Adjudicated under #9372 (parent #4530, batch 3). The original test initialized the live
+ * workflow service locator in {@code @BeforeEach} and also carried a non-test maintenance method
+ * ({@code fixDefaultWorkflow()}) that loaded and saved the live Default Workflow. The restored test
+ * stubs the service locator (only {@code createNotification} is used by the pure fixup logic) and
+ * removes the live-maintenance method.
  */
+public class PSUpgradePluginFixWFNotificationTest {
 
-@Disabled("Temporarily disabled — failing in perc-system test run")
-public class PSUpgradePluginFixWFNotificationTest
-{
+  private static final String LIVE = "Live";
+  private static final String QUICK_EDIT = "Quick Edit";
+  private static final String PENDING = "Pending";
+  private static final String ADMIN_ROLE_GUID = "0-25-9";
 
-   private static final String LIVE = "Live";
-   private static final String QUICK_EDIT = "Quick Edit";
-   private static final String PENDING = "Pending";
-   private static final String ADMIN_ROLE_GUID = "0-25-9";
+  @Test
+  public void test() throws IOException, SAXException {
+    IPSWorkflowService wfService = mock(IPSWorkflowService.class);
+    when(wfService.createNotification(any(), any())).thenAnswer(inv -> new PSNotification());
 
-   @BeforeEach
-   public void setup()
-   {
-      // initialize the locator for unit testing
-      PSWorkflowServiceLocator.getWorkflowService();
-   }
+    try (MockedStatic<PSBaseServiceLocator> base = mockStatic(PSBaseServiceLocator.class);
+        MockedStatic<PSWorkflowServiceLocator> wfLocator =
+            mockStatic(PSWorkflowServiceLocator.class)) {
+      base.when(PSBaseServiceLocator::isInitialized).thenReturn(true);
+      wfLocator.when(PSWorkflowServiceLocator::getWorkflowService).thenReturn(wfService);
 
-   @Test
-   public void test() throws IOException, SAXException
-   {
       PSUpgradePluginFixWFNotification plugin = new PSUpgradePluginFixWFNotification();
       plugin.setLogger(System.out);
 
-      File wfFile = PSResourceUtils.getFile(PSUpgradePluginFixWFNotificationTest.class,"/com/percussion/rxupgrade/FixWFNotificationWorkflow.xml",null);
       PSWorkflow testWF = new PSWorkflow();
-      testWF.fromXML(FileUtils.readFileToString(wfFile));
+      testWF.fromXML(loadResource("/com/percussion/rxupgrade/FixWFNotificationWorkflow.xml"));
 
-     // before, admin, pending=true, qe/live=false, means false
+      // before, admin, pending=true, qe/live=false, means false
       setWFNotifForApproveStep(testWF, ADMIN_ROLE_GUID, true, false, false);
       plugin.fixWorkflow(testWF);
       // check that all transitions now have notification
@@ -89,92 +90,74 @@ public class PSUpgradePluginFixWFNotificationTest
       setWFNotifForApproveStep(testWF, ADMIN_ROLE_GUID, false, false, false);
       plugin.fixWorkflow(testWF);
       checkWFNotifForApproveStep(testWF, ADMIN_ROLE_GUID, false, false, false);
+    }
+  }
 
-   }
+  private static String loadResource(String path) throws IOException {
+    try (InputStream in =
+        PSUpgradePluginFixWFNotificationTest.class.getResourceAsStream(path)) {
+      assertNotNull(in, "Missing test resource " + path);
+      return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    }
+  }
 
-   @Test
-   public void fixDefaultWorkflow()
-   {
-      IPSWorkflowService wfService = PSWorkflowServiceLocator.getWorkflowService();
-      List<PSWorkflow> wfs = wfService.findWorkflowsByName("Default Workflow");
-      assertTrue(wfs.size() == 1);
-      PSWorkflow defaultWF = wfs.get(0);
-
-      PSUpgradePluginFixWFNotification plugin = new PSUpgradePluginFixWFNotification();
-      plugin.setLogger(System.out);
-
-      plugin.fixWorkflow(defaultWF);
-
-      wfService.saveWorkflow(defaultWF);
-
-   }
-
-
-   /**
-    * @param testWF
-    */
-   private void ensureNotificationsSet(PSWorkflow testWF)
-   {
-      List<PSState> states = testWF.getStates();
-      for (PSState state : states)
-      {
-         List<PSTransition> transitions = state.getTransitions();
-         for (PSTransition transition : transitions)
-         {
-            List<PSNotification> notifications = transition.getNotifications();
-            assertTrue(!notifications.isEmpty());
-         }
+  private void ensureNotificationsSet(PSWorkflow testWF) {
+    List<PSState> states = testWF.getStates();
+    for (PSState state : states) {
+      List<PSTransition> transitions = state.getTransitions();
+      for (PSTransition transition : transitions) {
+        List<PSNotification> notifications = transition.getNotifications();
+        assertTrue(!notifications.isEmpty());
+        assertEquals(
+            testWF.getNotificationDefs().get(0).getGUID().getUUID(),
+            notifications.get(0).getNotificationId());
       }
-   }
+    }
+  }
 
-   private void setWFNotifForApproveStep(PSWorkflow workflow, String roleId, boolean notifyPending, boolean notifyQE, boolean notifyLive)
-   {
-      List<PSState> states = workflow.getStates();
-      for (PSState state : states)
-      {
-         if (!(state.getName().equals(PENDING) || state.getName().equals(QUICK_EDIT) || state.getName().equals(LIVE)))
-            continue;
+  private void setWFNotifForApproveStep(
+      PSWorkflow workflow,
+      String roleId,
+      boolean notifyPending,
+      boolean notifyQE,
+      boolean notifyLive) {
+    List<PSState> states = workflow.getStates();
+    for (PSState state : states) {
+      if (!(state.getName().equals(PENDING)
+          || state.getName().equals(QUICK_EDIT)
+          || state.getName().equals(LIVE))) continue;
 
-         List<PSAssignedRole> roles = state.getAssignedRoles();
-         for (PSAssignedRole role : roles)
-         {
-            if (role.getGUID().toString().equals(roleId))
-            {
-               if (state.getName().equals(PENDING))
-                  role.setDoNotify(notifyPending);
-               else if (state.getName().equals(QUICK_EDIT))
-                  role.setDoNotify(notifyQE);
-               else if (state.getName().equals(LIVE))
-                  role.setDoNotify(notifyLive);
-            }
-         }
+      List<PSAssignedRole> roles = state.getAssignedRoles();
+      for (PSAssignedRole role : roles) {
+        if (role.getGUID().toString().equals(roleId)) {
+          if (state.getName().equals(PENDING)) role.setDoNotify(notifyPending);
+          else if (state.getName().equals(QUICK_EDIT)) role.setDoNotify(notifyQE);
+          else if (state.getName().equals(LIVE)) role.setDoNotify(notifyLive);
+        }
       }
-   }
+    }
+  }
 
+  private void checkWFNotifForApproveStep(
+      PSWorkflow workflow,
+      String roleId,
+      boolean notifyPending,
+      boolean notifyQE,
+      boolean notifyLive) {
+    List<PSState> states = workflow.getStates();
+    for (PSState state : states) {
+      if (!(state.getName().equals(PENDING)
+          || state.getName().equals(QUICK_EDIT)
+          || state.getName().equals(LIVE))) continue;
 
-   private void checkWFNotifForApproveStep(PSWorkflow workflow, String roleId, boolean notifyPending, boolean notifyQE, boolean notifyLive)
-   {
-      List<PSState> states = workflow.getStates();
-      for (PSState state : states)
-      {
-         if (!(state.getName().equals(PENDING) || state.getName().equals(QUICK_EDIT) || state.getName().equals(LIVE)))
-            continue;
-
-         List<PSAssignedRole> roles = state.getAssignedRoles();
-         for (PSAssignedRole role : roles)
-         {
-            if (role.getGUID().toString().equals(roleId))
-            {
-               if (state.getName().equals(PENDING))
-                  assertEquals(role.isDoNotify(), notifyPending);
-               else if (state.getName().equals(QUICK_EDIT))
-                  assertEquals(role.isDoNotify(), notifyQE);
-               else if (state.getName().equals(LIVE))
-                  assertEquals(role.isDoNotify(), notifyLive);
-            }
-         }
+      List<PSAssignedRole> roles = state.getAssignedRoles();
+      for (PSAssignedRole role : roles) {
+        if (role.getGUID().toString().equals(roleId)) {
+          if (state.getName().equals(PENDING)) assertEquals(role.isDoNotify(), notifyPending);
+          else if (state.getName().equals(QUICK_EDIT)) assertEquals(role.isDoNotify(), notifyQE);
+          else if (state.getName().equals(LIVE)) assertEquals(role.isDoNotify(), notifyLive);
+        }
       }
-   }
-
-
+    }
+  }
 }
