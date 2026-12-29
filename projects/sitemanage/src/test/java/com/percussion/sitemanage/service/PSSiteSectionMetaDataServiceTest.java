@@ -72,6 +72,8 @@ class PSSiteSectionMetaDataServiceTest {
               }
               return sb.toString();
             });
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9282, same as #6730/#5927)
+    // — CMS logical folder-path join in the concatPath stub, not an OS filesystem path.
     when(folderHelper.concatPath(anyString(), anyString()))
         .thenAnswer(inv -> inv.getArgument(0) + "/" + inv.getArgument(1));
   }
