@@ -34,6 +34,7 @@ import com.percussion.rest.auth.AuthReadinessReport;
 import com.percussion.rest.auth.IAuthReadinessAdaptor;
 import com.percussion.rest.auth.MfaActionResult;
 import com.percussion.rest.auth.PasskeySummary;
+import com.percussion.rest.auth.TrustedDeviceSummary;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.audit.PSSystemAuditLogger;
@@ -42,6 +43,7 @@ import com.percussion.services.auth.data.PSAccountSecurity;
 import com.percussion.services.auth.data.PSMfaPasskey;
 import com.percussion.services.auth.data.PSMfaTotp;
 import com.percussion.services.auth.mfa.IPSMfaService;
+import com.percussion.services.auth.mfa.PSTrustedDeviceSummary;
 import com.percussion.services.auth.mail.IPSAuthMailService;
 import com.percussion.services.auth.mail.PSAuthMailConfig;
 import com.percussion.services.auth.mail.PSAuthMailException;
@@ -368,6 +370,14 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
             .map(AuthReadinessAdaptor::toTotpFactorSummaryDto)
             .toList();
 
+    List<PSTrustedDeviceSummary> trustedRows =
+        mfaService != null ? mfaService.listTrustedDevicesForAdmin(cleanTarget) : List.of();
+    List<TrustedDeviceSummary> trustedDevices =
+        (trustedRows != null ? trustedRows : List.<PSTrustedDeviceSummary>of())
+            .stream()
+            .map(AuthReadinessAdaptor::toTrustedDeviceSummaryDto)
+            .toList();
+
     long recoveryRemaining = authSecurityDao.countUnusedRecoveryCodes(cleanTarget);
     String enrollmentState =
         authSecurityDao
@@ -380,7 +390,13 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
             : PSUserProviderType.INTERNAL.name();
 
     return new AdminUserFactorsResponse(
-        cleanTarget, providerType, enrollmentState, passkeys, totpFactors, recoveryRemaining);
+        cleanTarget,
+        providerType,
+        enrollmentState,
+        passkeys,
+        totpFactors,
+        trustedDevices,
+        recoveryRemaining);
   }
 
   @Override
@@ -428,6 +444,44 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     refreshEnrollmentState(cleanTarget);
     auditAdminFactorAction(actor, cleanTarget, "admin_totp_reset", "TOTP", null);
     return new MfaActionResult(true, "TOTP factors reset for user " + cleanTarget + ".");
+  }
+
+  @Override
+  @Transactional
+  public MfaActionResult revokeAdminUserTrustedDevice(String userName, String deviceId) {
+    requireAdmin();
+    if (StringUtils.isBlank(deviceId)) {
+      throw new IllegalArgumentException("deviceId is required");
+    }
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    String actor = requireNotSelfTarget(cleanTarget);
+    requireAdminStepUp(actor);
+
+    String cleanDeviceId = deviceId.trim();
+    boolean revoked = mfaService.revokeTrustedDeviceForAdmin(cleanTarget, cleanDeviceId);
+    if (!revoked) {
+      throw new IllegalArgumentException(
+          "Trusted device not found for target user: " + cleanTarget);
+    }
+    auditAdminTrustedDeviceAction(
+        actor, cleanTarget, "admin_trusted_device_revoke", cleanDeviceId);
+    return new MfaActionResult(true, "Trusted device revoked for user " + cleanTarget + ".");
+  }
+
+  @Override
+  @Transactional
+  public MfaActionResult revokeAllAdminUserTrustedDevices(String userName) {
+    requireAdmin();
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    String actor = requireNotSelfTarget(cleanTarget);
+    requireAdminStepUp(actor);
+
+    mfaService.revokeAllTrustedDevicesForAdmin(cleanTarget);
+    auditAdminTrustedDeviceAction(actor, cleanTarget, "admin_trusted_devices_revoke_all", "ALL");
+    return new MfaActionResult(
+        true, "All trusted devices revoked for user " + cleanTarget + ".");
   }
 
   private PSUser requireTargetUser(String userName) {
@@ -496,6 +550,37 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     } catch (RuntimeException ex) {
       log.debug("Audit emission skipped for {}: {}", activity, ex.getMessage());
     }
+  }
+
+  private static void auditAdminTrustedDeviceAction(
+      String actor, String target, String activity, String deviceId) {
+    try {
+      // deviceId is the public identifier shown in the admin inspector; never token material.
+      AuditContext ctx =
+          AuditContext.builder()
+              .actor(actor)
+              .target(target)
+              .attribute("activity", activity)
+              .attribute("factor", "TRUSTED_DEVICE")
+              .attribute("deviceId", deviceId)
+              .build();
+      PSSystemAuditLogger.log(
+          UserManagementErrorCodes.UPDATE, ctx, AuditOutcome.SUCCESS, actor, target, activity);
+    } catch (RuntimeException ex) {
+      log.debug("Audit emission skipped for {}: {}", activity, ex.getMessage());
+    }
+  }
+
+  private static TrustedDeviceSummary toTrustedDeviceSummaryDto(PSTrustedDeviceSummary src) {
+    if (src == null) {
+      return null;
+    }
+    return new TrustedDeviceSummary(
+        src.deviceId(),
+        src.label(),
+        src.createdAt() == null ? null : src.createdAt().toString(),
+        src.expiresAt() == null ? null : src.expiresAt().toString(),
+        src.lastUsedAt() == null ? null : src.lastUsedAt().toString());
   }
 
   private static PasskeySummary toPasskeySummaryDto(PSMfaPasskey src) {

@@ -406,4 +406,75 @@ class PSMfaServiceTest {
     assertEquals(-1L, service.validateTrustedDevice("alice", racedIssued.get().rawToken()));
     assertFalse(service.isTrustedDeviceValid("alice", racedIssued.get().rawToken()));
   }
+
+  @Test
+  void adminTrustedDeviceInspectionAndRevocationWork() {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSTotpService totp = mock(IPSTotpService.class);
+    IPSRecoveryCodeService rc = mock(IPSRecoveryCodeService.class);
+    IPSAuthPolicyService policy = mock(IPSAuthPolicyService.class);
+    IPSAuthRateLimiter rate = mock(IPSAuthRateLimiter.class);
+    Clock clock = Clock.fixed(Instant.parse("2026-11-18T12:00:00Z"), ZoneOffset.UTC);
+    PSMfaService service = new PSMfaService(dao, totp, rc, policy, rate, () -> new Properties(), clock);
+
+    PSMfaTrustedDevice active = new PSMfaTrustedDevice();
+    active.setDeviceId("dev-1");
+    active.setUserName("alice");
+    active.setTokenHash("hash-must-never-leak");
+    active.setLabel("Work browser");
+    active.setStatus(PSMfaTrustedDevice.STATUS_ACTIVE);
+    active.setSessionVersion(2L);
+    active.setCreatedAt(Date.from(Instant.parse("2026-11-10T00:00:00Z")));
+    active.setExpiresAt(Date.from(Instant.parse("2026-12-10T00:00:00Z")));
+    active.setLastUsedAt(Date.from(Instant.parse("2026-11-17T00:00:00Z")));
+
+    PSMfaTrustedDevice expired = new PSMfaTrustedDevice();
+    expired.setDeviceId("dev-expired");
+    expired.setUserName("alice");
+    expired.setTokenHash("hash-must-never-leak-2");
+    expired.setLabel("Old browser");
+    expired.setStatus(PSMfaTrustedDevice.STATUS_ACTIVE);
+    expired.setCreatedAt(Date.from(Instant.parse("2026-10-01T00:00:00Z")));
+    expired.setExpiresAt(Date.from(Instant.parse("2026-11-01T00:00:00Z")));
+
+    PSMfaTrustedDevice revoked = new PSMfaTrustedDevice();
+    revoked.setDeviceId("dev-revoked");
+    revoked.setUserName("alice");
+    revoked.setTokenHash("hash-must-never-leak-3");
+    revoked.setStatus(PSMfaTrustedDevice.STATUS_REVOKED);
+    revoked.setExpiresAt(Date.from(Instant.parse("2026-12-20T00:00:00Z")));
+
+    PSMfaTrustedDevice staleVersion = new PSMfaTrustedDevice();
+    staleVersion.setDeviceId("dev-stale");
+    staleVersion.setUserName("alice");
+    staleVersion.setTokenHash("hash-must-never-leak-4");
+    staleVersion.setLabel("Stale browser");
+    staleVersion.setStatus(PSMfaTrustedDevice.STATUS_ACTIVE);
+    staleVersion.setSessionVersion(1L);
+    staleVersion.setExpiresAt(Date.from(Instant.parse("2026-12-15T00:00:00Z")));
+
+    when(dao.findSessionVersion("alice")).thenReturn(2L);
+    when(dao.findActiveTrustedDevicesByUser("alice"))
+        .thenReturn(List.of(active, expired, revoked, staleVersion));
+
+    var listed = service.listTrustedDevicesForAdmin(" alice ");
+    assertEquals(1, listed.size());
+    assertEquals("dev-1", listed.get(0).deviceId());
+    assertEquals("Work browser", listed.get(0).label());
+    assertEquals(Instant.parse("2026-11-10T00:00:00Z"), listed.get(0).createdAt());
+    assertEquals(Instant.parse("2026-12-10T00:00:00Z"), listed.get(0).expiresAt());
+    assertEquals(Instant.parse("2026-11-17T00:00:00Z"), listed.get(0).lastUsedAt());
+    assertFalse(listed.get(0).toString().contains("hash-must-never-leak"));
+    assertThrows(IllegalArgumentException.class, () -> service.listTrustedDevicesForAdmin(" "));
+
+    assertFalse(service.revokeTrustedDeviceForAdmin("alice", " "));
+    when(dao.revokeTrustedDevice("dev-missing", "alice")).thenReturn(0);
+    assertFalse(service.revokeTrustedDeviceForAdmin("alice", "dev-missing"));
+    when(dao.revokeTrustedDevice("dev-1", "alice")).thenReturn(1);
+    assertTrue(service.revokeTrustedDeviceForAdmin("alice", " dev-1 "));
+    verify(dao).revokeTrustedDevice("dev-1", "alice");
+
+    when(dao.revokeAllTrustedDevicesByUser("alice")).thenReturn(3);
+    assertEquals(3, service.revokeAllTrustedDevicesForAdmin("alice"));
+  }
 }

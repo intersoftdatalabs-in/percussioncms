@@ -24,6 +24,8 @@ import {
   initiateAdminRecovery,
   resetAdminUserTotp,
   revokeAdminUserPasskey,
+  revokeAdminUserTrustedDevice,
+  revokeAllAdminUserTrustedDevices,
   sendAuthMailTest,
   StepUpRequiredError,
   unwrapAdminRecoveryResponse,
@@ -253,6 +255,20 @@ describe("authReadinessApi", () => {
             },
           },
         ],
+        trustedDevices: [
+          {
+            TrustedDeviceSummary: {
+              deviceId: "td-1",
+              label: "Office browser",
+              createdAt: "2026-01-02T03:04:05Z",
+              expiresAt: "2026-02-02T03:04:05Z",
+              lastUsedAt: null,
+              tokenHash: "must-never-surface",
+              rawToken: "must-never-surface",
+            },
+          },
+        ],
+        trustedDeviceCount: 1,
         recoveryCodesRemaining: 8,
       },
     });
@@ -261,6 +277,11 @@ describe("authReadinessApi", () => {
     expect(factors.passkeys[0].label).toBe("Old phone");
     expect(factors.totpFactors).toHaveLength(1);
     expect(factors.totpFactors[0].totpId).toBe("totp-1");
+    expect(factors.trustedDevices).toHaveLength(1);
+    expect(factors.trustedDeviceCount).toBe(1);
+    expect(factors.trustedDevices[0].deviceId).toBe("td-1");
+    expect(factors.trustedDevices[0].label).toBe("Office browser");
+    expect(factors.trustedDevices[0].expiresAt).toBe("2026-02-02T03:04:05Z");
     expect(JSON.stringify(factors)).not.toContain("must-never-surface");
   });
 
@@ -297,8 +318,38 @@ describe("authReadinessApi", () => {
     });
     const fetched = await fetchAdminUserFactors(" alice ");
     expect(fetched.userName).toBe("alice");
+    expect(fetched.trustedDevices).toEqual([]);
     expect(client.get).toHaveBeenCalledWith(
       expect.stringContaining("/auth/admin/users/alice/factors"),
     );
+
+    // Trusted-device revoke DELETE endpoints + 428 mapping (#9402).
+    vi.mocked(client.del).mockResolvedValueOnce({
+      MfaActionResult: { success: true, message: "Trusted device revoked for user alice." },
+    });
+    const one = await revokeAdminUserTrustedDevice(" alice ", " td-1 ");
+    expect(one.success).toBe(true);
+    expect(client.del).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/trusted-devices/td-1"),
+    );
+    vi.mocked(client.del).mockResolvedValueOnce({
+      MfaActionResult: {
+        success: true,
+        message: "All trusted devices revoked for user alice.",
+      },
+    });
+    const all = await revokeAllAdminUserTrustedDevices("alice");
+    expect(all.success).toBe(true);
+    expect(client.del).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/trusted-devices"),
+    );
+    vi.mocked(client.del).mockRejectedValueOnce({
+      status: 428,
+      statusText: "Precondition Required",
+      body: { error: "STEP_UP_REQUIRED", message: "Confirm two-step verification." },
+    });
+    await expect(
+      revokeAdminUserTrustedDevice("alice", "td-1"),
+    ).rejects.toBeInstanceOf(StepUpRequiredError);
   });
 });

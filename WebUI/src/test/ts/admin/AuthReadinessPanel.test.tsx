@@ -38,6 +38,8 @@ vi.mock("../../../main/ts/api/auth/authReadinessApi", async () => {
     fetchAdminUserFactors: vi.fn(),
     revokeAdminUserPasskey: vi.fn(),
     resetAdminUserTotp: vi.fn(),
+    revokeAdminUserTrustedDevice: vi.fn(),
+    revokeAllAdminUserTrustedDevices: vi.fn(),
   };
 });
 
@@ -326,6 +328,8 @@ describe("AuthReadinessPanel", () => {
         },
       ],
       recoveryCodesRemaining: 8,
+      trustedDevices: [],
+      trustedDeviceCount: 0,
     };
     vi.mocked(api.fetchAdminUserFactors)
       .mockResolvedValueOnce(factorsWithPasskey)
@@ -402,6 +406,8 @@ describe("AuthReadinessPanel", () => {
       passkeys: [],
       totpFactors: [],
       recoveryCodesRemaining: 0,
+      trustedDevices: [],
+      trustedDeviceCount: 0,
     };
     vi.mocked(api.fetchAdminUserFactors).mockResolvedValue(emptyFactors);
     vi.mocked(api.resetAdminUserTotp).mockResolvedValue({
@@ -450,6 +456,8 @@ describe("AuthReadinessPanel", () => {
         },
       ],
       recoveryCodesRemaining: 8,
+      trustedDevices: [],
+      trustedDeviceCount: 0,
     };
     const bobFactors = { ...aliceFactors, userName: "bob" };
     vi.mocked(api.fetchAdminUserFactors)
@@ -476,6 +484,8 @@ describe("AuthReadinessPanel", () => {
       totpEnabled: false,
       passkeyCount: 1,
       recoveryCodesRemaining: 0,
+      trustedDevices: [],
+      trustedDeviceCount: 0,
       canDisableTotp: false,
       stepUpActive: false,
       stepUpExpiresAt: null,
@@ -550,6 +560,8 @@ describe("AuthReadinessPanel", () => {
         },
       ],
       recoveryCodesRemaining: 8,
+      trustedDevices: [],
+      trustedDeviceCount: 0,
     };
     let resolveBob: (v: typeof aliceFactors) => void = () => undefined;
     vi.mocked(api.fetchAdminUserFactors)
@@ -587,5 +599,181 @@ describe("AuthReadinessPanel", () => {
     expect(screen.queryByTestId("auth-factor-totp-reset-confirm")).toBeNull();
     expect(screen.getByTestId("auth-factor-totp-reset")).toBeDefined();
     expect(api.resetAdminUserTotp).not.toHaveBeenCalled();
+  });
+
+  it("shows trusted devices and requires inline confirmation for single and bulk revoke (#9402)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const withDevices = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "ENROLLED",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [
+        {
+          deviceId: "td-1",
+          label: "Office browser",
+          createdAt: "2026-01-02T00:00:00Z",
+          expiresAt: "2026-02-01T00:00:00Z",
+          lastUsedAt: null,
+        },
+        {
+          deviceId: "td-2",
+          label: "Home laptop",
+          createdAt: "2026-01-03T00:00:00Z",
+          expiresAt: "2026-02-02T00:00:00Z",
+          lastUsedAt: "2026-01-04T00:00:00Z",
+        },
+      ],
+      trustedDeviceCount: 2,
+      recoveryCodesRemaining: 8,
+    };
+    vi.mocked(api.fetchAdminUserFactors)
+      .mockResolvedValueOnce(withDevices)
+      .mockResolvedValueOnce({
+        ...withDevices,
+        trustedDevices: [withDevices.trustedDevices[1]],
+        trustedDeviceCount: 1,
+      })
+      .mockResolvedValueOnce({
+        ...withDevices,
+        trustedDevices: [],
+        trustedDeviceCount: 0,
+      });
+    vi.mocked(api.revokeAdminUserTrustedDevice).mockResolvedValue({
+      success: true,
+      message: "Trusted device revoked for user alice.",
+    });
+    vi.mocked(api.revokeAllAdminUserTrustedDevices).mockResolvedValue({
+      success: true,
+      message: "All trusted devices revoked for user alice.",
+    });
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-trusted-device-row-td-1")).toBeDefined();
+    });
+    expect(screen.getByTestId("auth-factor-trusted-device-row-td-2")).toBeDefined();
+    expect(
+      screen.getByTestId("auth-factor-trusted-device-row-td-1").textContent,
+    ).toContain("Office browser");
+    expect(
+      screen.getByTestId("auth-factor-trusted-device-row-td-2").textContent,
+    ).toContain("Home laptop");
+
+    // Single careful revoke: first click only arms the inline confirmation.
+    fireEvent.click(screen.getByTestId("auth-factor-trusted-device-revoke-td-1"));
+    expect(api.revokeAdminUserTrustedDevice).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByTestId("auth-factor-trusted-device-revoke-confirm-td-1"),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-status").textContent).toContain(
+        "Trusted device revoked for user alice.",
+      );
+    });
+    expect(api.revokeAdminUserTrustedDevice).toHaveBeenCalledWith("alice", "td-1");
+    await waitFor(() => {
+      expect(screen.queryByTestId("auth-factor-trusted-device-row-td-1")).toBeNull();
+    });
+    expect(screen.getByTestId("auth-factor-trusted-device-row-td-2")).toBeDefined();
+
+    // Revoke-all is also confirmation-gated before the DELETE fires.
+    fireEvent.click(screen.getByTestId("auth-factor-trusted-devices-revoke-all"));
+    expect(api.revokeAllAdminUserTrustedDevices).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByTestId("auth-factor-trusted-devices-revoke-all-confirm"),
+    );
+    await waitFor(() => {
+      expect(api.revokeAllAdminUserTrustedDevices).toHaveBeenCalledWith("alice");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-trusted-devices-empty")).toBeDefined();
+    });
+  });
+
+  it("prompts inline step-up before retrying a trusted-device revoke (#9402)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const withDevice = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "ENROLLED",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [
+        {
+          deviceId: "td-1",
+          label: "Office browser",
+          createdAt: "2026-01-02T00:00:00Z",
+          expiresAt: "2026-02-01T00:00:00Z",
+          lastUsedAt: null,
+        },
+      ],
+      trustedDeviceCount: 1,
+      recoveryCodesRemaining: 8,
+    };
+    vi.mocked(api.fetchAdminUserFactors)
+      .mockResolvedValueOnce(withDevice)
+      .mockResolvedValueOnce({
+        ...withDevice,
+        trustedDevices: [],
+        trustedDeviceCount: 0,
+      });
+    vi.mocked(api.revokeAdminUserTrustedDevice)
+      .mockRejectedValueOnce(new StepUpRequiredError())
+      .mockResolvedValueOnce({
+        success: true,
+        message: "Trusted device revoked for user alice.",
+      });
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({
+      userName: "admin1",
+      mfaMode: "optional",
+      mfaRequired: true,
+      totpEnabled: false,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 10,
+      canDisableTotp: false,
+      stepUpActive: false,
+      stepUpExpiresAt: null,
+    } as never);
+    vi.mocked(mfaApi.verifyMfaStepUp).mockResolvedValue({
+      verified: true,
+      expiresAtEpochMs: 1795065000000,
+      message: "Step-up verification succeeded.",
+    });
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-trusted-device-row-td-1")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-trusted-device-revoke-td-1"));
+    fireEvent.click(
+      screen.getByTestId("auth-factor-trusted-device-revoke-confirm-td-1"),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-stepup-input")).toBeDefined();
+    });
+    fireEvent.change(screen.getByTestId("auth-factor-stepup-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-stepup-submit"));
+    await waitFor(() => {
+      expect(api.revokeAdminUserTrustedDevice).toHaveBeenCalledTimes(2);
+    });
+    expect(api.revokeAdminUserTrustedDevice).toHaveBeenLastCalledWith("alice", "td-1");
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-trusted-devices-empty")).toBeDefined();
+    });
   });
 });

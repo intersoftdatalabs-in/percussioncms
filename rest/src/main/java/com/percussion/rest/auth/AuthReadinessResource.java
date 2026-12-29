@@ -48,6 +48,8 @@ import org.springframework.beans.factory.annotation.Autowired;
  *   GET    /Rhythmyx/services/auth/admin/users/{userName}/factors
  *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/passkeys/{passkeyId}
  *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/totp
+ *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/trusted-devices/{deviceId}
+ *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/trusted-devices
  * </pre>
  *
  * <p>Bean id {@code restAuthReadinessResource} is registered on the {@code rest-jax-rs} CXF server
@@ -200,8 +202,9 @@ public class AuthReadinessResource {
   @Operation(
       summary = "Inspect enrolled MFA factor metadata for one user",
       description =
-          "Admin-only factor inspector (#9240). Returns passkey and TOTP enrollment metadata"
-              + " only — never credential secrets, TOTP seeds, or public-key bytes.",
+          "Admin-only factor inspector (#9240, #9402). Returns passkey, TOTP, and trusted-device"
+              + " enrollment metadata only — never credential secrets, TOTP seeds, public-key"
+              + " bytes, trusted-device raw tokens, or token hashes.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -311,6 +314,91 @@ public class AuthReadinessResource {
     } catch (Exception e) {
       log.error("Failed to reset admin user TOTP factors", e);
       throw new WebApplicationException("Failed to reset user TOTP factors", e, 500);
+    }
+  }
+
+  @DELETE
+  @Path("/users/{userName}/trusted-devices/{deviceId}")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Revoke one trusted MFA device for a user",
+      description =
+          "Admin-only selective trusted-device revocation (#9402). Requires Admin role and recent"
+              + " Admin step-up MFA, revokes only the targeted trusted device, and emits a"
+              + " structured security audit event.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Trusted device revoked",
+            content = @Content(schema = @Schema(implementation = MfaActionResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid user or device identifier"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user or trusted device not found"),
+        @ApiResponse(responseCode = "409", description = "Conflicting concurrent change"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public MfaActionResult revokeAdminUserTrustedDevice(
+      @PathParam("userName") String userName, @PathParam("deviceId") String deviceId) {
+    try {
+      return requireAdaptor().revokeAdminUserTrustedDevice(userName, deviceId);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (IllegalStateException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.CONFLICT);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to revoke admin user trusted device", e);
+      throw new WebApplicationException("Failed to revoke user trusted device", e, 500);
+    }
+  }
+
+  @DELETE
+  @Path("/users/{userName}/trusted-devices")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Revoke all trusted MFA devices for a user",
+      description =
+          "Admin-only bulk trusted-device revocation (#9402). Requires Admin role and recent Admin"
+              + " step-up MFA, revokes every trusted device of the target user, and emits a"
+              + " structured security audit event.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "All trusted devices revoked",
+            content = @Content(schema = @Schema(implementation = MfaActionResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid user name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user not found"),
+        @ApiResponse(responseCode = "409", description = "Conflicting concurrent change"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public MfaActionResult revokeAllAdminUserTrustedDevices(@PathParam("userName") String userName) {
+    try {
+      return requireAdaptor().revokeAllAdminUserTrustedDevices(userName);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (IllegalStateException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.CONFLICT);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to revoke all admin user trusted devices", e);
+      throw new WebApplicationException("Failed to revoke all user trusted devices", e, 500);
     }
   }
 

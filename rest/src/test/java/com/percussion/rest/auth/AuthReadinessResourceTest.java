@@ -297,4 +297,70 @@ class AuthReadinessResourceTest {
             .getResponse()
             .getStatus());
   }
+
+  @Test
+  void revokeAdminUserTrustedDevicesDelegateAndMapStatuses() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    MfaActionResult ok = new MfaActionResult(true, "Trusted device revoked for user alice.");
+    when(adaptor.revokeAdminUserTrustedDevice("alice", "td-1")).thenReturn(ok);
+    when(adaptor.revokeAllAdminUserTrustedDevices("alice"))
+        .thenReturn(new MfaActionResult(true, "All trusted devices revoked for user alice."));
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    assertSame(ok, resource.revokeAdminUserTrustedDevice("alice", "td-1"));
+    assertEquals(
+        true, resource.revokeAllAdminUserTrustedDevices("alice").isSuccess());
+
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(adaptor)
+        .revokeAdminUserTrustedDevice("alice", "td-1");
+    assertEquals(
+        428,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAdminUserTrustedDevice("alice", "td-1"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new SecurityException("Admin role required"))
+        .when(adaptor)
+        .revokeAllAdminUserTrustedDevices("alice");
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAllAdminUserTrustedDevices("alice"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("Trusted device not found for target user: alice"))
+        .when(adaptor)
+        .revokeAdminUserTrustedDevice("alice", "td-1");
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAdminUserTrustedDevice("alice", "td-1"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalStateException("MFA service is unavailable"))
+        .when(adaptor)
+        .revokeAdminUserTrustedDevice("alice", "td-1");
+    assertEquals(
+        409,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAdminUserTrustedDevice("alice", "td-1"))
+            .getResponse()
+            .getStatus());
+
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> new AuthReadinessResource().revokeAdminUserTrustedDevice("alice", "td-1"))
+            .getResponse()
+            .getStatus());
+  }
 }

@@ -32,4 +32,10 @@ public interface IAuthReadinessAdaptor {
 
   /** Admin TOTP reset (#9240): revoke the target user's TOTP factors. */
   MfaActionResult resetAdminUserTotp(String userName);
+
+  /** Admin trusted-device revoke (#9402): revoke exactly one trusted device of the target user. */
+  MfaActionResult revokeAdminUserTrustedDevice(String userName, String deviceId);
+
+  /** Admin trusted-device bulk revoke (#9402): revoke all trusted devices of the target user. */
+  MfaActionResult revokeAllAdminUserTrustedDevices(String userName);
 }
