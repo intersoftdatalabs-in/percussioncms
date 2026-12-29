@@ -1605,6 +1605,108 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         left.getBytes(StandardCharsets.UTF_8), right.getBytes(StandardCharsets.UTF_8));
   }
 
+  /** Role sets loaded from the CMS directory for one identity mapping (#9167). */
+  private record RoleSets(List<String> allRoles, List<String> existingRoles) {}
+
+  /** Load all + existing roles, wrapping directory failures as CONFIG_ERROR (#9167). */
+  private RoleSets loadRoleSets(String userName) throws PSSsoLoginException {
+    try {
+      return new RoleSets(nullSafe(directory.allRoles()), nullSafe(directory.rolesForUser(userName)));
+    } catch (RuntimeException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "CMS role directory lookup failed", e);
+    }
+  }
+
+  /**
+   * Sync roles for an existing CMS account (#9167): ADDITIVE (default) only adds mapped roles;
+   * AUTHORITATIVE also revokes roles this provider maps that the IdP no longer asserts,
+   * preserving local Admin and non-mapped local roles (see SsoRoleSync, #9316). The
+   * authoritative-empty guardrail denies sign-in instead of persisting a roleless account.
+   * Persisted only when the final set differs, then audited.
+   */
+  private List<String> syncExistingUserRoles(
+      SsoIdpConfig cfg,
+      String userName,
+      List<String> allRoles,
+      List<String> existingRoles,
+      List<String> mappedRoles)
+      throws PSSsoLoginException {
+    List<String> finalRoles =
+        SsoRoleSync.syncRoles(
+            SsoRoleSync.effectiveMode(cfg),
+            existingRoles,
+            mappedRoles,
+            SsoRoleSync.mappableRoleKeys(cfg.getClaimRoleMappings(), allRoles));
+    if (SsoRoleSync.isAuthoritative(cfg) && finalRoles.isEmpty()) {
+      // Guardrail: never persist an empty role set or strip the account roleless on an
+      // IdP-side removal of every mapped group; deny sign-in instead (existing roles in
+      // the CMS directory are left untouched).
+      log.warn(
+          "OIDC authoritative role sync for {} would leave the account roleless; denying sign-in",
+          userName);
+      throw new PSSsoLoginException(
+          ErrorCode.NO_ROLES,
+          "Authoritative SSO role sync would leave this account without any CMS role");
+    }
+    if (!sameRoleSet(existingRoles, finalRoles)) {
+      try {
+        directory.setUserRoles(userName, finalRoles);
+      } catch (RuntimeException e) {
+        throw new PSSsoLoginException(
+            ErrorCode.CONFIG_ERROR, "Failed to update CMS roles for SSO user", e);
+      }
+      auditRoleSync(cfg, userName, existingRoles, finalRoles, "oidc");
+    }
+    return finalRoles;
+  }
+
+  /**
+   * JIT-provision a new CMS account with the mapped roles (#9167): denied when JIT is disabled
+   * or no role is mapped; email/display-name stores are best-effort (logged and skipped) while
+   * the role write is required. Audited after provisioning.
+   */
+  private void provisionNewUser(
+      SsoIdpConfig cfg, String userName, JWTClaimsSet claims, List<String> mappedRoles)
+      throws PSSsoLoginException {
+    if (!Boolean.TRUE.equals(cfg.getJitProvisioningEnabled())) {
+      throw new PSSsoLoginException(
+          ErrorCode.PROVISIONING_DENIED,
+          "No CMS account exists and JIT provisioning is disabled");
+    }
+    if (mappedRoles.isEmpty()) {
+      throw new PSSsoLoginException(
+          ErrorCode.NO_ROLES, "No CMS role is mapped for this identity");
+    }
+    try {
+      directory.setUserRoles(userName, mappedRoles);
+      // JIT email (#9241): the effective email claim (override or email), stored only when
+      // email_verified is boolean true and the address is well-formed — same fail-closed rule
+      // as the verified-email user-name fallback, shared with the dry-run preview.
+      String email = SsoOidcClaimResolution.resolveEmail(claims.getClaims(), cfg.getEmailClaim());
+      if (email != null) {
+        try {
+          directory.setUserEmail(userName, email);
+        } catch (RuntimeException e) {
+          log.debug("SSO JIT email store skipped for {}: {}", userName, e.getMessage());
+        }
+      }
+      // #9316 parity with SAML JIT: populate displayName from the OIDC `name` claim.
+      String displayName = usableDisplayName(claimAsString(claims, "name"));
+      if (displayName != null) {
+        try {
+          directory.setUserDisplayName(userName, displayName);
+        } catch (RuntimeException e) {
+          log.debug("SSO JIT display name store skipped for {}: {}", userName, e.getMessage());
+        }
+      }
+    } catch (RuntimeException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Failed to provision CMS roles for SSO user", e);
+    }
+    auditJitProvisioned(cfg, userName, mappedRoles, "oidc");
+  }
+
   private PSSsoLoginResult mapClaims(
       SsoIdpConfig cfg, JWTClaimsSet claims, String idToken, String linkingUserName)
       throws PSSsoLoginException {
@@ -1613,86 +1715,17 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     String linkingUser = StringUtils.trimToNull(linkingUserName);
     String userName = effectiveUserName(cfg, claims, linkedUserName, linkingUser);
     boolean emailVerified = isEmailVerified(claims);
-    List<String> allRoles;
-    List<String> existingRoles;
-    try {
-      allRoles = nullSafe(directory.allRoles());
-      existingRoles = nullSafe(directory.rolesForUser(userName));
-    } catch (RuntimeException e) {
-      throw new PSSsoLoginException(
-          ErrorCode.CONFIG_ERROR, "CMS role directory lookup failed", e);
-    }
-    List<String> mappedRoles = canonicalRoles(cfg.getClaimRoleMappings(), claims, allRoles);
+    RoleSets roleSets = loadRoleSets(userName);
+    List<String> mappedRoles =
+        canonicalRoles(cfg.getClaimRoleMappings(), claims, roleSets.allRoles());
     List<String> finalRoles;
-    if (!existingRoles.isEmpty()) {
-      // #9316: ADDITIVE (default) only adds mapped roles; AUTHORITATIVE also revokes roles
-      // this provider maps that the IdP no longer asserts, preserving local Admin and
-      // non-mapped local roles (see SsoRoleSync).
+    if (!roleSets.existingRoles().isEmpty()) {
       finalRoles =
-          SsoRoleSync.syncRoles(
-              SsoRoleSync.effectiveMode(cfg),
-              existingRoles,
-              mappedRoles,
-              SsoRoleSync.mappableRoleKeys(cfg.getClaimRoleMappings(), allRoles));
-      if (SsoRoleSync.isAuthoritative(cfg) && finalRoles.isEmpty()) {
-        // Guardrail: never persist an empty role set or strip the account roleless on an
-        // IdP-side removal of every mapped group; deny sign-in instead (existing roles in
-        // the CMS directory are left untouched).
-        log.warn(
-            "OIDC authoritative role sync for {} would leave the account roleless; denying sign-in",
-            userName);
-        throw new PSSsoLoginException(
-            ErrorCode.NO_ROLES,
-            "Authoritative SSO role sync would leave this account without any CMS role");
-      }
-      if (!sameRoleSet(existingRoles, finalRoles)) {
-        try {
-          directory.setUserRoles(userName, finalRoles);
-        } catch (RuntimeException e) {
-          throw new PSSsoLoginException(
-              ErrorCode.CONFIG_ERROR, "Failed to update CMS roles for SSO user", e);
-        }
-        auditRoleSync(cfg, userName, existingRoles, finalRoles, "oidc");
-      }
+          syncExistingUserRoles(
+              cfg, userName, roleSets.allRoles(), roleSets.existingRoles(), mappedRoles);
     } else {
-      if (!Boolean.TRUE.equals(cfg.getJitProvisioningEnabled())) {
-        throw new PSSsoLoginException(
-            ErrorCode.PROVISIONING_DENIED,
-            "No CMS account exists and JIT provisioning is disabled");
-      }
-      if (mappedRoles.isEmpty()) {
-        throw new PSSsoLoginException(
-            ErrorCode.NO_ROLES, "No CMS role is mapped for this identity");
-      }
-      try {
-        directory.setUserRoles(userName, mappedRoles);
-        // JIT email (#9241): the effective email claim (override or email), stored only when
-        // email_verified is boolean true and the address is well-formed — same fail-closed rule
-        // as the verified-email user-name fallback, shared with the dry-run preview.
-        String email =
-            SsoOidcClaimResolution.resolveEmail(claims.getClaims(), cfg.getEmailClaim());
-        if (email != null) {
-          try {
-            directory.setUserEmail(userName, email);
-          } catch (RuntimeException e) {
-            log.debug("SSO JIT email store skipped for {}: {}", userName, e.getMessage());
-          }
-        }
-        // #9316 parity with SAML JIT: populate displayName from the OIDC `name` claim.
-        String displayName = usableDisplayName(claimAsString(claims, "name"));
-        if (displayName != null) {
-          try {
-            directory.setUserDisplayName(userName, displayName);
-          } catch (RuntimeException e) {
-            log.debug("SSO JIT display name store skipped for {}: {}", userName, e.getMessage());
-          }
-        }
-      } catch (RuntimeException e) {
-        throw new PSSsoLoginException(
-            ErrorCode.CONFIG_ERROR, "Failed to provision CMS roles for SSO user", e);
-      }
+      provisionNewUser(cfg, userName, claims, mappedRoles);
       finalRoles = mappedRoles;
-      auditJitProvisioned(cfg, userName, mappedRoles, "oidc");
     }
     if (finalRoles.isEmpty()) {
       throw new PSSsoLoginException(ErrorCode.NO_ROLES, "No CMS role is assigned for this user");
