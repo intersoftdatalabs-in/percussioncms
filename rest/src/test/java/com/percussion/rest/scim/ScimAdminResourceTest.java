@@ -24,14 +24,15 @@ import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Admin SCIM token endpoints (#9239): expiry/overlap parameters pass through to the adaptor,
- * invalid-parameter adaptor failures surface as 400, and revoke-previous is a distinct 204
- * endpoint from revoke-all.
+ * Admin SCIM named token endpoints (#9366): create passes the request through to the adaptor,
+ * invalid-parameter adaptor failures surface as 400, revoke maps unknown ids to 404, and missing
+ * adaptors are 503.
  */
 @Tag("UnitTest")
 public class ScimAdminResourceTest {
@@ -46,41 +47,54 @@ public class ScimAdminResourceTest {
   }
 
   @Test
-  public void generateTokenPassesExpiryAndOverlapParametersThrough() {
+  public void createTokenPassesRequestThrough() {
+    ScimTokenCreateRequest request =
+        new ScimTokenCreateRequest("Okta", List.of("users:read", "groups:read"), 30);
     ScimTokenResult expected =
-        new ScimTokenResult("tok", "2026-01-01T00:00:00Z", "2026-01-31T00:00:00Z", "2026-01-01T01:00:00Z");
-    when(adaptor.generateToken(30, 60)).thenReturn(expected);
+        new ScimTokenResult(
+            "tok",
+            "tok-id",
+            "Okta",
+            List.of("users:read", "groups:read"),
+            "2026-01-01T00:00:00Z",
+            "2026-01-31T00:00:00Z");
+    when(adaptor.createToken(request)).thenReturn(expected);
 
-    ScimTokenResult actual = resource.generateToken(30, 60);
+    ScimTokenResult actual = resource.createToken(request);
 
     assertEquals(expected, actual);
-    verify(adaptor).generateToken(30, 60);
+    verify(adaptor).createToken(request);
   }
 
   @Test
-  public void generateTokenWithoutParametersDelegatesNulls() {
-    when(adaptor.generateToken(null, null)).thenReturn(new ScimTokenResult("tok", null));
-
-    resource.generateToken(null, null);
-
-    verify(adaptor).generateToken(null, null);
-  }
-
-  @Test
-  public void generateTokenPropagatesAdaptor400() {
-    when(adaptor.generateToken(0, null)).thenThrow(new WebApplicationException("bad", 400));
-
+  public void createTokenRejectsMissingBodyWith400() {
     WebApplicationException thrown =
-        assertThrows(WebApplicationException.class, () -> resource.generateToken(0, null));
+        assertThrows(WebApplicationException.class, () -> resource.createToken(null));
     assertEquals(400, thrown.getResponse().getStatus());
   }
 
   @Test
-  public void revokePreviousTokenReturns204AndDelegates() {
-    Response response = resource.revokePreviousToken();
+  public void createTokenPropagatesAdaptor400() {
+    ScimTokenCreateRequest bad = new ScimTokenCreateRequest("Okta", List.of(), null);
+    when(adaptor.createToken(bad)).thenThrow(new WebApplicationException("bad", 400));
 
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.createToken(bad));
+    assertEquals(400, thrown.getResponse().getStatus());
+  }
+
+  @Test
+  public void revokeTokenReturns204AndPropagates404() {
+    Response response = resource.revokeToken("tok-id");
     assertEquals(204, response.getStatus());
-    verify(adaptor).revokePreviousToken();
+    verify(adaptor).revokeToken("tok-id");
+
+    org.mockito.Mockito.doThrow(new WebApplicationException("missing", 404))
+        .when(adaptor)
+        .revokeToken("missing");
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.revokeToken("missing"));
+    assertEquals(404, thrown.getResponse().getStatus());
   }
 
   @Test
@@ -88,7 +102,7 @@ public class ScimAdminResourceTest {
     ScimAdminResource bare = new ScimAdminResource();
 
     WebApplicationException thrown =
-        assertThrows(WebApplicationException.class, bare::revokePreviousToken);
+        assertThrows(WebApplicationException.class, () -> bare.revokeToken("tok-id"));
     assertEquals(503, thrown.getResponse().getStatus());
   }
 }

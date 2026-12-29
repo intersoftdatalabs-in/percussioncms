@@ -14,35 +14,54 @@
  * limitations under the License.
  */
 
-/** Admin SCIM provisioning configuration wire types (#9124). The token is never read back. */
+/** Admin SCIM provisioning wire types (#9124, #9366). Token values are never read back. */
+
+/** Allowlisted SCIM bearer-token scopes (wire identifiers, never localized). */
+export const SCIM_SCOPES = [
+  "users:read",
+  "users:write",
+  "groups:read",
+  "groups:write",
+  "bulk",
+] as const;
+
+export type ScimScope = (typeof SCIM_SCOPES)[number];
+
+/** Non-secret admin summary of one named SCIM bearer token (#9366). */
+export interface ScimTokenSummary {
+  id: string;
+  name: string;
+  scopes: string[];
+  createdAt?: string;
+  /** ISO-8601 expiry; absent = never expires. */
+  expiresAt?: string;
+  /** ISO-8601 time the token last authenticated a request; absent = never used. */
+  lastUsedAt?: string;
+}
 
 export interface ScimAdminConfig {
   enabled: boolean;
   tokenConfigured: boolean;
-  tokenCreatedAt?: string;
-  /** ISO-8601 expiry of the primary bearer token (#9239); absent = never expires (incl. legacy). */
-  tokenExpiresAt?: string;
-  /** Whether a previous token is accepted inside its overlap grace window (#9239). */
-  previousTokenConfigured: boolean;
-  /** ISO-8601 end of the previous token's overlap window (#9239). */
-  previousTokenExpiresAt?: string;
+  /** Named token summaries (never token values or hashes). */
+  tokens: ScimTokenSummary[];
   basePath?: string;
 }
 
 export interface ScimTokenResult {
-  /** Plaintext bearer token, returned only by the generate/rotate call that created it. */
+  /** Plaintext bearer token, returned only by the create call that issued it. */
   token: string;
+  tokenId?: string;
+  name?: string;
+  scopes?: string[];
   createdAt?: string;
-  /** ISO-8601 expiry of the new token (#9239); absent = never expires. */
+  /** ISO-8601 expiry of the new token (#9366); absent = never expires. */
   expiresAt?: string;
-  /** ISO-8601 end of the previous token's overlap window (#9239); absent = no overlap. */
-  previousTokenExpiresAt?: string;
 }
 
-/** Optional generation parameters for token rotation (#9239). */
-export interface ScimGenerateTokenOptions {
+/** Parameters for creating one named, scoped SCIM bearer token (#9366). */
+export interface ScimCreateTokenOptions {
+  name: string;
+  scopes: string[];
   /** Days until the new token expires; omit for a token that never expires. */
   expiresInDays?: number;
-  /** Minutes the previous token stays valid alongside the new one; omit/0 = immediate. */
-  overlapMinutes?: number;
 }

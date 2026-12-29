@@ -19,18 +19,29 @@ package com.percussion.apibridge;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.rest.scim.ScimAdminConfig;
+import com.percussion.rest.scim.ScimScopes;
+import com.percussion.rest.scim.ScimTokenCreateRequest;
 import com.percussion.rest.scim.ScimTokenResult;
+import com.percussion.rest.scim.ScimTokenSummary;
 import jakarta.ws.rs.WebApplicationException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,8 +50,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Admin SCIM configuration: Admin gate, hashed-only token storage, one-time plaintext issuance,
- * rotation invalidation, and revocation (#9124).
+ * Admin SCIM configuration with named, scoped, independently revocable tokens (#9124, #9366):
+ * Admin gate, hashed-only token storage, one-time plaintext issuance, per-token scopes and expiry,
+ * legacy single-token config migration, and revocation semantics.
  */
 @Tag("UnitTest")
 class ScimAdminAdaptorTest {
@@ -60,11 +72,17 @@ class ScimAdminAdaptorTest {
     store = new ScimConfigStore(registryFile::get);
   }
 
+  private static ScimTokenCreateRequest request(
+      String name, List<String> scopes, Integer expiresInDays) {
+    return new ScimTokenCreateRequest(name, scopes, expiresInDays);
+  }
+
   @Test
   void nonAdminIsForbiddenForEveryOperation() {
     admin.set(false);
     assertEquals(
-        403, assertThrows(WebApplicationException.class, adaptor::getConfig).getResponse().getStatus());
+        403,
+        assertThrows(WebApplicationException.class, adaptor::getConfig).getResponse().getStatus());
     assertEquals(
         403,
         assertThrows(WebApplicationException.class, () -> adaptor.setEnabled(true))
@@ -72,57 +90,157 @@ class ScimAdminAdaptorTest {
             .getStatus());
     assertEquals(
         403,
-        assertThrows(WebApplicationException.class, adaptor::generateToken).getResponse().getStatus());
+        assertThrows(
+                WebApplicationException.class,
+                () -> adaptor.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null)))
+            .getResponse()
+            .getStatus());
     assertEquals(
         403,
-        assertThrows(WebApplicationException.class, adaptor::revokeToken).getResponse().getStatus());
+        assertThrows(WebApplicationException.class, () -> adaptor.revokeToken("tok"))
+            .getResponse()
+            .getStatus());
   }
 
   @Test
-  void generateTokenStoresHashOnlyAndReturnsPlaintextOnce() throws Exception {
-    ScimTokenResult issued = adaptor.generateToken();
+  void createTokenStoresHashOnlyAndReturnsPlaintextOnce() throws Exception {
+    ScimTokenResult issued =
+        adaptor.createToken(
+            request("Okta provisioner", List.of(ScimScopes.USERS_WRITE, ScimScopes.USERS_READ), 30));
 
-    assertNotEquals(null, issued.getToken());
-    assertTrue(store.tokenMatches(issued.getToken()));
+    assertNotNull(issued.getToken());
+    assertNotNull(issued.getTokenId());
+    assertEquals("Okta provisioner", issued.getName());
+    assertEquals(List.of(ScimScopes.USERS_READ, ScimScopes.USERS_WRITE), issued.getScopes());
+    assertNotNull(issued.getCreatedAt());
+    assertNotNull(issued.getExpiresAt());
+    assertEquals(1, store.load().tokens().size());
+
     String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
     assertFalse(fileText.contains(issued.getToken()), "plaintext token must never reach disk");
     assertTrue(fileText.contains(ScimConfigStore.sha256Hex(issued.getToken())));
 
     ScimAdminConfig config = adaptor.getConfig();
     assertTrue(config.isTokenConfigured());
-    assertEquals(issued.getCreatedAt(), config.getTokenCreatedAt());
+    assertEquals(1, config.getTokens().size());
+    ScimTokenSummary summary = config.getTokens().get(0);
+    assertEquals(issued.getTokenId(), summary.getId());
+    assertEquals("Okta provisioner", summary.getName());
+    assertEquals(List.of(ScimScopes.USERS_READ, ScimScopes.USERS_WRITE), summary.getScopes());
+    assertEquals(issued.getCreatedAt(), summary.getCreatedAt());
+    assertEquals(issued.getExpiresAt(), summary.getExpiresAt());
+    assertNull(summary.getLastUsedAt());
   }
 
   @Test
-  void rotationInvalidatesPreviousTokenImmediately() {
-    ScimTokenResult first = adaptor.generateToken();
-    ScimTokenResult second = adaptor.generateToken();
+  void namedTokensAreScopedAndIndependentlyRevocable() {
+    ScimTokenResult auditor =
+        adaptor.createToken(request("Directory auditor", List.of(ScimScopes.USERS_READ), null));
+    ScimTokenResult connector =
+        adaptor.createToken(
+            request(
+                "Okta connector",
+                List.of(ScimScopes.USERS_WRITE, ScimScopes.GROUPS_WRITE, ScimScopes.BULK),
+                null));
+    assertNotEquals(auditor.getToken(), connector.getToken());
 
-    assertNotEquals(first.getToken(), second.getToken());
+    ScimConfigStore.Token auditorToken = store.authenticate(auditor.getToken(), Instant.now());
+    assertNotNull(auditorToken);
+    assertEquals("Directory auditor", auditorToken.name());
+    assertEquals(List.of(ScimScopes.USERS_READ), auditorToken.scopes());
+
+    ScimConfigStore.Token connectorToken = store.authenticate(connector.getToken(), Instant.now());
+    assertNotNull(connectorToken);
+    assertEquals(List.of(ScimScopes.USERS_WRITE, ScimScopes.GROUPS_WRITE, ScimScopes.BULK), connectorToken.scopes());
+
+    adaptor.revokeToken(auditor.getTokenId());
+    assertNull(store.authenticate(auditor.getToken(), Instant.now()));
+    assertNotNull(store.authenticate(connector.getToken(), Instant.now()));
+    assertEquals(1, adaptor.getConfig().getTokens().size());
+    assertEquals("Okta connector", adaptor.getConfig().getTokens().get(0).getName());
+
+    // Revoking an already-removed / unknown id is a 404.
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class, () -> adaptor.revokeToken(auditor.getTokenId()))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  void duplicateNamesEmptyOrUnknownScopesAndBadExpiryAre400() {
+    adaptor.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));
+
+    List<ScimTokenCreateRequest> invalid =
+        List.of(
+            request("Okta", List.of(ScimScopes.USERS_READ), null),
+            request("  ", List.of(ScimScopes.USERS_READ), null),
+            request("x".repeat(ScimAdminAdaptor.MAX_NAME_LENGTH + 1), List.of(ScimScopes.USERS_READ), null),
+            request("Empty scopes", List.of(), null),
+            request("Null scopes", null, null),
+            request("Unknown scope", List.of(ScimScopes.USERS_READ, "users:admin"), null),
+            request("Zero expiry", List.of(ScimScopes.USERS_READ), 0),
+            request("Too long expiry", List.of(ScimScopes.USERS_READ), 3651));
+    for (ScimTokenCreateRequest bad : invalid) {
+      assertEquals(
+          400,
+          assertThrows(WebApplicationException.class, () -> adaptor.createToken(bad))
+              .getResponse()
+              .getStatus(),
+          "expected 400 for " + bad.getName() + " scopes=" + bad.getScopes());
+    }
+    assertThrows(
+        WebApplicationException.class, () -> adaptor.createToken(null));
+    assertEquals(1, adaptor.getConfig().getTokens().size(), "rejected creates must not persist");
+  }
+
+  @Test
+  void scopesAreNormalizedDedupedAndStoredInCanonicalOrder() {
+    ScimTokenResult issued =
+        adaptor.createToken(
+            request(
+                "  Mixed case  ",
+                List.of("GROUPS:read", "users:read", "Users:Read", "bulk"),
+                null));
+
+    assertEquals("Mixed case", issued.getName());
+    assertEquals(
+        List.of(ScimScopes.USERS_READ, ScimScopes.GROUPS_READ, ScimScopes.BULK),
+        issued.getScopes());
+  }
+
+  @Test
+  void revokeClearsAllTokensAndEnableDisablePersists() {
+    ScimTokenResult first =
+        adaptor.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));
+    adaptor.revokeToken(first.getTokenId());
+
     assertFalse(store.tokenMatches(first.getToken()));
-    assertTrue(store.tokenMatches(second.getToken()));
-  }
-
-  @Test
-  void revokeClearsTokenAndDisablePersists() {
-    ScimTokenResult issued = adaptor.generateToken();
-    adaptor.revokeToken();
-
-    assertFalse(store.tokenMatches(issued.getToken()));
     assertFalse(adaptor.getConfig().isTokenConfigured());
-    assertNull(adaptor.getConfig().getTokenCreatedAt());
+    assertTrue(adaptor.getConfig().getTokens().isEmpty());
 
-    ScimAdminConfig enabled = adaptor.setEnabled(true);
-    assertTrue(enabled.isEnabled());
+    adaptor.setEnabled(true);
     assertTrue(store.load().enabled());
-
+    // Disabling preserves named tokens.
+    ScimTokenResult second =
+        adaptor.createToken(request("Entra", List.of(ScimScopes.GROUPS_READ), null));
     ScimAdminConfig disabled = adaptor.setEnabled(false);
     assertFalse(disabled.isEnabled());
-    assertFalse(store.load().enabled());
+    assertTrue(disabled.isTokenConfigured());
+    assertEquals(1, disabled.getTokens().size());
+    assertTrue(store.tokenMatches(second.getToken()), "disabling keeps stored tokens");
+
+    // Revoking a token id is rejected on a blank id.
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> adaptor.revokeToken(" "))
+            .getResponse()
+            .getStatus());
   }
 
   // -------------------------------------------------------------------------------------------
-  // Expiry + dual-token overlap (#9239)
+  // Expiry and last-used tracking
   // -------------------------------------------------------------------------------------------
 
   private static final Instant T0 = Instant.parse("2026-01-01T00:00:00Z");
@@ -132,7 +250,7 @@ class ScimAdminAdaptorTest {
   }
 
   @Test
-  void legacyConfigFileWithoutExpiryFieldsLoadsCleanlyAndNeverExpires() throws Exception {
+  void legacySingleTokenConfigFileLoadsAsMigratedFullScopeToken() throws Exception {
     String legacy =
         "{\"enabled\":true,\"tokenHash\":\""
             + ScimConfigStore.sha256Hex("legacy-token")
@@ -141,25 +259,88 @@ class ScimAdminAdaptorTest {
 
     ScimConfigStore.Config loaded = store.load();
     assertTrue(loaded.enabled());
-    assertNull(loaded.tokenExpiresAt());
-    assertNull(loaded.previousTokenHashHex());
-    assertNull(loaded.previousTokenExpiresAt());
+    assertEquals(1, loaded.tokens().size());
+    ScimConfigStore.Token migrated = loaded.tokens().get(0);
+    assertEquals(ScimConfigStore.LEGACY_TOKEN_ID, migrated.id());
+    assertEquals(ScimConfigStore.LEGACY_TOKEN_NAME, migrated.name());
+    assertEquals(ScimScopes.ALL, migrated.scopes());
+    assertNull(migrated.expiresAt());
     // No expiry: the legacy token still authenticates arbitrarily far in the future.
     assertTrue(store.tokenMatches("legacy-token", T0.plus(Duration.ofDays(3650))));
     ScimAdminConfig wire = adaptor.getConfig();
     assertTrue(wire.isTokenConfigured());
-    assertNull(wire.getTokenExpiresAt());
-    assertFalse(wire.isPreviousTokenConfigured());
+    assertEquals(1, wire.getTokens().size());
+    assertEquals(ScimConfigStore.LEGACY_TOKEN_ID, wire.getTokens().get(0).getId());
+    assertNull(wire.getTokens().get(0).getExpiresAt());
   }
 
   @Test
-  void generatedTokenWithExpiryIsRejectedAtAndAfterExpiryBoundary() {
+  void legacyOverlapConfigStillAuthenticatesBothSlotsUntilPreviousExpires() throws Exception {
+    String legacy =
+        "{\"enabled\":true,\"tokenHash\":\""
+            + ScimConfigStore.sha256Hex("new-token")
+            + "\",\"tokenCreatedAt\":\"2025-01-01T00:00:00Z\","
+            + "\"previousTokenHash\":\""
+            + ScimConfigStore.sha256Hex("old-token")
+            + "\",\"previousTokenExpiresAt\":\"2026-01-01T01:00:00Z\"}";
+    Files.writeString(registryFile.get(), legacy, StandardCharsets.UTF_8);
+
+    assertTrue(store.tokenMatches("new-token", T0));
+    assertTrue(store.tokenMatches("old-token", T0.plus(Duration.ofMinutes(30))));
+    assertFalse(store.tokenMatches("old-token", T0.plus(Duration.ofHours(1))));
+    ScimAdminConfig config = adaptor.getConfig();
+    assertEquals(2, config.getTokens().size());
+    assertEquals(
+        ScimConfigStore.LEGACY_PREVIOUS_TOKEN_ID, config.getTokens().get(1).getId());
+    assertEquals("2026-01-01T01:00:00Z", config.getTokens().get(1).getExpiresAt());
+  }
+
+  @Test
+  void legacyOverlapTokenWithoutExpiryIsNotMigrated() throws Exception {
+    // Pre-#9366 authentication rejected a previous token without an explicit
+    // previousTokenExpiresAt; migration must not upgrade it to a permanent full-scope token.
+    String legacy =
+        "{\"enabled\":true,\"tokenHash\":\""
+            + ScimConfigStore.sha256Hex("new-token")
+            + "\",\"tokenCreatedAt\":\"2025-01-01T00:00:00Z\","
+            + "\"previousTokenHash\":\""
+            + ScimConfigStore.sha256Hex("old-token")
+            + "\"}";
+    Files.writeString(registryFile.get(), legacy, StandardCharsets.UTF_8);
+
+    ScimConfigStore.Config loaded = store.load();
+    assertEquals(1, loaded.tokens().size());
+    assertEquals(ScimConfigStore.LEGACY_TOKEN_ID, loaded.tokens().get(0).id());
+    assertFalse(store.tokenMatches("old-token", T0));
+    assertFalse(store.tokenMatches("old-token", T0.plus(Duration.ofDays(3650))));
+    // The primary slot keeps its legacy no-expiry semantics.
+    assertTrue(store.tokenMatches("new-token", T0.plus(Duration.ofDays(3650))));
+    assertEquals(1, adaptor.getConfig().getTokens().size());
+
+    // A blank previous expiry is rejected the same way via the legacy Config shape.
+    ScimConfigStore.Config blankExpiry =
+        new ScimConfigStore.Config(
+            true,
+            ScimConfigStore.sha256Hex("new-token"),
+            "2025-01-01T00:00:00Z",
+            null,
+            ScimConfigStore.sha256Hex("old-token"),
+            " ");
+    assertEquals(1, blankExpiry.tokens().size());
+    assertEquals(ScimConfigStore.LEGACY_TOKEN_ID, blankExpiry.tokens().get(0).id());
+  }
+
+  @Test
+  void tokenWithExpiryIsRejectedAtAndAfterExpiryBoundary() {
     AtomicReference<Instant> clock = new AtomicReference<>(T0);
     ScimAdminAdaptor timed = clockedAdaptor(clock);
 
-    ScimTokenResult issued = timed.generateToken(1, null);
+    ScimTokenResult issued =
+        timed.createToken(request("Short lived", List.of(ScimScopes.USERS_READ), 1));
     assertEquals(T0.plus(Duration.ofDays(1)).toString(), issued.getExpiresAt());
-    assertEquals(T0.plus(Duration.ofDays(1)).toString(), timed.getConfig().getTokenExpiresAt());
+    assertEquals(
+        T0.plus(Duration.ofDays(1)).toString(),
+        timed.getConfig().getTokens().get(0).getExpiresAt());
 
     assertTrue(store.tokenMatches(issued.getToken(), T0.plus(Duration.ofHours(23))));
     assertFalse(
@@ -169,144 +350,109 @@ class ScimAdminAdaptorTest {
   }
 
   @Test
-  void overlapAcceptsBothTokensInsideGraceAndRejectsPreviousAfterGrace() {
+  void lastUsedTimestampIsPersistedAndThrottled() {
     AtomicReference<Instant> clock = new AtomicReference<>(T0);
     ScimAdminAdaptor timed = clockedAdaptor(clock);
-    ScimTokenResult first = timed.generateToken();
+    ScimTokenResult issued =
+        timed.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));
 
-    Instant rotation = T0.plus(Duration.ofHours(1));
-    clock.set(rotation);
-    ScimTokenResult second = timed.generateToken(null, 60);
-    assertEquals(rotation.plus(Duration.ofMinutes(60)).toString(), second.getPreviousTokenExpiresAt());
-    assertTrue(timed.getConfig().isPreviousTokenConfigured());
-    assertEquals(
-        rotation.plus(Duration.ofMinutes(60)).toString(),
-        timed.getConfig().getPreviousTokenExpiresAt());
+    Instant firstUse = T0.plus(Duration.ofMinutes(5));
+    store.markUsed(issued.getTokenId(), firstUse);
+    assertEquals(firstUse.toString(), timed.getConfig().getTokens().get(0).getLastUsedAt());
 
-    Instant insideGrace = rotation.plus(Duration.ofMinutes(59));
-    assertTrue(store.tokenMatches(first.getToken(), insideGrace), "previous token valid in grace");
-    assertTrue(store.tokenMatches(second.getToken(), insideGrace), "new token valid in grace");
+    // Within the throttle window the earlier last-used timestamp is kept.
+    store.markUsed(issued.getTokenId(), firstUse.plus(Duration.ofSeconds(30)));
+    assertEquals(firstUse.toString(), timed.getConfig().getTokens().get(0).getLastUsedAt());
 
-    Instant atGraceEnd = rotation.plus(Duration.ofMinutes(60));
-    assertFalse(store.tokenMatches(first.getToken(), atGraceEnd), "grace ends at the deadline");
-    assertTrue(store.tokenMatches(second.getToken(), atGraceEnd));
+    // Past the throttle window it advances.
+    Instant laterUse = firstUse.plus(Duration.ofMinutes(2));
+    store.markUsed(issued.getTokenId(), laterUse);
+    assertEquals(laterUse.toString(), timed.getConfig().getTokens().get(0).getLastUsedAt());
+
+    // Unknown/revoked ids are a no-op and never resurrect a token.
+    store.markUsed("unknown-id", laterUse);
+    timed.revokeToken(issued.getTokenId());
+    store.markUsed(issued.getTokenId(), laterUse.plusSeconds(120));
+    assertTrue(timed.getConfig().getTokens().isEmpty());
   }
 
   @Test
-  void revokePreviousTokenStopsPreviousImmediatelyButKeepsCurrent() {
-    AtomicReference<Instant> clock = new AtomicReference<>(T0);
-    ScimAdminAdaptor timed = clockedAdaptor(clock);
-    ScimTokenResult first = timed.generateToken();
-    ScimTokenResult second = timed.generateToken(null, 1440);
-    assertTrue(store.tokenMatches(first.getToken(), T0));
+  void concurrentMarkUsedAndAdminMutationShareRegistryLock() throws Exception {
+    ScimTokenResult base =
+        adaptor.createToken(request("Base", List.of(ScimScopes.USERS_READ), null));
+    // A second store instance models the provisioning adaptor's separate store on the same file.
+    ScimConfigStore second = new ScimConfigStore(registryFile::get);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    CountDownLatch start = new CountDownLatch(1);
+    try {
+      Future<?> uses =
+          pool.submit(
+              () -> {
+                start.await();
+                for (int i = 0; i < 60; i++) {
+                  store.markUsed(base.getTokenId(), T0.plusSeconds(i * 120L));
+                }
+                return null;
+              });
+      Future<?> creates =
+          pool.submit(
+              () -> {
+                start.await();
+                for (int i = 0; i < 20; i++) {
+                  final int index = i;
+                  second.update(
+                      cfg -> {
+                        List<ScimConfigStore.Token> tokens = new ArrayList<>(cfg.tokens());
+                        tokens.add(
+                            new ScimConfigStore.Token(
+                                "concurrent-" + index,
+                                "Concurrent " + index,
+                                List.of(ScimScopes.USERS_READ),
+                                ScimConfigStore.sha256Hex("concurrent-token-" + index),
+                                T0.toString(),
+                                null,
+                                null));
+                        return new ScimConfigStore.Config(cfg.enabled(), tokens);
+                      });
+                }
+                return null;
+              });
+      start.countDown();
+      uses.get(30, TimeUnit.SECONDS);
+      creates.get(30, TimeUnit.SECONDS);
+    } finally {
+      pool.shutdownNow();
+    }
 
-    timed.revokePreviousToken();
-
-    assertFalse(store.tokenMatches(first.getToken(), T0));
-    assertTrue(store.tokenMatches(second.getToken(), T0));
-    ScimAdminConfig config = timed.getConfig();
-    assertTrue(config.isTokenConfigured());
-    assertFalse(config.isPreviousTokenConfigured());
-    assertNull(config.getPreviousTokenExpiresAt());
+    ScimAdminConfig config = adaptor.getConfig();
+    assertEquals(21, config.getTokens().size(), "no concurrent admin token may be dropped");
+    for (int i = 0; i < 20; i++) {
+      final String id = "concurrent-" + i;
+      assertTrue(
+          config.getTokens().stream().anyMatch(t -> id.equals(t.getId())),
+          "missing concurrent token " + id);
+    }
+    ScimTokenSummary baseSummary =
+        config.getTokens().stream()
+            .filter(t -> base.getTokenId().equals(t.getId()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(T0.plusSeconds(59 * 120L).toString(), baseSummary.getLastUsedAt());
   }
 
   @Test
-  void overlapGraceIsBoundedByPreviousTokensOwnExpiry() {
-    AtomicReference<Instant> clock = new AtomicReference<>(T0);
-    ScimAdminAdaptor timed = clockedAdaptor(clock);
-    ScimTokenResult first = timed.generateToken(1, null);
-
-    clock.set(T0.plus(Duration.ofHours(23)));
-    ScimTokenResult second = timed.generateToken(null, 120);
-
-    // Grace would end at T0+25h, but the previous token itself expires at T0+24h.
-    assertEquals(T0.plus(Duration.ofDays(1)).toString(), second.getPreviousTokenExpiresAt());
-    assertTrue(store.tokenMatches(first.getToken(), T0.plus(Duration.ofHours(23)).plus(Duration.ofMinutes(59))));
-    assertFalse(store.tokenMatches(first.getToken(), T0.plus(Duration.ofDays(1))));
-    assertTrue(store.tokenMatches(second.getToken(), T0.plus(Duration.ofDays(1))));
-  }
-
-  @Test
-  void rotationWithoutOverlapStillInvalidatesPreviousImmediately() {
-    ScimTokenResult first = adaptor.generateToken();
-    ScimTokenResult second = adaptor.generateToken(null, 0);
-
-    assertFalse(store.tokenMatches(first.getToken()));
-    assertTrue(store.tokenMatches(second.getToken()));
-    assertNull(second.getPreviousTokenExpiresAt());
-  }
-
-  @Test
-  void previousTokenFlagTurnsInactiveAfterGraceDeadlinePasses() {
-    AtomicReference<Instant> clock = new AtomicReference<>(T0);
-    ScimAdminAdaptor timed = clockedAdaptor(clock);
-    timed.generateToken();
-    timed.generateToken(null, 60);
-    assertTrue(timed.getConfig().isPreviousTokenConfigured());
-
-    clock.set(T0.plus(Duration.ofMinutes(61)));
-    ScimAdminConfig afterGrace = timed.getConfig();
-    assertFalse(
-        afterGrace.isPreviousTokenConfigured(),
-        "an out-of-grace previous token must not be reported as configured");
-    assertNull(afterGrace.getPreviousTokenExpiresAt());
-    assertTrue(afterGrace.isTokenConfigured(), "the primary token is unaffected");
-  }
-
-  @Test
-  void invalidExpiryAndOverlapParametersAreRejectedWith400() {
-    assertEquals(
-        400,
-        assertThrows(WebApplicationException.class, () -> adaptor.generateToken(0, null))
-            .getResponse()
-            .getStatus());
-    assertEquals(
-        400,
-        assertThrows(WebApplicationException.class, () -> adaptor.generateToken(3651, null))
-            .getResponse()
-            .getStatus());
-    assertEquals(
-        400,
-        assertThrows(WebApplicationException.class, () -> adaptor.generateToken(null, -1))
-            .getResponse()
-            .getStatus());
-    assertEquals(
-        400,
-        assertThrows(
-                WebApplicationException.class,
-                () -> adaptor.generateToken(null, ScimAdminAdaptor.MAX_OVERLAP_MINUTES + 1))
-            .getResponse()
-            .getStatus());
-    assertFalse(adaptor.getConfig().isTokenConfigured(), "rejected generation must not persist");
-  }
-
-  @Test
-  void nonAdminCannotGenerateWithParamsOrRevokePrevious() {
-    admin.set(false);
-    assertEquals(
-        403,
-        assertThrows(WebApplicationException.class, () -> adaptor.generateToken(1, 60))
-            .getResponse()
-            .getStatus());
-    assertEquals(
-        403,
-        assertThrows(WebApplicationException.class, adaptor::revokePreviousToken)
-            .getResponse()
-            .getStatus());
-  }
-
-  @Test
-  void overlapRotationNeverPersistsPlaintextTokens() throws Exception {
-    ScimTokenResult first = adaptor.generateToken(30, null);
-    ScimTokenResult second = adaptor.generateToken(30, 60);
+  void namedTokenCreationNeverPersistsPlaintextTokens() throws Exception {
+    ScimTokenResult first =
+        adaptor.createToken(request("Okta", List.of(ScimScopes.USERS_READ), 30));
+    ScimTokenResult second =
+        adaptor.createToken(request("Entra", List.of(ScimScopes.GROUPS_WRITE), 30));
 
     String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
     assertFalse(fileText.contains(first.getToken()));
     assertFalse(fileText.contains(second.getToken()));
     assertTrue(fileText.contains(ScimConfigStore.sha256Hex(first.getToken())));
     assertTrue(fileText.contains(ScimConfigStore.sha256Hex(second.getToken())));
-    assertTrue(fileText.contains("tokenExpiresAt"));
-    assertTrue(fileText.contains("previousTokenHash"));
-    assertTrue(fileText.contains("previousTokenExpiresAt"));
+    assertTrue(fileText.contains("\"tokens\""));
+    assertTrue(fileText.contains("expiresAt"));
   }
 }

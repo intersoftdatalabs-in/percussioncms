@@ -18,8 +18,9 @@ import { del, get, isApiError, post, put } from "../client";
 import { PATHS } from "../paths";
 import type {
   ScimAdminConfig,
-  ScimGenerateTokenOptions,
+  ScimCreateTokenOptions,
   ScimTokenResult,
+  ScimTokenSummary,
 } from "./types";
 
 export class ScimForbiddenError extends Error {
@@ -70,15 +71,44 @@ function asBoolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
+function asStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+function mapTokenSummary(raw: unknown): ScimTokenSummary | null {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return null;
+  }
+  const id = asString(rec.id);
+  const name = asString(rec.name);
+  if (!id || !name) {
+    return null;
+  }
+  return {
+    id,
+    name,
+    scopes: asStringList(rec.scopes),
+    createdAt: asString(rec.createdAt),
+    expiresAt: asString(rec.expiresAt),
+    lastUsedAt: asString(rec.lastUsedAt),
+  };
+}
+
 function mapConfig(raw: unknown): ScimAdminConfig {
   const rec = unwrapOne(raw) ?? {};
+  const tokens = Array.isArray(rec.tokens)
+    ? rec.tokens
+        .map(mapTokenSummary)
+        .filter((token): token is ScimTokenSummary => token !== null)
+    : [];
   return {
     enabled: asBoolean(rec.enabled) ?? false,
-    tokenConfigured: asBoolean(rec.tokenConfigured) ?? false,
-    tokenCreatedAt: asString(rec.tokenCreatedAt),
-    tokenExpiresAt: asString(rec.tokenExpiresAt),
-    previousTokenConfigured: asBoolean(rec.previousTokenConfigured) ?? false,
-    previousTokenExpiresAt: asString(rec.previousTokenExpiresAt),
+    tokenConfigured: asBoolean(rec.tokenConfigured) ?? tokens.length > 0,
+    tokens,
     basePath: asString(rec.basePath),
   };
 }
@@ -87,13 +117,15 @@ function mapTokenResult(raw: unknown): ScimTokenResult {
   const rec = unwrapOne(raw) ?? {};
   return {
     token: typeof rec.token === "string" ? rec.token : "",
+    tokenId: asString(rec.tokenId),
+    name: asString(rec.name),
+    scopes: asStringList(rec.scopes),
     createdAt: asString(rec.createdAt),
     expiresAt: asString(rec.expiresAt),
-    previousTokenExpiresAt: asString(rec.previousTokenExpiresAt),
   };
 }
 
-/** GET /scim/admin/config — Admin only; the bearer token is never included. */
+/** GET /scim/admin/config — Admin only; token values are never included. */
 export async function fetchScimAdminConfig(): Promise<ScimAdminConfig> {
   try {
     return mapConfig(await get<unknown>(PATHS.SCIM_ADMIN_CONFIG));
@@ -117,48 +149,31 @@ export async function setScimEnabled(enabled: boolean): Promise<ScimAdminConfig>
 }
 
 /**
- * POST /scim/admin/token — generate or rotate the bearer token (Admin). The plaintext is
- * returned exactly once. Optional expiry/overlap parameters (#9239) ride as query parameters:
- * {@code expiresInDays} bounds the new token's lifetime and {@code overlapMinutes} keeps the
- * previous token valid for a bounded grace window (zero-downtime rotation); omitting both keeps
- * the legacy immediate-invalidation behavior.
+ * POST /scim/admin/tokens — create one named, scoped bearer token (#9366). The plaintext is
+ * returned exactly once; the named token summary appears in subsequent config reads.
  */
-export async function generateScimToken(
-  options: ScimGenerateTokenOptions = {},
+export async function createScimToken(
+  options: ScimCreateTokenOptions,
 ): Promise<ScimTokenResult> {
   try {
-    const params = new URLSearchParams();
+    const body: Record<string, unknown> = {
+      name: options.name,
+      scopes: options.scopes,
+    };
     if (options.expiresInDays != null) {
-      params.set("expiresInDays", String(options.expiresInDays));
+      body.expiresInDays = options.expiresInDays;
     }
-    if (options.overlapMinutes != null) {
-      params.set("overlapMinutes", String(options.overlapMinutes));
-    }
-    const query = params.toString();
-    const url = query ? `${PATHS.SCIM_ADMIN_TOKEN}?${query}` : PATHS.SCIM_ADMIN_TOKEN;
-    const raw = await post<unknown>(url, {});
+    const raw = await post<unknown>(PATHS.SCIM_ADMIN_TOKENS, body);
     return mapTokenResult(raw);
   } catch (err) {
     rethrowIfForbidden(err);
   }
 }
 
-/**
- * DELETE /scim/admin/token/previous — revoke only the previous overlap token (#9239), leaving
- * the current token valid. The previous token stops authenticating immediately.
- */
-export async function revokePreviousScimToken(): Promise<void> {
+/** DELETE /scim/admin/tokens/{id} — revoke one named token immediately (Admin). */
+export async function revokeScimToken(tokenId: string): Promise<void> {
   try {
-    await del<unknown>(`${PATHS.SCIM_ADMIN_TOKEN}/previous`);
-  } catch (err) {
-    rethrowIfForbidden(err);
-  }
-}
-
-/** DELETE /scim/admin/token — revoke the bearer token immediately (Admin). */
-export async function revokeScimToken(): Promise<void> {
-  try {
-    await del<unknown>(PATHS.SCIM_ADMIN_TOKEN);
+    await del<unknown>(PATHS.scimAdminToken(tokenId));
   } catch (err) {
     rethrowIfForbidden(err);
   }

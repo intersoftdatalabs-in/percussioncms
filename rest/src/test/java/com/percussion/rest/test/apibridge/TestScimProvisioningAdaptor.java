@@ -21,6 +21,8 @@ import com.percussion.rest.scim.IScimProvisioningAdaptor;
 import com.percussion.rest.scim.ScimGroup;
 import com.percussion.rest.scim.ScimGroupListResponse;
 import com.percussion.rest.scim.ScimPatchOp;
+import com.percussion.rest.scim.ScimScopes;
+import com.percussion.rest.scim.ScimTokenPrincipal;
 import com.percussion.rest.scim.ScimUser;
 import com.percussion.rest.scim.ScimUserListResponse;
 import java.util.List;
@@ -38,8 +40,9 @@ import org.springframework.stereotype.Component;
 public class TestScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   @Override
-  public void authenticate(String authorizationHeader) {
-    // Test stub: no bearer registry to validate against.
+  public ScimTokenPrincipal authenticate(String authorizationHeader) {
+    // Test stub: no bearer registry to validate against; grants every scope.
+    return new ScimTokenPrincipal("test-token", "Test token", ScimScopes.ALL);
   }
 
   @Override

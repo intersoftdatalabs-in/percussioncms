@@ -766,6 +766,13 @@ export const ADMIN_MSG = {
   SCIM_REVOKE_PREVIOUS_PROMPT:
     "perc.ui.admin.scim@Revoke the previous token now? Identity providers still using it will fail with 401.",
   SCIM_PREVIOUS_TOKEN_REVOKED: "perc.ui.admin.scim@Previous token revoked.",
+  SCIM_SCOPES: "perc.ui.admin.scim@Scopes",
+  SCIM_EXPIRES_COL: "perc.ui.admin.scim@Expires",
+  SCIM_NEVER: "perc.ui.admin.scim@Never",
+  SCIM_NAME_REQUIRED: "perc.ui.admin.scim@Token name is required.",
+  SCIM_SCOPE_REQUIRED: "perc.ui.admin.scim@Select at least one scope.",
+  SCIM_REVOKE_NAMED_PROMPT:
+    "perc.ui.admin.scim@Revoke token {0}? Identity providers still using it will fail with 401.",
 
   /** Configuration catalog tab & browser (#9029 Slice 1, read-only Server/JVM domain) */
   TAB_CONFIGURATION: "perc.ui.admin.configcatalog@Configuration",

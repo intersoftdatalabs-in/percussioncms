@@ -76,6 +76,39 @@ public class ScimUsersResourceTest {
   }
 
   @Test
+  public void readEndpointsRequireUsersReadScope() {
+    ScimTokenPrincipal readOnly =
+        new ScimTokenPrincipal("tok", "Directory auditor", List.of(ScimScopes.USERS_READ));
+    when(adaptor.authenticate("Bearer tok")).thenReturn(readOnly);
+    ScimUserListResponse expected = new ScimUserListResponse();
+    expected.setResources(List.of(user("alice")));
+    when(adaptor.listUsers(null, 1, 100, null, null)).thenReturn(expected);
+
+    Response response = resource.listUsers("Bearer tok", null, 1, 100, null, null, null, null);
+
+    assertEquals(200, response.getStatus());
+    verify(adaptor).requireScope(readOnly, ScimScopes.USERS_READ);
+  }
+
+  @Test
+  public void writeEndpointsRequireUsersWriteScopeAndReturn403WhenMissing() {
+    ScimTokenPrincipal readOnly =
+        new ScimTokenPrincipal("tok", "Directory auditor", List.of(ScimScopes.USERS_READ));
+    when(adaptor.authenticate("Bearer tok")).thenReturn(readOnly);
+    doThrow(ScimException.forbiddenScope(ScimScopes.USERS_WRITE))
+        .when(adaptor)
+        .requireScope(readOnly, ScimScopes.USERS_WRITE);
+
+    Response response = resource.createUser("Bearer tok", user("alice"));
+
+    assertEquals(403, response.getStatus());
+    assertTrue(response.getEntity() instanceof ScimError);
+    assertEquals("403", ((ScimError) response.getEntity()).getStatus());
+    verify(adaptor).requireScope(readOnly, ScimScopes.USERS_WRITE);
+    verify(adaptor, never()).createUser(any(ScimUser.class));
+  }
+
+  @Test
   public void listUsersDelegatesFilterAndPagination() {
     ScimUserListResponse expected = new ScimUserListResponse();
     expected.setTotalResults(1);

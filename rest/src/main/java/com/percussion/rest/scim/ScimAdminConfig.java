@@ -10,7 +10,6 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -18,11 +17,13 @@
 package com.percussion.rest.scim;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Admin view of SCIM provisioning configuration (#9124). The bearer token itself is never present:
- * only {@code tokenConfigured} and its creation timestamp are exposed. Token expiry and the
- * previous-token overlap slot (#9239) are exposed as timestamps/flags only — never token material.
+ * Admin view of SCIM provisioning configuration (#9124, #9366). Token material is never present:
+ * only the non-secret summaries of each named bearer token (id, name, scopes, timestamps) are
+ * exposed.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ScimAdminConfig {
@@ -31,16 +32,11 @@ public class ScimAdminConfig {
   public static final String BASE_PATH = "/services/scim/v2";
 
   private boolean enabled;
+  /** True when at least one named token is configured (expired tokens remain listed below). */
   private boolean tokenConfigured;
-  private String tokenCreatedAt;
-  /** ISO-8601 expiry of the primary bearer token, or {@code null} when it never expires. */
-  private String tokenExpiresAt;
 
-  /** Whether a previous token is currently accepted inside its overlap grace window. */
-  private boolean previousTokenConfigured;
-
-  /** ISO-8601 end of the previous token's overlap window, or {@code null} when none is configured. */
-  private String previousTokenExpiresAt;
+  /** Non-secret summaries of every configured named token (never token values or hashes). */
+  private List<ScimTokenSummary> tokens = new ArrayList<>();
 
   private String basePath = BASE_PATH;
 
@@ -62,36 +58,12 @@ public class ScimAdminConfig {
     this.tokenConfigured = tokenConfigured;
   }
 
-  public String getTokenCreatedAt() {
-    return tokenCreatedAt;
+  public List<ScimTokenSummary> getTokens() {
+    return tokens;
   }
 
-  public void setTokenCreatedAt(String tokenCreatedAt) {
-    this.tokenCreatedAt = tokenCreatedAt;
-  }
-
-  public String getTokenExpiresAt() {
-    return tokenExpiresAt;
-  }
-
-  public void setTokenExpiresAt(String tokenExpiresAt) {
-    this.tokenExpiresAt = tokenExpiresAt;
-  }
-
-  public boolean isPreviousTokenConfigured() {
-    return previousTokenConfigured;
-  }
-
-  public void setPreviousTokenConfigured(boolean previousTokenConfigured) {
-    this.previousTokenConfigured = previousTokenConfigured;
-  }
-
-  public String getPreviousTokenExpiresAt() {
-    return previousTokenExpiresAt;
-  }
-
-  public void setPreviousTokenExpiresAt(String previousTokenExpiresAt) {
-    this.previousTokenExpiresAt = previousTokenExpiresAt;
+  public void setTokens(List<ScimTokenSummary> tokens) {
+    this.tokens = tokens == null ? new ArrayList<>() : new ArrayList<>(tokens);
   }
 
   public String getBasePath() {

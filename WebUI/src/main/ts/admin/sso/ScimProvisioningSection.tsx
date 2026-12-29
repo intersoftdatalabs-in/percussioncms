@@ -17,33 +17,31 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import {
+  createScimToken,
   fetchScimAdminConfig,
-  generateScimToken,
   isScimForbiddenError,
-  revokePreviousScimToken,
   revokeScimToken,
   scimBaseUrl,
   scimDiscoveryUrls,
   setScimEnabled,
 } from "../../api/scim/scimApi";
+import { SCIM_SCOPES } from "../../api/scim/types";
 import type { ScimAdminConfig } from "../../api/scim/types";
 import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
 
 /**
- * Admin → SSO Providers tab, SCIM 2.0 panel (#9124, parent #8977).
+ * Admin → SSO Providers tab, SCIM 2.0 panel (#9124, #9366, parent #8977).
  *
  * <p>Enables/disables SCIM provisioning, displays the copyable SCIM base URL plus the RFC 7644
- * discovery endpoint URLs (ServiceProviderConfig, ResourceTypes, Schemas, #9194) for the identity
- * provider, and generates/rotates/revokes the bearer token. The token plaintext is shown exactly
- * once (on generate/rotate) and never rendered again; the server stores only its hash.
- *
- * <p>Expiry and zero-downtime rotation (#9239): optional expiry-days and overlap-grace inputs on
- * generate, an expiry timestamp with near-expiry/expired warning states, an overlap countdown
- * for the previous token, and a revoke-previous control that ends the grace window early.
+ * discovery endpoint URLs (ServiceProviderConfig, ResourceTypes, Schemas, #9194), and manages
+ * named, scoped SCIM bearer tokens: create a token with a name, selected scopes, and optional
+ * expiry; view the token table (name, scopes, created, expires, last used); revoke any token
+ * independently. The plaintext is shown exactly once on creation and never rendered again; the
+ * server stores only its SHA-256 hash.
  */
 
-/** Milliseconds in one day — the near-expiry warning window for the primary token (#9239). */
+/** Milliseconds in one day — the near-expiry warning window for a token (#9239, #9366). */
 const EXPIRING_SOON_MS = 7 * 24 * 60 * 60 * 1000;
 
 function parseOptionalInt(value: string): number | undefined {
@@ -52,7 +50,7 @@ function parseOptionalInt(value: string): number | undefined {
     return undefined;
   }
   // Number() parses the complete numeric input (e.g. "1e2" -> 100); parseInt would silently
-  // truncate it to 1 and issue a token with the wrong lifetime/grace (Codex review, #9239).
+  // truncate it to 1 and issue a token with the wrong lifetime.
   const parsed = Number(trimmed);
   return Number.isInteger(parsed) ? parsed : undefined;
 }
@@ -63,6 +61,11 @@ function fillPlaceholders(template: string, values: string[]): string {
     template,
   );
 }
+
+function scopeTestId(scope: string): string {
+  return `scim-scope-${scope.replace(":", "-")}`;
+}
+
 export const ScimProvisioningSection: React.FC = () => {
   const [config, setConfig] = useState<ScimAdminConfig | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -71,16 +74,18 @@ export const ScimProvisioningSection: React.FC = () => {
   const [forbidden, setForbidden] = useState<boolean>(false);
   const [enabledDraft, setEnabledDraft] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
-  const [pendingRevoke, setPendingRevoke] = useState<boolean>(false);
-  const [pendingRevokePrevious, setPendingRevokePrevious] = useState<boolean>(false);
+  const [pendingRevokeId, setPendingRevokeId] = useState<string | null>(null);
   const [freshToken, setFreshToken] = useState<string | null>(null);
+  // Id of the token whose plaintext is in freshToken, so revoking that same token clears the
+  // shown-once field; revoking any other token leaves a still-valid fresh token untouched.
+  const [freshTokenId, setFreshTokenId] = useState<string | null>(null);
+  const [tokenNameDraft, setTokenNameDraft] = useState<string>("");
+  const [selectedScopes, setSelectedScopes] = useState<string[]>([]);
   const [expiresInDaysDraft, setExpiresInDaysDraft] = useState<string>("");
-  const [overlapMinutesDraft, setOverlapMinutesDraft] = useState<string>("");
   // Native number inputs report badInput for incomplete entries such as "1e" or "-" while
   // exposing an empty value; read the live validity at submit so an incomplete draft is never
-  // mistaken for blank (Codex review, #9239).
+  // mistaken for blank.
   const expiresInputRef = useRef<HTMLInputElement | null>(null);
-  const overlapInputRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -108,8 +113,7 @@ export const ScimProvisioningSection: React.FC = () => {
     void load();
   }, [load]);
 
-  // Tick every 30s so the overlap countdown and expiry warning states stay current while the
-  // panel remains open (Codex review, #9239); renders recompute from nowTick below.
+  // Tick every 30s so expiry warning states stay current while the panel remains open.
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
@@ -142,32 +146,47 @@ export const ScimProvisioningSection: React.FC = () => {
     }
   };
 
+  const toggleScope = (scope: string): void => {
+    setSelectedScopes((current) =>
+      current.includes(scope)
+        ? current.filter((entry) => entry !== scope)
+        : [...current, scope],
+    );
+  };
+
   const onGenerate = async (): Promise<void> => {
-    // Reject nonempty invalid drafts instead of silently omitting them: a fractional or
-    // out-of-range expiry would otherwise create a never-expiring token, and an invalid
-    // overlap would silently invalidate the previous token immediately (Codex review, #9239).
-    // Bounds mirror the server-side validation in ScimAdminAdaptor.
+    // Validate drafts client-side before calling the server; mirrors server bounds
+    // (name required, at least one scope, expiry 1..3650 days).
+    const name = tokenNameDraft.trim();
+    if (!name) {
+      setError(message(ADMIN_MSG.SCIM_NAME_REQUIRED));
+      return;
+    }
+    const scopes = SCIM_SCOPES.filter((scope) => selectedScopes.includes(scope));
+    if (scopes.length === 0) {
+      setError(message(ADMIN_MSG.SCIM_SCOPE_REQUIRED));
+      return;
+    }
     const expiresInDays = parseOptionalInt(expiresInDaysDraft);
-    const overlapMinutes = parseOptionalInt(overlapMinutesDraft);
-    const draftsInvalid =
+    const expiryInvalid =
       expiresInputRef.current?.validity.badInput === true ||
-      overlapInputRef.current?.validity.badInput === true ||
       (expiresInDaysDraft.trim() !== "" &&
-        (expiresInDays === undefined || expiresInDays < 1 || expiresInDays > 3650)) ||
-      (overlapMinutesDraft.trim() !== "" &&
-        (overlapMinutes === undefined || overlapMinutes < 0 || overlapMinutes > 10080));
-    if (draftsInvalid) {
+        (expiresInDays === undefined || expiresInDays < 1 || expiresInDays > 3650));
+    if (expiryInvalid) {
       setError(message(ADMIN_MSG.ERROR_GENERIC));
       return;
     }
     setSaving(true);
     setError(null);
     setNotice(null);
-    setPendingRevoke(false);
-    setPendingRevokePrevious(false);
+    setPendingRevokeId(null);
     try {
-      const issued = await generateScimToken({ expiresInDays, overlapMinutes });
+      const issued = await createScimToken({ name, scopes, expiresInDays });
       setFreshToken(issued.token);
+      setFreshTokenId(issued.tokenId ?? null);
+      setTokenNameDraft("");
+      setSelectedScopes([]);
+      setExpiresInDaysDraft("");
       setNotice(message(ADMIN_MSG.SCIM_TOKEN_GENERATED));
       await load();
     } catch (err) {
@@ -177,30 +196,17 @@ export const ScimProvisioningSection: React.FC = () => {
     }
   };
 
-  const onRevokePrevious = async (): Promise<void> => {
+  const onRevoke = async (tokenId: string): Promise<void> => {
     setSaving(true);
     setError(null);
     setNotice(null);
     try {
-      await revokePreviousScimToken();
-      setPendingRevokePrevious(false);
-      setNotice(message(ADMIN_MSG.SCIM_PREVIOUS_TOKEN_REVOKED));
-      await load();
-    } catch (err) {
-      report(err);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const onRevoke = async (): Promise<void> => {
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await revokeScimToken();
-      setPendingRevoke(false);
-      setFreshToken(null);
+      await revokeScimToken(tokenId);
+      if (freshTokenId !== null && tokenId === freshTokenId) {
+        setFreshToken(null);
+        setFreshTokenId(null);
+      }
+      setPendingRevokeId(null);
       setNotice(message(ADMIN_MSG.SCIM_TOKEN_REVOKED));
       await load();
     } catch (err) {
@@ -221,16 +227,7 @@ export const ScimProvisioningSection: React.FC = () => {
   }
 
   const nowMs = nowTick;
-  const expiryMs = config?.tokenExpiresAt ? Date.parse(config.tokenExpiresAt) : Number.NaN;
-  const tokenExpired = !Number.isNaN(expiryMs) && expiryMs <= nowMs;
-  const tokenExpiringSoon =
-    !Number.isNaN(expiryMs) && !tokenExpired && expiryMs - nowMs <= EXPIRING_SOON_MS;
-  const previousExpiryMs = config?.previousTokenExpiresAt
-    ? Date.parse(config.previousTokenExpiresAt)
-    : Number.NaN;
-  const previousMinutesRemaining = Number.isNaN(previousExpiryMs)
-    ? null
-    : Math.max(0, Math.ceil((previousExpiryMs - nowMs) / 60000));
+  const tokens = config?.tokens ?? [];
 
   return (
     <section data-testid="perc-scim-section" aria-label={message(ADMIN_MSG.SCIM_TITLE)}>
@@ -287,89 +284,6 @@ export const ScimProvisioningSection: React.FC = () => {
             </ul>
           </div>
 
-          <p>
-            <span>{message(ADMIN_MSG.SCIM_TOKEN_STATUS)}: </span>
-            <span data-testid="scim-token-status">
-              {config?.tokenConfigured
-                ? message(ADMIN_MSG.SCIM_TOKEN_CONFIGURED)
-                : message(ADMIN_MSG.SCIM_TOKEN_MISSING)}
-            </span>
-            {config?.tokenConfigured && config.tokenCreatedAt ? (
-              <span data-testid="scim-token-created">
-                {" "}
-                {message(ADMIN_MSG.SCIM_TOKEN_CREATED).replace(
-                  "{0}",
-                  config.tokenCreatedAt,
-                )}
-              </span>
-            ) : null}
-            {config?.tokenConfigured && config.tokenExpiresAt ? (
-              <span data-testid="scim-token-expires">
-                {" "}
-                {message(ADMIN_MSG.SCIM_TOKEN_EXPIRES_AT).replace(
-                  "{0}",
-                  config.tokenExpiresAt,
-                )}
-              </span>
-            ) : null}
-            {tokenExpired ? (
-              <span role="alert" data-testid="scim-token-expired">
-                {" "}
-                {message(ADMIN_MSG.SCIM_TOKEN_EXPIRED)}
-              </span>
-            ) : tokenExpiringSoon ? (
-              <span role="alert" data-testid="scim-token-expiry-warning">
-                {" "}
-                {message(ADMIN_MSG.SCIM_TOKEN_EXPIRING_SOON)}
-              </span>
-            ) : null}
-          </p>
-
-          {config?.previousTokenConfigured &&
-          config.previousTokenExpiresAt &&
-          !Number.isNaN(previousExpiryMs) &&
-          previousExpiryMs > nowMs ? (
-            <p>
-              <span data-testid="scim-previous-token-valid-until">
-                {fillPlaceholders(message(ADMIN_MSG.SCIM_PREVIOUS_TOKEN_VALID_UNTIL), [
-                  config.previousTokenExpiresAt,
-                  String(previousMinutesRemaining ?? 0),
-                ])}
-              </span>{" "}
-              {pendingRevokePrevious ? (
-                <>
-                  <span data-testid="scim-revoke-previous-prompt">
-                    {message(ADMIN_MSG.SCIM_REVOKE_PREVIOUS_PROMPT)}
-                  </span>{" "}
-                  <button
-                    type="button"
-                    data-testid="scim-revoke-previous-confirm"
-                    disabled={saving}
-                    onClick={() => void onRevokePrevious()}
-                  >
-                    {message(ADMIN_MSG.SCIM_REVOKE_PREVIOUS_TOKEN)}
-                  </button>{" "}
-                  <button
-                    type="button"
-                    data-testid="scim-revoke-previous-cancel"
-                    onClick={() => setPendingRevokePrevious(false)}
-                  >
-                    {message(ADMIN_MSG.CANCEL)}
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="scim-revoke-previous-token"
-                  disabled={saving}
-                  onClick={() => setPendingRevokePrevious(true)}
-                >
-                  {message(ADMIN_MSG.SCIM_REVOKE_PREVIOUS_TOKEN)}
-                </button>
-              )}
-            </p>
-          ) : null}
-
           {freshToken && (
             <div data-testid="scim-fresh-token">
               <p role="alert">{message(ADMIN_MSG.SCIM_TOKEN_SHOWN_ONCE)}</p>
@@ -384,6 +298,16 @@ export const ScimProvisioningSection: React.FC = () => {
 
           <p>
             <label>
+              {message(ADMIN_MSG.SSO_COL_NAME)}{" "}
+              <input
+                type="text"
+                data-testid="scim-token-name"
+                maxLength={100}
+                value={tokenNameDraft}
+                onChange={(e) => setTokenNameDraft(e.target.value)}
+              />
+            </label>{" "}
+            <label>
               {message(ADMIN_MSG.SCIM_EXPIRES_IN_DAYS)}{" "}
               <input
                 ref={expiresInputRef}
@@ -393,19 +317,23 @@ export const ScimProvisioningSection: React.FC = () => {
                 value={expiresInDaysDraft}
                 onChange={(e) => setExpiresInDaysDraft(e.target.value)}
               />
-            </label>{" "}
-            <label>
-              {message(ADMIN_MSG.SCIM_OVERLAP_MINUTES)}{" "}
-              <input
-                ref={overlapInputRef}
-                type="number"
-                min="0"
-                data-testid="scim-overlap-minutes"
-                value={overlapMinutesDraft}
-                onChange={(e) => setOverlapMinutesDraft(e.target.value)}
-              />
             </label>
           </p>
+
+          <fieldset data-testid="scim-scopes">
+            <legend>{message(ADMIN_MSG.SCIM_SCOPES)}</legend>
+            {SCIM_SCOPES.map((scope) => (
+              <label key={scope} data-testid={`scim-scope-label-${scope}`}>
+                <input
+                  type="checkbox"
+                  data-testid={scopeTestId(scope)}
+                  checked={selectedScopes.includes(scope)}
+                  onChange={() => toggleScope(scope)}
+                />{" "}
+                <code>{scope}</code>
+              </label>
+            ))}
+          </fieldset>
 
           <p>
             <button
@@ -414,43 +342,111 @@ export const ScimProvisioningSection: React.FC = () => {
               disabled={saving}
               onClick={() => void onGenerate()}
             >
-              {config?.tokenConfigured
-                ? message(ADMIN_MSG.SCIM_ROTATE_TOKEN)
-                : message(ADMIN_MSG.SCIM_GENERATE_TOKEN)}
-            </button>{" "}
-            {config?.tokenConfigured &&
-              (pendingRevoke ? (
-                <>
-                  <span data-testid="scim-revoke-prompt">
-                    {message(ADMIN_MSG.SCIM_REVOKE_PROMPT)}
-                  </span>{" "}
-                  <button
-                    type="button"
-                    data-testid="scim-revoke-confirm"
-                    disabled={saving}
-                    onClick={() => void onRevoke()}
-                  >
-                    {message(ADMIN_MSG.SCIM_REVOKE_TOKEN)}
-                  </button>{" "}
-                  <button
-                    type="button"
-                    data-testid="scim-revoke-cancel"
-                    onClick={() => setPendingRevoke(false)}
-                  >
-                    {message(ADMIN_MSG.CANCEL)}
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="scim-revoke-token"
-                  disabled={saving}
-                  onClick={() => setPendingRevoke(true)}
-                >
-                  {message(ADMIN_MSG.SCIM_REVOKE_TOKEN)}
-                </button>
-              ))}
+              {message(ADMIN_MSG.SCIM_GENERATE_TOKEN)}
+            </button>
           </p>
+
+          <p>
+            <span>{message(ADMIN_MSG.SCIM_TOKEN_STATUS)}: </span>
+            <span data-testid="scim-token-status">
+              {config?.tokenConfigured
+                ? message(ADMIN_MSG.SCIM_TOKEN_CONFIGURED)
+                : message(ADMIN_MSG.SCIM_TOKEN_MISSING)}
+            </span>
+          </p>
+
+          {tokens.length > 0 && (
+            <table data-testid="scim-token-table">
+              <thead>
+                <tr>
+                  <th>{message(ADMIN_MSG.SSO_COL_NAME)}</th>
+                  <th>{message(ADMIN_MSG.SCIM_SCOPES)}</th>
+                  <th>{message(ADMIN_MSG.AUTH_FACTOR_COL_CREATED)}</th>
+                  <th>{message(ADMIN_MSG.SCIM_EXPIRES_COL)}</th>
+                  <th>{message(ADMIN_MSG.AUTH_FACTOR_COL_LAST_USED)}</th>
+                  <th aria-hidden="true" />
+                </tr>
+              </thead>
+              <tbody>
+                {tokens.map((token) => {
+                  const expiryMs = token.expiresAt ? Date.parse(token.expiresAt) : Number.NaN;
+                  const tokenExpired = !Number.isNaN(expiryMs) && expiryMs <= nowMs;
+                  const tokenExpiringSoon =
+                    !Number.isNaN(expiryMs) &&
+                    !tokenExpired &&
+                    expiryMs - nowMs <= EXPIRING_SOON_MS;
+                  return (
+                    <tr key={token.id} data-testid={`scim-token-row-${token.id}`}>
+                      <td data-testid={`scim-token-name-${token.id}`}>{token.name}</td>
+                      <td data-testid={`scim-token-scopes-${token.id}`}>
+                        {token.scopes.join(", ")}
+                      </td>
+                      <td data-testid={`scim-token-created-${token.id}`}>
+                        {token.createdAt ?? "—"}
+                      </td>
+                      <td data-testid={`scim-token-expires-${token.id}`}>
+                        {token.expiresAt ?? message(ADMIN_MSG.SCIM_NEVER)}
+                        {tokenExpired && (
+                          <>
+                            {" "}
+                            <span role="alert" data-testid={`scim-token-expired-${token.id}`}>
+                              {message(ADMIN_MSG.SCIM_TOKEN_EXPIRED)}
+                            </span>
+                          </>
+                        )}
+                        {tokenExpiringSoon && (
+                          <>
+                            {" "}
+                            <span role="alert" data-testid={`scim-token-expiring-${token.id}`}>
+                              {message(ADMIN_MSG.SCIM_TOKEN_EXPIRING_SOON)}
+                            </span>
+                          </>
+                        )}
+                      </td>
+                      <td data-testid={`scim-token-last-used-${token.id}`}>
+                        {token.lastUsedAt ?? message(ADMIN_MSG.SCIM_NEVER)}
+                      </td>
+                      <td>
+                        {pendingRevokeId === token.id ? (
+                          <>
+                            <span data-testid={`scim-revoke-prompt-${token.id}`}>
+                              {fillPlaceholders(message(ADMIN_MSG.SCIM_REVOKE_NAMED_PROMPT), [
+                                token.name,
+                              ])}
+                            </span>{" "}
+                            <button
+                              type="button"
+                              data-testid={`scim-revoke-confirm-${token.id}`}
+                              disabled={saving}
+                              onClick={() => void onRevoke(token.id)}
+                            >
+                              {message(ADMIN_MSG.SCIM_REVOKE_TOKEN)}
+                            </button>{" "}
+                            <button
+                              type="button"
+                              data-testid={`scim-revoke-cancel-${token.id}`}
+                              onClick={() => setPendingRevokeId(null)}
+                            >
+                              {message(ADMIN_MSG.CANCEL)}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`scim-revoke-token-${token.id}`}
+                            disabled={saving}
+                            onClick={() => setPendingRevokeId(token.id)}
+                          >
+                            {message(ADMIN_MSG.SCIM_REVOKE_TOKEN)}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
         </>
       )}
     </section>

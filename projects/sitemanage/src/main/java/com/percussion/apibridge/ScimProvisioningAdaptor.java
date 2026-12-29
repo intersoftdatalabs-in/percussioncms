@@ -33,6 +33,7 @@ import com.percussion.rest.scim.ScimMeta;
 import com.percussion.rest.scim.ScimPatchOp;
 import com.percussion.rest.scim.ScimPreconditions;
 import com.percussion.rest.scim.ScimSearchRequest;
+import com.percussion.rest.scim.ScimTokenPrincipal;
 import com.percussion.rest.scim.ScimUser;
 import com.percussion.rest.scim.ScimUserListResponse;
 import com.percussion.role.service.impl.PSRoleService;
@@ -129,6 +130,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   private final ScimDeactivationStore deactivations;
   private final ScimResourceMetadataStore metadata;
   private final Consumer<String> sessionVersionBumper;
+  private final Supplier<Instant> clock;
 
   @Autowired private IPSUserService userService;
   @Autowired private PSRoleService roleService;
@@ -138,6 +140,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         ScimConfigStore.production(),
         ScimDeactivationStore.production(),
         ScimResourceMetadataStore.production(),
+        null,
         null,
         null,
         null);
@@ -152,25 +155,36 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         ScimResourceMetadataStore.production(),
         userService,
         roleService,
-        sessionVersionBumper);
+        sessionVersionBumper,
+        null);
   }
 
   ScimProvisioningAdaptor(
       Supplier<Path> registryFile, IPSUserService userService, PSRoleService roleService,
       Consumer<String> sessionVersionBumper) {
+    this(registryFile, userService, roleService, sessionVersionBumper, null);
+  }
+
+  ScimProvisioningAdaptor(
+      Supplier<Path> registryFile,
+      IPSUserService userService,
+      PSRoleService roleService,
+      Consumer<String> sessionVersionBumper,
+      Supplier<Instant> clock) {
     this(
         new ScimConfigStore(registryFile),
         deactivationStoreFor(registryFile),
         metadataStoreFor(registryFile),
         userService,
         roleService,
-        sessionVersionBumper);
+        sessionVersionBumper,
+        clock);
   }
 
   private ScimProvisioningAdaptor(
       ScimConfigStore store, ScimDeactivationStore deactivations,
       ScimResourceMetadataStore metadata, IPSUserService userService, PSRoleService roleService,
-      Consumer<String> sessionVersionBumper) {
+      Consumer<String> sessionVersionBumper, Supplier<Instant> clock) {
     this.store = store != null ? store : ScimConfigStore.production();
     this.deactivations =
         deactivations != null ? deactivations : ScimDeactivationStore.production();
@@ -179,6 +193,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     this.roleService = roleService;
     this.sessionVersionBumper =
         sessionVersionBumper != null ? sessionVersionBumper : ScimProvisioningAdaptor::bumpSessionVersion;
+    this.clock = clock != null ? clock : Instant::now;
   }
 
   /** Derive the deactivation registry beside the SCIM config file (same {@code rxconfig/Scim}). */
@@ -208,20 +223,57 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   // ---------------------------------------------------------------------------------------------
 
   @Override
-  public void authenticate(String authorizationHeader) {
+  public ScimTokenPrincipal authenticate(String authorizationHeader) {
     ScimConfigStore.Config config = store.load();
-    if (!config.enabled() || config.tokenHashHex() == null || config.tokenHashHex().isBlank()) {
+    if (!config.enabled() || config.tokens().isEmpty()) {
       throw ScimException.unauthenticated();
     }
     Matcher matcher =
         authorizationHeader == null ? null : BEARER_RE.matcher(authorizationHeader.trim());
-    // Time-aware check (#9239): expired primary tokens and out-of-grace previous tokens fail
-    // here with the same peer-consistent 401 as any other invalid bearer token. Comparison is
-    // constant-time over SHA-256 hashes inside ScimConfigStore; the token is never logged.
-    if (matcher == null
-        || !matcher.matches()
-        || !store.tokenMatches(matcher.group(1), java.time.Instant.now())) {
+    if (matcher == null || !matcher.matches()) {
       throw ScimException.unauthenticated();
+    }
+    Instant now = clock.get();
+    // Named-token lookup (#9366): expired/revoked/unknown tokens fail here with the same
+    // peer-consistent 401. Comparison is constant-time over the stored SHA-256 hashes inside
+    // ScimConfigStore; the token is never logged.
+    ScimConfigStore.Token token = store.authenticate(matcher.group(1), now);
+    if (token == null) {
+      throw ScimException.unauthenticated();
+    }
+    recordTokenUseQuietly(token.id(), now);
+    return new ScimTokenPrincipal(token.id(), token.name(), token.scopes());
+  }
+
+  @Override
+  public void requireScope(ScimTokenPrincipal principal, String requiredScope) {
+    if (principal == null) {
+      throw ScimException.unauthenticated();
+    }
+    if (principal.hasScope(requiredScope)) {
+      return;
+    }
+    auditScim(
+        ScimAuditErrorCodes.SCOPE_DENIED,
+        "scim/token/" + principal.getTokenId(),
+        "tokenId="
+            + principal.getTokenId()
+            + " name="
+            + principal.getTokenName()
+            + " requiredScope="
+            + requiredScope);
+    throw ScimException.forbiddenScope(requiredScope);
+  }
+
+  /**
+   * Persist last-used metadata after a successful authentication. Failure to write bookkeeping is
+   * logged at debug and never turns an authenticated request into an error.
+   */
+  private void recordTokenUseQuietly(String tokenId, Instant now) {
+    try {
+      store.markUsed(tokenId, now);
+    } catch (RuntimeException e) {
+      log.debug("Unable to record SCIM token last-used timestamp: {}", e.getMessage());
     }
   }
 

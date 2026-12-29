@@ -10,7 +10,6 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -18,37 +17,40 @@
 package com.percussion.rest.scim;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * One-time bearer token issuance result (#9124). The plaintext {@code token} is returned only by
- * the generate/rotate call that created it; the server stores only its SHA-256 hash. Optional
- * expiry / previous-token overlap fields (#9239) tell the caller which token is current and how
- * long the superseded token remains accepted.
+ * One-time bearer token issuance result (#9124, #9366): the plaintext {@code token} is returned
+ * only by the create call that issued it; the server stores only its SHA-256 hash. The non-secret
+ * id, name, scopes, and timestamps describe the created named token.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ScimTokenResult {
 
   private String token;
+  private String tokenId;
+  private String name;
+  private List<String> scopes = new ArrayList<>();
   private String createdAt;
   /** ISO-8601 expiry of the new token, or {@code null} when it never expires. */
   private String expiresAt;
 
-  /** ISO-8601 end of the previous token's overlap window, or {@code null} when not overlapping. */
-  private String previousTokenExpiresAt;
-
   public ScimTokenResult() {}
 
-  public ScimTokenResult(String token, String createdAt) {
-    this.token = token;
-    this.createdAt = createdAt;
-  }
-
   public ScimTokenResult(
-      String token, String createdAt, String expiresAt, String previousTokenExpiresAt) {
+      String token,
+      String tokenId,
+      String name,
+      List<String> scopes,
+      String createdAt,
+      String expiresAt) {
     this.token = token;
+    this.tokenId = tokenId;
+    this.name = name;
+    this.scopes = scopes == null ? new ArrayList<>() : new ArrayList<>(scopes);
     this.createdAt = createdAt;
     this.expiresAt = expiresAt;
-    this.previousTokenExpiresAt = previousTokenExpiresAt;
   }
 
   public String getToken() {
@@ -57,6 +59,30 @@ public class ScimTokenResult {
 
   public void setToken(String token) {
     this.token = token;
+  }
+
+  public String getTokenId() {
+    return tokenId;
+  }
+
+  public void setTokenId(String tokenId) {
+    this.tokenId = tokenId;
+  }
+
+  public String getName() {
+    return name;
+  }
+
+  public void setName(String name) {
+    this.name = name;
+  }
+
+  public List<String> getScopes() {
+    return scopes;
+  }
+
+  public void setScopes(List<String> scopes) {
+    this.scopes = scopes == null ? new ArrayList<>() : new ArrayList<>(scopes);
   }
 
   public String getCreatedAt() {
@@ -73,13 +99,5 @@ public class ScimTokenResult {
 
   public void setExpiresAt(String expiresAt) {
     this.expiresAt = expiresAt;
-  }
-
-  public String getPreviousTokenExpiresAt() {
-    return previousTokenExpiresAt;
-  }
-
-  public void setPreviousTokenExpiresAt(String previousTokenExpiresAt) {
-    this.previousTokenExpiresAt = previousTokenExpiresAt;
   }
 }

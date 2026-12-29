@@ -40,11 +40,29 @@ public interface IScimProvisioningAdaptor {
 
   /**
    * Validate the {@code Authorization} header. The header must carry {@code Bearer <token>} for a
-   * token that is currently configured while SCIM provisioning is enabled.
+   * configured, unexpired named token while SCIM provisioning is enabled.
    *
-   * @throws ScimException 401 when disabled, unconfigured, malformed, or mismatched
+   * @return the authenticated non-secret token principal (id, name, granted scopes)
+   * @throws ScimException 401 when disabled, unconfigured, malformed, expired, revoked, or
+   *     mismatched
    */
-  void authenticate(String authorizationHeader);
+  ScimTokenPrincipal authenticate(String authorizationHeader);
+
+  /**
+   * Enforce that the authenticated principal carries {@code requiredScope} (#9366). Default
+   * implementation checks the principal's scopes; production implementations also emit a
+   * structured scope-denial audit event before throwing.
+   *
+   * @throws ScimException 403 when the scope is missing, 401 when no principal is present
+   */
+  default void requireScope(ScimTokenPrincipal principal, String requiredScope) {
+    if (principal == null) {
+      throw ScimException.unauthenticated();
+    }
+    if (!principal.hasScope(requiredScope)) {
+      throw ScimException.forbiddenScope(requiredScope);
+    }
+  }
 
   /** List users with optional SCIM filter and 1-based pagination. */
   ScimUserListResponse listUsers(String filter, int startIndex, int count);
