@@ -409,6 +409,63 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     ]);
   });
 
+  it("keeps fresh inspector fields for baseline-untouched widgets on merge (#9488 codex)", () => {
+    const baseline = regions();
+    baseline[1]!.widgets[0] = {
+      ...baseline[1]!.widgets[0]!,
+      description: "Old banner",
+      properties: [{ name: "variant", valueJson: '"narrow"' }],
+    };
+    baseline[1]!.cssClass = "old-class";
+    // Working copy == baseline for Hero (author only reordered widgets),
+    // while the fresh server copy gained newer inspector values.
+    const Tan = (name: string) =>
+      baseline[1]!.widgets.find((w) => w.name === name)!;
+    const working = regions();
+    working[1]!.widgets[0] = { ...Tan("Hero") };
+    working[1]!.widgets[1] = { ...Tan("Text") };
+    working[1]!.widgets[2] = { ...Tan("Promo") };
+    working[1]!.cssClass = "old-class";
+    const reordered = movePageRegionWidget(working, "Main", 1, "up");
+
+    const fresh = regions();
+    fresh[1]!.widgets[0] = {
+      id: "w2",
+      name: "HeroFresh",
+      type: "hero",
+      description: "New banner",
+      editable: true,
+      properties: [{ name: "variant", valueJson: '"wide"' }],
+    };
+    fresh[1]!.cssClass = "new-class";
+
+    const merged = mergeWorkingPageRegions(fresh, reordered, baseline);
+    const hero = merged[1]!.widgets.find((w) => w.id === "w2")!;
+    // Untouched in working copy: fresh name/description/properties win.
+    expect(hero).toMatchObject({
+      name: "HeroFresh",
+      description: "New banner",
+      properties: [{ name: "variant", valueJson: '"wide"' }],
+    });
+    expect(merged[1]?.cssClass).toBe("new-class");
+    // The reorder still applied.
+    expect(merged[1]!.widgets.map((w) => w.name)).toEqual([
+      "Text",
+      "HeroFresh",
+      "Promo",
+    ]);
+
+    // Author-edited fields keep working values over fresh ones.
+    const editedWorking = JSON.parse(JSON.stringify(reordered)) as PageRegionWire[];
+    editedWorking[1]!.widgets[1]!.description = "My edit";
+    editedWorking[1]!.cssClass = "my-class";
+    const mergedEdited = mergeWorkingPageRegions(fresh, editedWorking, baseline);
+    const editedHero = mergedEdited[1]!.widgets.find((w) => w.id === "w2")!;
+    expect(editedHero.description).toBe("My edit");
+    expect(editedHero.name).toBe("Hero");
+    expect(mergedEdited[1]?.cssClass).toBe("my-class");
+  });
+
   it("splices fresh assets for cross-region moved widgets by id (#9370)", () => {
     const base: PageRegionWire[] = [
       ...regions(),

@@ -1233,6 +1233,46 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     expect(button("assembly-layout-override-save").disabled).toBe(true);
   });
 
+  it("clears touched validation on explicit discard (codex round 4 #9488)", () => {
+    const handlers = inspectorHandlers();
+    const baseProps: PageRegionOverridesPanelProps = {
+      regions: [],
+      widgetOptions: WIDGET_OPTIONS,
+      saving: false,
+      dirty: true,
+      notice: null,
+      noticeRole: "status",
+      onMove: vi.fn(),
+      onRemove: vi.fn(),
+      onAdd: vi.fn(),
+      onSave: vi.fn(),
+      onDiscard: vi.fn(),
+      ...handlers,
+    };
+    const legacyBlank: PageRegionWire = {
+      name: "Main",
+      type: "PAGE",
+      editable: true,
+      widgets: [{ id: "w2", name: "", type: "hero", editable: true }],
+    };
+    const { rerender } = render(
+      <PageRegionOverridesPanel {...baseProps} regions={[legacyBlank]} />,
+    );
+    fireEvent.click(button("assembly-region-widget-properties-Main-0"));
+    fireEvent.change(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-description"),
+      { target: { value: "Lead" } },
+    );
+    expect(button("assembly-layout-override-save").disabled).toBe(true);
+
+    fireEvent.click(button("assembly-layout-override-discard"));
+    expect(baseProps.onDiscard).toHaveBeenCalledTimes(1);
+    // Discard restored the (legacy blank-name) baseline; a later
+    // unrelated edit (dirty again) must not inherit the touched gate.
+    rerender(<PageRegionOverridesPanel {...baseProps} regions={[legacyBlank]} />);
+    expect(button("assembly-layout-override-save").disabled).toBe(false);
+  });
+
   it("preserves inspector focus when renaming an unsaved widget (codex #9488)", () => {
     const handlers = inspectorHandlers();
     const baseProps: PageRegionOverridesPanelProps = {

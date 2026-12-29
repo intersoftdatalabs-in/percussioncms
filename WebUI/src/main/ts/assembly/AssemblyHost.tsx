@@ -6627,7 +6627,11 @@ export function AssemblyHost({
       ) {
         return;
       }
-      const body = mergeWorkingPageRegions(base.page.body ?? [], pageRegions);
+      const body = mergeWorkingPageRegions(
+        base.page.body ?? [],
+        pageRegions,
+        pageRegionsBaseline,
+      );
       const saved = await savePageOverrides(contentId, { body });
       const regions = Array.isArray(saved.body) ? saved.body : body;
       setPageOverrideContext({ ...base, page: saved });

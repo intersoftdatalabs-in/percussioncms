@@ -1434,7 +1434,13 @@ export function PageRegionOverridesPanel({
               className={styles.slotBtn}
               data-testid="assembly-layout-override-discard"
               disabled={saving || !dirty}
-              onClick={onDiscard}
+              onClick={() => {
+                // Explicit discard clears touched identities (#9488
+                // codex round 4) so restored legacy names cannot block
+                // later unrelated saves; undo/redo keep them (above).
+                setInspectorTouchedKeys(new Set());
+                onDiscard();
+              }}
             >
               {message(ASSEMBLY_MSG.SLOT_CANCEL)}
             </button>

@@ -887,6 +887,7 @@ export function placeSharedAssetWidget(
 export function mergeWorkingPageRegions(
   freshRegions: readonly PageRegionWire[],
   workingRegions: readonly PageRegionWire[],
+  baselineRegions?: readonly PageRegionWire[],
 ): PageRegionWire[] {
   const workingByName = new Map(workingRegions.map((row) => [row.name, row]));
   // Cross-region moves (#9370): a widget moved to another region keeps
@@ -903,6 +904,33 @@ export function mergeWorkingPageRegions(
       }
     }
   }
+  // Baseline-aware inspector merge (#9488 codex round 4): when the
+  // caller passes the saved baseline, inspector fields the author never
+  // touched (working == baseline, matched by server id) take the fresh
+  // server values, so an unrelated reorder save from a stale tab cannot
+  // silently overwrite another tab's newer name/description/properties.
+  // Fields the author actually edited keep the working values.
+  const baselineById = new Map<string, PageWidgetWire>();
+  const baselineRegionByName = new Map<string, PageRegionWire>();
+  if (baselineRegions != null) {
+    for (const baselineRegion of baselineRegions) {
+      baselineRegionByName.set(baselineRegion.name, baselineRegion);
+      for (const baselineWidget of baselineRegion.widgets) {
+        const id = (baselineWidget.id ?? "").trim();
+        if (id && !baselineById.has(id)) {
+          baselineById.set(id, baselineWidget);
+        }
+      }
+    }
+  }
+  const inspectorFieldsEqual = (
+    a: PageWidgetWire,
+    b: PageWidgetWire,
+  ): boolean =>
+    (a.name ?? "") === (b.name ?? "") &&
+    (a.description ?? "") === (b.description ?? "") &&
+    JSON.stringify(a.properties ?? []) === JSON.stringify(b.properties ?? []) &&
+    JSON.stringify(a.cssProperties ?? []) === JSON.stringify(b.cssProperties ?? []);
   const allocatedNames = new Set<string>();
   const merged = freshRegions.map((fresh) => {
     if (isPageRegionLocked(fresh)) {
@@ -982,9 +1010,48 @@ export function mergeWorkingPageRegions(
       } else {
         mergedWidget.scope = match.scope;
       }
+      // Untouched inspector fields take the fresh values (baseline-aware
+      // merge, #9488 codex round 4); edited fields keep working values.
+      const baselineWidget = baselineById.get((widget.id ?? "").trim());
+      if (baselineWidget != null && inspectorFieldsEqual(baselineWidget, widget)) {
+        if (match.name === undefined) {
+          delete mergedWidget.name;
+        } else {
+          mergedWidget.name = match.name;
+        }
+        if (match.description === undefined) {
+          delete mergedWidget.description;
+        } else {
+          mergedWidget.description = match.description;
+        }
+        if (match.properties === undefined) {
+          delete mergedWidget.properties;
+        } else {
+          mergedWidget.properties = match.properties;
+        }
+        if (match.cssProperties === undefined) {
+          delete mergedWidget.cssProperties;
+        } else {
+          mergedWidget.cssProperties = match.cssProperties;
+        }
+      }
       return mergedWidget;
     });
-    return { ...working, widgets };
+    const mergedRegion: PageRegionWire = { ...working, widgets };
+    if (baselineRegions != null) {
+      const baselineRegion = baselineRegionByName.get(fresh.name);
+      if (
+        baselineRegion != null &&
+        (baselineRegion.cssClass ?? "") === (working.cssClass ?? "")
+      ) {
+        if (fresh.cssClass === undefined) {
+          delete mergedRegion.cssClass;
+        } else {
+          mergedRegion.cssClass = fresh.cssClass;
+        }
+      }
+    }
+    return mergedRegion;
   });
   // Working-only regions (removed server-side while the editor was
   // open) are DROPPED, never submitted: PageAdaptor.updateAssetInfo
