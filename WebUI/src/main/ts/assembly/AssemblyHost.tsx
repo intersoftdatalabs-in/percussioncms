@@ -1461,18 +1461,24 @@ export function AssemblyHost({
   /** Bumped per item so late lifecycle responses never land on the next item. */
   const lifecycleGenRef = useRef(0);
   /**
-   * Epoch + item captured BEFORE a translation-create POST starts (#9471):
-   * TranslationsPanel awaits the create seam and only then fires onCreated,
-   * so an epoch read inside onCreated is already post-POST — after the
-   * unmount cleanup bumped {@link lifecycleGenRef} it would match the fresh
-   * epoch and the frozen {@code activeContentIdRef} would still name the old
-   * item, letting a late landing navigate away from under the author
-   * (#9368 pattern). Checked in onCreated before any navigation.
+   * Per-create lifecycle epochs for translation creates (#9471, #9503):
+   * each epoch + item pair is captured BEFORE its own create POST starts
+   * and stored keyed by that create's resolved result object.
+   * TranslationsPanel awaits the create seam and only then fires onCreated
+   * with the same result object, so onCreated consumes exactly its own
+   * create's capture — overlapping creates (a create on item A still in
+   * flight while the author switches to B and creates there) can never
+   * validate against each other's epoch. An epoch read inside onCreated
+   * would already be post-POST (#9368 pattern); a shared single slot let
+   * B's capture overwrite A's, so A's late landing validated as fresh and
+   * reached the discard guard on B's drafts (#9503). Entries are consumed
+   * on use (a per-result queue tolerates a seam resolving overlapping
+   * creates with the same result object; consumption order matches
+   * completion/onCreated order), and a missing entry drops the landing.
    */
-  const translationCreateEpochRef = useRef<{
-    gen: number;
-    itemId: string;
-  } | null>(null);
+  const translationCreateEpochsRef = useRef<
+    Map<CreateTranslationsResult, Array<{ gen: number; itemId: string }>>
+  >(new Map());
   const renameSyncedForRef = useRef<string | null>(null);
   const copyToFolderButtonRef = useRef<HTMLButtonElement | null>(null);
   const recycleErrorRef = useRef<HTMLDivElement | null>(null);
@@ -8711,17 +8717,38 @@ export function AssemblyHost({
               // (#9471): onCreated fires after this seam resolves, so only
               // a pre-POST capture can tell a create that completed after
               // unmount/item navigation (epoch bumped, #9368) from one that
-              // completed while this item was still open.
-              translationCreateEpochRef.current = {
+              // completed while this item was still open. The capture is a
+              // per-invocation local, keyed below by THIS create's result,
+              // so an overlapping create on another item cannot overwrite
+              // it (#9503).
+              const createEpoch = {
                 gen: lifecycleGenRef.current,
                 itemId: activeContentIdRef.current ?? "",
               };
-              return createTranslationVariants(body);
+              const result = await createTranslationVariants(body);
+              const pending =
+                translationCreateEpochsRef.current.get(result) ?? [];
+              pending.push(createEpoch);
+              translationCreateEpochsRef.current.set(result, pending);
+              return result;
             }}
             onOpenVariant={(nextId) => {
               void switchToTranslationVariant(nextId);
             }}
             onCreated={(result) => {
+              // Consume only THIS create's pre-POST capture (#9503): the
+              // seam keyed it by this result object, so a late landing from
+              // an earlier item validates against its own (now stale)
+              // epoch — never the current item's — and is dropped BEFORE
+              // switchToTranslationVariant can prompt/discard on the
+              // current item's drafts. No entry means no seam call owned
+              // this landing; drop rather than guess.
+              const pending =
+                translationCreateEpochsRef.current.get(result);
+              const createEpoch = pending?.shift();
+              if (pending != null && pending.length === 0) {
+                translationCreateEpochsRef.current.delete(result);
+              }
               // Single-created landing (EditorHost parity): only an
               // exactly-one result switches; multi-create stays on the
               // refreshed variant list.
@@ -8734,7 +8761,6 @@ export function AssemblyHost({
               // captured before the POST, so the unmount/item-change bump
               // makes it stale here even though the live refs have since
               // settled on fresh values.
-              const createEpoch = translationCreateEpochRef.current;
               if (
                 createEpoch == null ||
                 lifecycleRequestStale(createEpoch.gen, createEpoch.itemId)

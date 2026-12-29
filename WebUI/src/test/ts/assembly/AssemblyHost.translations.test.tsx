@@ -511,4 +511,127 @@ describe("AssemblyHost TranslationsPanel parity (#9403)", () => {
     expect(screen.getByTestId("away-marker")).toBeTruthy();
     expect(loadFields.mock.calls.map((call) => call[0])).not.toContain("44");
   });
+
+  it("does not discard the new item's drafts when an overlapping create from the previous item resolves late (#9503)", async () => {
+    const resolvers: Array<(value: CreateTranslationsResult) => void> = [];
+    const createTranslationVariants = vi.fn(
+      (_body: { itemIds: number[]; locales?: string[] }) =>
+        new Promise<CreateTranslationsResult>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields,
+      contentId: id,
+      name: id === "42" ? "Home" : "About",
+    }));
+    const confirmDiscardUnsaved = vi.fn().mockResolvedValue(true);
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...baseProps({
+                    loadFields,
+                    createTranslationVariants,
+                    confirmDiscardUnsaved,
+                  })}
+                />
+                <NavProbe />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitTitleField();
+    await openTranslationsPanel();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("translations-locale-option-de-de"),
+      ).toBeTruthy();
+    });
+
+    // Create A on item 42 goes in flight and stays pending.
+    fireEvent.click(screen.getByTestId("translations-locale-option-de-de"));
+    fireEvent.click(screen.getByTestId("translations-create-submit"));
+    await waitFor(() => {
+      expect(createTranslationVariants).toHaveBeenCalledTimes(1);
+    });
+    expect(createTranslationVariants).toHaveBeenLastCalledWith({
+      itemIds: [42],
+      locales: ["de-de"],
+    });
+
+    // The author switches to item 46 while A is still in flight (lifecycle
+    // epoch bumps, the item-42 panel closes/unmounts), then starts create
+    // B there and dirties B's draft.
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "46",
+      );
+    });
+    await openTranslationsPanel();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("translations-locale-option-de-de"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("translations-locale-option-de-de"));
+    fireEvent.click(screen.getByTestId("translations-create-submit"));
+    await waitFor(() => {
+      expect(createTranslationVariants).toHaveBeenCalledTimes(2);
+    });
+    expect(createTranslationVariants).toHaveBeenLastCalledWith({
+      itemIds: [46],
+      locales: ["de-de"],
+    });
+    await dirtyMetadataTitle("B draft must survive the late A landing");
+
+    // A resolves late, out of order (B still in flight). Its landing must
+    // validate against A's own pre-POST epoch — now stale — so it never
+    // reaches the discard guard: no confirm prompt, B's draft intact, no
+    // navigation to A's created copy.
+    act(() => {
+      resolvers[0]?.({
+        created: [{ contentId: 44, locale: "de-de", role: "translation" }],
+      });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(confirmDiscardUnsaved).not.toHaveBeenCalled();
+    expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+      "46",
+    );
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+    expect(
+      (screen.getByTestId("assembly-metadata-field-page_title") as HTMLInputElement)
+        .value,
+    ).toBe("B draft must survive the late A landing");
+    expect(loadFields.mock.calls.map((call) => call[0])).not.toContain("44");
+
+    // B then resolves: its own fresh epoch lands on B's created copy
+    // through the discard guard exactly once (the user-approved switch).
+    act(() => {
+      resolvers[1]?.({
+        created: [{ contentId: 47, locale: "de-de", role: "translation" }],
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-content-id").textContent).toContain(
+        "47",
+      );
+    });
+    expect(confirmDiscardUnsaved).toHaveBeenCalledTimes(1);
+    expect(loadFields).toHaveBeenCalledWith("47");
+    expect(loadFields.mock.calls.map((call) => call[0])).not.toContain("44");
+  });
 });
