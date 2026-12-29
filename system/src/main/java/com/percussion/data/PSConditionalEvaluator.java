@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Stack;
 import org.apache.commons.lang3.time.FastDateFormat;
 
@@ -129,14 +130,7 @@ public class PSConditionalEvaluator {
   public boolean isMatch(PSExecutionData data) throws PSEvaluationException {
     if (m_tokens == null) return true;
 
-    final String nullId = "";
-
     Stack<Object> myStack = new Stack<>();
-    boolean result, popBoolOne, popBoolTwo;
-
-    Object pushIn = null;
-    Object value = null;
-    Object variable = null;
 
     // data.setCurrentResultSetMetaData(m_metaData);
 
@@ -147,101 +141,124 @@ public class PSConditionalEvaluator {
     int traceFlag = PSTraceMessageFactory.CONDITIONAL_EVAL_FLAG;
 
     for (int i = 0; i < m_tokens.size(); i++) {
-      boolean popFlag = false;
       PSConditionalToken token = (PSConditionalToken) m_tokens.get(i);
-
-      switch (token.m_op) {
-        case OPCODE_LOAD:
-          if (data == null) pushIn = nullId;
-          else {
-            try {
-              pushIn = token.m_rtValue.extract(data);
-            } catch (com.percussion.data.PSDataExtractionException e) {
-              throw new PSEvaluationException(e.getErrorCode(), e.getErrorArguments());
-            }
-          }
-          break;
-        default:
-          popFlag = true; // in this case, we pop
-          break;
-      }
-
-      if (!popFlag) {
-        if (pushIn == null) myStack.push(nullId);
-        else myStack.push(pushIn);
+      if (token.m_op == OPCODE_LOAD) {
+        pushLoadedValue(token, data, myStack);
       } else {
-        // pop up one or two values based on unary or binary operator
-        int opCode = token.m_op;
-
-        if ((opCode == OPCODE_ISNULL) || (opCode == OPCODE_ISNOTNULL)) {
-          variable = myStack.pop();
-
-          if (variable instanceof List<?>) {
-
-            List<Object> listVariable = (List<Object>) variable;
-            result = (listVariable == null || isListEmpty(listVariable));
-          } else if (variable instanceof String) {
-            result = (((String) variable).equals(nullId));
-          } else {
-            try {
-              variable = PSDataConverter.convert(variable, PSDataConverter.DATATYPE_NULL, null);
-            } catch (IllegalArgumentException illArg) {
-              // This is ok
-            }
-            result = (variable == null);
-          }
-
-          // if they want NOT NULL, then invert the result
-          if (opCode == OPCODE_ISNOTNULL) {
-            result = !result;
-          }
-
-          myStack.push(String.valueOf(result));
-
-          // trace the result
-          if (dh != null && dh.isTraceEnabled(traceFlag)) {
-            Object[] args = {variable, getStringOperator(opCode), result};
-            dh.printTrace(traceFlag, args);
-          }
-        } else {
-          if ((opCode != OPCODE_AND) && (opCode != OPCODE_OR)) {
-            value = myStack.pop();
-            variable = myStack.pop();
-
-            result = makeComparable2(variable, value, opCode);
-
-            myStack.push(String.valueOf(result));
-
-            // trace the result
-            if (dh != null && dh.isTraceEnabled(traceFlag)) {
-              Object[] args = {variable, getStringOperator(opCode), value, result};
-              dh.printTrace(traceFlag, args);
-            }
-          } else /* if (opCode == OPCODE_AND || opCode == OPCODE_OR) */ {
-            // only two booleans should be in the stack
-            String popStringOne = (String) myStack.pop();
-            String popStringTwo = (String) myStack.pop();
-
-            popBoolOne = Boolean.parseBoolean(popStringOne);
-            popBoolTwo = Boolean.parseBoolean(popStringTwo);
-
-            if (opCode == OPCODE_AND) result = (popBoolOne && popBoolTwo);
-            else result = (popBoolOne || popBoolTwo);
-
-            myStack.push(String.valueOf(result));
-
-            // trace the result
-            if (dh != null && dh.isTraceEnabled(traceFlag)) {
-              Object[] args = {popStringOne, getStringOperator(opCode), popStringTwo, result};
-              dh.printTrace(traceFlag, args);
-            }
-          }
-        }
-      } // end of out-most else
-    } // end of for loop
+        applyOperatorToken(token.m_op, myStack, dh, traceFlag);
+      }
+    }
 
     String retBoolean = (String) myStack.pop();
     return Boolean.parseBoolean(retBoolean);
+  }
+
+  /** Load a value token's runtime value and push it onto the evaluation stack. */
+  private void pushLoadedValue(
+      PSConditionalToken token, PSExecutionData data, Stack<Object> stack)
+      throws PSEvaluationException {
+    final String nullId = "";
+    Object pushIn;
+    if (data == null) {
+      pushIn = nullId;
+    } else {
+      try {
+        pushIn = token.m_rtValue.extract(data);
+      } catch (com.percussion.data.PSDataExtractionException e) {
+        throw new PSEvaluationException(e.getErrorCode(), e.getErrorArguments());
+      }
+    }
+    if (pushIn == null) stack.push(nullId);
+    else stack.push(pushIn);
+  }
+
+  /** Apply a non-load operator token to the evaluation stack. */
+  private void applyOperatorToken(
+      int opCode, Stack<Object> stack, PSDebugLogHandler dh, int traceFlag)
+      throws PSEvaluationException {
+    if ((opCode == OPCODE_ISNULL) || (opCode == OPCODE_ISNOTNULL)) {
+      applyNullOperator(opCode, stack, dh, traceFlag);
+    } else if ((opCode != OPCODE_AND) && (opCode != OPCODE_OR)) {
+      applyBinaryOperator(opCode, stack, dh, traceFlag);
+    } else {
+      applyBooleanOperator(opCode, stack, dh, traceFlag);
+    }
+  }
+
+  /** Evaluate a unary IS NULL / IS NOT NULL operator against the top stack value. */
+  private void applyNullOperator(
+      int opCode, Stack<Object> stack, PSDebugLogHandler dh, int traceFlag) {
+    final String nullId = "";
+    Object variable = stack.pop();
+    boolean result;
+
+    if (variable instanceof List<?>) {
+      List<Object> listVariable = (List<Object>) variable;
+      result = (listVariable == null || isListEmpty(listVariable));
+    } else if (variable instanceof String) {
+      result = (((String) variable).equals(nullId));
+    } else {
+      try {
+        variable = PSDataConverter.convert(variable, PSDataConverter.DATATYPE_NULL, null);
+      } catch (IllegalArgumentException illArg) {
+        // This is ok
+      }
+      result = (variable == null);
+    }
+
+    // if they want NOT NULL, then invert the result
+    if (opCode == OPCODE_ISNOTNULL) {
+      result = !result;
+    }
+
+    stack.push(String.valueOf(result));
+
+    // trace the result
+    if (dh != null && dh.isTraceEnabled(traceFlag)) {
+      Object[] args = {variable, getStringOperator(opCode), result};
+      dh.printTrace(traceFlag, args);
+    }
+  }
+
+  /** Evaluate a binary comparison operator against the top two stack values. */
+  private void applyBinaryOperator(
+      int opCode, Stack<Object> stack, PSDebugLogHandler dh, int traceFlag)
+      throws PSEvaluationException {
+    Object value = stack.pop();
+    Object variable = stack.pop();
+
+    boolean result = makeComparable2(variable, value, opCode);
+
+    stack.push(String.valueOf(result));
+
+    // trace the result
+    if (dh != null && dh.isTraceEnabled(traceFlag)) {
+      Object[] args = {variable, getStringOperator(opCode), value, result};
+      dh.printTrace(traceFlag, args);
+    }
+  }
+
+  /** Evaluate an AND / OR boolean operator against the top two stack values. */
+  private void applyBooleanOperator(
+      int opCode, Stack<Object> stack, PSDebugLogHandler dh, int traceFlag) {
+    // only two booleans should be in the stack
+    String popStringOne = (String) stack.pop();
+    String popStringTwo = (String) stack.pop();
+
+    boolean popBoolOne = Boolean.parseBoolean(popStringOne);
+    boolean popBoolTwo = Boolean.parseBoolean(popStringTwo);
+
+    boolean result;
+    if (opCode == OPCODE_AND) result = (popBoolOne && popBoolTwo);
+    else result = (popBoolOne || popBoolTwo);
+
+    stack.push(String.valueOf(result));
+
+    // trace the result
+    if (dh != null && dh.isTraceEnabled(traceFlag)) {
+      Object[] args = {popStringOne, getStringOperator(opCode), popStringTwo, result};
+      dh.printTrace(traceFlag, args);
+    }
   }
 
   /**
@@ -325,73 +342,122 @@ public class PSConditionalEvaluator {
     if (m_backEndColNames == null) m_backEndColNames = new ArrayList<>();
 
     // verify we have the correct collection type
-    if (!com.percussion.design.objectstore.PSConditional.class.isAssignableFrom(
-        conds.getMemberClassType())) {
-      throw new IllegalArgumentException(
-          "coll bad content type, Conditional Handler: " + conds.getMemberClassName());
-    }
+    validateConditionalCollectionType(conds);
 
     /* tokenize the conditionals for fast execution
      * (create appropriate PSConditionalToken objects)
      */
     m_tokens = new java.util.ArrayList<>();
 
-    PSConditionalToken condToken;
     PSConditionalToken condTokenAND = new PSConditionalToken(OPCODE_AND);
     PSConditionalToken condTokenOR = new PSConditionalToken(OPCODE_OR);
 
-    PSConditional cur; // with attributes: variable_name, operator, value, boolean
     String opBool = null;
     int preBoolType = 0;
     int orCount = 0;
-    int intOp = 0;
     for (int i = 0; i < conds.size(); i++) {
-      cur = (PSConditional) conds.get(i);
-
-      IPSReplacementValue condVar = cur.getVariable();
-      condToken = new PSConditionalToken(condVar); // var_name attribute
-      if (condVar instanceof PSBackEndColumn) {
-        m_backEndColNames.add(((PSBackEndColumn) condVar).getColumn());
-      }
-      m_tokens.add(condToken);
-
-      intOp = intOpBool(cur.getOperator());
-      if (!cur.isUnary()) {
-        if (cur.getValue() == null) {
-          String arg = "null";
-          throw new PSEvaluationException(DataErrorCodes.UNKNOWN_OPCODE_LOAD_TYPE, arg);
-        }
-
-        condToken = new PSConditionalToken(cur.getValue()); // value attribute
-        m_tokens.add(condToken);
-      }
-
-      condToken = new PSConditionalToken(intOp);
-      m_tokens.add(condToken);
+      PSConditional cur = (PSConditional) conds.get(i);
+      appendConditionalTokens(cur);
 
       opBool = cur.getBoolean();
-
       if (i == 0) {
         preBoolType = intOpBool(opBool);
         continue;
       }
 
-      if (preBoolType == OPCODE_AND) {
-        m_tokens.add(condTokenAND);
-        preBoolType = intOpBool(opBool);
-      } else if (preBoolType == OPCODE_OR) {
-        if (opBool.length() == 0) { // reach the last one
-          m_tokens.add(condTokenOR);
-        } else { // opBool.equals(cur.OPBOOL_OR) || opBool.equals(cur.OPBOOL_AND)
-          orCount += 1;
-          preBoolType = intOpBool(opBool);
-        }
-      }
+      BooleanJoinState joinState =
+          appendBooleanJoin(preBoolType, orCount, opBool, condTokenAND, condTokenOR);
+      preBoolType = joinState.preBoolType();
+      orCount = joinState.orCount();
     }
 
+    appendTrailingOrTokens(orCount, condTokenOR);
+  }
+
+  /** Verify the collection member type is compatible with PSConditional. */
+  private static void validateConditionalCollectionType(PSCollection conds) {
+    if (!PSConditional.class.isAssignableFrom(conds.getMemberClassType())) {
+      throw new IllegalArgumentException(
+          "coll bad content type, Conditional Handler: " + conds.getMemberClassName());
+    }
+  }
+
+  /** Append the variable, optional value, and operator tokens for one conditional. */
+  private void appendConditionalTokens(PSConditional cur) throws PSEvaluationException {
+    IPSReplacementValue condVar = cur.getVariable();
+    PSConditionalToken condToken = new PSConditionalToken(condVar); // var_name attribute
+    if (condVar instanceof PSBackEndColumn) {
+      m_backEndColNames.add(((PSBackEndColumn) condVar).getColumn());
+    }
+    m_tokens.add(condToken);
+
+    int intOp = intOpBool(cur.getOperator());
+    if (!cur.isUnary()) {
+      if (cur.getValue() == null) {
+        String arg = "null";
+        throw new PSEvaluationException(DataErrorCodes.UNKNOWN_OPCODE_LOAD_TYPE, arg);
+      }
+
+      condToken = new PSConditionalToken(cur.getValue()); // value attribute
+      m_tokens.add(condToken);
+    }
+
+    condToken = new PSConditionalToken(intOp);
+    m_tokens.add(condToken);
+  }
+
+  /** Append the AND/OR join token(s) implied by the previous conditional's boolean operator. */
+  private BooleanJoinState appendBooleanJoin(
+      int preBoolType,
+      int orCount,
+      String opBool,
+      PSConditionalToken condTokenAND,
+      PSConditionalToken condTokenOR) {
+    if (preBoolType == OPCODE_AND) {
+      m_tokens.add(condTokenAND);
+      return new BooleanJoinState(intOpBool(opBool), orCount);
+    }
+    if (preBoolType == OPCODE_OR) {
+      if (opBool.length() == 0) { // reach the last one
+        m_tokens.add(condTokenOR);
+        return new BooleanJoinState(preBoolType, orCount);
+      }
+      // opBool.equals(cur.OPBOOL_OR) || opBool.equals(cur.OPBOOL_AND)
+      return new BooleanJoinState(intOpBool(opBool), orCount + 1);
+    }
+    return new BooleanJoinState(preBoolType, orCount);
+  }
+
+  /** Append the deferred OR tokens for chained OR-joined conditionals. */
+  private void appendTrailingOrTokens(int orCount, PSConditionalToken condTokenOR) {
     for (int i = 0; i < orCount; i++) {
       m_tokens.add(condTokenOR);
     }
+  }
+
+  /** Updated boolean-precedence state after appending a conditional join token. */
+  private record BooleanJoinState(int preBoolType, int orCount) {}
+
+  private static final Map<String, Integer> OP_TYPE_CODES = buildOpTypeCodes();
+
+  private static Map<String, Integer> buildOpTypeCodes() {
+    return Map.ofEntries(
+        Map.entry(PSConditional.OPTYPE_EQUALS, OPCODE_EQUALS),
+        Map.entry(PSConditional.OPTYPE_NOTEQUALS, OPCODE_NOTEQUALS),
+        Map.entry(PSConditional.OPTYPE_LESSTHAN, OPCODE_LESSTHAN),
+        Map.entry(PSConditional.OPTYPE_LESSTHANOREQUALS, OPCODE_LESSTHANOREQUALS),
+        Map.entry(PSConditional.OPTYPE_GREATERTHAN, OPCODE_GREATERTHAN),
+        Map.entry(PSConditional.OPTYPE_GREATERTHANOREQUALS, OPCODE_GREATERTHANOREQUALS),
+        Map.entry(PSConditional.OPTYPE_ISNULL, OPCODE_ISNULL),
+        Map.entry(PSConditional.OPTYPE_ISNOTNULL, OPCODE_ISNOTNULL),
+        Map.entry(PSConditional.OPTYPE_BETWEEN, OPCODE_BETWEEN),
+        Map.entry(PSConditional.OPTYPE_NOTBETWEEN, OPCODE_NOTBETWEEN),
+        Map.entry(PSConditional.OPTYPE_IN, OPCODE_IN),
+        Map.entry(PSConditional.OPTYPE_NOTIN, OPCODE_NOTIN),
+        Map.entry(PSConditional.OPTYPE_LIKE, OPCODE_LIKE),
+        Map.entry(PSConditional.OPTYPE_NOTLIKE, OPCODE_NOTLIKE),
+        Map.entry(PSConditional.OPBOOL_AND, OPCODE_AND),
+        Map.entry(PSConditional.OPBOOL_OR, OPCODE_OR));
   }
 
   /**
@@ -401,25 +467,10 @@ public class PSConditionalEvaluator {
    * @return an integer representing the operator
    */
   private int intOpBool(String opType) {
-    if (opType.equalsIgnoreCase(PSConditional.OPTYPE_EQUALS)) return OPCODE_EQUALS;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_NOTEQUALS)) return OPCODE_NOTEQUALS;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_LESSTHAN)) return OPCODE_LESSTHAN;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_LESSTHANOREQUALS))
-      return OPCODE_LESSTHANOREQUALS;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_GREATERTHAN)) return OPCODE_GREATERTHAN;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_GREATERTHANOREQUALS))
-      return OPCODE_GREATERTHANOREQUALS;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_ISNULL)) return OPCODE_ISNULL;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_ISNOTNULL)) return OPCODE_ISNOTNULL;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_BETWEEN)) return OPCODE_BETWEEN;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_NOTBETWEEN)) return OPCODE_NOTBETWEEN;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_IN)) return OPCODE_IN;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_NOTIN)) return OPCODE_NOTIN;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_LIKE)) return OPCODE_LIKE;
-    else if (opType.equalsIgnoreCase(PSConditional.OPTYPE_NOTLIKE)) return OPCODE_NOTLIKE;
-    else if (opType.equalsIgnoreCase(PSConditional.OPBOOL_AND)) return OPCODE_AND;
-    else if (opType.equalsIgnoreCase(PSConditional.OPBOOL_OR)) return OPCODE_OR;
-    else throw new IllegalArgumentException("Illegal op type: " + opType);
+    for (Map.Entry<String, Integer> entry : OP_TYPE_CODES.entrySet()) {
+      if (opType.equalsIgnoreCase(entry.getKey())) return entry.getValue();
+    }
+    throw new IllegalArgumentException("Illegal op type: " + opType);
   }
 
   /**
@@ -686,151 +737,171 @@ public class PSConditionalEvaluator {
    */
   private static boolean makeComparable2Lists(
       List<Object> leftList, List<Object> rightList, int opCode) throws PSEvaluationException {
-    int leftListSize = leftList.size();
-    Iterator<Object> itLeft = leftList.iterator();
-
-    int rightListSize = rightList.size();
-    Iterator<Object> itRight = rightList.iterator();
-
     switch (opCode) {
       case OPCODE_EQUALS:
-        {
-          if (leftList.isEmpty() && rightList.isEmpty()) return true;
-
-          if (leftListSize != rightListSize) return false; // they can't be equal
-
-          // compare one to one
-          while (itLeft.hasNext() && itRight.hasNext())
-            if (!makeComparable2Obj(itLeft.next(), itRight.next(), opCode))
-              return false; // at least one is not the same
-
-          // none are different - all are the same
-          return true;
-        }
+        return listsEqual(leftList, rightList);
       case OPCODE_NOTEQUALS:
-        {
-          if (leftList.isEmpty() && rightList.isEmpty()) return false; // empty is equal to empty
-
-          if (leftListSize != rightListSize)
-            return true; // one has more items then the other - not equal
-
-          // compare one to one
-          while (itLeft.hasNext() && itRight.hasNext())
-            if (!makeComparable2Obj(itLeft.next(), itRight.next(), opCode))
-              return true; // at least one is not the same
-
-          // all are the same
-          return false;
-        }
+        return listsNotEqual(leftList, rightList);
       case OPCODE_LESSTHAN:
       case OPCODE_LESSTHANOREQUALS:
       case OPCODE_GREATERTHAN:
       case OPCODE_GREATERTHANOREQUALS:
-        {
-          if ((leftList.isEmpty() || rightList.isEmpty())
-              || (leftListSize > 1 && rightListSize > 1)) {
-            // empty collections or both collections with more then one
-            // item are considered illegal for any of these operands.
-            Object[] args = {
-              leftList.getClass().getName(), "" + opCode, rightList.getClass().getName()
-            };
-
-            throw new PSEvaluationException(DataErrorCodes.WRONG_DATA_COMPARISON, args);
-          }
-
-          // compare one by one joining individual results by AND operand
-          while (itLeft.hasNext()) {
-            Object leftObj = itLeft.next();
-
-            itRight = rightList.iterator();
-
-            while (itRight.hasNext()) {
-              if (!makeComparable2Obj(leftObj, itRight.next(), opCode)) return false;
-            }
-          }
-
-          return true;
-        }
+        return compareOrderedLists(leftList, rightList, opCode);
       case OPCODE_ISNULL:
-        {
-          return leftList.isEmpty() || itLeft.next() == null;
-        }
+        return leftList.isEmpty() || leftList.iterator().next() == null;
       case OPCODE_ISNOTNULL:
-        {
-          return !leftList.isEmpty() && itLeft.next() != null;
-        }
+        return !leftList.isEmpty() && leftList.iterator().next() != null;
       case OPCODE_BETWEEN:
       case OPCODE_NOTBETWEEN:
-        {
-          if (leftListSize == 1 && rightListSize == 2) {
-            return makeComparable2Obj(itLeft.next(), rightList, opCode);
-          } else {
-            Object[] args = {
-              leftList.getClass().getName(), "" + opCode, rightList.getClass().getName()
-            };
-
-            throw new PSEvaluationException(DataErrorCodes.WRONG_DATA_COMPARISON, args);
-          }
-        }
+        return compareBetweenLists(leftList, rightList, opCode);
       case OPCODE_IN:
-        {
-          if (leftList.isEmpty() && rightList.isEmpty()) return true; // empty is IN empty
-
-          while (itLeft.hasNext()) {
-            if (!makeComparable2Obj(itLeft.next(), rightList, opCode))
-              return false; // one from the left is not IN the right
-          }
-
-          return true; // all from the left are IN the right
-        }
       case OPCODE_NOTIN:
-        {
-          if (leftList.isEmpty() && rightList.isEmpty()) return false; // empty is IN empty
-
-          while (itLeft.hasNext()) {
-            if (!makeComparable2Obj(itLeft.next(), rightList, opCode))
-              return false; // at least one is IN
-          }
-
-          return true; // none from the left are in the right
-        }
+        return listInList(leftList, rightList, opCode);
       case OPCODE_LIKE:
-        {
-          if (leftList.isEmpty() && rightList.isEmpty())
-            return true; // both are empty - they are LIKE
-
-          while (itLeft.hasNext()) {
-            Object leftObj = itLeft.next();
-
-            itRight = rightList.iterator();
-
-            while (itRight.hasNext())
-              if (makeComparable2Obj(leftObj, itRight.next(), opCode))
-                return true; // one is LIKE - left is LIKE right
-          }
-
-          return false; // none are like
-        }
+        return listLikeList(leftList, rightList, opCode);
       case OPCODE_NOTLIKE:
-        {
-          if (leftList.isEmpty() && rightList.isEmpty())
-            return false; // both are empty - empty is LIKE empty
-
-          while (itLeft.hasNext()) {
-            Object leftObj = itLeft.next();
-
-            itRight = rightList.iterator();
-
-            while (itRight.hasNext())
-              if (!makeComparable2Obj(leftObj, itRight.next(), opCode))
-                return false; // one is LIKE - left is LIKE right
-          }
-
-          return true; // none are like
-        }
+        return listNotLikeList(leftList, rightList, opCode);
       default:
         throw new PSEvaluationException(DataErrorCodes.WRONG_OPERATOR_USAGE);
     }
+  }
+
+  /** Build the shared WRONG_DATA_COMPARISON exception for incompatible list operands. */
+  private static PSEvaluationException invalidListComparison(
+      List<Object> leftList, List<Object> rightList, int opCode) {
+    Object[] args = {leftList.getClass().getName(), "" + opCode, rightList.getClass().getName()};
+    return new PSEvaluationException(DataErrorCodes.WRONG_DATA_COMPARISON, args);
+  }
+
+  /** EQUALS for two lists: empty-empty is true, mismatched sizes are false, else one-to-one. */
+  private static boolean listsEqual(List<Object> leftList, List<Object> rightList)
+      throws PSEvaluationException {
+    if (leftList.isEmpty() && rightList.isEmpty()) return true;
+
+    if (leftList.size() != rightList.size()) return false; // they can't be equal
+
+    Iterator<Object> itLeft = leftList.iterator();
+    Iterator<Object> itRight = rightList.iterator();
+    while (itLeft.hasNext() && itRight.hasNext()) {
+      if (!makeComparable2Obj(itLeft.next(), itRight.next(), OPCODE_EQUALS)) {
+        return false; // at least one is not the same
+      }
+    }
+
+    // none are different - all are the same
+    return true;
+  }
+
+  /** NOTEQUALS for two lists: empty-empty is false, mismatched sizes are true, else one-to-one. */
+  private static boolean listsNotEqual(List<Object> leftList, List<Object> rightList)
+      throws PSEvaluationException {
+    if (leftList.isEmpty() && rightList.isEmpty()) return false; // empty is equal to empty
+
+    if (leftList.size() != rightList.size()) {
+      return true; // one has more items then the other - not equal
+    }
+
+    Iterator<Object> itLeft = leftList.iterator();
+    Iterator<Object> itRight = rightList.iterator();
+    while (itLeft.hasNext() && itRight.hasNext()) {
+      if (!makeComparable2Obj(itLeft.next(), itRight.next(), OPCODE_NOTEQUALS)) {
+        return true; // at least one is not the same
+      }
+    }
+
+    // all are the same
+    return false;
+  }
+
+  /** Ordered comparisons reject empty lists and lists that both have more than one item. */
+  private static boolean compareOrderedLists(
+      List<Object> leftList, List<Object> rightList, int opCode) throws PSEvaluationException {
+    if ((leftList.isEmpty() || rightList.isEmpty())
+        || (leftList.size() > 1 && rightList.size() > 1)) {
+      // empty collections or both collections with more then one
+      // item are considered illegal for any of these operands.
+      throw invalidListComparison(leftList, rightList, opCode);
+    }
+
+    // compare one by one joining individual results by AND operand
+    Iterator<Object> itLeft = leftList.iterator();
+    while (itLeft.hasNext()) {
+      Object leftObj = itLeft.next();
+      Iterator<Object> itRight = rightList.iterator();
+      while (itRight.hasNext()) {
+        if (!makeComparable2Obj(leftObj, itRight.next(), opCode)) return false;
+      }
+    }
+
+    return true;
+  }
+
+  /** BETWEEN / NOTBETWEEN require exactly one left item and two right items. */
+  private static boolean compareBetweenLists(
+      List<Object> leftList, List<Object> rightList, int opCode) throws PSEvaluationException {
+    if (leftList.size() == 1 && rightList.size() == 2) {
+      return makeComparable2Obj(leftList.iterator().next(), rightList, opCode);
+    }
+    throw invalidListComparison(leftList, rightList, opCode);
+  }
+
+  /** IN / NOTIN: every left element is compared against the whole right list. */
+  private static boolean listInList(List<Object> leftList, List<Object> rightList, int opCode)
+      throws PSEvaluationException {
+    if (leftList.isEmpty() && rightList.isEmpty()) {
+      return opCode == OPCODE_IN; // empty is IN empty, but empty is not NOT IN empty
+    }
+
+    Iterator<Object> itLeft = leftList.iterator();
+    while (itLeft.hasNext()) {
+      if (!makeComparable2Obj(itLeft.next(), rightList, opCode)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  /** LIKE pair-wise search: true if any left/right pair matches. */
+  private static boolean listLikeList(List<Object> leftList, List<Object> rightList, int opCode)
+      throws PSEvaluationException {
+    if (leftList.isEmpty() && rightList.isEmpty()) {
+      return true; // both are empty - they are LIKE
+    }
+
+    Iterator<Object> itLeft = leftList.iterator();
+    while (itLeft.hasNext()) {
+      Object leftObj = itLeft.next();
+      Iterator<Object> itRight = rightList.iterator();
+      while (itRight.hasNext()) {
+        if (makeComparable2Obj(leftObj, itRight.next(), opCode)) {
+          return true; // one is LIKE - left is LIKE right
+        }
+      }
+    }
+
+    return false; // none are like
+  }
+
+  /** NOTLIKE pair-wise search: false if any left/right pair matches. */
+  private static boolean listNotLikeList(List<Object> leftList, List<Object> rightList, int opCode)
+      throws PSEvaluationException {
+    if (leftList.isEmpty() && rightList.isEmpty()) {
+      return false; // both are empty - empty is LIKE empty
+    }
+
+    Iterator<Object> itLeft = leftList.iterator();
+    while (itLeft.hasNext()) {
+      Object leftObj = itLeft.next();
+      Iterator<Object> itRight = rightList.iterator();
+      while (itRight.hasNext()) {
+        if (!makeComparable2Obj(leftObj, itRight.next(), opCode)) {
+          return false; // one matches left
+        }
+      }
+    }
+
+    return true; // none are like
   }
 
   /**
@@ -1248,47 +1319,81 @@ public class PSConditionalEvaluator {
     validateBetweenSetSize(opCode, setSize, leftName, rightName);
 
     if ((opCode == OPCODE_IN) || (opCode == OPCODE_NOTIN)) {
-      for (int i = 0; i < numSet.size(); i++) {
-        try {
-          PSLiteral lit = (PSLiteral) numSet.get(i);
-          // A null/empty element (DB null is "") can never equal a numeric/date
-          // left value; skip it before the date-conversion branch (which would
-          // otherwise try to parse "" as a date and abort) so membership still
-          // evaluates against the remaining elements (e.g. date IN [null, date]).
-          if ((lit instanceof PSTextLiteral)
-              && ((PSTextLiteral) lit).getText().isEmpty()
-              && !(left instanceof String)) {
-            continue;
-          }
-          if (convertTextLiteralToDate) {
-            Object obj;
-            obj = lit;
-            // Heterogeneous sets may hold non-text elements even when conversion to date is
-            // requested for text elements; never cast unchecked.
-            if (lit instanceof PSTextLiteral) {
-              String str = ((PSTextLiteral) lit).getText();
-              try {
-                Date d = dateFormat.parse(str);
-                obj = d;
-              } catch (Exception ignore) {
-                // If this fails, let it fall through to the data converter
-                // to attempt the comparison.
-              }
-            }
-            if (PSDataConverter.compare(left, obj) == 0) return (opCode == OPCODE_IN);
-
-          } else {
-            if (PSDataConverter.compare(left, numSet.get(i)) == 0) return (opCode == OPCODE_IN);
-          }
-        } catch (IllegalArgumentException e) {
-          throw new PSEvaluationException(0, e.getLocalizedMessage());
-        }
-      }
-      return (opCode == OPCODE_NOTIN);
+      return compareNumericSetMembership(
+          opCode, left, numSet, convertTextLiteralToDate, dateFormat);
     }
 
-    //  It's a between
-    int return1, return2;
+    return compareNumericSetBetween(opCode, left, numSet, convertTextLiteralToDate, dateFormat);
+  }
+
+  /** IN / NOTIN over a numeric/date literal set. */
+  private static boolean compareNumericSetMembership(
+      int opCode,
+      Object left,
+      PSLiteralSet numSet,
+      boolean convertTextLiteralToDate,
+      FastDateFormat dateFormat)
+      throws PSEvaluationException {
+    for (int i = 0; i < numSet.size(); i++) {
+      try {
+        if (numericSetElementMatches(left, numSet.get(i), convertTextLiteralToDate, dateFormat)) {
+          return (opCode == OPCODE_IN);
+        }
+      } catch (IllegalArgumentException e) {
+        throw new PSEvaluationException(0, e.getLocalizedMessage());
+      }
+    }
+    return (opCode == OPCODE_NOTIN);
+  }
+
+  /** Whether one numeric/date literal set element matches the left operand. */
+  private static boolean numericSetElementMatches(
+      Object left, Object element, boolean convertTextLiteralToDate, FastDateFormat dateFormat) {
+    PSLiteral lit = (PSLiteral) element;
+    // A null/empty element (DB null is "") can never equal a numeric/date
+    // left value; skip it before the date-conversion branch (which would
+    // otherwise try to parse "" as a date and abort) so membership still
+    // evaluates against the remaining elements (e.g. date IN [null, date]).
+    if ((lit instanceof PSTextLiteral)
+        && ((PSTextLiteral) lit).getText().isEmpty()
+        && !(left instanceof String)) {
+      return false;
+    }
+    if (convertTextLiteralToDate) {
+      Object obj = parseTextLiteralAsDate(lit, dateFormat);
+      return PSDataConverter.compare(left, obj) == 0;
+    }
+    return PSDataConverter.compare(left, element) == 0;
+  }
+
+  /**
+   * Parse a text literal element as a date; non-text elements and parse failures fall through
+   * unchanged to the data converter.
+   */
+  private static Object parseTextLiteralAsDate(Object lit, FastDateFormat dateFormat) {
+    if (!(lit instanceof PSTextLiteral)) return lit;
+    // Heterogeneous sets may hold non-text elements even when conversion to date is
+    // requested for text elements; never cast unchecked.
+    String str = ((PSTextLiteral) lit).getText();
+    try {
+      return dateFormat.parse(str);
+    } catch (Exception ignore) {
+      // If this fails, let it fall through to the data converter
+      // to attempt the comparison.
+      return lit;
+    }
+  }
+
+  /** BETWEEN / NOTBETWEEN over a two-item numeric/date literal set. */
+  private static boolean compareNumericSetBetween(
+      int opCode,
+      Object left,
+      PSLiteralSet numSet,
+      boolean convertTextLiteralToDate,
+      FastDateFormat dateFormat)
+      throws PSEvaluationException {
+    int return1;
+    int return2;
     Object obj1 = convertTextBound(numSet.get(0), convertTextLiteralToDate, dateFormat);
     Object obj2 = convertTextBound(numSet.get(1), convertTextLiteralToDate, dateFormat);
 
@@ -1299,14 +1404,18 @@ public class PSConditionalEvaluator {
       throw new PSEvaluationException(0, e.getLocalizedMessage());
     }
 
-    if (((return1 < 0) && (return2 > 0))
+    if (isInsideBetweenBounds(return1, return2)) {
+      return (opCode == OPCODE_BETWEEN);
+    }
+    return (opCode == OPCODE_NOTBETWEEN);
+  }
+
+  /** Whether comparison results place the left operand inside the two bounds. */
+  private static boolean isInsideBetweenBounds(int return1, int return2) {
+    return ((return1 < 0) && (return2 > 0))
         || ((return1 > 0) && (return2 < 0))
         || (return1 == 0)
-        || (return2 == 0)) {
-      return (opCode == OPCODE_BETWEEN);
-    } else {
-      return (opCode == OPCODE_NOTBETWEEN);
-    }
+        || (return2 == 0);
   }
 
   /** Ensure the operator is one that compares against a numeric/date literal set. */

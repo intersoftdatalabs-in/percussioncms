@@ -17,21 +17,25 @@
 
 package com.percussion.data;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.design.objectstore.PSConditional;
 import com.percussion.design.objectstore.PSDateLiteral;
 import com.percussion.design.objectstore.PSDisplayTextLiteral;
 import com.percussion.design.objectstore.PSLiteralSet;
 import com.percussion.design.objectstore.PSNumericLiteral;
 import com.percussion.design.objectstore.PSTextLiteral;
 import com.percussion.error.PSEvaluationException;
+import com.percussion.util.PSCollection;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.text.DecimalFormat;
 import java.util.Date;
+import java.util.List;
 import org.apache.commons.lang3.time.FastDateFormat;
 import org.junit.jupiter.api.Test;
 
@@ -286,6 +290,69 @@ class PSConditionalEvaluatorBehaviorTest {
             PSConditionalEvaluator.OPCODE_NOTBETWEEN, "1990.01.01", parseableSet, format));
   }
 
+  @Test
+  void intOpBoolMapsEveryConditionalOperator() throws Exception {
+    assertEquals(PSConditionalEvaluator.OPCODE_EQUALS, intOpBool(PSConditional.OPTYPE_EQUALS));
+    assertEquals(PSConditionalEvaluator.OPCODE_NOTEQUALS, intOpBool(PSConditional.OPTYPE_NOTEQUALS));
+    assertEquals(PSConditionalEvaluator.OPCODE_LESSTHAN, intOpBool(PSConditional.OPTYPE_LESSTHAN));
+    assertEquals(
+        PSConditionalEvaluator.OPCODE_LESSTHANOREQUALS,
+        intOpBool(PSConditional.OPTYPE_LESSTHANOREQUALS));
+    assertEquals(
+        PSConditionalEvaluator.OPCODE_GREATERTHAN, intOpBool(PSConditional.OPTYPE_GREATERTHAN));
+    assertEquals(
+        PSConditionalEvaluator.OPCODE_GREATERTHANOREQUALS,
+        intOpBool(PSConditional.OPTYPE_GREATERTHANOREQUALS));
+    assertEquals(PSConditionalEvaluator.OPCODE_ISNULL, intOpBool(PSConditional.OPTYPE_ISNULL));
+    assertEquals(PSConditionalEvaluator.OPCODE_ISNOTNULL, intOpBool(PSConditional.OPTYPE_ISNOTNULL));
+    assertEquals(PSConditionalEvaluator.OPCODE_BETWEEN, intOpBool(PSConditional.OPTYPE_BETWEEN));
+    assertEquals(
+        PSConditionalEvaluator.OPCODE_NOTBETWEEN, intOpBool(PSConditional.OPTYPE_NOTBETWEEN));
+    assertEquals(PSConditionalEvaluator.OPCODE_IN, intOpBool(PSConditional.OPTYPE_IN));
+    assertEquals(PSConditionalEvaluator.OPCODE_NOTIN, intOpBool(PSConditional.OPTYPE_NOTIN));
+    assertEquals(PSConditionalEvaluator.OPCODE_LIKE, intOpBool(PSConditional.OPTYPE_LIKE));
+    assertEquals(PSConditionalEvaluator.OPCODE_NOTLIKE, intOpBool(PSConditional.OPTYPE_NOTLIKE));
+    assertEquals(PSConditionalEvaluator.OPCODE_AND, intOpBool(PSConditional.OPBOOL_AND));
+    assertEquals(PSConditionalEvaluator.OPCODE_OR, intOpBool(PSConditional.OPBOOL_OR));
+
+    // lookup remains case-insensitive
+    assertEquals(
+        PSConditionalEvaluator.OPCODE_BETWEEN, intOpBool(PSConditional.OPTYPE_BETWEEN.toLowerCase()));
+
+    assertThrows(IllegalArgumentException.class, () -> intOpBool("no-such-operator"));
+  }
+
+  @Test
+  void tokenizeRejectsWrongCollectionMemberType() {
+    PSCollection<Object> wrong = new PSCollection<>(String.class);
+    wrong.add("not-a-conditional");
+    IllegalArgumentException error =
+        assertThrows(IllegalArgumentException.class, () -> new PSConditionalEvaluator(wrong));
+    assertTrue(error.getMessage().contains("coll bad content type, Conditional Handler: "));
+  }
+
+  @Test
+  void emptyListPairMembershipAndBetweenShape() throws Exception {
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            List.of(), List.of(), PSConditionalEvaluator.OPCODE_IN));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            List.of(), List.of(), PSConditionalEvaluator.OPCODE_NOTIN));
+    assertTrue(
+        PSConditionalEvaluator.makeComparable2(
+            List.of(), List.of(), PSConditionalEvaluator.OPCODE_EQUALS));
+    assertFalse(
+        PSConditionalEvaluator.makeComparable2(
+            List.of(), List.of(), PSConditionalEvaluator.OPCODE_NOTEQUALS));
+
+    assertThrows(
+        PSEvaluationException.class,
+        () ->
+            PSConditionalEvaluator.makeComparable2(
+                List.of("a"), List.of("b"), PSConditionalEvaluator.OPCODE_BETWEEN));
+  }
+
   private static PSLiteralSet numericSet(long... values) {
     PSLiteralSet set = new PSLiteralSet(PSNumericLiteral.class);
     DecimalFormat format = new DecimalFormat();
@@ -293,6 +360,18 @@ class PSConditionalEvaluatorBehaviorTest {
       set.add(new PSNumericLiteral(new BigDecimal(value), format));
     }
     return set;
+  }
+
+  private static int intOpBool(String opType) throws Exception {
+    PSCollection<PSConditional> empty = new PSCollection<>(PSConditional.class);
+    PSConditionalEvaluator evaluator = new PSConditionalEvaluator(empty);
+    Method method = PSConditionalEvaluator.class.getDeclaredMethod("intOpBool", String.class);
+    method.setAccessible(true);
+    try {
+      return (Integer) method.invoke(evaluator, opType);
+    } catch (InvocationTargetException e) {
+      throw unwrap(e);
+    }
   }
 
   private static boolean makeComparable2Obj(Object left, Object right, int opCode) throws Exception {
