@@ -44,6 +44,18 @@
  *       {@code PsAaSnippet} / {@code PsAaSlot} PSAAObjectId ids, and the
  *       per-hit {@code data-assembly-content-id} owner on painted inline
  *       field nodes (snippet fields commit to their snippet item).</li>
+ *   <li>Host-to-canvas envelopes ({@code host/select}, {@code host/hover},
+ *       {@code host/viewport}, {@code host/inline-ack}) are validated with
+ *       the same strict origin/source/channel checks (#9487): selection and
+ *       hover mirror onto the annotated node with
+ *       {@code data-perc-canvas-selected} / {@code data-perc-canvas-hovered}
+ *       attributes plus matching CSS classes (and an injected highlight
+ *       stylesheet), never clobbering each other; the viewport preset lands
+ *       on {@code document.documentElement} as {@code data-perc-viewport-*}
+ *       dataset attributes and {@code --perc-viewport-*} CSS custom
+ *       properties. Malformed or untrusted envelopes are ignored, and
+ *       {@code dispose()} removes every highlight, viewport marker, and
+ *       listener the bridge installed.</li>
  * </ul>
  */
 
@@ -52,9 +64,43 @@ import {
   CANVAS_PROTOCOL_VERSION,
   normalizeOrigin,
 } from "./canvasProtocol";
+import { VIEWPORT_PRESETS } from "./viewportPresets";
 
 /** Global handle key the injected bridge stores on the frame window. */
 export const CANVAS_SENDER_BRIDGE_GLOBAL = "__percCanvasSenderBridge";
+
+/**
+ * Attribute + CSS class the bridge stamps on the annotated node matching a
+ * validated {@code host/select} envelope (#9487). A {@code null} target
+ * clears the previous stamp instead.
+ */
+export const CANVAS_HOST_SELECTED_ATTRIBUTE = "data-perc-canvas-selected";
+export const CANVAS_HOST_SELECTED_CLASS = "perc-canvas-selected";
+
+/**
+ * Attribute + CSS class mirroring a validated {@code host/hover} envelope
+ * (#9487). Independent of the selection stamp: hover never clears or
+ * replaces the selected node.
+ */
+export const CANVAS_HOST_HOVERED_ATTRIBUTE = "data-perc-canvas-hovered";
+export const CANVAS_HOST_HOVERED_CLASS = "perc-canvas-hovered";
+
+/** Attribute marking the bridge-injected highlight stylesheet element. */
+export const CANVAS_HOST_HIGHLIGHT_STYLE_ATTRIBUTE =
+  "data-perc-canvas-host-highlight";
+
+/**
+ * {@code document.documentElement} dataset attributes + CSS custom
+ * properties carrying the latest validated {@code host/viewport} envelope
+ * (#9487), so preview documents can react to the host viewport preset.
+ */
+export const CANVAS_HOST_VIEWPORT_PRESET_ATTRIBUTE =
+  "data-perc-viewport-preset";
+export const CANVAS_HOST_VIEWPORT_WIDTH_ATTRIBUTE = "data-perc-viewport-width";
+export const CANVAS_HOST_VIEWPORT_HEIGHT_ATTRIBUTE =
+  "data-perc-viewport-height";
+export const CANVAS_HOST_VIEWPORT_WIDTH_PROPERTY = "--perc-viewport-width";
+export const CANVAS_HOST_VIEWPORT_HEIGHT_PROPERTY = "--perc-viewport-height";
 
 /** Selector marking an injected sender-bridge script element. */
 export const CANVAS_SENDER_BRIDGE_SCRIPT_SELECTOR =
@@ -142,10 +188,26 @@ export function buildCanvasSenderBridgeScript(
     version: CANVAS_PROTOCOL_VERSION,
     targetOrigin: normalizedTarget,
     slots: normalizeSlotHints(slots),
+    viewportPresets: {
+      desktop: VIEWPORT_PRESETS.desktop,
+      tablet: VIEWPORT_PRESETS.tablet,
+      mobile: VIEWPORT_PRESETS.mobile,
+      custom: { id: "custom", width: 0 },
+    },
   }).replace(/</g, "\\u003c");
   return `(function () {
   "use strict";
   var GLOBAL_KEY = ${JSON.stringify(CANVAS_SENDER_BRIDGE_GLOBAL)};
+  var SELECTED_ATTR = ${JSON.stringify(CANVAS_HOST_SELECTED_ATTRIBUTE)};
+  var SELECTED_CLASS = ${JSON.stringify(CANVAS_HOST_SELECTED_CLASS)};
+  var HOVERED_ATTR = ${JSON.stringify(CANVAS_HOST_HOVERED_ATTRIBUTE)};
+  var HOVERED_CLASS = ${JSON.stringify(CANVAS_HOST_HOVERED_CLASS)};
+  var HIGHLIGHT_STYLE_ATTR = ${JSON.stringify(CANVAS_HOST_HIGHLIGHT_STYLE_ATTRIBUTE)};
+  var VIEWPORT_PRESET_ATTR = ${JSON.stringify(CANVAS_HOST_VIEWPORT_PRESET_ATTRIBUTE)};
+  var VIEWPORT_WIDTH_ATTR = ${JSON.stringify(CANVAS_HOST_VIEWPORT_WIDTH_ATTRIBUTE)};
+  var VIEWPORT_HEIGHT_ATTR = ${JSON.stringify(CANVAS_HOST_VIEWPORT_HEIGHT_ATTRIBUTE)};
+  var VIEWPORT_WIDTH_PROP = ${JSON.stringify(CANVAS_HOST_VIEWPORT_WIDTH_PROPERTY)};
+  var VIEWPORT_HEIGHT_PROP = ${JSON.stringify(CANVAS_HOST_VIEWPORT_HEIGHT_PROPERTY)};
   var config = ${configJson};
 
   function normalizeOrigin(value) {
@@ -191,6 +253,10 @@ export function buildCanvasSenderBridgeScript(
   var pendingInlineKeys = {};
   var inlineFocusValues = {};
   var lastDropTargetKey = "";
+  var selectedHostEls = [];
+  var hoveredHostEls = [];
+  var hostHighlightStyleEl = null;
+  var hostViewportApplied = false;
   var handle = null;
 
   function listen(target, type, handler, capture) {
@@ -206,6 +272,9 @@ export function buildCanvasSenderBridgeScript(
     }
     lastDropTargetKey = "";
     removeInlineAck();
+    clearAllHostHighlights();
+    clearHostViewport();
+    removeHostHighlightStyle();
     while (listeners.length > 0) {
       var entry = listeners.pop();
       // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #9322; precedent #8957) — listener teardown is best-effort during iframe document unload/dispose; each listener removal is independent.
@@ -834,6 +903,291 @@ export function buildCanvasSenderBridgeScript(
     }
   }
 
+  function isRecord(value) {
+    return value != null && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function hasOnlyKeys(value, allowed) {
+    var keys = Object.keys(value);
+    for (var i = 0; i < keys.length; i++) {
+      if (allowed.indexOf(keys[i]) < 0) return false;
+    }
+    return true;
+  }
+
+  function isHostNonEmptyString(value) {
+    return typeof value === "string" && value.trim() !== "";
+  }
+
+  function isHostPositiveInt(value) {
+    return (
+      typeof value === "number" &&
+      isFinite(value) &&
+      Math.floor(value) === value &&
+      value > 0
+    );
+  }
+
+  function isValidHostTarget(target) {
+    if (target === null) return true;
+    if (!isRecord(target)) return false;
+    if (target.kind === "region") {
+      return (
+        hasOnlyKeys(target, ["kind", "regionId"]) &&
+        isHostNonEmptyString(target.regionId)
+      );
+    }
+    if (target.kind === "widget") {
+      return (
+        hasOnlyKeys(target, ["kind", "regionId", "widgetId"]) &&
+        isHostNonEmptyString(target.regionId) &&
+        isHostNonEmptyString(target.widgetId)
+      );
+    }
+    if (target.kind === "slot") {
+      return (
+        hasOnlyKeys(target, ["kind", "slotId", "relationshipId"]) &&
+        isHostPositiveInt(target.slotId) &&
+        (target.relationshipId === undefined ||
+          isHostPositiveInt(target.relationshipId))
+      );
+    }
+    if (target.kind === "field") {
+      return (
+        hasOnlyKeys(target, ["kind", "fieldName"]) &&
+        isHostNonEmptyString(target.fieldName)
+      );
+    }
+    return false;
+  }
+
+  function isValidSelectOrHoverPayload(payload) {
+    return (
+      isRecord(payload) &&
+      hasOnlyKeys(payload, ["target"]) &&
+      Object.prototype.hasOwnProperty.call(payload, "target") &&
+      isValidHostTarget(payload.target)
+    );
+  }
+
+  function isValidViewportPayload(payload) {
+    if (!isRecord(payload)) return false;
+    if (!hasOnlyKeys(payload, ["presetId", "width", "height"])) return false;
+    var presets = config.viewportPresets || {};
+    var preset = presets[payload.presetId];
+    if (!preset) return false;
+    if (
+      typeof payload.width !== "number" ||
+      !isFinite(payload.width) ||
+      Math.floor(payload.width) !== payload.width ||
+      payload.width < 320 ||
+      payload.width > 3840
+    ) {
+      return false;
+    }
+    if (payload.presetId !== "custom") {
+      if (payload.width !== preset.width) return false;
+      if (payload.height !== undefined && payload.height !== preset.height) {
+        return false;
+      }
+      return true;
+    }
+    if (payload.height !== undefined) {
+      if (
+        typeof payload.height !== "number" ||
+        !isFinite(payload.height) ||
+        Math.floor(payload.height) !== payload.height ||
+        payload.height < 200 ||
+        payload.height > 5000
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function resolvedTargetMatches(resolved, target) {
+    if (!resolved || !target || resolved.kind !== target.kind) return false;
+    if (target.kind === "region") {
+      return resolved.regionId === target.regionId;
+    }
+    if (target.kind === "widget") {
+      return (
+        resolved.regionId === target.regionId &&
+        resolved.widgetId === target.widgetId
+      );
+    }
+    if (target.kind === "slot") {
+      if (resolved.slotId !== target.slotId) return false;
+      // A less-specific host target (slot only) may stamp a node that
+      // resolves with a relationship id, and a slot-level node may stamp
+      // for a specific relationship target.
+      return (
+        target.relationshipId === undefined ||
+        resolved.relationshipId === undefined ||
+        resolved.relationshipId === target.relationshipId
+      );
+    }
+    return false;
+  }
+
+  function findHostTargetElements(target) {
+    var found = [];
+    if (!target || !doc || typeof doc.querySelectorAll !== "function") {
+      return found;
+    }
+    var candidates = doc.querySelectorAll(
+      "[data-region-id],[data-widget-id],[data-assembly-slot-id]," +
+        "[data-assembly-field],[data-perc-field],[data-field-name],[data-field]," +
+        ".PsAaSnippet,.PsAaSlot"
+    );
+    if (!candidates) return found;
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      var matched = false;
+      if (target.kind === "field") {
+        var inline = resolveInlineField(el);
+        matched =
+          !!inline && inline.el === el && inline.fieldName === target.fieldName;
+      } else {
+        matched = resolvedTargetMatches(resolveTarget(el), target);
+      }
+      if (matched && found.indexOf(el) < 0) found.push(el);
+    }
+    return found;
+  }
+
+  function stampHostElements(els, attrName, className) {
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el && typeof el.setAttribute === "function") {
+        el.setAttribute(attrName, "true");
+      }
+      if (
+        el &&
+        el.classList &&
+        typeof el.classList.add === "function"
+      ) {
+        el.classList.add(className);
+      }
+    }
+  }
+
+  function clearHostHighlight(kind) {
+    var els = kind === "select" ? selectedHostEls : hoveredHostEls;
+    var attrName = kind === "select" ? SELECTED_ATTR : HOVERED_ATTR;
+    var className = kind === "select" ? SELECTED_CLASS : HOVERED_CLASS;
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el && typeof el.removeAttribute === "function") {
+        el.removeAttribute(attrName);
+      }
+      if (
+        el &&
+        el.classList &&
+        typeof el.classList.remove === "function"
+      ) {
+        el.classList.remove(className);
+      }
+    }
+    if (kind === "select") {
+      selectedHostEls = [];
+    } else {
+      hoveredHostEls = [];
+    }
+  }
+
+  function clearAllHostHighlights() {
+    clearHostHighlight("select");
+    clearHostHighlight("hover");
+  }
+
+  function ensureHostHighlightStyle() {
+    if (hostHighlightStyleEl) return;
+    if (!doc || typeof doc.createElement !== "function") return;
+    var node = doc.createElement("style");
+    if (!node || typeof node.setAttribute !== "function") return;
+    node.setAttribute(HIGHLIGHT_STYLE_ATTR, "");
+    node.textContent =
+      "[" + SELECTED_ATTR + "=\\"true\\"],." + SELECTED_CLASS +
+      "{outline:3px solid #2563eb!important;outline-offset:2px;" +
+      "box-shadow:0 0 0 5px rgba(37,99,235,0.25)!important}" +
+      "[" + HOVERED_ATTR + "=\\"true\\"],." + HOVERED_CLASS +
+      "{outline:2px dashed #0e7490!important;outline-offset:2px}";
+    var mount = doc.head || doc.documentElement;
+    if (mount && typeof mount.appendChild === "function") {
+      mount.appendChild(node);
+      hostHighlightStyleEl = node;
+    }
+  }
+
+  function removeHostHighlightStyle() {
+    var node = hostHighlightStyleEl;
+    hostHighlightStyleEl = null;
+    if (node && node.parentNode) {
+      try {
+        node.parentNode.removeChild(node);
+      } catch (e) {
+        return;
+      }
+    }
+  }
+
+  function setHostHighlight(kind, target) {
+    clearHostHighlight(kind);
+    if (target == null) return;
+    var els = findHostTargetElements(target);
+    if (kind === "select") {
+      selectedHostEls = els;
+      stampHostElements(els, SELECTED_ATTR, SELECTED_CLASS);
+    } else {
+      hoveredHostEls = els;
+      stampHostElements(els, HOVERED_ATTR, HOVERED_CLASS);
+    }
+    if (els.length > 0) ensureHostHighlightStyle();
+  }
+
+  function clearHostViewport() {
+    if (!hostViewportApplied) return;
+    hostViewportApplied = false;
+    var root = doc ? doc.documentElement : null;
+    if (!root) return;
+    if (typeof root.removeAttribute === "function") {
+      root.removeAttribute(VIEWPORT_PRESET_ATTR);
+      root.removeAttribute(VIEWPORT_WIDTH_ATTR);
+      root.removeAttribute(VIEWPORT_HEIGHT_ATTR);
+    }
+    var style = root.style;
+    if (style && typeof style.removeProperty === "function") {
+      style.removeProperty(VIEWPORT_WIDTH_PROP);
+      style.removeProperty(VIEWPORT_HEIGHT_PROP);
+    }
+  }
+
+  function applyHostViewport(payload) {
+    var root = doc ? doc.documentElement : null;
+    if (!root) return;
+    if (typeof root.setAttribute === "function") {
+      root.setAttribute(VIEWPORT_PRESET_ATTR, payload.presetId);
+      root.setAttribute(VIEWPORT_WIDTH_ATTR, String(payload.width));
+      if (payload.height !== undefined) {
+        root.setAttribute(VIEWPORT_HEIGHT_ATTR, String(payload.height));
+      } else if (typeof root.removeAttribute === "function") {
+        root.removeAttribute(VIEWPORT_HEIGHT_ATTR);
+      }
+    }
+    var style = root.style;
+    if (style && typeof style.setProperty === "function") {
+      style.setProperty(VIEWPORT_WIDTH_PROP, payload.width + "px");
+      if (payload.height !== undefined) {
+        style.setProperty(VIEWPORT_HEIGHT_PROP, payload.height + "px");
+      } else if (typeof style.removeProperty === "function") {
+        style.removeProperty(VIEWPORT_HEIGHT_PROP);
+      }
+    }
+    hostViewportApplied = true;
+  }
+
   function onHostMessage(event) {
     if (!event) return;
     if (event.origin !== config.targetOrigin) return;
@@ -842,8 +1196,23 @@ export function buildCanvasSenderBridgeScript(
     if (!data || typeof data !== "object") return;
     if (data.channel !== config.channel || data.version !== config.version) return;
     if (data.direction !== "host->canvas") return;
-    if (data.type !== "host/inline-ack") return;
     var payload = data.payload;
+    if (data.type === "host/select") {
+      if (!isValidSelectOrHoverPayload(payload)) return;
+      setHostHighlight("select", payload.target);
+      return;
+    }
+    if (data.type === "host/hover") {
+      if (!isValidSelectOrHoverPayload(payload)) return;
+      setHostHighlight("hover", payload.target);
+      return;
+    }
+    if (data.type === "host/viewport") {
+      if (!isValidViewportPayload(payload)) return;
+      applyHostViewport(payload);
+      return;
+    }
+    if (data.type !== "host/inline-ack") return;
     if (!payload || typeof payload !== "object") return;
     if (typeof payload.fieldName !== "string" || !payload.fieldName) return;
     if (payload.status !== "saved" && payload.status !== "rejected") return;
