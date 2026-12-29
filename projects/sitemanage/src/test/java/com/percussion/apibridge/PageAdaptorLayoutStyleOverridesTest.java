@@ -525,6 +525,8 @@ class PageAdaptorLayoutStyleOverridesTest {
     // relocate the existing instance instead of failing "Cannot find
     // widget id ... on region sidebar".
     PSPage page = newPage(null, twoRegionBranches());
+    PSWidgetItem heroItem = page.getRegionBranches().getRegion("main").getWidgetItems().get(0);
+    heroItem.setProperties(new java.util.HashMap<>(Map.of("title", "Hello")));
     stubAssigneeEditablePage(page);
     stubSaveEcho();
 
@@ -558,6 +560,41 @@ class PageAdaptorLayoutStyleOverridesTest {
         branches.getRegion("sidebar").getWidgetItems().stream()
             .map(item -> item.getId())
             .toList());
+    // The relocated instance is the original configured widget, not a
+    // recreation from submitted id/type/name (#9370 Codex P1).
+    PSWidgetItem relocatedItem = branches.getRegion("sidebar").getWidgetItems().get(1);
+    assertEquals(heroItem, relocatedItem);
+    assertEquals("Hello", relocatedItem.getProperties().get("title"));
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_crossRegionMoveByIdBeatsNameCollision() throws Exception {
+    // #9370 Codex P2: destination already has a different widget named
+    // Hero (id 200, removed by omission); moving main's Hero (id 100)
+    // there must claim the id-100 instance, not the namesake.
+    PSPage page = newPage(null, twoRegionBranches());
+    PSWidgetItem heroItem = page.getRegionBranches().getRegion("main").getWidgetItems().get(0);
+    heroItem.setProperties(new java.util.HashMap<>(Map.of("title", "Mine")));
+    page.getRegionBranches().getRegion("sidebar").getWidgetItems().get(0).setName("Hero");
+    stubAssigneeEditablePage(page);
+    stubSaveEcho();
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            namedRegion("main"),
+            namedRegion("sidebar", overrideWidget("100", "Hero", WIDGET_DEF)));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    verify(pageService).save(saved.capture());
+    List<PSWidgetItem> sidebarWidgets =
+        saved.getValue().getRegionBranches().getRegion("sidebar").getWidgetItems();
+    assertEquals(1, sidebarWidgets.size());
+    assertEquals(heroItem, sidebarWidgets.get(0));
+    assertEquals("Mine", sidebarWidgets.get(0).getProperties().get("title"));
   }
 
   @Test

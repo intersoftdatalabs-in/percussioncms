@@ -388,7 +388,14 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
         for (Widget updateWidget : ApiUtils.orEmpty(updateRegion.getWidgets())) {
 
-          PSWidgetItem existingWidget = findWidget(existingInstances, updateWidget);
+          // ID-bearing submissions resolve exclusively by ID (#9370): a
+          // name match against a different instance in this region would
+          // claim the wrong widget (e.g. a removed namesake) and discard
+          // the submitted source instance.
+          PSWidgetItem existingWidget =
+              StringUtils.isNotEmpty(updateWidget.getId())
+                  ? findWidgetById(existingInstances, updateWidget.getId())
+                  : findWidget(existingInstances, updateWidget);
 
           if (existingWidget != null
               && StringUtils.isNotEmpty(updateWidget.getId())
@@ -423,15 +430,17 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
               }
             }
 
-            if (StringUtils.isEmpty(updateWidget.getId())
-                && StringUtils.isEmpty(updateWidget.getName())) {
-              throw new RuntimeException("Must specify either id or name on widget");
-            }
+            if (existingWidget == null) {
+              if (StringUtils.isEmpty(updateWidget.getId())
+                  && StringUtils.isEmpty(updateWidget.getName())) {
+                throw new RuntimeException("Must specify either id or name on widget");
+              }
 
-            existingWidget = new PSWidgetItem();
-            existingWidget.setDefinitionId(updateWidget.getType());
-            existingWidget.setId(updateWidget.getId());
-            existingWidget.setName(updateWidget.getName());
+              existingWidget = new PSWidgetItem();
+              existingWidget.setDefinitionId(updateWidget.getType());
+              existingWidget.setId(updateWidget.getId());
+              existingWidget.setName(updateWidget.getName());
+            }
           }
           // will add placeholder nulls for non editable regions
           newWidgetList.add(existingWidget);
@@ -632,6 +641,16 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
             || sourceInstances.isEmpty()
             || PSMergedRegionOwner.PAGE.equals(source.getOwner());
     return sourceEditable ? item : null;
+  }
+
+  private PSWidgetItem findWidgetById(List<PSWidgetInstance> existingInstances, String widgetId) {
+    for (PSWidgetInstance instance : existingInstances) {
+      PSWidgetItem widget = instance.getItem();
+      if (widget != null && widgetId.equals(widget.getId())) {
+        return widget;
+      }
+    }
+    return null;
   }
 
   private PSWidgetItem findWidget(List<PSWidgetInstance> existingInstances, Widget updateWidget) {

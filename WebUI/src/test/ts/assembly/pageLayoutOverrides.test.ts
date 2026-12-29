@@ -381,6 +381,41 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     ]);
   });
 
+  it("splices fresh assets for cross-region moved widgets by id (#9370)", () => {
+    const base: PageRegionWire[] = [
+      ...regions(),
+      {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w5", name: "Side", type: "side", editable: true }],
+      },
+    ];
+    // Author moves Hero Main -> Sidebar in the working copy (stale asset).
+    const working = movePageRegionWidgetToRegion(base, "Main", 0, "Sidebar");
+    const staleHero = working
+      .find((r) => r.name === "Sidebar")!
+      .widgets.find((w) => w.id === "w2")!;
+    staleHero.asset = { id: "stale-asset" };
+    // Meanwhile the server copy of Hero (still in Main) gained new content.
+    const fresh = JSON.parse(JSON.stringify(base)) as PageRegionWire[];
+    fresh.find((r) => r.name === "Main")!.widgets[0]!.asset = {
+      id: "fresh-asset",
+      fields: [{ name: "title", value: "New" }],
+    };
+    fresh.find((r) => r.name === "Main")!.widgets[0]!.scope = "local";
+
+    const merged = mergeWorkingPageRegions(fresh, working);
+    const hero = merged
+      .find((r) => r.name === "Sidebar")!
+      .widgets.find((w) => w.name === "Hero")!;
+    expect(hero.asset).toEqual({
+      id: "fresh-asset",
+      fields: [{ name: "title", value: "New" }],
+    });
+    expect(hero.scope).toBe("local");
+  });
+
   it("drops stale assets removed server-side and working-only regions (Codex P2)", () => {
     const working = regions();
     working[1]!.widgets[0] = {

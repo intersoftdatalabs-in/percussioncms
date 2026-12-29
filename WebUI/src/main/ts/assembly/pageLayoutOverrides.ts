@@ -569,6 +569,20 @@ export function mergeWorkingPageRegions(
   workingRegions: readonly PageRegionWire[],
 ): PageRegionWire[] {
   const workingByName = new Map(workingRegions.map((row) => [row.name, row]));
+  // Cross-region moves (#9370): a widget moved to another region keeps
+  // its server id, so fresh asset/scope lookup falls back to a
+  // page-wide id index when the destination region has no match —
+  // otherwise a stale working asset snapshot would be resubmitted and
+  // overwrite newer content on save.
+  const freshById = new Map<string, PageWidgetWire>();
+  for (const freshRegion of freshRegions) {
+    for (const freshWidget of freshRegion.widgets) {
+      const id = (freshWidget.id ?? "").trim();
+      if (id && !freshById.has(id)) {
+        freshById.set(id, freshWidget);
+      }
+    }
+  }
   const merged = freshRegions.map((fresh) => {
     if (isPageRegionLocked(fresh)) {
       return fresh;
@@ -584,9 +598,12 @@ export function mergeWorkingPageRegions(
     // (Codex P1). Identity matching mirrors the server: id when the
     // working widget carries one, else name.
     const widgets = working.widgets.map((widget) => {
-      const match = fresh.widgets.find((row) =>
-        widget.id ? row.id === widget.id : (row.name ?? "") === (widget.name ?? ""),
-      );
+      const match = widget.id
+        ? (fresh.widgets.find((row) => row.id === widget.id) ??
+          freshById.get(widget.id))
+        : fresh.widgets.find(
+            (row) => (row.name ?? "") === (widget.name ?? ""),
+          );
       if (match == null) {
         return widget;
       }
