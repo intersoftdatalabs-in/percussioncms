@@ -128,7 +128,9 @@ import org.apache.commons.lang3.time.FastDateFormat;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
 
@@ -166,8 +168,13 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
   public static final Logger log = LogManager.getLogger(PageAdaptor.class);
 
-  /** Strict JSON codec for widget property rows (#9488); readValue/writeValueAsString are thread-safe. */
-  private static final ObjectMapper WIDGET_PROPERTY_MAPPER = new ObjectMapper();
+  /**
+   * Strict JSON codec for widget property rows (#9488); readValue/writeValueAsString are
+   * thread-safe. Trailing tokens are rejected explicitly rather than relying on the Jackson
+   * major-version default (#9536).
+   */
+  private static final ObjectMapper WIDGET_PROPERTY_MAPPER =
+      JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
 
   @Autowired
   public PageAdaptor(
