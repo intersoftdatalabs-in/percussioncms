@@ -244,7 +244,15 @@ under the public Pages REST resource: `POST
 The session strip above the tabs shows **Unsaved changes** (with a count)
 or **No unsaved changes**, and keeps **Save fields** and **Cancel**
 reachable from every mode. **Cancel** discards every unsaved edit and
-restores the loaded values. Unsaved edits are mirrored to a per-item
+restores the loaded values. While edits are unsaved, **Review changes**
+opens a review drawer listing each changed Content field with its loaded
+value and new value side by side: **Revert {field}** on a row restores
+just that field (in the preview, the field bar, and the autosave draft),
+and **Revert changes** in the drawer restores every unsaved Content
+field at once. Reverts are local only — nothing is written to the server
+until you save — and **Close review** (or Escape) leaves every edit
+untouched. Layout and Style override edits are not reverted by the
+drawer; use their panels' own save/discard flow for those. Unsaved edits are mirrored to a per-item
 autosave draft in the browser as you type: after a reload the host offers
 the draft with **Restore draft** / **Discard draft**; restoring only fills
 the form — nothing is written until you save. Closing the tab or

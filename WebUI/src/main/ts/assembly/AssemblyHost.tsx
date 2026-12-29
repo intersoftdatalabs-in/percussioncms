@@ -49,7 +49,9 @@
  * host's permission gates, confirms, notices, and epoch guards (#9367).
  * Revision restore / promote and force check-in likewise reuse the
  * Content Editor revision and lock helpers so authors never leave the
- * visual editor for them (#9369).
+ * visual editor for them (#9369). The session dirty indicator opens an
+ * unsaved-changes review drawer with per-field and bulk revert over the
+ * Content-mode edits (#9404).
  */
 
 import React, {
@@ -292,6 +294,14 @@ import {
   type AssemblyEditorMode,
 } from "./assemblyEditorSession";
 import {
+  assemblyRevertDraft,
+  assemblyReviewTestIdKey,
+  buildAssemblyReviewEntries,
+  resolveAssemblyRevertValue,
+  type AssemblyReviewEntry,
+} from "./assemblyReviewDrawer";
+import { errorsWithoutField } from "../editor/editorReviewDrawer";
+import {
   listLayoutThemes,
   listLayoutWidgets,
   listPageTemplates,
@@ -318,7 +328,11 @@ import {
 } from "../contentBrowser/sharedAssetDrag";
 import { sanitizeCssOverrideForPreview } from "../design/pageTemplateStylePreview";
 import { DESIGN_MSG } from "../design/messages";
-import { captureDialogOpener } from "../architecture/useDialogEscape";
+import {
+  captureDialogOpener,
+  useDialogEscape,
+  useDialogFocusTrap,
+} from "../architecture/useDialogEscape";
 import {
   captureFocusRestorer,
   createCanvasMessage,
@@ -1270,6 +1284,55 @@ export function AssemblyHost({
     assemblyEditorModeFromParam((params.get("mode") ?? "").trim().toLowerCase()),
   );
   const [dirtyFieldNames, setDirtyFieldNames] = useState<string[]>([]);
+  /**
+   * Unsaved-changes review drawer (#9404, parent #8960): per-field
+   * old→new rows over the Content-mode dirty session, with per-field and
+   * bulk revert. Entries are rebuilt from the painted overlay on open,
+   * after every revert, and on value-only edits behind the open drawer
+   * (see {@code sessionValuesRevision}) because Assembly edits live on
+   * overlay nodes, not in React draft state. Escape closes without touching the
+   * draft; focus returns to the invoking control via the shared hooks.
+   */
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewEntries, setReviewEntries] = useState<AssemblyReviewEntry[]>(
+    [],
+  );
+  /**
+   * Value-change revision for the open drawer (#9474 Erlang/Codex P2):
+   * a value-only edit to an already-dirty field leaves the dirty-name
+   * set unchanged, so {@code syncSessionDraft} preserves the
+   * {@code dirtyFieldNames} array identity and an effect keyed on it
+   * never re-derives the drawer rows. Bumping this revision (only while
+   * the drawer is open, and only when the visible values actually
+   * changed) re-runs that refresh without forcing a re-render on every
+   * keystroke while the drawer is closed.
+   */
+  const [sessionValuesRevision, setSessionValuesRevision] = useState(0);
+  const sessionValuesSignatureRef = useRef<string | null>(null);
+  const reviewOpenRef = useRef(false);
+  reviewOpenRef.current = reviewOpen;
+  const reviewDialogRef = useRef<HTMLDivElement>(null);
+  const reviewCloseRef = useRef<HTMLButtonElement>(null);
+  /** Screen-reader announcements for open/revert, mirroring EditorHost. */
+  const [reviewNotice, setReviewNotice] = useState("");
+  /**
+   * Deferred focus after a per-field review revert: reverting removes the
+   * row (and its focused button), so focus moves to the next remaining
+   * revert button, or Close review when none remains.
+   */
+  const [reviewFocusTarget, setReviewFocusTarget] = useState<
+    { key: string } | { close: true } | null
+  >(null);
+  /** Revert buttons by entry key for the post-revert focus move. */
+  const reviewRevertRefs = useRef<Record<string, HTMLButtonElement | null>>(
+    {},
+  );
+  /** Escape on the review drawer is Close: the draft is unchanged. */
+  useDialogEscape(reviewOpen, false, () => {
+    setReviewOpen(false);
+  });
+  /** Keep keyboard focus inside the review drawer while it is open. */
+  useDialogFocusTrap(reviewOpen, reviewDialogRef, reviewCloseRef);
   const [autosaveNotice, setAutosaveNotice] =
     useState<AutosavedEditorDraft | null>(null);
   const [autosaveDiscarded, setAutosaveDiscarded] = useState(false);
@@ -2458,6 +2521,19 @@ export function AssemblyHost({
       metadataDraftRef.current,
     );
     const visibleWithMetadata = [...visible, ...metadataEdits];
+    // Value-only edits keep the dirty-name set identical (and its array
+    // identity preserved below), so signal the open drawer through the
+    // values revision instead (#9474): refresh rows when any visible
+    // value changed, not only when the set of dirty names changes.
+    const valuesSignature = JSON.stringify(
+      visibleWithMetadata.map((row) => [overlayEditKey(row), row.value]),
+    );
+    if (sessionValuesSignatureRef.current !== valuesSignature) {
+      sessionValuesSignatureRef.current = valuesSignature;
+      if (reviewOpenRef.current) {
+        setSessionValuesRevision((revision) => revision + 1);
+      }
+    }
     const dirty = sessionDirtyFieldNames(
       fieldBaselineRef.current,
       visible,
@@ -2506,6 +2582,107 @@ export function AssemblyHost({
   }, [contentId, getPreviewDocument, autosaveStore]);
   const syncSessionDraftRef = useRef(syncSessionDraft);
   syncSessionDraftRef.current = syncSessionDraft;
+
+  /**
+   * Rebuild review-drawer entries from the painted overlay plus the
+   * metadata draft (#9404). Reads the DOM synchronously so callers can
+   * repaint a revert and immediately re-derive the rows that remain.
+   */
+  const refreshReviewEntries = useCallback((): AssemblyReviewEntry[] => {
+    if (contentId == null) {
+      setReviewEntries([]);
+      return [];
+    }
+    const visible = collectVisibleFieldEdits(
+      getPreviewDocument(frameRef.current),
+      fieldBarNode(),
+      String(contentId),
+      overlayFieldsRef.current,
+    );
+    const metadataEdits = metadataFieldEdits(
+      contentId,
+      metadataRowsRef.current,
+      metadataDraftRef.current,
+    );
+    const entries = buildAssemblyReviewEntries({
+      baseline: fieldBaselineRef.current,
+      visibleEdits: visible,
+      metadataEdits,
+      overlayFields: overlayFieldsRef.current,
+      metadataRows: metadataRowsRef.current,
+      ownerId: String(contentId),
+    });
+    setReviewEntries(entries);
+    return entries;
+  }, [contentId, getPreviewDocument]);
+
+  /**
+   * Keep an open drawer current while the author edits behind it
+   * (field-bar edits or metadata panel changes re-sync dirty state).
+   * {@code sessionValuesRevision} covers value-only edits to an
+   * already-dirty field, where the dirty-name set (and its array
+   * identity) is unchanged so {@code dirtyFieldNames} alone would
+   * leave the drawer rows stale (#9474).
+   */
+  useEffect(() => {
+    if (reviewOpen) {
+      refreshReviewEntries();
+    }
+  }, [
+    reviewOpen,
+    dirtyFieldNames,
+    metadataDraft,
+    sessionValuesRevision,
+    refreshReviewEntries,
+  ]);
+
+  /**
+   * Post-revert focus move for the review drawer (#9404): after a
+   * per-field revert re-renders, focus the next revert button (or Close
+   * review). The target clears itself so unrelated re-renders never
+   * steal focus.
+   */
+  useEffect(() => {
+    if (!reviewOpen || reviewFocusTarget == null) {
+      return;
+    }
+    const el =
+      "close" in reviewFocusTarget
+        ? reviewCloseRef.current
+        : reviewRevertRefs.current[reviewFocusTarget.key];
+    if (el && document.contains(el)) {
+      el.focus();
+    }
+    setReviewFocusTarget(null);
+  }, [reviewOpen, reviewFocusTarget, reviewEntries]);
+
+  /**
+   * Fallback focus after the review drawer closes (#9404, EditorHost
+   * #7550 pattern): a full revert unmounts the Review-changes opener
+   * while the drawer is still open, so the shared escape restore has
+   * nothing attached. When the close leaves focus on the body, move it
+   * to the always-rendered Save fields control instead.
+   */
+  const reviewWasOpenRef = useRef(false);
+  useEffect(() => {
+    const wasOpen = reviewWasOpenRef.current;
+    reviewWasOpenRef.current = reviewOpen;
+    if (!wasOpen || reviewOpen) {
+      return;
+    }
+    if (
+      document.activeElement != null &&
+      document.activeElement !== document.body
+    ) {
+      return;
+    }
+    const save = document.querySelector<HTMLButtonElement>(
+      '[data-testid="assembly-field-save"]',
+    );
+    if (save && document.contains(save) && !save.disabled) {
+      save.focus();
+    }
+  }, [reviewOpen]);
 
   const sessionCheckedOutToSelf = isCheckedOutToSelf(
     lockInfo?.checkOutUser,
@@ -6747,18 +6924,159 @@ export function AssemblyHost({
     setDialog("sharedAsset");
   }
 
+  /**
+   * Open the unsaved-changes review drawer (#9404). Entries are rebuilt
+   * from the painted overlay at open time; the changed-field count is
+   * announced for screen readers, and the shared escape hook returns
+   * focus to this opener on close.
+   */
+  function openReview(opener: EventTarget | null): void {
+    captureDialogOpener(opener);
+    const entries = refreshReviewEntries();
+    setReviewNotice(
+      message(EDITOR_MSG.REVIEW_ANNOUNCE_OPEN, [entries.length]),
+    );
+    setReviewOpen(true);
+  }
+
+  /** Close the review drawer (#9404). Escape path: the draft is unchanged. */
+  function closeReview(): void {
+    setReviewOpen(false);
+  }
+
+  /**
+   * Per-field revert from the review drawer (#9404): restore one field to
+   * its baseline value client-side only — never a fields PUT. The painted
+   * overlay node (preview iframe and/or field bar) takes the baseline
+   * value through an owner-keyed draft apply, a metadata-panel edit is
+   * dropped from the metadata draft, any armed autosave-restore entry
+   * for the field is superseded, and {@link syncSessionDraft} then
+   * rewrites (or clears) the stored autosave draft without the field.
+   * The drawer stays open so the operator can keep reviewing; a no-op
+   * while a field save is in flight, mirroring the EditorHost guard.
+   */
+  function revertReviewField(entry: AssemblyReviewEntry): void {
+    if (savingFields || contentId == null) {
+      return;
+    }
+    const ownerId = String(contentId);
+    const baselineValue = fieldBaselineRef.current.get(entry.key);
+    const storedOverlayValue = overlayFieldsRef.current.find(
+      (field) => field.name === entry.name,
+    )?.value;
+    // Owner-gated stored fallback (#9474): a non-owner entry whose old
+    // value is unknown resolves to undefined here, so the page owner's
+    // same-named stored value is never injected into a snippet field.
+    const restoreValue = resolveAssemblyRevertValue(entry, {
+      baselineValue,
+      ownerId,
+      storedOverlayValue,
+    });
+    if (restoreValue === undefined) {
+      return;
+    }
+    // Metadata panel rows are controlled React fields, not overlay
+    // nodes: dropping the draft entry returns the panel to the stored
+    // row value (the draft only holds edited rows).
+    if (
+      entry.contentId === ownerId &&
+      Object.prototype.hasOwnProperty.call(
+        metadataDraftRef.current,
+        entry.name,
+      )
+    ) {
+      const nextMetadataDraft = { ...metadataDraftRef.current };
+      delete nextMetadataDraft[entry.name];
+      metadataDraftRef.current = nextMetadataDraft;
+      setMetadataDraft(nextMetadataDraft);
+    }
+    // An armed autosave restore must not resurrect the reverted value on
+    // a later retry: supersede its entry (keyed and legacy bare name).
+    const pending = pendingRestoreDraftRef.current;
+    if (
+      pending != null &&
+      (entry.key in pending || entry.name in pending)
+    ) {
+      const nextPending = { ...pending };
+      delete nextPending[entry.key];
+      delete nextPending[entry.name];
+      pendingRestoreDraftRef.current = nextPending;
+    }
+    failedRestoreKeysRef.current.delete(entry.key);
+    failedRestoreKeysRef.current.delete(entry.name);
+    applyOverlayDraftDetailed(
+      [getPreviewDocument(frameRef.current), fieldBarNode()],
+      assemblyRevertDraft({ ...entry, oldValue: restoreValue }),
+    );
+    if (richField?.name === entry.name) {
+      setRichField(null);
+    }
+    setFieldErrors((prev) => errorsWithoutField(prev, entry.name));
+    syncSessionDraft();
+    const remainingEntries = refreshReviewEntries();
+    setReviewNotice(
+      remainingEntries.length <= 0
+        ? message(EDITOR_MSG.REVIEW_ANNOUNCE_ALL_REVERTED)
+        : message(EDITOR_MSG.REVIEW_ANNOUNCE_REVERTED, [
+            entry.label,
+            remainingEntries.length,
+          ]),
+    );
+    setReviewFocusTarget(
+      remainingEntries.length > 0
+        ? { key: remainingEntries[0].key }
+        : { close: true },
+    );
+  }
+
+  /**
+   * Bulk revert from the review drawer (#9404): restore every dirty
+   * Content-mode field via the shared Cancel path (painted overlay,
+   * metadata draft, field errors, autosave draft). Layout/Style page
+   * overrides are a separate working copy and stay untouched. The drawer
+   * stays open showing its empty state.
+   */
+  function handleReviewRevertAll(): void {
+    if (savingFields) {
+      return;
+    }
+    handleCancelFields();
+    refreshReviewEntries();
+    setReviewNotice(message(EDITOR_MSG.REVIEW_ANNOUNCE_ALL_REVERTED));
+    setReviewFocusTarget({ close: true });
+  }
+
   function handleCancelFields(): void {
     if (contentId == null) {
       return;
     }
     const ownerId = String(contentId);
     const doc = getPreviewDocument(frameRef.current);
-    if (doc != null) {
-      restoreOverlayValues(doc, overlayFields);
-    }
     const bar = fieldBarNode();
+    // Owner-scoped restore (#9474): the page owner's stored values go
+    // only to nodes owned by this item. The bare-name restore wrote the
+    // page value into same-named snippet nodes, and the baseline
+    // re-snapshot below then adopted the corrupted value as clean.
+    if (doc != null) {
+      restoreOverlayValuesForOwner(doc, overlayFields, ownerId);
+    }
     if (bar != null) {
-      restoreOverlayValues(bar, overlayFields);
+      restoreOverlayValuesForOwner(bar, overlayFields, ownerId);
+    }
+    // Non-owner (snippet) painted fields revert to their own baseline
+    // values through an owner-keyed draft, so a changed snippet field is
+    // discarded with its own old value — never the page owner's — and an
+    // unchanged snippet field keeps its painted value. Baseline-less
+    // non-owner keys have no safe restore value and stay untouched.
+    const snippetRestoreDraft: Record<string, string> = {};
+    for (const [key, value] of fieldBaselineRef.current) {
+      const separator = key.indexOf("\n");
+      if (separator > 0 && key.slice(0, separator) !== ownerId) {
+        snippetRestoreDraft[key] = value;
+      }
+    }
+    if (Object.keys(snippetRestoreDraft).length > 0) {
+      applyOverlayDraftDetailed([doc, bar], snippetRestoreDraft);
     }
     fieldBaselineRef.current = snapshotFieldBaseline(ownerId, [doc, bar]);
     setFieldErrors({});
@@ -8748,6 +9066,17 @@ export function AssemblyHost({
             {message(ASSEMBLY_MSG.SESSION_CLEAN)}
           </span>
         )}
+        {dirtyFieldNames.length > 0 ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-review-open"
+            disabled={previewOnly || savingFields || fieldPayload == null}
+            onClick={(e) => openReview(e.currentTarget)}
+          >
+            {message(EDITOR_MSG.REVIEW_OPEN)}
+          </button>
+        ) : null}
         <button
           type="button"
           className={styles.slotBtn}
@@ -9327,6 +9656,104 @@ export function AssemblyHost({
           </span>
         ) : null}
       </div>
+      {/*
+        Review-drawer announcements (#9404, parent #8960): the status
+        region stays mounted and only its text changes, so open/revert
+        announcements are reliable for screen readers (same pattern as
+        the EditorHost review drawer, #7524).
+      */}
+      <span
+        className={styles.meta}
+        role="status"
+        data-testid="assembly-review-notice"
+      >
+        {reviewNotice}
+      </span>
+      {reviewOpen ? (
+        <div
+          className={styles.reviewDrawer}
+          ref={reviewDialogRef}
+          role="dialog"
+          aria-labelledby="assembly-review-title"
+          data-testid="assembly-review-drawer"
+        >
+          <p id="assembly-review-title" data-testid="assembly-review-title">
+            {message(EDITOR_MSG.REVIEW_TITLE)}
+          </p>
+          {reviewEntries.length === 0 ? (
+            <p data-testid="assembly-review-empty">
+              {message(EDITOR_MSG.REVIEW_EMPTY)}
+            </p>
+          ) : (
+            <ul className={styles.reviewList} data-testid="assembly-review-list">
+              {reviewEntries.map((entry) => {
+                const testIdKey = assemblyReviewTestIdKey(entry);
+                return (
+                  <li
+                    key={entry.key}
+                    className={styles.reviewRow}
+                    data-testid={`assembly-review-row-${testIdKey}`}
+                  >
+                    <span className={styles.reviewLabel}>{entry.label}</span>
+                    <span
+                      className={styles.reviewOld}
+                      data-testid={`assembly-review-old-${testIdKey}`}
+                    >
+                      {entry.oldValue}
+                    </span>
+                    <span className={styles.reviewArrow} aria-hidden="true">
+                      {"→"}
+                    </span>
+                    <span
+                      className={styles.reviewNew}
+                      data-testid={`assembly-review-new-${testIdKey}`}
+                    >
+                      {entry.newValue}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.slotBtn}
+                      data-testid={`assembly-review-revert-${testIdKey}`}
+                      ref={(el) => {
+                        reviewRevertRefs.current[entry.key] = el;
+                      }}
+                      aria-label={message(EDITOR_MSG.REVIEW_REVERT_FIELD, [
+                        entry.label,
+                      ])}
+                      disabled={savingFields}
+                      onClick={() => revertReviewField(entry)}
+                    >
+                      {message(EDITOR_MSG.REVIEW_REVERT_FIELD, [entry.label])}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className={styles.reviewActions}>
+            {reviewEntries.length > 0 ? (
+              <button
+                type="button"
+                className={styles.slotBtn}
+                data-testid="assembly-review-revert-all"
+                disabled={savingFields}
+                onClick={handleReviewRevertAll}
+              >
+                {message(EDITOR_MSG.REVERT)}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={styles.slotBtn}
+              ref={reviewCloseRef}
+              data-testid="assembly-review-close"
+              onClick={closeReview}
+            >
+              {message(EDITOR_MSG.REVIEW_CLOSE)}
+            </button>
+          </div>
+        </div>
+      ) : null}
       {showMetadataPanel ? (
         <section
           className={styles.metadataPanel}
