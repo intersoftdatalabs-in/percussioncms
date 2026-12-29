@@ -1195,7 +1195,7 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
                   updateSharedAsset(page, widget, assetRels, asset);
 
                 } else {
-                  updateLocalAsset(page, template, widget, id, assetRels, asset);
+                  updateLocalAsset(page, template, widget, id, assetRels, asset, assetWidgets);
                 }
               }
             } // if ediable widget
@@ -1205,13 +1205,58 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     } // end if bodyRegions != null
   }
 
+
+  /**
+   * Clones the source widget's local asset for a duplicated widget (#9370), preserving typed
+   * field values server-side. Returns the new asset id, or {@code null} when this submission is
+   * not a duplicate of a local-asset widget (callers fall back to orphan/create handling).
+   */
+  private String cloneDuplicatedLocalAsset(
+      PSPage page,
+      Widget widget,
+      String persistedWidgetId,
+      Map<String, PSRelationship> assetWidgets)
+      throws BackendException {
+    if (StringUtils.isBlank(widget.getDuplicateOfId()) || assetWidgets == null) {
+      return null;
+    }
+    PSRelationship sourceRel = assetWidgets.get(widget.getDuplicateOfId());
+    if (sourceRel == null || !"LocalContent".equals(sourceRel.getConfig().getName())) {
+      return null;
+    }
+    try {
+      String sourceGuid = idMapper.getString(sourceRel.getDependent());
+      PSAsset sourceAsset = assetService.load(sourceGuid, true);
+      PSAsset copy = new PSAsset();
+      copy.setType(sourceAsset.getType());
+      String newName = nameGenerator.generateLocalContentName();
+      copy.setName(newName);
+      Map<String, Object> copyFields = copy.getFields();
+      copyFields.putAll(sourceAsset.getFields());
+      copyFields.put(IPSHtmlParameters.SYS_TITLE, newName);
+      PSAsset saved = assetService.save(copy);
+      PSAssetWidgetRelationship awRel =
+          new PSAssetWidgetRelationship(
+              page.getId(),
+              Long.parseLong(persistedWidgetId),
+              widget.getType(),
+              saved.getId(),
+              0);
+      assetService.createAssetWidgetRelationship(awRel);
+      return saved.getId();
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+  }
+
   private void updateLocalAsset(
       PSPage page,
       PSTemplate template,
       Widget widget,
       String id,
       PSRelationship assetRels,
-      Asset asset)
+      Asset asset,
+      Map<String, PSRelationship> assetWidgets)
       throws BackendException {
     // LOCAL ASSET
 
@@ -1230,6 +1275,11 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       }
 
       if (assetRels == null) {
+        // Duplicated local-asset widgets (#9370) clone the source
+        // asset's typed server-side fields instead of round-tripping
+        // lossy string-serialized wire fields.
+        guidString = cloneDuplicatedLocalAsset(page, widget, id, assetWidgets);
+        if (guidString == null) {
 
         // Re Associate to unused asset if one
         // exists with same widget name.
@@ -1265,10 +1315,11 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
           }
         }
 
-        if (!foundOrphan) {
-          guidString =
-              createAndAssociateLocalAsset(
-                  page.getId(), id, widget.getType(), fields);
+          if (!foundOrphan) {
+            guidString =
+                createAndAssociateLocalAsset(
+                    page.getId(), id, widget.getType(), fields);
+          }
         }
       } else // existing asset
       {

@@ -603,6 +603,20 @@ export function mergeWorkingPageRegions(
     // cannot resubmit stale asset fields for the server to write back
     // (Codex P1). Identity matching mirrors the server: id when the
     // working widget carries one, else name.
+    // Names a renamed id-less widget must avoid: every persisted name
+    // plus every working name in this region (so two renames in one
+    // merge cannot collide with each other or with untouched rows).
+    const freshNames = new Set<string>();
+    for (const row of fresh.widgets) {
+      const n = (row.name ?? "").trim();
+      if (n) freshNames.add(n);
+    }
+    const reservedNames = new Set<string>(freshNames);
+    for (const row of working.widgets) {
+      const n = (row.name ?? "").trim();
+      if (n) reservedNames.add(n);
+    }
+    const allocatedNames = new Set<string>();
     const widgets = working.widgets.map((widget) => {
       if (!widget.id) {
         // Id-less working widgets are always newly added/duplicated:
@@ -611,14 +625,18 @@ export function mergeWorkingPageRegions(
         // the persisted region so the server creates a fresh instance
         // instead of reusing the namesake (#9370).
         const name = (widget.name ?? "").trim();
-        if (
-          name &&
-          fresh.widgets.some((row) => (row.name ?? "").trim() === name)
-        ) {
-          // Uniquify against the name stem so a colliding "Hero 2"
-          // becomes "Hero 3", not "Hero 2 2".
+        if (name && freshNames.has(name)) {
+          // Allocate against persisted + working names (stem-based so a
+          // colliding "Hero 2" becomes "Hero 3", not "Hero 2 2").
           const stem = name.replace(/ \d+$/, "");
-          return { ...widget, name: uniquePageWidgetName(fresh, stem) };
+          let candidate = stem;
+          let suffix = 2;
+          while (reservedNames.has(candidate) || allocatedNames.has(candidate)) {
+            candidate = `${stem} ${suffix}`;
+            suffix += 1;
+          }
+          allocatedNames.add(candidate);
+          return { ...widget, name: candidate };
         }
         return widget;
       }

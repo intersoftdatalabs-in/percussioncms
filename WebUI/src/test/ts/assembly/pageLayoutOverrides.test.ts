@@ -444,6 +444,35 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     expect(copy.duplicateOfId).toBe("w2");
   });
 
+  it("allocates merged duplicate names against working names too (#9370)", () => {
+    const baseWithHero2: PageRegionWire[] = [
+      ...regions(),
+    ];
+    baseWithHero2[1]!.widgets.push({
+      id: "w9",
+      name: "Hero 2",
+      type: "hero",
+      editable: true,
+      asset: { id: "removed-asset" },
+    });
+    const fresh = JSON.parse(JSON.stringify(baseWithHero2)) as PageRegionWire[];
+    // Author removes persisted Hero 2, then duplicates Hero twice.
+    let working = removePageRegionWidget(baseWithHero2, "Main", 3);
+    working = duplicatePageRegionWidget(working, "Main", 0);
+    working = duplicatePageRegionWidget(working, "Main", 0);
+    expect(
+      working[1]!.widgets.filter((w) => w.duplicateOfId === "w2").map((w) => w.name),
+    ).toEqual(["Hero 3", "Hero 2"]);
+
+    const merged = mergeWorkingPageRegions(fresh, working);
+    const names = merged[1]!.widgets.map((w) => w.name);
+    expect(new Set(names).size).toBe(names.length);
+    // The copy that landed on the removed namesake's name is renamed
+    // clear of both persisted and working names (not onto Hero 3).
+    const renamed = merged[1]!.widgets.filter((w) => w.duplicateOfId === "w2");
+    expect(renamed.map((w) => w.name).sort()).toEqual(["Hero 3", "Hero 4"]);
+  });
+
   it("drops stale assets removed server-side and working-only regions (Codex P2)", () => {
     const working = regions();
     working[1]!.widgets[0] = {

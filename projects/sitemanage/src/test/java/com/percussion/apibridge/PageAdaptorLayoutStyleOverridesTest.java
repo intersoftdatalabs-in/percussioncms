@@ -30,7 +30,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.assetmanagement.data.PSAsset;
 import com.percussion.assetmanagement.data.PSAssetWidgetRelationship;
+import com.percussion.design.objectstore.PSRelationship;
+import com.percussion.design.objectstore.PSRelationshipConfig;
 import com.percussion.assetmanagement.service.IPSAssetService;
 import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
 import com.percussion.assetmanagement.service.impl.PSPreviewPageUtils;
@@ -106,6 +109,7 @@ class PageAdaptorLayoutStyleOverridesTest {
   private IPSWidgetService widgetService;
   private IPSItemWorkflowService itemWorkflowService;
   private IPSAssetService assetService;
+  private IPSIdMapper idMapper;
   private IPSSiteDataService siteDataService;
   private PageAdaptor adaptor;
 
@@ -114,7 +118,7 @@ class PageAdaptorLayoutStyleOverridesTest {
     pathService = mock(IPSPathService.class);
     IPSFolderHelper folderHelper = mock(IPSFolderHelper.class);
     IPSSiteSectionService sectionService = mock(IPSSiteSectionService.class);
-    IPSIdMapper idMapper = mock(IPSIdMapper.class);
+    idMapper = mock(IPSIdMapper.class);
     pageService = mock(IPSPageService.class);
     templateService = mock(IPSTemplateService.class);
     wfHelper = mock(IPSWorkflowHelper.class);
@@ -751,6 +755,78 @@ class PageAdaptorLayoutStyleOverridesTest {
     assertEquals("Hero desc", savedCopy.getDescription().orElse(null));
     assertEquals(Map.of("title", "Hello"), savedCopy.getProperties());
     assertEquals(Map.of("bg", "red"), savedCopy.getCssProperties());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_duplicateLocalAssetClonesTypedFields() throws Exception {
+    // #9370 Codex r5: duplicating a local-asset widget clones the source
+    // asset's typed fields server-side; lossy wire strings ("[a, b]")
+    // must not become the copy's value.
+    PSPage page = newPage(null, pageBranches("Hero"));
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(false);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+    stubSaveEchoWithGeneratedWidgetIds();
+
+    PSRelationshipConfig config = mock(PSRelationshipConfig.class);
+    when(config.getName()).thenReturn("LocalContent");
+    PSRelationship sourceRel = mock(PSRelationship.class);
+    when(sourceRel.getConfig()).thenReturn(config);
+    when(sourceRel.getDependent())
+        .thenReturn(mock(com.percussion.design.objectstore.PSLocator.class));
+    when(idMapper.getString(any(com.percussion.design.objectstore.PSLocator.class)))
+        .thenReturn("55-101-3");
+
+    PSAsset sourceAsset = new PSAsset();
+    sourceAsset.setId("55-101-3");
+    sourceAsset.setType("percRichTextAsset");
+    sourceAsset.setName("local-hero");
+    sourceAsset.getFields().put("tags", new ArrayList<>(List.of("a", "b")));
+    when(assetService.load("55-101-3", true)).thenReturn(sourceAsset);
+    when(assetService.save(any(PSAsset.class)))
+        .thenAnswer(
+            invocation -> {
+              PSAsset savedAsset = invocation.getArgument(0, PSAsset.class);
+              savedAsset.setId("66-101-3");
+              return savedAsset;
+            });
+
+    Widget copy = overrideWidget(null, "Hero 2", WIDGET_DEF);
+    copy.setDuplicateOfId("100");
+    Asset asset = new Asset();
+    com.percussion.rest.assets.AssetField field = new com.percussion.rest.assets.AssetField();
+    field.setName("tags");
+    field.setValue("[a, b]");
+    asset.setFields(new com.percussion.rest.assets.AssetFieldList(List.of(field)));
+    copy.setAsset(asset);
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            overrideRegion(overrideWidget("100", "Hero", WIDGET_DEF), copy));
+
+    MockedStatic<PSPreviewPageUtils> preview = mockStatic(PSPreviewPageUtils.class);
+    preview
+        .when(() -> PSPreviewPageUtils.getUsedPageAssets(any(PSPage.class), any(PSTemplate.class)))
+        .thenReturn(Map.of("100", sourceRel));
+    preview
+        .when(() -> PSPreviewPageUtils.getEmptyTemplateWidgets(any(PSTemplate.class)))
+        .thenReturn(Set.of());
+    try (preview) {
+      adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+    }
+
+    ArgumentCaptor<PSAsset> savedAsset = ArgumentCaptor.forClass(PSAsset.class);
+    verify(assetService, times(1)).save(savedAsset.capture());
+    assertEquals(List.of("a", "b"), savedAsset.getValue().getFields().get("tags"));
+    ArgumentCaptor<PSAssetWidgetRelationship> rel =
+        ArgumentCaptor.forClass(PSAssetWidgetRelationship.class);
+    verify(assetService, times(1)).createAssetWidgetRelationship(rel.capture());
+    assertEquals(999L, rel.getValue().getWidgetId());
+    assertEquals("66-101-3", rel.getValue().getAssetId());
   }
 
   @Test
