@@ -17,81 +17,79 @@
 
 package com.percussion.debug;
 
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
+
 import com.percussion.design.objectstore.PSApplication;
 import com.percussion.design.objectstore.PSLogger;
 import com.percussion.design.objectstore.PSTraceInfo;
-import com.percussion.server.PSRequest;
-import com.percussion.testing.IPSServerBasedJunitTest;
-import com.percussion.testing.PSConfigHelperTestCase;
-
+import com.percussion.log.PSLogHandler;
+import com.percussion.server.PSServer;
+import com.percussion.utils.io.PathUtils;
 import com.percussion.xml.PSXmlDocumentBuilder;
-
-import java.io.FileInputStream;
-
-
-
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.TestInstance.Lifecycle;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
 import org.w3c.dom.Document;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- *   Unit tests for the PSDebugLogHandler class
+ * Unit tests for the PSDebugLogHandler class.
+ *
+ * <p>Adjudicated under #9373 (parent #4530, batch 4). The original test loaded {@code
+ * ObjectStore/sys_ActionPage.xml} relative to the legacy E2 working directory and relied on an
+ * initialized server log handler. The fixture is now loaded from the test classpath, the Rx root
+ * is confined to a {@link TempDir}, and the static server log handler is stubbed so the test is
+ * hermetic.
  */
+public class PSDebugLogHandlerTest {
 
-@TestInstance(Lifecycle.PER_CLASS)
-@Disabled("Temporarily disabled — failing in perc-system test run")
-public class PSDebugLogHandlerTest extends PSConfigHelperTestCase
-   implements IPSServerBasedJunitTest
-{
+  @TempDir static Path tempDir;
 
+  @BeforeAll
+  public static void setupRxRoot() throws Exception {
+    Files.createDirectories(tempDir);
+    System.setProperty(PathUtils.DEPLOY_DIR_PROP, tempDir.toAbsolutePath().toString());
+    PathUtils.clearRxDir();
+  }
 
-   /**
-    * The loadable handler will call this method once before any test method.
-    *
-    * @param req The request that was passed to the loadable handler.
-    *            Never <code>null</code>;
-    */
-   @Override
-   public void oneTimeSetUp(Object req) {
+  @AfterAll
+  public static void clearRxRoot() {
+    System.clearProperty(PathUtils.DEPLOY_DIR_PROP);
+    PathUtils.clearRxDir();
+  }
 
-   }
+  @Test
+  public void testHandler() throws Exception {
+    /*
+     * initialize DebugLogHandler with trace enabled,
+     * and option basic request enabled
+     */
+    PSLogger logger = new PSLogger();
 
-   /* (non-Javadoc)
-    * @see com.percussion.testing.IPSServerBasedJunitTest#oneTimeTearDown()
-    */
-   @AfterAll
-   public void oneTimeTearDown() {
-      // TODO Auto-generated method stub
-
-   }
-
-   @Test
-   public void testHandler() throws Exception
-   {
-      /*
-       * initialize DebugLogHandler with trace enabled,
-       * and option basic request enabled
-       */
-      PSLogger logger = new PSLogger();
-
-
-      // create an app to use
-      FileInputStream in = new FileInputStream("ObjectStore/sys_ActionPage.xml");
-
+    // create an app to use from the classpath fixture
+    PSApplication app;
+    try (InputStream in =
+        getClass().getResourceAsStream("/com/percussion/debug/sys_ActionPage.xml")) {
+      assertNotNull(in, "sys_ActionPage.xml fixture must be on the test classpath");
       Document doc = PSXmlDocumentBuilder.createXmlDocument(in, false);
-      PSApplication app = new PSApplication(doc);
+      app = new PSApplication(doc);
+    }
 
+    PSTraceInfo traceInfo = app.getTraceInfo();
 
-      PSTraceInfo traceInfo = app.getTraceInfo();
+    PSDebugLogHandler dh = new PSDebugLogHandler(logger, traceInfo, app);
 
-      PSDebugLogHandler dh = new PSDebugLogHandler(logger, traceInfo, app);
+    try (MockedStatic<PSServer> server = mockStatic(PSServer.class, CALLS_REAL_METHODS)) {
+      server
+          .when(PSServer::getLogHandler)
+          .thenReturn(new PSLogHandler(new PSLogger()));
 
       /* add logHandler as listener to PSTraceInfo to be notified
        * of trace start/stop
@@ -103,8 +101,9 @@ public class PSDebugLogHandlerTest extends PSConfigHelperTestCase
 
       // check that we get back what we gave it
       assertTrue(traceInfo == dh.getTraceInfo());
-      assertTrue(traceInfo.isTraceEnabled(PSTraceMessageFactory.BASIC_REQUEST_INFO_FLAG) &&
-         dh.isTraceEnabled(PSTraceMessageFactory.BASIC_REQUEST_INFO_FLAG));
+      assertTrue(
+          traceInfo.isTraceEnabled(PSTraceMessageFactory.BASIC_REQUEST_INFO_FLAG)
+              && dh.isTraceEnabled(PSTraceMessageFactory.BASIC_REQUEST_INFO_FLAG));
 
       // make sure the listener is firing when trace disabled or enabled
       boolean enabled = dh.isTraceEnabled(PSTraceMessageFactory.BASIC_REQUEST_INFO_FLAG);
@@ -120,7 +119,8 @@ public class PSDebugLogHandlerTest extends PSConfigHelperTestCase
       // this should come back true now since the option is enabled
       assertTrue(dh.isTraceEnabled(PSTraceMessageFactory.BASIC_REQUEST_INFO_FLAG));
 
-   }
-
-
+      // release the trace writer
+      traceInfo.setTraceEnabled(false);
+    }
+  }
 }

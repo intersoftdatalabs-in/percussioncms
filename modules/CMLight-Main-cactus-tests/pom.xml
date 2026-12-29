@@ -34,6 +34,11 @@
 						<testInclude>com/percussion/taxonomy/service/TaxonomyTestUtils.java</testInclude>
 						<testInclude>com/percussion/process/PSProcessTest.java</testInclude>
 						<testInclude>com/percussion/process/PSProcessDaemonTest.java</testInclude>
+						<testInclude>com/percussion/debug/PSDebugLogHandlerTest.java</testInclude>
+						<testInclude>com/percussion/debug/PSDebugManagerTest.java</testInclude>
+						<testInclude>com/percussion/extension/PSExtensionHandlerHandlerTest.java</testInclude>
+						<testInclude>com/percussion/extension/PSExtensionManagerTest.java</testInclude>
+						<testInclude>com/percussion/servlets/PSSecurityFilterTest.java</testInclude>
 					</testIncludes>
 				</configuration>
 			</plugin>

@@ -27,7 +27,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.BeforeAll;
 
 import org.junit.jupiter.api.TestMethodOrder;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.io.TempDir;
@@ -43,6 +42,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -76,8 +76,8 @@ public class PSSecurityFilterTest
    {
       System.setProperty(NON_SECURE_HTTP_BIND_ADDRESS, "");
       System.setProperty(NON_SECURE_HTTP_BIND_HEADER,"");
-
-
+      System.clearProperty(PathUtils.DEPLOY_DIR_PROP);
+      PathUtils.clearRxDir();
    }
 
    public static void copyDirectory(String sourceDirectoryLocation, String destinationDirectoryLocation)
@@ -97,6 +97,7 @@ public class PSSecurityFilterTest
    @BeforeAll
    public static void setupClass() throws IOException, URISyntaxException {
       System.setProperty(PathUtils.DEPLOY_DIR_PROP, tempFolder.toAbsolutePath().toString());
+      PathUtils.clearRxDir();
 
       copyDirectory(Paths.get(
               PSSecurityFilterTest.class.getResource(PSSecurityFilterTest.TEST_FILE_DIR).toURI()).toString(),
@@ -105,8 +106,25 @@ public class PSSecurityFilterTest
    }
 
    @BeforeEach
-   public void setup(){
+   public void setup() throws IOException {
          ms_filter = new PSSecurityFilter();
+         resetServerProperties();
+   }
+
+   /**
+    * Restores the fixture server.properties under the temp Rx root before each test so the tests
+    * are independent of execution order (issue #9373).
+    */
+   private void resetServerProperties() throws IOException {
+      Path target = tempFolder.resolve("rxconfig").resolve("Server").resolve("server.properties");
+      Files.createDirectories(target.getParent());
+      try (InputStream in = getClass().getResourceAsStream("/com/percussion/servlets/rxconfig/Server/server.properties")) {
+         if (in == null) {
+            throw new IllegalStateException("server.properties fixture missing from test classpath");
+         }
+         Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+      }
+      PSServer.getServerProps(true);
    }
 
    MockServletContext context = new MockServletContext() {
@@ -221,7 +239,6 @@ public class PSSecurityFilterTest
    }
 
    @Test
-   @Disabled
    public void testAllowedOriginsOnInit() throws ServletException, IOException {
       ms_filter.init(config);
       assertTrue(ms_filter.allowedOrigins.isEmpty());
@@ -242,7 +259,6 @@ public class PSSecurityFilterTest
    }
 
    @Test
-   @Disabled
    public void testInjectedHostHeader() throws ServletException, IOException {
       request.addHeader("User-Agent","Mozilla/5.0 (Windows NT 6.2; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/89.0.4389.114 Safari/537.36");
       request.addHeader("Referrer", "https://localhost:9991/login");
@@ -300,13 +316,13 @@ public class PSSecurityFilterTest
     */
    private void updateServerProperties(String cmsHostName, String allowedOrigins) throws IOException {
       Properties props = new Properties();
+      Path serverProps = tempFolder.resolve("rxconfig").resolve("Server").resolve("server.properties");
 
-      try (FileInputStream in = new FileInputStream(
-              tempFolder.toAbsolutePath().toString() + "/rxconfig/Server/server.properties")) {
+      try (FileInputStream in = new FileInputStream(serverProps.toFile())) {
          props.load(in);
       }
 
-      try (FileOutputStream out = new FileOutputStream(tempFolder.toAbsolutePath().toString() + "/rxconfig/Server/server.properties")) {
+      try (FileOutputStream out = new FileOutputStream(serverProps.toFile())) {
          props.setProperty(IPSConstants.SERVER_PROP_PUBLIC_CMS_HOSTNAME, cmsHostName);
          props.setProperty(IPSConstants.SERVER_PROP_ALLOWED_ORIGINS, allowedOrigins);
          props.store(out, null);
