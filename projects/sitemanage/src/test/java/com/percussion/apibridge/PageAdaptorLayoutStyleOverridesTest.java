@@ -598,6 +598,90 @@ class PageAdaptorLayoutStyleOverridesTest {
   }
 
   @Test
+  void updatePageLayoutStyleOverrides_relocationPersistsCollisionFreeName() throws Exception {
+    // #9370 Codex r3: client renames a relocated widget to a
+    // collision-free name; the server must persist that name on the
+    // reused instance instead of leaving two "Hero" widgets behind.
+    PSPage page = newPage(null, twoRegionBranches());
+    PSWidgetItem heroItem = page.getRegionBranches().getRegion("main").getWidgetItems().get(0);
+    page.getRegionBranches().getRegion("sidebar").getWidgetItems().get(0).setName("Hero");
+    stubAssigneeEditablePage(page);
+    stubSaveEcho();
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            namedRegion("main"),
+            namedRegion(
+                "sidebar",
+                overrideWidget("200", "Hero", WIDGET_DEF),
+                overrideWidget("100", "Hero 2", WIDGET_DEF)));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    verify(pageService).save(saved.capture());
+    List<PSWidgetItem> sidebarWidgets =
+        saved.getValue().getRegionBranches().getRegion("sidebar").getWidgetItems();
+    assertEquals(
+        List.of("Hero", "Hero 2"),
+        sidebarWidgets.stream().map(item -> item.getName().orElse(null)).toList());
+    assertEquals(heroItem, sidebarWidgets.get(1));
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_destinationOnlyRelocationClearsSourceAssociation()
+      throws Exception {
+    // #9370 Codex r3: a payload submitting only the destination region
+    // must not leave the relocated widget associated with its source.
+    PSPage page = newPage(null, twoRegionBranches());
+    stubAssigneeEditablePage(page);
+    stubSaveEcho();
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            namedRegion(
+                "sidebar",
+                overrideWidget("200", "Side", WIDGET_DEF),
+                overrideWidget("100", "Hero", WIDGET_DEF)));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    verify(pageService).save(saved.capture());
+    PSRegionBranches branches = saved.getValue().getRegionBranches();
+    PSRegionWidgets mainWidgets = branches.getRegion("main");
+    assertTrue(mainWidgets == null || mainWidgets.getWidgetItems().isEmpty());
+    assertEquals(
+        List.of("200", "100"),
+        branches.getRegion("sidebar").getWidgetItems().stream()
+            .map(item -> item.getId())
+            .toList());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_unknownRegionDoesNotFailAfterSave() throws Exception {
+    // #9370 Codex r3: unknown regions are ignored by updateRegionInfo;
+    // the asset pass must skip them instead of NPEing after persistence.
+    PSPage page = newPage(null, twoRegionBranches());
+    stubAssigneeEditablePage(page);
+    stubSaveEcho();
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            namedRegion("ghost", overrideWidget("555", "Ghost", WIDGET_DEF)),
+            namedRegion("main", overrideWidget("100", "Hero", WIDGET_DEF)));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+    }
+    verify(pageService).save(any(PSPage.class));
+  }
+
+  @Test
   void updatePageLayoutStyleOverrides_unknownWidgetIdStillFailsClosed() throws Exception {
     PSPage page = newPage(null, twoRegionBranches());
     stubAssigneeEditablePage(page);

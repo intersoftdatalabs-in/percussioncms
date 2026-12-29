@@ -360,6 +360,8 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       }
     }
     Set<String> claimedWidgetIds = new java.util.HashSet<>();
+    // (widgetId, sourceRegionName) per accepted relocation (#9370).
+    List<String[]> relocations = new ArrayList<>();
 
     for (Region updateRegion : updateRegions) {
       PSMergedRegion existingRegion = regionMap.get(updateRegion.getName());
@@ -421,6 +423,16 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
                       updateRegion.getName());
               if (relocated != null && claimedWidgetIds.add(updateWidget.getId())) {
                 existingWidget = relocated;
+                // Persist the client's collision-free instance name
+                // (#9370): reusing the instance without its submitted
+                // name would leave a duplicate name in the destination.
+                if (StringUtils.isNotBlank(updateWidget.getName())) {
+                  relocated.setName(updateWidget.getName());
+                }
+                relocations.add(
+                    new String[] {
+                      updateWidget.getId(), pageWidgetRegionById.get(updateWidget.getId())
+                    });
               } else {
                 throw new RuntimeException(
                     "Cannot find widget id "
@@ -479,6 +491,23 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
       } else {
         // log ignoring unknown region.
+      }
+    }
+
+    // Atomic relocation (#9370): a payload that submits only the
+    // destination region must not leave the widget associated with its
+    // source region as well.
+    for (String[] relocation : relocations) {
+      String widgetId = relocation[0];
+      String sourceRegionName = relocation[1];
+      if (psPage.getRegionBranches() == null || sourceRegionName == null) {
+        continue;
+      }
+      for (PSRegionWidgets assoc :
+          psPage.getRegionBranches().getRegionWidgetAssociations()) {
+        if (sourceRegionName.equals(assoc.getRegionId()) && assoc.getWidgetItems() != null) {
+          assoc.getWidgetItems().removeIf(item -> widgetId.equals(item.getId()));
+        }
       }
     }
 
@@ -654,22 +683,24 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
   }
 
   private PSWidgetItem findWidget(List<PSWidgetInstance> existingInstances, Widget updateWidget) {
-    PSWidgetItem existingWidget = null;
+    // An explicit ID match always wins over a name match (#9370): two
+    // instances may share a name across a relocation rename boundary.
+    if (updateWidget.getId() != null) {
+      PSWidgetItem byId = findWidgetById(existingInstances, updateWidget.getId());
+      if (byId != null) {
+        return byId;
+      }
+    }
     for (PSWidgetInstance instance : existingInstances) {
       PSWidgetItem widget = instance.getItem();
 
-      if (updateWidget.getId() != null
-          && widget.getId() != null
-          && updateWidget.getId().equals(widget.getId())) {
-        existingWidget = widget;
-      }
       if (updateWidget.getName() != null
           && widget.getName().isPresent()
           && updateWidget.getName().equals(widget.getName().orElse(null))) {
-        existingWidget = widget;
+        return widget;
       }
     }
-    return existingWidget;
+    return null;
   }
 
   private void pullTemplateRegionToPage(PSPage psPage, PSTemplate template, String regionName) {
@@ -1087,6 +1118,11 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       for (Region region : bodyRegions) {
         PSMergedRegion systemRegion =
             tree.getMergedRegionMap().get(region.getName());
+        if (systemRegion == null) {
+          // Unknown/stale regions are ignored by updateRegionInfo; the
+          // asset pass must not dereference them after persistence (#9370).
+          continue;
+        }
         List<Widget> widgets = region.getWidgets();
         List<PSWidgetInstance> systemRegionWidgets = systemRegion.getWidgetInstances();
 
