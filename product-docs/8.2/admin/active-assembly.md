@@ -55,7 +55,14 @@ where the server resolves them, numeric ids otherwise).
   outlines that make the slots obvious while editing. The preview runs a
   small same-origin sender bridge: click and hover post origin-checked
   `canvas/select` / `canvas/hover` protocol messages back to the host
-  editor, targeted at the exact editor origin (never `*`). Inline field
+  editor, targeted at the exact editor origin (never `*`). The same
+  bridge also receives the host's messages: selecting or hovering a slot
+  in the host chrome outlines the matching marker inside the preview
+  (selection and hover outlines are independent and clear when the host
+  clears them), and the host's viewport preset is stamped on the preview
+  document's root element as `data-perc-viewport-*` attributes and
+  `--perc-viewport-*` CSS custom properties so preview content can react
+  to the chosen width. Inline field
   edits post `canvas/inline-commit` and the host answers with
   `host/inline-ack` (saved or rejected, with a short in-frame status
   badge); drags over annotated canvas targets post `canvas/drop-target`
@@ -148,9 +155,11 @@ switching tabs never loses an unsaved edit):
   widgets: clicking or hovering a region or widget inside the preview
   sketch highlights the matching host target row, and selecting or
   hovering a host target posts origin-checked `host/select` /
-  `host/hover` messages to the preview iframe (the same same-origin
+  `host/hover` messages to the preview iframe, which outlines the
+  matching sketch region or widget inside the iframe (the same same-origin
   sender bridge the assembled preview uses — click and hover in the
-  sketch post `canvas/select` / `canvas/hover` back to the host, and
+  sketch post `canvas/select` / `canvas/hover` back to the host, the
+  viewport switcher posts `host/viewport`, and
   invalid, cross-origin, or unknown targets are ignored). Selection and
   hover are viewing aids only — they never change the CSS override,
   dirty state, or saved page.

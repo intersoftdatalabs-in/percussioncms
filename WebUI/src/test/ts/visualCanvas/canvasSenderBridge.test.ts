@@ -18,6 +18,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildCanvasSenderBridgeScript,
+  CANVAS_HOST_HOVERED_ATTRIBUTE,
+  CANVAS_HOST_HOVERED_CLASS,
+  CANVAS_HOST_SELECTED_ATTRIBUTE,
+  CANVAS_HOST_SELECTED_CLASS,
+  CANVAS_HOST_VIEWPORT_HEIGHT_ATTRIBUTE,
+  CANVAS_HOST_VIEWPORT_HEIGHT_PROPERTY,
+  CANVAS_HOST_VIEWPORT_PRESET_ATTRIBUTE,
+  CANVAS_HOST_VIEWPORT_WIDTH_ATTRIBUTE,
+  CANVAS_HOST_VIEWPORT_WIDTH_PROPERTY,
   createCanvasMessage,
   injectCanvasSenderBridge,
   parseCanvasMessage,
@@ -1124,5 +1133,396 @@ describe("visualCanvas sender bridge (#9322)", () => {
     title.dispatchEvent(new Event("change", { bubbles: true }));
     expect(harness.posted).toHaveLength(2);
     harness.dispose();
+  });
+
+  it("mirrors host/select and host/hover onto annotated nodes without clobbering each other (#9487)", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-region-id="content" data-testid="region">` +
+        `<div data-widget-id="w1" data-testid="widget"><span>Hero</span></div>` +
+        `<div data-widget-id="w2" data-testid="widget-2"><span>Text</span></div>` +
+        `</div>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const region = previewDoc.querySelector(
+      '[data-testid="region"]',
+    ) as HTMLElement;
+    const widget = previewDoc.querySelector(
+      '[data-testid="widget"]',
+    ) as HTMLElement;
+    const widget2 = previewDoc.querySelector(
+      '[data-testid="widget-2"]',
+    ) as HTMLElement;
+    const send = (data: unknown) =>
+      harness.dispatchMessage({ origin, source: harness.hostWindow, data });
+
+    // host/select stamps the widget node with attribute + class and the
+    // injected highlight stylesheet; the region stays unstamped.
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "widget", regionId: "content", widgetId: "w1" },
+      }),
+    );
+    expect(widget.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBe("true");
+    expect(widget.classList.contains(CANVAS_HOST_SELECTED_CLASS)).toBe(true);
+    expect(region.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBeNull();
+    expect(
+      previewDoc.querySelector("style[data-perc-canvas-host-highlight]"),
+    ).toBeTruthy();
+
+    // host/hover stamps independently: selection survives a hover elsewhere.
+    send(
+      createCanvasMessage("host/hover", {
+        target: { kind: "region", regionId: "content" },
+      }),
+    );
+    expect(region.getAttribute(CANVAS_HOST_HOVERED_ATTRIBUTE)).toBe("true");
+    expect(region.classList.contains(CANVAS_HOST_HOVERED_CLASS)).toBe(true);
+    expect(widget.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBe("true");
+
+    // A new selection clears the previous one only.
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "widget", regionId: "content", widgetId: "w2" },
+      }),
+    );
+    expect(widget.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBeNull();
+    expect(widget.classList.contains(CANVAS_HOST_SELECTED_CLASS)).toBe(false);
+    expect(widget2.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBe("true");
+    expect(region.getAttribute(CANVAS_HOST_HOVERED_ATTRIBUTE)).toBe("true");
+
+    // Null clears: hover null keeps selection, select null clears all.
+    send(createCanvasMessage("host/hover", { target: null }));
+    expect(region.getAttribute(CANVAS_HOST_HOVERED_ATTRIBUTE)).toBeNull();
+    expect(widget2.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBe("true");
+    send(createCanvasMessage("host/select", { target: null }));
+    expect(widget2.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBeNull();
+    expect(previewDoc.querySelector(`[${CANVAS_HOST_SELECTED_ATTRIBUTE}]`)).toBeNull();
+    expect(previewDoc.querySelector(`[${CANVAS_HOST_HOVERED_ATTRIBUTE}]`)).toBeNull();
+    harness.dispose();
+  });
+
+  it("mirrors host/select onto slot and field targets (#9487)", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-assembly-slot-id="7" data-assembly-relationship-id="88" data-testid="slot"><b>Pick</b></div>` +
+        `<div class="PsAaSnippet" id='${snippetObjectId(5, 99)}' data-testid="snippet"><span>Hero</span></div>` +
+        `<h1 data-testid="title" data-assembly-field="displaytitle" data-assembly-value="text">Welcome</h1>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const send = (data: unknown) =>
+      harness.dispatchMessage({ origin, source: harness.hostWindow, data });
+    const slot = previewDoc.querySelector('[data-testid="slot"]') as HTMLElement;
+    const snippet = previewDoc.querySelector(
+      '[data-testid="snippet"]',
+    ) as HTMLElement;
+    const title = previewDoc.querySelector(
+      '[data-testid="title"]',
+    ) as HTMLElement;
+
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "slot", slotId: 7, relationshipId: 88 },
+      }),
+    );
+    expect(slot.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBe("true");
+
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "slot", slotId: 5, relationshipId: 99 },
+      }),
+    );
+    expect(snippet.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBe("true");
+    expect(slot.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBeNull();
+
+    // A less-specific slot target still stamps the resolved slot node.
+    send(
+      createCanvasMessage("host/select", { target: { kind: "slot", slotId: 5 } }),
+    );
+    expect(snippet.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBe("true");
+
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "field", fieldName: "displaytitle" },
+      }),
+    );
+    expect(title.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBe("true");
+    expect(snippet.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBeNull();
+    harness.dispose();
+  });
+
+  it("stamps only the owning marker when annotated descendants nest inside a slot or widget (#9487)", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-assembly-slot-id="7" data-testid="slot">` +
+        `<h1 data-testid="slot-title" data-assembly-field="displaytitle">Title</h1>` +
+        `<p data-testid="slot-body" data-assembly-field="body">Body</p>` +
+        `</div>` +
+        `<div data-region-id="content" data-testid="region">` +
+        `<div data-widget-id="w1" data-testid="widget">` +
+        `<span data-testid="widget-field" data-assembly-field="caption">Cap</span>` +
+        `</div></div>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const send = (data: unknown) =>
+      harness.dispatchMessage({ origin, source: harness.hostWindow, data });
+    const selected = () =>
+      [...previewDoc.querySelectorAll(`[${CANVAS_HOST_SELECTED_ATTRIBUTE}]`)].map(
+        (el) => el.getAttribute("data-testid"),
+      );
+
+    // Selecting the slot stamps the slot marker only, not the annotated
+    // fields nested inside it (Codex review on this change).
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "slot", slotId: 7 },
+      }),
+    );
+    expect(selected()).toEqual(["slot"]);
+
+    // Selecting the widget stamps the widget only, not its field child.
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "widget", regionId: "content", widgetId: "w1" },
+      }),
+    );
+    expect(selected()).toEqual(["widget"]);
+
+    // Selecting the nested field stamps the field only.
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "field", fieldName: "caption" },
+      }),
+    );
+    expect(selected()).toEqual(["widget-field"]);
+    harness.dispose();
+  });
+
+  it("applies host/viewport onto documentElement dataset and CSS vars (#9487)", () => {
+    const previewDoc = createPreviewDoc(`<div data-region-id="content"></div>`);
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const root = previewDoc.documentElement;
+    const send = (data: unknown) =>
+      harness.dispatchMessage({ origin, source: harness.hostWindow, data });
+
+    send(
+      createCanvasMessage("host/viewport", {
+        presetId: "tablet",
+        width: 768,
+        height: 1024,
+      }),
+    );
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_PRESET_ATTRIBUTE)).toBe(
+      "tablet",
+    );
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_WIDTH_ATTRIBUTE)).toBe("768");
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_HEIGHT_ATTRIBUTE)).toBe(
+      "1024",
+    );
+    expect(
+      root.style.getPropertyValue(CANVAS_HOST_VIEWPORT_WIDTH_PROPERTY),
+    ).toBe("768px");
+    expect(
+      root.style.getPropertyValue(CANVAS_HOST_VIEWPORT_HEIGHT_PROPERTY),
+    ).toBe("1024px");
+
+    // Custom without a height clears the previous height markers.
+    send(
+      createCanvasMessage("host/viewport", { presetId: "custom", width: 1024 }),
+    );
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_PRESET_ATTRIBUTE)).toBe(
+      "custom",
+    );
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_WIDTH_ATTRIBUTE)).toBe(
+      "1024",
+    );
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_HEIGHT_ATTRIBUTE)).toBeNull();
+    expect(
+      root.style.getPropertyValue(CANVAS_HOST_VIEWPORT_HEIGHT_PROPERTY),
+    ).toBe("");
+    harness.dispose();
+  });
+
+  it("ignores untrusted and malformed host/select, host/hover, and host/viewport envelopes (#9487)", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-region-id="content" data-testid="region">` +
+        `<div data-widget-id="w1" data-testid="widget">Hero</div></div>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const widget = previewDoc.querySelector(
+      '[data-testid="widget"]',
+    ) as HTMLElement;
+    const root = previewDoc.documentElement;
+    const validSelect = createCanvasMessage("host/select", {
+      target: { kind: "widget", regionId: "content", widgetId: "w1" },
+    });
+    const validViewport = createCanvasMessage("host/viewport", {
+      presetId: "mobile",
+      width: 375,
+      height: 812,
+    });
+
+    // Wrong origin, wrong source window.
+    harness.dispatchMessage({
+      origin: "https://evil.example",
+      source: harness.hostWindow,
+      data: validSelect,
+    });
+    harness.dispatchMessage({ origin, source: {}, data: validSelect });
+    harness.dispatchMessage({
+      origin: "https://evil.example",
+      source: harness.hostWindow,
+      data: validViewport,
+    });
+
+    const withPayload = (base: object, payload: unknown) => ({
+      ...base,
+      payload,
+    });
+    const malformed: unknown[] = [
+      { ...validSelect, channel: "other" },
+      { ...validSelect, version: 2 },
+      { ...validSelect, direction: "canvas->host" },
+      { ...validSelect, type: "host/other" },
+      withPayload(validSelect, {}),
+      withPayload(validSelect, { target: { kind: "bogus" } }),
+      withPayload(validSelect, {
+        target: { kind: "region", regionId: "  " },
+      }),
+      withPayload(validSelect, {
+        target: { kind: "widget", regionId: "content" },
+      }),
+      withPayload(validSelect, {
+        target: { kind: "slot", slotId: 0 },
+      }),
+      withPayload(validSelect, {
+        target: { kind: "slot", slotId: 1.5 },
+      }),
+      withPayload(validSelect, {
+        target: { kind: "slot", slotId: "7" },
+      }),
+      withPayload(validSelect, {
+        target: { kind: "field", fieldName: "" },
+      }),
+      withPayload(validSelect, {
+        target: { kind: "region", regionId: "content", extra: true },
+      }),
+      withPayload(validSelect, null),
+      withPayload(validViewport, { presetId: "desktop", width: 999 }),
+      withPayload(validViewport, { presetId: "custom", width: 100 }),
+      withPayload(validViewport, { presetId: "bogus", width: 800 }),
+      withPayload(validViewport, {
+        presetId: "custom",
+        width: 800,
+        height: "600",
+      }),
+      withPayload(validViewport, null),
+      "not-an-object",
+    ];
+    for (const data of malformed) {
+      harness.dispatchMessage({ origin, source: harness.hostWindow, data });
+    }
+
+    expect(widget.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBeNull();
+    expect(widget.getAttribute(CANVAS_HOST_HOVERED_ATTRIBUTE)).toBeNull();
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_PRESET_ATTRIBUTE)).toBeNull();
+    expect(
+      root.style.getPropertyValue(CANVAS_HOST_VIEWPORT_WIDTH_PROPERTY),
+    ).toBe("");
+    harness.dispose();
+  });
+
+  it("cleans host highlights, viewport markers, stylesheet, and listeners on dispose (#9487)", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-region-id="content" data-testid="region">` +
+        `<div data-widget-id="w1" data-testid="widget">Hero</div></div>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const widget = previewDoc.querySelector(
+      '[data-testid="widget"]',
+    ) as HTMLElement;
+    const root = previewDoc.documentElement;
+    harness.dispatchMessage({
+      origin,
+      source: harness.hostWindow,
+      data: createCanvasMessage("host/select", {
+        target: { kind: "widget", regionId: "content", widgetId: "w1" },
+      }),
+    });
+    harness.dispatchMessage({
+      origin,
+      source: harness.hostWindow,
+      data: createCanvasMessage("host/hover", {
+        target: { kind: "widget", regionId: "content", widgetId: "w1" },
+      }),
+    });
+    harness.dispatchMessage({
+      origin,
+      source: harness.hostWindow,
+      data: createCanvasMessage("host/viewport", {
+        presetId: "desktop",
+        width: 1280,
+        height: 800,
+      }),
+    });
+    expect(widget.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBe("true");
+    expect(
+      previewDoc.querySelector("style[data-perc-canvas-host-highlight]"),
+    ).toBeTruthy();
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_PRESET_ATTRIBUTE)).toBe(
+      "desktop",
+    );
+
+    harness.dispose();
+    expect(widget.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBeNull();
+    expect(widget.classList.contains(CANVAS_HOST_SELECTED_CLASS)).toBe(false);
+    expect(widget.getAttribute(CANVAS_HOST_HOVERED_ATTRIBUTE)).toBeNull();
+    expect(widget.classList.contains(CANVAS_HOST_HOVERED_CLASS)).toBe(false);
+    expect(
+      previewDoc.querySelector("style[data-perc-canvas-host-highlight]"),
+    ).toBeNull();
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_PRESET_ATTRIBUTE)).toBeNull();
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_WIDTH_ATTRIBUTE)).toBeNull();
+    expect(root.getAttribute(CANVAS_HOST_VIEWPORT_HEIGHT_ATTRIBUTE)).toBeNull();
+    expect(
+      root.style.getPropertyValue(CANVAS_HOST_VIEWPORT_WIDTH_PROPERTY),
+    ).toBe("");
+
+    // The message listener is gone: a later host/select stamps nothing.
+    harness.dispatchMessage({
+      origin,
+      source: harness.hostWindow,
+      data: createCanvasMessage("host/select", {
+        target: { kind: "widget", regionId: "content", widgetId: "w1" },
+      }),
+    });
+    expect(widget.getAttribute(CANVAS_HOST_SELECTED_ATTRIBUTE)).toBeNull();
   });
 });
