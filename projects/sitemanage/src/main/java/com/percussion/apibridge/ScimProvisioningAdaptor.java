@@ -22,6 +22,8 @@ import com.percussion.rest.scim.IScimProvisioningAdaptor;
 import com.percussion.rest.scim.ScimAttributeProjection;
 import com.percussion.rest.scim.ScimDiscovery;
 import com.percussion.rest.scim.ScimEmail;
+import com.percussion.rest.scim.ScimEnterpriseManager;
+import com.percussion.rest.scim.ScimEnterpriseUser;
 import com.percussion.rest.scim.ScimEtag;
 import com.percussion.rest.scim.ScimException;
 import com.percussion.rest.scim.ScimGroup;
@@ -30,6 +32,7 @@ import com.percussion.rest.scim.ScimGroupRef;
 import com.percussion.rest.scim.ScimMeta;
 import com.percussion.rest.scim.ScimPatchOp;
 import com.percussion.rest.scim.ScimPreconditions;
+import com.percussion.rest.scim.ScimSearchRequest;
 import com.percussion.rest.scim.ScimUser;
 import com.percussion.rest.scim.ScimUserListResponse;
 import com.percussion.role.service.impl.PSRoleService;
@@ -83,6 +86,11 @@ import org.springframework.context.annotation.Lazy;
  * list, and {@code active eq} filters report {@code active: false} until the IdP reactivates the
  * user ({@code active=true}, which clears the record). DELETE additionally deletes the CMS user.
  * Passwords are write-only: creates without a SCIM password get a generated random CMS password.
+ *
+ * <p>The optional Enterprise User extension (#9365, RFC 7643 section 4.2) has no CMS home either,
+ * so its attributes round-trip through the same {@link ScimResourceMetadataStore} sidecar record as
+ * {@code externalId}; {@code POST /.search} (#9365, RFC 7644 section 3.4.3) reuses the list
+ * filter/sort/pagination pipeline.
  *
  * <p>A failed session-version bump is <em>not</em> swallowed: it is logged at error level and
  * surfaces as a SCIM 500 (#9148), because reporting deprovisioning success while the user's live
@@ -263,6 +271,19 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   }
 
   @Override
+  public ScimUserListResponse searchUsers(ScimSearchRequest request) {
+    ScimSearchRequest valid = ScimSearchRequest.requireValid(request);
+    // Unprojected page (five-argument overload): the HTTP resource annotates ETag/meta first and
+    // then applies the section 3.9 projection, keeping meta.version projection-invariant (#9275).
+    return listUsers(
+        valid.getFilter(),
+        valid.effectiveStartIndex(),
+        valid.effectiveCount(),
+        valid.getSortBy(),
+        valid.getSortOrder());
+  }
+
+  @Override
   public ScimUser getUser(String id) {
     return getUser(id, null, null);
   }
@@ -316,7 +337,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     } else {
       clearDeactivationQuietly(created.getName());
     }
-    recordUserMetadataQuietly(created.getName(), body.getExternalId());
+    recordUserMetadataQuietly(created.getName(), body.getExternalId(), body.getEnterpriseUser());
     touchGroupMetadataQuietly(roles);
     auditScim(
         ScimAuditErrorCodes.USER_CREATED,
@@ -326,7 +347,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
             + " roles="
             + roles
             + " externalIdPresent="
-            + StringUtils.isNotBlank(body.getExternalId()));
+            + StringUtils.isNotBlank(body.getExternalId())
+            + " enterprisePresent="
+            + enterprisePresent(body.getEnterpriseUser()));
     return toScimUser(created);
   }
 
@@ -359,7 +382,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       } else {
         deactivations.clearDeactivated(existing.getName());
       }
-      recordUserMetadataQuietly(existing.getName(), safeBody.getExternalId());
+      recordUserMetadataQuietly(
+          existing.getName(), safeBody.getExternalId(), safeBody.getEnterpriseUser());
       touchGroupMetadataQuietly(changedRoleNames(previousRoles, roles));
       auditScim(
           ScimAuditErrorCodes.USER_UPDATED,
@@ -369,7 +393,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
               + " roles="
               + roles
               + " externalIdPresent="
-              + StringUtils.isNotBlank(safeBody.getExternalId()));
+              + StringUtils.isNotBlank(safeBody.getExternalId())
+              + " enterprisePresent="
+              + enterprisePresent(safeBody.getEnterpriseUser()));
       return toScimUser(loadUser(existing.getName()));
     }
   }
@@ -394,6 +420,11 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
           if (pathlessPassword != null) {
             newPassword = pathlessPassword;
           }
+          continue;
+        }
+        if (patch.path().equalsIgnoreCase(ScimEnterpriseUser.SCHEMA)) {
+          // Whole-extension PATCH addressed by the enterprise URN itself (#9365).
+          applyWholeEnterprisePatch(working, patch.kind(), op.getValue(), false);
           continue;
         }
         PatchTarget target = parsePatchTarget(patch.path());
@@ -431,6 +462,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
               throw ScimException.invalidValue("userName in body must match the path id");
             }
           }
+          case "employeenumber", "costcenter", "organization", "division", "department" ->
+              applyEnterpriseScalarPatch(working, target.base(), patch.kind(), target, op.getValue());
+          case "manager" -> applyManagerPatch(working, patch.kind(), target, op.getValue());
           case "emails" -> applyEmailsPatch(working, patch.kind(), target, op.getValue());
           case "groups" -> applyUserGroupsPatch(working, patch.kind(), target, op.getValue());
           case "password" -> {
@@ -522,6 +556,17 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       }
     }
     return result;
+  }
+
+  @Override
+  public ScimGroupListResponse searchGroups(ScimSearchRequest request) {
+    ScimSearchRequest valid = ScimSearchRequest.requireValid(request);
+    return listGroups(
+        valid.getFilter(),
+        valid.effectiveStartIndex(),
+        valid.effectiveCount(),
+        valid.getSortBy(),
+        valid.getSortOrder());
   }
 
   @Override
@@ -765,7 +810,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     String base = dot < 0 ? attributePart : attributePart.substring(0, dot);
     String sub = dot < 0 ? null : attributePart.substring(dot + 1);
     if (!SIMPLE_ATTRIBUTE.matcher(base).matches()
-        || (sub != null && !SIMPLE_ATTRIBUTE.matcher(sub).matches())) {
+        || (sub != null
+            && !SIMPLE_ATTRIBUTE.matcher(sub).matches()
+            && !"$ref".equalsIgnoreCase(sub))) {
       throw ScimException.invalidPath("Invalid PATCH path: " + path);
     }
     return new PatchTarget(
@@ -920,8 +967,16 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     String newPassword = null;
     for (Map.Entry<?, ?> entry : attributes.entrySet()) {
       String rawAttribute = String.valueOf(entry.getKey());
-      String attribute = normalizedPatchAttribute(rawAttribute);
       Object value = entry.getValue();
+      if (ScimEnterpriseUser.SCHEMA.equalsIgnoreCase(rawAttribute.trim())) {
+        // Enterprise member of a pathless body (#9365): {"urn:...enterprise...:User": {...}}.
+        // Unlike a URN-addressed replace, a pathless replace applies the supplied attributes
+        // onto the existing extension (like every other pathless form), so unmentioned
+        // enterprise fields survive instead of being wiped.
+        applyWholeEnterprisePatch(working, kind, value, true);
+        continue;
+      }
+      String attribute = normalizedPatchAttribute(rawAttribute);
       switch (attribute) {
         case "active" -> working.setActive(activePatchValue(value));
         case "displayname" -> working.setDisplayName(requireScalarString(value, "displayName"));
@@ -942,6 +997,10 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         case "id", "schemas" -> {
           // Resource metadata echoed by IdPs in pathless bodies; the path id is authoritative.
         }
+        case "employeenumber", "costcenter", "organization", "division", "department" ->
+            applyEnterpriseScalarPatch(
+                working, attribute, kind, plainTarget(attribute), value);
+        case "manager" -> applyManagerPatch(working, kind, plainTarget("manager"), value);
         case "emails" -> applyEmailsPatch(working, kind, plainTarget("emails"), value);
         case "groups" -> applyUserGroupsPatch(working, kind, plainTarget("groups"), value);
         case "password" -> newPassword = requirePasswordValue(value);
@@ -950,6 +1009,213 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       }
     }
     return newPassword;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Enterprise User extension PATCH (#9365, RFC 7643 section 4.2)
+  // ---------------------------------------------------------------------------------------------
+
+  private static boolean enterprisePresent(ScimEnterpriseUser enterprise) {
+    return enterprise != null && !enterprise.isEmpty();
+  }
+
+  private static ScimEnterpriseUser ensureEnterpriseUser(ScimUser working) {
+    ScimEnterpriseUser enterprise = working.getEnterpriseUser();
+    if (enterprise == null) {
+      enterprise = new ScimEnterpriseUser();
+      working.setEnterpriseUser(enterprise);
+    }
+    return enterprise;
+  }
+
+  /**
+   * Apply one scalar enterprise attribute PATCH ({@code department}, or the schema-qualified {@code
+   * urn:...enterprise...:User:department} whose prefix {@link #parsePatchTarget} already stripped).
+   * {@code remove} clears the attribute; {@code add}/{@code replace} set the scalar value.
+   */
+  private static void applyEnterpriseScalarPatch(
+      ScimUser working, String field, String kind, PatchTarget target, Object value) {
+    requirePlainTarget(target);
+    if (kind.equals("remove")) {
+      if (working.getEnterpriseUser() != null) {
+        setEnterpriseField(working.getEnterpriseUser(), field, null);
+      }
+      return;
+    }
+    String displayName =
+        switch (field) {
+          case "employeenumber" -> "employeeNumber";
+          case "costcenter" -> "costCenter";
+          case "organization" -> "organization";
+          case "division" -> "division";
+          case "department" -> "department";
+          default -> field;
+        };
+    setEnterpriseField(
+        ensureEnterpriseUser(working),
+        field,
+        requireScalarString(value, displayName));
+  }
+
+  private static void setEnterpriseField(ScimEnterpriseUser enterprise, String field, String value) {
+    switch (field) {
+      case "employeenumber" -> enterprise.setEmployeeNumber(value);
+      case "costcenter" -> enterprise.setCostCenter(value);
+      case "organization" -> enterprise.setOrganization(value);
+      case "division" -> enterprise.setDivision(value);
+      case "department" -> enterprise.setDepartment(value);
+      default -> throw ScimException.invalidPath("Unsupported enterprise PATCH attribute: " + field);
+    }
+  }
+
+  /**
+   * Apply a {@code manager} PATCH: the whole manager (object or bare string), or one sub-attribute
+   * ({@code manager.value} / {@code manager.displayName} / {@code manager.$ref}). Whole-value
+   * {@code add} merges into the existing manager (RFC 7644 complex-attribute add preserves
+   * unspecified sub-attributes); {@code replace} swaps the whole value; {@code remove} clears the
+   * addressed (sub-)attribute.
+   */
+  private static void applyManagerPatch(
+      ScimUser working, String kind, PatchTarget target, Object value) {
+    if (target.hasFilter()) {
+      throw ScimException.invalidPath("Unsupported user PATCH path: " + target.raw());
+    }
+    if (target.subAttribute() == null) {
+      if (kind.equals("remove")) {
+        if (working.getEnterpriseUser() != null) {
+          working.getEnterpriseUser().setManager(null);
+        }
+        return;
+      }
+      ScimEnterpriseUser enterprise = ensureEnterpriseUser(working);
+      ScimEnterpriseManager base = kind.equals("add") ? enterprise.getManager() : null;
+      enterprise.setManager(parseManagerPatchValue(value, base));
+      return;
+    }
+    String sub = target.subAttribute();
+    if (!sub.equals("value") && !sub.equals("displayname") && !sub.equals("$ref")) {
+      throw ScimException.invalidPath("Unsupported user PATCH path: " + target.raw());
+    }
+    ScimEnterpriseUser enterprise = ensureEnterpriseUser(working);
+    ScimEnterpriseManager manager = enterprise.getManager();
+    if (manager == null) {
+      manager = new ScimEnterpriseManager();
+      enterprise.setManager(manager);
+    }
+    String scalar =
+        kind.equals("remove") ? null : requireScalarString(value, "manager." + sub);
+    switch (sub) {
+      case "value" -> manager.setValue(scalar);
+      case "displayname" -> manager.setDisplayName(scalar);
+      case "$ref" -> manager.setRef(scalar);
+      default -> throw ScimException.invalidPath("Unsupported user PATCH path: " + target.raw());
+    }
+  }
+
+  /**
+   * Parse a whole {@code manager} PATCH value (object or bare string). When {@code base} is
+   * non-null its sub-attributes seed the result (whole-extension {@code add} merge); otherwise the
+   * value replaces wholesale. A {@code null} value clears the manager ({@code null}, matching how
+   * {@link #requireScalarString} clears scalars), so {@code replace manager} with a null value —
+   * directly or inside a whole-extension body — removes the optional manager instead of failing.
+   */
+  private static ScimEnterpriseManager parseManagerPatchValue(Object value, ScimEnterpriseManager base) {
+    if (value == null) {
+      return null;
+    }
+    if (value instanceof String text) {
+      String trimmed = ScimResourceMetadataStore.normalizeText(text);
+      if (trimmed == null) {
+        throw ScimException.invalidValue("manager value is required");
+      }
+      ScimEnterpriseManager manager = new ScimEnterpriseManager(trimmed);
+      if (base != null) {
+        manager.setRef(base.getRef());
+        manager.setDisplayName(base.getDisplayName());
+      }
+      return manager;
+    }
+    if (!(value instanceof Map<?, ?> map)) {
+      throw ScimException.invalidValue("manager value must be an object or a string");
+    }
+    ScimEnterpriseManager manager = new ScimEnterpriseManager();
+    if (base != null) {
+      manager.setValue(base.getValue());
+      manager.setRef(base.getRef());
+      manager.setDisplayName(base.getDisplayName());
+    }
+    for (Map.Entry<?, ?> entry : map.entrySet()) {
+      String sub = String.valueOf(entry.getKey()).trim().toLowerCase(Locale.ROOT);
+      Object subValue = entry.getValue();
+      switch (sub) {
+        case "value" -> manager.setValue(requireScalarString(subValue, "manager.value"));
+        case "$ref" -> manager.setRef(requireScalarString(subValue, "manager.$ref"));
+        case "displayname", "display" ->
+            manager.setDisplayName(requireScalarString(subValue, "manager.displayName"));
+        default ->
+            throw ScimException.invalidPath(
+                "Unsupported manager PATCH attribute: " + entry.getKey());
+      }
+    }
+    return manager;
+  }
+
+  /**
+   * Apply a whole Enterprise User extension PATCH (path or pathless key is the extension URN
+   * itself). {@code add} merges the mentioned attributes into the existing extension; {@code
+   * remove} clears the extension. A URN-addressed {@code replace} swaps the whole extension
+   * (unmentioned attributes are cleared, RFC 7644 single-valued replace semantics), while a
+   * pathless {@code replace} ({@code preserveUnmentioned}) applies the supplied attributes onto
+   * the existing extension — exactly like every other pathless form (top-level members, bare
+   * enterprise scalars, {@code manager}) — so unmentioned enterprise fields survive. In both
+   * replace forms a supplied {@code manager} still swaps wholesale; {@code add} merges it.
+   */
+  private static void applyWholeEnterprisePatch(
+      ScimUser working, String kind, Object value, boolean preserveUnmentioned) {
+    if (kind.equals("remove")) {
+      working.setEnterpriseUser(null);
+      return;
+    }
+    if (!(value instanceof Map<?, ?> attributes)) {
+      throw ScimException.invalidValue(
+          "Enterprise extension value must be an object of attributes");
+    }
+    boolean merge = kind.equals("add");
+    ScimEnterpriseUser enterprise;
+    if (merge || preserveUnmentioned) {
+      enterprise = ensureEnterpriseUser(working);
+    } else {
+      enterprise = new ScimEnterpriseUser();
+      working.setEnterpriseUser(enterprise);
+    }
+    for (Map.Entry<?, ?> entry : attributes.entrySet()) {
+      String rawAttribute = String.valueOf(entry.getKey());
+      String attribute = normalizedPatchAttribute(rawAttribute);
+      Object entryValue = entry.getValue();
+      switch (attribute) {
+        case "employeenumber", "costcenter", "organization", "division", "department" ->
+            setEnterpriseField(
+                enterprise,
+                attribute,
+                requireScalarString(
+                    entryValue, enterpriseFieldDisplayName(attribute)));
+        case "manager" ->
+            enterprise.setManager(
+                parseManagerPatchValue(
+                    entryValue, merge ? enterprise.getManager() : null));
+        default ->
+            throw ScimException.invalidPath(
+                "Unsupported enterprise PATCH attribute: " + rawAttribute);
+      }
+    }
+  }
+
+  private static String enterpriseFieldDisplayName(String field) {
+    return switch (field) {
+      case "employeenumber" -> "employeeNumber";
+      case "costcenter" -> "costCenter";
+      default -> field;
+    };
   }
 
   /** Group counterpart of {@link #applyPathlessUserPatch}. */
@@ -1605,6 +1871,13 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         meta.setLastModified(entry.lastModified().toString());
         out.setMeta(meta);
       }
+      ScimEnterpriseUser enterprise = toEnterpriseUser(entry.enterprise());
+      if (enterprise != null) {
+        out.setEnterpriseUser(enterprise);
+        List<String> schemas = new ArrayList<>(out.getSchemas());
+        schemas.add(ScimEnterpriseUser.SCHEMA);
+        out.setSchemas(schemas);
+      }
     }
     if (StringUtils.isNotBlank(user.getEmail())) {
       out.setEmails(List.of(new ScimEmail(user.getEmail(), "work", Boolean.TRUE)));
@@ -1619,6 +1892,45 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     }
     out.setGroups(groups);
     return out;
+  }
+
+  /** Map sidecar enterprise values to the wire DTO; {@code null} when the extension is empty. */
+  private static ScimEnterpriseUser toEnterpriseUser(ScimResourceMetadataStore.Enterprise data) {
+    if (data == null || data.isEmpty()) {
+      return null;
+    }
+    ScimEnterpriseUser enterprise = new ScimEnterpriseUser();
+    enterprise.setEmployeeNumber(data.employeeNumber());
+    enterprise.setCostCenter(data.costCenter());
+    enterprise.setOrganization(data.organization());
+    enterprise.setDivision(data.division());
+    enterprise.setDepartment(data.department());
+    if (data.managerValue() != null
+        || data.managerRef() != null
+        || data.managerDisplayName() != null) {
+      ScimEnterpriseManager manager = new ScimEnterpriseManager(data.managerValue());
+      manager.setRef(data.managerRef());
+      manager.setDisplayName(data.managerDisplayName());
+      enterprise.setManager(manager);
+    }
+    return enterprise.isEmpty() ? null : enterprise;
+  }
+
+  /** Map the wire DTO extension to sidecar values; {@code null} when absent/empty. */
+  private static ScimResourceMetadataStore.Enterprise enterpriseData(ScimEnterpriseUser enterprise) {
+    if (!enterprisePresent(enterprise)) {
+      return null;
+    }
+    ScimEnterpriseManager manager = enterprise.getManager();
+    return new ScimResourceMetadataStore.Enterprise(
+        enterprise.getEmployeeNumber(),
+        enterprise.getCostCenter(),
+        enterprise.getOrganization(),
+        enterprise.getDivision(),
+        enterprise.getDepartment(),
+        manager == null ? null : manager.getValue(),
+        manager == null ? null : manager.getRef(),
+        manager == null ? null : manager.getDisplayName());
   }
 
   private ScimGroup toScimGroup(String roleName) {
@@ -1896,9 +2208,11 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       // (for example the `type` inside `emails[type eq "work"].value`); the multi-valued bases
       // themselves are MULTI so only value-path/pr forms parse against them (#9315).
       case "username", "id", "displayname", "externalid", "emails.value", "emails.type",
-          "groups.value", "groups.display" -> ScimFilter.Kind.STRING;
+          "groups.value", "groups.display", "employeenumber", "costcenter", "organization",
+          "division", "department", "manager.value", "manager.displayname" ->
+          ScimFilter.Kind.STRING;
       case "emails.primary" -> ScimFilter.Kind.BOOLEAN;
-      case "emails", "groups" -> ScimFilter.Kind.MULTI;
+      case "emails", "groups", "manager" -> ScimFilter.Kind.MULTI;
       case "active" -> ScimFilter.Kind.BOOLEAN;
       case "meta.lastmodified" -> ScimFilter.Kind.TIMESTAMP;
       default -> null;
@@ -1933,7 +2247,35 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     values.put("active", Boolean.valueOf(Boolean.TRUE.equals(user.getActive())));
     values.put(
         "meta.lastmodified", user.getMeta() == null ? null : user.getMeta().getLastModified());
+    ScimEnterpriseUser enterprise = user.getEnterpriseUser();
+    values.put("employeenumber", enterprise == null ? null : enterprise.getEmployeeNumber());
+    values.put("costcenter", enterprise == null ? null : enterprise.getCostCenter());
+    values.put("organization", enterprise == null ? null : enterprise.getOrganization());
+    values.put("division", enterprise == null ? null : enterprise.getDivision());
+    values.put("department", enterprise == null ? null : enterprise.getDepartment());
+    ScimEnterpriseManager manager = enterprise == null ? null : enterprise.getManager();
+    values.put("manager", managerEntryMap(manager));
+    values.put("manager.value", manager == null ? null : manager.getValue());
+    values.put("manager.displayname", manager == null ? null : manager.getDisplayName());
     return values;
+  }
+
+  /** Value-path entry map for the single-valued enterprise manager (keys: value/$ref/displayName). */
+  private static Map<String, Object> managerEntryMap(ScimEnterpriseManager manager) {
+    if (manager == null) {
+      return Map.of();
+    }
+    Map<String, Object> entry = new HashMap<>();
+    if (manager.getValue() != null) {
+      entry.put("value", manager.getValue());
+    }
+    if (manager.getRef() != null) {
+      entry.put("$ref", manager.getRef());
+    }
+    if (manager.getDisplayName() != null) {
+      entry.put("displayname", manager.getDisplayName());
+    }
+    return entry;
   }
 
   private static Map<String, Object> groupFilterValues(ScimGroup group) {
@@ -2009,7 +2351,20 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   // ---------------------------------------------------------------------------------------------
 
   private static final List<String> USER_SORT_ATTRIBUTES =
-      List.of("userName", "id", "displayName", "externalId", "emails.value", "active", "meta.lastModified");
+      List.of(
+          "userName",
+          "id",
+          "displayName",
+          "externalId",
+          "emails.value",
+          "active",
+          "meta.lastModified",
+          "employeeNumber",
+          "costCenter",
+          "organization",
+          "division",
+          "department",
+          "manager.value");
   private static final List<String> GROUP_SORT_ATTRIBUTES =
       List.of("id", "displayName", "externalId", "meta.lastModified");
 
@@ -2098,6 +2453,18 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
               Comparator.comparing(
                   user -> lastModifiedInstant(user.getMeta()),
                   Comparator.nullsLast(Comparator.naturalOrder()));
+          case "employeenumber" -> comparingString(user -> enterpriseScalar(user, "employeenumber"));
+          case "costcenter" -> comparingString(user -> enterpriseScalar(user, "costcenter"));
+          case "organization" -> comparingString(user -> enterpriseScalar(user, "organization"));
+          case "division" -> comparingString(user -> enterpriseScalar(user, "division"));
+          case "department" -> comparingString(user -> enterpriseScalar(user, "department"));
+          case "manager.value" ->
+              comparingString(
+                  user ->
+                      user.getEnterpriseUser() == null
+                              || user.getEnterpriseUser().getManager() == null
+                          ? null
+                          : user.getEnterpriseUser().getManager().getValue());
           default ->
               throw ScimException.invalidValue("Unsupported sortBy attribute: " + attribute);
         };
@@ -2130,6 +2497,22 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   private static <T> Comparator<T> comparingString(Function<T, String> extractor) {
     return Comparator.comparing(extractor, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+  }
+
+  /** One scalar Enterprise User attribute of {@code user} (lower-cased field), or {@code null}. */
+  private static String enterpriseScalar(ScimUser user, String field) {
+    if (user.getEnterpriseUser() == null) {
+      return null;
+    }
+    ScimEnterpriseUser enterprise = user.getEnterpriseUser();
+    return switch (field) {
+      case "employeenumber" -> enterprise.getEmployeeNumber();
+      case "costcenter" -> enterprise.getCostCenter();
+      case "organization" -> enterprise.getOrganization();
+      case "division" -> enterprise.getDivision();
+      case "department" -> enterprise.getDepartment();
+      default -> null;
+    };
   }
 
   private static Instant lastModifiedInstant(ScimMeta meta) {
@@ -2343,8 +2726,18 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
    * and serialization would be missing the update).
    */
   private void recordUserMetadataQuietly(String userName, String externalId) {
+    recordUserMetadataQuietly(userName, externalId, null);
+  }
+
+  /**
+   * Record a user's {@code externalId}, Enterprise User extension (#9365), and fresh {@code
+   * meta.lastModified}. A full replace (PUT) that omits the extension clears it, exactly like an
+   * omitted {@code externalId}.
+   */
+  private void recordUserMetadataQuietly(
+      String userName, String externalId, ScimEnterpriseUser enterprise) {
     try {
-      metadata.recordUser(userName, externalId, Instant.now());
+      metadata.recordUser(userName, externalId, Instant.now(), enterpriseData(enterprise));
     } catch (RuntimeException e) {
       log.warn("Unable to record SCIM metadata for user {}: {}", userName, e.getMessage());
     }

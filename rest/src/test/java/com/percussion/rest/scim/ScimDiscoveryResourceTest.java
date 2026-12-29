@@ -20,6 +20,7 @@ package com.percussion.rest.scim;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -119,7 +120,7 @@ public class ScimDiscoveryResourceTest {
 
     assertEquals(200, list.getStatus());
     ScimSchemaListResponse body = (ScimSchemaListResponse) list.getEntity();
-    assertEquals(2, body.getTotalResults());
+    assertEquals(3, body.getTotalResults());
     ScimSchema userSchema = body.getResources().get(0);
     assertEquals(ScimUser.SCHEMA, userSchema.getId());
     assertEquals("User", userSchema.getName());
@@ -142,6 +143,50 @@ public class ScimDiscoveryResourceTest {
 
     Response missing = resource.schema("Bearer tok", "urn:example:unknown");
     assertEquals(404, missing.getStatus());
+  }
+
+  @Test
+  public void userResourceTypeAdvertisesOptionalEnterpriseExtension() {
+    ScimResourceType user = (ScimResourceType) resource.resourceType("Bearer tok", "User").getEntity();
+
+    assertNotNull(user.getSchemaExtensions());
+    assertEquals(1, user.getSchemaExtensions().size());
+    ScimSchemaExtension extension = user.getSchemaExtensions().get(0);
+    assertEquals(ScimEnterpriseUser.SCHEMA, extension.getSchema());
+    assertEquals(Boolean.FALSE, extension.getRequired());
+
+    // Group carries no schema extensions.
+    ScimResourceType group =
+        (ScimResourceType) resource.resourceType("Bearer tok", "Group").getEntity();
+    assertNull(group.getSchemaExtensions());
+  }
+
+  @Test
+  public void enterpriseSchemaListedAndFetchableByUrn() {
+    Response list = resource.schemas("Bearer tok");
+    ScimSchemaListResponse body = (ScimSchemaListResponse) list.getEntity();
+    ScimSchema enterprise = body.getResources().get(2);
+    assertEquals(ScimEnterpriseUser.SCHEMA, enterprise.getId());
+    assertTrue(
+        enterprise.getAttributes().stream().anyMatch(a -> "employeeNumber".equals(a.getName())));
+    assertTrue(
+        enterprise.getAttributes().stream().anyMatch(a -> "department".equals(a.getName())));
+
+    Response one = resource.schema("Bearer tok", ScimEnterpriseUser.SCHEMA);
+    assertEquals(200, one.getStatus());
+    ScimSchema schema = (ScimSchema) one.getEntity();
+    ScimSchemaAttribute manager =
+        schema.getAttributes().stream()
+            .filter(a -> "manager".equals(a.getName()))
+            .findFirst()
+            .orElseThrow();
+    assertNotNull(manager.getSubAttributes());
+    assertTrue(manager.getSubAttributes().stream().anyMatch(a -> "value".equals(a.getName())));
+    assertTrue(manager.getSubAttributes().stream().anyMatch(a -> "$ref".equals(a.getName())));
+    assertTrue(
+        manager.getSubAttributes().stream().anyMatch(a -> "displayName".equals(a.getName())));
+    // Every enterprise attribute is optional (extension is required:false on the ResourceType).
+    assertTrue(schema.getAttributes().stream().noneMatch(ScimSchemaAttribute::getRequired));
   }
 
   @Test

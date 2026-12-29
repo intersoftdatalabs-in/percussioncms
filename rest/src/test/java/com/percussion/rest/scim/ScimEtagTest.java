@@ -125,6 +125,34 @@ public class ScimEtagTest {
   }
 
   @Test
+  public void userEtagChangesWhenEnterpriseExtensionChanges() {
+    String base = ScimEtag.forUser(alice());
+
+    ScimUser withEnterprise = alice();
+    ScimEnterpriseUser enterprise = new ScimEnterpriseUser();
+    enterprise.setEmployeeNumber("E-100");
+    enterprise.setDepartment("Engineering");
+    ScimEnterpriseManager manager = new ScimEnterpriseManager("boss");
+    manager.setDisplayName("Boss Person");
+    enterprise.setManager(manager);
+    withEnterprise.setEnterpriseUser(enterprise);
+    assertNotEquals(base, ScimEtag.forUser(withEnterprise));
+
+    ScimUser departmentChanged = alice();
+    ScimEnterpriseUser other = new ScimEnterpriseUser();
+    other.setEmployeeNumber("E-100");
+    other.setDepartment("Operations");
+    other.setManager(manager);
+    departmentChanged.setEnterpriseUser(other);
+    assertNotEquals(ScimEtag.forUser(withEnterprise), ScimEtag.forUser(departmentChanged));
+
+    // An all-blank extension is canonically absent: same ETag as no extension.
+    ScimUser blank = alice();
+    blank.setEnterpriseUser(new ScimEnterpriseUser());
+    assertEquals(base, ScimEtag.forUser(blank));
+  }
+
+  @Test
   public void nullResourcesHaveNoEtag() {
     assertNull(ScimEtag.forUser(null));
     assertNull(ScimEtag.forGroup(null));

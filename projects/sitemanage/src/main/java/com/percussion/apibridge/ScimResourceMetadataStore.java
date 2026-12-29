@@ -51,6 +51,11 @@ import tools.jackson.databind.node.ObjectNode;
  * serializable on resources and filterable by {@code listUsers}/{@code listGroups}. Resource keys
  * are lower-cased (CMS user and role names match case-insensitively). Lookups fail soft to empty
  * (logged); mutations refuse to overwrite an unreadable registry.
+ *
+ * <p>User entries also carry the optional Enterprise User extension attributes (#9365) under an
+ * {@code enterpriseUser} object, for the same reason: CMS users have no enterprise fields.
+ * Registries written before #9365 (no {@code enterpriseUser} key) parse with a {@code null}
+ * enterprise value.
  */
 final class ScimResourceMetadataStore {
 
@@ -61,14 +66,58 @@ final class ScimResourceMetadataStore {
   private static final String GROUPS = "groups";
   private static final String EXTERNAL_ID = "externalId";
   private static final String LAST_MODIFIED = "lastModified";
+  private static final String ENTERPRISE_USER = "enterpriseUser";
+  private static final String EMPLOYEE_NUMBER = "employeeNumber";
+  private static final String COST_CENTER = "costCenter";
+  private static final String ORGANIZATION = "organization";
+  private static final String DIVISION = "division";
+  private static final String DEPARTMENT = "department";
+  private static final String MANAGER = "manager";
+  private static final String MANAGER_VALUE = "value";
+  private static final String MANAGER_REF = "$ref";
+  private static final String MANAGER_DISPLAY_NAME = "displayName";
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
   private final Supplier<Path> registryFile;
   private final Object registryLock = new Object();
 
-  /** One resource's SCIM-owned metadata; either field may be null when unknown. */
-  record Entry(String externalId, Instant lastModified) {}
+  /**
+   * Enterprise User extension values (#9365); each field may be null (blank values normalize to
+   * null on write). {@link #isEmpty()} reports an extension carrying no values at all.
+   */
+  record Enterprise(
+      String employeeNumber,
+      String costCenter,
+      String organization,
+      String division,
+      String department,
+      String managerValue,
+      String managerRef,
+      String managerDisplayName) {
+
+    boolean isEmpty() {
+      return employeeNumber == null
+          && costCenter == null
+          && organization == null
+          && division == null
+          && department == null
+          && managerValue == null
+          && managerRef == null
+          && managerDisplayName == null;
+    }
+  }
+
+  /**
+   * One resource's SCIM-owned metadata; any field may be null when unknown. The two-argument
+   * constructor preserves the pre-#9365 shape for callers that carry no enterprise values.
+   */
+  record Entry(String externalId, Instant lastModified, Enterprise enterprise) {
+
+    Entry(String externalId, Instant lastModified) {
+      this(externalId, lastModified, null);
+    }
+  }
 
   /** Immutable snapshot of the registry for read paths. */
   static final class Snapshot {
@@ -114,7 +163,13 @@ final class ScimResourceMetadataStore {
   }
 
   void recordUser(String userName, String externalId, Instant lastModified) {
-    mutate(userName, externalId, lastModified, true);
+    mutate(userName, externalId, lastModified, null, true);
+  }
+
+  /** Record a user with its Enterprise User extension values (#9365); {@code enterprise} may be null. */
+  void recordUser(
+      String userName, String externalId, Instant lastModified, Enterprise enterprise) {
+    mutate(userName, externalId, lastModified, normalizeEnterprise(enterprise), true);
   }
 
   void recordGroup(String roleName, String externalId, Instant lastModified) {
@@ -164,7 +219,10 @@ final class ScimResourceMetadataStore {
         Entry previous = target.get(key);
         target.put(
             key,
-            new Entry(previous == null ? null : previous.externalId(), lastModified));
+            new Entry(
+                previous == null ? null : previous.externalId(),
+                lastModified,
+                previous == null ? null : previous.enterprise()));
       }
       writeSnapshot(users, groups);
     }
@@ -180,14 +238,41 @@ final class ScimResourceMetadataStore {
   }
 
   private static String normalizeExternalId(String externalId) {
-    if (externalId == null) {
+    return normalizeText(externalId);
+  }
+
+  /** Trim and blank-to-null normalization shared by externalId and every enterprise value. */
+  static String normalizeText(String value) {
+    if (value == null) {
       return null;
     }
-    String trimmed = externalId.trim();
+    String trimmed = value.trim();
     return trimmed.isEmpty() ? null : trimmed;
   }
 
+  private static Enterprise normalizeEnterprise(Enterprise enterprise) {
+    if (enterprise == null) {
+      return null;
+    }
+    Enterprise normalized =
+        new Enterprise(
+            normalizeText(enterprise.employeeNumber()),
+            normalizeText(enterprise.costCenter()),
+            normalizeText(enterprise.organization()),
+            normalizeText(enterprise.division()),
+            normalizeText(enterprise.department()),
+            normalizeText(enterprise.managerValue()),
+            normalizeText(enterprise.managerRef()),
+            normalizeText(enterprise.managerDisplayName()));
+    return normalized.isEmpty() ? null : normalized;
+  }
+
   private void mutate(String name, String externalId, Instant lastModified, boolean user) {
+    mutate(name, externalId, lastModified, null, user);
+  }
+
+  private void mutate(
+      String name, String externalId, Instant lastModified, Enterprise enterprise, boolean user) {
     String key = normalizeName(name);
     if (key == null) {
       return;
@@ -196,7 +281,7 @@ final class ScimResourceMetadataStore {
       Snapshot current = readSnapshotStrict();
       Map<String, Entry> users = new LinkedHashMap<>(current.users);
       Map<String, Entry> groups = new LinkedHashMap<>(current.groups);
-      Entry entry = new Entry(normalizeExternalId(externalId), lastModified);
+      Entry entry = new Entry(normalizeExternalId(externalId), lastModified, enterprise);
       if (user) {
         users.put(key, entry);
       } else {
@@ -290,8 +375,45 @@ final class ScimResourceMetadataStore {
           lastModified = null;
         }
       }
-      out.put(key, new Entry(externalId, lastModified));
+      out.put(key, new Entry(externalId, lastModified, readEnterprise(value.get(ENTERPRISE_USER))));
     }
+  }
+
+  /**
+   * Parse the optional {@code enterpriseUser} object (#9365). Non-object / all-blank payloads read
+   * as {@code null}; non-string field values are ignored field-by-field so one malformed field
+   * never discards the rest of the registry entry.
+   */
+  private static Enterprise readEnterprise(JsonNode node) {
+    if (node == null || !node.isObject()) {
+      return null;
+    }
+    String managerValue = null;
+    String managerRef = null;
+    String managerDisplayName = null;
+    JsonNode manager = node.get(MANAGER);
+    if (manager != null && manager.isObject()) {
+      managerValue = textOrNull(manager.get(MANAGER_VALUE));
+      managerRef = textOrNull(manager.get(MANAGER_REF));
+      managerDisplayName = textOrNull(manager.get(MANAGER_DISPLAY_NAME));
+    } else if (manager != null && manager.isString()) {
+      managerValue = normalizeText(manager.stringValue());
+    }
+    Enterprise enterprise =
+        new Enterprise(
+            textOrNull(node.get(EMPLOYEE_NUMBER)),
+            textOrNull(node.get(COST_CENTER)),
+            textOrNull(node.get(ORGANIZATION)),
+            textOrNull(node.get(DIVISION)),
+            textOrNull(node.get(DEPARTMENT)),
+            managerValue,
+            managerRef,
+            managerDisplayName);
+    return enterprise.isEmpty() ? null : enterprise;
+  }
+
+  private static String textOrNull(JsonNode node) {
+    return node != null && node.isString() ? normalizeText(node.stringValue()) : null;
   }
 
   private void writeSnapshot(Map<String, Entry> users, Map<String, Entry> groups) {
@@ -345,6 +467,29 @@ final class ScimResourceMetadataStore {
       if (value.lastModified() != null) {
         node.put(LAST_MODIFIED, value.lastModified().toString());
       }
+      Enterprise enterprise = value.enterprise();
+      if (enterprise != null && !enterprise.isEmpty()) {
+        ObjectNode enterpriseNode = node.putObject(ENTERPRISE_USER);
+        putText(enterpriseNode, EMPLOYEE_NUMBER, enterprise.employeeNumber());
+        putText(enterpriseNode, COST_CENTER, enterprise.costCenter());
+        putText(enterpriseNode, ORGANIZATION, enterprise.organization());
+        putText(enterpriseNode, DIVISION, enterprise.division());
+        putText(enterpriseNode, DEPARTMENT, enterprise.department());
+        if (enterprise.managerValue() != null
+            || enterprise.managerRef() != null
+            || enterprise.managerDisplayName() != null) {
+          ObjectNode managerNode = enterpriseNode.putObject(MANAGER);
+          putText(managerNode, MANAGER_VALUE, enterprise.managerValue());
+          putText(managerNode, MANAGER_REF, enterprise.managerRef());
+          putText(managerNode, MANAGER_DISPLAY_NAME, enterprise.managerDisplayName());
+        }
+      }
+    }
+  }
+
+  private static void putText(ObjectNode node, String field, String value) {
+    if (value != null) {
+      node.put(field, value);
     }
   }
 }

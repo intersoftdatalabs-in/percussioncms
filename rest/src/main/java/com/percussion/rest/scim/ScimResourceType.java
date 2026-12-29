@@ -35,6 +35,7 @@ public class ScimResourceType {
   private String endpoint;
   private String description;
   private String schema;
+  private List<ScimSchemaExtension> schemaExtensions;
   private ScimMeta meta;
 
   public List<String> getSchemas() {
@@ -83,6 +84,15 @@ public class ScimResourceType {
 
   public void setSchema(String schema) {
     this.schema = schema;
+  }
+
+  /** Optional extension schemas this resource type may carry (RFC 7643 section 6), or {@code null}. */
+  public List<ScimSchemaExtension> getSchemaExtensions() {
+    return schemaExtensions;
+  }
+
+  public void setSchemaExtensions(List<ScimSchemaExtension> schemaExtensions) {
+    this.schemaExtensions = schemaExtensions;
   }
 
   public ScimMeta getMeta() {

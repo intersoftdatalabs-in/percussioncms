@@ -961,13 +961,15 @@ Provisioning**.
 | Endpoint | Methods | Purpose |
 |---|---|---|
 | `/services/scim/v2/Users` | `GET` (list/filter/sort), `POST` | Create users; list with `filter`, `sortBy`, `sortOrder`, `startIndex`, `count`, and the `attributes`/`excludedAttributes` projection parameters. |
-| `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `GET` accepts the `attributes`/`excludedAttributes` projection parameters. `PATCH` supports `active`, `displayName`, `externalId`, `emails`, `groups`, and `password` operations. |
+| `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `GET` accepts the `attributes`/`excludedAttributes` projection parameters. `PATCH` supports `active`, `displayName`, `externalId`, `emails`, `groups`, `password`, and Enterprise User extension operations. |
+| `/services/scim/v2/Users/.search` | `POST` | RFC 7644 §3.4.3 search: a `SearchRequest` body (`filter`, `startIndex`, `count`, `sortBy`, `sortOrder`, `attributes`, `excludedAttributes`) returning the same `ListResponse` as `GET /Users`, for clients that cannot encode complex filters in a query string. |
+| `/services/scim/v2/Groups/.search` | `POST` | RFC 7644 §3.4.3 search for groups; same `SearchRequest` body and `ListResponse` semantics as `GET /Groups`. |
 | `/services/scim/v2/Groups` | `GET` (list/filter/sort), `POST` | Create groups; list with `filter`, `sortBy`, `sortOrder`, `startIndex`, `count`, and the `attributes`/`excludedAttributes` projection parameters. |
 | `/services/scim/v2/Groups/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, replace membership, patch `members`/`externalId`, and delete one group. |
 | `/services/scim/v2/Bulk` | `POST` | Run a bounded batch of `POST`/`PUT`/`PATCH`/`DELETE` operations on `/Users` and `/Groups` in one request (max 100 operations, max 1 MiB payload). |
 | `/services/scim/v2/ServiceProviderConfig` | `GET` | RFC 7644 discovery document describing the server's SCIM capabilities. |
-| `/services/scim/v2/ResourceTypes`, `/services/scim/v2/ResourceTypes/{id}` | `GET` | Discover the `User` and `Group` resource types (`/Users`, `/Groups`). |
-| `/services/scim/v2/Schemas`, `/services/scim/v2/Schemas/{id}` | `GET` | Discover the supported core schemas (`urn:ietf:params:scim:schemas:core:2.0:User` and `urn:ietf:params:scim:schemas:core:2.0:Group`) and their attributes. |
+| `/services/scim/v2/ResourceTypes`, `/services/scim/v2/ResourceTypes/{id}` | `GET` | Discover the `User` and `Group` resource types (`/Users`, `/Groups`). The `User` resource type advertises the optional Enterprise User extension in `schemaExtensions` (`required: false`). |
+| `/services/scim/v2/Schemas`, `/services/scim/v2/Schemas/{id}` | `GET` | Discover the supported schemas (`urn:ietf:params:scim:schemas:core:2.0:User`, `urn:ietf:params:scim:schemas:core:2.0:Group`, and the Enterprise User extension `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User`) and their attributes. |
 
 **Discovery and capabilities.** The RFC 7644 discovery endpoints (`ServiceProviderConfig`,
 `ResourceTypes`, `Schemas`) require the same SCIM bearer token as the provisioning endpoints.
@@ -980,7 +982,8 @@ endpoint URLs alongside the SCIM base URL.
 
 **ETag and optimistic concurrency.** User and Group responses include a strong `ETag` header
 whose value matches `meta.version`; the version changes whenever the resource state changes
-(email, active flag, group memberships, or group members). Clients can send the `ETag` value in an
+(email, active flag, group memberships, Enterprise User extension attributes, or group members).
+Clients can send the `ETag` value in an
 `If-Match` header on `PUT`, `PATCH`, and `DELETE`: a stale value returns `412 Precondition Failed`
 in the SCIM error schema without mutating state. `If-Match: *` matches any existing resource,
 and omitting `If-Match` performs the mutation unconditionally.
@@ -996,7 +999,37 @@ email address. SCIM passwords are write-only and never returned; users created w
 password receive a generated CMS password. Role names are immutable: a group `displayName` that
 differs from its id is rejected.
 
-**Filters.** List requests on both `/Users` and `/Groups` accept RFC 7644 filters: comparison
+**POST /.search.** `POST /services/scim/v2/Users/.search` and `/Groups/.search` (RFC 7644 §3.4.3)
+accept a `urn:ietf:params:scim:api:messages:2.0:SearchRequest` body: `schemas`, `filter`,
+`startIndex`, `count`, `sortBy`, `sortOrder`, `attributes`, and `excludedAttributes`. The semantics
+— filtering, sorting, pagination, and §3.9 projection — are identical to the `GET` list endpoints;
+search exists for enterprise IdPs (Microsoft Entra ID, Okta) that send complex requests as a POST
+body instead of a query string. `attributes` and `excludedAttributes` are arrays in the RFC form
+(a single comma-separated string is also accepted). Defaults match `GET` (`startIndex` = 1,
+`count` = 100; `count` = 0 returns all matches up to the 1000-result cap). A missing body, a
+`schemas` list that does not carry the SearchRequest URN, `startIndex` below 1, negative `count`,
+or malformed projection names return `400` with `scimType: "invalidValue"`; a malformed filter
+returns `400` with `scimType: "invalidFilter"`; unauthenticated requests return `401`, all in the
+SCIM error schema.
+
+**Enterprise User extension.** Users may carry the optional RFC 7643 §4.2 Enterprise User extension
+under the `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User` key: `employeeNumber`,
+`costCenter`, `organization`, `division`, `department`, and `manager` (a single-valued reference
+with `value`, `$ref`, and `displayName` sub-attributes; a bare manager user-name string is also
+accepted and normalized to `{value}`). The extension is advertised as optional
+(`schemaExtensions` with `required: false`) on the `User` resource type and is listed by the
+`Schemas` discovery endpoint. `POST`, `PUT`, and `PATCH` values round-trip on `GET` and list
+responses (the extension URN is added to `schemas` while present); a `PUT` that omits the extension
+clears it, as with `externalId`. Like `externalId`, enterprise attributes are stored beside the
+SCIM configuration in `rxconfig/Scim/scim-resource-metadata.json` because CMS users have no
+enterprise fields, and are cleared when the user is deleted. `PATCH` supports enterprise scalar
+paths (bare, e.g. `department`, or schema-qualified, e.g.
+`urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department`), `manager` whole-value
+and dot-path targets (`manager.value`, `manager.displayName`, `manager.$ref`), whole-extension
+operations addressed by the extension URN itself or carried as a pathless member key, and `remove`
+for any of them; unsupported enterprise attributes return `400` with `scimType: "invalidPath"`.
+
+**Filters.** List and `.search` requests on both `/Users` and `/Groups` accept RFC 7644 filters: comparison
 operators `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, and `le`; boolean logic `and`,
 `or`, and `not`; and parenthesized grouping (`not` binds tightest, then `and`, then `or`).
 Attribute names, operators, and string comparisons are case-insensitive. Filters are bounded to
@@ -1011,6 +1044,8 @@ attribute is present and non-empty; a comparison against an absent attribute eva
 | Users | `active` | boolean — `eq`, `ne`, `pr` (`active eq "false"` matches the inactive user) |
 | Users and Groups | `meta.lastModified` | ISO-8601 date-time — `eq`, `ne`, `gt`, `ge`, `lt`, `le`, `pr` |
 | Groups | `id`, `displayName`, `externalId` | string — `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le` |
+| Users | `employeeNumber`, `costCenter`, `organization`, `division`, `department`, `manager.value`, `manager.displayName` | string (Enterprise User extension; bare or schema-qualified names such as `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department`) — `eq`, `ne`, `co`, `sw`, `ew`, `pr`, `gt`, `ge`, `lt`, `le` |
+| Users | `manager` | complex single-valued (Enterprise User extension) — `pr`, or a value-path such as `manager[value eq "bob"]` |
 | Users | `emails[type eq "work"].value`, `groups[value eq "Editors"]` | value-path — matches when any entry satisfies the bracketed filter (bare form and `pr` test presence); plain dotted forms such as `groups.value eq "Editors"` also match any entry |
 | Groups | `members[value eq "alice"]` | value-path — matches when any member satisfies the bracketed filter; `members.value eq "alice"` likewise matches any member |
 
@@ -1025,7 +1060,9 @@ example `{"op": "replace", "value": {"active": false}}` to deactivate, or `{"op"
 "value": {"members": [...]}}` on a group) apply each named attribute; `remove` must carry a
 `path`. Supported target paths include the plain attributes (`active`, `displayName`,
 `externalId`, `emails`, `groups`, `password` on users; `members`, `displayName`, `externalId` on
-groups), the dotted `name.formatted` and `emails.value` forms, and value-filter paths such as
+groups), the Enterprise User paths (scalar attributes, `manager` and its dotted sub-attributes,
+and whole-extension operations addressed by the extension URN), the dotted `name.formatted` and
+`emails.value` forms, and value-filter paths such as
 `emails[type eq "work"].value`, `groups[value eq "Editors"]`, and `members[value eq "alice"]`
 (optionally with a trailing `.value`). Semantics are deterministic: `add` on `emails`, `groups`,
 and `members` merges with existing values instead of replacing them; a filtered `replace`/`add`
@@ -1041,12 +1078,15 @@ operations resolve through the primary (`type=work`) entry.
 (the default) or `sortOrder=descending`. Sorting is deterministic (ties break by `id`) and is
 applied before pagination, so `startIndex`/`count` pages are stable. Attribute names are
 case-insensitive and may be schema-qualified. Supported sort attributes are `userName`, `id`,
-`displayName`, `externalId`, `emails.value`, `active`, and `meta.lastModified` for users, and
+`displayName`, `externalId`, `emails.value`, `active`, `meta.lastModified`, and the Enterprise
+User attributes `employeeNumber`, `costCenter`, `organization`, `division`, `department`, and
+`manager.value` for users, and
 `id`, `displayName`, `externalId`, and `meta.lastModified` for groups; missing values sort last in
 ascending order. An unsupported attribute or order returns `400` with `scimType: "invalidValue"`.
 
 **Attribute projection.** `GET` requests on `/Users`, `/Users/{id}`, `/Groups`, and `/Groups/{id}`
-accept the RFC 7644 §3.9 `attributes` and `excludedAttributes` query parameters. Each is a
+(and the `.search` equivalents) accept the RFC 7644 §3.9 `attributes` and `excludedAttributes`
+parameters. Each is a
 comma-separated list of attribute names; names are case-insensitive, may be schema-qualified (for
 example `urn:ietf:params:scim:schemas:core:2.0:User:emails.value`), and support dot notation for
 sub-attributes. `schemas` and `id` are always returned. When `attributes` is supplied, only
@@ -1054,7 +1094,10 @@ sub-attributes. `schemas` and `id` are always returned. When `attributes` is sup
 otherwise `excludedAttributes` removes the named attributes from the default response.
 Supported attributes are `userName`, `displayName`, `externalId`, `emails`
 (`emails.value`, `emails.type`, `emails.primary`), `active`, `groups` (`groups.value`,
-`groups.display`, `groups.$ref`), and `meta` (`meta.resourceType`, `meta.version`,
+`groups.display`, `groups.$ref`), the Enterprise User attributes (`employeeNumber`, `costCenter`,
+`organization`, `division`, `department`, `manager`, `manager.value`, `manager.displayName`,
+`manager.$ref` — bare, schema-qualified, or the whole extension named by its URN), and `meta`
+(`meta.resourceType`, `meta.version`,
 `meta.location`, `meta.lastModified`) for users, and `displayName`, `externalId`, `members`
 (`members.value`, `members.display`, `members.$ref`), and `meta` for groups. Naming a bare
 complex attribute (`emails`) selects all of its sub-attributes; naming a sub-attribute
@@ -1071,7 +1114,8 @@ body.
 
 **Bulk operations.** `POST /services/scim/v2/Bulk` runs a batch of operations against `/Users`
 and `/Groups` in one request, using the same bearer authentication, mapping, deprovisioning, and
-audit behavior as the single-resource endpoints. Each operation carries a `method` (`POST`,
+audit behavior as the single-resource endpoints (including Enterprise User extension values in
+`POST`/`PUT`/`PATCH` user payloads). Each operation carries a `method` (`POST`,
 `PUT`, `PATCH`, or `DELETE`), a `path` (`/Users`, `/Groups`, or either with a resource id), the
 resource `data` (`POST`/`PUT`), and an optional `version` passed as the `If-Match` precondition
 (`PUT`/`PATCH`/`DELETE`). A `POST` may also carry a `bulkId`; later operations in the same request

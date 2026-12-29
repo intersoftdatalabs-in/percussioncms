@@ -300,4 +300,101 @@ public class ScimUsersResourceTest {
     assertEquals(503, response.getStatus());
     assertTrue(response.getEntity() instanceof ScimError);
   }
+
+  // ---------------------------------------------------------------------------------------------
+  // POST /.search (#9365, RFC 7644 section 3.4.3)
+  // ---------------------------------------------------------------------------------------------
+
+  private static ScimSearchRequest searchRequest() {
+    ScimSearchRequest request = new ScimSearchRequest();
+    request.setSchemas(List.of(ScimSearchRequest.SCHEMA));
+    request.setFilter("userName eq \"alice\"");
+    request.setStartIndex(2);
+    request.setCount(25);
+    request.setSortBy("userName");
+    request.setSortOrder("descending");
+    request.setAttributes(List.of("userName"));
+    return request;
+  }
+
+  @Test
+  public void searchUsersDelegatesToAdaptorAndProjectsAfterMeta() {
+    ScimUserListResponse expected = new ScimUserListResponse();
+    expected.setTotalResults(1);
+    expected.setResources(List.of(fullUser("alice")));
+    ScimSearchRequest request = searchRequest();
+    when(adaptor.searchUsers(request)).thenReturn(expected);
+
+    Response response = resource.searchUsers("Bearer tok", request);
+
+    assertEquals(200, response.getStatus());
+    verify(adaptor).authenticate("Bearer tok");
+    verify(adaptor).searchUsers(request);
+    ScimUser projected = ((ScimUserListResponse) response.getEntity()).getResources().get(0);
+    assertEquals("alice", projected.getUserName());
+    assertEquals("alice", projected.getId());
+    assertNull(projected.getDisplayName());
+    assertNull(projected.getEnterpriseUser());
+    // meta was not requested: projected out, but the ETag derivation ran before projection.
+    assertNull(projected.getMeta());
+  }
+
+  @Test
+  public void searchUsersDefaultsPaginationAndToleratesAbsentSchemas() {
+    ScimUserListResponse expected = new ScimUserListResponse();
+    expected.setResources(List.of());
+    ScimSearchRequest request = new ScimSearchRequest();
+    when(adaptor.searchUsers(request)).thenReturn(expected);
+
+    Response response = resource.searchUsers("Bearer tok", request);
+
+    assertEquals(200, response.getStatus());
+    verify(adaptor).searchUsers(request);
+  }
+
+  @Test
+  public void searchUsersInvalidRequestsReturn400WithoutCallingAdaptorSearch() {
+    // Missing body.
+    Response nullBody = resource.searchUsers("Bearer tok", null);
+    assertEquals(400, nullBody.getStatus());
+    assertEquals("invalidValue", ((ScimError) nullBody.getEntity()).getScimType());
+
+    // Wrong schemas URN.
+    ScimSearchRequest wrongSchema = searchRequest();
+    wrongSchema.setSchemas(List.of("urn:example:not-a-search-request"));
+    Response wrong = resource.searchUsers("Bearer tok", wrongSchema);
+    assertEquals(400, wrong.getStatus());
+    assertEquals("invalidValue", ((ScimError) wrong.getEntity()).getScimType());
+
+    // Out-of-range pagination.
+    ScimSearchRequest badStart = searchRequest();
+    badStart.setStartIndex(0);
+    assertEquals(400, resource.searchUsers("Bearer tok", badStart).getStatus());
+    ScimSearchRequest badCount = searchRequest();
+    badCount.setCount(-1);
+    assertEquals(400, resource.searchUsers("Bearer tok", badCount).getStatus());
+
+    // Malformed projection attribute name.
+    ScimSearchRequest badAttributes = searchRequest();
+    badAttributes.setAttributes(List.of("userName", ""));
+    assertEquals(400, resource.searchUsers("Bearer tok", badAttributes).getStatus());
+
+    verify(adaptor, never()).searchUsers(any(ScimSearchRequest.class));
+  }
+
+  @Test
+  public void searchUsersInvalidFilterAndUnauthenticatedMapToScimErrors() {
+    ScimSearchRequest request = searchRequest();
+    doThrow(ScimException.invalidFilter("bad filter"))
+        .when(adaptor)
+        .searchUsers(request);
+    Response badFilter = resource.searchUsers("Bearer tok", request);
+    assertEquals(400, badFilter.getStatus());
+    assertEquals("invalidFilter", ((ScimError) badFilter.getEntity()).getScimType());
+
+    doThrow(ScimException.unauthenticated()).when(adaptor).authenticate("Bearer bad");
+    Response unauthenticated = resource.searchUsers("Bearer bad", request);
+    assertEquals(401, unauthenticated.getStatus());
+    assertEquals("401", ((ScimError) unauthenticated.getEntity()).getStatus());
+  }
 }

@@ -103,6 +103,45 @@ public class ScimUsersResource {
     }
   }
 
+  @POST
+  @Path("/.search")
+  @Consumes({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Search SCIM users (POST /.search)",
+      description =
+          "RFC 7644 section 3.4.3 search: filter, startIndex, count, sortBy, sortOrder, "
+              + "attributes, and excludedAttributes in a SearchRequest body; same semantics as "
+              + "the GET list",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "400", description = "Invalid SearchRequest, filter, sort, or attributes"),
+        @ApiResponse(responseCode = "401", description = "Bearer token required")
+      })
+  public Response searchUsers(
+      @HeaderParam("Authorization") String authorization, ScimSearchRequest body) {
+    try {
+      IScimProvisioningAdaptor a = requireAdaptor();
+      a.authenticate(authorization);
+      ScimSearchRequest request = ScimSearchRequest.requireValid(body);
+      // Validate the projection before adaptor work (fail fast, #9275) and apply it after the
+      // ETag/meta annotation below so meta.version stays projection-invariant, exactly as list.
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(
+              request.attributesParameter(),
+              request.excludedAttributesParameter(),
+              ScimUser.SCHEMA);
+      ScimUserListResponse list = a.searchUsers(request);
+      annotateAll(list);
+      projectAll(list, projection);
+      return Response.ok(list, ScimResponses.WIRE_JSON).build();
+    } catch (ScimException e) {
+      return ScimResponses.error(e);
+    } catch (RuntimeException e) {
+      return ScimResponses.serverError(e);
+    }
+  }
+
   @GET
   @Path("/{id}")
   @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})

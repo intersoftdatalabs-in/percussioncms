@@ -372,6 +372,219 @@ public class ScimBulkResourceTest {
         response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
   }
 
+  private static Map<String, Object> userWithManager(String name, Object manager) {
+    Map<String, Object> data = userData(name);
+    Map<String, Object> enterprise = new LinkedHashMap<>();
+    enterprise.put("department", "Engineering");
+    enterprise.put("manager", manager);
+    data.put(ScimEnterpriseUser.SCHEMA, enterprise);
+    return data;
+  }
+
+  @Test
+  public void bulkIdManagerReferenceResolvesOnCreateReplaceAndPatch() {
+    when(adaptor.replaceUser(eq("alice"), any(ScimUser.class), eq(null)))
+        .thenReturn(user("alice"));
+    when(adaptor.patchUser(eq("alice"), any(), eq(null))).thenReturn(user("alice"));
+
+    Map<String, Object> patchManagerValue = new LinkedHashMap<>();
+    patchManagerValue.put(
+        "Operations",
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                ScimEnterpriseUser.SCHEMA + ":manager.value",
+                "value",
+                "bulkId:boss")));
+    Map<String, Object> patchWholeManager = new LinkedHashMap<>();
+    patchWholeManager.put(
+        "Operations",
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                ScimEnterpriseUser.SCHEMA + ":manager",
+                "value",
+                "bulkId:boss")));
+    Map<String, Object> patchWholeExtension = new LinkedHashMap<>();
+    patchWholeExtension.put(
+        "Operations",
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                ScimEnterpriseUser.SCHEMA,
+                "value",
+                Map.of("MANAGER", Map.of("value", "bulkId:boss")))));
+    Map<String, Object> patchPathless = new LinkedHashMap<>();
+    patchPathless.put(
+        "Operations",
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "value",
+                Map.of(
+                    ScimEnterpriseUser.SCHEMA,
+                    Map.of("manager", Map.of("$ref", "/Users/bulkId:boss"))))));
+
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        op("POST", "boss", "/Users", userData("boss")),
+                        op(
+                            "POST",
+                            "a1",
+                            "/Users",
+                            userWithManager("alice", Map.of("value", "bulkId:boss"))),
+                        op(
+                            "PUT",
+                            null,
+                            "/Users/alice",
+                            userWithManager(
+                                "alice", Map.of("$ref", "/Users/bulkId:boss"))),
+                        op("PATCH", null, "/Users/bulkId:a1", patchManagerValue),
+                        op("PATCH", null, "/Users/alice", patchWholeManager),
+                        op("PATCH", null, "/Users/alice", patchWholeExtension),
+                        op("PATCH", null, "/Users/alice", patchPathless)))));
+
+    // Create saw the manager bulkId resolved to the created boss id (never the literal token).
+    ArgumentCaptor<ScimUser> createCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor, times(2)).createUser(createCaptor.capture());
+    ScimEnterpriseManager createdManager =
+        createCaptor.getAllValues().get(1).getEnterpriseUser().getManager();
+    assertEquals("boss", createdManager.getValue());
+
+    // Replace carried the manager only by $ref: both $ref and value resolved to the created id.
+    ArgumentCaptor<ScimUser> replaceCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor).replaceUser(eq("alice"), replaceCaptor.capture(), eq(null));
+    ScimEnterpriseManager replacedManager =
+        replaceCaptor.getValue().getEnterpriseUser().getManager();
+    assertEquals("boss", replacedManager.getValue());
+    assertEquals("/Users/boss", replacedManager.getRef());
+
+    ArgumentCaptor<List<ScimPatchOp>> patchCaptor = ArgumentCaptor.captor();
+    verify(adaptor, times(4)).patchUser(eq("alice"), patchCaptor.capture(), eq(null));
+    List<List<ScimPatchOp>> patchCalls = patchCaptor.getAllValues();
+    // manager.value scalar path
+    assertEquals("boss", patchCalls.get(0).get(0).getValue());
+    // whole-manager bare-string form
+    assertEquals("boss", patchCalls.get(1).get(0).getValue());
+    // whole-extension body (manager key in upper case)
+    Map<?, ?> wholeExtManager =
+        (Map<?, ?>) ((Map<?, ?>) patchCalls.get(2).get(0).getValue()).get("MANAGER");
+    assertEquals("boss", wholeExtManager.get("value"));
+    // pathless body addressed by the extension URN, manager carried only by $ref
+    Map<?, ?> pathlessExt =
+        (Map<?, ?>) ((Map<?, ?>) patchCalls.get(3).get(0).getValue()).get(ScimEnterpriseUser.SCHEMA);
+    Map<?, ?> pathlessManager = (Map<?, ?>) pathlessExt.get("manager");
+    assertEquals("boss", pathlessManager.get("value"));
+    assertEquals("/Users/boss", pathlessManager.get("$ref"));
+
+    assertEquals(
+        List.of("201", "201", "200", "200", "200", "200", "200"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+  }
+
+  @Test
+  public void uppercaseEnterpriseUrnKeyBindsOnBulkCreateAndReplace() {
+    // Regression (#9460 round 3): a differently-cased enterprise URN key must bind through the
+    // bulk data conversion (Map -> ScimUser) exactly like the REST create/PUT paths, instead
+    // of dropping the extension on create and erasing it on replace.
+    when(adaptor.replaceUser(eq("alice"), any(ScimUser.class), eq(null)))
+        .thenReturn(user("alice"));
+    String upperUrn = ScimEnterpriseUser.SCHEMA.toUpperCase(java.util.Locale.ROOT);
+    Map<String, Object> createData = userData("alice");
+    createData.put(
+        upperUrn, Map.of("department", "Engineering", "employeeNumber", "E-200"));
+    Map<String, Object> replaceData = userData("alice");
+    replaceData.put(upperUrn, Map.of("department", "Operations"));
+
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    null,
+                    List.of(
+                        op("POST", null, "/Users", createData),
+                        op("PUT", null, "/Users/alice", replaceData)))));
+
+    ArgumentCaptor<ScimUser> createCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor).createUser(createCaptor.capture());
+    assertNotNull(createCaptor.getValue().getEnterpriseUser());
+    assertEquals("Engineering", createCaptor.getValue().getEnterpriseUser().getDepartment());
+    assertEquals("E-200", createCaptor.getValue().getEnterpriseUser().getEmployeeNumber());
+
+    ArgumentCaptor<ScimUser> replaceCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor).replaceUser(eq("alice"), replaceCaptor.capture(), eq(null));
+    assertNotNull(replaceCaptor.getValue().getEnterpriseUser());
+    assertEquals("Operations", replaceCaptor.getValue().getEnterpriseUser().getDepartment());
+
+    assertEquals(
+        List.of("201", "200"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+  }
+
+  @Test
+  public void unresolvedForwardAndMismatchedManagerBulkIdsFailWithoutPersistingLiteral() {
+    when(adaptor.patchUser(eq("alice"), any(), eq(null))).thenReturn(user("alice"));
+    Map<String, Object> patchMissing = new LinkedHashMap<>();
+    patchMissing.put(
+        "Operations",
+        List.of(
+            Map.of(
+                "op",
+                "replace",
+                "path",
+                ScimEnterpriseUser.SCHEMA + ":manager.value",
+                "value",
+                "bulkId:missing")));
+
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    0,
+                    List.of(
+                        // Forward reference: boss is not created yet when alice is processed.
+                        op(
+                            "POST",
+                            "a1",
+                            "/Users",
+                            userWithManager("alice", Map.of("value", "bulkId:boss"))),
+                        op("POST", "g1", "/Groups", groupData("Editors")),
+                        // Type mismatch: a group bulkId cannot be a manager (a user).
+                        op(
+                            "POST",
+                            "a2",
+                            "/Users",
+                            userWithManager("bob", Map.of("value", "bulkId:g1"))),
+                        op("PATCH", null, "/Users/alice", patchMissing)))));
+
+    assertEquals(
+        List.of("400", "201", "400", "400"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+    for (int i : List.of(0, 2, 3)) {
+      assertEquals(
+          "invalidValue",
+          ((ScimError) response.getOperations().get(i).getResponse()).getScimType());
+    }
+    // No user was created from the failing manager references and no PATCH reached the adaptor:
+    // the literal bulkId: token was never persisted.
+    verify(adaptor, never()).createUser(any(ScimUser.class));
+    verify(adaptor, never()).patchUser(any(), any(), any());
+  }
+
   @Test
   public void unresolvedAndMismatchedBulkIdRefsFailOnlyThatOperation() {
     Map<String, Object> missingRefGroup = groupData("Reviewers");

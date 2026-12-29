@@ -275,6 +275,87 @@ public class ScimAttributeProjectionTest {
     assertTrue(!includedJson.contains("\"type\""), includedJson);
   }
 
+  private static ScimUser enterpriseUser() {
+    ScimUser user = fullUser();
+    ScimEnterpriseUser enterprise = new ScimEnterpriseUser();
+    enterprise.setEmployeeNumber("E-100");
+    enterprise.setCostCenter("CC-9");
+    enterprise.setOrganization("Acme");
+    enterprise.setDivision("EMEA");
+    enterprise.setDepartment("Engineering");
+    ScimEnterpriseManager manager = new ScimEnterpriseManager("boss");
+    manager.setRef("https://example.com/scim/v2/Users/boss");
+    manager.setDisplayName("Boss Person");
+    enterprise.setManager(manager);
+    user.setEnterpriseUser(enterprise);
+    List<String> schemas = new java.util.ArrayList<>(user.getSchemas());
+    schemas.add(ScimEnterpriseUser.SCHEMA);
+    user.setSchemas(schemas);
+    return user;
+  }
+
+  @Test
+  public void enterpriseIncludeBareQualifiedWholeUrnAndManagerSubAttributes() {
+    // Bare enterprise names select enterprise attributes (no core name collisions).
+    ScimUser bare = ScimAttributeProjection.projectUser(enterpriseUser(), "department,manager.value", null);
+    assertNotNull(bare.getEnterpriseUser());
+    assertEquals("Engineering", bare.getEnterpriseUser().getDepartment());
+    assertNull(bare.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("boss", bare.getEnterpriseUser().getManager().getValue());
+    assertNull(bare.getEnterpriseUser().getManager().getRef());
+    assertNull(bare.getEnterpriseUser().getManager().getDisplayName());
+    assertTrue(bare.getSchemas().contains(ScimEnterpriseUser.SCHEMA));
+    assertNull(bare.getUserName());
+
+    // Schema-qualified enterprise names.
+    ScimUser qualified =
+        ScimAttributeProjection.projectUser(
+            enterpriseUser(), ScimEnterpriseUser.SCHEMA + ":employeeNumber", null);
+    assertEquals("E-100", qualified.getEnterpriseUser().getEmployeeNumber());
+    assertNull(qualified.getEnterpriseUser().getDepartment());
+    assertNull(qualified.getEnterpriseUser().getManager());
+
+    // The extension URN alone selects the whole extension.
+    ScimUser whole =
+        ScimAttributeProjection.projectUser(enterpriseUser(), ScimEnterpriseUser.SCHEMA, null);
+    assertNotNull(whole.getEnterpriseUser());
+    assertEquals("Acme", whole.getEnterpriseUser().getOrganization());
+    assertEquals("Boss Person", whole.getEnterpriseUser().getManager().getDisplayName());
+
+    // Whole manager selects every manager sub-attribute.
+    ScimUser managerWhole =
+        ScimAttributeProjection.projectUser(enterpriseUser(), "manager", null);
+    assertEquals(
+        "https://example.com/scim/v2/Users/boss",
+        managerWhole.getEnterpriseUser().getManager().getRef());
+    assertNull(managerWhole.getEnterpriseUser().getDepartment());
+  }
+
+  @Test
+  public void enterpriseExcludedAndDroppedWhenNotRequested() {
+    ScimUser excluded =
+        ScimAttributeProjection.projectUser(
+            enterpriseUser(), null, "department," + ScimEnterpriseUser.SCHEMA + ":manager.displayName");
+    assertEquals("alice", excluded.getUserName());
+    assertNotNull(excluded.getEnterpriseUser());
+    assertNull(excluded.getEnterpriseUser().getDepartment());
+    assertEquals("boss", excluded.getEnterpriseUser().getManager().getValue());
+    assertNull(excluded.getEnterpriseUser().getManager().getDisplayName());
+    assertTrue(excluded.getSchemas().contains(ScimEnterpriseUser.SCHEMA));
+
+    ScimUser dropped = ScimAttributeProjection.projectUser(enterpriseUser(), "userName", null);
+    assertNull(dropped.getEnterpriseUser());
+    assertEquals(List.of(ScimUser.SCHEMA), dropped.getSchemas());
+
+    ScimUser allExcluded =
+        ScimAttributeProjection.projectUser(
+            enterpriseUser(),
+            null,
+            "employeeNumber,costCenter,organization,division,department,manager");
+    assertNull(allExcluded.getEnterpriseUser());
+    assertEquals(List.of(ScimUser.SCHEMA), allExcluded.getSchemas());
+  }
+
   @Test
   public void adaptorDefaultOverloadsProjectDelegatedResults() {
     IScimProvisioningAdaptor adaptor = mock(IScimProvisioningAdaptor.class, org.mockito.Answers.CALLS_REAL_METHODS);

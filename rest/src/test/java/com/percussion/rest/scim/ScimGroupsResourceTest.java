@@ -213,6 +213,64 @@ public class ScimGroupsResourceTest {
     verify(adaptor, never()).listGroups(any(), eq(1), eq(100), isNull(), isNull());
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // POST /.search (#9365, RFC 7644 section 3.4.3)
+  // ---------------------------------------------------------------------------------------------
+
+  @Test
+  public void searchGroupsDelegatesAndProjects() {
+    ScimGroupListResponse expected = new ScimGroupListResponse();
+    expected.setTotalResults(1);
+    ScimGroup editors = fullGroup("Editors");
+    expected.setResources(List.of(editors));
+    ScimSearchRequest request = new ScimSearchRequest();
+    request.setSchemas(List.of(ScimSearchRequest.SCHEMA));
+    request.setFilter("displayName sw \"Ed\"");
+    request.setStartIndex(1);
+    request.setCount(10);
+    request.setExcludedAttributes(List.of("members"));
+    when(adaptor.searchGroups(request)).thenReturn(expected);
+
+    Response response = resource.searchGroups("Bearer tok", request);
+
+    assertEquals(200, response.getStatus());
+    verify(adaptor).authenticate("Bearer tok");
+    verify(adaptor).searchGroups(request);
+    ScimGroup projected = ((ScimGroupListResponse) response.getEntity()).getResources().get(0);
+    assertEquals("Editors", projected.getDisplayName());
+    assertTrue(projected.getMembers().isEmpty());
+    assertNotNull(projected.getMeta());
+  }
+
+  @Test
+  public void searchGroupsInvalidBodyAndFilterReturn400() {
+    assertEquals(400, resource.searchGroups("Bearer tok", null).getStatus());
+
+    ScimSearchRequest request = new ScimSearchRequest();
+    request.setCount(-5);
+    assertEquals(400, resource.searchGroups("Bearer tok", request).getStatus());
+
+    ScimSearchRequest badFilter = new ScimSearchRequest();
+    badFilter.setFilter("bogus eq \"x\"");
+    doThrow(ScimException.invalidFilter("unsupported"))
+        .when(adaptor)
+        .searchGroups(badFilter);
+    Response response = resource.searchGroups("Bearer tok", badFilter);
+    assertEquals(400, response.getStatus());
+    assertEquals("invalidFilter", ((ScimError) response.getEntity()).getScimType());
+    verify(adaptor).searchGroups(badFilter);
+  }
+
+  @Test
+  public void searchGroupsUnauthenticatedReturns401() {
+    doThrow(ScimException.unauthenticated()).when(adaptor).authenticate("Bearer bad");
+
+    Response response = resource.searchGroups("Bearer bad", new ScimSearchRequest());
+
+    assertEquals(401, response.getStatus());
+    assertTrue(response.getEntity() instanceof ScimError);
+  }
+
   @Test
   public void systemGroupDeleteReturns400() {
     doThrow(ScimException.invalidValue("System groups cannot be deleted: System"))

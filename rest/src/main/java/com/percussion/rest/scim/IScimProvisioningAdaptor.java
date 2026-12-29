@@ -29,6 +29,12 @@ import java.util.List;
  * (#9194, RFC 7644 section 3.14): when present and stale the adaptor throws a 412 {@link
  * ScimException} without mutating state. The two-argument overloads are the unconditional
  * convenience form (no {@code If-Match}).
+ *
+ * <p>{@code POST /.search} (RFC 7644 section 3.4.3, #9365) reuses the list overloads: the {@link
+ * #searchUsers(ScimSearchRequest)} / {@link #searchGroups(ScimSearchRequest)} defaults delegate to
+ * the projected list overloads, and production implementations override them to return the
+ * unprojected page so the HTTP resources can annotate ETag/meta before projecting (the same reason
+ * the resources call the five-argument list overloads, #9275).
  */
 public interface IScimProvisioningAdaptor {
 
@@ -84,6 +90,27 @@ public interface IScimProvisioningAdaptor {
       }
     }
     return list;
+  }
+
+  /**
+   * Search users via {@code POST /Users/.search} (#9365, RFC 7644 section 3.4.3). The default
+   * delegates to the projected list overload; production implementations override it to return the
+   * unprojected page (the resource annotates meta/ETag, then projects).
+   *
+   * @throws ScimException 400 {@code invalidValue} on an invalid SearchRequest (bad schemas,
+   *     out-of-range pagination, malformed projection names), 400 {@code invalidFilter} on a bad
+   *     filter
+   */
+  default ScimUserListResponse searchUsers(ScimSearchRequest request) {
+    ScimSearchRequest valid = ScimSearchRequest.requireValid(request);
+    return listUsers(
+        valid.getFilter(),
+        valid.effectiveStartIndex(),
+        valid.effectiveCount(),
+        valid.getSortBy(),
+        valid.getSortOrder(),
+        valid.attributesParameter(),
+        valid.excludedAttributesParameter());
   }
 
   /**
@@ -191,6 +218,25 @@ public interface IScimProvisioningAdaptor {
       }
     }
     return list;
+  }
+
+  /**
+   * Search groups via {@code POST /Groups/.search} (#9365, RFC 7644 section 3.4.3); see {@link
+   * #searchUsers(ScimSearchRequest)}.
+   *
+   * @throws ScimException 400 {@code invalidValue} on an invalid SearchRequest, 400 {@code
+   *     invalidFilter} on a bad filter
+   */
+  default ScimGroupListResponse searchGroups(ScimSearchRequest request) {
+    ScimSearchRequest valid = ScimSearchRequest.requireValid(request);
+    return listGroups(
+        valid.getFilter(),
+        valid.effectiveStartIndex(),
+        valid.effectiveCount(),
+        valid.getSortBy(),
+        valid.getSortOrder(),
+        valid.attributesParameter(),
+        valid.excludedAttributesParameter());
   }
 
   /**

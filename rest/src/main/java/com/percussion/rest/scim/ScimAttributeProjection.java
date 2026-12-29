@@ -16,6 +16,7 @@
 
 package com.percussion.rest.scim;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -49,6 +50,12 @@ import java.util.regex.Pattern;
  * <p>Projection mutates the DTO in place. Callers that need a projection-invariant value derived
  * from the full resource (the strong ETag / {@code meta.version}, RFC 7644 section 3.14) must
  * compute it before applying the projection; the HTTP resources do exactly that.
+ *
+ * <p>The Enterprise User extension (#9365) is projected on users: bare enterprise attribute names
+ * ({@code department}, {@code manager.value}) and names qualified with {@link
+ * ScimEnterpriseUser#SCHEMA} select enterprise attributes, and naming the extension URN itself
+ * selects the whole extension. The enterprise URN is added to / removed from {@code schemas} to
+ * match the projected result.
  */
 public final class ScimAttributeProjection {
 
@@ -73,6 +80,12 @@ public final class ScimAttributeProjection {
   private static final Set<String> META_SUB_ATTRIBUTES =
       Set.of("resourcetype", "version", "location", "lastmodified");
 
+  /** Enterprise User scalar attributes (lower-cased, #9365); none collide with core User names. */
+  private static final Set<String> ENTERPRISE_ATTRIBUTES =
+      Set.of("employeenumber", "costcenter", "organization", "division", "department", "manager");
+
+  private static final Set<String> MANAGER_SUB_ATTRIBUTES = Set.of("value", "$ref", "displayname");
+
   private enum Mode {
     NONE,
     INCLUDE,
@@ -84,6 +97,10 @@ public final class ScimAttributeProjection {
   private final Set<String> wholeAttributes = new LinkedHashSet<>();
   /** Dotted requests (lower-cased base to lower-cased subs), e.g. {@code emails.value}. */
   private final Map<String, Set<String>> subAttributes = new LinkedHashMap<>();
+  /** Enterprise User whole attributes requested (lower-cased, #9365). */
+  private final Set<String> enterpriseWholeAttributes = new LinkedHashSet<>();
+  /** Enterprise dotted requests (lower-cased base to lower-cased subs), e.g. {@code manager.value}. */
+  private final Map<String, Set<String>> enterpriseSubAttributes = new LinkedHashMap<>();
 
   private ScimAttributeProjection(Mode mode) {
     this.mode = mode;
@@ -146,6 +163,7 @@ public final class ScimAttributeProjection {
       applyIncludedEmails(user);
       applyIncludedRefs(user.getGroups(), "groups", user::setGroups);
       applyIncludedMeta(user::setMeta, user.getMeta());
+      applyIncludedEnterprise(user);
     } else {
       if (wholeAttributes.contains("username")) {
         user.setUserName(null);
@@ -162,6 +180,7 @@ public final class ScimAttributeProjection {
       applyExcludedEmails(user);
       applyExcludedRefs(user.getGroups(), "groups", user::setGroups);
       applyExcludedMeta(user::setMeta, user.getMeta());
+      applyExcludedEnterprise(user);
     }
     return user;
   }
@@ -222,6 +241,11 @@ public final class ScimAttributeProjection {
       throw ScimException.invalidValue(
           parameterName + " contains an attribute name that is too long");
     }
+    if (ScimEnterpriseUser.SCHEMA.equalsIgnoreCase(token)) {
+      // The whole Enterprise User extension requested by its URN (#9365).
+      enterpriseWholeAttributes.addAll(ENTERPRISE_ATTRIBUTES);
+      return;
+    }
     String prefix = null;
     String rest = token;
     int colon = token.lastIndexOf(':');
@@ -241,11 +265,30 @@ public final class ScimAttributeProjection {
         throw invalidName(parameterName);
       }
     }
-    if (prefix != null && (schemaUrn == null || !prefix.equalsIgnoreCase(schemaUrn))) {
+    boolean enterpriseQualified =
+        prefix != null && prefix.equalsIgnoreCase(ScimEnterpriseUser.SCHEMA);
+    if (prefix != null
+        && !enterpriseQualified
+        && (schemaUrn == null || !prefix.equalsIgnoreCase(schemaUrn))) {
       // Qualified with a schema this resource does not carry: unsupported, hence ignored.
       return;
     }
     String base = segments[0].toLowerCase(Locale.ROOT);
+    boolean enterprise =
+        enterpriseQualified
+            || (prefix == null
+                && ScimUser.SCHEMA.equalsIgnoreCase(schemaUrn)
+                && ENTERPRISE_ATTRIBUTES.contains(base));
+    if (enterprise) {
+      if (segments.length == 1) {
+        enterpriseWholeAttributes.add(base);
+      } else {
+        enterpriseSubAttributes
+            .computeIfAbsent(base, ignored -> new LinkedHashSet<>())
+            .add(segments[1].toLowerCase(Locale.ROOT));
+      }
+      return;
+    }
     if (segments.length == 1) {
       wholeAttributes.add(base);
     } else {
@@ -433,5 +476,144 @@ public final class ScimAttributeProjection {
     if (remove.contains("lastmodified")) {
       meta.setLastModified(null);
     }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Enterprise User extension (#9365)
+  // ---------------------------------------------------------------------------------------------
+
+  private void applyIncludedEnterprise(ScimUser user) {
+    ScimEnterpriseUser enterprise = user.getEnterpriseUser();
+    if (enterprise == null) {
+      return;
+    }
+    if (!enterpriseWholeAttributes.contains("employeenumber")) {
+      enterprise.setEmployeeNumber(null);
+    }
+    if (!enterpriseWholeAttributes.contains("costcenter")) {
+      enterprise.setCostCenter(null);
+    }
+    if (!enterpriseWholeAttributes.contains("organization")) {
+      enterprise.setOrganization(null);
+    }
+    if (!enterpriseWholeAttributes.contains("division")) {
+      enterprise.setDivision(null);
+    }
+    if (!enterpriseWholeAttributes.contains("department")) {
+      enterprise.setDepartment(null);
+    }
+    applyIncludedManager(enterprise);
+    if (enterprise.isEmpty()) {
+      user.setEnterpriseUser(null);
+    }
+    syncEnterpriseSchema(user, user.getEnterpriseUser() != null);
+  }
+
+  private void applyIncludedManager(ScimEnterpriseUser enterprise) {
+    ScimEnterpriseManager manager = enterprise.getManager();
+    if (manager == null) {
+      return;
+    }
+    Set<String> keep =
+        enterpriseWholeAttributes.contains("manager")
+            ? MANAGER_SUB_ATTRIBUTES
+            : includedManagerSubAttributes();
+    if (keep.isEmpty()) {
+      enterprise.setManager(null);
+      return;
+    }
+    if (!keep.contains("value")) {
+      manager.setValue(null);
+    }
+    if (!keep.contains("$ref")) {
+      manager.setRef(null);
+    }
+    if (!keep.contains("displayname")) {
+      manager.setDisplayName(null);
+    }
+    if (manager.getValue() == null && manager.getRef() == null && manager.getDisplayName() == null) {
+      enterprise.setManager(null);
+    }
+  }
+
+  private Set<String> includedManagerSubAttributes() {
+    Set<String> keep =
+        new LinkedHashSet<>(enterpriseSubAttributes.getOrDefault("manager", Set.of()));
+    keep.retainAll(MANAGER_SUB_ATTRIBUTES);
+    return keep;
+  }
+
+  private void applyExcludedEnterprise(ScimUser user) {
+    ScimEnterpriseUser enterprise = user.getEnterpriseUser();
+    if (enterprise == null) {
+      return;
+    }
+    if (enterpriseWholeAttributes.contains("employeenumber")) {
+      enterprise.setEmployeeNumber(null);
+    }
+    if (enterpriseWholeAttributes.contains("costcenter")) {
+      enterprise.setCostCenter(null);
+    }
+    if (enterpriseWholeAttributes.contains("organization")) {
+      enterprise.setOrganization(null);
+    }
+    if (enterpriseWholeAttributes.contains("division")) {
+      enterprise.setDivision(null);
+    }
+    if (enterpriseWholeAttributes.contains("department")) {
+      enterprise.setDepartment(null);
+    }
+    applyExcludedManager(enterprise);
+    if (enterprise.isEmpty()) {
+      user.setEnterpriseUser(null);
+    }
+    syncEnterpriseSchema(user, user.getEnterpriseUser() != null);
+  }
+
+  private void applyExcludedManager(ScimEnterpriseUser enterprise) {
+    if (enterpriseWholeAttributes.contains("manager")) {
+      enterprise.setManager(null);
+      return;
+    }
+    ScimEnterpriseManager manager = enterprise.getManager();
+    if (manager == null) {
+      return;
+    }
+    Set<String> remove = includedManagerSubAttributes();
+    if (remove.contains("value")) {
+      manager.setValue(null);
+    }
+    if (remove.contains("$ref")) {
+      manager.setRef(null);
+    }
+    if (remove.contains("displayname")) {
+      manager.setDisplayName(null);
+    }
+    if (manager.getValue() == null
+        && manager.getRef() == null
+        && manager.getDisplayName() == null) {
+      enterprise.setManager(null);
+    }
+  }
+
+  /** Keep {@code schemas} truthful after projection: enterprise URN present iff extension kept. */
+  private static void syncEnterpriseSchema(ScimUser user, boolean enterprisePresent) {
+    List<String> schemas = new ArrayList<>();
+    if (user.getSchemas() != null) {
+      schemas.addAll(user.getSchemas());
+    }
+    if (schemas.isEmpty()) {
+      schemas.add(ScimUser.SCHEMA);
+    }
+    boolean listed =
+        schemas.stream().anyMatch(s -> s != null && ScimEnterpriseUser.SCHEMA.equalsIgnoreCase(s));
+    if (enterprisePresent && !listed) {
+      schemas.add(ScimEnterpriseUser.SCHEMA);
+    } else if (!enterprisePresent && listed) {
+      schemas.removeIf(s -> s != null && ScimEnterpriseUser.SCHEMA.equalsIgnoreCase(s));
+    } else {
+      return;
+    }
+    user.setSchemas(schemas);
   }
 }
