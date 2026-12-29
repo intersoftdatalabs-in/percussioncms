@@ -64,14 +64,18 @@ public class PSSiteTemplates {
   /** Represents a template to be created for a site. */
   public static class CreateTemplate extends Template {
 
-    private String name;
-    private String sourceTemplateId;
+    // Constraints live on the fields: OVal (used by PSSiteTemplateService.validate) enforces
+    // field annotations, while setter-parameter annotations were silently ignored, so blank
+    // create entries passed validation and failed downstream (#9282).
+    @NotBlank @NotNull private String name;
+
+    @NotBlank @NotNull private String sourceTemplateId;
 
     public String getName() {
       return name;
     }
 
-    public void setName(@NotBlank @NotNull String name) {
+    public void setName(String name) {
       this.name = name;
     }
 
@@ -79,7 +83,7 @@ public class PSSiteTemplates {
       return sourceTemplateId;
     }
 
-    public void setSourceTemplateId(@NotBlank @NotNull String sourceTemplateId) {
+    public void setSourceTemplateId(String sourceTemplateId) {
       this.sourceTemplateId = sourceTemplateId;
     }
   }

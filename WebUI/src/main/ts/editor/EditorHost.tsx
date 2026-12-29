@@ -154,6 +154,10 @@ import { DateFieldWidget } from "./widgets/DateFieldWidget";
 import { ChildTableWidget } from "./widgets/ChildTableWidget";
 import { TableFieldWidget } from "./widgets/TableFieldWidget";
 import {
+  SimpleCatalogTable,
+  type SimpleCatalogRow,
+} from "../components/CatalogTable";
+import {
   canCopyFromEditor,
   copyEditorItemToFolder,
   editorCopyErrorReason,
@@ -1271,6 +1275,7 @@ function EditorFieldControl({
         readOnly={locked}
         invalid={invalid}
         describedById={describedById}
+        labelledById={editorFieldLabelId(row.name)}
         required={row.required}
         onChange={(value) => onChange(row.name, value)}
       />
@@ -9728,125 +9733,111 @@ export function EditorHost({
                         </span>
                       </div>
                     ) : null}
-                    <table data-testid="editor-compare-table">
-                      <thead>
-                        <tr>
-                          <th>{message(EDITOR_MSG.COMPARE_COL_FIELD)}</th>
-                          <th>{message(EDITOR_MSG.COMPARE_COL_LEFT)}</th>
-                          <th>{message(EDITOR_MSG.COMPARE_COL_RIGHT)}</th>
-                          <th>{message(EDITOR_MSG.COMPARE_COL_RESTORE)}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {compareResult.fields
-                          .filter(
-                            (field) => !compareChangedOnly || field.changed,
-                          )
-                          .map((field) => {
-                            const segments =
-                              compareWordDiff && field.changed
-                                ? computeWordDiff(
-                                    field.leftValue,
-                                    field.rightValue,
-                                  )
-                                : null;
-                            return (
-                              <tr
-                                key={field.name}
-                                ref={(row) => {
-                                  if (row) {
-                                    compareRowRefs.current.set(
-                                      field.name,
-                                      row,
-                                    );
-                                  } else {
-                                    compareRowRefs.current.delete(field.name);
-                                  }
-                                }}
-                                tabIndex={field.changed ? -1 : undefined}
-                                className={
-                                  field.changed ? styles.compareRow : undefined
-                                }
-                                data-testid={`editor-compare-row-${field.name}`}
-                                data-changed={field.changed ? "true" : "false"}
-                              >
-                                <td>{field.name}</td>
-                                <td>
-                                  {segments ? (
-                                    <span
-                                      data-testid={`editor-compare-word-left-${field.name}`}
-                                    >
-                                      <CollapsibleWordDiffCell
-                                        key={`${compareResult.rev1}:${compareResult.rev2}:${field.name}:older`}
-                                        segments={segments}
-                                        side="older"
-                                        fieldName={field.name}
-                                      />
-                                    </span>
-                                  ) : (
-                                    field.leftValue
-                                  )}
-                                </td>
-                                <td>
-                                  {segments ? (
-                                    <span
-                                      data-testid={`editor-compare-word-right-${field.name}`}
-                                    >
-                                      <CollapsibleWordDiffCell
-                                        key={`${compareResult.rev1}:${compareResult.rev2}:${field.name}:newer`}
-                                        segments={segments}
-                                        side="newer"
-                                        fieldName={field.name}
-                                      />
-                                    </span>
-                                  ) : (
-                                    field.rightValue
-                                  )}
-                                </td>
-                              <td>
-                                {field.changed ? (
-                                  <>
-                                    <span>
-                                      {message(EDITOR_MSG.COMPARE_CHANGED)}
-                                    </span>{" "}
-                                    <button
-                                      type="button"
-                                      data-testid={`editor-compare-use-left-${field.name}`}
-                                      disabled={!canEdit}
-                                      onClick={() =>
-                                        handleRestoreCompareField(
-                                          field.name,
-                                          field.leftValue,
-                                          compareResult.rev1,
-                                        )
-                                      }
-                                    >
-                                      {message(EDITOR_MSG.COMPARE_USE_LEFT)}
-                                    </button>{" "}
-                                    <button
-                                      type="button"
-                                      data-testid={`editor-compare-use-right-${field.name}`}
-                                      disabled={!canEdit}
-                                      onClick={() =>
-                                        handleRestoreCompareField(
-                                          field.name,
-                                          field.rightValue,
-                                          compareResult.rev2,
-                                        )
-                                      }
-                                    >
-                                      {message(EDITOR_MSG.COMPARE_USE_RIGHT)}
-                                    </button>
-                                  </>
-                                ) : (
-                                  message(EDITOR_MSG.COMPARE_UNCHANGED)
-                                )}
-                              </td>
-                            </tr>
-                            );
-                          })}
-                      </tbody>
-                    </table>
+                    <SimpleCatalogTable
+                      tableTestId="editor-compare-table"
+                      tableAriaLabel={message(EDITOR_MSG.COMPARE)}
+                      rowTestId="editor-compare-row"
+                      columns={[
+                        { label: message(EDITOR_MSG.COMPARE_COL_FIELD), scope: "col" },
+                        { label: message(EDITOR_MSG.COMPARE_COL_LEFT), scope: "col" },
+                        { label: message(EDITOR_MSG.COMPARE_COL_RIGHT), scope: "col" },
+                        { label: message(EDITOR_MSG.COMPARE_COL_RESTORE), scope: "col" },
+                      ]}
+                      rows={compareResult.fields
+                        .filter((field) => !compareChangedOnly || field.changed)
+                        .map((field): SimpleCatalogRow => {
+                          const segments =
+                            compareWordDiff && field.changed
+                              ? computeWordDiff(field.leftValue, field.rightValue)
+                              : null;
+                          return {
+                            key: field.name,
+                            testId: `editor-compare-row-${field.name}`,
+                            rowRef: (row) => {
+                              if (row) {
+                                compareRowRefs.current.set(field.name, row);
+                              } else {
+                                compareRowRefs.current.delete(field.name);
+                              }
+                            },
+                            tabIndex: field.changed ? -1 : undefined,
+                            className: field.changed
+                              ? styles.compareRow
+                              : undefined,
+                            dataAttrs: {
+                              "data-changed": field.changed ? "true" : "false",
+                            },
+                            cells: [
+                              field.name,
+                              segments ? (
+                                <span
+                                  data-testid={`editor-compare-word-left-${field.name}`}
+                                >
+                                  <CollapsibleWordDiffCell
+                                    key={`${compareResult.rev1}:${compareResult.rev2}:${field.name}:older`}
+                                    segments={segments}
+                                    side="older"
+                                    fieldName={field.name}
+                                  />
+                                </span>
+                              ) : (
+                                field.leftValue
+                              ),
+                              segments ? (
+                                <span
+                                  data-testid={`editor-compare-word-right-${field.name}`}
+                                >
+                                  <CollapsibleWordDiffCell
+                                    key={`${compareResult.rev1}:${compareResult.rev2}:${field.name}:newer`}
+                                    segments={segments}
+                                    side="newer"
+                                    fieldName={field.name}
+                                  />
+                                </span>
+                              ) : (
+                                field.rightValue
+                              ),
+                              field.changed ? (
+                                <>
+                                  <span>
+                                    {message(EDITOR_MSG.COMPARE_CHANGED)}
+                                  </span>{" "}
+                                  <button
+                                    type="button"
+                                    data-testid={`editor-compare-use-left-${field.name}`}
+                                    disabled={!canEdit}
+                                    onClick={() =>
+                                      handleRestoreCompareField(
+                                        field.name,
+                                        field.leftValue,
+                                        compareResult.rev1,
+                                      )
+                                    }
+                                  >
+                                    {message(EDITOR_MSG.COMPARE_USE_LEFT)}
+                                  </button>{" "}
+                                  <button
+                                    type="button"
+                                    data-testid={`editor-compare-use-right-${field.name}`}
+                                    disabled={!canEdit}
+                                    onClick={() =>
+                                      handleRestoreCompareField(
+                                        field.name,
+                                        field.rightValue,
+                                        compareResult.rev2,
+                                      )
+                                    }
+                                  >
+                                    {message(EDITOR_MSG.COMPARE_USE_RIGHT)}
+                                  </button>
+                                </>
+                              ) : (
+                                message(EDITOR_MSG.COMPARE_UNCHANGED)
+                              ),
+                            ],
+                          };
+                        })}
+                    />
                     </>
                     )}
                     </div>

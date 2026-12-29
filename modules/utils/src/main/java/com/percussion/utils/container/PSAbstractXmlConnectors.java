@@ -166,7 +166,9 @@ public abstract class PSAbstractXmlConnectors extends PSAbstractConnectors imple
               .build();
       // toXml(properties) returns a Document owned by a different document; import its root
       // element into newDoc before appending (appending a foreign Document/Element throws
-      // DOMException WRONG_DOCUMENT_ERR).
+      // DOMException WRONG_DOCUMENT_ERR). The collection properties merge over each
+      // connector's own field-updated properties (#9305), so connector attributes
+      // (port/protocol/scheme/...) are retained even when they are empty.
       Document connectorDoc = newconnector.toXml(properties);
       PSXmlDocumentBuilder.copyTree(newDoc, newServiceEl, connectorDoc.getDocumentElement(), true);
     }

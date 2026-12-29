@@ -2253,7 +2253,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
           </form>
           {historyOpen && (
             <div data-testid="config-history-panel" style={{ marginTop: 16 }}>
-              <h4 style={{ margin: "0 0 8px" }}>{message(ADMIN_MSG.CONFIG_HISTORY)}</h4>
+              <h4 id="config-history-heading" style={{ margin: "0 0 8px" }}>
+                {message(ADMIN_MSG.CONFIG_HISTORY)}
+              </h4>
               {historyLoading && (
                 <p data-testid="config-history-loading" style={{ color: "#475569" }}>
                   {message(ADMIN_MSG.CONFIG_HISTORY_LOADING)}
@@ -2270,35 +2272,40 @@ export const ConfigurationCatalogSection: React.FC = () => {
                 </p>
               )}
               {!historyLoading && historyEntries.length > 0 && (
-                <table
-                  data-testid="config-history-table"
-                  style={{ borderCollapse: "collapse", width: "100%" }}
-                >
-                  <thead>
-                    <tr>
-                      <th style={thStyle}>{message(ADMIN_MSG.CONFIG_HISTORY_TIMESTAMP)}</th>
-                      <th style={thStyle}>{message(ADMIN_MSG.CONFIG_HISTORY_BACKUP_ID)}</th>
-                      <th style={thStyle}>{message(ADMIN_MSG.CONFIG_HISTORY_BEFORE)}</th>
-                      <th style={thStyle}>{message(ADMIN_MSG.CONFIG_HISTORY_AFTER)}</th>
-                      <th style={thStyle}>{message(ADMIN_MSG.CONFIG_HISTORY_CHANGED)}</th>
-                      <th style={thStyle}>{""}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {historyEntries.map((entry, index) => {
-                      const rowId = entry.backupId ?? `history-${index}`;
-                      return (
-                        <tr key={rowId} data-testid={`config-history-row-${rowId}`}>
-                          <td style={tdStyle}>{entry.timestamp ?? ""}</td>
-                          <td style={tdStyle}>{entry.backupId ?? ""}</td>
-                          <td data-testid={`config-history-current-${rowId}`} style={tdStyle}>
-                            {displayValue(selected, entry.currentValue)}
-                          </td>
-                          <td data-testid={`config-history-backup-${rowId}`} style={tdStyle}>
-                            {displayValue(selected, entry.backupValue)}
-                          </td>
-                          <td style={tdStyle}>{yesNo(entry.changed)}</td>
-                          <td style={tdStyle}>
+                <SimpleCatalogTable
+                  tableTestId="config-history-table"
+                  tableAriaLabelledBy="config-history-heading"
+                  rowTestId="config-history-row"
+                  columns={[
+                    { label: message(ADMIN_MSG.CONFIG_HISTORY_TIMESTAMP), scope: "col", style: thStyle },
+                    { label: message(ADMIN_MSG.CONFIG_HISTORY_BACKUP_ID), scope: "col", style: thStyle },
+                    { label: message(ADMIN_MSG.CONFIG_HISTORY_BEFORE), scope: "col", style: thStyle },
+                    { label: message(ADMIN_MSG.CONFIG_HISTORY_AFTER), scope: "col", style: thStyle },
+                    { label: message(ADMIN_MSG.CONFIG_HISTORY_CHANGED), scope: "col", style: thStyle },
+                    { label: "", scope: "col", style: thStyle },
+                  ]}
+                  rows={historyEntries.map((entry, index): SimpleCatalogRow => {
+                    const rowId = entry.backupId ?? `history-${index}`;
+                    return {
+                      key: rowId,
+                      testId: `config-history-row-${rowId}`,
+                      cells: [
+                        { content: entry.timestamp ?? "", style: tdStyle },
+                        { content: entry.backupId ?? "", style: tdStyle },
+                        {
+                          content: displayValue(selected, entry.currentValue),
+                          testId: `config-history-current-${rowId}`,
+                          style: tdStyle,
+                        },
+                        {
+                          content: displayValue(selected, entry.backupValue),
+                          testId: `config-history-backup-${rowId}`,
+                          style: tdStyle,
+                        },
+                        { content: yesNo(entry.changed), style: tdStyle },
+                        {
+                          style: tdStyle,
+                          content: (
                             <button
                               type="button"
                               data-testid={`config-history-rollback-${rowId}`}
@@ -2316,12 +2323,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
                                 ? message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACKING)
                                 : message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACK)}
                             </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                          ),
+                        },
+                      ],
+                    };
+                  })}
+                />
               )}
             </div>
           )}

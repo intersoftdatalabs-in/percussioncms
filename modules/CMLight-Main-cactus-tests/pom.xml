@@ -42,6 +42,11 @@
 						<testInclude>com/percussion/server/PSCustomControlManagerTest.java</testInclude>
 						<testInclude>com/percussion/server/PSStartupProcessManagerTest.java</testInclude>
 						<testInclude>com/percussion/webservices/PSErrorResultsExceptionTest.java</testInclude>
+						<testInclude>com/percussion/debug/PSDebugLogHandlerTest.java</testInclude>
+						<testInclude>com/percussion/debug/PSDebugManagerTest.java</testInclude>
+						<testInclude>com/percussion/extension/PSExtensionHandlerHandlerTest.java</testInclude>
+						<testInclude>com/percussion/extension/PSExtensionManagerTest.java</testInclude>
+						<testInclude>com/percussion/servlets/PSSecurityFilterTest.java</testInclude>
 					</testIncludes>
 				</configuration>
 			</plugin>

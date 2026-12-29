@@ -162,7 +162,10 @@ public final class PSTomcatConnector extends PSAbstractConnector implements XMLE
    */
   @Override
   public Document toXml() throws IOException, SAXException, PSInvalidXmlException {
-    return toXml(propertyMap);
+    // Serialize this instance's field-updated properties. (Previously this
+    // serialized a static map holding only the bind address, silently losing
+    // port/protocol/scheme/all other attributes — #9305.)
+    return toXml(getProperties());
   }
 
   private Consumer<String> setProp(String key) {
@@ -193,9 +196,11 @@ public final class PSTomcatConnector extends PSAbstractConnector implements XMLE
 
     Optional.ofNullable(this.getTruststorePass()).ifPresent(setProp(TRUSTSTORE_PASS_ATTR));
 
+    Optional.ofNullable(this.getProtocol()).ifPresent(setProp(PROTOCOL_ATTR));
+
     Optional.ofNullable(this.getSslProtocols())
         .map(this::toCommaString)
-        .ifPresent(setProp(PROTOCOL_ATTR));
+        .ifPresent(setProp(SSL_PROTOCOLS));
 
     Optional.ofNullable(this.getCiphers())
         .map(this::toCommaString)
@@ -273,9 +278,6 @@ public final class PSTomcatConnector extends PSAbstractConnector implements XMLE
   /** Connector attribute name "sslEnabledProtocols". */
   protected static final String SSL_ENABLED_PROTOCOLS = "sslEnabledProtocols";
 
-  /** Property name mapping. */
-  public static final Map<String, String> PROP_MAP = new HashMap<>();
-
   static final HashSet<String> DELETE_ATTRIBUTES =
       new HashSet<String>() {
         {
@@ -319,22 +321,6 @@ public final class PSTomcatConnector extends PSAbstractConnector implements XMLE
       };
 
   /**
-   * Returns the property map.
-   *
-   * @return the property map, never <code>null</code>
-   */
-  public HashMap<String, String> getPropertyMap() {
-    return propertyMap;
-  }
-
-  /** Shared property map. */
-  public static final HashMap<String, String> propertyMap = new HashMap<>();
-
-  static {
-    propertyMap.put(ADDRESS_ATTR, "jboss.bind.address");
-  }
-
-  /**
    * If the supplied element is a connector element that specifies the HTTP protocol.
    *
    * @param connEl The element to check, may not be <code>null</code>.
@@ -360,6 +346,20 @@ public final class PSTomcatConnector extends PSAbstractConnector implements XMLE
     return super.getProperties();
   }
 
+  /**
+   * Serialize this connector to XML, merging the supplied properties over this instance's
+   * field-updated properties.
+   *
+   * <p>The supplied map acts as caller overrides/additions on top of {@link #getProperties()}
+   * (which first syncs fields back into the property map via {@link #updateProperties()}); it
+   * never replaces the instance state. Passing <code>null</code> (allowed by {@link
+   * com.percussion.utils.container.XMLEnabled}) serializes the instance properties only. This
+   * mirrors {@link #fromXml(Element, Map)}, where the map overlays the loaded attributes.
+   *
+   * @param properties caller attributes to merge over the instance properties, may be
+   *     <code>null</code>
+   * @return The resulting connector element, never <code>null</code>.
+   */
   @Override
   public Document toXml(Map<String, String> properties)
       throws IOException, SAXException, PSInvalidXmlException {
@@ -367,17 +367,14 @@ public final class PSTomcatConnector extends PSAbstractConnector implements XMLE
     Document doc = PSXmlDocumentBuilder.createXmlDocument();
     if (doc == null) throw new IllegalArgumentException("doc may not be null");
 
-    updateProperties();
+    Map<String, String> attributes = new LinkedHashMap<>(getProperties());
+    if (properties != null) attributes.putAll(properties);
 
     Element root = doc.createElement(CONNECTOR_NODE_NAME);
 
     // set all attributes
-    for (Map.Entry<String, String> entry : properties.entrySet()) {
-
-      Optional<String> mapRefValue = Optional.ofNullable(properties.get(entry.getKey()));
-      // String value = mapRefValue.map(v -> "${" + v + "}").orElse(entry.getValue());
-      String value = mapRefValue.orElse(entry.getValue());
-      root.setAttribute(entry.getKey(), value);
+    for (Map.Entry<String, String> entry : attributes.entrySet()) {
+      root.setAttribute(entry.getKey(), entry.getValue());
     }
 
     DELETE_ATTRIBUTES.stream().forEach(root::removeAttribute);

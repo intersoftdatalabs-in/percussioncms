@@ -574,7 +574,13 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
     fireEvent.click(screen.getByTestId("config-history-button"));
 
-    await screen.findByTestId("config-history-table");
+    const historyTable = await screen.findByTestId("config-history-table");
+    expect(historyTable.getAttribute("aria-labelledby")).toBe(
+      "config-history-heading",
+    );
+    expect(
+      historyTable.querySelectorAll('th[scope="col"]').length,
+    ).toBeGreaterThanOrEqual(6);
     expect(mockedHistory).toHaveBeenCalledWith("bindPort");
     expect(screen.getByTestId(`config-history-row-${newestId}`).textContent).toContain(
       "20260102000000000",

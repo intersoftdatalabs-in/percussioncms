@@ -30,3 +30,21 @@ those files). Active hermetic contract coverage for the search surfaces lives in
 `system` module (`PSSearchEngineNegativeTest`, `PSSearchQueryTypedTest`,
 `PSSearchIndexerImplTypedTest`). Re-run these archived suites only when a live CMS
 integration harness is available.
+
+## #9373 (Batch 4) additions
+
+- `com/percussion/util/PSRemoteRequesterTest.java` — live-server smoke tests that
+  log in to a running CMS at `localhost:9992` (default test credentials) and call
+  seeded applications (`sys_cmpCommunities/communities.xml`, `rx_ceImage/image`
+  content 302/312). The tests only print responses or write temp files and make no
+  assertions; `testSendBinary2` has its only remote call commented out. They cannot
+  run hermetically without a live CMS and seeded content. Stale class-level
+  `@Disabled` annotation removed from the archived copy.
+- The duplicate `com/percussion/testing/` harness samples (`HandlerSampleJupiterTest`,
+  `HandlerSampleParameterizedTest`, `PSJunitRequestHandlerPlatformTest`) were
+  **removed** from this module rather than archived: they are copies of the
+  authoritative harness fixtures/tests in `system/src/test/java/com/percussion/testing/`
+  (tracked by system Batch 4, #9325), reference `PSJunitRequestHandler` from the
+  `perc-system` test-jar which is not a dependency of this module, and their
+  intentionally failing/skipped sample methods exist only to exercise the
+  `PSJunitRequestHandler` XML translation contract.

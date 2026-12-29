@@ -80,6 +80,11 @@ public class PSBeanValidationUtils {
       PSBeanValidationException e = defaultValidator.validate(obj);
       e.throwIfInvalid();
       return e.getValidationErrors();
+    } catch (PSBeanValidationException e) {
+      // throwIfInvalid() throws this very exception type; wrapping it in a cause-only
+      // PSBeanValidationException would discard the binding result holding the errors
+      // (#9282). Rethrow the populated container as-is.
+      throw e;
     } catch (PSValidationException e) {
       throw new PSBeanValidationException(e);
     }
@@ -97,6 +102,8 @@ public class PSBeanValidationUtils {
     try {
       PSBeanValidationException e = defaultValidator.validate(obj);
       return e;
+    } catch (PSBeanValidationException e) {
+      return e;
     } catch (PSValidationException e) {
       return new PSBeanValidationException(e);
     }
@@ -113,6 +120,8 @@ public class PSBeanValidationUtils {
   public static <FULL> PSValidationErrors getValidationErrors(FULL obj) {
     try {
       PSBeanValidationException e = defaultValidator.validate(obj);
+      return e.getValidationErrors();
+    } catch (PSBeanValidationException e) {
       return e.getValidationErrors();
     } catch (PSValidationException e) {
       return new PSBeanValidationException(e).getValidationErrors();

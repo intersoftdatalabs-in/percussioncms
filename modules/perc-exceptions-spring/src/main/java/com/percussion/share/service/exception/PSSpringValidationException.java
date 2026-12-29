@@ -22,6 +22,7 @@ import com.percussion.share.validation.PSValidationErrors;
 import com.percussion.share.validation.PSValidationErrors.PSFieldError;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.beans.NotReadablePropertyException;
 import org.springframework.validation.Errors;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
@@ -147,7 +148,10 @@ public abstract class PSSpringValidationException extends PSValidationException
   @Override
   public PSValidationErrors getValidationErrors() {
     PSValidationErrors ve = new PSValidationErrors();
-    convert(ve, getSpringValidationErrors());
+    Errors errors = getSpringValidationErrors();
+    if (errors != null) {
+      convert(ve, errors);
+    }
     return ve;
   }
 
@@ -505,7 +509,15 @@ public abstract class PSSpringValidationException extends PSValidationException
    */
   public void rejectValue(
       String field, String errorCode, Object[] errorArgs, String defaultMessage) {
-    springValidationErrors.rejectValue(field, errorCode, errorArgs, defaultMessage);
+    try {
+      springValidationErrors.rejectValue(field, errorCode, errorArgs, defaultMessage);
+    } catch (NotReadablePropertyException unreadable) {
+      // Nested-bean violations arrive with the leaf field name only (e.g. "templateId" on
+      // PSSiteTemplates.AssignTemplate), which Spring cannot bind against the root bean.
+      // Record a global rejection instead of masking the validation failure with a crash
+      // (#9282).
+      springValidationErrors.reject(errorCode, errorArgs, defaultMessage);
+    }
   }
 
   /**
@@ -517,7 +529,11 @@ public abstract class PSSpringValidationException extends PSValidationException
    * @param defaultMessage the default message, may be {@code null}.
    */
   public void rejectValue(String field, String errorCode, String defaultMessage) {
-    springValidationErrors.rejectValue(field, errorCode, defaultMessage);
+    try {
+      springValidationErrors.rejectValue(field, errorCode, defaultMessage);
+    } catch (NotReadablePropertyException unreadable) {
+      springValidationErrors.reject(errorCode, defaultMessage);
+    }
   }
 
   /**
@@ -527,7 +543,11 @@ public abstract class PSSpringValidationException extends PSValidationException
    * @param errorCode the error code, may be {@code null}.
    */
   public void rejectValue(String field, String errorCode) {
-    springValidationErrors.rejectValue(field, errorCode);
+    try {
+      springValidationErrors.rejectValue(field, errorCode);
+    } catch (NotReadablePropertyException unreadable) {
+      springValidationErrors.reject(errorCode);
+    }
   }
 
   /**

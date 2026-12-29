@@ -228,9 +228,17 @@ test.describe("React Content Editor child tables", () => {
       await stubEditorApis(page, state);
 
       await page.goto(editorSpaUrl(BASE_URL, "contentId=42&mode=edit"));
-      await expect(page.locator('[data-testid="editor-child-table-speakers"]')).toBeVisible({
+      const childTable = page.locator('[data-testid="editor-child-table-speakers"]');
+      await expect(childTable).toBeVisible({
         timeout: 20_000,
       });
+      // Grid a11y (#9374): named table, scoped column headers, row-numbered cells.
+      await expect(childTable.locator("table")).toHaveAttribute("aria-label", "Speakers");
+      expect(await childTable.locator('thead th[scope="col"]').count()).toBeGreaterThanOrEqual(2);
+      await expect(cell(page, "speakers", 0, "speaker_name")).toHaveAttribute(
+        "aria-label",
+        /^.+ 1$/,
+      );
       await expect(cell(page, "speakers", 0, "speaker_name")).toHaveValue("Ada");
       await expect(cell(page, "speakers", 1, "speaker_name")).toHaveValue("Grace");
 

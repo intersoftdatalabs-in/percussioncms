@@ -17,85 +17,74 @@
 
 package com.percussion.debug;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import com.percussion.design.objectstore.PSApplication;
 import com.percussion.design.objectstore.PSLogger;
 import com.percussion.design.objectstore.PSTraceInfo;
-import com.percussion.server.PSRequest;
-import com.percussion.testing.IPSServerBasedJunitTest;
-import com.percussion.testing.PSConfigHelperTestCase;
-
+import com.percussion.utils.io.PathUtils;
 import com.percussion.xml.PSXmlDocumentBuilder;
-
-import java.io.FileInputStream;
-
-
-
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.TestInstance.Lifecycle;
+import org.junit.jupiter.api.io.TempDir;
 import org.w3c.dom.Document;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 /**
- *   Unit tests for the PSDebugManager class
+ * Unit tests for the PSDebugManager class.
+ *
+ * <p>Adjudicated under #9373 (parent #4530, batch 4). The original test loaded {@code
+ * ObjectStore/sys_ActionPage.xml} relative to the legacy E2 working directory and wrote trace
+ * files under the installed CMS root. The fixture is now loaded from the test classpath and the
+ * Rx root is confined to a {@link TempDir}, so the test is hermetic.
  */
+public class PSDebugManagerTest {
 
-@TestInstance(Lifecycle.PER_CLASS)
-@Disabled("Temporarily disabled — failing in perc-system test run")
-public class PSDebugManagerTest extends PSConfigHelperTestCase
-   implements IPSServerBasedJunitTest
-{
+  @TempDir static Path tempDir;
 
+  @BeforeAll
+  public static void setupRxRoot() throws Exception {
+    Files.createDirectories(tempDir);
+    System.setProperty(PathUtils.DEPLOY_DIR_PROP, tempDir.toAbsolutePath().toString());
+    PathUtils.clearRxDir();
+  }
 
-   /**
-    * The loadable handler will call this method once before any test method.
-    *
-    * @param req The request that was passed to the loadable handler.
-    *            Never <code>null</code>;
-    */
-   @Override
-   public void oneTimeSetUp(Object req) {
+  @AfterAll
+  public static void clearRxRoot() {
+    System.clearProperty(PathUtils.DEPLOY_DIR_PROP);
+    PathUtils.clearRxDir();
+  }
 
-   }
-
-   /* (non-Javadoc)
-    * @see com.percussion.testing.IPSServerBasedJunitTest#oneTimeTearDown()
-    */
-   @AfterAll
-   public void oneTimeTearDown() {
-      // TODO Auto-generated method stub
-
-   }
-
-   @Test
-   public void testManager() throws Exception
-   {
-      // create an app to use
-      FileInputStream in = new FileInputStream("ObjectStore/sys_ActionPage.xml");
+  @Test
+  public void testManager() throws Exception {
+    // create an app to use from the classpath fixture
+    PSApplication app;
+    try (InputStream in =
+        getClass().getResourceAsStream("/com/percussion/debug/sys_ActionPage.xml")) {
+      assertNotNull(in, "sys_ActionPage.xml fixture must be on the test classpath");
       Document doc = PSXmlDocumentBuilder.createXmlDocument(in, false);
-      PSApplication app = new PSApplication(doc);
-      String appName = app.getName();
+      app = new PSApplication(doc);
+    }
+    String appName = app.getName();
 
+    // get instance of manager
+    PSDebugManager mgr = PSDebugManager.getDebugManager();
 
-      // get instance of manager
-      PSDebugManager mgr = PSDebugManager.getDebugManager();
+    // get another instance and check that they are equal
+    PSDebugManager otherMgr = PSDebugManager.getDebugManager();
+    assertEquals(mgr, otherMgr);
 
-      // get another instance and check that they are equal
-      PSDebugManager otherMgr = PSDebugManager.getDebugManager();
-      assertEquals(mgr, otherMgr);
-
-      // create and register a debugloghandler
-      PSLogger logger = new PSLogger();
-      PSTraceInfo traceInfo = new PSTraceInfo();
-      PSDebugLogHandler dh = new PSDebugLogHandler(logger, traceInfo, app);
-      mgr.registerLogHandler(dh, appName);
-
+    // create and register a debugloghandler
+    PSLogger logger = new PSLogger();
+    PSTraceInfo traceInfo = new PSTraceInfo();
+    PSDebugLogHandler dh = new PSDebugLogHandler(logger, traceInfo, app);
+    mgr.registerLogHandler(dh, appName);
+    try {
       // get some stuff from it and verify it's correct
       PSDebugLogHandler otherDh = mgr.getLogHandler(appName);
       assertEquals(dh, otherDh);
@@ -105,7 +94,7 @@ public class PSDebugManagerTest extends PSConfigHelperTestCase
       PSTraceFlag otherFlag = mgr.getTraceOptionsFlag(appName);
       assertTrue(flag == otherFlag);
 
-      // now test the trace file
+      // now test the trace file under the temp Rx root
       PSTraceWriter writer = mgr.getTraceWriter(app);
       writer.write(appName);
       writer.flush();
@@ -114,7 +103,12 @@ public class PSDebugManagerTest extends PSConfigHelperTestCase
       // get it again
       writer = mgr.getTraceWriter(app);
       writer.close();
-   }
 
-
+      Path traceFile =
+          tempDir.resolve(app.getRequestRoot()).resolve(PSDebugManager.getTraceFileName(appName));
+      assertTrue(Files.isRegularFile(traceFile), "trace file should exist under the temp Rx root");
+    } finally {
+      mgr.unregisterLogHandler(appName);
+    }
+  }
 }

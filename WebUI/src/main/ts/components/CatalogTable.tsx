@@ -160,6 +160,12 @@ export type SimpleCatalogRow = {
   role?: string;
   /** Explicit `tabIndex` on the `<tr>` (overrides the clickable default). */
   tabIndex?: number;
+  /**
+   * Optional row ref callback (e.g. diff-navigation focus targets that call
+   * `row.focus()` on a `tabIndex={-1}` row). Mirrors the legacy per-row
+   * `ref` callback contract migrated from raw tables (#9374).
+   */
+  rowRef?: (row: HTMLTableRowElement | null) => void;
   /** Optional `className` on the `<tr>`. */
   className?: string;
   /** Optional HTML5 drag handlers on the `<tr>` (Explorer row drag/drop). */
@@ -253,6 +259,8 @@ export function SimpleCatalogTable({
   tableClassName,
   tableDataAttrs,
   tableStyle,
+  tableAriaLabel,
+  tableAriaLabelledBy,
   ariaRowCount,
   ariaBusy,
   theadStyle,
@@ -275,6 +283,10 @@ export function SimpleCatalogTable({
   tableDataAttrs?: Record<string, string | null | undefined>;
   /** Extra table style merged after the default catalog table chrome. */
   tableStyle?: React.CSSProperties;
+  /** Optional accessible table name (`aria-label` on the `<table>`). */
+  tableAriaLabel?: string;
+  /** Optional accessible table name via an existing DOM id (`aria-labelledby`). */
+  tableAriaLabelledBy?: string;
   /** Optional `aria-rowcount` on the `<table>` (grid Explorer lists). */
   ariaRowCount?: number;
   /** Optional `aria-busy` on the `<table>`; rendered only when true. */
@@ -306,6 +318,8 @@ export function SimpleCatalogTable({
       {...rowDataProps(tableDataAttrs)}
       className={tableClassName}
       data-testid={tableTestId}
+      aria-label={tableAriaLabel}
+      aria-labelledby={tableAriaLabelledBy}
       aria-rowcount={ariaRowCount}
       aria-busy={ariaBusy ? true : undefined}
       style={{
@@ -333,6 +347,7 @@ export function SimpleCatalogTable({
           return (
             <tr
               key={r.key}
+              ref={r.rowRef}
               {...rowDataProps(r.dataAttrs)}
               data-testid={
                 r.testId === null
