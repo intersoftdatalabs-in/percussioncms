@@ -37,6 +37,7 @@ import { AssemblyHost } from "../../../main/ts/assembly/AssemblyHost";
 import type { MenuAction } from "../../../main/ts/api/contentExplorer/types";
 import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
+import type { CreateTranslationsResult } from "../../../main/ts/api/contentExplorer/translationsApi";
 
 const pageFields: ItemEditorFields = {
   contentId: "42",
@@ -430,5 +431,84 @@ describe("AssemblyHost TranslationsPanel parity (#9403)", () => {
     expect(screen.getByTestId("assembly-content-id").textContent).toContain(
       "42",
     );
+  });
+
+  it("does not navigate when a create completes after leaving the editor (#9471)", async () => {
+    let resolveCreate: ((value: CreateTranslationsResult) => void) | null =
+      null;
+    const createTranslationVariants = vi.fn(
+      (_body: { itemIds: number[]; locales?: string[] }) =>
+        new Promise<CreateTranslationsResult>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields,
+      contentId: id,
+      name: id === "42" ? "Home" : "About",
+    }));
+    function AwayProbe(): React.ReactElement {
+      const navigate = useNavigate();
+      return (
+        <button
+          type="button"
+          data-testid="away-probe"
+          onClick={() => navigate("/explorer")}
+        >
+          Leave editor
+        </button>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <AssemblyHost
+                  {...baseProps({ loadFields, createTranslationVariants })}
+                />
+                <AwayProbe />
+              </>
+            }
+          />
+          <Route
+            path="/explorer"
+            element={<div data-testid="away-marker">Away</div>}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitTitleField();
+    await openTranslationsPanel();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("translations-locale-option-de-de"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("translations-locale-option-de-de"));
+    fireEvent.click(screen.getByTestId("translations-create-submit"));
+    await waitFor(() => {
+      expect(createTranslationVariants).toHaveBeenCalledTimes(1);
+    });
+
+    // The author leaves the visual editor while the create POST is still
+    // in flight: the host (and panel) unmount and the unmount cleanup
+    // bumps the lifecycle epoch (#9368). The late onCreated landing must be
+    // a no-op instead of navigating back over the author's navigation.
+    fireEvent.click(screen.getByTestId("away-probe"));
+    await waitFor(() => {
+      expect(screen.getByTestId("away-marker")).toBeTruthy();
+    });
+    act(() => {
+      resolveCreate?.({
+        created: [{ contentId: 44, locale: "de-de", role: "translation" }],
+      });
+    });
+    await act(async () => {});
+    expect(screen.getByTestId("away-marker")).toBeTruthy();
+    expect(loadFields.mock.calls.map((call) => call[0])).not.toContain("44");
   });
 });

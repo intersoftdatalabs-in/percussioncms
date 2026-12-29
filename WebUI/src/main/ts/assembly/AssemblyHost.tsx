@@ -1460,6 +1460,19 @@ export function AssemblyHost({
   );
   /** Bumped per item so late lifecycle responses never land on the next item. */
   const lifecycleGenRef = useRef(0);
+  /**
+   * Epoch + item captured BEFORE a translation-create POST starts (#9471):
+   * TranslationsPanel awaits the create seam and only then fires onCreated,
+   * so an epoch read inside onCreated is already post-POST — after the
+   * unmount cleanup bumped {@link lifecycleGenRef} it would match the fresh
+   * epoch and the frozen {@code activeContentIdRef} would still name the old
+   * item, letting a late landing navigate away from under the author
+   * (#9368 pattern). Checked in onCreated before any navigation.
+   */
+  const translationCreateEpochRef = useRef<{
+    gen: number;
+    itemId: string;
+  } | null>(null);
   const renameSyncedForRef = useRef<string | null>(null);
   const copyToFolderButtonRef = useRef<HTMLButtonElement | null>(null);
   const recycleErrorRef = useRef<HTMLDivElement | null>(null);
@@ -8693,7 +8706,18 @@ export function AssemblyHost({
             itemId={String(contentId)}
             loadVariants={loadTranslationVariants}
             loadLocaleCatalog={loadTranslationLocales}
-            createVariants={createTranslationVariants}
+            createVariants={async (body) => {
+              // Capture the lifecycle epoch + live item BEFORE the POST
+              // (#9471): onCreated fires after this seam resolves, so only
+              // a pre-POST capture can tell a create that completed after
+              // unmount/item navigation (epoch bumped, #9368) from one that
+              // completed while this item was still open.
+              translationCreateEpochRef.current = {
+                gen: lifecycleGenRef.current,
+                itemId: activeContentIdRef.current ?? "",
+              };
+              return createTranslationVariants(body);
+            }}
             onOpenVariant={(nextId) => {
               void switchToTranslationVariant(nextId);
             }}
@@ -8703,6 +8727,18 @@ export function AssemblyHost({
               // refreshed variant list.
               const created = result.created ?? [];
               if (created.length !== 1 || !created[0]?.contentId) {
+                return;
+              }
+              // Drop a landing whose create completed after the host
+              // unmounted or moved to another item (#9471): the epoch was
+              // captured before the POST, so the unmount/item-change bump
+              // makes it stale here even though the live refs have since
+              // settled on fresh values.
+              const createEpoch = translationCreateEpochRef.current;
+              if (
+                createEpoch == null ||
+                lifecycleRequestStale(createEpoch.gen, createEpoch.itemId)
+              ) {
                 return;
               }
               void switchToTranslationVariant(created[0].contentId);
