@@ -4129,6 +4129,10 @@ export const DEV_MSG_KEYS = {
   CTL_COL_REQ: "perc.ui.developer@Required",
   CTL_COL_DEFAULT: "perc.ui.developer@Default",
   CTL_FLAG_DEPRECATED: "perc.ui.developer@Deprecated",
+  CTL_DEPRECATED_REPLACEMENT:
+    "perc.ui.developer@Deprecated control. Use {0} instead.",
+  CTL_DEPRECATED_NO_REPLACEMENT:
+    "perc.ui.developer@Deprecated control. Avoid using it for new content types.",
   CTL_YES: "perc.ui.developer@Yes",
   CTL_NO: "perc.ui.developer@No",
   CTL_BACK: "perc.ui.developer@Back to list",

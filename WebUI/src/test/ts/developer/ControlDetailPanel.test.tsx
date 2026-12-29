@@ -718,4 +718,146 @@ describe("ControlDetailPanel", () => {
       false,
     );
   });
+
+  it("renders a deprecated badge and replacement hint for a deprecated control", async () => {
+    getControlDetail.mockResolvedValue({
+      ...sampleDetail,
+      name: "sys_HtmlEditor",
+      displayName: "HTML Editor",
+      deprecated: true,
+      deprecatedReplacement: " sys_eWebEditPro ",
+    });
+    render(<ControlDetailPanel name="sys_HtmlEditor" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ctl-deprecated-badge")).toBeTruthy();
+    });
+    const badge = screen.getByTestId("developer-ctl-deprecated-badge");
+    expect(badge.textContent).toBe(DEV_MSG.CTL_FLAG_DEPRECATED);
+    expect(badge.getAttribute("data-ctl-replacement")).toBe("sys_eWebEditPro");
+    const warning = screen.getByTestId("developer-ctl-deprecated-warning");
+    expect(warning.textContent).toBe(
+      DEV_MSG.CTL_DEPRECATED_REPLACEMENT.replace("{0}", "sys_eWebEditPro"),
+    );
+    expect(warning.getAttribute("data-ctl-replacement")).toBe("sys_eWebEditPro");
+    // Badge/warning are read-only server metadata: no editable deprecated input.
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(screen.queryByTestId("developer-ctl-lock-save")).toBeNull();
+  });
+
+  it("renders the no-replacement deprecated warning when replacement metadata is blank", async () => {
+    getControlDetail.mockResolvedValue({
+      ...sampleDetail,
+      name: "sys_Legacy",
+      deprecated: true,
+      deprecatedReplacement: "   ",
+    });
+    render(<ControlDetailPanel name="sys_Legacy" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ctl-deprecated-badge")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-ctl-deprecated-warning").textContent).toBe(
+      DEV_MSG.CTL_DEPRECATED_NO_REPLACEMENT,
+    );
+    expect(
+      screen.getByTestId("developer-ctl-deprecated-warning").getAttribute("data-ctl-replacement"),
+    ).toBe("");
+  });
+
+  it("omits the deprecated badge and warning when deprecated is false or absent", async () => {
+    getControlDetail.mockResolvedValueOnce(sampleDetail);
+    const { unmount } = render(
+      <ControlDetailPanel name="sys_EditBox" onBack={() => undefined} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ctl-detail-title")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-ctl-deprecated-badge")).toBeNull();
+    expect(screen.queryByTestId("developer-ctl-deprecated-warning")).toBeNull();
+    unmount();
+
+    getControlDetail.mockResolvedValueOnce({
+      ...sampleDetail,
+      name: "sys_NotDeprecated",
+      deprecated: false,
+      deprecatedReplacement: "sys_EditBox",
+    });
+    render(<ControlDetailPanel name="sys_NotDeprecated" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ctl-detail-title")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("developer-ctl-deprecated-badge")).toBeNull();
+    expect(screen.queryByTestId("developer-ctl-deprecated-warning")).toBeNull();
+  });
+
+  it("keeps the deprecation state locked across edit, cancel, and save on a user control", async () => {
+    getControlDetail.mockResolvedValue({
+      ...sampleDetail,
+      name: "qaCtl",
+      displayName: "QA",
+      description: "Legacy",
+      scope: "user",
+      deprecated: true,
+      deprecatedReplacement: "sys_EditBox",
+    });
+    updateControl.mockResolvedValue({
+      ...sampleDetail,
+      name: "qaCtl",
+      displayName: "QA updated",
+      description: "Legacy",
+      scope: "user",
+      deprecated: true,
+      deprecatedReplacement: "sys_EditBox",
+    });
+    render(<ControlDetailPanel name="qaCtl" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ctl-lock-edit")).toBeTruthy();
+    });
+    const expectedWarning = DEV_MSG.CTL_DEPRECATED_REPLACEMENT.replace(
+      "{0}",
+      "sys_EditBox",
+    );
+    expect(screen.getByTestId("developer-ctl-deprecated-warning").textContent).toBe(
+      expectedWarning,
+    );
+
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
+    expect(screen.getByTestId("developer-ctl-deprecated-badge")).toBeTruthy();
+    expect(screen.getByTestId("developer-ctl-deprecated-warning").textContent).toBe(
+      expectedWarning,
+    );
+    // The deprecation metadata is not dirty state and keeps sibling validation locked.
+    expect(
+      (screen.getByTestId("developer-ctl-lock-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+
+    fireEvent.change(screen.getByTestId("developer-ctl-edit-display"), {
+      target: { value: "QA updated" },
+    });
+    expect(
+      (screen.getByTestId("developer-ctl-lock-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-save"));
+    await waitFor(() => {
+      expect(updateControl).toHaveBeenCalled();
+    });
+    const body = updateControl.mock.calls[0][1] as Record<string, unknown>;
+    expect(body).not.toHaveProperty("deprecated");
+    expect(body).not.toHaveProperty("deprecatedReplacement");
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ctl-deprecated-warning").textContent).toBe(
+        expectedWarning,
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-ctl-edit-display"), {
+      target: { value: "Unsaved" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ctl-lock-cancel"));
+    expect(screen.getByTestId("developer-ctl-deprecated-badge")).toBeTruthy();
+    expect(screen.getByTestId("developer-ctl-deprecated-warning").textContent).toBe(
+      expectedWarning,
+    );
+  });
 });

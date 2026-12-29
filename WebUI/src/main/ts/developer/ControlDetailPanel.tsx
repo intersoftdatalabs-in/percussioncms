@@ -74,6 +74,34 @@ const inputStyle: React.CSSProperties = {
   font: "inherit",
 };
 
+/**
+ * Trimmed replacement control name for a deprecated control detail, or ""
+ * when the control is not deprecated or has no replacement metadata. The
+ * deprecated/replacement values are server-owned ControlDef metadata
+ * (ControlMeta deprecate/replacewith), so they never become editable inputs.
+ */
+export function controlDeprecatedReplacement(
+  detail: Pick<ControlDef, "deprecated" | "deprecatedReplacement"> | null,
+): string {
+  if (!detail?.deprecated) {
+    return "";
+  }
+  return (detail.deprecatedReplacement || "").trim();
+}
+
+/** Localized deprecation warning text for a deprecated control detail. */
+export function controlDeprecatedWarning(
+  detail: Pick<ControlDef, "deprecated" | "deprecatedReplacement"> | null,
+): string {
+  if (!detail?.deprecated) {
+    return "";
+  }
+  const replacement = controlDeprecatedReplacement(detail);
+  return replacement
+    ? DEV_MSG.CTL_DEPRECATED_REPLACEMENT.replace("{0}", replacement)
+    : DEV_MSG.CTL_DEPRECATED_NO_REPLACEMENT;
+}
+
 function loadErrorFallback(err: unknown): string {
   if (isApiError(err)) {
     if (err.status === 404) {
@@ -388,6 +416,45 @@ export function ControlDetailPanel({
       </button>
     ) : null;
 
+  const deprecated = Boolean(detail?.deprecated);
+  const deprecatedReplacement = controlDeprecatedReplacement(detail);
+  const deprecatedWarningText = controlDeprecatedWarning(detail);
+  const deprecatedBadge = deprecated ? (
+    <span
+      data-testid="developer-ctl-deprecated-badge"
+      data-ctl-deprecated="true"
+      data-ctl-replacement={deprecatedReplacement}
+      style={{
+        display: "inline-block",
+        padding: "2px 8px",
+        borderRadius: "10px",
+        border: `1px solid ${catalogColors.error}`,
+        color: catalogColors.error,
+        background: "#fff5f5",
+        fontSize: "0.78rem",
+        fontWeight: 600,
+      }}
+    >
+      {DEV_MSG.CTL_FLAG_DEPRECATED}
+    </span>
+  ) : undefined;
+  const deprecatedWarning = deprecated ? (
+    <div
+      data-testid="developer-ctl-deprecated-warning"
+      data-ctl-replacement={deprecatedReplacement}
+      style={{
+        color: catalogColors.error,
+        border: `1px solid ${catalogColors.error}`,
+        borderRadius: "4px",
+        padding: "8px 12px",
+        background: "#fff5f5",
+        fontSize: "0.9rem",
+      }}
+    >
+      {deprecatedWarningText}
+    </div>
+  ) : null;
+
   const saveToolbar =
     detail && userWritable ? (
       <DeveloperLockToolbar
@@ -617,9 +684,13 @@ export function ControlDetailPanel({
         backAriaLabel={DEV_MSG.CTL_BACK}
         backTestId="developer-ctl-back"
         onBack={onBack}
+        badges={deprecatedBadge}
         toolbar={saveToolbar}
         banners={
           <>
+            {deprecatedWarning ? (
+              <div style={{ marginBottom: "8px" }}>{deprecatedWarning}</div>
+            ) : null}
             {error ? (
               <div role="alert" data-testid="developer-ctl-detail-error" style={errorAlert}>
                 {error}
