@@ -516,7 +516,7 @@ public abstract class PSSpringValidationException extends PSValidationException
       // PSSiteTemplates.AssignTemplate), which Spring cannot bind against the root bean.
       // Record a global rejection instead of masking the validation failure with a crash
       // (#9282).
-      springValidationErrors.reject(errorCode, defaultMessage);
+      springValidationErrors.reject(errorCode, errorArgs, defaultMessage);
     }
   }
 

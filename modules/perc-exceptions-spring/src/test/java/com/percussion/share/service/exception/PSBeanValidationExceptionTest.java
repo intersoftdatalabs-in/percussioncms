@@ -75,6 +75,12 @@ public class PSBeanValidationExceptionTest {
     assertTrue(ex.hasGlobalErrors());
     assertEquals("assign.badTemplateId", ex.getGlobalError().getCode());
     assertEquals("Template id must not be blank", ex.getGlobalError().getDefaultMessage());
+
+    // The 4-arg overload keeps its interpolation args on the same fallback path.
+    PSBeanValidationException withArgs = new PSBeanValidationException(new RootBean(), "root");
+    withArgs.rejectValue("templateId", "assign.badTemplateId", new Object[] {"x"}, "id {0} blank");
+    assertTrue(withArgs.hasGlobalErrors());
+    assertEquals("assign.badTemplateId", withArgs.getGlobalError().getCode());
   }
 
   @Test
