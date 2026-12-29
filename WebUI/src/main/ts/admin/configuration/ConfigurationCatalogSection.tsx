@@ -156,7 +156,12 @@ function visibilityLabel(visibility: string | undefined): string {
  * tomcat-users.xml, addThumbnailURL.properties, RequestHandlers.xml, the
  * requestHandlers/*.xml files, mimemap.properties, sys_PackageConfiguration.xml,
  * sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml
- * and sys_processes.xml).
+ * and sys_processes.xml; #9480: DTS service-webapp perc-context.properties,
+ * perc-form-processor.properties, perc-email.properties,
+ * perc-membership-services.properties, cacheManage.properties,
+ * perc-metadata-services.properties and perc-polls-services.properties, plus CMS
+ * secure-webapp perc-email.properties, perc-encryption.properties and
+ * perc-secured-sections.properties).
  */
 const SOURCE_FILES = [
   "server.properties",
@@ -224,6 +229,15 @@ const SOURCE_FILES = [
   "csmaps.xml",
   "rw_processes.xml",
   "sys_processes.xml",
+  "perc-context.properties",
+  "perc-form-processor.properties",
+  "perc-email.properties",
+  "perc-membership-services.properties",
+  "cacheManage.properties",
+  "perc-metadata-services.properties",
+  "perc-polls-services.properties",
+  "perc-encryption.properties",
+  "perc-secured-sections.properties",
 ] as const;
 
 const inputStyle: React.CSSProperties = {

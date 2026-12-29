@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399)
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399), plus the read-only DTS service-webapp properties (perc-context.properties per service, perc-form-processor.properties, perc-email.properties, perc-membership-services.properties, cacheManage.properties, perc-metadata-services.properties, perc-polls-services.properties) and CMS secure-webapp conf/perc properties (perc-email.properties, perc-encryption.properties, perc-secured-sections.properties), with ENC(...)/password/secret values always masked (#9480)
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -785,6 +785,59 @@ relevant server (CMS or Delivery Tier); the catalog never writes them.
 Never commit a `dts-realm.properties` file with real user lines — it is
 operator-supplied secret material.
 
+## DTS service-webapp and CMS secure-webapp properties (#9480)
+
+The catalog also discovers the Delivery Tier service-webapp properties and the
+CMS `secure` webapp `conf/perc` properties. Every entry is **read-only** and
+**Admin-only**, writes/rollbacks return HTTP 405, redacted export stays masked,
+and absent optional files are omitted with no error. Keys are service-scoped
+(`dts.<service>.<key>` / `secure.<key>`) so identical raw keys in different
+services never collide. Resolution prefers the operator override the services
+load at runtime (`Deployment/Server/conf/perc/` for DTS, falling back to the
+exploded `webapps/<service>/WEB-INF/` copy; `sys_resources/webapps/secure/conf/perc/`
+for the CMS secure webapp, falling back to the exploded Jetty
+`webapps/secure/conf/perc/` copy):
+
+- **Service context (`perc-context.properties`, category `Server`)** — one
+  `contextLocation` entry per DTS service, keyed for example
+  `dts.forms.contextLocation` (comments, feeds, forms, membership, metadata,
+  and polls). A shared `conf/perc/perc-context.properties` override applies to
+  every service, matching `PSConfigurableApplicationContext`.
+- **Forms reCAPTCHA (`perc-form-processor.properties`, category `Security`)** —
+  `dts.forms.recaptcha.on` / `.url` stay visible; `dts.forms.recaptcha.secret`
+  is **always masked**.
+- **Membership mail and session (`perc-email.properties` / category
+  `Security`; `perc-membership-services.properties` / category `Security`)** —
+  SMTP host/port/TLS/from-address settings stay visible, the SMTP user name and
+  `dts.membership.email.password` are **always masked**, and
+  `dts.membership.session.timeout.mins` shows the session timeout in minutes.
+- **Metadata cache (`cacheManage.properties`, category `Cache`)** — cache
+  host/region/wait settings stay visible; `dts.metadata.cacheMgr.password` (and
+  the cache user name) is **always masked**.
+- **Metadata services (`perc-metadata-services.properties`, category
+  `Server`)** — `dts.metadata.query.limit` and
+  `dts.metadata.blogpost.scheduler.interval`.
+- **Polls database (`perc-polls-services.properties`, category
+  `Datasources`)** — `dts.polls.jdbcDriver` and `dts.polls.jdbcUrl`. A JDBC URL
+  that embeds credentials is masked as a whole.
+- **CMS secure mail (`perc-email.properties`, category `Security`)** — the
+  secure webapp's own SMTP settings, keyed `secure.email.*` (distinct from the
+  DTS membership copy); `secure.email.password` is **always masked**.
+- **Encryption (`perc-encryption.properties`, category `Security`)** —
+  `secure.encryption.type`.
+- **LDAP / login / web-server (`perc-secured-sections.properties`)** — LDAP
+  manager and domain settings, login pages and the `perc.use.ldap` toggle
+  (category `Auth`; `secure.ldap.manager.password` is **always masked**),
+  membership-service host/protocol/port (category `Server`), and secure-webapp
+  HTTP/HTTPS ports (category `HTTP/TLS`).
+
+Any value wrapped in `ENC(...)` is treated as an encrypted secret and masked
+even when its key name looks benign. Secrets are never returned raw by the
+API, the UI, or an export — only the `********` mask (or "Not set"). To change
+any of these values, edit the originating `conf/perc` (or exploded `WEB-INF`)
+file and restart the relevant server (CMS or Delivery Tier); the catalog never
+writes them.
+
 ## Authentication, mail, and security-header keys (#9119)
 
 The catalog now also maps the remaining high-value authentication and HTTP
@@ -967,6 +1020,8 @@ response showing a raw password as a defect and report it.
 | Tomcat 11 catalina (`catalina.properties`, read-only #9271) | `dts.tomcat.catalina.package.access`, `.package.definition`, `.common.loader`, jar-scan filters, StringCache flags, `...digester.PROPERTY_SOURCE` |
 | Tomcat 11 context/server (`context.xml`, `server.xml`, read-only #9271) | `dts.tomcat.context.watchedResource.<n>`, `dts.tomcat.server.port`/`.shutdown` (shutdown masked), `dts.tomcat.server.service.connector.<n>.*`, `...sslHostConfig.certificate.certificateKeystorePassword` (masked), engine/realm/host/valve attributes |
 | Tomcat logging (`log4j2-tomcat.xml`, read-only #9271) | `dts.log4j2.tomcat.logger.<name>.level` (incl. `root`), `dts.log4j2.tomcat.appender.<name>.fileName`/`.filePattern` |
+| DTS service-webapp properties (read-only #9480) | `dts.<service>.contextLocation`, `dts.forms.recaptcha.*` (`secret` masked), `dts.membership.email.*` (`password` masked) + `session.timeout.mins`, `dts.metadata.cacheMgr.*` (`password` masked) + `query.limit`/`blogpost.scheduler.interval`, `dts.polls.jdbcDriver`/`jdbcUrl` (credential URLs masked) |
+| CMS secure-webapp `conf/perc` (read-only #9480) | `secure.email.*` (`password` masked), `secure.encryption.type`, `secure.ldap.*` (`manager.password` masked), `secure.perc.login.*`, `secure.perc.webserver.*`, `secure.membership.service.*` |
 
 See [Server Operations](id:admin-server-ops) for process control and the
 restart procedure. Prefer this screen (or the REST writes below) over
