@@ -661,8 +661,17 @@ public class PSExplorerMessagesTmxParityTest {
    * {@code No pages or assets were moved} (through {@code That site name is not valid. Use
    * letters, digits, spaces, hyphens, or underscores.}), back-filled the same way (zh-tw derived
    * from zh-cn via OpenCC {@code s2tw}); the per-locale doc-order fill also covers interleaved
-   * batch-B cells already complete in {@code ar} but missing in bn/hi/te/zh-tw. Later #8487
-   * slices continue in document order after that key and extend this list.
+   * batch-B cells already complete in {@code ar} but missing in bn/hi/te/zh-tw. The final #8487
+   * slice back-fills every remaining {@code perc.ui.explorer@} key in the ten batch-B locales (ar
+   * 812, bn 859, he 812, hi 845, ja-jp 812, ru 811, te 857, uk 812, zh-cn 812 inserted via {@code
+   * i18n_translate_direct.py} with {@code --tuid-prefix perc.ui.explorer@ --batch-size 25}; zh-tw
+   * 816 derived from zh-cn via OpenCC {@code s2tw}), restores engine-translated placeholder names
+   * to the English {@code {...}} tokens (258 cells, including 3 hi cells whose {@code {count}} was
+   * dropped entirely), and converts literal ASCII {@code u200c} artifacts in {@code te} segments to
+   * real U+200C ZWNJ; TMX and the shared cache are updated together. With batch B complete,
+   * {@link #batchBLocales_haveNonBlankCoverageForAllExplorerKeys} enforces non-blank batch-B
+   * coverage (and placeholder parity) for every explorer key in the TMX directly, so no further
+   * slice list extension is needed.
    */
   private static final List<String> BATCH_B_8487_ENGLISH =
       List.of(
@@ -952,6 +961,49 @@ public class PSExplorerMessagesTmxParityTest {
         gaps.isEmpty(),
         "CmsUi.tmx perc.ui.explorer@ batch-B (#8487) keys missing non-blank batch-B TUVs: "
             + gaps);
+  }
+
+  /**
+   * Final batch-B completion for issue #8487: every {@code perc.ui.explorer@} key present in
+   * {@code CmsUi.tmx} (not only the slice-pinned {@link #BATCH_B_8487_ENGLISH} list) carries a
+   * non-blank segment in each batch-B locale, and no batch-B segment alters the interpolation
+   * placeholders of its English source. Batch A ({@link #BATCH_A_8486_LOCALES}) is not asserted
+   * here: it remains covered slice-by-slice under #8486/#8079.
+   */
+  @Test
+  public void batchBLocales_haveNonBlankCoverageForAllExplorerKeys() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    ExplorerTmxSegs segs = parseExplorerSegs(cmsUi);
+    assertFalse(segs.enSegsByTuid().isEmpty(), "Expected perc.ui.explorer@ keys in CmsUi.tmx");
+    List<String> gaps = new ArrayList<>();
+    for (Map.Entry<String, List<String>> entry : segs.enSegsByTuid().entrySet()) {
+      String tuid = entry.getKey();
+      List<String> expectedPlaceholders =
+          entry.getValue().isEmpty()
+              ? List.of()
+              : extractPlaceholders(entry.getValue().get(0));
+      Map<String, String> byLang = segs.nonEnSegsByTuid().getOrDefault(tuid, Map.of());
+      for (String loc : BATCH_B_8487_LOCALES) {
+        String seg = byLang.get(loc);
+        if (seg == null || seg.isBlank()) {
+          gaps.add(tuid + " [" + loc + "] missing/blank");
+        } else if (!expectedPlaceholders.isEmpty()
+            && !expectedPlaceholders.equals(extractPlaceholders(seg))) {
+          gaps.add(
+              tuid
+                  + " ["
+                  + loc
+                  + "] placeholders expected="
+                  + expectedPlaceholders
+                  + " actual="
+                  + extractPlaceholders(seg));
+        }
+      }
+    }
+    assertTrue(
+        gaps.isEmpty(),
+        "CmsUi.tmx perc.ui.explorer@ batch-B (#8487) incomplete for some explorer keys: " + gaps);
   }
 
   /**
