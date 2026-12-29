@@ -816,10 +816,15 @@ export function PageRegionOverridesPanel({
                                 type="button"
                                 className={styles.slotBtn}
                                 data-testid={`assembly-region-widget-move-to-region-${region.name}-${index}`}
-                                aria-label={message(
-                                  ASSEMBLY_MSG.REGION_WIDGET_MOVE_TO_REGION_LABEL,
-                                  [label, moveDestination],
-                                )}
+                                aria-label={
+                                  // WCAG 2.5.3 label-in-name (#9370): the
+                                  // accessible name must contain the visible
+                                  // "Move to region" text contiguously, even
+                                  // while no destination is chosen yet.
+                                  moveDestination
+                                    ? `${message(DESIGN_MSG.LAYOUT_WIDGET_MOVE_TO_REGION)} ${moveDestination} — ${message(ASSEMBLY_MSG.REGION_WIDGET_MOVE_TO_REGION_LABEL, [label, moveDestination])}`
+                                    : `${message(DESIGN_MSG.LAYOUT_WIDGET_MOVE_TO_REGION)} ${label}`
+                                }
                                 disabled={saving || !moveDestination}
                                 onClick={() => {
                                   if (!moveDestination) {

@@ -405,7 +405,9 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     expect(moveBtn.disabled).toBe(true);
     fireEvent.change(select, { target: { value: "Sidebar" } });
     expect(moveBtn.disabled).toBe(false);
-    expect(moveBtn.getAttribute("aria-label")).toBe("Move Hero to region Sidebar");
+    expect(moveBtn.getAttribute("aria-label")).toBe(
+      "Move to region Sidebar — Move Hero to region Sidebar",
+    );
     fireEvent.click(moveBtn);
     expect(onMoveToRegion).toHaveBeenCalledWith("Main", 0, "Sidebar");
   });
