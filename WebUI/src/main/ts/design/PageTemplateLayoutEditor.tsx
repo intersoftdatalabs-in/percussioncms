@@ -272,6 +272,14 @@ export function PageTemplateLayoutEditor({
     regionId: string;
     index: number;
   } | null>(null);
+  // True only while the focus-restore effect below programmatically focuses
+  // a region treeitem. That automatic focus must not run the treeitem's
+  // explicit-selection onFocus handler: selectRegion clears
+  // selectedWidgetId, which would close the moved widget's drawer and
+  // break the duplicate/copy shortcuts right after a keyboard move
+  // (#9543). .focus() dispatches its focus event synchronously, so the
+  // effect can bracket the call and always clear the flag afterwards.
+  const regionFocusRestoreRef = useRef(false);
   const regionTreeRef = useRef<HTMLDivElement | null>(null);
   const [history, setHistory] = useState<LayoutHistory | null>(null);
   const [selectedCanvas, setSelectedCanvas] =
@@ -891,7 +899,16 @@ export function PageTemplateLayoutEditor({
     );
     const element =
       byId ?? items[Math.min(target.index, items.length - 1)];
-    focusElement(element);
+    // Automatic focus restoration is not an explicit region selection:
+    // suppress the treeitem onFocus -> selectRegion side effect for this
+    // programmatic focus so any widget selection (e.g. the just-moved
+    // widget, #9543) survives the restore.
+    regionFocusRestoreRef.current = true;
+    try {
+      focusElement(element);
+    } finally {
+      regionFocusRestoreRef.current = false;
+    }
   }, [layout]);
 
   /**
@@ -1522,6 +1539,11 @@ export function PageTemplateLayoutEditor({
                     // clear the widget selection, and unmount the properties
                     // drawer mid-interaction (#9489).
                     if (event.target !== event.currentTarget) return;
+                    // Programmatic focus restoration (post-move/mutation):
+                    // the move handler already set region + widget
+                    // selection, so re-selecting here would clear the
+                    // widget selection and close its drawer (#9543).
+                    if (regionFocusRestoreRef.current) return;
                     selectRegion(region.regionId);
                     hoverCanvas(regionSel);
                   }}

@@ -296,6 +296,49 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       ),
     );
 
+    // Post-move focus restoration (#9543) must not clear the moved
+    // widget's selection: the properties drawer stays open on the moved
+    // widget in its new region, so the copy/duplicate/paste shortcuts
+    // keep acting on it instead of silently doing nothing.
+    expect(screen.getByTestId("design-layout-drawer-region").textContent).toBe(
+      "region1",
+    );
+    expect(
+      (screen.getByTestId("design-layout-drawer-name") as HTMLInputElement)
+        .value,
+    ).toBe("Hero");
+
+    fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+        DESIGN_MSG.LAYOUT_WIDGET_COPIED.replace("{0}", "Hero"),
+      );
+    });
+
+    fireEvent.keyDown(document.body, { key: "d", ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        screen.queryAllByTestId(/^design-layout-widget-def-label-2-/),
+      ).toHaveLength(2);
+    });
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_DUPLICATED.replace("{0}", "Hero"),
+    );
+
+    // Paste still resolves to the moved widget's (new) region.
+    fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        screen.queryAllByTestId(/^design-layout-widget-def-label-2-/),
+      ).toHaveLength(3);
+    });
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_PASTED.replace("{0}", "Hero").replace(
+        "{1}",
+        "region1",
+      ),
+    );
+
     const saveBtn = screen.getByTestId("design-layout-save") as HTMLButtonElement;
     expect(saveBtn.disabled).toBe(false);
     fireEvent.click(saveBtn);
