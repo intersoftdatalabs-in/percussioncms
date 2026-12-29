@@ -155,6 +155,31 @@ import org.w3c.dom.NodeList;
  * compare.xml}, {@code storedActions.xml}); they parse with {@link #DTD_SAFE_OPTIONS} so the
  * declaration is tolerated but the DTD is never fetched and entities never resolve.
  *
+ * <p>The DTS service-webapp and CMS {@code secure}-webapp domains (#9480, Slice of #9029) extend
+ * the same discovery to the per-service DTS webapp properties — {@code perc-context.properties}
+ * ({@code contextLocation}) for comments/feeds/forms/membership/metadata/polls, {@code
+ * perc-form-processor.properties} (forms reCAPTCHA), {@code perc-email.properties} and {@code
+ * perc-membership-services.properties} (membership SMTP/session), {@code cacheManage.properties}
+ * and {@code perc-metadata-services.properties} (metadata cache/query/scheduler), and {@code
+ * perc-polls-services.properties} (polls JDBC) — and to the CMS {@code secure} webapp {@code
+ * conf/perc} properties {@code perc-email.properties} (SMTP), {@code perc-encryption.properties}
+ * and {@code perc-secured-sections.properties} (LDAP/login/web-server settings). Deployed DTS
+ * resolution prefers the operator override under {@code Deployment/Server/conf/perc/} (the
+ * {@code file:${catalina.home}/conf/perc/…} location the service {@code beans.xml} files load
+ * after the packaged {@code WEB-INF} copy, and the first location {@code
+ * PSConfigurableApplicationContext} checks for {@code perc-context.properties}) and falls back to
+ * the exploded webapp {@code webapps/<service>/WEB-INF/} copy; CMS secure resolution prefers
+ * {@code sys_resources/webapps/secure/conf/perc/} under the install root and falls back to the
+ * exploded Jetty {@code webapps/secure/conf/perc/} copy. The packaged {@code WEB-INF} values
+ * and the {@code conf/perc} override are merged per key (override wins), matching the {@code
+ * beans.xml} property-placeholder loading, so a partial operator override never hides packaged
+ * settings. Catalog keys are service/file-scoped
+ * ({@code dts.<service>.<rawKey>}, {@code secure.<rawKey>}) so identical raw keys in different
+ * services never collide. {@code recaptcha.secret}, {@code email.password}, {@code
+ * cacheMgr.password} and {@code ldap.manager.password} are always masked, as is any value
+ * classified credential-bearing or wrapped in {@code ENC(...)} (never returned raw in list,
+ * detail, or export output).
+ *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
  * unit/embedded contexts without a deployed logging/datasource layout simply show no read-only
  * domain entries. All path resolution uses {@link Path} joins (Windows/Linux/macOS safe).
@@ -225,6 +250,17 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_CSMAPS_XML = "csmaps.xml";
   static final String SOURCE_RW_PROCESSES_XML = "rw_processes.xml";
   static final String SOURCE_SYS_PROCESSES_XML = "sys_processes.xml";
+  static final String SOURCE_PERC_CONTEXT_PROPERTIES = "perc-context.properties";
+  static final String SOURCE_PERC_FORM_PROCESSOR_PROPERTIES = "perc-form-processor.properties";
+  static final String SOURCE_PERC_EMAIL_PROPERTIES = "perc-email.properties";
+  static final String SOURCE_PERC_MEMBERSHIP_SERVICES_PROPERTIES =
+      "perc-membership-services.properties";
+  static final String SOURCE_CACHE_MANAGE_PROPERTIES = "cacheManage.properties";
+  static final String SOURCE_PERC_METADATA_SERVICES_PROPERTIES =
+      "perc-metadata-services.properties";
+  static final String SOURCE_PERC_POLLS_SERVICES_PROPERTIES = "perc-polls-services.properties";
+  static final String SOURCE_PERC_ENCRYPTION_PROPERTIES = "perc-encryption.properties";
+  static final String SOURCE_PERC_SECURED_SECTIONS_PROPERTIES = "perc-secured-sections.properties";
 
   /** Per-handler {@code requestHandlers/*.xml} files shipped under {@code system/config} (#9399). */
   static final List<String> REQUEST_HANDLER_FILES =
@@ -254,6 +290,7 @@ final class ReadOnlyConfigDomains {
   static final String CATEGORY_SERVER = "Server";
   static final String CATEGORY_IMPORT = "Import";
   static final String CATEGORY_MESSAGING = "Messaging";
+  static final String CATEGORY_CACHE = "Cache";
 
   /** Object store keys whose values are credentials even though their names lack a marker. */
   private static final Set<String> OBJECTSTORE_SECRET_KEYS = Set.of("loginId", "loginPw");
@@ -1955,7 +1992,8 @@ final class ReadOnlyConfigDomains {
    * files and remaining {@code config.xml} sections #9270, plus the DTS security/Catalina/logging
    * and Tomcat 11 files #9271, plus the CMS Jetty runtime/Artemis/rewrite/JAAS files #9398, plus
    * the DTS realm/Tomcat-users files and remaining {@code system/config} routing/operational
-   * files #9399). Missing files contribute no entries.
+   * files #9399, plus the DTS service-webapp and CMS {@code secure}-webapp properties #9480).
+   * Missing files contribute no entries.
    */
   static Discovery discoverAll() {
     Accumulator acc = new Accumulator();
@@ -1964,6 +2002,7 @@ final class ReadOnlyConfigDomains {
     discoverSystemRouting(systemRoutingConfigFiles(), acc);
     discoverDts(dtsConfigFiles(), acc);
     discoverJettyRuntime(jettyRuntimeConfigFiles(), acc);
+    discoverSecureWebapp(secureWebappConfigFiles(), acc);
     return acc.toDiscovery();
   }
 
@@ -5321,11 +5360,13 @@ final class ReadOnlyConfigDomains {
       Path log4j2TomcatXml,
       Path dtsRealmProperties,
       Path dtsRealmXml,
-      Path tomcatUsersXml) {
+      Path tomcatUsersXml,
+      DtsWebappConfigFiles webappFiles) {
 
     DtsConfigFiles {
       serviceLog4j2Files =
           serviceLog4j2Files == null ? List.of() : List.copyOf(serviceLog4j2Files);
+      webappFiles = webappFiles == null ? DtsWebappConfigFiles.none() : webappFiles;
     }
 
     static DtsConfigFiles of(
@@ -5360,6 +5401,55 @@ final class ReadOnlyConfigDomains {
         Path dtsRealmProperties,
         Path dtsRealmXml,
         Path tomcatUsersXml) {
+      return of(
+          percCatalinaProperties,
+          percSecurityProperties,
+          serviceLog4j2Files,
+          catalinaProperties,
+          contextXml,
+          serverXml,
+          log4j2TomcatXml,
+          dtsRealmProperties,
+          dtsRealmXml,
+          tomcatUsersXml,
+          DtsWebappConfigFiles.none());
+    }
+
+    static DtsConfigFiles of(
+        Path percCatalinaProperties,
+        Path percSecurityProperties,
+        List<Path> serviceLog4j2Files,
+        Path catalinaProperties,
+        Path contextXml,
+        Path serverXml,
+        Path log4j2TomcatXml,
+        DtsWebappConfigFiles webappFiles) {
+      return of(
+          percCatalinaProperties,
+          percSecurityProperties,
+          serviceLog4j2Files,
+          catalinaProperties,
+          contextXml,
+          serverXml,
+          log4j2TomcatXml,
+          null,
+          null,
+          null,
+          webappFiles);
+    }
+
+    static DtsConfigFiles of(
+        Path percCatalinaProperties,
+        Path percSecurityProperties,
+        List<Path> serviceLog4j2Files,
+        Path catalinaProperties,
+        Path contextXml,
+        Path serverXml,
+        Path log4j2TomcatXml,
+        Path dtsRealmProperties,
+        Path dtsRealmXml,
+        Path tomcatUsersXml,
+        DtsWebappConfigFiles webappFiles) {
       return new DtsConfigFiles(
           percCatalinaProperties,
           percSecurityProperties,
@@ -5370,7 +5460,8 @@ final class ReadOnlyConfigDomains {
           log4j2TomcatXml,
           dtsRealmProperties,
           dtsRealmXml,
-          tomcatUsersXml);
+          tomcatUsersXml,
+          webappFiles);
     }
 
     static DtsConfigFiles none() {
@@ -5396,7 +5487,8 @@ final class ReadOnlyConfigDomains {
           dtsServerRoot.resolve("log4j2").resolve("conf").resolve(SOURCE_LOG4J2_TOMCAT),
           etc.resolve(SOURCE_DTS_REALM_PROPERTIES),
           etc.resolve(SOURCE_DTS_REALM_XML),
-          conf.resolve(SOURCE_TOMCAT_USERS_XML));
+          conf.resolve(SOURCE_TOMCAT_USERS_XML),
+          DtsWebappConfigFiles.under(dtsServerRoot));
     }
   }
 
@@ -5459,6 +5551,7 @@ final class ReadOnlyConfigDomains {
     if (isRegular(files.tomcatUsersXml())) {
       parseTomcatUsersXml(files.tomcatUsersXml(), acc);
     }
+    discoverDtsWebapp(files.webappFiles(), acc);
   }
 
   private static String dtsLog4j2Service(String fileName) {
@@ -5902,6 +5995,537 @@ final class ReadOnlyConfigDomains {
             true,
             ConfigurationCatalog.VISIBILITY_ADMIN),
         value);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // DTS service-webapp + CMS secure-webapp properties (#9480)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Resolved DTS service-webapp properties (#9480; each component is an ordered source list in
+   * low-to-high precedence: exploded {@code WEB-INF} copy first, {@code conf/perc} operator
+   * override last; merged per key at discovery). Tests supply fixture paths through {@link #of}.
+   */
+  record DtsWebappConfigFiles(
+      List<Path> commentsContext,
+      List<Path> feedsContext,
+      List<Path> formsContext,
+      List<Path> formsFormProcessor,
+      List<Path> membershipContext,
+      List<Path> membershipEmail,
+      List<Path> membershipServices,
+      List<Path> metadataContext,
+      List<Path> metadataCacheManage,
+      List<Path> metadataServices,
+      List<Path> pollsContext,
+      List<Path> pollsServices) {
+
+    DtsWebappConfigFiles {
+      commentsContext = commentsContext == null ? List.of() : List.copyOf(commentsContext);
+      feedsContext = feedsContext == null ? List.of() : List.copyOf(feedsContext);
+      formsContext = formsContext == null ? List.of() : List.copyOf(formsContext);
+      formsFormProcessor =
+          formsFormProcessor == null ? List.of() : List.copyOf(formsFormProcessor);
+      membershipContext = membershipContext == null ? List.of() : List.copyOf(membershipContext);
+      membershipEmail = membershipEmail == null ? List.of() : List.copyOf(membershipEmail);
+      membershipServices =
+          membershipServices == null ? List.of() : List.copyOf(membershipServices);
+      metadataContext = metadataContext == null ? List.of() : List.copyOf(metadataContext);
+      metadataCacheManage =
+          metadataCacheManage == null ? List.of() : List.copyOf(metadataCacheManage);
+      metadataServices =
+          metadataServices == null ? List.of() : List.copyOf(metadataServices);
+      pollsContext = pollsContext == null ? List.of() : List.copyOf(pollsContext);
+      pollsServices = pollsServices == null ? List.of() : List.copyOf(pollsServices);
+    }
+
+    static DtsWebappConfigFiles of(
+        List<Path> commentsContext,
+        List<Path> feedsContext,
+        List<Path> formsContext,
+        List<Path> formsFormProcessor,
+        List<Path> membershipContext,
+        List<Path> membershipEmail,
+        List<Path> membershipServices,
+        List<Path> metadataContext,
+        List<Path> metadataCacheManage,
+        List<Path> metadataServices,
+        List<Path> pollsContext,
+        List<Path> pollsServices) {
+      return new DtsWebappConfigFiles(
+          commentsContext,
+          feedsContext,
+          formsContext,
+          formsFormProcessor,
+          membershipContext,
+          membershipEmail,
+          membershipServices,
+          metadataContext,
+          metadataCacheManage,
+          metadataServices,
+          pollsContext,
+          pollsServices);
+    }
+
+    static DtsWebappConfigFiles none() {
+      return of(
+          List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+          List.of(), List.of(), List.of(), List.of());
+    }
+
+    /** Resolve the DTS webapp files under one deployed {@code Deployment/Server} directory. */
+    static DtsWebappConfigFiles under(Path dtsServerRoot) {
+      return of(
+          dtsWebappSources(dtsServerRoot, "perc-comments-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(dtsServerRoot, "feeds", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(dtsServerRoot, "perc-form-processor", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(
+              dtsServerRoot, "perc-form-processor", SOURCE_PERC_FORM_PROCESSOR_PROPERTIES),
+          dtsWebappSources(
+              dtsServerRoot, "perc-membership-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(dtsServerRoot, "perc-membership-services", SOURCE_PERC_EMAIL_PROPERTIES),
+          dtsWebappSources(
+              dtsServerRoot,
+              "perc-membership-services",
+              SOURCE_PERC_MEMBERSHIP_SERVICES_PROPERTIES),
+          dtsWebappSources(dtsServerRoot, "perc-metadata-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(
+              dtsServerRoot, "perc-metadata-services", SOURCE_CACHE_MANAGE_PROPERTIES),
+          dtsWebappSources(
+              dtsServerRoot, "perc-metadata-services", SOURCE_PERC_METADATA_SERVICES_PROPERTIES),
+          dtsWebappSources(dtsServerRoot, "perc-polls-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+          dtsWebappSources(
+              dtsServerRoot, "perc-polls-services", SOURCE_PERC_POLLS_SERVICES_PROPERTIES));
+    }
+  }
+
+  /**
+   * Resolved CMS {@code secure}-webapp {@code conf/perc} properties (#9480; any component may be
+   * {@code null}/absent). Tests supply fixture paths through {@link #of}.
+   */
+  record SecureWebappConfigFiles(
+      Path emailProperties, Path encryptionProperties, Path securedSectionsProperties) {
+
+    static SecureWebappConfigFiles of(
+        Path emailProperties, Path encryptionProperties, Path securedSectionsProperties) {
+      return new SecureWebappConfigFiles(
+          emailProperties, encryptionProperties, securedSectionsProperties);
+    }
+
+    static SecureWebappConfigFiles none() {
+      return of(null, null, null);
+    }
+
+    /** Resolve the secure-webapp files under one install root (portable {@link Path} joins). */
+    static SecureWebappConfigFiles under(Path installRoot) {
+      return of(
+          secureWebappFile(installRoot, SOURCE_PERC_EMAIL_PROPERTIES),
+          secureWebappFile(installRoot, SOURCE_PERC_ENCRYPTION_PROPERTIES),
+          secureWebappFile(installRoot, SOURCE_PERC_SECURED_SECTIONS_PROPERTIES));
+    }
+  }
+
+  /**
+   * The DTS webapp sources for one file under a DTS server root in low-to-high precedence order:
+   * the exploded {@code webapps/<war>/WEB-INF} copy first, then the {@code conf/perc} operator
+   * override. Discovery merges them per key (override wins), matching the service {@code
+   * beans.xml} placeholder loading order; absent files are skipped.
+   */
+  private static List<Path> dtsWebappSources(Path dtsServerRoot, String warName, String fileName) {
+    return List.of(
+        dtsServerRoot.resolve("webapps").resolve(warName).resolve("WEB-INF").resolve(fileName),
+        dtsServerRoot.resolve("conf").resolve("perc").resolve(fileName));
+  }
+
+  /**
+   * Merge ordered properties sources low-to-high precedence: each existing file's keys are
+   * layered over earlier ones, so a partial {@code conf/perc} override never hides packaged
+   * {@code WEB-INF} settings it does not restate (Codex P2, #9480).
+   */
+  private static Map<String, String> mergeOrderedProperties(List<Path> paths) {
+    Map<String, String> merged = new LinkedHashMap<>();
+    if (paths != null) {
+      for (Path path : paths) {
+        if (isRegular(path)) {
+          merged.putAll(parseOrderedProperties(path));
+        }
+      }
+    }
+    return merged;
+  }
+
+  /** One CMS secure-webapp file under an install root: {@code sys_resources} layout first. */
+  private static Path secureWebappFile(Path installRoot, String fileName) {
+    Path sysResources =
+        installRoot
+            .resolve("sys_resources")
+            .resolve("webapps")
+            .resolve("secure")
+            .resolve("conf")
+            .resolve("perc")
+            .resolve(fileName);
+    if (Files.isRegularFile(sysResources)) {
+      return sysResources;
+    }
+    return installRoot
+        .resolve("webapps")
+        .resolve("secure")
+        .resolve("conf")
+        .resolve("perc")
+        .resolve(fileName);
+  }
+
+  /** Human display names for known DTS/secure webapp keys (#9480). */
+  private static final Map<String, String> WEBAPP_DISPLAY_NAMES =
+      Map.ofEntries(
+          Map.entry("contextLocation", "Spring context location"),
+          Map.entry("recaptcha.on", "Forms reCAPTCHA enabled"),
+          Map.entry("recaptcha.url", "Forms reCAPTCHA verification URL"),
+          Map.entry("recaptcha.secret", "Forms reCAPTCHA secret"),
+          Map.entry("email.hostName", "SMTP host name"),
+          Map.entry("email.portNumber", "SMTP port number"),
+          Map.entry("email.userName", "SMTP user name"),
+          Map.entry("email.password", "SMTP password"),
+          Map.entry("email.TLS", "SMTP TLS enabled"),
+          Map.entry("email.fromAddress", "SMTP from address"),
+          Map.entry("email.fromName", "SMTP from name"),
+          Map.entry("email.sslPort", "SMTP SSL port"),
+          Map.entry("email.bounceAddress", "SMTP bounce address"),
+          Map.entry("session.timeout.mins", "Membership session timeout (minutes)"),
+          Map.entry("cacheMgr.cacheManagerHost", "Cache manager host"),
+          Map.entry("cacheMgr.username", "Cache manager user name"),
+          Map.entry("cacheMgr.password", "Cache manager password"),
+          Map.entry("cacheMgr.cacheRegion", "Cache manager region"),
+          Map.entry("cacheMgr.interRequestWait", "Cache manager inter-request wait"),
+          Map.entry("cacheMgr.maxWait", "Cache manager max wait"),
+          Map.entry("query.limit", "Metadata query limit"),
+          Map.entry("blogpost.scheduler.interval", "Blog-post scheduler interval"),
+          Map.entry("jdbcDriver", "Polls JDBC driver class"),
+          Map.entry("jdbcUrl", "Polls JDBC URL"),
+          Map.entry("encryption.type", "Encryption type"),
+          Map.entry("ldap.manager.password", "LDAP manager password"),
+          Map.entry("ldap.manager.url", "LDAP manager URL"),
+          Map.entry("ldap.manager.dn", "LDAP manager DN"),
+          Map.entry("ldap.url", "LDAP URL"),
+          Map.entry("ldap.domain.name", "LDAP domain name"),
+          Map.entry("perc.use.ldap", "Use LDAP authentication"),
+          Map.entry("perc.webserver.http.port", "Secure webapp HTTP port"),
+          Map.entry("perc.webserver.https.port", "Secure webapp HTTPS port"));
+
+  /**
+   * Webapp keys that are always secrets (#9480 acceptance criteria), independently of the generic
+   * credential-name/value classifiers (defense in depth: the catalog key heuristic also masks
+   * them in {@link ConfigurationCatalog#toEntry}).
+   */
+  private static final Set<String> WEBAPP_FORCED_SECRET_KEYS =
+      Set.of("recaptcha.secret", "email.password", "cacheMgr.password", "ldap.manager.password");
+
+  /**
+   * Parse the given DTS service-webapp files (any may be {@code null}/absent). Absent or
+   * unreadable files contribute no entries.
+   */
+  static Discovery discoverDtsWebapp(DtsWebappConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverDtsWebapp(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverDtsWebapp(DtsWebappConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    addDtsWebappProperties(
+        files.commentsContext(), "comments", SOURCE_PERC_CONTEXT_PROPERTIES, CATEGORY_SERVER, acc);
+    addDtsWebappProperties(
+        files.feedsContext(), "feeds", SOURCE_PERC_CONTEXT_PROPERTIES, CATEGORY_SERVER, acc);
+    addDtsWebappProperties(
+        files.formsContext(), "forms", SOURCE_PERC_CONTEXT_PROPERTIES, CATEGORY_SERVER, acc);
+    addDtsWebappProperties(
+        files.membershipContext(),
+        "membership",
+        SOURCE_PERC_CONTEXT_PROPERTIES,
+        CATEGORY_SERVER,
+        acc);
+    addDtsWebappProperties(
+        files.metadataContext(),
+        "metadata",
+        SOURCE_PERC_CONTEXT_PROPERTIES,
+        CATEGORY_SERVER,
+        acc);
+    addDtsWebappProperties(
+        files.pollsContext(), "polls", SOURCE_PERC_CONTEXT_PROPERTIES, CATEGORY_SERVER, acc);
+    addDtsWebappProperties(
+        files.formsFormProcessor(),
+        "forms",
+        SOURCE_PERC_FORM_PROCESSOR_PROPERTIES,
+        CATEGORY_SECURITY,
+        acc);
+    addDtsWebappProperties(
+        files.membershipEmail(),
+        "membership",
+        SOURCE_PERC_EMAIL_PROPERTIES,
+        CATEGORY_SECURITY,
+        acc);
+    addDtsWebappProperties(
+        files.membershipServices(),
+        "membership",
+        SOURCE_PERC_MEMBERSHIP_SERVICES_PROPERTIES,
+        CATEGORY_SECURITY,
+        acc);
+    addDtsWebappProperties(
+        files.metadataCacheManage(),
+        "metadata",
+        SOURCE_CACHE_MANAGE_PROPERTIES,
+        CATEGORY_CACHE,
+        acc);
+    addDtsWebappProperties(
+        files.metadataServices(),
+        "metadata",
+        SOURCE_PERC_METADATA_SERVICES_PROPERTIES,
+        CATEGORY_SERVER,
+        acc);
+    addDtsWebappProperties(
+        files.pollsServices(),
+        "polls",
+        SOURCE_PERC_POLLS_SERVICES_PROPERTIES,
+        CATEGORY_DATASOURCES,
+        acc);
+  }
+
+  /**
+   * Parse the given CMS secure-webapp files (any may be {@code null}/absent). Absent or unreadable
+   * files contribute no entries.
+   */
+  static Discovery discoverSecureWebapp(SecureWebappConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverSecureWebapp(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverSecureWebapp(SecureWebappConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    addSecureWebappProperties(
+        files.emailProperties(), SOURCE_PERC_EMAIL_PROPERTIES, CATEGORY_SECURITY, acc);
+    addSecureWebappProperties(
+        files.encryptionProperties(), SOURCE_PERC_ENCRYPTION_PROPERTIES, CATEGORY_SECURITY, acc);
+    addSecureWebappProperties(
+        files.securedSectionsProperties(),
+        SOURCE_PERC_SECURED_SECTIONS_PROPERTIES,
+        CATEGORY_SECURITY,
+        acc);
+  }
+
+  /**
+   * Map one DTS service-webapp properties file onto read-only Admin entries keyed {@code
+   * dts.<service>.<rawKey>} (service-scoped, so identical raw keys never collide across
+   * services).
+   */
+  private static void addDtsWebappProperties(
+      List<Path> paths, String service, String sourceFile, String category, Accumulator acc) {
+    if (paths == null || paths.isEmpty()) {
+      return;
+    }
+    for (Map.Entry<String, String> entry : mergeOrderedProperties(paths).entrySet()) {
+      String rawKey = StringUtils.trimToNull(entry.getKey());
+      if (rawKey == null) {
+        continue;
+      }
+      String value = entry.getValue() == null ? "" : entry.getValue();
+      addWebappSetting(
+          acc,
+          "dts." + service + "." + rawKey,
+          rawKey,
+          WEBAPP_DISPLAY_NAMES.getOrDefault(
+              rawKey, "DTS " + service + " webapp setting: " + rawKey),
+          "DTS "
+              + service
+              + " webapp setting '"
+              + rawKey
+              + "' from "
+              + sourceFile
+              + " (read-only; edit "
+              + sourceFile
+              + " and restart the Delivery Tier to change).",
+          category,
+          sourceFile,
+          value);
+    }
+  }
+
+  /**
+   * Map one CMS secure-webapp properties file onto read-only Admin entries keyed {@code
+   * secure.<rawKey>}.
+   */
+  private static void addSecureWebappProperties(
+      Path path, String sourceFile, String defaultCategory, Accumulator acc) {
+    if (!isRegular(path)) {
+      return;
+    }
+    for (Map.Entry<String, String> entry : parseOrderedProperties(path).entrySet()) {
+      String rawKey = StringUtils.trimToNull(entry.getKey());
+      if (rawKey == null) {
+        continue;
+      }
+      String value = entry.getValue() == null ? "" : entry.getValue();
+      addWebappSetting(
+          acc,
+          "secure." + rawKey,
+          rawKey,
+          WEBAPP_DISPLAY_NAMES.getOrDefault(rawKey, "CMS secure webapp setting: " + rawKey),
+          "CMS secure webapp setting '"
+              + rawKey
+              + "' from "
+              + sourceFile
+              + " (read-only; edit "
+              + sourceFile
+              + " and restart the CMS to change).",
+          secureWebappCategory(rawKey, defaultCategory),
+          sourceFile,
+          value);
+    }
+  }
+
+  /** Category routing for secure-webapp keys: LDAP/login under Auth, web-server ports under HTTP/TLS. */
+  private static String secureWebappCategory(String rawKey, String defaultCategory) {
+    if (rawKey.startsWith("ldap.")
+        || rawKey.startsWith("perc.login.")
+        || "perc.use.ldap".equals(rawKey)) {
+      return CATEGORY_AUTH;
+    }
+    if (rawKey.startsWith("perc.webserver.")) {
+      return CATEGORY_HTTP_TLS;
+    }
+    if (rawKey.startsWith("membership.service.")) {
+      return CATEGORY_SERVER;
+    }
+    return defaultCategory;
+  }
+
+  /**
+   * Emit one DTS/secure webapp entry. Secret when the raw key is an always-secret webapp key, the
+   * catalog/raw key looks credential-bearing, the value itself embeds credentials, or the value
+   * is an {@code ENC(...)} encrypted secret — masked by {@link ConfigurationCatalog#toEntry},
+   * never returned raw.
+   */
+  private static void addWebappSetting(
+      Accumulator acc,
+      String key,
+      String rawKey,
+      String displayName,
+      String description,
+      String category,
+      String sourceFile,
+      String rawValue) {
+    String value = rawValue == null ? "" : rawValue;
+    boolean secret =
+        WEBAPP_FORCED_SECRET_KEYS.contains(rawKey)
+            || looksSecretKey(key)
+            || looksSecretKey(rawKey)
+            || valueLooksCredentialBearing(value)
+            || isEncryptedValue(value);
+    acc.add(
+        readOnlyDef(
+            key,
+            displayName,
+            description,
+            category,
+            sourceFile,
+            dataTypeFor(value),
+            secret,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        value);
+  }
+
+  /** True when a trimmed value is an {@code ENC(...)} encrypted secret wrapper. */
+  private static boolean isEncryptedValue(String value) {
+    if (value == null) {
+      return false;
+    }
+    String trimmed = value.trim();
+    return trimmed.length() > 5
+        && trimmed.regionMatches(true, 0, "ENC(", 0, 4)
+        && trimmed.endsWith(")");
+  }
+
+  /**
+   * Production DTS service-webapp resolution (#9480): the {@code conf/perc} operator override
+   * first, then the exploded {@code webapps/<war>/WEB-INF} copy; production roots win over
+   * staging roots (via {@link #firstExistingUnderAny}).
+   */
+  static DtsWebappConfigFiles dtsWebappConfigFiles() {
+    List<Path> roots = dtsServerRootCandidates();
+    return DtsWebappConfigFiles.of(
+        firstExistingDtsWebappSources(
+            roots, "perc-comments-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(roots, "feeds", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-form-processor", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-form-processor", SOURCE_PERC_FORM_PROCESSOR_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-membership-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-membership-services", SOURCE_PERC_EMAIL_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-membership-services", SOURCE_PERC_MEMBERSHIP_SERVICES_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-metadata-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-metadata-services", SOURCE_CACHE_MANAGE_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-metadata-services", SOURCE_PERC_METADATA_SERVICES_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-polls-services", SOURCE_PERC_CONTEXT_PROPERTIES),
+        firstExistingDtsWebappSources(
+            roots, "perc-polls-services", SOURCE_PERC_POLLS_SERVICES_PROPERTIES));
+  }
+
+  /**
+   * The existing DTS webapp sources for one file across the candidate roots, from the first root
+   * (production before staging) that has either layout: packaged {@code WEB-INF} copy first, then
+   * the {@code conf/perc} override (merged per key at discovery). Empty when absent everywhere.
+   */
+  private static List<Path> firstExistingDtsWebappSources(
+      List<Path> roots, String warName, String fileName) {
+    for (Path root : roots) {
+      List<Path> sources = new ArrayList<>();
+      Path packaged =
+          root.resolve("webapps").resolve(warName).resolve("WEB-INF").resolve(fileName);
+      if (Files.isRegularFile(packaged)) {
+        sources.add(packaged);
+      }
+      Path override = root.resolve("conf").resolve("perc").resolve(fileName);
+      if (Files.isRegularFile(override)) {
+        sources.add(override);
+      }
+      if (!sources.isEmpty()) {
+        return List.copyOf(sources);
+      }
+    }
+    return List.of();
+  }
+
+  /**
+   * Production CMS secure-webapp resolution (#9480): {@code sys_resources/webapps/secure/conf/perc}
+   * under each install root first, then the exploded Jetty {@code webapps/secure/conf/perc} copy.
+   */
+  static SecureWebappConfigFiles secureWebappConfigFiles() {
+    List<Path> roots = installRoots();
+    return SecureWebappConfigFiles.of(
+        firstExistingSecureWebapp(roots, SOURCE_PERC_EMAIL_PROPERTIES),
+        firstExistingSecureWebapp(roots, SOURCE_PERC_ENCRYPTION_PROPERTIES),
+        firstExistingSecureWebapp(roots, SOURCE_PERC_SECURED_SECTIONS_PROPERTIES));
+  }
+
+  private static Path firstExistingSecureWebapp(List<Path> roots, String fileName) {
+    return firstExistingUnderAny(
+        roots,
+        List.of(
+            List.of("sys_resources", "webapps", "secure", "conf", "perc", fileName),
+            List.of("webapps", "secure", "conf", "perc", fileName)));
   }
 
   private static void parseTomcatXml(Path path, String sourceFile, Accumulator acc) {
@@ -6812,7 +7436,8 @@ final class ReadOnlyConfigDomains {
             roots,
             List.of(
                 List.of("conf", SOURCE_TOMCAT_USERS_XML),
-                List.of("conf", "perc", SOURCE_TOMCAT_USERS_XML))));
+                List.of("conf", "perc", SOURCE_TOMCAT_USERS_XML))),
+        dtsWebappConfigFiles());
   }
 
   /**
