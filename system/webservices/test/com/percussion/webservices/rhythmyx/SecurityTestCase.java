@@ -19,7 +19,6 @@ package com.percussion.webservices.rhythmyx;
 
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.guidmgr.data.PSDesignGuid;
-import com.percussion.services.guidmgr.data.PSLegacyGuid;
 
 import com.percussion.webservices.PSAssemblyTestBase;
 import com.percussion.webservices.PSSecurityTestBase;
@@ -45,14 +44,10 @@ import com.percussion.webservices.security.data.PSLogin;
 import com.percussion.webservices.security.data.PSRole;
 import com.percussion.webservices.securitydesign.GetVisibilityByCommunityRequest;
 import com.percussion.webservices.securitydesign.SecurityDesignSOAPStub;
-import com.percussion.webservices.system.SwitchCommunityRequest;
-import com.percussion.webservices.system.SystemSOAPStub;
 
 import java.rmi.RemoteException;
-import java.util.Arrays;
 
 import org.apache.commons.lang3.StringUtils;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
 
@@ -547,111 +542,14 @@ public class SecurityTestCase extends PSSecurityTestBase
       }
    }
 
-   /**
-    * Test the FilterByRuntimeVisibility web service, assumes FF is installed.
-    *
-    * @throws Exception if the test fails.
+   /*
+    * filterByRuntimeVisibility is covered hermetically (no live SOAP server or
+    * Fast Forward community data) by
+    * com.percussion.webservices.security.SecuritySOAPImplFilterByRuntimeVisibilityTest
+    * under system/src/test. This legacy webservices/test tree is not compiled
+    * by the Maven build and *TestCase classes are outside the Surefire
+    * *Test.java includes.
     */
-   @Disabled
-   @Test //TODO: Fix this
-   public void FIXME_test6SecuritySOAPFilterByRuntimeVisibility() throws Exception
-   {
-      SecuritySOAPStub binding = getBinding(null);
-
-      // ensure in EI community
-      SystemSOAPStub sysBinding = new SystemTestCase().getBinding(600000);
-      PSTestUtils.setSessionHeader(sysBinding, m_session);
-      sysBinding.switchCommunity(new SwitchCommunityRequest(
-         "Enterprise_Investments"));
-
-      long[] ids;
-      long[] expected;
-
-      // test no session
-      ids = new long[] { 100 };
-      try
-      {
-         binding.filterByRuntimeVisibility(ids);
-         assertFalse("should have thrown", true);
-      }
-      catch (PSInvalidSessionFault e)
-      {
-         // expected
-      }
-
-      // test invalid session
-      PSTestUtils.setSessionHeader(binding, "nosuchsession");
-      try
-      {
-         binding.filterByRuntimeVisibility(ids);
-         assertFalse("should have thrown", true);
-      }
-      catch (PSInvalidSessionFault e)
-      {
-         // expected
-      }
-
-      // test invalid input
-      PSTestUtils.setSessionHeader(binding, m_session);
-      ids = new long[0];
-      try
-      {
-         binding.filterByRuntimeVisibility(ids);
-         assertFalse("should have thrown", true);
-      }
-      catch (PSContractViolationFault e)
-      {
-         // expected
-      }
-
-      // test invalid (non-design) ids
-      ids = new long[1];
-      ids[0] = new PSLegacyGuid(335, 1).longValue();
-      PSTestUtils.setSessionHeader(binding, m_session);
-      ids = new long[0];
-      try
-      {
-         binding.filterByRuntimeVisibility(ids);
-         assertFalse("should have thrown", true);
-      }
-      catch (PSContractViolationFault e)
-      {
-         // expected
-      }
-
-      // test filter runtime
-      ids = new long[2];
-      ids[0] = new PSDesignGuid(PSTypeEnum.SITE, 301).getValue();
-      ids[1] = new PSDesignGuid(PSTypeEnum.SITE, 303).getValue();
-      expected = new long[] { ids[0] };
-
-      long[] results = binding.filterByRuntimeVisibility(ids).getIds();
-      assertTrue(results.length >= ids.length);
-
-      // test "passthru"
-      ids = new long[2];
-      ids[0] = new PSDesignGuid(PSTypeEnum.CONTENT_LIST, 310).getValue();
-      ids[1] = new PSDesignGuid(PSTypeEnum.SITE, 301).getValue();
-
-      results = binding.filterByRuntimeVisibility(ids).getIds();
-      assertTrue(Arrays.equals(ids, results));
-
-      ids = new long[2];
-      ids[0] = new PSDesignGuid(PSTypeEnum.CONTENT_LIST, 310).getValue();
-      ids[1] = new PSDesignGuid(PSTypeEnum.SITE, 303).getValue();
-      expected = new long[] { ids[0] };
-
-      results = binding.filterByRuntimeVisibility(ids).getIds();
-      assertTrue(results.length >= ids.length);
-
-      // test no results
-      ids = new long[1];
-      ids[0] = new PSDesignGuid(PSTypeEnum.SITE, 303).getValue();
-      expected = new long[0];
-
-      results = binding.filterByRuntimeVisibility(ids).getIds();
-      assertEquals(results.length, 0);
-   }
 
    /**
     * Test the FilterByRuntimeVisibility web service, assumes FF is installed.
