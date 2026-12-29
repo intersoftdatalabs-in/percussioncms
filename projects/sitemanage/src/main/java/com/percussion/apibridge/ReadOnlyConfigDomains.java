@@ -1655,21 +1655,43 @@ final class ReadOnlyConfigDomains {
         continue;
       }
       for (String line : readIniLines(path)) {
-        if (line.startsWith("-Xms") && line.length() > 4) {
-          putJvmEntry(defs, values, "jvm.xms", line.substring(4).trim(), "string", false);
-        } else if (line.startsWith("-Xmx") && line.length() > 4) {
-          putJvmEntry(defs, values, "jvm.xmx", line.substring(4).trim(), "string", false);
-        } else if (line.startsWith("-D")) {
-          addJvmSystemProperty(defs, values, line);
-        } else if (line.startsWith("-")) {
-          flagIndex++;
-          addJvmFlag(defs, values, flagIndex, line);
-        }
+        flagIndex = addJvmIniLine(defs, values, line, flagIndex);
       }
     }
     for (Map.Entry<String, ConfigurationCatalog.Definition> entry : defs.entrySet()) {
       acc.add(entry.getValue(), values.get(entry.getKey()));
     }
+  }
+
+  /**
+   * Classify one {@code jvm.ini} line (#9167; formerly the inline ladder in {@link #addJvmIni},
+   * cognitive 29) and return the updated generic-flag index: heap flags and {@code -D} system
+   * properties leave it unchanged; any other {@code -} flag consumes the next index in file
+   * order. Dispatch order and conditions are unchanged.
+   */
+  private static int addJvmIniLine(
+      Map<String, ConfigurationCatalog.Definition> defs,
+      Map<String, String> values,
+      String line,
+      int flagIndex) {
+    if (line.startsWith("-Xms") && line.length() > 4) {
+      putJvmEntry(defs, values, "jvm.xms", line.substring(4).trim(), "string", false);
+      return flagIndex;
+    }
+    if (line.startsWith("-Xmx") && line.length() > 4) {
+      putJvmEntry(defs, values, "jvm.xmx", line.substring(4).trim(), "string", false);
+      return flagIndex;
+    }
+    if (line.startsWith("-D")) {
+      addJvmSystemProperty(defs, values, line);
+      return flagIndex;
+    }
+    if (line.startsWith("-")) {
+      int nextFlagIndex = flagIndex + 1;
+      addJvmFlag(defs, values, nextFlagIndex, line);
+      return nextFlagIndex;
+    }
+    return flagIndex;
   }
 
   private static void putJvmEntry(
