@@ -28,7 +28,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import javax.imageio.ImageIO;
@@ -93,16 +92,35 @@ public class ImageReaderTest {
         testImage("tif_test.tif");
     }
 
+    /**
+     * SVG has no ImageIO reader on the system classpath (no Batik / TwelveMonkeys
+     * imageio-batik dependency in {@code system/pom.xml} — verified via dependency:tree,
+     * #9329). Pin the current {@link ImageReader} contract for unsupported formats instead of
+     * leaving the test disabled: read returns null and validation/memory helpers report
+     * unsupported. If an SVG plugin is ever added to the system classpath, replace this pin
+     * with {@code testImage("anenome.svg")}.
+     */
     @Test
-    @Disabled("SVG requires Batik transcoding beyond standard ImageIO")
-    public void testSVG() throws IOException {
-        testImage("anenome.svg");
+    public void testSVGUnsupportedByCurrentPlugins() throws IOException, ImageReaderException {
+        byte[] imageBytes = readBytesForImageResource(RESOURCE_PATH + "anenome.svg");
+        Assertions.assertNull(ImageReader.read(imageBytes),
+                "SVG must decode to null while no SVG ImageIO reader is on the classpath");
+        Assertions.assertFalse(ImageReader.isValidImageData(imageBytes));
+        Assertions.assertEquals(0, ImageReader.estimateMemoryUsage(imageBytes));
     }
 
+    /**
+     * JPEG2000 likewise has no ImageIO plugin on the system classpath (no
+     * jai-imageio-jpeg2000 dependency). Same unsupported-format pin as {@link #testSVGUnsupportedByCurrentPlugins()};
+     * flip to {@code testImage("relax.jp2")} if the plugin is added.
+     */
     @Test
-    @Disabled("JPEG2000 requires a dedicated ImageIO plugin not currently on classpath")
-    public void testJPEG2000() throws IOException {
-        testImage("relax.jp2");
+    public void testJPEG2000UnsupportedByCurrentPlugins() throws IOException, ImageReaderException {
+        byte[] imageBytes = readBytesForImageResource(RESOURCE_PATH + "relax.jp2");
+        Assertions.assertNull(ImageReader.read(imageBytes),
+                "JPEG2000 must decode to null while no JPEG2000 ImageIO plugin is on the classpath");
+        Assertions.assertFalse(ImageReader.isValidImageData(imageBytes));
+        Assertions.assertEquals(0, ImageReader.estimateMemoryUsage(imageBytes));
     }
 
     @Test

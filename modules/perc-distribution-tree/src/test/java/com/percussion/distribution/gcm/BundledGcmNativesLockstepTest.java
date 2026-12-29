@@ -25,11 +25,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.LinkedHashSet;
-import java.util.Set;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -39,13 +37,16 @@ import org.junit.jupiter.api.Test;
  * <p>Analogous to JDBC {@code BundledJdbcDrivers} / {@code InstallXmlDeleteSetTest}: a version or
  * platform-path rename must update every contract site in the same commit.
  *
- * <p>Disabled while mkd-gcm-natives staging is commented out (not yet on Maven Central). Re-enable
- * with the pom dependency, {@code stage-gcm-natives} unpack, and ANT block in {@code
- * installDistributionFiles.xml}.
+ * <p>Adjudicated for #9329: {@code mkd-gcm-natives} staging is currently commented out in both
+ * {@code pom.xml} (dependency + {@code stage-gcm-natives} unpack) and {@code
+ * installDistributionFiles.xml} (ANT block) until the artifact is on Maven Central, so the
+ * original active-staging assertions cannot pass. This test therefore pins the <em>consistent
+ * disabled state</em> instead: the version property stays declared, every staging piece stays
+ * commented in both files, and the commented fragments still match the {@link BundledGcmNatives}
+ * platform contract. Re-enabling staging on Central will fail {@link
+ * #stagingConsistentlyDisabled()} by design — at that point delete that test and restore the
+ * active lockstep assertions in the same commit that uncomments the staging.
  */
-@Disabled(
-    "mkd-gcm-natives staging temporarily disabled until artifact is on Central; see pom.xml +"
-        + " installDistributionFiles.xml")
 class BundledGcmNativesLockstepTest {
 
   private static final Pattern POM_PROPERTY =
@@ -56,62 +57,87 @@ class BundledGcmNativesLockstepTest {
               + Pattern.quote(BundledGcmNatives.POM_VERSION_PROPERTY)
               + ">");
 
-  private static final Pattern DEP_VERSION_NEAR_ARTIFACT =
-      Pattern.compile(
-          "<artifactId>"
-              + Pattern.quote(BundledGcmNatives.ARTIFACT_ID)
-              + "</artifactId>\\s*<version>\\$\\{"
-              + Pattern.quote(BundledGcmNatives.POM_VERSION_PROPERTY)
-              + "\\}</version>",
-          Pattern.DOTALL);
+  private static final Pattern XML_COMMENT = Pattern.compile("(?s)<!--.*?-->");
 
   @Test
-  @DisplayName("pom property and mkd-gcm-natives dependency version stay aligned")
-  void pomPropertyMatchesDependency() throws Exception {
+  @DisplayName("pom property for the re-enable stays declared and non-blank")
+  void pomPropertyRetainedForReEnable() throws Exception {
     String pom = Files.readString(resolveModulePom(), StandardCharsets.UTF_8);
     Matcher prop = POM_PROPERTY.matcher(pom);
     assertTrue(
         prop.find(), "pom.xml must declare <" + BundledGcmNatives.POM_VERSION_PROPERTY + ">");
     assertFalse(prop.group(1).isBlank(), "mkd.gcm.version must not be blank");
-    assertTrue(
-        pom.contains("<groupId>" + BundledGcmNatives.GROUP_ID + "</groupId>"),
-        "pom must depend on " + BundledGcmNatives.GROUP_ID);
-    assertTrue(
-        DEP_VERSION_NEAR_ARTIFACT.matcher(pom).find(),
-        "mkd-gcm-natives dependency version must be ${"
-            + BundledGcmNatives.POM_VERSION_PROPERTY
-            + "}");
-    assertTrue(
-        pom.contains("stage-gcm-natives"), "pom must declare stage-gcm-natives unpack execution");
-    assertTrue(
-        pom.contains("dev/monkeyking/gcm/native/**"),
-        "stage-gcm-natives must unpack native/** layout");
   }
 
   @Test
-  @DisplayName("ANT available paths and includes match BundledGcmNatives platforms")
-  void antStagingMatchesBundledSet() throws Exception {
+  @DisplayName("GCM staging is consistently commented out in pom and ANT while disabled")
+  void stagingConsistentlyDisabled() throws Exception {
+    String pom = Files.readString(resolveModulePom(), StandardCharsets.UTF_8);
+    String ant = Files.readString(resolveInstallAnt(), StandardCharsets.UTF_8);
+
+    assertTrue(pom.contains("TEMP DISABLED"), "pom must marker-comment the disabled GCM staging");
+    assertTrue(
+        ant.contains("TEMP DISABLED"), "ANT must marker-comment the disabled GCM staging");
+
+    String activePom = XML_COMMENT.matcher(pom).replaceAll("");
+    assertFalse(
+        activePom.contains(BundledGcmNatives.ARTIFACT_ID),
+        "mkd-gcm-natives dependency must stay commented until it is on Maven Central");
+    assertFalse(
+        activePom.contains("stage-gcm-natives"),
+        "stage-gcm-natives unpack must stay commented until it is on Maven Central");
+
+    String activeAnt = XML_COMMENT.matcher(ant).replaceAll("");
+    assertFalse(
+        activeAnt.contains("_gcm-native-stage"),
+        "ANT GCM staging must stay commented until it is on Maven Central");
+    for (String filename : BundledGcmNatives.INCLUDE_FILENAMES) {
+      assertFalse(
+          activeAnt.contains(filename),
+          "ANT must not actively stage GCM native " + filename + " while staging is disabled");
+    }
+  }
+
+  @Test
+  @DisplayName("commented staging fragments still match the BundledGcmNatives contract")
+  void commentedStagingMatchesBundledSet() throws Exception {
+    String pom = Files.readString(resolveModulePom(), StandardCharsets.UTF_8);
+    assertTrue(
+        pom.contains("<groupId>" + BundledGcmNatives.GROUP_ID + "</groupId>"),
+        "commented pom dependency must keep groupId " + BundledGcmNatives.GROUP_ID);
+    assertTrue(
+        pom.contains("<artifactId>" + BundledGcmNatives.ARTIFACT_ID + "</artifactId>"),
+        "commented pom dependency must keep artifactId " + BundledGcmNatives.ARTIFACT_ID);
+    assertTrue(
+        pom.contains("<version>${" + BundledGcmNatives.POM_VERSION_PROPERTY + "}</version>"),
+        "commented pom dependency version must be ${"
+            + BundledGcmNatives.POM_VERSION_PROPERTY
+            + "}");
+    assertTrue(
+        pom.contains("<id>stage-gcm-natives</id>"),
+        "commented stage-gcm-natives execution id must be retained for re-enable");
+    assertTrue(
+        pom.contains("dev/monkeyking/gcm/native/**"),
+        "commented stage-gcm-natives must unpack the native/** layout");
+
     String ant = Files.readString(resolveInstallAnt(), StandardCharsets.UTF_8);
     assertTrue(ant.contains("Staging mkd_gcm_ffi natives"), "GCM staging block must be present");
-
-    Set<String> availableHits = new LinkedHashSet<>();
-    for (String rel : BundledGcmNatives.AVAILABLE_RELATIVE_PATHS) {
-      // ANT uses ${assembly-directory}/_gcm-native-stage/...
-      String needle = rel.replace('\\', '/');
-      assertTrue(ant.contains(needle), "installDistributionFiles.xml must <available> " + needle);
-      availableHits.add(needle);
+    for (Map.Entry<String, String> platform : BundledGcmNatives.PLATFORM_TO_FILENAME.entrySet()) {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9329) — the needle is matched
+      // against ANT file *content*, and ANT/zip logical paths always use '/' on every platform; this is
+      // not a filesystem join (File.separator would break the match on Windows).
+      String relPath = platform.getKey() + "/" + platform.getValue();
+      assertTrue(
+          ant.contains(relPath),
+          "commented ANT staging must still fail-check staging path " + relPath);
+      assertTrue(
+          ant.contains("**/" + platform.getValue()),
+          "commented ANT staging must still flatten **/" + platform.getValue());
     }
     assertEquals(
-        BundledGcmNatives.AVAILABLE_RELATIVE_PATHS.size(),
-        availableHits.size(),
-        "every platform available path must appear exactly once in the contract set");
-
-    for (String name : BundledGcmNatives.INCLUDE_FILENAMES) {
-      assertTrue(
-          ant.contains("<include name=\"**/" + name + "\"")
-              || ant.contains("<include name='**/" + name + "'"),
-          "installDistributionFiles.xml must <include> **/" + name);
-    }
+        BundledGcmNatives.PLATFORM_TO_FILENAME.size(),
+        BundledGcmNatives.INCLUDE_FILENAMES.size(),
+        "every platform must contribute exactly one include filename");
 
     // Guard against inventing Darwin paths without updating BundledGcmNatives.
     assertFalse(

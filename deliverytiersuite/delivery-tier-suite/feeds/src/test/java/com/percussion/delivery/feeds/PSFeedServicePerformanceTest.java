@@ -17,577 +17,85 @@
 
 package com.percussion.delivery.feeds;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.error.PSExceptionUtils;
-import com.percussion.junitrunners.Concurrent;
-import com.percussion.junitrunners.ConcurrentJunitRunner;
-import com.percussion.junitrunners.Server;
-import com.percussion.junitrunners.Threshold;
 import com.rometools.rome.io.FeedException;
 import jakarta.ws.rs.client.Client;
 import jakarta.ws.rs.client.ClientBuilder;
-import jakarta.ws.rs.client.Invocation;
-import jakarta.ws.rs.client.WebTarget;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
-import java.util.GregorianCalendar;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
-@Disabled(
-    "Remove this if you want to run the test. Remember the webservice must be up and running and"
-        + " you should configure the Server annotation with the correct params")
-@ExtendWith(ConcurrentJunitRunner.class)
-@Concurrent(threads = 10)
-@Threshold(value = 2000)
-@Server(url = "http://localhost:9980/", siteName = "Site1", feedName = "feeds1")
+/**
+ * Manual performance probe for a live DTS feeds service (#9329).
+ *
+ * <p>The original class-level disabled annotation held 100 copy-pasted test methods that each
+ * fired one request at a hard-coded {@code localhost:9980} server, and its URL construction was a
+ * single quoted literal ({@code "this.URL + ..."}) rather than concatenation, so it could never
+ * reach a server. It is restored as one environment-gated test: it only runs when {@code
+ * PERC_FEEDS_PERF_URL} (base URL, e.g. {@code http://localhost:9980/}) points at a running feeds
+ * service, and is skipped — not disabled — in ordinary CI builds where no service exists. Site,
+ * feed, and host names may be overridden with {@code PERC_FEEDS_PERF_SITE}, {@code
+ * PERC_FEEDS_PERF_FEED}, and {@code PERC_FEEDS_PERF_HOST}.
+ */
+@EnabledIfEnvironmentVariable(named = "PERC_FEEDS_PERF_URL", matches = ".+")
 public class PSFeedServicePerformanceTest {
   private static final Logger log = LogManager.getLogger(PSFeedServicePerformanceTest.class);
 
-  /** Running sum of per-request wall-clock ms; long avoids long→int compound cast (CodeQL #796). */
-  private static long sum = 0;
-
-  private static int Threshold = 0;
-  private static String URL = "";
-  private static String SITENAME = "";
-  private static String FEEDNAME = "";
-
-  @BeforeEach
-  public void setUp() throws Throwable {
-    Threshold = this.getClass().getAnnotation(Threshold.class).value();
-    URL = this.getClass().getAnnotation(Server.class).url();
-    SITENAME = this.getClass().getAnnotation(Server.class).siteName();
-    FEEDNAME = this.getClass().getAnnotation(Server.class).feedName();
-  }
-
-  @AfterAll
-  public static void average() throws Throwable {
-    log.info("Average: {}", (sum / 100));
-    assertTrue((sum / 100) < Threshold);
-  }
-
-  @Test
-  public void test1() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test2() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test3() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test4() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test5() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test6() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test7() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test8() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test9() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test10() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test11() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test12() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test13() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test14() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test15() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test16() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test17() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test18() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test19() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test20() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test21() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test22() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test23() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test24() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test25() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test26() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test27() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test28() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test29() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test30() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test31() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test32() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test33() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test34() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test35() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test36() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test37() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test38() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test39() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test40() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test41() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test42() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test43() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test44() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test45() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test46() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test47() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test48() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test49() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test50() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test51() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test52() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test53() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test54() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test55() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test56() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test57() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test58() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test59() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test60() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test61() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test62() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test63() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test64() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test65() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test66() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test67() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test68() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test69() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test70() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test71() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test72() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test73() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test74() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test75() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test76() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test77() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test78() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test79() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test80() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test81() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test82() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test83() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test84() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test85() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test86() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test87() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test88() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test89() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test90() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test91() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test92() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test93() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test94() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test95() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test96() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test97() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test98() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test99() throws Throwable {
-    requestService();
-  }
-
-  @Test
-  public void test100() throws Throwable {
-    requestService();
-  }
-
-  private void requestService() throws Throwable {
-    try {
-      Client client = ClientBuilder.newClient();
-
-      WebTarget webTarget =
-          client.target("this.URL + \"feeds/rss/\" + this.SITENAME + \"/\" + this.FEEDNAME");
-      GregorianCalendar initialDate = new GregorianCalendar();
-      Invocation.Builder invocationBuilder = webTarget.request(MediaType.APPLICATION_XML);
-      Response response = invocationBuilder.get();
-      GregorianCalendar responseDate = new GregorianCalendar();
-      sum += (responseDate.getTimeInMillis() - initialDate.getTimeInMillis());
-
+  private static final int REQUEST_COUNT = 100;
+  private static final long THRESHOLD_MS = 2000;
+
+  @Test
+  public void testFeedServicePerformance() throws Throwable {
+    String baseUrl = requiredEnv("PERC_FEEDS_PERF_URL");
+    String siteName = envOrDefault("PERC_FEEDS_PERF_SITE", "Site1");
+    String feedName = envOrDefault("PERC_FEEDS_PERF_FEED", "feeds1");
+    String hostName = envOrDefault("PERC_FEEDS_PERF_HOST", "localhost");
+    // Match PSFeedService.getFeed: /feeds/rss/{sitename}/{feedname}/{hostname} producing text/xml
+    // (the legacy probe path omitted the hostname segment). URL path segments always use '/'.
+    String targetUrl = baseUrl + "feeds/rss/" + siteName + "/" + feedName + "/" + hostName;
+
+    long sumMs = 0;
+    try (Client client = ClientBuilder.newClient()) {
+      for (int i = 0; i < REQUEST_COUNT; i++) {
+        long startMs = System.currentTimeMillis();
+        try (Response response = client.target(targetUrl).request(MediaType.TEXT_XML).get()) {
+          assertEquals(
+              200,
+              response.getStatus(),
+              "feeds service must answer 200 for " + targetUrl + " (request " + (i + 1) + ")");
+          // Drain the body and only then stop the clock, so the measured time includes
+          // complete-response transfer, not just headers.
+          response.readEntity(String.class);
+          sumMs += System.currentTimeMillis() - startMs;
+        }
+      }
     } catch (Exception e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       throw new FeedException(e.getLocalizedMessage(), e);
     }
+
+    long averageMs = sumMs / REQUEST_COUNT;
+    log.info("Average: {} ms over {} requests to {}", averageMs, REQUEST_COUNT, targetUrl);
+    assertTrue(averageMs < THRESHOLD_MS, "average response time " + averageMs + "ms >= " + THRESHOLD_MS + "ms");
+  }
+
+  private static String requiredEnv(String name) {
+    String value = System.getenv(name);
+    if (value == null || value.isBlank()) {
+      throw new IllegalStateException("Environment variable " + name + " is required");
+    }
+    return value.endsWith("/") ? value : value + "/";
+  }
+
+  private static String envOrDefault(String name, String defaultValue) {
+    String value = System.getenv(name);
+    return value == null || value.isBlank() ? defaultValue : value;
   }
 }

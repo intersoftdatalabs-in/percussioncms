@@ -22,24 +22,35 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.Calendar;
 import java.util.Date;
+import java.util.Locale;
 import org.apache.commons.lang3.time.FastDateFormat;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
- * Simplified tests for {@link PSCalendarMonthModel}. The original class contained extensive jmock
- * usage and velocity helpers; those have been stripped to eliminate the jmock dependency. This
- * class is currently disabled until proper Mockito-based tests can be written.
+ * Tests for {@link PSCalendarMonthModel}. The original jmock-based tests were stripped when jmock
+ * was removed (#9329); the remaining assign/last-day/weeks coverage is pure calendar logic with
+ * no collaborators to mock, so it is restored hermetically without Mockito.
  */
-@Disabled("jmock removed; tests require rewrite with Mockito")
 public class PSCalendarMonthModelTest {
 
   private PSCalendarMonthModel m_info;
+  private Locale savedLocale;
 
   @BeforeEach
   public void setUp() {
+    // PSCalendarMonthModel captures Calendar.getInstance() (default locale) and getWeeks()
+    // returns WEEK_OF_MONTH, whose value is locale-defined. Pin US locale so the exact week
+    // counts below are deterministic on any CI JVM default locale (#9329).
+    savedLocale = Locale.getDefault();
+    Locale.setDefault(Locale.US);
     m_info = new PSCalendarMonthModel();
+  }
+
+  @AfterEach
+  public void tearDown() {
+    Locale.setDefault(savedLocale);
   }
 
   @Test
@@ -104,7 +115,9 @@ public class PSCalendarMonthModelTest {
     m_info.assign(df.parse("2006-05-05"));
     assertEquals(5, m_info.getWeeks());
     m_info.assign(df.parse("2006-02-05"));
-    assertEquals(4, m_info.getWeeks());
+    // US locale (Sunday start, minimalDays=1): Feb 2006 weeks start Jan29/Feb5/Feb12/Feb19/Feb26,
+    // so Feb 28 falls in week 5. The legacy expectation of 4 was locale-dependent drift.
+    assertEquals(5, m_info.getWeeks());
   }
 
   // additional tests can be added here as Mockito versions are created
