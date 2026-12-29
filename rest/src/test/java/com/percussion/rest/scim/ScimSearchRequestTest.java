@@ -236,6 +236,39 @@ public class ScimSearchRequestTest {
   }
 
   @Test
+  public void enterpriseUrnKeyIsCaseInsensitive() throws Exception {
+    // Regression (#9460 round 3): the extension property bound only its exact-case URN name, so
+    // an uppercase URN key was silently ignored (dropped on create, erased on PUT) while every
+    // nested key already resolved case-insensitively. Bind the same payload under differently
+    // cased URNs with production-mapper settings (unknown properties ignored).
+    ObjectMapper productionLike =
+        JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+    String upperUrn = ScimEnterpriseUser.SCHEMA.toUpperCase(java.util.Locale.ROOT);
+    String json =
+        "{\"userName\":\"alice\",\""
+            + upperUrn
+            + "\":{\"Department\":\"Engineering\",\"EMPLOYEENUMBER\":\"E-200\","
+            + "\"MANAGER\":{\"VaLuE\":\"boss\"}}}";
+
+    ScimUser parsed = productionLike.readValue(json, ScimUser.class);
+
+    assertNotNull(parsed.getEnterpriseUser());
+    assertEquals("Engineering", parsed.getEnterpriseUser().getDepartment());
+    assertEquals("E-200", parsed.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("boss", parsed.getEnterpriseUser().getManager().getValue());
+
+    // The annotation-driven binding also holds under a default (strict) mapper.
+    ScimUser strictParsed = MAPPER.readValue(json, ScimUser.class);
+    assertNotNull(strictParsed.getEnterpriseUser());
+    assertEquals("Engineering", strictParsed.getEnterpriseUser().getDepartment());
+
+    // Round-trip: values serialize back under the canonical URN name only.
+    String serialized = productionLike.writeValueAsString(parsed);
+    assertTrue(serialized.contains("\"" + ScimEnterpriseUser.SCHEMA + "\":"), serialized);
+    assertFalse(serialized.contains(upperUrn), serialized);
+  }
+
+  @Test
   public void enterpriseExtensionSerializesWithoutEmptyProperty() throws Exception {
     ScimEnterpriseUser enterprise = new ScimEnterpriseUser();
     enterprise.setDepartment("Engineering");

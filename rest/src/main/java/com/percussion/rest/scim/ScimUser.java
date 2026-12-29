@@ -17,10 +17,12 @@
 
 package com.percussion.rest.scim;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.ArrayList;
 import java.util.List;
+import tools.jackson.databind.JsonNode;
 
 /**
  * SCIM 2.0 User (RFC 7643 section 4.1). The CMS user name is the SCIM {@code id} and {@code
@@ -144,6 +146,22 @@ public class ScimUser {
   @JsonProperty(ScimEnterpriseUser.SCHEMA)
   public void setEnterpriseUser(ScimEnterpriseUser enterpriseUser) {
     this.enterpriseUser = enterpriseUser;
+  }
+
+  /**
+   * Bind the Enterprise User extension under a differently-cased schema URN key (e.g. {@code
+   * URN:IETF:PARAMS:SCIM:SCHEMAS:EXTENSION:ENTERPRISE:2.0:USER}). The canonical property above
+   * binds only its exact-case name and no SCIM mapper enables case-insensitive property matching,
+   * so without this hook an uppercase URN was silently ignored (dropped on create, stored data
+   * erased on PUT); SCIM attribute names are case-insensitive (RFC 7643 section 3.2), matching
+   * the nested enterprise/manager deserializers. Other unknown properties are ignored, exactly
+   * as the production SCIM mappers behave with {@code FAIL_ON_UNKNOWN_PROPERTIES} disabled.
+   */
+  @JsonAnySetter
+  public void setUnknownProperty(String name, JsonNode value) {
+    if (name != null && ScimEnterpriseUser.SCHEMA.equalsIgnoreCase(name.trim())) {
+      this.enterpriseUser = ScimEnterpriseUserDeserializer.fromNode(value);
+    }
   }
 
   public ScimMeta getMeta() {

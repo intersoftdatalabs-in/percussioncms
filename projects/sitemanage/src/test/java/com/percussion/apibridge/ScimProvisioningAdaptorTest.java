@@ -55,6 +55,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -2075,7 +2076,10 @@ class ScimProvisioningAdaptorTest {
     assertEquals("Acme2", patched.getEnterpriseUser().getOrganization());
     assertEquals("bob", patched.getEnterpriseUser().getManager().getValue());
 
-    // Pathless body carrying the extension URN as a member key.
+    // Pathless body carrying the extension URN as a member key (#9460 round 3): a pathless
+    // replace applies the supplied attributes onto the existing extension, like every other
+    // pathless form, so unmentioned enterprise fields survive (only a URN-addressed replace
+    // swaps the whole extension).
     patched =
         adaptor.patchUser(
             "carol",
@@ -2085,13 +2089,110 @@ class ScimProvisioningAdaptorTest {
                     null,
                     Map.of(ScimEnterpriseUser.SCHEMA, Map.of("division", "APAC")))));
     assertEquals("APAC", patched.getEnterpriseUser().getDivision());
-    assertNull(patched.getEnterpriseUser().getDepartment());
+    assertEquals("Security", patched.getEnterpriseUser().getDepartment());
+    assertEquals("E-300", patched.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("Acme2", patched.getEnterpriseUser().getOrganization());
+    assertEquals("bob", patched.getEnterpriseUser().getManager().getValue());
 
     // Whole-extension remove clears everything.
     patched =
         adaptor.patchUser(
             "carol", List.of(patchOp("remove", ScimEnterpriseUser.SCHEMA, null)));
     assertNull(patched.getEnterpriseUser());
+  }
+
+  @Test
+  void pathlessEnterpriseReplacePreservesUnmentionedFields() {
+    // Regression (#9460 round 3): a pathless replace carrying the enterprise URN used to
+    // delegate to whole-extension replace, wiping every unmentioned field. It must preserve
+    // unmentioned enterprise fields like every other pathless form.
+    createUserWithEnterprise("carol", fullEnterprise());
+
+    ScimUser patched =
+        adaptor.patchUser(
+            "carol",
+            List.of(
+                patchOp(
+                    "replace",
+                    null,
+                    Map.of(ScimEnterpriseUser.SCHEMA, Map.of("division", "APAC")))));
+    assertEquals("APAC", patched.getEnterpriseUser().getDivision());
+    assertEquals("E-100", patched.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("CC-9", patched.getEnterpriseUser().getCostCenter());
+    assertEquals("Acme", patched.getEnterpriseUser().getOrganization());
+    assertEquals("Engineering", patched.getEnterpriseUser().getDepartment());
+    assertEquals("bob", patched.getEnterpriseUser().getManager().getValue());
+    assertEquals(
+        "https://example.com/scim/v2/Users/bob", patched.getEnterpriseUser().getManager().getRef());
+    assertEquals("Bob Boss", patched.getEnterpriseUser().getManager().getDisplayName());
+
+    // A supplied manager still swaps wholesale on pathless replace, siblings preserved.
+    patched =
+        adaptor.patchUser(
+            "carol",
+            List.of(
+                patchOp(
+                    "replace",
+                    null,
+                    Map.of(
+                        ScimEnterpriseUser.SCHEMA, Map.of("manager", Map.of("value", "alice"))))));
+    assertEquals("alice", patched.getEnterpriseUser().getManager().getValue());
+    assertNull(patched.getEnterpriseUser().getManager().getRef());
+    assertNull(patched.getEnterpriseUser().getManager().getDisplayName());
+    assertEquals("Engineering", patched.getEnterpriseUser().getDepartment());
+    assertEquals("APAC", patched.getEnterpriseUser().getDivision());
+
+    // Pathless add merges the manager's mentioned sub-attributes, keeping the rest.
+    patched =
+        adaptor.patchUser(
+            "carol",
+            List.of(
+                patchOp(
+                    "add",
+                    null,
+                    Map.of(
+                        ScimEnterpriseUser.SCHEMA,
+                        Map.of("manager", Map.of("displayName", "Alice Chief"))))));
+    assertEquals("alice", patched.getEnterpriseUser().getManager().getValue());
+    assertEquals("Alice Chief", patched.getEnterpriseUser().getManager().getDisplayName());
+    assertEquals("Engineering", patched.getEnterpriseUser().getDepartment());
+  }
+
+  @Test
+  void uppercaseEnterpriseUrnKeyRoundTripsOnCreateAndReplace() throws Exception {
+    // Regression (#9460 round 3): the enterprise URN property bound exact-case only, so an
+    // uppercase URN key silently dropped the extension on create and erased stored data on
+    // PUT. Parse with production-mapper settings the way the REST resources do.
+    var mapper =
+        JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+    String upperUrn = ScimEnterpriseUser.SCHEMA.toUpperCase(Locale.ROOT);
+    String createJson =
+        "{\"userName\":\"carol\",\"active\":true,"
+            + "\"emails\":[{\"value\":\"carol@example.com\",\"primary\":true}],\""
+            + upperUrn
+            + "\":{\"department\":\"Engineering\",\"employeeNumber\":\"E-200\","
+            + "\"manager\":{\"value\":\"bob\"}}}";
+
+    ScimUser created = adaptor.createUser(mapper.readValue(createJson, ScimUser.class));
+
+    assertNotNull(created.getEnterpriseUser());
+    assertEquals("Engineering", created.getEnterpriseUser().getDepartment());
+    assertEquals("E-200", created.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("bob", created.getEnterpriseUser().getManager().getValue());
+    assertEquals("Engineering", adaptor.getUser("carol").getEnterpriseUser().getDepartment());
+
+    // PUT with the uppercase URN updates the stored extension instead of erasing it.
+    String putJson =
+        "{\"userName\":\"carol\",\"active\":true,"
+            + "\"emails\":[{\"value\":\"carol@example.com\",\"primary\":true}],\""
+            + upperUrn
+            + "\":{\"department\":\"Operations\",\"employeeNumber\":\"E-201\"}}";
+    ScimUser replaced = adaptor.replaceUser("carol", mapper.readValue(putJson, ScimUser.class));
+
+    assertEquals("Operations", replaced.getEnterpriseUser().getDepartment());
+    assertEquals("E-201", replaced.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("Operations", adaptor.getUser("carol").getEnterpriseUser().getDepartment());
+    assertEquals("E-201", adaptor.getUser("carol").getEnterpriseUser().getEmployeeNumber());
   }
 
   @Test

@@ -52,6 +52,11 @@ public class ScimEnterpriseUserDeserializer extends ValueDeserializer<ScimEnterp
       return null;
     }
     JsonNode node = ctxt != null ? ctxt.readTree(parser) : parser.readValueAsTree();
+    return fromNode(node);
+  }
+
+  /** Parses an enterprise extension from an already-read tree node (shared with {@link ScimUser}). */
+  static ScimEnterpriseUser fromNode(JsonNode node) {
     if (node == null || node.isNull()) {
       return null;
     }

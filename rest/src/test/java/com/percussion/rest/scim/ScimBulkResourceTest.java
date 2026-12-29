@@ -495,6 +495,46 @@ public class ScimBulkResourceTest {
   }
 
   @Test
+  public void uppercaseEnterpriseUrnKeyBindsOnBulkCreateAndReplace() {
+    // Regression (#9460 round 3): a differently-cased enterprise URN key must bind through the
+    // bulk data conversion (Map -> ScimUser) exactly like the REST create/PUT paths, instead
+    // of dropping the extension on create and erasing it on replace.
+    when(adaptor.replaceUser(eq("alice"), any(ScimUser.class), eq(null)))
+        .thenReturn(user("alice"));
+    String upperUrn = ScimEnterpriseUser.SCHEMA.toUpperCase(java.util.Locale.ROOT);
+    Map<String, Object> createData = userData("alice");
+    createData.put(
+        upperUrn, Map.of("department", "Engineering", "employeeNumber", "E-200"));
+    Map<String, Object> replaceData = userData("alice");
+    replaceData.put(upperUrn, Map.of("department", "Operations"));
+
+    ScimBulkResponse response =
+        body(
+            callBulk(
+                "Bearer tok",
+                request(
+                    null,
+                    List.of(
+                        op("POST", null, "/Users", createData),
+                        op("PUT", null, "/Users/alice", replaceData)))));
+
+    ArgumentCaptor<ScimUser> createCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor).createUser(createCaptor.capture());
+    assertNotNull(createCaptor.getValue().getEnterpriseUser());
+    assertEquals("Engineering", createCaptor.getValue().getEnterpriseUser().getDepartment());
+    assertEquals("E-200", createCaptor.getValue().getEnterpriseUser().getEmployeeNumber());
+
+    ArgumentCaptor<ScimUser> replaceCaptor = ArgumentCaptor.forClass(ScimUser.class);
+    verify(adaptor).replaceUser(eq("alice"), replaceCaptor.capture(), eq(null));
+    assertNotNull(replaceCaptor.getValue().getEnterpriseUser());
+    assertEquals("Operations", replaceCaptor.getValue().getEnterpriseUser().getDepartment());
+
+    assertEquals(
+        List.of("201", "200"),
+        response.getOperations().stream().map(ScimBulkOperationResult::getStatus).toList());
+  }
+
+  @Test
   public void unresolvedForwardAndMismatchedManagerBulkIdsFailWithoutPersistingLiteral() {
     when(adaptor.patchUser(eq("alice"), any(), eq(null))).thenReturn(user("alice"));
     Map<String, Object> patchMissing = new LinkedHashMap<>();

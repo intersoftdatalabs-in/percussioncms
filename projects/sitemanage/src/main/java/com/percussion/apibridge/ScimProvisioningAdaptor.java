@@ -424,7 +424,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         }
         if (patch.path().equalsIgnoreCase(ScimEnterpriseUser.SCHEMA)) {
           // Whole-extension PATCH addressed by the enterprise URN itself (#9365).
-          applyWholeEnterprisePatch(working, patch.kind(), op.getValue());
+          applyWholeEnterprisePatch(working, patch.kind(), op.getValue(), false);
           continue;
         }
         PatchTarget target = parsePatchTarget(patch.path());
@@ -969,8 +969,11 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       String rawAttribute = String.valueOf(entry.getKey());
       Object value = entry.getValue();
       if (ScimEnterpriseUser.SCHEMA.equalsIgnoreCase(rawAttribute.trim())) {
-        // Whole-extension member of a pathless body (#9365): {"urn:...enterprise...:User": {...}}.
-        applyWholeEnterprisePatch(working, kind, value);
+        // Enterprise member of a pathless body (#9365): {"urn:...enterprise...:User": {...}}.
+        // Unlike a URN-addressed replace, a pathless replace applies the supplied attributes
+        // onto the existing extension (like every other pathless form), so unmentioned
+        // enterprise fields survive instead of being wiped.
+        applyWholeEnterprisePatch(working, kind, value, true);
         continue;
       }
       String attribute = normalizedPatchAttribute(rawAttribute);
@@ -1159,11 +1162,16 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   /**
    * Apply a whole Enterprise User extension PATCH (path or pathless key is the extension URN
-   * itself). {@code replace} swaps the whole extension (unmentioned attributes are cleared, RFC
-   * 7644 single-valued replace semantics); {@code add} merges the mentioned attributes into the
-   * existing extension; {@code remove} clears the extension.
+   * itself). {@code add} merges the mentioned attributes into the existing extension; {@code
+   * remove} clears the extension. A URN-addressed {@code replace} swaps the whole extension
+   * (unmentioned attributes are cleared, RFC 7644 single-valued replace semantics), while a
+   * pathless {@code replace} ({@code preserveUnmentioned}) applies the supplied attributes onto
+   * the existing extension — exactly like every other pathless form (top-level members, bare
+   * enterprise scalars, {@code manager}) — so unmentioned enterprise fields survive. In both
+   * replace forms a supplied {@code manager} still swaps wholesale; {@code add} merges it.
    */
-  private static void applyWholeEnterprisePatch(ScimUser working, String kind, Object value) {
+  private static void applyWholeEnterprisePatch(
+      ScimUser working, String kind, Object value, boolean preserveUnmentioned) {
     if (kind.equals("remove")) {
       working.setEnterpriseUser(null);
       return;
@@ -1172,9 +1180,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       throw ScimException.invalidValue(
           "Enterprise extension value must be an object of attributes");
     }
-    ScimEnterpriseUser enterprise;
     boolean merge = kind.equals("add");
-    if (merge) {
+    ScimEnterpriseUser enterprise;
+    if (merge || preserveUnmentioned) {
       enterprise = ensureEnterpriseUser(working);
     } else {
       enterprise = new ScimEnterpriseUser();
