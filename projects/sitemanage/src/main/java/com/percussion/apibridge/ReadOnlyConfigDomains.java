@@ -5590,11 +5590,14 @@ final class ReadOnlyConfigDomains {
       return;
     }
     NodeList beans = doc.getElementsByTagName("New");
+    Set<String> usedBeans = new LinkedHashSet<>();
     for (int i = 0; i < beans.getLength(); i++) {
       if (!(beans.item(i) instanceof Element bean)) {
         continue;
       }
-      String beanId = identityToken(attrValue(bean, "id"), "bean-" + i);
+      // Distinct bean ids that normalize to the same token (realm.one vs realm-one) must not
+      // silently collide — disambiguate like the realm usernames above (#9450).
+      String beanId = uniqueIdentity(identityToken(attrValue(bean, "id"), "bean-" + i), i, usedBeans);
       String base = "dts.realm." + beanId;
       String label = "DTS realm bean " + beanId;
       addRoutingValue(acc, base + ".class", label + " class", CATEGORY_SECURITY,
