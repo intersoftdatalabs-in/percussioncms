@@ -70,6 +70,12 @@ function pageDocument(): PageLayoutStyleOverridesWire {
           { id: "w4", name: "LockedPromo", type: "promo", editable: false },
         ],
       },
+      {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w5", name: "Side", type: "side", editable: true }],
+      },
     ],
   };
 }
@@ -339,6 +345,74 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
       screen.getByTestId("assembly-region-widget-Header-0").textContent,
     ).toContain("Nav");
     expect(lockedDt.getData(PAGE_REGION_WIDGET_DRAG_MIME)).toBe("");
+  });
+
+  it("duplicates and cross-region moves widgets into layout history with announcements (#9370)", async () => {
+    const savePageOverrides = saveEcho();
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    // Duplicate Hero (Main-0): copy lands at Main-1 with a uniquified
+    // name, announced via the role=status notice, no server write yet.
+    fireEvent.click(screen.getByTestId("assembly-region-widget-duplicate-Main-0"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-1").textContent,
+      ).toContain("Hero 2");
+    });
+    expect(
+      screen.getByTestId("assembly-layout-override-notice").textContent,
+    ).toMatch(/Widget Hero duplicated\./);
+    expect(savePageOverrides).not.toHaveBeenCalled();
+
+    // Keyboard move-to-region: Text (now Main-2) moves to Sidebar; the
+    // locked Header region is not offered as a destination.
+    const moveSelect = screen.getByTestId(
+      "assembly-region-widget-move-region-Main-2",
+    ) as HTMLSelectElement;
+    expect(
+      Array.from(moveSelect.querySelectorAll("option")).map((o) => o.value),
+    ).not.toContain("Header");
+    fireEvent.change(moveSelect, { target: { value: "Sidebar" } });
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-move-to-region-Main-2"),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Sidebar-1").textContent,
+      ).toContain("Text");
+    });
+    expect(
+      screen.getByTestId("assembly-layout-override-notice").textContent,
+    ).toMatch(/Widget Text moved to region Sidebar\./);
+    expect(screen.queryByTestId("assembly-region-widget-Main-2")).toBeTruthy();
+
+    // Both operations joined the bounded layout history: two undos
+    // restore the baseline (Main [Hero, Text, LockedPromo], Sidebar [Side]).
+    const undo = screen.getByTestId(
+      "assembly-layout-override-undo",
+    ) as HTMLButtonElement;
+    fireEvent.click(undo);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-2").textContent,
+      ).toContain("Text");
+    });
+    fireEvent.click(undo);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-1").textContent,
+      ).toContain("Text");
+    });
+    expect(
+      screen.getByTestId("assembly-region-widget-Sidebar-0").textContent,
+    ).toContain("Side");
+    expect(screen.queryByTestId("assembly-region-widget-Sidebar-1")).toBeNull();
+    expect(savePageOverrides).not.toHaveBeenCalled();
   });
 
   it("adds and removes widgets in unlocked regions; discard restores baseline", async () => {

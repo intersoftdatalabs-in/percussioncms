@@ -320,6 +320,51 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     ]);
   });
 
+  it("duplicates a widget via its keyboard-accessible button, announced in the notice (#9370)", async () => {
+    await openEditor();
+
+    // "Hero" is content widget 0 (flat region 1); content starts as
+    // [Hero, Sidebar]. The duplicate button carries both the visible
+    // "Duplicate widget" text and an accessible name with the widget name.
+    const duplicateBtn = screen.getByTestId(
+      "design-layout-widget-duplicate-1-0",
+    ) as HTMLButtonElement;
+    expect(duplicateBtn.disabled).toBe(false);
+    expect(duplicateBtn.getAttribute("aria-label")).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_DUPLICATE_ARIA.replace("{0}", "Hero"),
+    );
+    fireEvent.click(duplicateBtn);
+
+    // Copy lands immediately after the source with the same definition,
+    // a fresh id, and a uniquified name; announced via role=status notice.
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-widget-def-label-1-1").textContent,
+      ).toContain("percWidgetOne");
+    });
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_DUPLICATED.replace("{0}", "Hero"),
+    );
+    const saveBtn = screen.getByTestId("design-layout-save") as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const saved = savePageTemplateLayout.mock.calls[0]?.[0];
+    const contentWidgets =
+      saved.regionWidgets.find(
+        (r: { regionId: string }) => r.regionId === "content",
+      )?.widgets ?? [];
+    expect(contentWidgets.map((w: { name: string }) => w.name)).toEqual([
+      "Hero",
+      "Hero 2",
+      "Sidebar",
+    ]);
+    expect(contentWidgets[1].id).not.toBe("957627309");
+    expect(contentWidgets[1].definitionId).toBe("percWidgetOne");
+  });
+
   it("blocks invalid layout with inline region/widget errors and preserves edits", async () => {
     await openEditor();
 

@@ -65,6 +65,11 @@
  * (drop indicator, layout undo/redo history, shared-asset drop
  * coexistence, and locked-region guards).</p>
  *
+ * <p>#9370 extends Layout mode with cross-region widget drag-and-drop
+ * moves (row and region-append drops, keyboard move-to-region picker,
+ * locked-target rejection) and in-region widget duplicate, both wired
+ * into the bounded layout undo/redo history with live announcements.</p>
+ *
  * <p>#9367 adds the Content Editor item-level publishing actions to the
  * visual editor session bar: Stage, Remove from staging, Take down (linked
  * pages listed on the confirm), and Publishing history (read-only dialog),
@@ -249,6 +254,14 @@ async function installAssemblyRoutes(page) {
                 },
               },
         ],
+      },
+      // #9370: second unlocked region so cross-region move/duplicate
+      // flows have a legal destination distinct from locked Header.
+      {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w5", name: "Side", type: "side", editable: true }],
       },
     ];
   }
@@ -2503,6 +2516,160 @@ test.describe("assembly host editor modes and unified session", () => {
       // docs/ai-generated/proofs/issue-9323-widget-drag-reorder.png
       await page.screenshot({
         path: "test-results/live-proof-9323-widget-drag-reorder.png",
+        fullPage: true,
+      });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "Layout mode duplicates widgets and moves them across unlocked regions into undo history, rejecting locked targets (#9370)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { pagePuts } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-page-regions"]'),
+      ).toBeVisible();
+
+      // Fixture shape: Main [Hero, Text], Sidebar [Side], Header locked [Nav].
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Sidebar-0"]'),
+      ).toContainText("Side");
+      // Locked targets are never offered: no duplicate control on the
+      // locked widget and Header is absent from move destinations.
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-duplicate-Header-0"]'),
+      ).toHaveCount(0);
+      const destinationOptions = await page
+        .locator('[data-testid="assembly-region-widget-move-region-Main-0"] option')
+        .evaluateAll((opts) => opts.map((o) => o.value).filter((v) => v));
+      expect(destinationOptions).toEqual(["Sidebar"]);
+
+      // Duplicate Hero inside Main: copy lands right after the source,
+      // announced in the live notice, nothing saved yet.
+      await page
+        .locator('[data-testid="assembly-region-widget-duplicate-Main-0"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-1"]'),
+      ).toContainText("Hero 2");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Widget Hero duplicated.");
+      expect(pagePuts).toHaveLength(0);
+
+      // The duplicate joins layout history: Undo removes it, Redo restores.
+      const undo = page.locator('[data-testid="assembly-layout-override-undo"]');
+      const redo = page.locator('[data-testid="assembly-layout-override-redo"]');
+      await expect(undo).toBeEnabled();
+      await undo.click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-1"]'),
+      ).toContainText("Text");
+      await redo.click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-1"]'),
+      ).toContainText("Hero 2");
+
+      // Keyboard move-to-region: Text (Main-2) appends to Sidebar.
+      await page
+        .locator('[data-testid="assembly-region-widget-move-region-Main-2"]')
+        .selectOption("Sidebar");
+      await page
+        .locator('[data-testid="assembly-region-widget-move-to-region-Main-2"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Sidebar-1"]'),
+      ).toContainText("Text");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Widget Text moved to region Sidebar.");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-2"]'),
+      ).toHaveCount(0);
+
+      // Cross-region drag: Hero (Main-0) dropped on Side (Sidebar-0)
+      // inserts before it in Sidebar.
+      await page.evaluate(() => {
+        const source = document.querySelector(
+          '[data-testid="assembly-region-widget-Main-0"]',
+        );
+        const target = document.querySelector(
+          '[data-testid="assembly-region-widget-Sidebar-0"]',
+        );
+        const transfer = new DataTransfer();
+        window.__perc9370Transfer = transfer;
+        source.dispatchEvent(
+          new DragEvent("dragstart", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        target.dispatchEvent(
+          new DragEvent("dragover", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        target.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        delete window.__perc9370Transfer;
+      });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Sidebar-0"]'),
+      ).toContainText("Hero");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Widget Hero moved to region Sidebar.");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Hero 2");
+
+      // Undo the drag move only: Hero returns to Main-0.
+      await undo.click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Hero");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Sidebar-0"]'),
+      ).toContainText("Side");
+
+      // Save persists duplicate + cross-region move; locked Header untouched.
+      await page.locator('[data-testid="assembly-layout-override-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      const saved = unwrapOverridesPut(pagePuts[pagePuts.length - 1]);
+      const mainRegion = saved.body.find((r) => r.name === "Main");
+      const sidebarRegion = saved.body.find((r) => r.name === "Sidebar");
+      const headerRegion = saved.body.find((r) => r.name === "Header");
+      expect(mainRegion.widgets.map((w) => w.name)).toEqual(["Hero", "Hero 2"]);
+      expect(sidebarRegion.widgets.map((w) => w.name)).toEqual(["Side", "Text"]);
+      expect(headerRegion.widgets.map((w) => w.name)).toEqual(["Nav"]);
+
+      await page.screenshot({
+        path: "test-results/live-proof-9370-widget-duplicate-move.png",
         fullPage: true,
       });
 

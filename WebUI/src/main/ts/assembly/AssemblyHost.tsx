@@ -377,7 +377,9 @@ import {
   extractPageCssOverride,
   isPageRegionLocked,
   mergeWorkingPageRegions,
+  duplicatePageRegionWidget,
   movePageRegionWidget,
+  movePageRegionWidgetToRegion,
   pageRegionsDirty,
   placeSharedAssetWidget,
   pageRegionsForStylePreview,
@@ -7860,10 +7862,48 @@ export function AssemblyHost({
       return;
     }
     if (item.kind === "widget-move") {
-      // Reorder drags from the page-region panel are same-region only
-      // (the panel ignores cross-region widget drops); the guarded
-      // reorder helper refuses locked/out-of-range moves unchanged.
-      if (item.sourceRegionId !== regionName) {
+      // Cross-region canvas moves (#9370): the guarded helper accepts
+      // unlocked source/target regions and refuses locked or
+      // out-of-range moves unchanged; same-region moves keep the
+      // existing reorder path below.
+      if (item.sourceRegionId != null && item.sourceRegionId !== regionName) {
+        const sourceRegion = pageRegions.find(
+          (row) => row.name === item.sourceRegionId,
+        );
+        const sourceWidget = sourceRegion?.widgets[item.sourceWidgetIndex];
+        const crossTargetIndex =
+          target.kind === "widget"
+            ? region.widgets.findIndex(
+                (row) =>
+                  (row.id ?? "").trim() === target.widgetId ||
+                  (row.name ?? "").trim() === target.widgetId,
+              )
+            : -1;
+        const next = movePageRegionWidgetToRegion(
+          pageRegions,
+          item.sourceRegionId,
+          item.sourceWidgetIndex,
+          regionName,
+          crossTargetIndex >= 0
+            ? crossTargetIndex + (position === "after" ? 1 : 0)
+            : undefined,
+        );
+        if (next === pageRegions) {
+          return;
+        }
+        applyLayoutOverrideRegions(next);
+        setLayoutOverrideNoticeRole("status");
+        setLayoutOverrideNotice(
+          message(ASSEMBLY_MSG.REGION_WIDGET_MOVED_TO_REGION, [
+            sourceWidget?.name?.trim() ||
+              sourceWidget?.type?.trim() ||
+              "widget",
+            regionName,
+          ]),
+        );
+        return;
+      }
+      if (item.sourceRegionId == null) {
         return;
       }
       const moveTargetIndex =
@@ -9605,6 +9645,56 @@ export function AssemblyHost({
             reorderPageRegionWidget(pageRegions, regionName, fromIndex, toIndex),
           )
         }
+        onMoveToRegion={(fromRegionName, fromIndex, toRegionName, toIndex) => {
+          const sourceWidget = pageRegions
+            .find((row) => row.name === fromRegionName)
+            ?.widgets[fromIndex];
+          const next = movePageRegionWidgetToRegion(
+            pageRegions,
+            fromRegionName,
+            fromIndex,
+            toRegionName,
+            toIndex,
+          );
+          if (next === pageRegions) {
+            setLayoutOverrideNoticeRole("alert");
+            setLayoutOverrideNotice(message(ASSEMBLY_MSG.REGION_LOCKED_HINT));
+            return;
+          }
+          applyLayoutOverrideRegions(next);
+          setLayoutOverrideNoticeRole("status");
+          setLayoutOverrideNotice(
+            message(ASSEMBLY_MSG.REGION_WIDGET_MOVED_TO_REGION, [
+              sourceWidget?.name?.trim() ||
+                sourceWidget?.type?.trim() ||
+                "widget",
+              toRegionName,
+            ]),
+          );
+        }}
+        onDuplicate={(regionName, widgetIndex) => {
+          const sourceWidget = pageRegions
+            .find((row) => row.name === regionName)?.widgets[widgetIndex];
+          const next = duplicatePageRegionWidget(
+            pageRegions,
+            regionName,
+            widgetIndex,
+          );
+          if (next === pageRegions) {
+            setLayoutOverrideNoticeRole("alert");
+            setLayoutOverrideNotice(message(ASSEMBLY_MSG.REGION_LOCKED_HINT));
+            return;
+          }
+          applyLayoutOverrideRegions(next);
+          setLayoutOverrideNoticeRole("status");
+          setLayoutOverrideNotice(
+            message(ASSEMBLY_MSG.REGION_WIDGET_DUPLICATED, [
+              sourceWidget?.name?.trim() ||
+                sourceWidget?.type?.trim() ||
+                "widget",
+            ]),
+          );
+        }}
         onRemove={(regionName, widgetIndex) =>
           applyLayoutOverrideRegions(
             removePageRegionWidget(pageRegions, regionName, widgetIndex),

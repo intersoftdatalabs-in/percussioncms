@@ -1545,4 +1545,105 @@ test.describe("Design page template layout editor (#8395)", () => {
     }
   });
 
+  test("duplicates a widget via its keyboard-accessible button into undo history (#9370) @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.layout.duplicate.${marker}`;
+    let templateId = null;
+    try {
+      const opened = await openCreatedTemplateEditor(page, templateName);
+      if (opened.skip) {
+        test.skip(true, opened.reason || "No writable page template fixture");
+        return;
+      }
+      templateId = opened.templateId;
+
+      // The catalog source template carries no widgets on this cell:
+      // place one from the palette first (same flow as #8964).
+      await page.locator('[data-testid="design-layout-palette-item-0"]').click();
+      const addToRegion = page.locator('[data-testid="design-layout-palette-add"]');
+      await expect(addToRegion).toBeEnabled({ timeout: 10_000 });
+      await addToRegion.click();
+      await expect
+        .poll(
+          () =>
+            page
+              .locator('[data-testid^="design-layout-widget-def-label-"]')
+              .count(),
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+
+      const duplicateButton = page
+        .locator('[data-testid^="design-layout-widget-duplicate-"]')
+        .first();
+      await expect(duplicateButton).toBeVisible({ timeout: 15_000 });
+      const match = /design-layout-widget-duplicate-(\d+)-(\d+)$/.exec(
+        (await duplicateButton.getAttribute("data-testid")) || "",
+      );
+      expect(match).toBeTruthy();
+      const [, regionIndex, widgetIndex] = match;
+
+      const labelTexts = () =>
+        page
+          .locator('[data-testid^="design-layout-widget-def-label-"]')
+          .evaluateAll((els) => els.map((el) => (el.textContent || "").trim()));
+      const before = await labelTexts();
+      expect(before.length).toBeGreaterThan(0);
+      const sourceLabel =
+        await page
+          .locator(
+            `[data-testid="design-layout-widget-def-label-${regionIndex}-${widgetIndex}"]`,
+          )
+          .innerText();
+      const sourceDefinition = sourceLabel.split("·")[0].trim();
+
+      await duplicateButton.click();
+
+      // Announced live, copy inserted after the source with the same
+      // definition (fresh instance id after the separator).
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        "duplicated.",
+        { timeout: 10_000 },
+      );
+      await expect
+        .poll(async () => (await labelTexts()).length, { timeout: 10_000 })
+        .toBe(before.length + 1);
+      const copyLabel = (
+        await page
+          .locator(
+            `[data-testid="design-layout-widget-def-label-${regionIndex}-${Number(widgetIndex) + 1}"]`,
+          )
+          .innerText()
+      ).trim();
+      expect(copyLabel.split("·")[0].trim()).toBe(sourceDefinition);
+      expect(copyLabel).not.toBe(sourceLabel.trim());
+
+      // Duplicate joins the layout undo history.
+      const undo = page.locator('[data-testid="design-layout-undo"]');
+      await expect(undo).toBeEnabled();
+      await undo.click();
+      await expect
+        .poll(async () => (await labelTexts()).length, { timeout: 10_000 })
+        .toBe(before.length);
+
+      await page
+        .locator('[data-testid="design-layout-canvas"]')
+        .screenshot({ path: "test-results/live-proof-9370-template-duplicate.png" });
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
+
 });

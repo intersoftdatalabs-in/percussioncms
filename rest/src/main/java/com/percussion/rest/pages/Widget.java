@@ -56,6 +56,14 @@ public class Widget implements Cloneable {
   @Schema(name = "asset", description = "Asset within the widget.")
   private Asset asset;
 
+  @Schema(
+      name = "duplicateOfId",
+      description =
+          "Id of the existing widget this id-less widget duplicates (#9370); the server"
+              + " clones its configuration (properties, CSS properties, description) onto"
+              + " the new instance. Ignored when id is present.")
+  private String duplicateOfId;
+
   public Widget() {
     // Required for JSON
   }
@@ -112,6 +120,15 @@ public class Widget implements Cloneable {
 
   public void setAsset(Asset asset) {
     this.asset = asset;
+  }
+
+  /** Gets the duplicate-of widget id (#9370). */
+  public String getDuplicateOfId() {
+    return duplicateOfId;
+  }
+
+  public void setDuplicateOfId(String duplicateOfId) {
+    this.duplicateOfId = duplicateOfId;
   }
 
   @Override

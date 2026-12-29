@@ -2099,6 +2099,48 @@ export function moveWidgetToRegion(
   });
 }
 
+/**
+ * Duplicate a widget inside its region (#9370), inserted immediately
+ * after the source. The copy clones definition, name, description, and
+ * property/cssProperty rows (deep-copied), receives a fresh unique
+ * widget id, and gets a layout-unique name when the source name is
+ * non-blank (the server rejects duplicate widget names anywhere in the
+ * template). Unknown regions and bad indices return the layout unchanged.
+ */
+export function duplicateWidget(
+  layout: PageTemplateLayout,
+  regionId: string,
+  index: number,
+): PageTemplateLayout {
+  const source = widgetsForRegion(layout, regionId)[index];
+  if (!source || !hasRegionId(layout, regionId)) return layout;
+  const copy = cloneWidgetItem(source);
+  copy.id = generateWidgetId(layout);
+  const baseName = (copy.name ?? "").trim();
+  if (baseName) {
+    const taken = new Set<string>();
+    for (const assoc of layout.regionWidgets) {
+      for (const widget of assoc.widgets) {
+        const name = (widget.name ?? "").trim();
+        if (name) taken.add(name);
+      }
+    }
+    if (taken.has(baseName)) {
+      let suffix = 2;
+      while (taken.has(`${baseName} ${suffix}`)) {
+        suffix += 1;
+      }
+      copy.name = `${baseName} ${suffix}`;
+    }
+  }
+  return updateWidgetsForRegion(layout, regionId, (widgets) => {
+    const next = widgets.slice();
+    next.splice(index + 1, 0, cloneWidgetItem(copy));
+    return next;
+  });
+}
+
+
 /** Wire location of a widget resolved by its (client-generated) id. */
 export interface WidgetLocation {
   regionId: string;

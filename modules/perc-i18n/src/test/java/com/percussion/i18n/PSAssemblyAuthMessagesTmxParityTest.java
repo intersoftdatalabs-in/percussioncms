@@ -101,10 +101,11 @@ public class PSAssemblyAuthMessagesTmxParityTest {
         segsByTuid.keySet().stream().filter(t -> t.startsWith(ASSEMBLY_PREFIX)).count();
     long authCount = segsByTuid.keySet().stream().filter(t -> t.startsWith(AUTH_PREFIX)).count();
     assertEquals(
-        196,
+        202,
         assemblyCount,
         "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197/#9244 scope; 187 -> 194"
-            + " with #9197 widget-asset binary keys, 196 with #9244 viewport undo/redo keys)");
+            + " with #9197 widget-asset binary keys, 196 with #9244 viewport undo/redo keys,"
+            + " 202 with #9370 widget duplicate/move keys)");
     assertEquals(
         81,
         authCount,
