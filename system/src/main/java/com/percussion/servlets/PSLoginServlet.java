@@ -437,6 +437,10 @@ public class PSLoginServlet extends HttpServlet {
       }
       try {
         psreq.parseBody();
+        // #9363: an unverified local attempt must NOT clear a stamped SSO identity — a
+        // still-pending SSO MFA transaction in another tab may complete against it.
+        // The identity is dropped only when a verified local login replaces it (direct
+        // success below, or PSAuthServlet.finalizeMfaSession for MFA completions).
         uid = psreq.getParameter("j_username");
         pwd = psreq.getParameter("j_password");
         locale = psreq.getParameter("j_locale");
@@ -670,13 +674,16 @@ public class PSLoginServlet extends HttpServlet {
 
       if (decision != PSLoginPolicyDecision.ALLOW_DIRECT_SESSION) {
         PSSecurityFilter.beginMfaLoginChallenge(
-            request, response, sub, decision, safeRedirect, sessionLocale);
+            request, response, sub, decision, safeRedirect, sessionLocale, null, true);
         sess.removeAttribute(REDIRECT_URL);
         return;
       }
 
       request =
           PSSecurityFilter.finalizeAuthenticatedSession(request, response, sub, sessionLocale);
+
+      // #9363: this verified local login replaces any prior SSO identity in the session.
+      PSSsoSessionAttributes.clear(request);
 
       // Audit immediately after successful authentication (before redirect), so a redirect
       // failure cannot drop the security audit record.

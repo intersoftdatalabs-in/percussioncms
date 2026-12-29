@@ -32,6 +32,9 @@ import java.io.Serializable;
  *     (SAML sessions stamped before this field existed, or assertions with no Format — an
  *     omitted Format is {@code unspecified}, and Single Logout uses {@code unspecified} rather
  *     than the provider's currently configured format)
+ * @param idpInitiated {@code true} when this SAML session was established from an unsolicited
+ *     IdP-initiated assertion (#9363); carried so the {@code SSO-2011} login-mode audit event
+ *     is emitted only after the session (including any MFA challenge) actually completes
  */
 public record PSSsoSessionIdentity(
     String providerId,
@@ -39,12 +42,24 @@ public record PSSsoSessionIdentity(
     String subject,
     String sessionIndex,
     String idTokenHint,
-    String nameIdFormat)
+    String nameIdFormat,
+    boolean idpInitiated)
     implements Serializable {
 
   /** Back-compat constructor for callers predating the assertion NameID format (#9354). */
   public PSSsoSessionIdentity(
       String providerId, String providerType, String subject, String sessionIndex, String idTokenHint) {
-    this(providerId, providerType, subject, sessionIndex, idTokenHint, null);
+    this(providerId, providerType, subject, sessionIndex, idTokenHint, null, false);
+  }
+
+  /** Back-compat constructor for callers predating the IdP-initiated mode flag (#9363). */
+  public PSSsoSessionIdentity(
+      String providerId,
+      String providerType,
+      String subject,
+      String sessionIndex,
+      String idTokenHint,
+      String nameIdFormat) {
+    this(providerId, providerType, subject, sessionIndex, idTokenHint, nameIdFormat, false);
   }
 }

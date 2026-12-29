@@ -137,6 +137,14 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   private static final int MAX_XML_BYTES = 512 * 1024;
   private static final int MAX_TEXT_LENGTH = 2048;
   private static final int MAX_REDIRECT_LENGTH = 2048;
+
+  /**
+   * Maximum accepted assertion lifetime (#9363 Codex round 7): the replay cache retains
+   * each assertion ID until its expiry, so assertions living beyond this bound are
+   * rejected outright rather than recorded under a truncated expiry that would let a
+   * still-valid unsolicited assertion replay after retention lapses.
+   */
+  private static final long MAX_ASSERTION_LIFETIME_MILLIS = 24L * 60L * 60L * 1000L;
   private static final int MAX_LOCALE_LENGTH = 32;
 
   private static final Pattern PROVIDER_ID = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
@@ -465,27 +473,31 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     // cache records the assertion id, so a mismatched assertion never burns its id.
     requireRequiredAuthnContext(cfg, assertion);
     long expiryMs = Math.max(assertionExpiryMs, conditionsExpiryMs);
-    long cappedExpiry = Math.min(expiryMs, nowMs + 24L * 60L * 60L * 1000L);
+    if (expiryMs > nowMs + MAX_ASSERTION_LIFETIME_MILLIS) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_CONDITIONS,
+          "SAML Assertion validity exceeds the maximum accepted lifetime");
+    }
+    long cappedExpiry = expiryMs;
     String assertionId = requireAssertionId(assertion);
     if (replayCache.isReplayOrRecord(assertionId, cappedExpiry, nowMs)) {
       throw new PSSsoSamlException(ErrorCode.REPLAY_DETECTED, "SAML Assertion was replayed");
     }
 
     String sessionIndex = extractSessionIndex(assertion);
-    PSSsoSamlLoginResult result =
-        mapIdentity(
-            cfg,
-            effectiveUserName,
-            attributes,
-            nameId,
-            accountSelector,
-            sessionIndex,
-            nameIdExtraction.nameIdFormat(),
-            idpInitiated);
-    if (idpInitiated) {
-      auditIdpInitiatedLogin(cfg, result.userName());
-    }
-    return result;
+    // No SSO-2011 audit here (#9363 Codex P2): the login-mode event is emitted by the
+    // servlet layer only after the session (including any MFA challenge) completes, so an
+    // abandoned MFA challenge never records a successful IdP-initiated login. The mode
+    // travels on the result (and then the stamped session identity) to that point.
+    return mapIdentity(
+        cfg,
+        effectiveUserName,
+        attributes,
+        nameId,
+        accountSelector,
+        sessionIndex,
+        nameIdExtraction.nameIdFormat(),
+        idpInitiated);
   }
 
   private static void requireMatchingPendingState(
@@ -1559,25 +1571,6 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
   }
 
-  /**
-   * Structured audit for an accepted IdP-initiated login (#9363): records the login mode
-   * explicitly so unsolicited sign-ins are distinguishable from SP-initiated ones in the
-   * audit trail. Role names are not involved; failures never fail the sign-in.
-   */
-  private static void auditIdpInitiatedLogin(SsoIdpConfig cfg, String userName) {
-    try {
-      PSSystemAuditLogger.ssoEvent(
-          SsoAuditErrorCodes.IDP_INITIATED_LOGIN,
-          userName,
-          userName,
-          "provider="
-              + StringUtils.defaultString(cfg == null ? null : cfg.getId()).trim()
-              + " source=saml mode=idp-initiated");
-    } catch (RuntimeException e) {
-      log.debug("SAML IdP-initiated login audit emission skipped for {}: {}", userName, e.getMessage());
-    }
-  }
-
   private static List<String> minus(List<String> left, List<String> right) {
     List<String> out = new ArrayList<>();
     if (left != null) {
@@ -1937,13 +1930,12 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       if (previous != null && previous > nowMs) {
         return true;
       }
-      while (seen.size() >= MAX_ENTRIES) {
-        var iterator = seen.entrySet().iterator();
-        if (!iterator.hasNext()) {
-          break;
-        }
-        iterator.next();
-        iterator.remove();
+      if (seen.size() >= MAX_ENTRIES) {
+        // Fail closed (#9363 Codex round 7): never evict an unexpired ID to make room.
+        // For IdP-initiated assertions this cache is the sole replay guard, so admitting
+        // a new assertion by forgetting a live one would reopen replay within its
+        // validity window. Capacity pressure rejects the new assertion instead.
+        return true;
       }
       seen.put(assertionId, expiryEpochMs);
       return false;

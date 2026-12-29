@@ -1042,4 +1042,53 @@ test.describe("SAML IdP-initiated SSO opt-in (#9363)", () => {
       await context.close();
     }
   });
+  test("admin toggle warns while enabled, persists on save, and disables again (#9363)", async () => {
+    test.setTimeout(180_000);
+    await idpInitAdminPage.goto(
+      `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=sso&_=${Date.now()}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(
+      idpInitAdminPage.getByTestId(`sso-idp-row-${IDP_OFF_PROVIDER_ID}`),
+    ).toBeVisible({ timeout: 30_000 });
+
+    // The non-opted-in provider edits with the toggle off and no warning.
+    await idpInitAdminPage.getByTestId(`sso-idp-edit-${IDP_OFF_PROVIDER_ID}`).click();
+    const toggle = idpInitAdminPage.getByTestId("sso-idp-allow-idp-initiated");
+    const warning = idpInitAdminPage.getByTestId(
+      "sso-idp-allow-idp-initiated-warning",
+    );
+    await expect(toggle).not.toBeChecked();
+    await expect(warning).toHaveCount(0);
+
+    // Ticking the toggle shows the CSRF/security warning.
+    await toggle.check();
+    await expect(warning).toBeVisible({ timeout: 30_000 });
+    await expect(warning).toContainText(/Security warning/);
+    await idpInitAdminPage.screenshot({
+      path: "test-results/live-proof-9363-saml-idp-toggle.png",
+    });
+
+    // Save and reopen: the opt-in persisted.
+    await idpInitAdminPage.getByTestId("sso-idp-save").click();
+    await expect(
+      idpInitAdminPage.getByTestId(`sso-idp-row-${IDP_OFF_PROVIDER_ID}`),
+    ).toBeVisible({ timeout: 30_000 });
+    await idpInitAdminPage.getByTestId(`sso-idp-edit-${IDP_OFF_PROVIDER_ID}`).click();
+    await expect(toggle).toBeChecked();
+    await expect(warning).toBeVisible();
+
+    // Unticking and saving disables it again; the warning disappears on reopen.
+    await toggle.uncheck();
+    await expect(warning).toHaveCount(0);
+    await idpInitAdminPage.getByTestId("sso-idp-save").click();
+    await expect(
+      idpInitAdminPage.getByTestId(`sso-idp-row-${IDP_OFF_PROVIDER_ID}`),
+    ).toBeVisible({ timeout: 30_000 });
+    await idpInitAdminPage.getByTestId(`sso-idp-edit-${IDP_OFF_PROVIDER_ID}`).click();
+    await expect(toggle).not.toBeChecked();
+    await expect(warning).toHaveCount(0);
+    await idpInitAdminPage.getByTestId("sso-idp-cancel").click();
+  });
+
 });

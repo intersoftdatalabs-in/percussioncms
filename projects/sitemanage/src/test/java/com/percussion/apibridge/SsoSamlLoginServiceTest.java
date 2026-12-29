@@ -1798,7 +1798,7 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
-  void idpInitiatedOptInAcceptsUnsolicitedAssertionAndAuditsMode() throws Exception {
+  void idpInitiatedOptInAcceptsUnsolicitedAssertionAndMarksMode() throws Exception {
     configureAllowIdpInitiated(
         true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
 
@@ -1808,14 +1808,10 @@ class SsoSamlLoginServiceTest {
     PSSsoSamlLoginResult result = completeUnsolicited(sign(validSpec(null)));
     assertEquals("alice", result.userName());
     assertEquals(List.of("Editor"), result.roles());
+    // The mode flag (not a service-side audit) is the contract: the servlet stamps it on
+    // the session identity and emits SSO-2011 only after the session completes (#9363).
     assertTrue(result.idpInitiated());
-
-    List<AuditRecord> idpLogins = recordsWithCode("SSO-2011");
-    assertEquals(1, idpLogins.size());
-    String detail = idpLogins.get(0).attributes().get("detail");
-    assertTrue(detail.contains("provider=corp"), detail);
-    assertTrue(detail.contains("mode=idp-initiated"), detail);
-    assertTrue(detail.contains("source=saml"), detail);
+    assertTrue(recordsWithCode("SSO-2011").isEmpty(), "no login-mode audit before completion");
   }
 
   @Test
@@ -1852,6 +1848,38 @@ class SsoSamlLoginServiceTest {
     SignedResponse valid = sign(validSpec(null));
     assertEquals("alice", completeUnsolicited(valid).userName());
     assertEquals(ErrorCode.REPLAY_DETECTED, unsolicitedRejection(valid));
+  }
+
+  @Test
+  void assertionBeyondReplayRetentionLifetimeIsRejected() throws Exception {
+    // #9363 Codex round 7: retention must cover the full accepted lifetime, so an
+    // assertion valid beyond the bound is rejected outright in both modes.
+    configureAllowIdpInitiated(
+        true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec overLong = validSpec(null);
+    overLong.conditionsNotOnOrAfter = NOW.plusSeconds(25L * 60L * 60L).toString();
+    assertEquals(ErrorCode.INVALID_CONDITIONS, unsolicitedRejection(sign(overLong)));
+
+    ResponseSpec overLongSp = validSpec(REQUEST_ID);
+    overLongSp.confirmationNotOnOrAfter = NOW.plusSeconds(25L * 60L * 60L).toString();
+    assertEquals(ErrorCode.INVALID_CONDITIONS, rejection(sign(overLongSp)));
+  }
+
+  @Test
+  void replayCacheFailsClosedAtCapacityInsteadOfEvicting() {
+    // #9363 Codex round 7: at capacity, a new ID is rejected rather than evicting a
+    // live record (the cache is the sole replay guard for unsolicited assertions).
+    SsoSamlLoginService.SamlAssertionReplayCache cache =
+        new SsoSamlLoginService.SamlAssertionReplayCache();
+    long now = NOW.toEpochMilli();
+    long expiry = now + 60_000L;
+    for (int i = 0; i < 10_000; i++) {
+      assertFalse(cache.isReplayOrRecord("_assert-capacity-" + i, expiry, now));
+    }
+    assertTrue(cache.isReplayOrRecord("_assert-capacity-new", expiry, now));
+    assertTrue(cache.isReplayOrRecord("_assert-capacity-0", expiry, now));
+    // After expiry, records prune and new IDs are admitted again.
+    assertFalse(cache.isReplayOrRecord("_assert-capacity-new", expiry + 120_000L, expiry + 1));
   }
 
   @Test

@@ -941,6 +941,12 @@ public class PSAuthServlet extends HttpServlet {
     if (sess != null) {
       sess.removeAttribute(PSSecurityFilter.ATTR_PENDING_MFA_TX);
     }
+    // #9363: cancellation drops the stamped SSO identity only for a pending,
+    // unauthenticated attempt — cancelling a stale challenge page must never detach
+    // an already-authenticated session from single logout.
+    if (!PSSecurityFilter.isAuthenticated(request)) {
+      PSSsoSessionAttributes.clear(request);
+    }
     PSSecurityFilter.setAuthTxCookie(request, response, "", 0);
     String ctxPath = StringUtils.trimToEmpty(request.getContextPath());
     String loginUrl = ctxPath.isEmpty() ? "/login" : ctxPath + "/login";
@@ -991,6 +997,19 @@ public class PSAuthServlet extends HttpServlet {
       String locale,
       String rememberDevice)
       throws LoginException {
+    // #9363: capture the tx-bound IdP-initiated marker BEFORE finalization — the session
+    // finalizer removes ATTR_PENDING_MFA_TX during rotation, so reading it afterwards
+    // would never find the marker.
+    String idpInitiatedProviderId = null;
+    boolean clearStaleIdentityOnCompletion = false;
+    HttpSession mfaSessionForAudit = request.getSession(false);
+    if (mfaSessionForAudit != null
+        && mfaSessionForAudit.getAttribute(PSSecurityFilter.ATTR_PENDING_MFA_TX)
+            instanceof PSSecurityFilter.PendingMfaContext pending
+        && StringUtils.equals(txId, pending.txId())) {
+      idpInitiatedProviderId = pending.idpInitiatedProviderId();
+      clearStaleIdentityOnCompletion = pending.clearStaleIdentityOnCompletion();
+    }
     Subject subject = resolveSubjectForTx(request, txId, userName, roles);
     HttpServletRequest authReq =
         sessionFinalizer.finalizeSession(request, response, subject, locale);
@@ -1000,6 +1019,17 @@ public class PSAuthServlet extends HttpServlet {
       PSSystemAuditLogger.loginSuccess(authReq, userName);
     } catch (RuntimeException ex) {
       log.debug("Login success audit skipped after MFA: {}", ex.getMessage());
+    }
+    // SSO-2011 (#9363): emitted only when THIS MFA transaction was started for an
+    // IdP-initiated SAML sign-in (marker captured above, bound at challenge creation in
+    // PSSecurityFilter.beginMfaLoginChallenge) — a cancelled/abandoned SAML attempt whose
+    // session identity lingers can never misclassify a later local MFA login. A verified
+    // local-password replacement sign-in (explicit clearStale flag) drops any prior SSO
+    // identity; SSO/OIDC sign-in and step-up completions preserve the current stamp.
+    if (idpInitiatedProviderId != null) {
+      PSSsoSamlAuthServlet.auditIdpInitiatedLogin(authReq, userName, idpInitiatedProviderId);
+    } else if (clearStaleIdentityOnCompletion) {
+      PSSsoSessionAttributes.clear(authReq);
     }
     String safeRedirect = PSLoginServlet.resolveSafePostLoginRedirect(request, rawRedirect);
     String ctxPath = StringUtils.trimToEmpty(request.getContextPath());

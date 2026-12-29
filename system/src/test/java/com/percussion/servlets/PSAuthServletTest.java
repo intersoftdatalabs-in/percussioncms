@@ -17,6 +17,8 @@ package com.percussion.servlets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -25,7 +27,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.security.PSRoleEntry;
+import com.percussion.security.PSUserEntry;
 import com.percussion.services.auth.account.IPSAccountSecurityService;
+import com.percussion.services.security.PSJaasUtils;
 import com.percussion.services.auth.account.PSEmailVerifyResult;
 import com.percussion.services.auth.account.PSForgotUsernameResult;
 import com.percussion.services.auth.mfa.IPSMfaService;
@@ -37,7 +42,10 @@ import com.percussion.services.auth.mfa.PSPasskeyOptions;
 import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.mfa.PSTotpEnrollmentStart;
 import com.percussion.services.auth.mfa.PSTrustedDeviceIssued;
+import com.intsof.percussioncms.auditlog.DefaultAuditLogService;
+import com.intsof.percussioncms.auditlog.spi.ConcurrentMemoryAuditLogRepository;
 import com.percussion.services.auth.ratelimit.PSAuthRateLimitException;
+import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryRedeemResult;
 import com.percussion.services.auth.recovery.PSForgotPasswordResult;
@@ -739,4 +747,189 @@ class PSAuthServletTest {
             .getBytes(StandardCharsets.UTF_8));
     return req;
   }
+
+  // ---------------------------------------------------------- #9363 MFA audit/identity branches
+
+  private static ConcurrentMemoryAuditLogRepository installAuditCapture9363() {
+    ConcurrentMemoryAuditLogRepository repo = new ConcurrentMemoryAuditLogRepository();
+    DefaultAuditLogService.Holder.set(DefaultAuditLogService.create(repo));
+    return repo;
+  }
+
+  private static long countAuditCode9363(ConcurrentMemoryAuditLogRepository repo, String code) {
+    return repo.findAll().stream().filter(r -> code.equals(r.code().qualifiedCode())).count();
+  }
+
+  private MockHttpSession mfaSession9363(
+      String txId, String userName, PSSecurityFilter.PendingMfaContext pending,
+      PSSsoSessionIdentity identity) {
+    MockHttpSession session = new MockHttpSession();
+    MockHttpServletRequest stampReq = new MockHttpServletRequest("POST", "/auth/challenge/totp");
+    stampReq.setSession(session);
+    if (identity != null) {
+      PSSsoSessionAttributes.stamp(stampReq, identity);
+    }
+    session.setAttribute(PSSecurityFilter.ATTR_PENDING_MFA_TX, pending);
+    return session;
+  }
+
+  private MockHttpServletResponse completeTotp9363(
+      MockHttpSession session, String txId, String userName) throws Exception {
+    when(mfaService.getTransactionStatus(txId))
+        .thenReturn(
+            new PSMfaTxStatus(
+                true, txId, "MFA_CHALLENGE", userName, "/cm/app/home", "en-us",
+                List.of("Editor"), true, false, 8L, Instant.now().plusSeconds(300)));
+    MockHttpServletRequest getReq = new MockHttpServletRequest("GET", "/auth/challenge");
+    getReq.setPathInfo("/challenge");
+    getReq.setSession(session);
+    getReq.setCookies(new Cookie(PSSecurityFilter.AUTH_TX_COOKIE_NAME, txId));
+    servlet.doGet(getReq, new MockHttpServletResponse());
+    String csrf = (String) getReq.getAttribute(PSAuthServlet.ATTR_CSRF_TOKEN);
+    when(mfaService.verifyChallengeTotp(txId, "123456", "127.0.0.1"))
+        .thenReturn(
+            new PSMfaChallengeOutcome(
+                true, PSMfaChallengeOutcome.STATUS_VERIFIED, "ok", userName,
+                "/cm/app/home", "en-us", List.of("Editor"), 8L));
+    MockHttpServletRequest post = new MockHttpServletRequest("POST", "/auth/challenge/totp");
+    post.setPathInfo("/challenge/totp");
+    post.setSession(session);
+    post.setCookies(new Cookie(PSSecurityFilter.AUTH_TX_COOKIE_NAME, txId));
+    post.setRemoteAddr("127.0.0.1");
+    post.addHeader(PSAuthCsrfGuard.HEADER_NAME, csrf);
+    post.setContentType("application/json");
+    post.setContent("{\"code\":\"123456\"}".getBytes(StandardCharsets.UTF_8));
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(post, res);
+    return res;
+  }
+
+  @Test
+  void idpInitiatedMfaCompletionEmitsSso2011ExactlyOnceAndKeepsIdentity() throws Exception {
+    PSSsoSamlSessionRegistry.clear();
+    ConcurrentMemoryAuditLogRepository repo = installAuditCapture9363();
+    try {
+      PSSsoSessionIdentity identity =
+          new PSSsoSessionIdentity("corp", "SAML", "alice@idp", "sess-1", null, null, true);
+      MockHttpSession session =
+          mfaSession9363(
+              "tx-9363-idp", "alice",
+              new PSSecurityFilter.PendingMfaContext("tx-9363-idp", "alice", null, "corp", false),
+              identity);
+      MockHttpServletResponse res = completeTotp9363(session, "tx-9363-idp", "alice");
+      assertEquals(200, res.getStatus());
+      assertEquals(1, countAuditCode9363(repo, "SSO-2011"));
+      assertNotNull(session.getAttribute(PSSsoSessionAttributes.ATTR_IDENTITY));
+      assertEquals(1, PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-1").size());
+    } finally {
+      DefaultAuditLogService.Holder.resetToDefault();
+      PSSsoSamlSessionRegistry.clear();
+    }
+  }
+
+  @Test
+  void localPasswordMfaCompletionClearsStaleIdpIdentityAndRegistration() throws Exception {
+    PSSsoSamlSessionRegistry.clear();
+    ConcurrentMemoryAuditLogRepository repo = installAuditCapture9363();
+    try {
+      PSSsoSessionIdentity staleAlice =
+          new PSSsoSessionIdentity("corp", "SAML", "alice@idp", "sess-1", null, null, true);
+      MockHttpSession session =
+          mfaSession9363(
+              "tx-9363-local", "bob",
+              new PSSecurityFilter.PendingMfaContext("tx-9363-local", "bob", null, null, true),
+              staleAlice);
+      assertEquals(1, PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-1").size());
+      MockHttpServletResponse res = completeTotp9363(session, "tx-9363-local", "bob");
+      assertEquals(200, res.getStatus());
+      assertEquals(0, countAuditCode9363(repo, "SSO-2011"));
+      assertNull(session.getAttribute(PSSsoSessionAttributes.ATTR_IDENTITY));
+      assertTrue(PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-1").isEmpty());
+    } finally {
+      DefaultAuditLogService.Holder.resetToDefault();
+      PSSsoSamlSessionRegistry.clear();
+    }
+  }
+
+  @Test
+  void stepUpMfaCompletionPreservesLegitimateIdentity() throws Exception {
+    PSSsoSamlSessionRegistry.clear();
+    ConcurrentMemoryAuditLogRepository repo = installAuditCapture9363();
+    try {
+      PSSsoSessionIdentity identity =
+          new PSSsoSessionIdentity("corp", "SAML", "alice@idp", "sess-1", null, null, true);
+      MockHttpSession session =
+          mfaSession9363(
+              "tx-9363-stepup", "alice",
+              new PSSecurityFilter.PendingMfaContext("tx-9363-stepup", "alice", null, null, false),
+              identity);
+      MockHttpServletResponse res = completeTotp9363(session, "tx-9363-stepup", "alice");
+      assertEquals(200, res.getStatus());
+      assertEquals(0, countAuditCode9363(repo, "SSO-2011"));
+      assertNotNull(session.getAttribute(PSSsoSessionAttributes.ATTR_IDENTITY));
+      assertEquals(1, PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-1").size());
+    } finally {
+      DefaultAuditLogService.Holder.resetToDefault();
+      PSSsoSamlSessionRegistry.clear();
+    }
+  }
+
+  @Test
+  void cancelUnauthenticatedClearsIdentityButAuthenticatedCancelPreservesIt() throws Exception {
+    PSSsoSamlSessionRegistry.clear();
+    try {
+      // Unauthenticated pending attempt: cancel clears identity + registration (#9363).
+      PSSsoSessionIdentity identity =
+          new PSSsoSessionIdentity("corp", "SAML", "alice@idp", "sess-1", null, null, true);
+      MockHttpSession unauthSession =
+          mfaSession9363(
+              "tx-9363-cancel", "alice",
+              new PSSecurityFilter.PendingMfaContext("tx-9363-cancel", "alice", null, "corp", false),
+              identity);
+      cancelChallenge9363(unauthSession, "tx-9363-cancel");
+      assertNull(unauthSession.getAttribute(PSSsoSessionAttributes.ATTR_IDENTITY));
+      assertTrue(PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-1").isEmpty());
+
+      // Authenticated session cancelling a stale challenge page: identity preserved.
+      MockHttpSession authedSession =
+          mfaSession9363(
+              "tx-9363-cancel2", "alice",
+              new PSSecurityFilter.PendingMfaContext("tx-9363-cancel2", "alice", null, "corp", false),
+              identity);
+      authedSession.setAttribute(
+          PSSecurityFilter.SUBJECT,
+          PSJaasUtils.userEntryToSubject(
+              new PSUserEntry("alice", 0, null,
+                  new PSRoleEntry[] {new PSRoleEntry("Editor", 0)}, null, null),
+              null));
+      cancelChallenge9363(authedSession, "tx-9363-cancel2");
+      assertNotNull(authedSession.getAttribute(PSSsoSessionAttributes.ATTR_IDENTITY));
+      assertEquals(1, PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-1").size());
+    } finally {
+      PSSsoSamlSessionRegistry.clear();
+    }
+  }
+
+  private void cancelChallenge9363(MockHttpSession session, String txId) throws Exception {
+    when(mfaService.getTransactionStatus(txId))
+        .thenReturn(
+            new PSMfaTxStatus(
+                true, txId, "MFA_CHALLENGE", "alice", "/cm/app/home", "en-us",
+                List.of("Editor"), true, false, 8L, Instant.now().plusSeconds(300)));
+    MockHttpServletRequest getReq = new MockHttpServletRequest("GET", "/auth/challenge");
+    getReq.setPathInfo("/challenge");
+    getReq.setSession(session);
+    getReq.setCookies(new Cookie(PSSecurityFilter.AUTH_TX_COOKIE_NAME, txId));
+    servlet.doGet(getReq, new MockHttpServletResponse());
+    String csrf = (String) getReq.getAttribute(PSAuthServlet.ATTR_CSRF_TOKEN);
+    MockHttpServletRequest post = new MockHttpServletRequest("POST", "/auth/cancel");
+    post.setPathInfo("/cancel");
+    post.setSession(session);
+    post.setCookies(new Cookie(PSSecurityFilter.AUTH_TX_COOKIE_NAME, txId));
+    post.addHeader(PSAuthCsrfGuard.HEADER_NAME, csrf);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(post, res);
+    assertEquals(200, res.getStatus());
+  }
+
 }

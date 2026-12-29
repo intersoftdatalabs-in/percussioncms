@@ -17,6 +17,7 @@
 
 package com.percussion.servlets;
 
+import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
 import com.percussion.security.PSRoleEntry;
 import com.percussion.security.PSUserEntry;
 import com.percussion.security.utils.PSRedirectValidation;
@@ -149,7 +150,9 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         Subject sub,
         PSLoginPolicyDecision decision,
         String safeRedirectUrl,
-        String locale)
+        String locale,
+        String idpInitiatedProviderId,
+        boolean clearStaleIdentityOnCompletion)
         throws IOException;
   }
 
@@ -459,7 +462,8 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
               StringUtils.defaultIfBlank(result.subject(), result.userName()),
               result.sessionIndex(),
               null,
-              result.nameIdFormat()));
+              result.nameIdFormat(),
+              result.idpInitiated()));
       Subject subject = buildSubject(result);
       PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
       String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
@@ -469,7 +473,17 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
           contextPrefixedPath(request, resolvePostLoginTarget(request, pending, relayState));
       String loginLocale = pending == null ? null : pending.locale();
       if (decision != PSLoginPolicyDecision.ALLOW_DIRECT_SESSION) {
-        mfaChallengeStarter.start(request, response, subject, decision, safeRedirect, loginLocale);
+        // #9363: the IdP-initiated marker is passed explicitly for THIS attempt (never
+        // via shared session state, which races across concurrent requests).
+        mfaChallengeStarter.start(
+            request,
+            response,
+            subject,
+            decision,
+            safeRedirect,
+            loginLocale,
+            result.idpInitiated() ? providerId : null,
+            false);
         return;
       }
       HttpServletRequest authReq =
@@ -478,6 +492,13 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         PSSystemAuditLogger.loginSuccess(authReq, userName);
       } catch (RuntimeException auditEx) {
         log.debug("SAML login success audit skipped: {}", auditEx.getMessage());
+      }
+      // SSO-2011 (#9363): emitted only here, after direct session finalization — the MFA
+      // branch above returns earlier and its completion audits from the tx-bound marker
+      // in PSAuthServlet.finalizeMfaSession, so an abandoned MFA challenge never records
+      // a successful IdP-initiated login (nor taints a later local login).
+      if (result.idpInitiated()) {
+        auditIdpInitiatedLogin(authReq, userName, providerId);
       }
       response.sendRedirect(safeRedirect);
     } catch (PSSsoSamlException e) {
@@ -839,6 +860,27 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
   /** Package-visible test seam for the linking callback (#8981). */
   void setAccountLinkService(IPSSsoAccountLinkService linkService) {
     this.linkServiceOverride = linkService;
+  }
+
+  /**
+   * SSO-2011 login-mode audit for a completed IdP-initiated sign-in (#9363): records the
+   * unsolicited mode explicitly so it is distinguishable from SP-initiated sign-ins.
+   * Package-visible and shared with the MFA-completion path in {@link PSAuthServlet};
+   * failures are swallowed so audit problems never fail a completed sign-in.
+   */
+  static void auditIdpInitiatedLogin(HttpServletRequest request, String userName, String providerId) {
+    try {
+      PSSystemAuditLogger.ssoEvent(
+          SsoAuditErrorCodes.IDP_INITIATED_LOGIN,
+          userName,
+          userName,
+          "provider="
+              + StringUtils.defaultString(providerId).trim()
+              + " source=saml mode=idp-initiated");
+    } catch (RuntimeException e) {
+      log.debug(
+          "SAML IdP-initiated login audit emission skipped for {}: {}", userName, e.getMessage());
+    }
   }
 
   private static Subject buildSubject(PSSsoSamlLoginResult result) {

@@ -44,6 +44,8 @@ import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
+import com.intsof.percussioncms.auditlog.DefaultAuditLogService;
+import com.intsof.percussioncms.auditlog.spi.ConcurrentMemoryAuditLogRepository;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
@@ -74,6 +76,7 @@ class PSSsoSamlAuthServletTest {
   private PSSsoSamlAuthServlet.MfaChallengeStarter mfaStarter;
   private AtomicReference<Subject> finalizedSubject;
   private List<String> mfaRedirects;
+  private List<String> mfaMarkers;
   private PSLoginPolicyDecision policyDecision;
   private long createdAt;
   private String correlationToken;
@@ -87,6 +90,7 @@ class PSSsoSamlAuthServletTest {
     service = mock(IPSSsoSamlLoginService.class);
     finalizedSubject = new AtomicReference<>();
     mfaRedirects = new ArrayList<>();
+    mfaMarkers = new ArrayList<>();
     policyDecision = PSLoginPolicyDecision.ALLOW_DIRECT_SESSION;
     finalizeCalls = 0;
     finalizer =
@@ -97,8 +101,9 @@ class PSSsoSamlAuthServletTest {
         };
     evaluator = (req, res, sub, userName) -> policyDecision;
     mfaStarter =
-        (req, res, sub, decision, safeRedirect, locale) -> {
+        (req, res, sub, decision, safeRedirect, locale, idpInitiatedProviderId, clearStale) -> {
           mfaRedirects.add(safeRedirect);
+          mfaMarkers.add(idpInitiatedProviderId);
         };
     servlet = new PSSsoSamlAuthServlet(service, finalizer, evaluator, mfaStarter);
   }
@@ -288,29 +293,91 @@ class PSSsoSamlAuthServletTest {
     assertEquals(0, servlet.pendingLoginCount());
   }
 
+  private static ConcurrentMemoryAuditLogRepository installAuditCapture() {
+    ConcurrentMemoryAuditLogRepository repo = new ConcurrentMemoryAuditLogRepository();
+    DefaultAuditLogService.Holder.set(DefaultAuditLogService.create(repo));
+    return repo;
+  }
+
+  private static void resetAuditCapture() {
+    DefaultAuditLogService.Holder.resetToDefault();
+  }
+
+  private static long countAuditCode(ConcurrentMemoryAuditLogRepository repo, String code) {
+    return repo.findAll().stream().filter(r -> code.equals(r.code().qualifiedCode())).count();
+  }
+
   @Test
   void acsWithoutPendingLoginCompletesIdpInitiatedWithSafeRelayState() throws Exception {
     // #9363: no login start happened in this browser (no pending login, no correlation
     // cookie); the service decides acceptance and reports the IdP-initiated mode.
-    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), isNull(), anyString()))
-        .thenReturn(
-            new PSSsoSamlLoginResult(
-                "alice", List.of("Editor"), "alice@idp", null, null, null, true));
-    MockHttpServletRequest req =
-        acsRequest("/saml/corp/acs", "/cm/app/spa.jsp?entry=home", "SAML-RESPONSE");
-    MockHttpServletResponse res = new MockHttpServletResponse();
+    ConcurrentMemoryAuditLogRepository auditRepo = installAuditCapture();
+    try {
+      when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), isNull(), anyString()))
+          .thenReturn(
+              new PSSsoSamlLoginResult(
+                  "alice", List.of("Editor"), "alice@idp", null, null, null, true));
+      MockHttpServletRequest req =
+          acsRequest("/saml/corp/acs", "/cm/app/spa.jsp?entry=home", "SAML-RESPONSE");
+      MockHttpServletResponse res = new MockHttpServletResponse();
 
-    servlet.doPost(req, res);
+      servlet.doPost(req, res);
 
-    assertEquals(302, res.getStatus());
-    assertEquals("/cm/app/spa.jsp?entry=home", res.getRedirectedUrl());
-    assertNotNull(finalizedSubject.get());
-    assertTrue(
-        finalizedSubject
-            .get()
-            .getPrincipals()
-            .stream()
-            .anyMatch(principal -> principal.getName().contains("alice")));
+      assertEquals(302, res.getStatus());
+      assertEquals("/cm/app/spa.jsp?entry=home", res.getRedirectedUrl());
+      assertNotNull(finalizedSubject.get());
+      assertTrue(
+          finalizedSubject
+              .get()
+              .getPrincipals()
+              .stream()
+              .anyMatch(principal -> principal.getName().contains("alice")));
+      // SSO-2011 is emitted only after direct session finalization (#9363 Codex P2).
+      assertEquals(1, countAuditCode(auditRepo, "SSO-2011"));
+      String detail =
+          auditRepo.findAll().stream()
+              .filter(r -> "SSO-2011".equals(r.code().qualifiedCode()))
+              .findFirst()
+              .orElseThrow()
+              .attributes()
+              .get("detail");
+      assertTrue(detail.contains("provider=corp"), detail);
+      assertTrue(detail.contains("mode=idp-initiated"), detail);
+      // The stamped session identity carries the mode for the MFA-completion audit path.
+      Object stamped = req.getSession(false).getAttribute(PSSsoSessionAttributes.ATTR_IDENTITY);
+      assertTrue(stamped instanceof PSSsoSessionIdentity, "stamped identity: " + stamped);
+      assertTrue(((PSSsoSessionIdentity) stamped).idpInitiated());
+    } finally {
+      resetAuditCapture();
+    }
+  }
+
+  @Test
+  void acsIdpInitiatedDefersLoginModeAuditWhenMfaChallengeRequired() throws Exception {
+    // #9363 Codex P2: with an MFA challenge outstanding the sign-in has not completed, so
+    // no SSO-2011 success event may be recorded yet (PSAuthServlet emits it at MFA
+    // completion from the stamped identity).
+    ConcurrentMemoryAuditLogRepository auditRepo = installAuditCapture();
+    try {
+      policyDecision = PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE;
+      when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), isNull(), anyString()))
+          .thenReturn(
+              new PSSsoSamlLoginResult(
+                  "alice", List.of("Editor"), "alice@idp", null, null, null, true));
+      MockHttpServletRequest req =
+          acsRequest("/saml/corp/acs", "/cm/app/spa.jsp?entry=home", "SAML-RESPONSE");
+      MockHttpServletResponse res = new MockHttpServletResponse();
+
+      servlet.doPost(req, res);
+
+      assertEquals(List.of("/cm/app/spa.jsp?entry=home"), mfaRedirects);
+      // The marker is passed explicitly for this attempt (never via session state).
+      assertEquals(List.of("corp"), mfaMarkers);
+      assertEquals(0, finalizeCalls);
+      assertEquals(0, countAuditCode(auditRepo, "SSO-2011"));
+    } finally {
+      resetAuditCapture();
+    }
   }
 
   @Test
