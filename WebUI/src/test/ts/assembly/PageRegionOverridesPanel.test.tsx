@@ -407,7 +407,7 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     expect(moveBtn.disabled).toBe(false);
     expect(moveBtn.getAttribute("aria-label")).toBe("Move Hero to region Sidebar");
     fireEvent.click(moveBtn);
-    expect(onMoveToRegion).toHaveBeenCalledWith("Main", 0, "Sidebar", undefined);
+    expect(onMoveToRegion).toHaveBeenCalledWith("Main", 0, "Sidebar");
   });
 
   it("disables drag reordering while saving (#9323)", () => {
