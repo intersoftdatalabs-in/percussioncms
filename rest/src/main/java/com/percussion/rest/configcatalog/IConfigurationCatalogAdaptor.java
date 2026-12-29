@@ -120,19 +120,21 @@ public interface IConfigurationCatalogAdaptor {
    * Returns a page of persisted audit entries newest first, filtered by optional exact key,
    * case-insensitive actor, case-insensitive source file, optional action, and inclusive
    * ISO-8601 {@code since} / {@code until} instants. The optional {@code action} filter (#9269)
-   * accepts {@code UPDATE}, {@code IMPORT}, or {@code ROLLBACK} (case-insensitive); any other
+   * accepts {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK}, or {@code RESET} (#9481,
+   * case-insensitive); any other
    * non-blank value raises {@link IllegalArgumentException} (400 at the resource) after the RBAC
    * check. Invalid instants likewise raise {@link IllegalArgumentException} (400). {@code offset}
    * is clamped to {@code >= 0}; a non-positive {@code limit} defaults to 50 and values above 200
    * are clamped to 200. Old/new values are always secret-masked; an unknown key simply matches no
    * rows (empty page, never 404). Empty audit history returns an empty page with {@code total=0}.
+   * Reset-to-default writes (#9481) record {@code RESET} and match an {@code action=RESET} filter.
    * Never {@code null}.
    *
    * @param key optional exact catalog key filter
    * @param actor optional case-insensitive actor (user name) filter
    * @param sourceFile optional case-insensitive source-file filter
-   * @param action optional action filter: {@code UPDATE}, {@code IMPORT}, or {@code ROLLBACK}
-   *     (case-insensitive); blank/null matches all actions
+   * @param action optional action filter: {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK}, or
+   *     {@code RESET} (case-insensitive); blank/null matches all actions
    * @param since optional inclusive lower bound as an ISO-8601 instant
    * @param until optional inclusive upper bound as an ISO-8601 instant
    * @param offset zero-based offset into the filtered, newest-first entries
@@ -164,7 +166,8 @@ public interface IConfigurationCatalogAdaptor {
    * @param key optional exact catalog key filter
    * @param actor optional case-insensitive actor (user name) filter
    * @param sourceFile optional case-insensitive source-file filter
-   * @param action optional action filter: {@code UPDATE}, {@code IMPORT}, or {@code ROLLBACK}
+   * @param action optional action filter: {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK}, or
+   *     {@code RESET}
    * @param since optional inclusive lower bound as an ISO-8601 instant
    * @param until optional inclusive upper bound as an ISO-8601 instant
    * @return all matching masked audit entries, newest first, never {@code null}
@@ -187,4 +190,23 @@ public interface IConfigurationCatalogAdaptor {
    *     catalog
    */
   ConfigurationCatalogEntry rollback(String key, String backupId);
+
+  /**
+   * One-click reset of {@code key} to its shipped catalog default (#9481). Admin role required
+   * (fail-closed before any lookup); read-only keys are rejected with {@code 405} before any file
+   * is touched. The prior source file is backed up first (so a reset can be undone by rolling
+   * back), the default is written atomically, the live value is refreshed, restart-required keys
+   * are marked pending-restart, and the change is audit-logged with action {@code RESET} and
+   * secret-masked old/new values. Keys whose shipped default is {@code null} (unset — the
+   * consumer default applies) are reset by <em>removing</em> the key from the source file: the
+   * literal string {@code "null"} is never written. Cross-key guards (cache byte-limit pair,
+   * CORS credentials pair) run against the reset value exactly as on a typed write, so a reset
+   * that would produce a rejected pair fails with {@link IllegalArgumentException} (400 at the
+   * resource) and writes nothing.
+   *
+   * @param key exact catalog key
+   * @return the entry after reset (secret masked), or {@code null} when the key is not in the
+   *     catalog
+   */
+  ConfigurationCatalogEntry resetToDefault(String key);
 }

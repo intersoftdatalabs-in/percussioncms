@@ -60,8 +60,10 @@ import org.xml.sax.InputSource;
  * bringing the namespace to 119 TUs (135 {@code CONFIG_*} constants). Issue #9397 added 5
  * schema-driven constraint metadata keys (range/min/max hints and min/max validation errors; the
  * non-integer validation term reuses the existing {@code perc.ui.assembly@Enter a whole number.}
- * TU), bringing the namespace to 124 TUs. This test pins the
- * #9119/#9234/#9269/#9268/#9358/#9397
+ * TU), bringing the namespace to 124 TUs. Issue #9481 added 4 reset-to-default keys
+ * (Reset to default / Resetting... / Reset to the shipped default value. / the reset
+ * confirmation prompt), bringing the namespace to 128 TUs. This test pins the
+ * #9119/#9234/#9269/#9268/#9358/#9397/#9481
  * backfill: every TU in scope
  * must ship a non-blank segment
  * for {@code en-us} and for each of the 21 ship-matrix non-en locales (same {@code
@@ -89,6 +91,7 @@ import org.xml.sax.InputSource;
  * cross-namespace cache entries verbatim. Issue #9397 added 5 constraint-editor keys
  * (Allowed range / Minimum / Maximum / Value must be at least / Value must be at most),
  * bringing the namespace to 124 TUs with fresh 21-locale segments and cache entries.
+ * Issue #9481 added 4 reset-to-default keys in the same lockstep (128 TUs).
  */
 public class PSAdminConfigCatalogMessagesTmxParityTest {
 
@@ -105,9 +108,10 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
    * Total {@code perc.ui.admin.configcatalog@*} translation units in {@code CmsUi.tmx}: 76 from
    * #9119 plus 31 backfilled by #9234 plus 5 audit action/export keys added by #9269 plus
    * 2 ISO-8601 placeholder examples externalized by #9268 plus 5 browse-filter keys added
-   * by #9358 plus 5 constraint-editor keys added by #9397.
+   * by #9358 plus 5 constraint-editor keys added by #9397 plus 4 reset-to-default keys
+   * added by #9481.
    */
-  private static final int EXPECTED_TOTAL_COUNT = 124;
+  private static final int EXPECTED_TOTAL_COUNT = 128;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

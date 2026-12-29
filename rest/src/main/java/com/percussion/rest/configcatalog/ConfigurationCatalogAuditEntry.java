@@ -26,7 +26,8 @@ import jakarta.xml.bind.annotation.XmlRootElement;
  * /configcatalog/audit}.
  *
  * <p>Every accepted catalog write appends one entry: {@code action} is {@code UPDATE}, {@code
- * IMPORT} (applied import rows only; dry runs are never audited), or {@code ROLLBACK}. {@code
+ * IMPORT} (applied import rows only; dry runs are never audited), {@code ROLLBACK}, or {@code
+ * RESET} (#9481). {@code
  * oldValueMasked} / {@code newValueMasked} are ALWAYS secret-masked server-side — a secret key's
  * audit values are the literal mask {@code ********} (or {@code <unset>} when the value was
  * unset), never the raw secret. {@code backupFileName} is the managed backup file name (never a
@@ -50,6 +51,9 @@ public class ConfigurationCatalogAuditEntry {
   /** Action recorded when a key is rolled back to a backup snapshot. */
   public static final String ACTION_ROLLBACK = "ROLLBACK";
 
+  /** Action recorded when a key is reset to its shipped catalog default (#9481). */
+  public static final String ACTION_RESET = "RESET";
+
   private String key;
   private String action;
   private String actor;
@@ -71,7 +75,7 @@ public class ConfigurationCatalogAuditEntry {
     this.key = key;
   }
 
-  @Schema(description = "Change action: UPDATE, IMPORT (apply only), or ROLLBACK")
+  @Schema(description = "Change action: UPDATE, IMPORT (apply only), ROLLBACK, or RESET")
   public String getAction() {
     return action;
   }

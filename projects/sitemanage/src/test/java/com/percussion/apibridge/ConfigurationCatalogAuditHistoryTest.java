@@ -443,24 +443,39 @@ class ConfigurationCatalogAuditHistoryTest {
     adaptor.updateValue("bindPort", "8080"); // UPDATE
     clock.advanceSeconds(10);
     adaptor.rollback("bindPort"); // ROLLBACK
+    clock.advanceSeconds(10);
+    adaptor.updateValue("bindPort", "8080"); // UPDATE again so the reset below is meaningful
+    clock.advanceSeconds(10);
+    adaptor.resetToDefault("bindPort"); // RESET (#9481): back to shipped default 9992
 
     var updates = adaptor.auditEntries(null, null, null, "UPDATE", null, null, 0, 50);
-    assertEquals(1, updates.getTotal());
+    assertEquals(2, updates.getTotal());
     assertTrue(updates.getEntries().stream().allMatch(e -> "UPDATE".equals(e.getAction())));
 
     var rollbacks = adaptor.auditEntries(null, null, null, "rollback", null, null, 0, 50);
     assertEquals(1, rollbacks.getTotal());
     assertEquals("ROLLBACK", rollbacks.getEntries().get(0).getAction());
 
+    // #9481: RESET is an accepted audit action filter (case-insensitive), and the reset row
+    // is the newest record with the default as its masked new value.
+    var resets = adaptor.auditEntries(null, null, null, " reset ", null, null, 0, 50);
+    assertEquals(1, resets.getTotal());
+    assertEquals("RESET", resets.getEntries().get(0).getAction());
+    assertEquals("8080", resets.getEntries().get(0).getOldValueMasked());
+    assertEquals("9992", resets.getEntries().get(0).getNewValueMasked());
+    var resetsExport =
+        adaptor.exportAuditEntries(null, null, null, "RESET", null, null);
+    assertEquals(1, resetsExport.size());
+
     var imports = adaptor.auditEntries(null, null, null, " Import ", null, null, 0, 50);
     assertEquals(0, imports.getTotal());
 
     var allActions = adaptor.auditEntries(null, null, null, "  ", null, null, 0, 50);
-    assertEquals(2, allActions.getTotal());
+    assertEquals(4, allActions.getTotal());
 
     // Combined filters: action composes with key/actor instead of replacing them.
     var combined = adaptor.auditEntries("bindPort", "ADMINUSER", null, "update", null, null, 0, 50);
-    assertEquals(1, combined.getTotal());
+    assertEquals(2, combined.getTotal());
     var wrongActor = adaptor.auditEntries(null, "bob", null, "UPDATE", null, null, 0, 50);
     assertEquals(0, wrongActor.getTotal());
 

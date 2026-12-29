@@ -650,4 +650,172 @@ class ConfigurationCatalogAdaptorWriteTest {
     assertEquals(500, ex.getResponse().getStatus());
     assertTrue(audits.isEmpty());
   }
+
+  @Test
+  void resetRestoresShippedDefaultBacksUpAuditsResetAndMarksPendingRestart9481() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("bindPort", "8080");
+    assertEquals("8080", persistedProp("bindPort"));
+
+    ConfigurationCatalogEntry reset = adaptor.resetToDefault("bindPort");
+
+    // bindPort ships with default 9992 (restart-required): restored, persisted, pending restart.
+    assertEquals("9992", reset.getCurrentValue());
+    assertFalse(reset.getModifiedFromDefault());
+    assertTrue(reset.getPendingRestart());
+    assertEquals("9992", persistedProp("bindPort"));
+    assertEquals("9992", propsMap.get("bindPort"));
+    assertTrue(backupCount() >= 2, "update and reset must each back up the prior file first");
+
+    assertEquals(2, audits.size());
+    var audit = audits.get(1);
+    assertEquals("RESET", audit.action());
+    assertEquals("adminUser", audit.actor());
+    assertEquals("bindPort", audit.key());
+    assertEquals("8080", audit.oldValueMasked());
+    assertEquals("9992", audit.newValueMasked());
+    assertTrue(audit.restartRequired());
+    assertNotNull(audit.backupFileName());
+  }
+
+  @Test
+  void resetLiveReloadKeyRestoresDefaultWithoutPendingRestart9481() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("responseCloseDelay", "25");
+
+    ConfigurationCatalogEntry reset = adaptor.resetToDefault("responseCloseDelay");
+
+    assertEquals("10", reset.getCurrentValue(), "responseCloseDelay ships with default 10");
+    assertFalse(reset.getPendingRestart(), "live-reload key: no restart pending after reset");
+    assertEquals("10", persistedProp("responseCloseDelay"));
+    assertEquals("RESET", audits.get(audits.size() - 1).action());
+  }
+
+  @Test
+  void resetNullDefaultKeyRemovesPropertyInsteadOfWritingNull9481() throws Exception {
+    // enabledCiphers ships with no default (null = unset; the connector default applies).
+    Files.writeString(
+        propsPath,
+        Files.readString(propsPath, StandardCharsets.UTF_8) + "enabledCiphers=TLS_AES_256_GCM_SHA384\n",
+        StandardCharsets.UTF_8);
+    propsMap.put("enabledCiphers", "TLS_AES_256_GCM_SHA384");
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    ConfigurationCatalogEntry reset = adaptor.resetToDefault("enabledCiphers");
+
+    assertNull(reset.getCurrentValue(), "null default resets to unset, never the literal \"null\"");
+    assertFalse(reset.getModifiedFromDefault());
+    assertTrue(reset.getPendingRestart(), "enabledCiphers is restart-required");
+    assertNull(persistedProp("enabledCiphers"), "the key line must be removed from the file");
+    assertFalse(
+        Files.readString(propsPath, StandardCharsets.UTF_8).contains("enabledCiphers"),
+        "removed key must not linger in the persisted file");
+    assertNull(propsMap.get("enabledCiphers"), "live value must be removed too");
+    var audit = audits.get(audits.size() - 1);
+    assertEquals("RESET", audit.action());
+    assertEquals("TLS_AES_256_GCM_SHA384", audit.oldValueMasked());
+    assertEquals("<unset>", audit.newValueMasked());
+  }
+
+  @Test
+  void resetSecretClearsToShippedDefaultMaskedEverywhere9481() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    ConfigurationCatalogEntry reset = adaptor.resetToDefault("auth.mail.password");
+
+    // auth.mail.password ships with an empty default: reset clears the stored secret and the
+    // wire/audit shapes stay masked (null current value, ********/<unset> in the audit record).
+    assertNull(reset.getCurrentValue());
+    assertFalse(reset.getSecretConfigured());
+    assertEquals("", persistedProp("auth.mail.password"));
+    var audit = audits.get(audits.size() - 1);
+    assertEquals("RESET", audit.action());
+    assertEquals("********", audit.oldValueMasked());
+    assertEquals("<unset>", audit.newValueMasked());
+    assertFalse(audit.toString().contains(OLD_SECRET), "audit must never carry a raw secret");
+    assertFalse(
+        Files.readString(propsPath, StandardCharsets.UTF_8).contains(OLD_SECRET),
+        "reset must clear the stored secret from the backing file");
+  }
+
+  @Test
+  void resetConfigXmlKeyRestoresShippedDefault9481() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("userSessionTimeout", "900");
+    adaptor.updateValue("requestRoot", "Rhythmyx2");
+
+    ConfigurationCatalogEntry session = adaptor.resetToDefault("userSessionTimeout");
+    assertEquals("1800", session.getCurrentValue());
+    assertFalse(session.getPendingRestart(), "userSessionTimeout is live-reload");
+    assertEquals("1800", xmlMap.get("userSessionTimeout"));
+
+    ConfigurationCatalogEntry root = adaptor.resetToDefault("requestRoot");
+    assertEquals("Rhythmyx", root.getCurrentValue());
+    assertTrue(root.getPendingRestart());
+    assertEquals("Rhythmyx", xmlMap.get("requestRoot"));
+    assertTrue(Files.readString(xmlPath).contains("Rhythmyx"));
+    assertEquals("RESET", audits.get(audits.size() - 1).action());
+  }
+
+  @Test
+  void resetNonAdminIs403BeforeLookupAndUnknownKeyReturnsNull9481() throws Exception {
+    byte[] before = Files.readAllBytes(propsPath);
+    ConfigurationCatalogAdaptor denied = adaptor(() -> false);
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> denied.resetToDefault("bindPort"));
+    assertEquals(403, ex.getResponse().getStatus());
+    // Unknown keys also 403 first — no existence oracle for non-admins.
+    WebApplicationException oracle =
+        assertThrows(WebApplicationException.class, () -> denied.resetToDefault("no.such.key"));
+    assertEquals(403, oracle.getResponse().getStatus());
+
+    assertNull(adaptor(() -> true).resetToDefault("no.such.key"));
+    assertEquals(new String(before, StandardCharsets.UTF_8), Files.readString(propsPath));
+    assertTrue(audits.isEmpty());
+  }
+
+  @Test
+  void resetCorsPairGuardRejectsBeforeAnyWrite9481() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    // An explicit origin list with credentials enabled is valid; resetting allowedOrigins
+    // would restore the "*" default and recreate the rejected pair, so it must 400 cleanly.
+    adaptor.updateValue("allowedOrigins", "https://example.com");
+    adaptor.updateValue("allowCredentials", "true");
+    byte[] before = Files.readAllBytes(propsPath);
+    int auditCount = audits.size();
+
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.resetToDefault("allowedOrigins"));
+
+    assertEquals(new String(before, StandardCharsets.UTF_8), Files.readString(propsPath));
+    assertEquals("https://example.com", persistedProp("allowedOrigins"));
+    assertEquals(auditCount, audits.size(), "rejected resets must not be audited as changes");
+  }
+
+  @Test
+  void listValuesWithNullByteAreRejected9481() throws Exception {
+    byte[] before = Files.readAllBytes(propsPath);
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    // Interior NUL in a comma-separated list: rejected (the #9481 gap — list validation only
+    // rejected CR/LF while string/path validation already rejected '\0' via rejectLineBreaks).
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue("enabledCiphers", "TLS_AES_256_GCM_SHA384,\u0000TLS_CHACHA20"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue("allowedOrigins", "https://a\u0000.example.com"));
+    // CR/LF in lists remain rejected, and NUL in a free-form string was already rejected.
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue("allowedMethods", "GET,\nPOST"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue("auth.mail.host", "smtp\u0000.example.com"));
+
+    assertEquals(new String(before, StandardCharsets.UTF_8), Files.readString(propsPath));
+    assertEquals(0, backupCount(), "rejected writes must not create backups");
+    assertTrue(audits.isEmpty(), "rejected writes must not be audited as changes");
+  }
 }

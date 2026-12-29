@@ -111,9 +111,10 @@ public class PSAdminMessagesTmxParityTest {
    * ({@code perc.ui.admin.authreadiness@*} SSO provider health strings), plus 3 added by #9402
    * ({@code perc.ui.admin.authreadiness@*} admin trusted-device revocation strings), plus 6 added
    * by #9366 ({@code perc.ui.admin.scim@*} named scoped-token management strings, full 21-locale
-   * parity).
+   * parity), plus 4 added by #9481 ({@code perc.ui.admin.configcatalog@*} reset-to-default
+   * keys, full 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 515;
+  private static final int EXPECTED_TOTAL_COUNT = 519;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";

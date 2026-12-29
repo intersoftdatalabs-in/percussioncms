@@ -458,6 +458,13 @@ class ConfigurationCatalogReadOnlyDomainsTest {
             () -> adaptor.rollback("log4j2.appender.FILE.fileName"));
     assertEquals(405, rollbackEx.getResponse().getStatus());
 
+    // #9481: reset-to-default is rejected with 405 for read-only keys too, before any file I/O.
+    WebApplicationException resetEx =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.resetToDefault("log4j2.logger.com.percussion.level"));
+    assertEquals(405, resetEx.getResponse().getStatus());
+
     assertEquals(log4j2Before, Files.readString(log4j2), "log4j2.xml must be untouched");
     assertEquals(propsBefore, Files.readString(props), "perc-datasources.properties untouched");
   }

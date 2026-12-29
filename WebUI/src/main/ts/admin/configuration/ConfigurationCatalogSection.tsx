@@ -18,6 +18,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
+  CONFIG_CATALOG_AUDIT_ACTION_RESET,
   CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
   CONFIG_CATALOG_AUDIT_ACTION_UPDATE,
   CONFIG_CATALOG_MASKED_VALUE,
@@ -31,6 +32,7 @@ import {
   listConfigurationCatalogAudit,
   listConfigurationCatalogHistory,
   parseConfigurationCatalogImportJson,
+  resetConfigurationCatalogEntry,
   rollbackConfigurationCatalogEntry,
   updateConfigurationCatalogEntry,
   type ConfigurationCatalogAuditEntry,
@@ -123,11 +125,15 @@ const EMPTY_AUDIT_FILTERS: AuditFilterSnapshot = {
   until: "",
 };
 
-/** Audit action filter values (#9269): empty matches every action; tokens are server enums. */
+/**
+ * Audit action filter values (#9269; RESET added #9481): empty matches every action; tokens
+ * are server enums.
+ */
 const AUDIT_ACTION_OPTIONS = [
   CONFIG_CATALOG_AUDIT_ACTION_UPDATE,
   CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
   CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
+  CONFIG_CATALOG_AUDIT_ACTION_RESET,
 ] as const;
 
 /** Human label for a visibility value; unknown/absent values render as-is (or "Not set"). */
@@ -457,6 +463,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [editValue, setEditValue] = useState("");
   const [saving, setSaving] = useState(false);
   const [rollingBack, setRollingBack] = useState(false);
+  // One-click reset to the shipped default (#9481): same shared write lock as save/rollback.
+  const [resetting, setResetting] = useState(false);
   // Backup history / diff panel (#9121): snapshots of the selected key's source file.
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyEntries, setHistoryEntries] = useState<ConfigurationCatalogHistoryEntry[]>([]);
@@ -471,7 +479,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // Inspection generation (#9172 race guard): bumped whenever the current
   // inspection is abandoned or replaced (detail close / inspecting another
   // key, both via resetHistory). A write (save / roll-back-last / targeted
-  // rollback) captures the generation at start; on completion it may only
+  // rollback / reset-to-default #9481) captures the generation at start; on completion it may only
   // touch the detail panel, editor, and history when the generation is
   // unchanged — a late completion for key A must never flip selection back
   // from key B (or reopen a closed detail) and discard B's editor state.
@@ -480,7 +488,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // Shared write-busy state (#9121): a targeted rollback (rollingBackId) is a
   // write to the same file as Save / roll-back-last, so no competing write may
   // start while any of them is pending.
-  const writeBusy = saving || rollingBack || rollingBackId != null;
+  const writeBusy = saving || rollingBack || resetting || rollingBackId != null;
   const [editError, setEditError] = useState<string | null>(null);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -1052,6 +1060,54 @@ export const ConfigurationCatalogSection: React.FC = () => {
       }
     } finally {
       setRollingBack(false);
+    }
+  }, [
+    selected,
+    applyUpdatedEntry,
+    applyUpdatedEntryToCatalog,
+    handleEditFailure,
+    historyOpen,
+    loadHistoryFor,
+    writeBusy,
+  ]);
+
+  // One-click reset to the shipped catalog default (#9481): the server backs up the prior
+  // file first (so the reset can be undone by rolling back) and audits it as RESET. A
+  // confirmation prompt is shown before resetting a modified value; the button is disabled
+  // for read-only or unmodified entries, so the prompt guards every reachable invocation.
+  const resetEdit = useCallback(async () => {
+    if (!selected?.key || selected.readOnly || selected.modifiedFromDefault !== true || writeBusy) {
+      return;
+    }
+    const inspectedKey = selected.key;
+    if (
+      !window.confirm(message(ADMIN_MSG.CONFIG_RESET_CONFIRM, [inspectedKey]))
+    ) {
+      return;
+    }
+    const gen = inspectionGen.current;
+    setResetting(true);
+    setEditError(null);
+    setEditSuccess(null);
+    try {
+      const updated = await resetConfigurationCatalogEntry(inspectedKey);
+      // #9172: same stale-completion guard as save/rollback — catalog row always updates;
+      // detail/editor/history only for the still-current inspection.
+      if (inspectionGen.current === gen) {
+        applyUpdatedEntry(updated);
+        setEditSuccess(message(ADMIN_MSG.CONFIG_RESET_OK));
+        if (historyOpen) {
+          void loadHistoryFor(updated.key ?? inspectedKey);
+        }
+      } else {
+        applyUpdatedEntryToCatalog(updated);
+      }
+    } catch (err) {
+      if (inspectionGen.current === gen) {
+        handleEditFailure(err);
+      }
+    } finally {
+      setResetting(false);
     }
   }, [
     selected,
@@ -2252,6 +2308,15 @@ export const ConfigurationCatalogSection: React.FC = () => {
               {rollingBack
                 ? message(ADMIN_MSG.CONFIG_ROLLING_BACK)
                 : message(ADMIN_MSG.CONFIG_ROLLBACK)}
+            </button>
+            <button
+              type="button"
+              data-testid="config-reset-button"
+              style={buttonStyle}
+              disabled={writeBusy || selected.readOnly || selected.modifiedFromDefault !== true}
+              onClick={() => void resetEdit()}
+            >
+              {resetting ? message(ADMIN_MSG.CONFIG_RESETTING) : message(ADMIN_MSG.CONFIG_RESET)}
             </button>
             <button
               type="button"

@@ -247,8 +247,9 @@ public class ConfigurationCatalogResource {
    * named {@code audit}). Admin only: the adaptor runs the fail-closed Admin check before any
    * read or date parsing, so non-Admin callers always receive 403. Filters are optional: exact
    * {@code key}, case-insensitive {@code actor}, case-insensitive {@code sourceFile}, optional
-   * {@code action} ({@code UPDATE}/{@code IMPORT}/{@code ROLLBACK}; unknown values are 400, #9269),
-   * and inclusive ISO-8601 instant bounds {@code since}/{@code until} (invalid instants are 400).
+   * {@code action} ({@code UPDATE}/{@code IMPORT}/{@code ROLLBACK}/{@code RESET}; unknown values
+   * are 400, #9269; RESET added #9481), and inclusive ISO-8601 instant bounds {@code since}/
+   * {@code until} (invalid instants are 400).
    * Results are newest first; {@code offset}/{@code limit} paginate the filtered set with the
    * server-clamped limit reported back in the page. Old/new values are always secret-masked.
    */
@@ -259,10 +260,10 @@ public class ConfigurationCatalogResource {
       summary = "List persistent configuration change audit history (masked)",
       description =
           "Admin only. Returns a page of durable configuration change audit records (key,"
-              + " action UPDATE/IMPORT/ROLLBACK, actor, timestamp, sourceFile, masked old/new"
+              + " action UPDATE/IMPORT/ROLLBACK/RESET, actor, timestamp, sourceFile, masked old/new"
               + " values, restartRequired, backupFileName), newest first. Supports optional"
               + " filters: key (exact), actor (case-insensitive), sourceFile (case-insensitive),"
-              + " action (UPDATE, IMPORT, or ROLLBACK, case-insensitive; unknown values are"
+              + " action (UPDATE, IMPORT, ROLLBACK, or RESET, case-insensitive; unknown values are"
               + " 400), since and until (inclusive ISO-8601 instants; invalid bounds are 400), and"
               + " offset/limit pagination (non-negative offset; limit defaults to 50 and is"
               + " clamped to 200). Secret values are always masked (******** or <unset>), never"
@@ -292,7 +293,7 @@ public class ConfigurationCatalogResource {
           String sourceFile,
       @Parameter(
               description =
-                  "Action filter: UPDATE, IMPORT, or ROLLBACK (case-insensitive; unknown values are 400)")
+                  "Action filter: UPDATE, IMPORT, ROLLBACK, or RESET (case-insensitive; unknown values are 400)")
           @QueryParam("action")
           String action,
       @Parameter(description = "Inclusive lower bound (ISO-8601 instant)") @QueryParam("since")
@@ -351,7 +352,7 @@ public class ConfigurationCatalogResource {
       summary = "Export the redacted configuration change audit history (CSV or JSON)",
       description =
           "Admin only. Downloads every durable audit record matching the active filters (key,"
-              + " actor, sourceFile, action UPDATE/IMPORT/ROLLBACK, since, until), newest first,"
+              + " actor, sourceFile, action UPDATE/IMPORT/ROLLBACK/RESET, since, until), newest first,"
               + " with secret-masked old/new values only. format=csv (RFC 4180, formula-injection"
               + " safe) or format=json (default; unknown formats are 400). Unknown actions and"
               + " invalid since/until instants are 400. Sets Content-Disposition: attachment and"
@@ -381,7 +382,7 @@ public class ConfigurationCatalogResource {
           String sourceFile,
       @Parameter(
               description =
-                  "Action filter: UPDATE, IMPORT, or ROLLBACK (case-insensitive; unknown values are 400)")
+                  "Action filter: UPDATE, IMPORT, ROLLBACK, or RESET (case-insensitive; unknown values are 400)")
           @QueryParam("action")
           String action,
       @Parameter(description = "Inclusive lower bound (ISO-8601 instant)") @QueryParam("since")
@@ -594,6 +595,58 @@ public class ConfigurationCatalogResource {
         throw new WebApplicationException("Configuration key not found", 404);
       }
       return rolledBack;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * One-click reset to the shipped catalog default (#9481). Admin only: the adaptor runs the
+   * fail-closed Admin check before any key lookup, so non-Admins always receive 403. The prior
+   * source file is backed up first (so a reset can be undone by rolling back), the default is
+   * written atomically (keys with no shipped default are removed, never written as the literal
+   * {@code "null"}), the change is audit-logged with action {@code RESET} and masked values, and
+   * restart-required keys are flagged pendingRestart in the response.
+   */
+  @POST
+  @Path("/{key}/reset")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Reset a configuration key to its shipped catalog default",
+      description =
+          "Admin only. Backs up the prior source file first (so the reset can be undone by"
+              + " rolling back), writes the shipped default atomically, audits the masked diff"
+              + " with action RESET, and flags restart-required keys pendingRestart=true in the"
+              + " response. Keys with no shipped default (null) are removed from the source file"
+              + " so the consumer default applies — the literal \"null\" is never written."
+              + " Cross-key guards reject a reset that would produce an invalid pair (400,"
+              + " nothing written). Secrets are never returned raw.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(schema = @Schema(implementation = ConfigurationCatalogEntry.class))),
+        @ApiResponse(responseCode = "400", description = "Reset would violate a cross-key rule"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Configuration key not in the catalog"),
+        @ApiResponse(
+            responseCode = "405",
+            description = "Configuration key is read-only (log4j2.xml / perc-datasources)"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Reset failed (backup restored)")
+      })
+  public ConfigurationCatalogEntry resetEntry(@PathParam("key") String key) {
+    try {
+      ConfigurationCatalogEntry reset = requireAdaptor().resetToDefault(key);
+      if (reset == null) {
+        throw new WebApplicationException("Configuration key not found", 404);
+      }
+      return reset;
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {

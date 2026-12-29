@@ -823,8 +823,8 @@ final class ConfigurationCatalog {
    * any file write: invalid input throws {@link IllegalArgumentException} (resource maps to 400).
    * Booleans accept {@code true/false/yes/no} (stored lower-cased as entered, so {@code yes/no}
    * keys such as {@code communities_enabled} keep their semantics); integers are canonicalized;
-   * strings/paths/lists reject CR/LF so a value can never inject extra properties lines or XML
-   * content.
+   * strings/paths/lists reject CR/LF/NUL ({@code \0}, #9481) so a value can never inject extra
+   * properties lines or XML content.
    */
   static String validateAndNormalize(Definition definition, String rawValue) {
     if (definition == null) {
@@ -848,20 +848,7 @@ final class ConfigurationCatalog {
       case "boolean":
         return validateBoolean(definition.key(), value);
       case "list":
-        if (value.chars().anyMatch(c -> c == '\n' || c == '\r')) {
-          throw invalid(definition.key(), "must be a single comma-separated list without line breaks");
-        }
-        if (!value.isEmpty()) {
-          for (String token : value.split(",", -1)) {
-            if (token.isBlank()) {
-              throw invalid(definition.key(), "list entries must not be blank");
-            }
-            if (isAaguidListKey(definition.key()) && !PSWebAuthnConfigResolver.isValidAaguid(token)) {
-              throw invalid(definition.key(), "list entries must be authenticator AAGUID UUIDs");
-            }
-          }
-        }
-        return value;
+        return validateListValue(definition.key(), value);
       case "path":
         if (value.isEmpty()) {
           throw invalid(definition.key(), "must not be blank");
@@ -873,6 +860,27 @@ final class ConfigurationCatalog {
         validateEnum(definition.key(), value);
         return value;
     }
+  }
+
+  /**
+   * Validate one comma-separated list value (#9062): no blank entries, AAGUID keys restricted to
+   * canonical authenticator UUIDs. #9481: routes through {@link #rejectLineBreaks} so list
+   * values reject NUL ({@code \0}) exactly like string/path values — the former inline CR/LF-only
+   * check omitted {@code '\0'}.
+   */
+  private static String validateListValue(String key, String value) {
+    rejectLineBreaks(key, value);
+    if (!value.isEmpty()) {
+      for (String token : value.split(",", -1)) {
+        if (token.isBlank()) {
+          throw invalid(key, "list entries must not be blank");
+        }
+        if (isAaguidListKey(key) && !PSWebAuthnConfigResolver.isValidAaguid(token)) {
+          throw invalid(key, "list entries must be authenticator AAGUID UUIDs");
+        }
+      }
+    }
+    return value;
   }
 
   /**

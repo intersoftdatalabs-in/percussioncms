@@ -838,6 +838,12 @@ export const ADMIN_MSG = {
   CONFIG_ROLLING_BACK: "perc.ui.admin.configcatalog@Rolling back...",
   CONFIG_SAVE_OK: "perc.ui.admin.configcatalog@Configuration value saved.",
   CONFIG_ROLLBACK_OK: "perc.ui.admin.configcatalog@Rolled back to the previous backup.",
+  // One-click reset to the shipped catalog default (#9481).
+  CONFIG_RESET: "perc.ui.admin.configcatalog@Reset to default",
+  CONFIG_RESETTING: "perc.ui.admin.configcatalog@Resetting...",
+  CONFIG_RESET_OK: "perc.ui.admin.configcatalog@Reset to the shipped default value.",
+  CONFIG_RESET_CONFIRM:
+    "perc.ui.admin.configcatalog@Reset '{0}' to its shipped default value? The current file is backed up first, so this reset can be rolled back.",
   CONFIG_EDIT_FORBIDDEN:
     "perc.ui.admin.configcatalog@Admin role is required to change server configuration.",
   CONFIG_SECRET_KEEP_HINT:

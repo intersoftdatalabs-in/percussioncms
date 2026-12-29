@@ -99,7 +99,8 @@ import org.w3c.dom.Element;
  * restart-required keys pending-restart, and audit the masked diff (actor, key, old/new, time).
  * Secret writes are write-only: blank/mask input keeps the stored secret and writes nothing.
  *
- * <p>Durable audit history (#9190): every accepted update, import apply, and rollback appends a
+ * <p>Durable audit history (#9190): every accepted update, import apply, rollback, and
+ * reset-to-default (#9481, action {@code RESET}) appends a
  * secret-masked record to {@link ConfigurationCatalogAuditStore}
  * ({@code rxconfig/Server/configuration-catalog-audit.jsonl}) as well as the log line, readable
  * through {@link #auditEntries} (Admin only) with key/actor/sourceFile/date filters and
@@ -128,6 +129,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   static final String ACTION_UPDATE = "UPDATE";
   static final String ACTION_ROLLBACK = "ROLLBACK";
   static final String ACTION_IMPORT = "IMPORT";
+  static final String ACTION_RESET = "RESET";
 
   /** Audit page defaults (#9190): server clamps pagination like the system audit log peer. */
   static final int AUDIT_DEFAULT_LIMIT = 50;
@@ -1138,8 +1140,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   /**
    * Normalize the optional action filter (#9269): blank is unbounded ({@code null}); a value is
-   * accepted case-insensitively only when it is {@code UPDATE}, {@code IMPORT}, or {@code
-   * ROLLBACK}; anything else is a 400. Runs after the Admin check at every call site.
+   * accepted case-insensitively only when it is {@code UPDATE}, {@code IMPORT}, {@code
+   * ROLLBACK}, or {@code RESET} (#9481); anything else is a 400. Runs after the Admin check at
+   * every call site.
    */
   private static String normalizeAuditAction(String action) {
     String trimmed = StringUtils.trimToNull(action);
@@ -1149,11 +1152,12 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     String normalized = trimmed.toUpperCase(Locale.ROOT);
     if (ACTION_UPDATE.equals(normalized)
         || ACTION_IMPORT.equals(normalized)
-        || ACTION_ROLLBACK.equals(normalized)) {
+        || ACTION_ROLLBACK.equals(normalized)
+        || ACTION_RESET.equals(normalized)) {
       return normalized;
     }
     throw new IllegalArgumentException(
-        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, or ROLLBACK");
+        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, ROLLBACK, or RESET");
   }
 
   /**
@@ -1348,7 +1352,76 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     }
   }
 
-  /** Persist one validated value; returns the prior-file backup (nullable). */
+  /**
+   * One-click reset to the shipped catalog default (#9481). Mirrors {@link #updateValue} (Admin
+   * check first, read-only 405, backup-then-atomic-write, live refresh, pending-restart,
+   * masked audit) with the catalog {@code defaultValue} as the write — except that the secret
+   * "blank keeps stored" guardrail does not apply (a reset is an explicit instruction to
+   * restore the default, which for a secret key clears it to its shipped default), and a
+   * {@code null} default removes the key from the backing file instead of writing the literal
+   * {@code "null"} (see {@link #persistValue}). Cross-key pair guards run against the reset
+   * value before any file is touched, exactly as on a typed write.
+   */
+  @Override
+  public ConfigurationCatalogEntry resetToDefault(String key) {
+    requireWriteAccess();
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    ConfigurationCatalog.Definition definition =
+        ConfigurationCatalog.findByKey(combinedDefinitions(discovery), key);
+    if (definition == null) {
+      return null;
+    }
+    // Read-only domains (#9122): reject with 405 before the backing file is touched (#9481).
+    if (definition.readOnly()) {
+      throw readOnlyRejection(definition);
+    }
+    boolean secret = ConfigurationCatalog.isSecret(definition);
+    Map<String, String> xmlValues = configXmlLookup.get();
+    String oldRaw = rawValue(definition, xmlValues, discovery.rawValues());
+    // The shipped default is a catalog constant, not user input, so it is persisted verbatim
+    // (null = remove the key); the cross-key guards still run so a reset can never produce a
+    // rejected pair (e.g. allowedOrigins=* while allowCredentials=true).
+    String resetValue = definition.defaultValue();
+    ConfigurationCatalog.validateCacheStoragePair(key, resetValue, xmlValues);
+    ConfigurationCatalog.validateCorsCredentialsPair(key, resetValue, currentCorsValues());
+
+    Path target = targetPathFor(definition);
+    Path backup;
+    try {
+      backup = persistValue(definition, target, resetValue);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IOException e) {
+      log.error("Failed to reset configuration key {}: {}", key, e.getMessage());
+      throw new WebApplicationException(
+          "Failed to reset configuration: " + e.getMessage(),
+          e,
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+    applyLiveValue(key, resetValue);
+    if (definition.restartRequired()) {
+      markPendingRestart(key);
+    }
+    audit(
+        new ConfigurationChangeAudit(
+            actor(),
+            key,
+            definition.sourceFile(),
+            ACTION_RESET,
+            maskedForAudit(oldRaw, secret),
+            maskedForAudit(resetValue, secret),
+            Instant.now(clock).toString(),
+            definition.restartRequired(),
+            backup != null ? backup.getFileName().toString() : null));
+    return enrich(ConfigurationCatalog.toEntry(definition, resetValue));
+  }
+
+  /**
+   * Persist one validated value; returns the prior-file backup (nullable). A {@code null} value
+   * (reset of a key with no shipped default, #9481) removes the key: {@code PSProperties.store}
+   * skips lines whose property is absent, and the XML binding writes a blank (read back as
+   * unset) — the literal {@code "null"} is never persisted either way.
+   */
   private Path persistValue(ConfigurationCatalog.Definition definition, Path target, String value)
       throws IOException {
     Path backup = ConfigurationCatalogFileStore.backup(target, clock);
@@ -1362,7 +1435,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     } else {
       PSProperties properties =
           Files.isRegularFile(target) ? new PSProperties(target.toString()) : new PSProperties();
-      properties.setProperty(definition.key(), value);
+      if (value == null) {
+        properties.remove(definition.key());
+      } else {
+        properties.setProperty(definition.key(), value);
+      }
       ConfigurationCatalogFileStore.atomicWrite(
           target, ConfigurationCatalogFileStore.toBytes(properties), backup);
     }

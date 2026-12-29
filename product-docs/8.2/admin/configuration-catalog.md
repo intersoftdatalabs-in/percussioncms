@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399), plus the read-only DTS service-webapp properties (perc-context.properties per service, perc-form-processor.properties, perc-email.properties, perc-membership-services.properties, cacheManage.properties, perc-metadata-services.properties, perc-polls-services.properties) and CMS secure-webapp conf/perc properties (perc-email.properties, perc-encryption.properties, perc-secured-sections.properties), with ENC(...)/password/secret values always masked (#9480)
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, one-click reset to the shipped default (#9481), durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399), plus the read-only DTS service-webapp properties (perc-context.properties per service, perc-form-processor.properties, perc-email.properties, perc-membership-services.properties, cacheManage.properties, perc-metadata-services.properties, perc-polls-services.properties) and CMS secure-webapp conf/perc properties (perc-email.properties, perc-encryption.properties, perc-secured-sections.properties), with ENC(...)/password/secret values always masked (#9480)
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -178,6 +178,19 @@ In the detail panel, set **New value** and choose **Save**:
   also reverts any other keys changed in that file after the backup. To
   restore an *older* snapshot instead of the latest, use **Backup history**
   (next section).
+- **Reset to default** (#9481) restores the key's shipped catalog default in
+  one click. The button is enabled only when the current value differs from
+  the shipped default, and resetting a modified value asks for confirmation
+  first. The prior source file is backed up before the write (so a reset can
+  be undone with **Roll back last change**), the change is audit-logged with
+  action `RESET` and masked values, and restart-required keys are flagged
+  *Pending restart* afterwards. Keys that ship with no default (unset — for
+  example `enabledCiphers`) are reset by removing the key from the source
+  file so the built-in consumer default applies; the literal text `null` is
+  never written. Read-only entries cannot be reset (HTTP 405), and a reset
+  that would violate a cross-key rule (for example restoring the `*`
+  `allowedOrigins` default while `allowCredentials` is `true`) is rejected
+  with HTTP 400 and writes nothing.
 - After editing a *Restart required* key, the screen shows a
   **Restart required** banner listing the pending keys and marks those rows
   *Pending restart* until the CMS is restarted. Live-reload edits apply
@@ -187,7 +200,7 @@ In the detail panel, set **New value** and choose **Save**:
 
 Pending-restart state is **durable**, not held only in server memory:
 
-- Editing a restart-required key (directly, by rollback, or by an import apply) records the
+- Editing a restart-required key (directly, by rollback, by reset-to-default (#9481), or by an import apply) records the
   key, the **actor** (`changedBy`), and the **time** (`changedAt` / `restartRequiredSince`)
   in a small sidecar file, `configuration-catalog-pending-restart.properties`, beside
   `server.properties` in the rxconfig Server directory. Only this metadata is stored — never
@@ -240,8 +253,8 @@ Choose **Backup history** in a key's detail panel to inspect every managed backu
 
 Choose **Audit history** in the catalog toolbar to review every accepted configuration change:
 
-- **What is recorded.** Each accepted value update (`UPDATE`), applied import row (`IMPORT`), and
-  rollback (`ROLLBACK`) appends one durable audit record with the key, action, actor (user name),
+- **What is recorded.** Each accepted value update (`UPDATE`), applied import row (`IMPORT`),
+  rollback (`ROLLBACK`), and reset-to-default (`RESET`, #9481) appends one durable audit record with the key, action, actor (user name),
   UTC ISO-8601 timestamp, source file, masked before/after values, restart-required flag, and the
   managed backup file name when a backup was taken. Dry-run imports and rejected or no-op changes
   (including blank/masked secret submissions that keep the stored secret) are never recorded.
@@ -254,7 +267,7 @@ Choose **Audit history** in the catalog toolbar to review every accepted configu
   was unset), and there is no way to read a raw secret through audit history, the audit store file,
   or the API. Non-secret keys show their before/after values.
 - **Filters and paging.** Filter by **Key** (exact), **Actor** (case-insensitive), **Source file**,
-  **Action** (`UPDATE`, `IMPORT`, or `ROLLBACK`; *All actions* shows every record), and inclusive
+  **Action** (`UPDATE`, `IMPORT`, `ROLLBACK`, or `RESET`; *All actions* shows every record), and inclusive
   **Since** / **Until** ISO-8601 instants, then choose **Apply filters**. The date
   inputs show localized ISO-8601 placeholder examples (`2026-01-01T00:00:00Z` and
   `2026-12-31T23:59:59Z`; #9268). Results are
@@ -1097,10 +1110,20 @@ REST (secrets masked in every response):
   instead (#9121); the pre-rollback file is backed up first and the restore is audited with
   masked values. Malformed backupIds (path traversal, separators, unrelated file
   names) return 400 with nothing restored; well-formed unknown backupIds return 404.
-- `GET /services/configcatalog/audit?key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK>&since=<iso>&until=<iso>&offset=<n>&limit=<n>`
+- `POST /services/configcatalog/{key}/reset` — **Admin only** (#9481); restores
+  the key's shipped catalog default in one click. The prior source file is
+  backed up first (so a reset can be undone by rolling back), the default is
+  written atomically, the restore is audited with action `RESET` and masked
+  values, and restart-required keys carry `pendingRestart: true` in the
+  response. Keys with no shipped default (`null`, unset) are removed from the
+  source file so the consumer default applies — the literal `"null"` is never
+  written. Unknown keys return 404; **read-only keys return 405** with nothing
+  written; a reset that would violate a cross-key rule returns 400 with
+  nothing written.
+- `GET /services/configcatalog/audit?key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK|RESET>&since=<iso>&until=<iso>&offset=<n>&limit=<n>`
   — **Admin only** (#9190; HTTP 403 fail-closed before any read or date parsing). Returns a paged
   audit history `{ "entries": [...], "total": N, "offset": O, "limit": L }`, newest first. Each
-  entry carries `key`, `action` (`UPDATE`, `IMPORT` for applied import rows only, or `ROLLBACK`),
+  entry carries `key`, `action` (`UPDATE`, `IMPORT` for applied import rows only, `ROLLBACK`, or `RESET`),
   `actor`, ISO-8601 `timestamp`, `sourceFile`, secret-masked `oldValueMasked` /
   `newValueMasked` (`********` or `<unset>` for secrets, never raw), `restartRequired`, and
   `backupFileName`. Optional filters: exact `key`, case-insensitive `actor`, `sourceFile`, and
@@ -1109,7 +1132,7 @@ REST (secrets masked in every response):
   clamped to `>= 0`; a non-positive `limit` defaults to 50 and values above 200 are clamped to
   200. Unknown keys simply match no rows (empty page, never 404). Durable records live in
   `rxconfig/Server/configuration-catalog-audit.jsonl` (newest 2,000 retained).
-- `GET /services/configcatalog/audit/export?format=csv|json&key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK>&since=<iso>&until=<iso>`
+- `GET /services/configcatalog/audit/export?format=csv|json&key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK|RESET>&since=<iso>&until=<iso>`
   — **Admin only** (#9269; HTTP 403 fail-closed before any validation or read). Downloads every
   record matching the same filters as the audit list (no paging), newest first, with
   `Content-Disposition: attachment` and `Cache-Control: no-store`. `format=csv` (the default is
