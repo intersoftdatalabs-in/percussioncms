@@ -2145,6 +2145,24 @@ export function EditorHost({
       scheduleRefreshGenRef.current += 1;
     };
   }, []);
+  /**
+   * Per-create schedule guards for translation creates (#9502, peer of the
+   * #9471 AssemblyHost fix): each guard is captured BEFORE its own create
+   * POST starts and stored keyed by that create's resolved result object.
+   * TranslationsPanel awaits the create seam and only then fires onCreated
+   * with the same result object, so onCreated consumes exactly its own
+   * create's capture — overlapping creates (a create on item A still in
+   * flight while the author switches to B) can never validate against
+   * each other's guard (#9503 pattern). The guard reuses the schedule
+   * epoch above, which bumps on mode change and on unmount, plus the live
+   * item/mode mirrors, so a create that completes after unmount or after
+   * an item/mode switch is stale here. Entries are consumed on use (a
+   * per-result queue tolerates a seam resolving overlapping creates with
+   * the same result object), and a missing entry drops the landing.
+   */
+  const translationCreateGuardsRef = useRef<
+    Map<CreateTranslationsResult, Array<ScheduleContinuationGuard>>
+  >(new Map());
   const [incrementalApproveOpen, setIncrementalApproveOpen] = useState(false);
   const [incrementalApproveBusy, setIncrementalApproveBusy] = useState(false);
   const [incrementalApproved, setIncrementalApproved] = useState(false);
@@ -10283,7 +10301,23 @@ export function EditorHost({
           itemId={String(contentId)}
           loadVariants={loadTranslationVariants}
           loadLocaleCatalog={loadTranslationLocales}
-          createVariants={createTranslationVariants}
+          createVariants={async (body) => {
+            // Capture the schedule guard (item, mode, epoch) BEFORE the
+            // POST (#9502): onCreated fires after this seam resolves, so
+            // only a pre-POST capture can tell a create that completed
+            // after unmount/item/mode navigation (epoch bumped or live
+            // mirrors moved on) from one that completed while this item
+            // was still open. The capture is a per-invocation local, keyed
+            // below by THIS create's result, so an overlapping create on
+            // another item cannot overwrite it (#9503).
+            const guard = captureScheduleGuard(String(contentId));
+            const result = await createTranslationVariants(body);
+            const pending =
+              translationCreateGuardsRef.current.get(result) ?? [];
+            pending.push(guard);
+            translationCreateGuardsRef.current.set(result, pending);
+            return result;
+          }}
           onOpenVariant={(nextId) => {
             if (!nextId || nextId === contentId) {
               return;
@@ -10291,8 +10325,28 @@ export function EditorHost({
             switchOpenItem(nextId, mode === "view" ? "view" : "edit");
           }}
           onCreated={(result) => {
+            // Consume only THIS create's pre-POST capture (#9502): the
+            // seam keyed it by this result object, so a late landing from
+            // an earlier item/mode validates against its own (now stale)
+            // guard — never the current one — and is dropped BEFORE
+            // switchOpenItem can prompt/discard on the current item's
+            // drafts. No entry means no seam call owned this landing;
+            // drop rather than guess.
+            const pending = translationCreateGuardsRef.current.get(result);
+            const guard = pending?.shift();
+            if (pending != null && pending.length === 0) {
+              translationCreateGuardsRef.current.delete(result);
+            }
             const created = result.created ?? [];
             if (created.length !== 1 || !created[0]?.contentId) {
+              return;
+            }
+            // Drop a landing whose create completed after the host
+            // unmounted or moved to another item/mode (#9502): the guard
+            // was captured before the POST, so the unmount epoch bump /
+            // mode change / live item switch makes it stale here even
+            // though the live refs have since settled on fresh values.
+            if (guard == null || !isScheduleGuardCurrent(guard)) {
               return;
             }
             const nextId = created[0].contentId;
