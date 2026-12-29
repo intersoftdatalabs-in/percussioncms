@@ -61,7 +61,7 @@ export function ChildTableWidget({
       data-testid={`editor-child-table-${table.name}`}
       aria-label={table.displayName}
     >
-      <table className={styles.tableGrid}>
+      <table className={styles.tableGrid} aria-label={table.displayName}>
         <thead>
           <tr>
             {table.columns.map((column) => (
@@ -142,6 +142,7 @@ function ChildTableRow({
               <ChildTableCell
                 cellKey={key}
                 column={column}
+                rowIndex={rowIndex}
                 value={row.cells[column.name] ?? ""}
                 locked={locked || column.readOnly}
                 invalid={error != null}
@@ -194,6 +195,7 @@ function ChildTableRow({
 function ChildTableCell({
   cellKey,
   column,
+  rowIndex,
   value,
   locked,
   invalid,
@@ -203,6 +205,7 @@ function ChildTableCell({
 }: {
   cellKey: string;
   column: ChildTableModel["columns"][number];
+  rowIndex: number;
   value: string;
   locked: boolean;
   invalid?: boolean;
@@ -211,7 +214,9 @@ function ChildTableCell({
   onCell: (value: string) => void;
 }): React.ReactElement {
   const testId = `editor-field-${cellKey}`;
-  const label = `${column.label}`;
+  // Row number disambiguates repeated column labels in the editable grid
+  // (same convention as TableFieldWidget cells, #9374).
+  const label = `${column.label} ${rowIndex + 1}`;
   const shared = {
     className: `${styles.input} ${locked ? styles.readonly : ""}`,
     "data-testid": testId,

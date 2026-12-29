@@ -21,6 +21,7 @@ import {
   createCanvasMessage,
   injectCanvasSenderBridge,
   parseCanvasMessage,
+  resolveCanvasSenderBridgeTargetOrigin,
   type CanvasMessage,
 } from "../../../main/ts/visualCanvas";
 
@@ -977,6 +978,151 @@ describe("visualCanvas sender bridge (#9322)", () => {
             (entry.message as { type?: string }).type === "canvas/drop",
         ),
     ).toBe(false);
+    harness.dispose();
+  });
+
+  it("resolves a normalized http(s) target origin and fails closed otherwise (#9374)", () => {
+    expect(
+      resolveCanvasSenderBridgeTargetOrigin("https://host.example:8443/path?q=1"),
+    ).toBe("https://host.example:8443");
+    expect(resolveCanvasSenderBridgeTargetOrigin("http://localhost:3000/")).toBe(
+      "http://localhost:3000",
+    );
+    for (const invalid of [
+      "",
+      "   ",
+      "*",
+      "null",
+      "NULL",
+      "file:///tmp/preview.html",
+      "javascript:alert(1)",
+      "ftp://host.example",
+    ]) {
+      expect(resolveCanvasSenderBridgeTargetOrigin(invalid)).toBeNull();
+    }
+  });
+
+  it("replaces the injected bridge script when the slot catalog changes (#9374)", () => {
+    interface FakeScript {
+      attrs: Map<string, string>;
+      textContent: string;
+      removed: boolean;
+      setAttribute: (key: string, value: string) => void;
+      getAttribute: (key: string) => string | null;
+      remove: () => void;
+    }
+    const appended: FakeScript[] = [];
+    let current: FakeScript | null = null;
+    const fakeDoc = {
+      defaultView: {
+        location: { origin: "https://host.example" },
+        parent: { document: {} },
+      },
+      querySelector: (selector: string) =>
+        selector.includes("data-perc-canvas-sender-bridge") ? current : null,
+      createElement: () => {
+        const el: FakeScript = {
+          attrs: new Map<string, string>(),
+          textContent: "",
+          removed: false,
+          setAttribute(key: string, value: string) {
+            el.attrs.set(key, value);
+          },
+          getAttribute(key: string) {
+            return el.attrs.get(key) ?? null;
+          },
+          remove() {
+            el.removed = true;
+            if (current === el) {
+              current = null;
+            }
+          },
+        };
+        return el;
+      },
+      head: {
+        appendChild: (el: FakeScript) => {
+          appended.push(el);
+          current = el;
+        },
+      },
+    } as unknown as Document;
+
+    expect(
+      injectCanvasSenderBridge(fakeDoc, "https://host.example", [
+        { slotId: 1, name: "main" },
+      ]),
+    ).toBe(true);
+    const first = appended[0];
+    expect(injectCanvasSenderBridge(fakeDoc, "https://host.example", [
+      { slotId: 1, name: "main" },
+    ])).toBe(true);
+    expect(appended).toHaveLength(1);
+
+    expect(
+      injectCanvasSenderBridge(fakeDoc, "https://host.example", [
+        { slotId: 2, name: "sidebar" },
+      ]),
+    ).toBe(true);
+    expect(first.removed).toBe(true);
+    expect(appended).toHaveLength(2);
+    expect(appended[1].textContent).toContain('"slotId":2');
+  });
+
+  it("does not let a malformed host/inline-ack envelope settle or render feedback (#9374)", () => {
+    const previewDoc = createPreviewDoc(
+      `<h1 data-testid="title" data-assembly-field="displaytitle" ` +
+        `data-assembly-value="text" contenteditable="true">Alpha</h1>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const title = previewDoc.querySelector(
+      '[data-testid="title"]',
+    ) as HTMLElement;
+    title.textContent = "Beta";
+    title.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(harness.posted).toHaveLength(1);
+
+    const validAck = createCanvasMessage("host/inline-ack", {
+      fieldName: "displaytitle",
+      status: "saved",
+    });
+    const withPayload = (payload: unknown) => ({ ...validAck, payload });
+    const badEnvelopes: unknown[] = [
+      { ...validAck, channel: "other" },
+      { ...validAck, version: 2 },
+      { ...validAck, direction: "canvas->host" },
+      { ...validAck, type: "host/other" },
+      withPayload({ fieldName: "", status: "saved" }),
+      withPayload({ fieldName: "displaytitle", status: "pending" }),
+      withPayload({
+        fieldName: "displaytitle",
+        status: "saved",
+        contentId: 7,
+      }),
+      withPayload({ fieldName: "displaytitle", status: "saved", message: 9 }),
+      withPayload(null),
+      "not-an-object",
+    ];
+    for (const data of badEnvelopes) {
+      harness.dispatchMessage({
+        origin,
+        source: harness.hostWindow,
+        data,
+      });
+    }
+    expect(
+      previewDoc.querySelector('[data-testid="assembly-inline-ack"]'),
+    ).toBeNull();
+
+    // The pending value was not ack-settled, so a retry still posts.
+    title.textContent = "Gamma";
+    title.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(harness.posted).toHaveLength(2);
     harness.dispose();
   });
 });

@@ -3000,9 +3000,16 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       });
 
       await page.getByTestId("config-history-button").click();
-      await expect(page.getByTestId("config-history-table")).toBeVisible({ timeout: 20_000 });
-      await expect(page.getByTestId("config-history-table")).toContainText(initial);
-      await expect(page.getByTestId("config-history-table")).toContainText(firstEdited);
+      const historyTable = page.getByTestId("config-history-table");
+      await expect(historyTable).toBeVisible({ timeout: 20_000 });
+      await expect(historyTable).toContainText(initial);
+      await expect(historyTable).toContainText(firstEdited);
+      // Migrated to SimpleCatalogTable (#9374): named table + scoped columns.
+      await expect(historyTable).toHaveAttribute(
+        "aria-labelledby",
+        "config-history-heading",
+      );
+      expect(await historyTable.locator('thead th[scope="col"]').count()).toBe(6);
 
       // Identify the pre-first-edit snapshot through the masked history API itself.
       const debug = await page.evaluate(

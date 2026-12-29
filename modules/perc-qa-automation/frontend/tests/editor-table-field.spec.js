@@ -126,6 +126,13 @@ test.describe("React Content Editor table field", () => {
         "table",
         { timeout: 20_000 },
       );
+      // Grid a11y (#9374): labelled by the field label id + scoped headers.
+      const hoursTable = page.locator('[data-testid="editor-field-hours"]').locator("table");
+      await expect(hoursTable).toHaveAttribute(
+        "aria-labelledby",
+        "editor-field-label-hours",
+      );
+      expect(await hoursTable.locator('thead th[scope="col"]').count()).toBeGreaterThanOrEqual(2);
       await expect(page.locator('[data-testid="editor-field-sys_title"]')).toHaveAttribute(
         "data-editor-kind",
         "text",
