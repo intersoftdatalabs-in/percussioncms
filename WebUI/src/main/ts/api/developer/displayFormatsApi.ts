@@ -23,7 +23,11 @@ import {
   unwrapDisplayFormatList,
 } from "../displayFormatGuid";
 import { PATHS } from "../paths";
-import type { DisplayFormat, DisplayFormatColumn } from "./types";
+import type {
+  DisplayFormat,
+  DisplayFormatColumn,
+  DisplayFormatProperty,
+} from "./types";
 
 /**
  * Writable identity fields for POST/PUT /services/displayformats. Name is the
@@ -47,6 +51,11 @@ export type DisplayFormatWriteBody = Pick<
   columns?: DisplayFormatColumn[];
   /** Empty array is all communities. Omit to leave visibility unchanged. */
   allowedCommunities?: { guid?: string; name?: string }[];
+  /**
+   * Custom key/value properties. Omit to leave stored properties unchanged; when present
+   * (including an empty array) it replaces the custom set. Managed rows are ignored server-side.
+   */
+  properties?: DisplayFormatProperty[];
 };
 
 /** Jackson / JAXB root for DisplayFormat (UNWRAP_ROOT_VALUE on POST/PUT). */

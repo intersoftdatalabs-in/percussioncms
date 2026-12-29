@@ -24,6 +24,7 @@ import {
   displayFormatPersistTargetKey,
   displayFormatWriteBaseMeta,
   prepareDisplayFormatColumnsWrite,
+  prepareDisplayFormatPropertiesWrite,
 } from "../../../main/ts/developer/displayFormatSavePayload";
 
 const title: DisplayFormatColumn = {
@@ -64,6 +65,27 @@ describe("prepareDisplayFormatColumnsWrite", () => {
     expect(result.payload.sortedColumnNames).toBeUndefined();
     expect(result.payload.ascendingSort).toBe(true);
     expect(result.payload.descendingSort).toBe(false);
+  });
+});
+
+describe("prepareDisplayFormatPropertiesWrite", () => {
+  it("builds the wire properties payload with managed rows dropped", () => {
+    expect(
+      prepareDisplayFormatPropertiesWrite([
+        { propertyName: "  alpha ", propertyValue: "1" },
+        { propertyName: "sortColumn", propertyValue: "sys_title" },
+        { propertyName: "beta", propertyValues: ["x", "y"] },
+      ]),
+    ).toEqual({
+      properties: [
+        { propertyName: "alpha", propertyValue: "1" },
+        { propertyName: "beta", propertyValues: ["x", "y"] },
+      ],
+    });
+  });
+
+  it("is empty when there are no custom rows", () => {
+    expect(prepareDisplayFormatPropertiesWrite([])).toEqual({ properties: [] });
   });
 });
 

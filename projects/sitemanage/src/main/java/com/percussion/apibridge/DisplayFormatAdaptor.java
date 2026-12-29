@@ -26,6 +26,7 @@ import com.percussion.cms.objectstore.PSKey;
 import com.percussion.cms.objectstore.PSDFColumns;
 import com.percussion.cms.objectstore.PSDFMultiProperty;
 import com.percussion.cms.objectstore.PSDFProperties;
+import com.percussion.cms.objectstore.PSDFProperty;
 import com.percussion.cms.objectstore.PSDisplayColumn;
 import com.percussion.cms.objectstore.PSDisplayFormat;
 import com.percussion.cms.objectstore.PSProcessorProxy;
@@ -527,12 +528,15 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     copyBody.setDisplayName(label);
     copyBody.setDescription(source.getDescription());
     copyBody.setColumns(source.getColumns());
+    copyBody.setProperties(source.getProperties());
     copyBody.setSortedColumnNames(source.getSortedColumnNames());
     copyBody.setAllowedCommunities(source.getAllowedCommunities());
     copyBody.setValidForFolder(source.isValidForFolder());
     copyBody.setValidForViewsAndSearches(source.isValidForViewsAndSearches());
     copyBody.setValidForRelatedContent(source.isValidForRelatedContent());
-    applyWritableFields(nativeDf, copyBody);
+    // Copy is a preservation path: stored properties are carried verbatim, including legacy
+    // empty-valued rows the strict edited-row validation (create/update) rejects with 400.
+    applyWritableFields(nativeDf, copyBody, true);
     if (StringUtils.isNotBlank(source.getSortedColumnNames())) {
       nativeDf.setProperty(
           PSDisplayFormat.PROP_SORT_COLUMN,
@@ -1505,6 +1509,16 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
   }
 
   private void applyWritableFields(PSDisplayFormat nativeDf, DisplayFormat body) {
+    applyWritableFields(nativeDf, body, false);
+  }
+
+  /**
+   * @param preserveLegacyEmptyPropertyValues {@code true} only on the copy path, where stored
+   *     source properties are preserved verbatim (including legacy empty values); {@code false}
+   *     on create/update, where blank values are rejected (HTTP 400)
+   */
+  private void applyWritableFields(
+      PSDisplayFormat nativeDf, DisplayFormat body, boolean preserveLegacyEmptyPropertyValues) {
     if (nativeDf == null || body == null) {
       return;
     }
@@ -1519,7 +1533,198 @@ public class DisplayFormatAdaptor implements IDisplayFormatAdaptor {
     if (body.getAllowedCommunities() != null) {
       applyAllowedCommunities(nativeDf, body.getAllowedCommunities());
     }
+    applyDisplayFormatProperties(
+        nativeDf, body.getProperties(), preserveLegacyEmptyPropertyValues);
     applyUsageFlags(nativeDf, body);
+  }
+
+  /**
+   * Native property names managed through structured REST fields (allowed communities, default
+   * sort, and usage flags). The key/value {@code properties} editor only owns the remaining custom
+   * properties: rows naming one of these are ignored on write so a GET-echoed list cannot clobber
+   * the structured fields carried by the same PUT, and removing every custom row never removes a
+   * managed property. Keys are lowercase for case-insensitive matching ({@link Locale#ROOT}).
+   */
+  static final Set<String> MANAGED_PROPERTY_NAMES =
+      Set.of(
+          PSDisplayFormat.PROP_COMMUNITY.toLowerCase(Locale.ROOT),
+          PSDisplayFormat.PROP_SORT_COLUMN.toLowerCase(Locale.ROOT),
+          PSDisplayFormat.PROP_SORT_DIRECTION.toLowerCase(Locale.ROOT),
+          PSDisplayFormat.PROP_RELATEDCONTENT.toLowerCase(Locale.ROOT),
+          PSDisplayFormat.PROP_VIEWSANDSEARCHES.toLowerCase(Locale.ROOT),
+          PSDisplayFormat.PROP_FOLDER.toLowerCase(Locale.ROOT));
+
+  static boolean isManagedDisplayFormatProperty(String name) {
+    return name != null
+        && MANAGED_PROPERTY_NAMES.contains(name.trim().toLowerCase(Locale.ROOT));
+  }
+
+  /** One validated custom property row ready to write to the native format. */
+  private record PendingProperty(String name, List<String> values, String description) {}
+
+  /**
+   * Replace the custom (non-managed) key/value properties from the PUT/POST {@code properties}
+   * list. {@code null} leaves every stored property unchanged, so unrelated saves (label-only,
+   * columns-only, communities-only) preserve existing properties. A present list — including an
+   * empty one — replaces the custom set: stored custom properties absent from the list are
+   * removed, then each row is written ({@code propertyValues} when multi-valued, otherwise the
+   * single {@code propertyValue}). Managed rows are ignored (see {@link
+   * #MANAGED_PROPERTY_NAMES}); the structured fields in the same body own them. Blank or duplicate
+   * (case-insensitive) names, blank values, and over-length names/values are {@link
+   * IllegalArgumentException} (HTTP 400) and are validated before any stored property is touched.
+   *
+   * <p>On the copy path ({@code preserveLegacyEmptyPropertyValues}) stored source rows are
+   * preserved verbatim, so legacy empty-valued rows are carried over instead of failing the copy;
+   * name/uniqueness/length validation still applies. Create/update keeps the strict blank-value
+   * rejection.
+   */
+  static void applyDisplayFormatProperties(
+      PSDisplayFormat nativeDf, DisplayFormatPropertyList properties) {
+    applyDisplayFormatProperties(nativeDf, properties, false);
+  }
+
+  static void applyDisplayFormatProperties(
+      PSDisplayFormat nativeDf,
+      DisplayFormatPropertyList properties,
+      boolean preserveLegacyEmptyPropertyValues) {
+    if (nativeDf == null || properties == null) {
+      return;
+    }
+    List<PendingProperty> pending =
+        validateDisplayFormatProperties(properties, preserveLegacyEmptyPropertyValues);
+    removeStoredCustomProperties(nativeDf);
+    for (PendingProperty row : pending) {
+      writePendingProperty(nativeDf, row);
+    }
+  }
+
+  private static List<PendingProperty> validateDisplayFormatProperties(
+      DisplayFormatPropertyList properties, boolean preserveLegacyEmptyPropertyValues) {
+    List<PendingProperty> pending = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    for (DisplayFormatProperty dto : properties) {
+      PendingProperty row = validatePropertyRow(dto, seen, preserveLegacyEmptyPropertyValues);
+      if (row != null) {
+        pending.add(row);
+      }
+    }
+    return pending;
+  }
+
+  /** Returns {@code null} for null or managed rows; throws on invalid custom rows. */
+  private static PendingProperty validatePropertyRow(
+      DisplayFormatProperty dto, Set<String> seen, boolean preserveLegacyEmptyPropertyValues) {
+    if (dto == null) {
+      return null;
+    }
+    String name = requireValidCustomPropertyName(dto.getPropertyName(), seen);
+    if (name == null) {
+      return null;
+    }
+    return new PendingProperty(
+        name,
+        validatedPropertyValues(dto, name, preserveLegacyEmptyPropertyValues),
+        dto.getDescription());
+  }
+
+  /** Trimmed custom name, or {@code null} when the row names a managed property. */
+  private static String requireValidCustomPropertyName(String rawName, Set<String> seen) {
+    String name = rawName == null ? "" : rawName.trim();
+    if (isManagedDisplayFormatProperty(name)) {
+      return null;
+    }
+    if (name.isEmpty()) {
+      throw new IllegalArgumentException("property name is required");
+    }
+    if (name.length() > PSDFProperty.NAME_LENGTH) {
+      throw new IllegalArgumentException(
+          "property name must not exceed " + PSDFProperty.NAME_LENGTH + " characters");
+    }
+    if (!seen.add(name.toLowerCase(Locale.ROOT))) {
+      throw new IllegalArgumentException("duplicate property name: " + name);
+    }
+    return name;
+  }
+
+  private static List<String> validatedPropertyValues(
+      DisplayFormatProperty dto, String name, boolean preserveLegacyEmptyPropertyValues) {
+    List<String> values = new ArrayList<>();
+    if (dto.getPropertyValues() != null && !dto.getPropertyValues().isEmpty()) {
+      for (String value : dto.getPropertyValues()) {
+        if (value != null) {
+          values.add(value);
+        }
+      }
+    } else if (dto.getPropertyValue() != null) {
+      values.add(dto.getPropertyValue());
+    }
+    if (values.isEmpty() || values.stream().allMatch(String::isBlank)) {
+      if (!preserveLegacyEmptyPropertyValues) {
+        throw new IllegalArgumentException("property value is required for: " + name);
+      }
+      // Copy preservation: a legacy empty-valued row (or a valueless stored row) carries over as
+      // one empty value, matching the native API's one-empty-value allowance.
+      if (values.isEmpty()) {
+        values.add("");
+      }
+    }
+    for (String value : values) {
+      if (value.length() > PSDFProperty.VALUE_LENGTH) {
+        throw new IllegalArgumentException(
+            "property value must not exceed " + PSDFProperty.VALUE_LENGTH + " characters");
+      }
+    }
+    return values;
+  }
+
+  private static void removeStoredCustomProperties(PSDisplayFormat nativeDf) {
+    List<String> storedNames = new ArrayList<>();
+    Iterator<PSDFMultiProperty> stored = nativeDf.getProperties();
+    if (stored != null) {
+      while (stored.hasNext()) {
+        PSDFMultiProperty prop = stored.next();
+        if (prop != null && prop.getName() != null) {
+          storedNames.add(prop.getName());
+        }
+      }
+    }
+    for (String storedName : storedNames) {
+      if (!isManagedDisplayFormatProperty(storedName)) {
+        nativeDf.removeProperty(storedName);
+      }
+    }
+  }
+
+  private static void writePendingProperty(PSDisplayFormat nativeDf, PendingProperty row) {
+    nativeDf.setProperty(row.name(), row.values().get(0));
+    for (int i = 1; i < row.values().size(); i++) {
+      nativeDf.setProperty(row.name(), row.values().get(i), true);
+    }
+    if (StringUtils.isNotBlank(row.description())) {
+      PSDFMultiProperty written = findNativeProperty(nativeDf, row.name());
+      if (written != null) {
+        // PSMultiValuedProperty.setDescription propagates to the contained PSDFProperty rows —
+        // the rows are what toXml/toDbXml persist, so the description survives save/reload.
+        written.setDescription(row.description().trim());
+      }
+    }
+  }
+
+  static PSDFMultiProperty findNativeProperty(PSDisplayFormat nativeDf, String name) {
+    if (nativeDf == null || StringUtils.isBlank(name)) {
+      return null;
+    }
+    Iterator<PSDFMultiProperty> props = nativeDf.getProperties();
+    if (props == null) {
+      return null;
+    }
+    while (props.hasNext()) {
+      PSDFMultiProperty prop = props.next();
+      if (prop != null && name.trim().equalsIgnoreCase(prop.getName())) {
+        return prop;
+      }
+    }
+    return null;
   }
 
   /**

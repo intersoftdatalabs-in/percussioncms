@@ -140,6 +140,38 @@ function unwrapDisplayFormat(text) {
   return parsed.DisplayFormat || parsed;
 }
 
+const MANAGED_PROPERTY_NAMES = new Set([
+  "sys_community",
+  "sortcolumn",
+  "sortdirection",
+  "folders",
+  "viewsandsearches",
+  "relatedcontent",
+]);
+
+function customPropertiesOf(detail) {
+  const props = detail && detail.properties;
+  let rows = [];
+  if (Array.isArray(props)) {
+    rows = props;
+  } else if (props && typeof props === "object") {
+    const wrapped = props.DisplayFormatProperty;
+    if (Array.isArray(wrapped)) {
+      rows = wrapped;
+    } else if (wrapped && typeof wrapped === "object") {
+      rows = [wrapped];
+    } else if ("propertyName" in props) {
+      rows = [props];
+    }
+  }
+  return rows.filter(
+    (row) =>
+      row &&
+      typeof row.propertyName === "string" &&
+      !MANAGED_PROPERTY_NAMES.has(row.propertyName.trim().toLowerCase()),
+  );
+}
+
 function columnsOf(detail) {
   const cols = detail && detail.columns;
   if (Array.isArray(cols)) {
@@ -332,6 +364,188 @@ test.describe("Developer display format column properties and usage flags (#8347
       await expect(page.locator('[data-testid="developer-df-usage-related"]')).toBeChecked();
       await proofScreenshot(page, "issue-8347-display-format-usage-flags.png");
 
+    } catch (e) {
+      primaryErr = e;
+    } finally {
+      try {
+        if (created) {
+          const del = await inPageJson(
+            page,
+            `/Rhythmyx/services/displayformats/${encodeURIComponent(formatName)}`,
+            "DELETE",
+          );
+          expect(
+            del.status,
+            `DELETE cleanup should be 204 (got ${del.status}): ${del.text}`,
+          ).toBe(204);
+
+          await openDisplayFormatsCatalog(page);
+          await expect(
+            page.locator(
+              catalogOpenByExactName("developer-df-open", "data-df-name", formatName),
+            ),
+          ).toHaveCount(0);
+        }
+      } catch (e) {
+        primaryErr = primaryErr || e;
+      }
+    }
+    if (primaryErr) {
+      throw primaryErr;
+    }
+
+    assertConsoleClean(pageErrors, consoleErrors);
+  });
+
+  test("surfaces invalid folder fields and edits custom properties (#9409)", async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    const { pageErrors, consoleErrors } = attachConsoleGuards(page);
+
+    const formatName = uniqueDisplayFormatName("qa9409p");
+    let created = false;
+    let primaryErr = null;
+    try {
+      await loginAsAdmin(page);
+      await openDisplayFormatsCatalog(page);
+
+      const create = await inPageJson(page, "/Rhythmyx/services/displayformats", "POST", {
+        DisplayFormat: {
+          name: formatName,
+          internalName: formatName,
+          label: `${formatName} label`,
+          displayName: `${formatName} label`,
+          description: "qa9409 properties editor",
+          validForFolder: true,
+          columns: [
+            {
+              source: "sys_title",
+              displayName: "Title",
+              position: 0,
+              renderType: "Text",
+              width: 200,
+              categorized: false,
+            },
+            {
+              source: "sys_folderid",
+              displayName: "Folder",
+              position: 1,
+              renderType: "Text",
+              width: 120,
+              categorized: false,
+            },
+          ],
+        },
+      });
+      expect(
+        create.status,
+        `POST create should be 201 (got ${create.status}): ${create.text}`,
+      ).toBe(201);
+      created = true;
+
+      const afterCreate = unwrapDisplayFormat(create.text);
+      expect(afterCreate.validForFolder).toBe(true);
+      expect(String(afterCreate.invalidFolderFieldNames || "")).toContain("sys_folderid");
+
+      await openCreatedDetail(page, formatName);
+      await page.locator('[data-testid="developer-df-tab-general"]').click();
+
+      // Folder-valid format with invalid folder fields shows the warning naming them.
+      const warning = page.locator('[data-testid="developer-df-invalid-folder-warning"]');
+      await expect(warning).toBeVisible({ timeout: 20_000 });
+      await expect(
+        page.locator('[data-testid="developer-df-invalid-folder-names"]'),
+      ).toContainText("sys_folderid");
+      await expect(page.locator('[data-testid="developer-df-properties-empty"]')).toBeVisible();
+
+      // Add a custom property under the edit lock and save it from its section.
+      await page.locator('[data-testid="developer-df-lock-edit"]').click();
+      await page.locator('[data-testid="developer-df-property-add"]').click();
+      await page.locator('[data-testid="developer-df-property-name-0"]').fill("qa9409key");
+      await page.locator('[data-testid="developer-df-property-value-0"]').fill("qa9409value");
+      await proofScreenshot(page, "issue-9409-display-format-properties.png");
+
+      const propsPut = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PUT" &&
+          /\/services\/displayformats\/[^/?]+/.test(response.url()),
+      );
+      await page.locator('[data-testid="developer-df-properties-save"]').click();
+      const propsResponse = await propsPut;
+      expect(propsResponse.status(), await propsResponse.text()).toBe(200);
+
+      let detail = unwrapDisplayFormat(
+        (
+          await inPageJson(
+            page,
+            `/Rhythmyx/services/displayformats/${encodeURIComponent(formatName)}`,
+            "GET",
+          )
+        ).text,
+      );
+      let customs = customPropertiesOf(detail);
+      expect(customs).toHaveLength(1);
+      expect(customs[0].propertyName).toBe("qa9409key");
+      expect(customs[0].propertyValue).toBe("qa9409value");
+
+      // An unrelated label save (lock Save) must preserve the stored custom property.
+      await openCreatedDetail(page, formatName);
+      await page.locator('[data-testid="developer-df-tab-general"]').click();
+      await expect(page.locator('[data-testid="developer-df-property-name-0"]')).toHaveValue(
+        "qa9409key",
+      );
+      await expect(page.locator('[data-testid="developer-df-property-value-0"]')).toHaveValue(
+        "qa9409value",
+      );
+      await page.locator('[data-testid="developer-df-lock-edit"]').click();
+      await page.locator('[data-testid="developer-df-label"]').fill(`${formatName} renamed`);
+      const labelPut = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PUT" &&
+          /\/services\/displayformats\/[^/?]+/.test(response.url()),
+      );
+      await page.locator('[data-testid="developer-df-lock-save"]').click();
+      const labelResponse = await labelPut;
+      expect(labelResponse.status(), await labelResponse.text()).toBe(200);
+
+      detail = unwrapDisplayFormat(
+        (
+          await inPageJson(
+            page,
+            `/Rhythmyx/services/displayformats/${encodeURIComponent(formatName)}`,
+            "GET",
+          )
+        ).text,
+      );
+      customs = customPropertiesOf(detail);
+      expect(customs).toHaveLength(1);
+      expect(customs[0].propertyValue).toBe("qa9409value");
+
+      // Removing the row and saving the section clears the custom property.
+      await openCreatedDetail(page, formatName);
+      await page.locator('[data-testid="developer-df-tab-general"]').click();
+      await page.locator('[data-testid="developer-df-lock-edit"]').click();
+      await page.locator('[data-testid="developer-df-property-remove-0"]').click();
+      const removePut = page.waitForResponse(
+        (response) =>
+          response.request().method() === "PUT" &&
+          /\/services\/displayformats\/[^/?]+/.test(response.url()),
+      );
+      await page.locator('[data-testid="developer-df-properties-save"]').click();
+      const removeResponse = await removePut;
+      expect(removeResponse.status(), await removeResponse.text()).toBe(200);
+
+      detail = unwrapDisplayFormat(
+        (
+          await inPageJson(
+            page,
+            `/Rhythmyx/services/displayformats/${encodeURIComponent(formatName)}`,
+            "GET",
+          )
+        ).text,
+      );
+      expect(customPropertiesOf(detail)).toHaveLength(0);
     } catch (e) {
       primaryErr = e;
     } finally {

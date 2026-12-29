@@ -15,7 +15,7 @@ and column catalog). Admins can **create** a user display format, **delete** a
 selected user format, **add**, **remove**, and **reorder columns**, edit each column's
 **label**, **render type**, **width**, and **categorized** state, set the
 **default sort column and direction**, **set a label**, **set or clear the description**, edit
-**usage flags**, and set **allowed communities** on a **user** format from this chrome. The **name** is required, must be unique
+**usage flags**, edit **custom key/value properties**, and set **allowed communities** on a **user** format from this chrome. The **name** is required, must be unique
 (case-insensitive), and must not contain spaces, wildcards (`*` / `%`), or path
 characters. Name changes only through the **Rename display format** section on the
 General tab (`POST /services/displayformats/{idOrName}/rename`); PUT never renames.
@@ -33,7 +33,7 @@ header and sticky **Edit / Save / Cancel** toolbar with an interactive
 lock-status icon (hover for lock user and time, click for a toast with lock
 user, lock time, and last-save timestamp):
 
-- **General** — internal name, label/description (with inline **Set label** / **Set description**), usage-flag checkboxes (**Folders**, **Views & searches**, **Related content**), and display options.
+- **General** — internal name, label/description (with inline **Set label** / **Set description**), usage-flag checkboxes (**Folders**, **Views & searches**, **Related content**) with an invalid-folder-fields warning when applicable, custom key/value **Properties**, and display options.
 - **Columns** — column list, ordering, per-column **Column label**, **Render type** (**Text**, **Number**, **Date**, **Image**), a read-only **Data type** indicator, **Width**, **Categorized** (**Flat** / **Categorized**, stored as numeric `groupingType` **0** / **1**), and default sort column/direction.
 - **Communities** — allowed communities selection (All communities toggle plus dual-list **Available** / **Selected** slush-bucket picker).
 - **Security** — Object ACL permissions.
@@ -92,8 +92,8 @@ match the current filter"; clearing the box restores the full list.
    nothing.
 3. Confirm. The copy opens in the detail editor immediately. The copy carries the
    source label (or the new name when the source label equals its name), description,
-   columns and per-column properties, default sort, allowed communities, and usage
-   flags. The source is neither locked nor modified. Duplicate name is **409**
+   columns and per-column properties, default sort, allowed communities, usage
+   flags, and custom key/value properties. The source is neither locked nor modified. Duplicate name is **409**
    (shown in the dialog), invalid name is **400**, missing source is **404**, and a
    non-Admin session is **403**.
 4. On the **General** tab, **Rename display format** changes a **user** format's
@@ -162,6 +162,41 @@ match the current filter"; clearing the box restores the full list.
    and leave the stored values unchanged.
 3. **Cancel** discards unsaved flag edits and returns the checkboxes to the
    stored values. Packaged formats stay read-only.
+
+## Product path — custom properties and folder field warning
+
+1. On the **General** tab of a user format, the **Properties** section lists the
+   format's custom key/value properties (`properties`). Click **Edit** to unlock
+   them: **Add property** adds a row, each row's name and value can be edited,
+   and **Remove** deletes a row. Click **Save properties** (or the toolbar
+   **Save**) to persist. A following
+   `GET /services/displayformats/{name}` returns the saved rows in `properties`
+   (`propertyName` plus `propertyValue`, or `propertyValues` for multi-valued
+   rows). Removing every row and saving clears the custom properties.
+2. Property names must be unique (case-insensitive) and non-blank, and every row
+   needs a value; otherwise the editor shows that each property needs a unique
+   name and a value and **Save properties** stays disabled. The server rejects
+   the same shapes with **400**; a non-Admin session is **403**.
+3. Managed settings are not edited here: communities (`sys_community`), default
+   sort (`sortColumn` / `sortDirection`), and usage flags (`folders`,
+   `ViewsAndSearches`, `RelatedContent`) keep their own sections. They are not
+   shown as property rows, and sending them inside `properties` does not change
+   them — the structured fields in the same request own them.
+4. Saves that do not touch properties omit `properties` and leave the stored
+   custom properties unchanged (for example **Save label**, **Save description**,
+   **Save columns**, and **Save communities**). Omitting `properties` on PUT
+   preserves them; sending `properties` (including an empty array) replaces the
+   custom set. Copying a format carries its custom properties to the copy.
+5. When a format is valid for folders (`validForFolder`) and the server reports
+   fields that cannot be used in folder display formats, the **Usage flags**
+   section shows a warning listing those field names from
+   `invalidFolderFieldNames` (for example `sys_folderid`, `sys_siteid`). The
+   warning is read-only guidance from the server value; it hides again when
+   **Folders** is unchecked. Packaged formats show properties as read-only text.
+
+Covered by
+`modules/perc-qa-automation/frontend/tests/developer-display-format-properties.spec.js`
+(`npm run test:surface -- --path tests/developer-display-format-properties.spec.js`).
 
 ## Product path — detail identity readback
 
@@ -257,6 +292,13 @@ unchanged. See [Users, roles & security](id:admin-users-roles).
   no stored override, GET derives the flags from columns the same way
   Workbench computes them; once saved, the explicit values persist until
   changed again.
+- Custom properties (`properties`) are replaced only when a PUT/POST body
+  carries `properties`. Omitting it preserves the stored set; an empty array
+  clears custom properties but never the managed community, sort, or usage
+  properties. Managed rows sent inside `properties` are ignored on write.
+- `invalidFolderFieldNames` is read-only server output (a comma-separated list
+  such as `sys_folderid, sys_siteid`); the editor surfaces it as a warning when
+  the format is valid for folders and ignores it on write.
 
 ## REST
 
@@ -273,6 +315,7 @@ The chrome calls:
 | Save columns | `PUT /services/displayformats/{idOrName}` (`columns` replaces the list including `displayName`, `renderType`, `width`, `categorized`, and numeric `groupingType` (**0** = Flat, **1** = Categorized; `categorized` is authoritative on save and `groupingType` mirrors it on read — the editor sends both in sync; the `*Type` data-type flags are derived from `renderType`); `sortedColumnNames` persists default sort — with `columns` uses that column's `ascendingSort`; without `columns` matches the stored list) |
 | Save usage flags | `PUT /services/displayformats/{idOrName}` (`validForFolder`, `validForViewsAndSearches`, `validForRelatedContent`; omit a flag to leave its stored state unchanged) |
 | Save communities | `PUT /services/displayformats/{idOrName}` (`allowedCommunities` array; empty array is all communities) |
+| Save properties | `PUT /services/displayformats/{idOrName}` (`properties` array of `{propertyName, propertyValue}` or `{propertyName, propertyValues}`; present replaces the custom set, empty array clears custom properties, omitted preserves them; managed rows `sys_community` / `sortColumn` / `sortDirection` / `folders` / `ViewsAndSearches` / `RelatedContent` are ignored here and owned by their structured fields; duplicate or blank names and blank values are **400**) |
 | Copy | `POST /services/displayformats/{idOrName}/copy` (Jackson root `DisplayFormatCopy` with the new `name`; `200` with created copy, `400` invalid name, `403` non-Admin, `404` missing source, `409` duplicate) |
 | Rename | `POST /services/displayformats/{idOrName}/rename` (Jackson root `DisplayFormatRename` with the new `name`; `200` with renamed format, `400` invalid name, `403` non-Admin or packaged/system format, `404` missing source, `409` duplicate or design lock) |
 | Delete | `DELETE /services/displayformats/{idOrName}` (`204` on success) |

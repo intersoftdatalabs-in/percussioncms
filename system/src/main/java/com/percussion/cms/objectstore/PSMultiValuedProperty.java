@@ -113,6 +113,29 @@ public abstract class PSMultiValuedProperty extends PSCmsProperty {
       m_props = new PSDbComponentCollection(m_props.getMemberClass());
       m_props.fromXml(src, nodeName);
     }
+    syncDescriptionFromChildren();
+  }
+
+  /**
+   * Copies the first non-blank child-row description into the wrapper field after an XML load.
+   * The description is persisted on the contained rows (see class doc), so a wrapper rebuilt from
+   * XML would otherwise report an empty description even though the rows carry one. Direct field
+   * assignment keeps the loaded state unmodified.
+   */
+  private void syncDescriptionFromChildren() {
+    if (null == m_props) {
+      return;
+    }
+    // The collection was just replaced by the load; drop any stale wrapper-only value.
+    m_strDescription = "";
+    Iterator<PSCmsProperty> it = m_props.iterator();
+    while (it.hasNext()) {
+      String childDescription = it.next().getDescription();
+      if (childDescription != null && !childDescription.isEmpty()) {
+        m_strDescription = childDescription;
+        return;
+      }
+    }
   }
 
   /**
@@ -206,16 +229,72 @@ public abstract class PSMultiValuedProperty extends PSCmsProperty {
     if (null == values) throw new IllegalArgumentException("Values array cannot be null.");
 
     for (int i = 0; i < values.length; i++) {
-      if (null != values[i] && !contains(values[i]))
-        m_props.add(createProperty(getName(), values[i]));
+      if (null != values[i] && !contains(values[i])) {
+        PSCmsProperty child = createProperty(getName(), values[i]);
+        // A description assigned before values were added must reach the new row: rows are the
+        // persisted unit, so a wrapper-only description would be lost on save/reload.
+        if (m_strDescription != null && !m_strDescription.isEmpty()) {
+          child.setDescription(m_strDescription);
+        }
+        m_props.add(child);
+      }
     }
   }
 
   /**
    * Construction-safe description assignment without overridable {@link #setDescription(String)}.
+   * Also propagates to any contained rows added before this call (see {@link
+   * #setDescription(String)}).
    */
   protected final void applyDescription(String desc) {
     m_strDescription = (desc == null) ? "" : desc;
+    propagateDescriptionToChildren(m_strDescription);
+  }
+
+  /**
+   * Returns the wrapper description, falling back to the first non-blank contained-row
+   * description. Rows loaded from the database/XML carry the description while the wrapper field
+   * starts empty, so the fallback keeps the persisted description readable after reload.
+   */
+  @Override
+  public String getDescription() {
+    String description = super.getDescription();
+    if (description != null && !description.isEmpty()) {
+      return description;
+    }
+    if (m_props != null) {
+      Iterator<PSCmsProperty> it = m_props.iterator();
+      while (it.hasNext()) {
+        String childDescription = it.next().getDescription();
+        if (childDescription != null && !childDescription.isEmpty()) {
+          return childDescription;
+        }
+      }
+    }
+    return description == null ? "" : description;
+  }
+
+  /**
+   * Sets the description on the wrapper <em>and</em> on every contained row. Serialization
+   * ({@link #toXml(Document)} / {@link #toDbXml}) delegates to the contained rows, so setting the
+   * description only on the wrapper silently loses it on save/reload. Clearing ({@code null} or
+   * empty) likewise clears every row.
+   */
+  @Override
+  public void setDescription(String value) {
+    super.setDescription(value);
+    propagateDescriptionToChildren(value == null ? "" : value);
+  }
+
+  /** Applies {@code description} to every contained row; no-op before the collection exists. */
+  private void propagateDescriptionToChildren(String description) {
+    if (m_props == null) {
+      return;
+    }
+    Iterator<PSCmsProperty> it = m_props.iterator();
+    while (it.hasNext()) {
+      it.next().setDescription(description);
+    }
   }
 
   /**

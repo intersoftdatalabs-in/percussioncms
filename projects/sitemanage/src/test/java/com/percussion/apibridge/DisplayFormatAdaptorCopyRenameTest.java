@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -140,6 +141,50 @@ class DisplayFormatAdaptorCopyRenameTest {
     assertEquals("Source Label", source.getDisplayName());
     assertEquals("CopyFmt", out.getName());
     assertEquals("Source Label", out.getLabel());
+  }
+
+  /**
+   * Round-2 erlang-fix (#9458): copy is a preservation path. A stored legacy property with an
+   * empty value is valid in the native API, so copying its format must succeed and carry the
+   * row verbatim instead of failing with the strict edited-row blank-value 400 that
+   * create/update apply.
+   */
+  @Test
+  void copy_formatWithLegacyEmptyValuedProperty_succeedsAndPreservesProperties() throws Exception {
+    PSDisplayFormat source = nativeDisplayFormat(42, "SrcFmt");
+    source.setProperty("legacyKey", "");
+    source.setProperty("normalKey", "normalValue");
+    when(designWs.findDisplayFormat(eq("SrcFmt"))).thenReturn(source);
+
+    PSDisplayFormat created = nativeDisplayFormat(99, "CopyFmt");
+    when(designWs.createDisplayFormats(eq(List.of("CopyFmt")), eq("test-session"), eq("Admin")))
+        .thenReturn(List.of(created));
+
+    DisplayFormat out = adaptor.copyDisplayFormat("SrcFmt", "CopyFmt");
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<PSDisplayFormat>> saved = ArgumentCaptor.forClass(List.class);
+    verify(designWs)
+        .saveDisplayFormats(saved.capture(), eq(true), eq("test-session"), eq("Admin"));
+    PSDisplayFormat persisted = saved.getValue().get(0);
+    assertTrue(persisted.hasProperty("legacyKey"));
+    assertEquals("", persisted.getPropertyValue("legacyKey"));
+    assertEquals("normalValue", persisted.getPropertyValue("normalKey"));
+
+    assertNotNull(out);
+    assertNotNull(out.getProperties());
+    boolean sawLegacy = false;
+    for (var prop : out.getProperties()) {
+      if ("legacyKey".equals(prop.getPropertyName())) {
+        sawLegacy = true;
+        assertEquals("", prop.getPropertyValue());
+      }
+    }
+    assertTrue(sawLegacy);
+
+    // Source stays untouched.
+    assertEquals("", source.getPropertyValue("legacyKey"));
+    assertEquals("normalValue", source.getPropertyValue("normalKey"));
   }
 
   @Test

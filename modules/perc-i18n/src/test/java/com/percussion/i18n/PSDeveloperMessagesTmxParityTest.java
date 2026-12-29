@@ -2546,13 +2546,14 @@ public class PSDeveloperMessagesTmxParityTest {
     List<String> scope = resolveBatch4Scope8932(segsByTuid.keySet());
     assertTrue(
         scope.size() >= 667,
-        "Expected at least 667 C Developer keys (571 missing-all + 96 already complete), got "
+        "Expected at least 667 C Developer keys (573 missing-all + 96 already complete), got "
             + scope.size());
     assertEquals(
-        571,
+        573,
         resolveBatch4BackfilledScope8932(segsByTuid.keySet()).size(),
-        "Expected exactly 571 Batch 4 C backfilled keys (667 C scope minus 96 pre-existing;"
-            + " 570 from #8932 plus Catalog... added complete by #9128)");
+        "Expected exactly 573 Batch 4 C backfilled keys (669 C scope minus 96 pre-existing;"
+            + " 570 from #8932 plus Catalog... added complete by #9128 plus Custom properties"
+            + " hint and Could not save display format properties added complete by #9409)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {
@@ -3129,12 +3130,13 @@ public class PSDeveloperMessagesTmxParityTest {
         "Expected at least 439 M-Q Developer keys (374 missing-all + 65 already complete), got "
             + scope.size());
     assertEquals(
-        377,
+        378,
         resolveBatch5BackfilledScope8933(segsByTuid.keySet()).size(),
-        "Expected exactly 377 Batch 5 M-Q backfilled keys (439 M-Q scope minus 65 pre-existing;"
+        "Expected exactly 378 Batch 5 M-Q backfilled keys (440 M-Q scope minus 65 pre-existing;"
             + " 372 from #8933 plus Parent category added complete by #9304 plus Max results"
             + " validation added complete by #9359 plus Override system jQuery, Override system"
-            + " jQuery UI, and Protocol validation added complete by #9407)");
+            + " jQuery UI, and Protocol validation added complete by #9407 plus No custom"
+            + " properties added complete by #9409)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {
@@ -3767,11 +3769,11 @@ public class PSDeveloperMessagesTmxParityTest {
         "Expected at least 594 R-S Developer keys (522 missing-all + 72 already complete), got "
             + scope.size());
     assertEquals(
-        530,
+        531,
         resolveBatchRsBackfilledScope8934(segsByTuid.keySet()).size(),
-        "Expected exactly 530 Batch 5 R-S backfilled keys (522 from #8934 plus Stored-as-text"
+        "Expected exactly 531 Batch 5 R-S backfilled keys (522 from #8934 plus Stored-as-text"
             + " injection hint added complete by #9407 plus seven extension resource/restore"
-            + " keys added complete by #9408)");
+            + " keys added complete by #9408 plus Save properties added complete by #9409)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {
