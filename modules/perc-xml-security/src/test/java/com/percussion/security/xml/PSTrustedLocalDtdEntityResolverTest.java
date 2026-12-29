@@ -194,10 +194,10 @@ class PSTrustedLocalDtdEntityResolverTest {
   @Test
   void resolverServesSymlinkResolvingInsideTrustedDirectory() throws Exception {
     // #9499 control: a link inside the trusted directory resolving to a real file also inside
-    // is served. The current contract returns the normalized (link) path from allowedFile —
-    // returning the real path instead was tried for TOCTOU hardening and reverted: it changes
-    // the InputSource system id to the canonical URI, which blocks relative sibling includes
-    // under a symlinked trusted root. See the residual filed from this change.
+    // is served. #9518 decoupled the two paths: the opened path is the resolved (real) target
+    // while the InputSource system id keeps the logical (link) URI, so relative sibling
+    // includes still resolve against the logical base. See
+    // resolverOpensResolvedTargetWhileKeepingLogicalSystemId.
     Path real = writeDtd(trustedDir, "real-inside.dtd", "<!-- inside -->");
     Path alias = createSymbolicLinkOrAbort(trustedDir.resolve("alias-inside.dtd"), real);
     PSTrustedLocalDtdEntityResolver resolver = new PSTrustedLocalDtdEntityResolver(trustedDir);
@@ -210,7 +210,52 @@ class PSTrustedLocalDtdEntityResolverTest {
 
     Path resolved = resolver.resolveTrustedFile("alias-inside.dtd");
     assertNotNull(resolved);
-    assertEquals(alias.toAbsolutePath().normalize(), resolved);
+    assertEquals(real.toRealPath(), resolved);
+  }
+
+  @Test
+  void resolverOpensResolvedTargetWhileKeepingLogicalSystemId() throws Exception {
+    // #9518 acceptance (3): the served/opened path is the resolved target, with no link
+    // re-resolution at open time -- swapping the alias to point elsewhere after resolution
+    // cannot redirect the already-resolved path, and a fresh resolution of the swapped alias
+    // fails closed. The system id meanwhile stays the logical alias URI the caller supplied.
+    Path real = writeDtd(trustedDir, "real-target.dtd", "<!-- real target -->");
+    Path alias = createSymbolicLinkOrAbort(trustedDir.resolve("alias-target.dtd"), real);
+    Path evil = writeDtd(outsideDir, "evil.dtd", "<!-- evil -->");
+    PSTrustedLocalDtdEntityResolver resolver = new PSTrustedLocalDtdEntityResolver(trustedDir);
+
+    Path openedPath = resolver.resolveTrustedFile("alias-target.dtd");
+    assertNotNull(openedPath);
+    assertEquals(real.toRealPath(), openedPath);
+
+    InputSource source = resolver.resolveEntity(null, alias.toUri().toString());
+    assertEquals(alias.toAbsolutePath().normalize().toUri().toString(), source.getSystemId());
+    assertEquals("<!-- real target -->", readRemaining(source));
+
+    // Re-point the alias at an outside file: the previously resolved (real) path still
+    // denotes the original target, so reading it cannot observe the swap.
+    Files.delete(alias);
+    createSymbolicLinkOrAbort(alias, evil);
+    assertEquals("<!-- real target -->", Files.readString(openedPath, StandardCharsets.UTF_8));
+    assertNull(resolver.resolveTrustedFile("alias-target.dtd"));
+    assertEquals("", readRemaining(resolver.resolveEntity(null, "alias-target.dtd")));
+  }
+
+  @Test
+  void resolverBlocksUncIdentifierLexicallyBeforeProbing() throws Exception {
+    // Codex [P1] on #9518: a Windows UNC identifier must be rejected by the lexical
+    // containment pre-check, before any filesystem probe of the caller-supplied path --
+    // probing it could initiate an outbound SMB connection (and authentication) to an
+    // attacker-chosen share. On non-Windows platforms the same identifier is a relative
+    // name that resolves to a missing file below the trusted directory, so the blocked
+    // outcome asserted here is portable; the no-probe ordering is pinned by construction
+    // in allowedFile (lexical check before Files.isRegularFile on the candidate).
+    writeDtd(trustedDir, "inside.dtd", "<!-- inside -->");
+    PSTrustedLocalDtdEntityResolver resolver = new PSTrustedLocalDtdEntityResolver(trustedDir);
+
+    String unc = "\\\\attacker.invalid\\share\\evil.dtd";
+    assertEquals("", readRemaining(resolver.resolveEntity(null, unc)));
+    assertNull(resolver.resolveTrustedFile(unc));
   }
 
   @Test
@@ -269,6 +314,68 @@ class PSTrustedLocalDtdEntityResolverTest {
     builder.setErrorHandler(handler);
     builder.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
     assertTrue(handler.errors.isEmpty(), "expected clean validation, got: " + handler.errors);
+  }
+
+  private Path writeMainDtdWithSiblingInclude(Path dir) throws Exception {
+    writeDtd(
+        dir,
+        "sys_BasicObjects.dtd",
+        "<!ELEMENT root (child)>\n<!ELEMENT child (#PCDATA)>\n");
+    return writeDtd(
+        dir,
+        "main.dtd",
+        "<!ENTITY % BasicObjects SYSTEM \"sys_BasicObjects.dtd\">\n%BasicObjects;\n");
+  }
+
+  private void assertBuilderValidates(Path trustedRoot, Path mainDtd) throws Exception {
+    String xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            + "<!DOCTYPE root SYSTEM \""
+            + mainDtd.toUri()
+            + "\">\n<root><child>ok</child></root>\n";
+
+    DocumentBuilder builder =
+        PSSecureXMLUtils.getTrustedLocalDtdDocumentBuilder(
+            PSXmlSecurityOptions.secureWithTrustedLocalDtd(trustedRoot));
+    CollectingErrorHandler handler = new CollectingErrorHandler();
+    builder.setErrorHandler(handler);
+    builder.parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+    assertTrue(handler.errors.isEmpty(), "expected clean validation, got: " + handler.errors);
+  }
+
+  @Test
+  void trustedBuilderValidatesSiblingIncludeUnderSymlinkedTrustedRoot() throws Exception {
+    // #9518 acceptance (2): the trusted root itself is reached through a symlink (the
+    // macOS /var -> /private/var shape). The main DTD is referenced by its logical
+    // (through-the-link) URI; opening its resolved target must not change the system-id
+    // base, so the relative sibling include still validates. This fails if resolveEntity
+    // sets the system id to the real (canonical) path without also accepting
+    // canonical-form identifiers.
+    Path linkRoot = createSymbolicLinkOrAbort(outsideDir.resolve("trusted-link"), trustedDir);
+    writeMainDtdWithSiblingInclude(trustedDir);
+
+    PSTrustedLocalDtdEntityResolver resolver = new PSTrustedLocalDtdEntityResolver(linkRoot);
+    assertTrue(
+        readRemaining(resolver.resolveEntity(null, "sys_BasicObjects.dtd")).contains("child"));
+
+    assertBuilderValidates(linkRoot, linkRoot.resolve("main.dtd"));
+  }
+
+  @Test
+  void trustedBuilderValidatesCanonicalDtdUnderSymlinkedTrustedRoot() throws Exception {
+    // #9518: identifiers supplied in canonical (real) form under a symlinked trusted root
+    // are accepted -- containment is re-checked in real space -- while their relative
+    // sibling includes, resolved by the parser against the canonical base, validate too.
+    Path linkRoot = createSymbolicLinkOrAbort(outsideDir.resolve("trusted-link"), trustedDir);
+    writeMainDtdWithSiblingInclude(trustedDir);
+    Path canonicalMain = trustedDir.toRealPath().resolve("main.dtd");
+
+    PSTrustedLocalDtdEntityResolver resolver = new PSTrustedLocalDtdEntityResolver(linkRoot);
+    Path resolved = resolver.resolveTrustedFile(canonicalMain.toString());
+    assertNotNull(resolved);
+    assertEquals(canonicalMain.toRealPath(), resolved);
+
+    assertBuilderValidates(linkRoot, canonicalMain);
   }
 
   @Test
