@@ -924,19 +924,25 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
   }
 
   /**
-   * Merges subject-verified UserInfo claims into the ID-token claims (#9274): only claims the ID
-   * token lacks are filled; reserved claims are never copied. Email and {@code email_verified}
-   * merge as a bound pair (see {@link #enrichClaimsFromUserInfo}).
+   * Email/email_verified binding snapshot for one UserInfo merge (#9167): the email claim names
+   * in scope, the usable retained ID-token addresses, the UserInfo addresses, and both sides'
+   * {@code email_verified} truth values.
    */
-  private static JWTClaimsSet mergeUserInfoClaims(
+  private record UserInfoEmailBinding(
+      Set<String> emailClaimNames,
+      Map<String, String> retainedEmails,
+      Map<String, String> userInfoEmails,
+      boolean retainedEmailVerifiedTrue,
+      boolean userInfoEmailVerifiedTrue) {}
+
+  /**
+   * Collect the email binding for {@link #mergeUserInfoClaims} (#9167): the configured email
+   * claim plus the standard {@code email} claim (which a {@code usernameClaim=email}
+   * configuration resolves through), retained ID-token addresses with usable values, and the
+   * UserInfo addresses for the same names.
+   */
+  private static UserInfoEmailBinding collectUserInfoEmailBinding(
       SsoIdpConfig cfg, JWTClaimsSet claims, JsonNode userInfo) {
-    // Email and email_verified must merge as a bound pair (#9274, Codex P1 rounds 1-3): a
-    // verification flag imported from UserInfo may fill a missing email_verified only for the
-    // address it verifies; symmetrically, an address filled from UserInfo must never inherit a
-    // verified flag the ID token asserted without that address. The binding covers every email
-    // claim username resolution can consume — the configured email claim and the standard
-    // {@code email} claim (which a {@code usernameClaim=email} configuration resolves through) —
-    // not only the configured email-storage claim.
     Set<String> emailClaimNames = new LinkedHashSet<>();
     emailClaimNames.add(SsoOidcClaimResolution.effectiveEmailClaim(cfg.getEmailClaim()));
     emailClaimNames.add(SsoIdpConfig.DEFAULT_EMAIL_CLAIM);
@@ -957,42 +963,78 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         userInfoEmailVerifiedNode != null
             && userInfoEmailVerifiedNode.isBoolean()
             && userInfoEmailVerifiedNode.booleanValue();
+    return new UserInfoEmailBinding(
+        emailClaimNames,
+        retainedEmails,
+        userInfoEmails,
+        retainedEmailVerifiedTrue,
+        userInfoEmailVerifiedTrue);
+  }
+
+  /**
+   * Whether {@link #mergeUserInfoClaims} must skip one UserInfo field (#9167), evaluated in the
+   * former inline order: reserved claims first; then the {@code email_verified} bound-pair rule;
+   * then the unbound-verified email fill guard; then already-present ID-token values. Email and
+   * email_verified merge as a bound pair (#9274, Codex P1 rounds 1-3): a verification flag
+   * imported from UserInfo may fill a missing {@code email_verified} only for the address it
+   * verifies; symmetrically, an address filled from UserInfo must never inherit a verified flag
+   * the ID token asserted without that address.
+   */
+  private static boolean shouldSkipUserInfoField(
+      String name, JWTClaimsSet claims, UserInfoEmailBinding binding) {
+    if (USERINFO_NEVER_MERGED_CLAIMS.contains(name)) {
+      return true;
+    }
+    if ("email_verified".equals(name) && !emailVerifiedMayMerge(binding)) {
+      return true;
+    }
+    if (binding.emailClaimNames().contains(name)
+        && !binding.retainedEmails().containsKey(name)
+        && binding.retainedEmailVerifiedTrue()
+        && !binding.userInfoEmailVerifiedTrue()) {
+      // Filling this address would pair it with the ID token's unbound verified=true.
+      return true;
+    }
+    return hasUsableClaimValue(claims.getClaims(), name);
+  }
+
+  /** Bound-pair rule for importing {@code email_verified} from UserInfo (#9274). */
+  private static boolean emailVerifiedMayMerge(UserInfoEmailBinding binding) {
+    if (!binding.retainedEmails().isEmpty()) {
+      return binding.retainedEmails().entrySet().stream()
+          .allMatch(
+              retained ->
+                  retained.getValue() != null
+                      && binding.userInfoEmails().get(retained.getKey()) != null
+                      && retained
+                          .getValue()
+                          .trim()
+                          .equalsIgnoreCase(binding.userInfoEmails().get(retained.getKey()).trim()));
+    }
+    // A verification flag without its address is unbound; never import it alone.
+    return binding.userInfoEmails().values().stream().anyMatch(value -> value != null);
+  }
+
+  /**
+   * Merges subject-verified UserInfo claims into the ID-token claims (#9274): only claims the ID
+   * token lacks are filled; reserved claims are never copied. Email and {@code email_verified}
+   * merge as a bound pair (see {@link #enrichClaimsFromUserInfo}).
+   */
+  private static JWTClaimsSet mergeUserInfoClaims(
+      SsoIdpConfig cfg, JWTClaimsSet claims, JsonNode userInfo) {
+    // Email and email_verified must merge as a bound pair (#9274, Codex P1 rounds 1-3): a
+    // verification flag imported from UserInfo may fill a missing email_verified only for the
+    // address it verifies; symmetrically, an address filled from UserInfo must never inherit a
+    // verified flag the ID token asserted without that address. The binding covers every email
+    // claim username resolution can consume — the configured email claim and the standard
+    // {@code email} claim (which a {@code usernameClaim=email} configuration resolves through) —
+    // not only the configured email-storage claim.
+    UserInfoEmailBinding binding = collectUserInfoEmailBinding(cfg, claims, userInfo);
     JWTClaimsSet.Builder enriched = new JWTClaimsSet.Builder(claims);
     List<String> filledClaims = new ArrayList<>();
     for (Map.Entry<String, JsonNode> field : userInfo.properties()) {
       String name = field.getKey();
-      if (USERINFO_NEVER_MERGED_CLAIMS.contains(name)) {
-        continue;
-      }
-      if ("email_verified".equals(name)) {
-        if (!retainedEmails.isEmpty()) {
-          boolean verifiesEveryRetainedAddress =
-              retainedEmails.entrySet().stream()
-                  .allMatch(
-                      retained ->
-                          retained.getValue() != null
-                              && userInfoEmails.get(retained.getKey()) != null
-                              && retained
-                                  .getValue()
-                                  .trim()
-                                  .equalsIgnoreCase(
-                                      userInfoEmails.get(retained.getKey()).trim()));
-          if (!verifiesEveryRetainedAddress) {
-            continue;
-          }
-        } else if (userInfoEmails.values().stream().allMatch(value -> value == null)) {
-          // A verification flag without its address is unbound; never import it alone.
-          continue;
-        }
-      }
-      if (emailClaimNames.contains(name)
-          && !retainedEmails.containsKey(name)
-          && retainedEmailVerifiedTrue
-          && !userInfoEmailVerifiedTrue) {
-        // Filling this address would pair it with the ID token's unbound verified=true.
-        continue;
-      }
-      if (hasUsableClaimValue(claims.getClaims(), name)) {
+      if (shouldSkipUserInfoField(name, claims, binding)) {
         continue;
       }
       Object value = userInfoClaimValue(field.getValue());
