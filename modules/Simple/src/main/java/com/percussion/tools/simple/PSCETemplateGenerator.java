@@ -217,7 +217,8 @@ public class PSCETemplateGenerator {
    *   <li>target: The file to write the extracted Xml to. May not be <code>
    * null</code>. File pointed to may or may not exist. If it does not, then it is created,
    *       including any necessary directories. If it exists, it will be overwritten.
-   *   <li>dtd: dtd to use to validate and add to the target, specifed as a file or URL.
+   *   <li>dtd: dtd to use to validate and add to the target, a local {@code file:} URL
+   *       (trusted-local-DTD validation, #9465; non-local DTDs fail validation closed).
    *   <li>documentType: optional. If it is provided, this is used to set document type of target,
    *       otherwise it uses the dtd given for validating.
    * </ol>

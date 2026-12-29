@@ -22,6 +22,7 @@ import com.thoughtworks.xstream.io.xml.DomDriver;
 import java.io.InputStream;
 import java.io.StringReader;
 import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParserFactory;
@@ -139,19 +140,36 @@ public class PSSecureXMLUtils {
 
   private static DocumentBuilderFactory enableDBFFeatures(
       DocumentBuilderFactory dbf, PSXmlSecurityOptions options) {
+    return enableDBFFeatures(dbf, options, false);
+  }
+
+  /**
+   * @param trustedLocalDtd when {@code true}, this factory is for the trusted-local-DTD validating
+   *     builder only (#9465): the catalog internal entity resolver is not installed (it would
+   *     no-op every DTD not in the XML catalog) and external parameter entities are enabled so a
+   *     trusted DTD can include siblings — {@link PSTrustedLocalDtdEntityResolver}, installed on
+   *     the builder by {@link #getTrustedLocalDtdDocumentBuilder(PSXmlSecurityOptions)}, mediates
+   *     every external resolution and never serves a network URL. General external entities stay
+   *     hard-disabled in both modes.
+   */
+  private static DocumentBuilderFactory enableDBFFeatures(
+      DocumentBuilderFactory dbf, PSXmlSecurityOptions options, boolean trustedLocalDtd) {
     dbf.setXIncludeAware(XINCLUDE_AWARE);
     dbf.setExpandEntityReferences(EXPAND_ENTITY_REFERENCES);
-    PSXMLEntityResolverWrapper resolver = new PSXMLEntityResolverWrapper();
 
     // Defense-in-depth: always disable external entities and external parameter
     // entities regardless of caller-supplied options.  This prevents XXE
     // (CWE-611) even when callers accidentally pass enableExternalEntities=true.
+    // The sole exception is external *parameter* entities on the trusted path,
+    // which are enabled at the parser-feature level but gated per-resolution by
+    // PSTrustedLocalDtdEntityResolver (existing local files under the allow-list
+    // only; everything else gets an empty source and validation fails closed).
     if (options.isEnableExternalEntities()) {
       log.warn(
           "Caller requested enableExternalEntities=true — overriding to false"
               + " to prevent XXE (CWE-611). Update the call site to pass false.");
     }
-    if (options.isEnableExternalParameterEntities()) {
+    if (options.isEnableExternalParameterEntities() && !trustedLocalDtd) {
       log.warn(
           "Caller requested enableExternalParameterEntities=true — overriding"
               + " to false to prevent XXE (CWE-611). Update the call site to pass false.");
@@ -159,7 +177,10 @@ public class PSSecureXMLUtils {
 
     // Set each feature, logging any unsupported-feature errors as warnings.
     try {
-      dbf.setAttribute("http://apache.org/xml/properties/internal/entity-resolver", resolver);
+      if (!trustedLocalDtd) {
+        PSXMLEntityResolverWrapper resolver = new PSXMLEntityResolverWrapper();
+        dbf.setAttribute("http://apache.org/xml/properties/internal/entity-resolver", resolver);
+      }
       dbf.setFeature(SECURE_PROCESSING_FEATURE, true);
     } catch (ParserConfigurationException e) {
       log.error(UNSUPPORTED_FEATURE_WARN, SECURE_PROCESSING_FEATURE);
@@ -190,20 +211,23 @@ public class PSSecureXMLUtils {
       log.debug(UNSUPPORTED_FEATURE_WARN, X2_GENERAL_EXTERNAL_ENTITIES_FEATURE);
     }
 
+    // External parameter entities: hard-disabled by default; enabled only on the
+    // trusted-local-DTD path, where PSTrustedLocalDtdEntityResolver gates every
+    // resolution to existing local files below the allow-listed directories.
     try {
-      dbf.setFeature(X1_EXTERNAL_PARAMETER_ENTITIES_FEATURE, false);
+      dbf.setFeature(X1_EXTERNAL_PARAMETER_ENTITIES_FEATURE, trustedLocalDtd);
     } catch (ParserConfigurationException e) {
       log.debug(UNSUPPORTED_FEATURE_WARN, X1_EXTERNAL_PARAMETER_ENTITIES_FEATURE);
     }
 
     try {
-      dbf.setFeature(X2_EXTERNAL_PARAMETER_ENTITIES_FEATURE, false);
+      dbf.setFeature(X2_EXTERNAL_PARAMETER_ENTITIES_FEATURE, trustedLocalDtd);
     } catch (ParserConfigurationException e) {
       log.debug(UNSUPPORTED_FEATURE_WARN, X2_EXTERNAL_PARAMETER_ENTITIES_FEATURE);
     }
 
     try {
-      dbf.setFeature(SAX_EXTERNAL_PARAMETER_ENTITIES_FEATURE, false);
+      dbf.setFeature(SAX_EXTERNAL_PARAMETER_ENTITIES_FEATURE, trustedLocalDtd);
     } catch (ParserConfigurationException e) {
       log.debug(UNSUPPORTED_FEATURE_WARN, SAX_EXTERNAL_PARAMETER_ENTITIES_FEATURE);
     }
@@ -252,6 +276,60 @@ public class PSSecureXMLUtils {
       PSXmlSecurityOptions options) {
 
     return enableDBFFeatures(DocumentBuilderFactory.newInstance(), options);
+  }
+
+  /**
+   * Returns a validating {@link DocumentBuilder} for the trusted-local-DTD path (#9465), with
+   * {@link PSTrustedLocalDtdEntityResolver} already installed so callers cannot accidentally create
+   * a parameter-entity-enabled parser without the allow-list gate.
+   *
+   * <p>Security contract (CWE-611 defense in depth):
+   *
+   * <ul>
+   *   <li>DTD declarations and external DTD loading are enabled, and validation is on — this is
+   *       only meaningful for documents whose DTD is a caller-vetted local file;
+   *   <li>external <em>general</em> entities and XInclude stay hard-disabled;
+   *   <li>external <em>parameter</em> entities are enabled at the parser-feature level solely so a
+   *       trusted DTD can include sibling files (the canonical Percussion layout, e.g. {@code
+   *       sys_BasicObjects.dtd}); every such resolution — and the external DTD subset itself —
+   *       passes through {@link PSTrustedLocalDtdEntityResolver}, which serves only existing
+   *       regular files below the allow-listed directories in {@code options} and an empty source
+   *       for everything else. No network URL is ever opened by this path;
+   *   <li>the builder is not pooled/cached by this class: each caller owns it and must not return
+   *       it to any shared builder cache used for untrusted parses.
+   * </ul>
+   *
+   * <p>Fail-closed: {@code options} must come from {@link
+   * PSXmlSecurityOptions#secureWithTrustedLocalDtd(java.nio.file.Path...)} (non-empty allow-list,
+   * validation on); anything else is rejected.
+   *
+   * @param options trusted-local-DTD options with a non-empty directory allow-list
+   * @return a validating, namespace-aware builder with the trusted resolver installed
+   * @throws IllegalArgumentException if {@code options} has no trusted-directory allow-list or
+   *     validation/DTD handling is not enabled
+   * @throws ParserConfigurationException if the validating builder cannot be created
+   */
+  public static DocumentBuilder getTrustedLocalDtdDocumentBuilder(PSXmlSecurityOptions options)
+      throws ParserConfigurationException {
+    if (options == null
+        || !options.isEnableValidation()
+        || !options.isEnableDtdDeclarations()
+        || !options.isEnableExternalDtdReferences()
+        || options.getAllowedPathsForDtdDeclarations() == null
+        || options.getAllowedPathsForDtdDeclarations().length == 0) {
+      throw new IllegalArgumentException(
+          "Trusted-local-DTD validation requires PSXmlSecurityOptions.secureWithTrustedLocalDtd(...)"
+              + " with a non-empty allow-list");
+    }
+    DocumentBuilderFactory dbf =
+        enableDBFFeatures(DocumentBuilderFactory.newInstance(), options, true);
+    dbf.setNamespaceAware(true);
+    dbf.setValidating(true);
+    dbf.setXIncludeAware(XINCLUDE_AWARE);
+    dbf.setExpandEntityReferences(EXPAND_ENTITY_REFERENCES);
+    DocumentBuilder builder = dbf.newDocumentBuilder();
+    builder.setEntityResolver(new PSTrustedLocalDtdEntityResolver(options));
+    return builder;
   }
 
   /**

@@ -30,8 +30,8 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Iterator;
 import org.apache.commons.io.FileUtils;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
@@ -42,8 +42,11 @@ import org.xml.sax.SAXParseException;
  * Test the extractor. This currently just tests a particular error case found in 5.5 development,
  * it should be filled out with other tests.
  *
- * <p>Note that this test must be run with the working directory set to the root of the development
- * tree. Also note that the referenced xml file should be replaced if necessary.
+ * <p>Hermetic (#9465): the test DTD and the canonical {@code sys_BasicObjects.dtd} it includes are
+ * staged into a JUnit {@code @TempDir} resolution home in {@link #setupResolver()}; the validating
+ * tests exercise the trusted-local-DTD path whose allow-list is that staged directory. Static
+ * state mutated here ({@code rxdeploydir} system property, {@link PSEntityResolver} resolution
+ * home) is saved in {@link #setupResolver()} and restored in {@link #restoreStatics()}.
  */
 @TestInstance(Lifecycle.PER_CLASS)
 public class PSXmlExtractorTest {
@@ -53,14 +56,72 @@ public class PSXmlExtractorTest {
 
   @TempDir public Path temporaryFolder;
 
+  private String savedRxDeployDir;
+  private File savedResolutionHome;
+
   @BeforeEach
   public void setupResolver() throws Exception {
+    savedRxDeployDir = System.getProperty("rxdeploydir");
+    savedResolutionHome = PSEntityResolver.getResolutionHome();
+
     System.setProperty("rxdeploydir", temporaryFolder.toAbsolutePath().toString());
-    PSEntityResolver res = PSEntityResolver.getInstance();
+    PSEntityResolver.getInstance();
 
     Files.createDirectory(temporaryFolder.resolve("DTD"));
 
-    res.setResolutionHome(new File(System.getProperty("rxdeploydir") + File.separatorChar + "DTD"));
+    // Stage the test DTD hermetically into the temp resolution home.
+    Path stagedDtd = temporaryFolder.resolve("DTD").resolve("sys_ContentEditorLocalDef.dtd");
+    try (var dtdStream = PSXmlExtractorTest.class.getResourceAsStream(TEST_EDITOR_DTD)) {
+      if (dtdStream == null) {
+        throw new IllegalStateException("Missing test DTD resource: " + TEST_EDITOR_DTD);
+      }
+      Files.copy(dtdStream, stagedDtd);
+    }
+    // sys_ContentEditorLocalDef.dtd includes sys_BasicObjects.dtd by relative SYSTEM
+    // entity; without it every element declaration is missing and validation fails
+    // with "must be declared" errors. Stage the canonical file from
+    // system/design/dtd (discovered by walking up to the repo root, the same
+    // pattern as BundledGcmNativesLockstepTest) instead of duplicating ~1100 lines.
+    Files.copy(
+        findBasicObjectsDtd(),
+        temporaryFolder.resolve("DTD").resolve("sys_BasicObjects.dtd"));
+
+    PSEntityResolver.setResolutionHome(temporaryFolder.resolve("DTD").toFile());
+  }
+
+  @AfterEach
+  public void restoreStatics() {
+    if (savedRxDeployDir == null) {
+      System.clearProperty("rxdeploydir");
+    } else {
+      System.setProperty("rxdeploydir", savedRxDeployDir);
+    }
+    if (savedResolutionHome != null && Files.isDirectory(savedResolutionHome.toPath())) {
+      PSEntityResolver.setResolutionHome(savedResolutionHome);
+    }
+  }
+
+  private static Path findBasicObjectsDtd() throws Exception {
+    Path dir = Path.of("").toAbsolutePath().normalize();
+    while (dir != null) {
+      Path candidate =
+          dir.resolve("system").resolve("design").resolve("dtd").resolve("sys_BasicObjects.dtd");
+      if (Files.isRegularFile(candidate)) {
+        return candidate;
+      }
+      dir = dir.getParent();
+    }
+    throw new IllegalStateException(
+        "Could not locate system/design/dtd/sys_BasicObjects.dtd from "
+            + Path.of("").toAbsolutePath().normalize());
+  }
+
+  private URL editorDtdUrl() throws Exception {
+    return temporaryFolder
+        .resolve("DTD")
+        .resolve("sys_ContentEditorLocalDef.dtd")
+        .toUri()
+        .toURL();
   }
 
   /**
@@ -79,7 +140,6 @@ public class PSXmlExtractorTest {
    * @throws Exception
    */
   @Test
-  @Disabled
   public void testExtractCE() throws Exception {
     File source = File.createTempFile("test", "xml");
     source.deleteOnExit();
@@ -89,12 +149,7 @@ public class PSXmlExtractorTest {
     File target = File.createTempFile("test", ".xml");
     target.deleteOnExit();
 
-    URL dtd =
-        new URL(
-            "file:///"
-                + System.getProperty("rxdeploydir")
-                + File.separatorChar
-                + "DTD/sys_ContentEditorLocalDef.dtd");
+    URL dtd = editorDtdUrl();
 
     String result =
         PSXmlExtractor.extract(source, target, CE_ROOT_ELEMENT_NAME, dtd, null, null, true);
@@ -122,7 +177,6 @@ public class PSXmlExtractorTest {
   }
 
   @Test
-  @Disabled
   public void testExtraceCE2() throws Exception {
     File source = File.createTempFile("test", "xml");
     source.deleteOnExit();
@@ -130,16 +184,34 @@ public class PSXmlExtractorTest {
         PSXmlExtractorTest.class.getResourceAsStream(TEST_EDITOR), source);
     File target = File.createTempFile("testb", ".xml");
     target.deleteOnExit();
-    URL dtd =
-        new URL(
-            "file:///"
-                + System.getProperty("rxdeploydir")
-                + File.separatorChar
-                + "DTD/sys_ContentEditorLocalDef.dtd");
+    URL dtd = editorDtdUrl();
 
     String result =
         PSXmlExtractor.extract(source, target, "PSXContentEditor", dtd, null, null, "a/b/c");
     assertTrue(result == null);
+  }
+
+  /**
+   * CWE-611 pin (#9465): a non-local (network) DTD must fail validation closed with a clear error
+   * string — never fetched, never silently accepted. The {@code 127.0.0.1:1} URL can never serve
+   * a DTD, and the trusted-local gate rejects the protocol before any parse of the DTD.
+   */
+  @Test
+  public void testExtractRejectsNonLocalDtd() throws Exception {
+    File source = File.createTempFile("test", "xml");
+    source.deleteOnExit();
+    FileUtils.copyInputStreamToFile(
+        PSXmlExtractorTest.class.getResourceAsStream(TEST_EDITOR), source);
+    File target = File.createTempFile("testhttpdtd", ".xml");
+    target.deleteOnExit();
+
+    URL dtd = new URL("http://127.0.0.1:1/sys_ContentEditorLocalDef.dtd");
+    String result =
+        PSXmlExtractor.extract(source, target, CE_ROOT_ELEMENT_NAME, dtd, null, null, false);
+    assertTrue(result != null, "non-local DTD must fail validation");
+    assertTrue(
+        result.contains("trusted local DTD"),
+        "expected trusted-local-DTD rejection, got: " + result);
   }
 
   /** The tag name of root content editor element. */
