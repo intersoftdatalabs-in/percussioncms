@@ -22,3 +22,7 @@ approve
 ## Issues
 
 _No issues._
+
+### Codex review
+
+The extracted helpers preserve the existing PATCH reference-resolution and response-building behavior. The added test covers user and group response metadata, locations, and versions; no actionable regressions were identified. Tests were not rerun during this review.
