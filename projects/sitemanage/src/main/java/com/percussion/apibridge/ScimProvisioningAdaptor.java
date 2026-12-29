@@ -464,69 +464,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       String newPassword = null;
       for (ScimPatchOp op : ops) {
         PatchOperation patch = validatedPatchOperation(op);
-        if (patch.path().isEmpty()) {
-          // Pathless add/replace (RFC 7644 section 3.5.2, #9315): Entra/Okta send these for
-          // deprovisioning (`{"op":"replace","value":{"active":false}}`) and membership adds.
-          String pathlessPassword =
-              applyPathlessUserPatch(working, patch.kind(), op, existing.getName());
-          if (pathlessPassword != null) {
-            newPassword = pathlessPassword;
-          }
-          continue;
-        }
-        if (patch.path().equalsIgnoreCase(ScimEnterpriseUser.SCHEMA)) {
-          // Whole-extension PATCH addressed by the enterprise URN itself (#9365).
-          applyWholeEnterprisePatch(working, patch.kind(), op.getValue(), false);
-          continue;
-        }
-        PatchTarget target = parsePatchTarget(patch.path());
-        switch (target.base()) {
-          case "active" -> {
-            requirePlainTarget(target);
-            if (patch.kind().equals("remove")) {
-              throw ScimException.invalidValue("active cannot be removed via PATCH");
-            }
-            working.setActive(activePatchValue(op.getValue()));
-          }
-          case "displayname" -> {
-            requirePlainTarget(target);
-            working.setDisplayName(displayNamePatchValue(patch.kind(), op.getValue()));
-          }
-          case "name" -> {
-            // `name.formatted` is the dotted spelling Entra/Okta use for the display name.
-            if (target.hasFilter() || !"formatted".equals(target.subAttribute())) {
-              throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
-            }
-            working.setDisplayName(displayNamePatchValue(patch.kind(), op.getValue()));
-          }
-          case "externalid" -> {
-            requirePlainTarget(target);
-            working.setExternalId(
-                patch.kind().equals("remove") ? null : requireScalarString(op.getValue(), "externalId"));
-          }
-          case "username" -> {
-            requirePlainTarget(target);
-            if (patch.kind().equals("remove")) {
-              throw ScimException.invalidValue("userName cannot be removed via PATCH");
-            }
-            String value = requireScalarString(op.getValue(), "userName");
-            if (value != null && !existing.getName().equalsIgnoreCase(value.trim())) {
-              throw ScimException.invalidValue("userName in body must match the path id");
-            }
-          }
-          case "employeenumber", "costcenter", "organization", "division", "department" ->
-              applyEnterpriseScalarPatch(working, target.base(), patch.kind(), target, op.getValue());
-          case "manager" -> applyManagerPatch(working, patch.kind(), target, op.getValue());
-          case "emails" -> applyEmailsPatch(working, patch.kind(), target, op.getValue());
-          case "groups" -> applyUserGroupsPatch(working, patch.kind(), target, op.getValue());
-          case "password" -> {
-            requirePlainTarget(target);
-            if (patch.kind().equals("remove")) {
-              throw ScimException.invalidValue("password cannot be removed via PATCH");
-            }
-            newPassword = requirePasswordValue(op.getValue());
-          }
-          default -> throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
+        PatchOutcome outcome = applyUserPatchOp(existing, working, op, patch);
+        if (outcome.passwordTouched()) {
+          newPassword = outcome.newPassword();
         }
       }
       // replaceUser applies the working state (including the active=false session bump);
@@ -539,6 +479,92 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       }
       return replaced;
     }
+  }
+
+  /**
+   * Password side effect of one PATCH operation (#9167): {@code passwordTouched} distinguishes
+   * "leave the accumulated password unchanged" (pathless ops returning no password, and every
+   * non-password op) from the {@code password} op, which assigns its validated value.
+   */
+  private record PatchOutcome(String newPassword, boolean passwordTouched) {
+    static PatchOutcome none() {
+      return new PatchOutcome(null, false);
+    }
+
+    static PatchOutcome password(String newPassword) {
+      return new PatchOutcome(newPassword, true);
+    }
+  }
+
+  /**
+   * Apply one validated user PATCH operation to the working copy (#9167; formerly the inline
+   * dispatch in {@link #patchUser}, cognitive 29). Pathless ops and the whole-enterprise URN op
+   * are handled before the target switch; every guard, message, and mutation is unchanged.
+   */
+  private PatchOutcome applyUserPatchOp(
+      PSUser existing, ScimUser working, ScimPatchOp op, PatchOperation patch) {
+    if (patch.path().isEmpty()) {
+      // Pathless add/replace (RFC 7644 section 3.5.2, #9315): Entra/Okta send these for
+      // deprovisioning (`{"op":"replace","value":{"active":false}}`) and membership adds.
+      String pathlessPassword =
+          applyPathlessUserPatch(working, patch.kind(), op, existing.getName());
+      return pathlessPassword != null ? PatchOutcome.password(pathlessPassword) : PatchOutcome.none();
+    }
+    if (patch.path().equalsIgnoreCase(ScimEnterpriseUser.SCHEMA)) {
+      // Whole-extension PATCH addressed by the enterprise URN itself (#9365).
+      applyWholeEnterprisePatch(working, patch.kind(), op.getValue(), false);
+      return PatchOutcome.none();
+    }
+    PatchTarget target = parsePatchTarget(patch.path());
+    switch (target.base()) {
+      case "active" -> {
+        requirePlainTarget(target);
+        if (patch.kind().equals("remove")) {
+          throw ScimException.invalidValue("active cannot be removed via PATCH");
+        }
+        working.setActive(activePatchValue(op.getValue()));
+      }
+      case "displayname" -> {
+        requirePlainTarget(target);
+        working.setDisplayName(displayNamePatchValue(patch.kind(), op.getValue()));
+      }
+      case "name" -> {
+        // `name.formatted` is the dotted spelling Entra/Okta use for the display name.
+        if (target.hasFilter() || !"formatted".equals(target.subAttribute())) {
+          throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
+        }
+        working.setDisplayName(displayNamePatchValue(patch.kind(), op.getValue()));
+      }
+      case "externalid" -> {
+        requirePlainTarget(target);
+        working.setExternalId(
+            patch.kind().equals("remove") ? null : requireScalarString(op.getValue(), "externalId"));
+      }
+      case "username" -> {
+        requirePlainTarget(target);
+        if (patch.kind().equals("remove")) {
+          throw ScimException.invalidValue("userName cannot be removed via PATCH");
+        }
+        String value = requireScalarString(op.getValue(), "userName");
+        if (value != null && !existing.getName().equalsIgnoreCase(value.trim())) {
+          throw ScimException.invalidValue("userName in body must match the path id");
+        }
+      }
+      case "employeenumber", "costcenter", "organization", "division", "department" ->
+          applyEnterpriseScalarPatch(working, target.base(), patch.kind(), target, op.getValue());
+      case "manager" -> applyManagerPatch(working, patch.kind(), target, op.getValue());
+      case "emails" -> applyEmailsPatch(working, patch.kind(), target, op.getValue());
+      case "groups" -> applyUserGroupsPatch(working, patch.kind(), target, op.getValue());
+      case "password" -> {
+        requirePlainTarget(target);
+        if (patch.kind().equals("remove")) {
+          throw ScimException.invalidValue("password cannot be removed via PATCH");
+        }
+        return PatchOutcome.password(requirePasswordValue(op.getValue()));
+      }
+      default -> throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
+    }
+    return PatchOutcome.none();
   }
 
   @Override
