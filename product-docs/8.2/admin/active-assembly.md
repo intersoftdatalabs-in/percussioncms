@@ -343,7 +343,11 @@ it also commits that field: the preview posts `canvas/inline-commit`, the
 host validates and saves the single field through the same fields PUT, and
 replies with `host/inline-ack` — a **saved** or **rejected** badge appears
 inside the preview frame and the session notice mirrors the result; a
-rejected commit leaves the stored value in place.
+rejected commit leaves the stored value in place. If the owning item's
+content-type schema cannot be loaded, the editor fails closed instead of
+validating payload-only: the inline commit is rejected (**Could not save
+fields**) and the stored value stays, and on load the field bar shows no
+editable fields rather than guessing field kinds.
 
 Validation refuses the save before anything is written:
 
