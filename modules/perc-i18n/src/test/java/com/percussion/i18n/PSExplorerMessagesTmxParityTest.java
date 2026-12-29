@@ -1196,6 +1196,67 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
+   * Semantic copy-edits for issue #8487 (Codex review round-2 P2 findings on the final batch-B
+   * slice): zh {@code Save community} / {@code Community saved} used the rescue sense (拯救社区 /
+   * 社区已获救) for the administrative save action, and ja/zh {@code Operation} (the lifecycle-history
+   * column heading) used the surgery sense (手術 / 手术). Corrected segments use the persistence
+   * sense established by sibling keys (zh 保存社区 / 社区已保存, hi/te save stems सहेजें / సేవ్ చేయండి) and
+   * the computing sense 操作 for {@code Operation}. TMX and cache updated together.
+   */
+  private static final Map<String, Map<String, String>> SEMANTIC_COPY_EDIT_8487 =
+      Map.ofEntries(
+          Map.entry(
+              "Save community",
+              Map.ofEntries(
+                  Map.entry("hi", "समुदाय सहेजें"),
+                  Map.entry("te", "సంఘాన్ని సేవ్ చేయండి"),
+                  Map.entry("zh-cn", "保存社区"),
+                  Map.entry("zh-tw", "保存社區"))),
+          Map.entry(
+              "Community saved",
+              Map.ofEntries(
+                  Map.entry("hi", "समुदाय सहेजा गया"),
+                  Map.entry("zh-cn", "社区已保存"),
+                  Map.entry("zh-tw", "社區已保存"))),
+          Map.entry(
+              "Operation",
+              Map.ofEntries(
+                  Map.entry("ja-jp", "操作"),
+                  Map.entry("zh-cn", "操作"),
+                  Map.entry("zh-tw", "操作"))));
+
+  @Test
+  public void semanticCopyEdit8487_usesCorrectSense() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : SEMANTIC_COPY_EDIT_8487.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(), offenders, "CmsUi.tmx #8487 semantic copy-edit wording regressed: " + offenders);
+  }
+
+  @Test
+  public void semanticCopyEdit8487Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : SEMANTIC_COPY_EDIT_8487.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8487 semantic copy-edit: " + offenders);
+  }
+
+  /**
    * Review-driven copy-edit for issue #8514 (follow-up to #8502 batch-A nit): the machine
    * translation for {@code perc.ui.explorer@Use Rename Site to rename a site. Folder Rename does
    * not rename sites.} left the English UI action label "Folder Rename" in the {@code fr}, {@code
