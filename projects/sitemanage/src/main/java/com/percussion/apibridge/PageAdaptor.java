@@ -456,6 +456,66 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     return false;
   }
 
+  /**
+   * Rename uniqueness (#9488): every proposed rename (relocation or
+   * inspector) must be page-wide unique in the resulting document, matched
+   * case-insensitively like the asset content finder that resolves
+   * relationships by widget name — two same-name widgets could otherwise
+   * resolve each other's content after this save. Validated against the
+   * post-update branches, so removing the conflicting widget in the same
+   * payload still passes. Template-owned widgets in locked regions never
+   * appear in the page branches but do participate in by-name content
+   * lookup (#9488 codex round 3), so merged template instances the
+   * branches do not already represent (by widget id) are counted too.
+   */
+  private static void assertProposedWidgetNamesUnique(
+      PSPage psPage, Map<String, PSMergedRegion> regionMap, RegionUpdateOutcome outcome) {
+    if (psPage.getRegionBranches() == null) {
+      return;
+    }
+    for (String[] rename : outcome.renames) {
+      String proposed = rename[1].trim().toLowerCase();
+      int matches = 0;
+      Set<String> branchWidgetIds = new HashSet<>();
+      for (PSRegionWidgets assoc : psPage.getRegionBranches().getRegionWidgetAssociations()) {
+        if (assoc.getWidgetItems() == null) {
+          continue;
+        }
+        for (PSWidgetItem item : assoc.getWidgetItems()) {
+          if (item == null) {
+            continue;
+          }
+          if (StringUtils.isNotBlank(item.getId())) {
+            branchWidgetIds.add(item.getId());
+          }
+          if (proposed.equals(
+              StringUtils.defaultString(item.getName().orElse("")).trim().toLowerCase())) {
+            matches++;
+          }
+        }
+      }
+      for (PSMergedRegion mergedRegion : regionMap.values()) {
+        if (mergedRegion.getOwner() != PSMergedRegionOwner.TEMPLATE
+            || mergedRegion.getWidgetInstances() == null) {
+          continue;
+        }
+        for (PSWidgetInstance instance : mergedRegion.getWidgetInstances()) {
+          PSWidgetItem item = instance == null ? null : instance.getItem();
+          if (item == null || branchWidgetIds.contains(item.getId())) {
+            continue;
+          }
+          if (proposed.equals(
+              StringUtils.defaultString(item.getName().orElse("")).trim().toLowerCase())) {
+            matches++;
+          }
+        }
+      }
+      if (matches > 1) {
+        throw new RuntimeException("Widget name '" + rename[1] + "' is already in use");
+      }
+    }
+  }
+
   private RegionUpdateOutcome updateRegionInfo(Page page, PSPage psPage, PSTemplate template)
       throws PSDataServiceException {
     RegionUpdateOutcome outcome = new RegionUpdateOutcome();
@@ -671,61 +731,7 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       }
     }
 
-    // Rename uniqueness (#9488 codex round): every proposed rename
-    // (relocation or inspector) must be page-wide unique in the resulting
-    // document, matched case-insensitively like the asset content finder
-    // that resolves relationships by widget name — two same-name widgets
-    // could otherwise resolve each other's content after this save.
-    // Validated against the post-update branches, so removing the
-    // conflicting widget in the same payload still passes.
-    if (psPage.getRegionBranches() != null) {
-      for (String[] rename : outcome.renames) {
-        String proposed = rename[1].trim().toLowerCase();
-        int matches = 0;
-        Set<String> branchWidgetIds = new java.util.HashSet<>();
-        for (PSRegionWidgets assoc :
-            psPage.getRegionBranches().getRegionWidgetAssociations()) {
-          if (assoc.getWidgetItems() == null) {
-            continue;
-          }
-          for (PSWidgetItem item : assoc.getWidgetItems()) {
-            if (item == null) {
-              continue;
-            }
-            if (StringUtils.isNotBlank(item.getId())) {
-              branchWidgetIds.add(item.getId());
-            }
-            if (proposed.equals(
-                StringUtils.defaultString(item.getName().orElse("")).trim().toLowerCase())) {
-              matches++;
-            }
-          }
-        }
-        // Template-owned widgets in locked regions never appear in the
-        // page branches but do participate in by-name content lookup
-        // (#9488 codex round 3): count merged template instances that
-        // the branches do not already represent (by widget id).
-        for (PSMergedRegion mergedRegion : regionMap.values()) {
-          if (mergedRegion.getOwner() != PSMergedRegionOwner.TEMPLATE
-              || mergedRegion.getWidgetInstances() == null) {
-            continue;
-          }
-          for (PSWidgetInstance instance : mergedRegion.getWidgetInstances()) {
-            PSWidgetItem item = instance == null ? null : instance.getItem();
-            if (item == null || branchWidgetIds.contains(item.getId())) {
-              continue;
-            }
-            if (proposed.equals(
-                StringUtils.defaultString(item.getName().orElse("")).trim().toLowerCase())) {
-              matches++;
-            }
-          }
-        }
-        if (matches > 1) {
-          throw new RuntimeException("Widget name '" + rename[1] + "' is already in use");
-        }
-      }
-    }
+    assertProposedWidgetNamesUnique(psPage, regionMap, outcome);
 
     outcome.changed = savePage;
     return outcome;

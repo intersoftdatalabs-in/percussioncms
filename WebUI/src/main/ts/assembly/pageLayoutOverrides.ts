@@ -884,6 +884,76 @@ export function placeSharedAssetWidget(
  * server-side meanwhile) are dropped — submitting one breaks the
  * server asset pass after the page itself has saved.
  */
+/** Inspector-field equality for the baseline-aware merge (#9488). */
+function inspectorFieldsEqual(a: PageWidgetWire, b: PageWidgetWire): boolean {
+  return (
+    (a.name ?? "") === (b.name ?? "") &&
+    (a.description ?? "") === (b.description ?? "") &&
+    JSON.stringify(a.properties ?? []) === JSON.stringify(b.properties ?? []) &&
+    JSON.stringify(a.cssProperties ?? []) === JSON.stringify(b.cssProperties ?? [])
+  );
+}
+
+/**
+ * Baseline index for the inspector merge (#9488 codex round 4): widgets
+ * by server id and regions by name from the saved baseline document.
+ */
+function baselineInspectorIndex(baselineRegions?: readonly PageRegionWire[]): {
+  byId: Map<string, PageWidgetWire>;
+  regionByName: Map<string, PageRegionWire>;
+} {
+  const byId = new Map<string, PageWidgetWire>();
+  const regionByName = new Map<string, PageRegionWire>();
+  if (baselineRegions != null) {
+    for (const baselineRegion of baselineRegions) {
+      regionByName.set(baselineRegion.name, baselineRegion);
+      for (const baselineWidget of baselineRegion.widgets) {
+        const id = (baselineWidget.id ?? "").trim();
+        if (id && !byId.has(id)) {
+          byId.set(id, baselineWidget);
+        }
+      }
+    }
+  }
+  return { byId, regionByName };
+}
+
+/**
+ * Copies fresh inspector fields onto {@code mergedWidget} when the
+ * working widget still equals its baseline (#9488 codex round 4);
+ * author-edited fields keep their working values.
+ */
+function applyBaselineInspectorFields(
+  mergedWidget: PageWidgetWire,
+  match: PageWidgetWire,
+  baselineWidget: PageWidgetWire | undefined,
+  workingWidget: PageWidgetWire,
+): void {
+  if (baselineWidget == null || !inspectorFieldsEqual(baselineWidget, workingWidget)) {
+    return;
+  }
+  if (match.name === undefined) {
+    delete mergedWidget.name;
+  } else {
+    mergedWidget.name = match.name;
+  }
+  if (match.description === undefined) {
+    delete mergedWidget.description;
+  } else {
+    mergedWidget.description = match.description;
+  }
+  if (match.properties === undefined) {
+    delete mergedWidget.properties;
+  } else {
+    mergedWidget.properties = match.properties;
+  }
+  if (match.cssProperties === undefined) {
+    delete mergedWidget.cssProperties;
+  } else {
+    mergedWidget.cssProperties = match.cssProperties;
+  }
+}
+
 export function mergeWorkingPageRegions(
   freshRegions: readonly PageRegionWire[],
   workingRegions: readonly PageRegionWire[],
@@ -910,27 +980,7 @@ export function mergeWorkingPageRegions(
   // server values, so an unrelated reorder save from a stale tab cannot
   // silently overwrite another tab's newer name/description/properties.
   // Fields the author actually edited keep the working values.
-  const baselineById = new Map<string, PageWidgetWire>();
-  const baselineRegionByName = new Map<string, PageRegionWire>();
-  if (baselineRegions != null) {
-    for (const baselineRegion of baselineRegions) {
-      baselineRegionByName.set(baselineRegion.name, baselineRegion);
-      for (const baselineWidget of baselineRegion.widgets) {
-        const id = (baselineWidget.id ?? "").trim();
-        if (id && !baselineById.has(id)) {
-          baselineById.set(id, baselineWidget);
-        }
-      }
-    }
-  }
-  const inspectorFieldsEqual = (
-    a: PageWidgetWire,
-    b: PageWidgetWire,
-  ): boolean =>
-    (a.name ?? "") === (b.name ?? "") &&
-    (a.description ?? "") === (b.description ?? "") &&
-    JSON.stringify(a.properties ?? []) === JSON.stringify(b.properties ?? []) &&
-    JSON.stringify(a.cssProperties ?? []) === JSON.stringify(b.cssProperties ?? []);
+  const baseline = baselineInspectorIndex(baselineRegions);
   const allocatedNames = new Set<string>();
   const merged = freshRegions.map((fresh) => {
     if (isPageRegionLocked(fresh)) {
@@ -1012,34 +1062,17 @@ export function mergeWorkingPageRegions(
       }
       // Untouched inspector fields take the fresh values (baseline-aware
       // merge, #9488 codex round 4); edited fields keep working values.
-      const baselineWidget = baselineById.get((widget.id ?? "").trim());
-      if (baselineWidget != null && inspectorFieldsEqual(baselineWidget, widget)) {
-        if (match.name === undefined) {
-          delete mergedWidget.name;
-        } else {
-          mergedWidget.name = match.name;
-        }
-        if (match.description === undefined) {
-          delete mergedWidget.description;
-        } else {
-          mergedWidget.description = match.description;
-        }
-        if (match.properties === undefined) {
-          delete mergedWidget.properties;
-        } else {
-          mergedWidget.properties = match.properties;
-        }
-        if (match.cssProperties === undefined) {
-          delete mergedWidget.cssProperties;
-        } else {
-          mergedWidget.cssProperties = match.cssProperties;
-        }
-      }
+      applyBaselineInspectorFields(
+        mergedWidget,
+        match,
+        baseline.byId.get((widget.id ?? "").trim()),
+        widget,
+      );
       return mergedWidget;
     });
     const mergedRegion: PageRegionWire = { ...working, widgets };
     if (baselineRegions != null) {
-      const baselineRegion = baselineRegionByName.get(fresh.name);
+      const baselineRegion = baseline.regionByName.get(fresh.name);
       if (
         baselineRegion != null &&
         (baselineRegion.cssClass ?? "") === (working.cssClass ?? "")
