@@ -28,6 +28,13 @@ export interface ExplorerConfirmDialogs {
   confirm: (body: string) => Promise<boolean>;
   /** Dialog element to render inside the owning component's return. */
   element: React.ReactElement;
+  /**
+   * Whether a confirmation is currently open. Hosts that register
+   * document-level keyboard shortcuts (or other background interaction
+   * handlers) must suspend them while this is true, so chords cannot
+   * mutate state behind the focus-trapped modal.
+   */
+  isOpen: boolean;
 }
 
 /**
@@ -114,5 +121,5 @@ export function useExplorerConfirmDialog(
     </>
   );
 
-  return { confirm, element };
+  return { confirm, element, isOpen: confirmBody != null };
 }

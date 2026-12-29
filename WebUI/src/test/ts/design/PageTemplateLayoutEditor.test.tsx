@@ -556,6 +556,63 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(contentLabels()).toHaveLength(before);
   });
 
+  it("suspends widget shortcuts while the discard-confirmation modal is open (#9489)", async () => {
+    await openEditor();
+    const contentLabels = () =>
+      screen.queryAllByTestId(/^design-layout-widget-def-label-1-/);
+    expect(contentLabels()).toHaveLength(2);
+
+    // Select Hero, copy it (so paste can act), then duplicate once so the
+    // layout is dirty and Back opens the discard confirmation.
+    fireEvent.click(screen.getByTestId("design-layout-widget-select-1-0"));
+    fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+        DESIGN_MSG.LAYOUT_WIDGET_COPIED.replace("{0}", "Hero"),
+      );
+    });
+    fireEvent.keyDown(document.body, { key: "d", ctrlKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(3);
+    });
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+
+    // Open the discard confirmation; initial focus is on Cancel.
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    await screen.findByTestId("design-layout-confirm");
+    const cancelBtn = screen.getByTestId("design-layout-confirm-cancel");
+    expect(cancelBtn).toHaveFocus();
+
+    // While the modal is open, Ctrl+D / Ctrl+V / Ctrl+Z fired at the
+    // focused Cancel button must not mutate the layout behind the modal.
+    fireEvent.keyDown(cancelBtn, { key: "d", ctrlKey: true });
+    fireEvent.keyDown(cancelBtn, { key: "v", ctrlKey: true });
+    fireEvent.keyDown(cancelBtn, { key: "z", ctrlKey: true });
+    expect(contentLabels()).toHaveLength(3);
+    expect(screen.getByTestId("design-layout-confirm")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_DUPLICATED.replace("{0}", "Hero"),
+    );
+
+    // Cancel closes the modal and keeps the pre-modal layout untouched.
+    fireEvent.click(cancelBtn);
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-confirm")).toBeNull();
+    });
+    expect(contentLabels()).toHaveLength(3);
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+
+    // Shortcuts are live again after the modal closes.
+    fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(4);
+    });
+    fireEvent.keyDown(document.body, { key: "d", ctrlKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(5);
+    });
+  });
+
   it("renders a selected-widget Duplicate/Copy/Paste toolbar on the canvas (#9489)", async () => {
     await openEditor();
     fireEvent.click(screen.getByTestId("design-layout-canvas-widget-1-0"));

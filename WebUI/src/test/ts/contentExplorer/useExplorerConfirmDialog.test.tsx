@@ -42,6 +42,7 @@ function Harness({
         ask confirm
       </button>
       <span data-testid="log">{text}</span>
+      <span data-testid="is-open">{String(dialogs.isOpen)}</span>
       {dialogs.element}
     </div>
   );
@@ -56,15 +57,19 @@ describe("useExplorerConfirmDialog (#8769)", () => {
     const nativeConfirm = vi.spyOn(window, "confirm");
     const nativeAlert = vi.spyOn(window, "alert");
     render(<Harness />);
+    expect(screen.getByTestId("is-open")).toHaveTextContent("false");
     fireEvent.click(screen.getByText("ask confirm"));
     const dialog = await screen.findByTestId("dlg");
     expect(dialog).toHaveAttribute("role", "dialog");
     expect(dialog).toHaveAttribute("aria-modal", "true");
+    // Hosts suspend background shortcuts while isOpen (#9489).
+    expect(screen.getByTestId("is-open")).toHaveTextContent("true");
     expect(screen.getByTestId("dlg-body")).toHaveTextContent("Really do it?");
     fireEvent.click(screen.getByTestId("dlg-ok"));
     await waitFor(() =>
       expect(screen.getByTestId("log")).toHaveTextContent("confirm:yes"),
     );
+    expect(screen.getByTestId("is-open")).toHaveTextContent("false");
     expect(nativeConfirm).not.toHaveBeenCalled();
     expect(nativeAlert).not.toHaveBeenCalled();
   });

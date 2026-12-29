@@ -355,6 +355,10 @@ export function PageTemplateLayoutEditor({
 
   const readOnly = layout?.readOnly === true;
   const disabled = busy || readOnly;
+  // While the discard confirmation is open, the focus-trapped modal owns
+  // the keyboard: background shortcuts must not mutate the layout behind
+  // it (see the shortcut effect below).
+  const confirmDialogOpen = dialogs.isOpen;
   const dirty = isLayoutDirty(layout, baseline);
   const flatRegions = useMemo(
     () => (layout ? flattenRegions(layout.rootRegion) : []),
@@ -534,9 +538,12 @@ export function PageTemplateLayoutEditor({
   // editable-target guard live in {@code layoutWidgetShortcutAction} (#9489);
   // duplicate/copy/paste only preventDefault when they can act (a widget is
   // selected / the clipboard resolves to a region), so bare browser
-  // bookmark/copy chords are never hijacked.
+  // bookmark/copy chords are never hijacked. The listener is fully
+  // suspended while the discard-confirmation modal is open: its Cancel
+  // button is a non-editable target, so the editable guard alone would let
+  // Ctrl+D/Ctrl+V/Ctrl+Z mutate the layout behind the modal.
   useEffect(() => {
-    if (!layout || disabled) return;
+    if (!layout || disabled || confirmDialogOpen) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       const action = layoutWidgetShortcutAction(
         event,
@@ -591,6 +598,7 @@ export function PageTemplateLayoutEditor({
   }, [
     layout,
     disabled,
+    confirmDialogOpen,
     history,
     widgetClipboard,
     selectedWidgetLocation,
