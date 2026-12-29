@@ -315,6 +315,20 @@ public class ScimBulkResource {
     String id = requireId(path, op, createdByBulkId);
     requireData(op);
     List<ScimPatchOp> ops = patchOperations(op.getData());
+    resolvePatchReferences(path, ops, createdByBulkId);
+    if (path.isUser()) {
+      applyUserPatchResult(a.patchUser(id, ops, op.getVersion()), id, result);
+    } else {
+      applyGroupPatchResult(a.patchGroup(id, ops, op.getVersion()), id, result);
+    }
+  }
+
+  /**
+   * Resolves {@code bulkId:*} references in each PATCH operation's value for the target collection
+   * (group members when patching a group, group refs or enterprise manager when patching a user).
+   */
+  private static void resolvePatchReferences(
+      ParsedPath path, List<ScimPatchOp> ops, Map<String, CreatedRef> createdByBulkId) {
     for (ScimPatchOp patchOp : ops) {
       if (patchOp == null) {
         continue;
@@ -328,21 +342,28 @@ public class ScimBulkResource {
         resolvePatchManagerValue(patchOp, patchPath, createdByBulkId);
       }
     }
-    if (path.isUser()) {
-      ScimUser patched = a.patchUser(id, ops, op.getVersion());
-      applyUserMeta(patched);
-      result.setVersion(patched == null || patched.getMeta() == null ? null : patched.getMeta().getVersion());
-      result.setStatus("200");
-      result.setLocation(locationFor("User", id));
-      result.setResponse(patched);
-    } else {
-      ScimGroup patched = a.patchGroup(id, ops, op.getVersion());
-      applyGroupMeta(patched);
-      result.setVersion(patched == null || patched.getMeta() == null ? null : patched.getMeta().getVersion());
-      result.setStatus("200");
-      result.setLocation(locationFor("Group", id));
-      result.setResponse(patched);
-    }
+  }
+
+  /** Applies meta/location/version and the {@code 200} status for a patched user result. */
+  private void applyUserPatchResult(
+      ScimUser patched, String id, ScimBulkOperationResult result) {
+    applyUserMeta(patched);
+    result.setVersion(
+        patched == null || patched.getMeta() == null ? null : patched.getMeta().getVersion());
+    result.setStatus("200");
+    result.setLocation(locationFor("User", id));
+    result.setResponse(patched);
+  }
+
+  /** Applies meta/location/version and the {@code 200} status for a patched group result. */
+  private void applyGroupPatchResult(
+      ScimGroup patched, String id, ScimBulkOperationResult result) {
+    applyGroupMeta(patched);
+    result.setVersion(
+        patched == null || patched.getMeta() == null ? null : patched.getMeta().getVersion());
+    result.setStatus("200");
+    result.setLocation(locationFor("Group", id));
+    result.setResponse(patched);
   }
 
   private void executeDelete(
