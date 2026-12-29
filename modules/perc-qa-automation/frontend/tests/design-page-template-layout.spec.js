@@ -1565,6 +1565,22 @@ test.describe("Design page template layout editor (#8395)", () => {
       }
       templateId = opened.templateId;
 
+      // The catalog source template carries no widgets on this cell:
+      // place one from the palette first (same flow as #8964).
+      await page.locator('[data-testid="design-layout-palette-item-0"]').click();
+      const addToRegion = page.locator('[data-testid="design-layout-palette-add"]');
+      await expect(addToRegion).toBeEnabled({ timeout: 10_000 });
+      await addToRegion.click();
+      await expect
+        .poll(
+          () =>
+            page
+              .locator('[data-testid^="design-layout-widget-def-label-"]')
+              .count(),
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+
       const duplicateButton = page
         .locator('[data-testid^="design-layout-widget-duplicate-"]')
         .first();
