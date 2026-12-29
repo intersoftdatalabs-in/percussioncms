@@ -116,6 +116,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       POLICY_PROVIDER_ID,
       PROTO_PROVIDER_ID,
       METADATA_PROVIDER_ID,
+      TRANSIENT_PROVIDER_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
