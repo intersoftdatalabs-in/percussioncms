@@ -296,4 +296,19 @@ export const ASSEMBLY_MSG = {
    */
   OVERRIDE_UNDO_ARIA: "perc.ui.assembly@Undo last page override change",
   OVERRIDE_REDO_ARIA: "perc.ui.assembly@Redo page override change",
+  /**
+   * Widget-inspector validation messages (#9488, codex round): the pure
+   * {@code pageWidgetInspectorIssues} helper returns codes + args and
+   * the panel renders them through these TMX keys ({0} = widget or
+   * property name). Full 21-locale segments ship in CmsUi.tmx.
+   */
+  WIDGET_INSPECTOR_NAME_REQUIRED: "perc.ui.assembly@Widget name is required.",
+  WIDGET_INSPECTOR_NAME_DUPLICATE:
+    "perc.ui.assembly@Widget name '{0}' is already in use.",
+  WIDGET_INSPECTOR_PROPERTY_NAME_REQUIRED:
+    "perc.ui.assembly@Property name is required.",
+  WIDGET_INSPECTOR_PROPERTY_DUPLICATE:
+    "perc.ui.assembly@Duplicate property '{0}'.",
+  WIDGET_INSPECTOR_PROPERTY_VALUE_INVALID_JSON:
+    "perc.ui.assembly@Property '{0}' value must be valid JSON.",
 };

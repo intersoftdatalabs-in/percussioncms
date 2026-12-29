@@ -120,6 +120,58 @@ describe("pagesApi PageLayoutStyleOverrides unwrap (#9052 scoped contract)", () 
     expect(region.editable).toBeUndefined();
   });
 
+  it("unwraps inspector fields: region cssClass, widget description, and property rows (#9488)", () => {
+    const region = unwrapPageRegion({
+      name: "Main",
+      editable: true,
+      cssClass: "landing",
+      widgets: [
+        {
+          id: "w2",
+          name: "Hero",
+          editable: true,
+          description: "Lead banner",
+          properties: [
+            { name: "variant", valueJson: '"wide"' },
+            { Name: "count", ValueJson: "42" },
+          ],
+          cssProperties: [{ name: "class", valueJson: '"hero"' }],
+        },
+      ],
+    });
+    expect(region.cssClass).toBe("landing");
+    expect(region.widgets[0]).toMatchObject({
+      description: "Lead banner",
+      properties: [
+        { name: "variant", valueJson: '"wide"' },
+        { name: "count", valueJson: "42" },
+      ],
+      cssProperties: [{ name: "class", valueJson: '"hero"' }],
+    });
+    // Capitalized variants are normalized away, not preserved verbatim.
+    expect(region.widgets[0]).not.toHaveProperty("Description");
+    expect(region.widgets[0]).not.toHaveProperty("CssProperties");
+  });
+
+  it("converts map-shaped property payloads to JSON-value rows (#9488)", () => {
+    const region = unwrapPageRegion({
+      name: "Main",
+      editable: true,
+      widgets: [
+        {
+          id: "w2",
+          name: "Hero",
+          properties: { variant: "wide", count: 42, flag: true },
+        },
+      ],
+    });
+    expect(region.widgets[0]?.properties).toEqual([
+      { name: "variant", valueJson: '"wide"' },
+      { name: "count", valueJson: "42" },
+      { name: "flag", valueJson: "true" },
+    ]);
+  });
+
   it("preserves widget asset payloads verbatim", () => {
     const region = unwrapPageRegion({
       name: "Main",

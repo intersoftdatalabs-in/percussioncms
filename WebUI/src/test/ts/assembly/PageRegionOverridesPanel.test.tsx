@@ -60,6 +60,16 @@ function lockedRegion(): PageRegionWire {
   };
 }
 
+function inspectorHandlers(): Partial<PageRegionOverridesPanelProps> {
+  return {
+    onUpdateWidgetField: vi.fn(),
+    onAddWidgetProperty: vi.fn(),
+    onUpdateWidgetProperty: vi.fn(),
+    onRemoveWidgetProperty: vi.fn(),
+    onUpdateRegionCssClass: vi.fn(),
+  };
+}
+
 function renderPanel(
   overrides: Partial<PageRegionOverridesPanelProps> = {},
 ): PageRegionOverridesPanelProps {
@@ -921,6 +931,388 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     } finally {
       delete (window as unknown as { I18N?: unknown }).I18N;
     }
+  });
+
+  it("renders no widget inspector until the host wires inspector handlers (#9488)", () => {
+    renderPanel();
+    expect(screen.queryByTestId("assembly-region-widget-properties-Main-0")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-cssclass-Main")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-widget-inspector-Main-0")).toBeNull();
+  });
+
+  it("opens the widget inspector for editable widgets only and fires field/property edits (#9488)", () => {
+    const handlers = inspectorHandlers();
+    renderPanel({ ...handlers, dirty: true });
+
+    // Locked region widget and widget-level locked promo get no inspector.
+    expect(screen.queryByTestId("assembly-region-widget-properties-Header-0")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-widget-properties-Main-2")).toBeNull();
+    const toggle = button("assembly-region-widget-properties-Main-0");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const inspector = screen.getByTestId("assembly-region-widget-inspector-Main-0");
+    expect(inspector).toBeTruthy();
+
+    const nameInput = screen.getByTestId(
+      "assembly-region-widget-inspector-Main-0-name",
+    ) as HTMLInputElement;
+    expect(nameInput.value).toBe("Hero");
+    fireEvent.change(nameInput, { target: { value: "HeroMain" } });
+    expect(handlers.onUpdateWidgetField).toHaveBeenCalledWith(
+      "Main",
+      0,
+      "name",
+      "HeroMain",
+    );
+    const descInput = screen.getByTestId(
+      "assembly-region-widget-inspector-Main-0-description",
+    ) as HTMLInputElement;
+    fireEvent.change(descInput, { target: { value: "Lead banner" } });
+    expect(handlers.onUpdateWidgetField).toHaveBeenCalledWith(
+      "Main",
+      0,
+      "description",
+      "Lead banner",
+    );
+
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-prop-add"),
+    );
+    expect(handlers.onAddWidgetProperty).toHaveBeenCalledWith(
+      "Main",
+      0,
+      "properties",
+    );
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-cssprop-add"),
+    );
+    expect(handlers.onAddWidgetProperty).toHaveBeenCalledWith(
+      "Main",
+      0,
+      "cssProperties",
+    );
+
+    // Close collapses the inspector.
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-close"),
+    );
+    expect(screen.queryByTestId("assembly-region-widget-inspector-Main-0")).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("fires property row update/remove from existing rows (#9488)", () => {
+    const handlers = inspectorHandlers();
+    const region = unlockedRegion();
+    region.widgets[0] = {
+      ...region.widgets[0]!,
+      properties: [{ name: "variant", valueJson: '"wide"' }],
+      cssProperties: [{ name: "class", valueJson: '"hero"' }],
+    };
+    renderPanel({ ...handlers, regions: [lockedRegion(), region], dirty: true });
+    fireEvent.click(button("assembly-region-widget-properties-Main-0"));
+
+    const propName = screen.getByTestId(
+      "assembly-region-widget-inspector-Main-0-prop-name-0",
+    ) as HTMLInputElement;
+    expect(propName.value).toBe("variant");
+    fireEvent.change(propName, { target: { value: "layout" } });
+    expect(handlers.onUpdateWidgetProperty).toHaveBeenCalledWith(
+      "Main",
+      0,
+      "properties",
+      0,
+      { name: "layout" },
+    );
+    const cssValue = screen.getByTestId(
+      "assembly-region-widget-inspector-Main-0-cssprop-value-0",
+    ) as HTMLInputElement;
+    fireEvent.change(cssValue, { target: { value: '"landing"' } });
+    expect(handlers.onUpdateWidgetProperty).toHaveBeenCalledWith(
+      "Main",
+      0,
+      "cssProperties",
+      0,
+      { valueJson: '"landing"' },
+    );
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-prop-remove-0"),
+    );
+    expect(handlers.onRemoveWidgetProperty).toHaveBeenCalledWith(
+      "Main",
+      0,
+      "properties",
+      0,
+    );
+  });
+
+  it("region cssClass edits unlocked regions and stays read-only text on locked regions (#9488)", () => {
+    const handlers = inspectorHandlers();
+    const locked = { ...lockedRegion(), cssClass: "tpl-head" };
+    const unlocked = { ...unlockedRegion(), cssClass: "landing" };
+    renderPanel({
+      ...handlers,
+      regions: [locked, unlocked],
+      dirty: true,
+    });
+    const cssInput = screen.getByTestId(
+      "assembly-region-cssclass-Main",
+    ) as HTMLInputElement;
+    expect(cssInput.value).toBe("landing");
+    fireEvent.change(cssInput, { target: { value: "home-hero" } });
+    expect(handlers.onUpdateRegionCssClass).toHaveBeenCalledWith(
+      "Main",
+      "home-hero",
+    );
+    // Locked region: no input, template class shown read-only.
+    expect(screen.queryByTestId("assembly-region-cssclass-Header")).toBeNull();
+    expect(
+      screen.getByTestId("assembly-region-cssclass-Header-readonly").textContent,
+    ).toContain("tpl-head");
+  });
+
+  it("validation on touched inspector widgets blocks Save until fixed (#9488)", () => {
+    const handlers = inspectorHandlers();
+    const region = unlockedRegion();
+    region.widgets[0] = { ...region.widgets[0]!, name: "" };
+    renderPanel({ ...handlers, regions: [lockedRegion(), region], dirty: true });
+    const save = button("assembly-layout-override-save");
+    // Untouched invalid data never wedges the save.
+    expect(save.disabled).toBe(false);
+    fireEvent.click(button("assembly-region-widget-properties-Main-0"));
+    expect(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-error")
+        .textContent,
+    ).toContain("Widget name is required.");
+    // Still untouched: merely opening the inspector does not block.
+    expect(save.disabled).toBe(false);
+    fireEvent.change(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-description"),
+      { target: { value: "Lead" } },
+    );
+    expect(handlers.onUpdateWidgetField).toHaveBeenCalledWith(
+      "Main",
+      0,
+      "description",
+      "Lead",
+    );
+    expect(save.disabled).toBe(true);
+  });
+
+  it("keeps the Save gate on a touched widget after a reorder move (codex #9488)", () => {
+    const handlers = inspectorHandlers();
+    const baseProps: PageRegionOverridesPanelProps = {
+      regions: [],
+      widgetOptions: WIDGET_OPTIONS,
+      saving: false,
+      dirty: true,
+      notice: null,
+      noticeRole: "status",
+      onMove: vi.fn(),
+      onRemove: vi.fn(),
+      onAdd: vi.fn(),
+      onSave: vi.fn(),
+      onDiscard: vi.fn(),
+      ...handlers,
+    };
+    const heroBlank: PageRegionWire = {
+      name: "Main",
+      type: "PAGE",
+      editable: true,
+      widgets: [
+        { id: "w2", name: "", type: "hero", editable: true },
+        { id: "w3", name: "Text", type: "text", editable: true },
+      ],
+    };
+    const { rerender } = render(
+      <PageRegionOverridesPanel {...baseProps} regions={[heroBlank]} />,
+    );
+    fireEvent.click(button("assembly-region-widget-properties-Main-0"));
+    fireEvent.change(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-description"),
+      { target: { value: "Lead" } },
+    );
+    expect(button("assembly-layout-override-save").disabled).toBe(true);
+
+    // The invalid widget moves to index 1 (Text takes its old position):
+    // the touched identity must follow the widget, not the position.
+    const moved: PageRegionWire = {
+      ...heroBlank,
+      widgets: [heroBlank.widgets[1]!, heroBlank.widgets[0]!],
+    };
+    rerender(<PageRegionOverridesPanel {...baseProps} regions={[moved]} />);
+    expect(button("assembly-layout-override-save").disabled).toBe(true);
+  });
+
+  it("gates Save for a moved unsaved widget with a blank name (codex round 2 #9488)", () => {
+    const handlers = inspectorHandlers();
+    const baseProps: PageRegionOverridesPanelProps = {
+      regions: [],
+      widgetOptions: WIDGET_OPTIONS,
+      saving: false,
+      dirty: true,
+      notice: null,
+      noticeRole: "status",
+      onMove: vi.fn(),
+      onRemove: vi.fn(),
+      onAdd: vi.fn(),
+      onSave: vi.fn(),
+      onDiscard: vi.fn(),
+      ...handlers,
+    };
+    const unsavedBlank: PageRegionWire = {
+      name: "Main",
+      type: "PAGE",
+      editable: true,
+      widgets: [
+        { name: "", type: "hero", editable: true },
+        { id: "w3", name: "Text", type: "text", editable: true },
+      ],
+    };
+    const { rerender } = render(
+      <PageRegionOverridesPanel {...baseProps} regions={[unsavedBlank]} />,
+    );
+    fireEvent.click(button("assembly-region-widget-properties-Main-0"));
+    fireEvent.change(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-description"),
+      { target: { value: "Lead" } },
+    );
+    expect(button("assembly-layout-override-save").disabled).toBe(true);
+
+    // Move the unsaved widget to index 1: its blank name must still gate.
+    const moved: PageRegionWire = {
+      ...unsavedBlank,
+      widgets: [unsavedBlank.widgets[1]!, unsavedBlank.widgets[0]!],
+    };
+    rerender(<PageRegionOverridesPanel {...baseProps} regions={[moved]} />);
+    expect(button("assembly-layout-override-save").disabled).toBe(true);
+  });
+
+  it("keeps touched validation across undo-to-clean and redo (codex round 3 #9488)", () => {
+    const handlers = inspectorHandlers();
+    const baseProps: PageRegionOverridesPanelProps = {
+      regions: [],
+      widgetOptions: WIDGET_OPTIONS,
+      saving: false,
+      dirty: true,
+      notice: null,
+      noticeRole: "status",
+      onMove: vi.fn(),
+      onRemove: vi.fn(),
+      onAdd: vi.fn(),
+      onSave: vi.fn(),
+      onDiscard: vi.fn(),
+      ...handlers,
+    };
+    const blankName: PageRegionWire = {
+      name: "Main",
+      type: "PAGE",
+      editable: true,
+      widgets: [{ id: "w2", name: "", type: "hero", editable: true }],
+    };
+    const { rerender } = render(
+      <PageRegionOverridesPanel {...baseProps} regions={[blankName]} />,
+    );
+    fireEvent.click(button("assembly-region-widget-properties-Main-0"));
+    fireEvent.change(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-description"),
+      { target: { value: "Lead" } },
+    );
+    expect(button("assembly-layout-override-save").disabled).toBe(true);
+
+    // Undo to the clean baseline (dirty=false), then redo the invalid
+    // edit (dirty=true, same invalid regions): the gate must still hold.
+    rerender(
+      <PageRegionOverridesPanel
+        {...baseProps}
+        dirty={false}
+        regions={[blankName]}
+      />,
+    );
+    rerender(<PageRegionOverridesPanel {...baseProps} regions={[blankName]} />);
+    expect(button("assembly-layout-override-save").disabled).toBe(true);
+  });
+
+  it("clears touched validation on explicit discard (codex round 4 #9488)", () => {
+    const handlers = inspectorHandlers();
+    const baseProps: PageRegionOverridesPanelProps = {
+      regions: [],
+      widgetOptions: WIDGET_OPTIONS,
+      saving: false,
+      dirty: true,
+      notice: null,
+      noticeRole: "status",
+      onMove: vi.fn(),
+      onRemove: vi.fn(),
+      onAdd: vi.fn(),
+      onSave: vi.fn(),
+      onDiscard: vi.fn(),
+      ...handlers,
+    };
+    const legacyBlank: PageRegionWire = {
+      name: "Main",
+      type: "PAGE",
+      editable: true,
+      widgets: [{ id: "w2", name: "", type: "hero", editable: true }],
+    };
+    const { rerender } = render(
+      <PageRegionOverridesPanel {...baseProps} regions={[legacyBlank]} />,
+    );
+    fireEvent.click(button("assembly-region-widget-properties-Main-0"));
+    fireEvent.change(
+      screen.getByTestId("assembly-region-widget-inspector-Main-0-description"),
+      { target: { value: "Lead" } },
+    );
+    expect(button("assembly-layout-override-save").disabled).toBe(true);
+
+    fireEvent.click(button("assembly-layout-override-discard"));
+    expect(baseProps.onDiscard).toHaveBeenCalledTimes(1);
+    // Discard restored the (legacy blank-name) baseline; a later
+    // unrelated edit (dirty again) must not inherit the touched gate.
+    rerender(<PageRegionOverridesPanel {...baseProps} regions={[legacyBlank]} />);
+    expect(button("assembly-layout-override-save").disabled).toBe(false);
+  });
+
+  it("preserves inspector focus when renaming an unsaved widget (codex #9488)", () => {
+    const handlers = inspectorHandlers();
+    const baseProps: PageRegionOverridesPanelProps = {
+      regions: [],
+      widgetOptions: WIDGET_OPTIONS,
+      saving: false,
+      dirty: true,
+      notice: null,
+      noticeRole: "status",
+      onMove: vi.fn(),
+      onRemove: vi.fn(),
+      onAdd: vi.fn(),
+      onSave: vi.fn(),
+      onDiscard: vi.fn(),
+      ...handlers,
+    };
+    const unsaved = (name: string): PageRegionWire => ({
+      name: "Main",
+      type: "PAGE",
+      editable: true,
+      widgets: [{ name, type: "hero", editable: true }],
+    });
+    const { rerender } = render(
+      <PageRegionOverridesPanel {...baseProps} regions={[unsaved("New")]} />,
+    );
+    fireEvent.click(button("assembly-region-widget-properties-Main-0"));
+    const nameInput = screen.getByTestId(
+      "assembly-region-widget-inspector-Main-0-name",
+    ) as HTMLInputElement;
+    nameInput.focus();
+    expect(document.activeElement).toBe(nameInput);
+
+    rerender(
+      <PageRegionOverridesPanel {...baseProps} regions={[unsaved("Newer")]} />,
+    );
+    const renamedInput = screen.getByTestId(
+      "assembly-region-widget-inspector-Main-0-name",
+    ) as HTMLInputElement;
+    expect(renamedInput.value).toBe("Newer");
+    expect(document.activeElement).toBe(renamedInput);
   });
 
   it("disables Undo/Redo while saving even when the history stacks allow them (#9244)", () => {

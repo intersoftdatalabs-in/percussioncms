@@ -98,6 +98,12 @@
  * revert (painted overlay + autosave draft) and bulk revert, all
  * client-side with no fields PUT.</p>
  *
+ * <p>#9488 adds the unlocked-region widget inspector in Layout mode
+ * (widget name/description, key/value Properties and CSS properties,
+ * and the region CSS class), saving through the scoped
+ * layout-style-overrides PUT while locked template regions stay
+ * read-only.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -1303,6 +1309,121 @@ test.describe("assembly host editor modes and unified session", () => {
         path: "test-results/live-proof-8967-page-overrides.png",
         fullPage: true,
       });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "visual editor widget inspector edits unlocked-region properties and region CSS class (#9488)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { pagePuts, adminPageRequests } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-region-Header-locked"]'),
+      ).toBeVisible();
+      // Locked template region: no inspector toggle, no CSS-class editor.
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-properties-Header-0"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-region-cssclass-Header"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-region-Main-unlocked"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="assembly-region-cssclass-Main"]'),
+      ).toBeVisible();
+
+      // Unlocked widget inspector: name, description, property rows.
+      await page
+        .locator('[data-testid="assembly-region-widget-properties-Main-0"]')
+        .click();
+      const inspector = page.locator(
+        '[data-testid="assembly-region-widget-inspector-Main-0"]',
+      );
+      await expect(inspector).toBeVisible();
+      await inspector
+        .locator('[data-testid="assembly-region-widget-inspector-Main-0-name"]')
+        .fill("HeroMain");
+      await inspector
+        .locator(
+          '[data-testid="assembly-region-widget-inspector-Main-0-description"]',
+        )
+        .fill("Lead banner");
+      await inspector
+        .locator('[data-testid="assembly-region-widget-inspector-Main-0-prop-add"]')
+        .click();
+      await inspector
+        .locator(
+          '[data-testid="assembly-region-widget-inspector-Main-0-prop-name-0"]',
+        )
+        .fill("variant");
+      await inspector
+        .locator(
+          '[data-testid="assembly-region-widget-inspector-Main-0-prop-value-0"]',
+        )
+        .fill('"wide"');
+      await inspector
+        .locator(
+          '[data-testid="assembly-region-widget-inspector-Main-0-cssprop-add"]',
+        )
+        .click();
+      await inspector
+        .locator(
+          '[data-testid="assembly-region-widget-inspector-Main-0-cssprop-name-0"]',
+        )
+        .fill("class");
+      await inspector
+        .locator(
+          '[data-testid="assembly-region-widget-inspector-Main-0-cssprop-value-0"]',
+        )
+        .fill('"hero"');
+      await page
+        .locator('[data-testid="assembly-region-cssclass-Main"]')
+        .fill("landing");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-save"]'),
+      ).toBeEnabled();
+
+      // C5 Live Proof (#9488): committed copy under
+      // docs/ai-generated/proofs/issue-9488-widget-inspector.png
+      await page.screenshot({
+        path: "test-results/live-proof-9488-widget-inspector.png",
+        fullPage: true,
+      });
+
+      await page.locator('[data-testid="assembly-layout-override-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      expect(pagePuts).toHaveLength(1);
+      const layoutPut = unwrapOverridesPut(pagePuts[0]);
+      const mainRegion = layoutPut.body.find((r) => r.name === "Main");
+      const headerRegion = layoutPut.body.find((r) => r.name === "Header");
+      expect(mainRegion.cssClass).toBe("landing");
+      const hero = mainRegion.widgets.find((w) => w.id === "w2");
+      expect(hero.name).toBe("HeroMain");
+      expect(hero.description).toBe("Lead banner");
+      expect(hero.properties).toEqual([{ name: "variant", valueJson: '"wide"' }]);
+      expect(hero.cssProperties).toEqual([{ name: "class", valueJson: '"hero"' }]);
+      expect(headerRegion.widgets.map((w) => w.name)).toEqual(["Nav"]);
+      expect(headerRegion.cssClass).toBeUndefined();
+      expect(adminPageRequests).toEqual([]);
 
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-host"]',

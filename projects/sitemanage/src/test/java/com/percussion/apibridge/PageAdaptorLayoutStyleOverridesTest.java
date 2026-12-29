@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -70,6 +71,7 @@ import com.percussion.rest.pages.Page;
 import com.percussion.rest.pages.PageLayoutStyleOverrides;
 import com.percussion.rest.pages.Region;
 import com.percussion.rest.pages.Widget;
+import com.percussion.rest.pages.WidgetProperty;
 import com.percussion.share.dao.IPSContentItemDao;
 import com.percussion.share.dao.IPSFolderHelper;
 import com.percussion.share.dao.impl.PSContentItem;
@@ -535,6 +537,239 @@ class PageAdaptorLayoutStyleOverridesTest {
     verify(itemWorkflowService, never()).checkIn(anyString());
   }
 
+
+  @Test
+  void getPageLayoutStyleOverrides_exposesWidgetInspectorFieldsAndRegionCssClass()
+      throws Exception {
+    PSPage page = newPage(NEW_HEAD, pageBranches("w1"));
+    PSWidgetItem item =
+        page.getRegionBranches().getRegion(REGION_ID).getWidgetItems().get(0);
+    item.setDescription("Lead banner");
+    item.setProperties(Map.of("variant", "wide", "count", 42));
+    item.setCssProperties(Map.of("class", "hero"));
+    page.getRegionBranches().getRegions().get(0).setCssClass("landing");
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(WIDGET_DEF)).thenReturn(new PSWidgetDefinition());
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      PageLayoutStyleOverrides result = adaptor.getPageLayoutStyleOverrides(BASE, PAGE_ID);
+
+      Region bodyRegion = result.getBody().get(0);
+      assertEquals("landing", bodyRegion.getCssClass());
+      Widget widget = bodyRegion.getWidgets().get(0);
+      assertEquals("Lead banner", widget.getDescription());
+      assertEquals(
+          List.of(
+              new WidgetProperty("count", "42"), new WidgetProperty("variant", "\"wide\"")),
+          widget.getProperties());
+      assertEquals(
+          List.of(new WidgetProperty("class", "\"hero\"")), widget.getCssProperties());
+    }
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_appliesInspectorFieldsInUnlockedRegion()
+      throws Exception {
+    PSPage page = newPage(null, pageBranches("w1"));
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(false);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+    stubSaveEcho();
+
+    Widget submitted = overrideWidget("100", "w1-renamed", WIDGET_DEF);
+    submitted.setDescription("Lead banner");
+    submitted.setProperties(
+        List.of(
+            new WidgetProperty("variant", "\"wide\""), new WidgetProperty("count", "42")));
+    submitted.setCssProperties(List.of(new WidgetProperty("class", "\"hero\"")));
+    Region region = overrideRegion(submitted);
+    region.setCssClass("landing");
+    PageLayoutStyleOverrides request = overridesWithBody(region);
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      PageLayoutStyleOverrides result =
+          adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+
+      Region bodyRegion = result.getBody().get(0);
+      assertEquals("landing", bodyRegion.getCssClass());
+      Widget widget = bodyRegion.getWidgets().get(0);
+      assertEquals("w1-renamed", widget.getName());
+      assertEquals("Lead banner", widget.getDescription());
+      assertEquals(
+          List.of(
+              new WidgetProperty("count", "42"), new WidgetProperty("variant", "\"wide\"")),
+          widget.getProperties());
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    verify(pageService).save(saved.capture());
+    PSWidgetItem persisted =
+        saved.getValue().getRegionBranches().getRegion(REGION_ID).getWidgetItems().get(0);
+    assertEquals("w1-renamed", persisted.getName().orElse(null));
+    assertEquals("Lead banner", persisted.getDescription().orElse(null));
+    assertEquals(Map.of("variant", "wide", "count", 42), persisted.getProperties());
+    assertEquals(Map.of("class", "hero"), persisted.getCssProperties());
+    assertEquals(
+        "landing",
+        saved.getValue().getRegionBranches().getRegions().stream()
+            .filter(r -> REGION_ID.equals(r.getRegionId()))
+            .findFirst()
+            .orElseThrow()
+            .getCssClass());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_ignoresInspectorFieldsInLockedRegion()
+      throws Exception {
+    PSPage page = newPage("<style>old</style>", pageBranches("w-page"));
+    PSTemplate template = newTemplate(true);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("author1");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+
+    Widget hacked = overrideWidget("900", "tpl-w", WIDGET_DEF);
+    hacked.setDescription("hacked");
+    hacked.setProperties(List.of(new WidgetProperty("variant", "\"hacked\"")));
+    hacked.setCssProperties(List.of(new WidgetProperty("class", "\"hacked\"")));
+    Region region = overrideRegion(hacked);
+    region.setCssClass("hacked-class");
+    PageLayoutStyleOverrides request = overridesWithBody(region);
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      PageLayoutStyleOverrides result =
+          adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+
+      Region bodyRegion = result.getBody().get(0);
+      assertFalse(bodyRegion.isEditable());
+      assertNull(bodyRegion.getCssClass());
+      Widget widget = bodyRegion.getWidgets().get(0);
+      assertEquals("tpl-w", widget.getName());
+      assertNull(widget.getDescription());
+      assertNull(widget.getProperties());
+      assertNull(widget.getCssProperties());
+    }
+
+    verify(pageService, never()).save(any(PSPage.class));
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_rejectsRenameToExistingWidgetName()
+      throws Exception {
+    PSPage page = newPage(null, pageBranches("w1", "w2"));
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("author1");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+
+    Widget submitted = overrideWidget("100", "W2", WIDGET_DEF);
+    submitted.setDescription("renamed onto the other widget's name");
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            overrideRegion(submitted, overrideWidget("101", "w2", WIDGET_DEF)));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      RuntimeException thrown =
+          assertThrows(
+              RuntimeException.class,
+              () -> adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request));
+      assertTrue(thrown.getMessage().contains("already in use"));
+    }
+    verify(pageService, never()).save(any(PSPage.class));
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_rejectsRenameToTemplateWidgetName()
+      throws Exception {
+    // #9488 codex round 3: a rename colliding with a locked template
+    // widget's name must fail even though template widgets never appear
+    // in the page region branches.
+    PSPage page = newPage(null, twoRegionBranches());
+    PSTemplate template = twoRegionTemplate();
+    template.getRegionTree().setRegionWidgets("main", List.of(widgetItem("900", "tpl-w", WIDGET_DEF)));
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("author1");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            namedRegion("main", overrideWidget("100", "Hero", WIDGET_DEF)),
+            namedRegion("sidebar", overrideWidget("200", "tpl-w", WIDGET_DEF)));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      RuntimeException thrown =
+          assertThrows(
+              RuntimeException.class,
+              () -> adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request));
+      assertTrue(thrown.getMessage().contains("already in use"));
+    }
+    verify(pageService, never()).save(any(PSPage.class));
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_rejectsInvalidPropertyJson() throws Exception {
+    PSPage page = newPage(null, pageBranches("w1"));
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("author1");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+
+    Widget submitted = overrideWidget("100", "w1", WIDGET_DEF);
+    submitted.setProperties(List.of(new WidgetProperty("variant", "{not-json")));
+    PageLayoutStyleOverrides request = overridesWithBody(overrideRegion(submitted));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      RuntimeException thrown =
+          assertThrows(
+              RuntimeException.class,
+              () -> adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request));
+      assertTrue(thrown.getMessage().contains("must be valid JSON"));
+    }
+    verify(pageService, never()).save(any(PSPage.class));
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_rejectsBlankPropertyName() throws Exception {
+    PSPage page = newPage(null, pageBranches("w1"));
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("author1");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+
+    Widget submitted = overrideWidget("100", "w1", WIDGET_DEF);
+    submitted.setCssProperties(List.of(new WidgetProperty(" ", "\"hero\"")));
+    PageLayoutStyleOverrides request = overridesWithBody(overrideRegion(submitted));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      RuntimeException thrown =
+          assertThrows(
+              RuntimeException.class,
+              () -> adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request));
+      assertTrue(thrown.getMessage().contains("property name is required"));
+    }
+    verify(pageService, never()).save(any(PSPage.class));
+  }
 
   @Test
   void updatePageLayoutStyleOverrides_crossRegionMoveRelocatesExistingWidget() throws Exception {

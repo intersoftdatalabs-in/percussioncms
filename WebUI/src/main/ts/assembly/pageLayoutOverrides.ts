@@ -43,6 +43,7 @@
 
 import type {
   PageRegionWire,
+  PageWidgetPropertyWire,
   PageWidgetWire,
 } from "../api/pages/pagesApi";
 import type { LayoutWidgetOption } from "../api/design/types";
@@ -376,6 +377,276 @@ export function removePageRegionWidget(
 }
 
 /**
+ * Widget inspector edits (#9488): name/description and key/value property
+ * rows for widgets inside <em>unlocked</em> regions, plus the region
+ * {@code cssClass}. Mirrors the template editor's {@code
+ * WidgetPropertiesDrawer} + {@code pageTemplateLayoutModel} helpers
+ * ({@code updateWidget}/{@code addWidgetProperty}/… and
+ * {@code updateRegionCssClass}) and the design validation rules:
+ * non-blank page-unique widget names, required/unique property names
+ * per list, and valid JSON property values. Every helper fails closed
+ * like the structural edits above — locked region, locked widget,
+ * unknown region, or bad index returns the input unchanged (same
+ * reference) — and the server re-enforces the same gates on save.
+ */
+
+/** Property list an inspector row belongs to (#9488). */
+export type PageWidgetPropertyListName = "properties" | "cssProperties";
+
+function withRegionWidget(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+  widget: PageWidgetWire,
+): PageRegionWire[] {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null) {
+    return regions as PageRegionWire[];
+  }
+  const widgets = region.widgets.slice();
+  widgets[widgetIndex] = widget;
+  return withRegionWidgets(regions, regionName, widgets);
+}
+
+/**
+ * Resolve the editable widget an inspector edit targets, or {@code null}
+ * when the edit must fail closed (unknown region/index, locked region,
+ * or locked widget).
+ */
+function editablePageWidget(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+): { region: PageRegionWire; widget: PageWidgetWire } | null {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return null;
+  }
+  const widget = region.widgets[widgetIndex];
+  if (widget == null || isPageWidgetLocked(region, widget)) {
+    return null;
+  }
+  return { region, widget };
+}
+
+/** Set one widget's {@code name} or {@code description} (#9488). */
+export function updatePageRegionWidgetField(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+  field: "name" | "description",
+  value: string,
+): PageRegionWire[] {
+  const target = editablePageWidget(regions, regionName, widgetIndex);
+  if (target == null) {
+    return regions as PageRegionWire[];
+  }
+  return withRegionWidget(regions, regionName, widgetIndex, {
+    ...target.widget,
+    [field]: value,
+  });
+}
+
+/**
+ * Set an unlocked region's {@code cssClass} (#9488). Locked regions
+ * (template-owned) keep the template class and return the input
+ * unchanged; the style-preview sketch reads the same field.
+ */
+export function updatePageRegionCssClass(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  cssClass: string,
+): PageRegionWire[] {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return regions as PageRegionWire[];
+  }
+  return regions.map((row) =>
+    row.name === regionName ? { ...row, cssClass } : row,
+  );
+}
+
+/** Append a blank property row to one widget property list (#9488). */
+export function addPageRegionWidgetProperty(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+  list: PageWidgetPropertyListName,
+): PageRegionWire[] {
+  const target = editablePageWidget(regions, regionName, widgetIndex);
+  if (target == null) {
+    return regions as PageRegionWire[];
+  }
+  return withRegionWidget(regions, regionName, widgetIndex, {
+    ...target.widget,
+    [list]: [...(target.widget[list] ?? []), { name: "", valueJson: '""' }],
+  });
+}
+
+/** Patch one property row's {@code name} or {@code valueJson} (#9488). */
+export function updatePageRegionWidgetProperty(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+  list: PageWidgetPropertyListName,
+  propIndex: number,
+  patch: Partial<PageWidgetPropertyWire>,
+): PageRegionWire[] {
+  const target = editablePageWidget(regions, regionName, widgetIndex);
+  if (target == null) {
+    return regions as PageRegionWire[];
+  }
+  const rows = target.widget[list] ?? [];
+  if (propIndex < 0 || propIndex >= rows.length) {
+    return regions as PageRegionWire[];
+  }
+  return withRegionWidget(regions, regionName, widgetIndex, {
+    ...target.widget,
+    [list]: rows.map((row, index) =>
+      index === propIndex ? { ...row, ...patch } : row,
+    ),
+  });
+}
+
+/** Remove one property row from one widget property list (#9488). */
+export function removePageRegionWidgetProperty(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+  list: PageWidgetPropertyListName,
+  propIndex: number,
+): PageRegionWire[] {
+  const target = editablePageWidget(regions, regionName, widgetIndex);
+  if (target == null) {
+    return regions as PageRegionWire[];
+  }
+  const rows = target.widget[list] ?? [];
+  if (propIndex < 0 || propIndex >= rows.length) {
+    return regions as PageRegionWire[];
+  }
+  return withRegionWidget(regions, regionName, widgetIndex, {
+    ...target.widget,
+    [list]: rows.filter((_row, index) => index !== propIndex),
+  });
+}
+
+function isValidPropertyJson(raw: string): boolean {
+  try {
+    JSON.parse(raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One inspector validation finding (#9488): a stable {@code code} plus
+ * substitution args. The panel routes codes through TMX {@code
+ * message()} keys, so the pure model never emits display text.
+ */
+export type PageWidgetInspectorIssueCode =
+  | "widget-name-required"
+  | "widget-name-duplicate"
+  | "property-name-required"
+  | "property-duplicate"
+  | "property-value-invalid-json";
+
+export interface PageWidgetInspectorIssue {
+  code: PageWidgetInspectorIssueCode;
+  args: string[];
+}
+
+function pagePropertyListIssues(
+  rows: readonly PageWidgetPropertyWire[] | undefined,
+  issues: PageWidgetInspectorIssue[],
+): void {
+  const names = new Set<string>();
+  for (const row of rows ?? []) {
+    const propName = (row.name ?? "").trim();
+    if (!propName) {
+      issues.push({ code: "property-name-required", args: [] });
+      continue;
+    }
+    if (names.has(propName)) {
+      issues.push({ code: "property-duplicate", args: [propName] });
+      continue;
+    }
+    names.add(propName);
+    if (!isValidPropertyJson(row.valueJson ?? "")) {
+      issues.push({ code: "property-value-invalid-json", args: [propName] });
+    }
+  }
+}
+
+/**
+ * True when any editable widget carries invalid property rows (#9488
+ * codex round): property rows loaded from the server are always valid
+ * (map-derived names/values), so invalid rows can only come from the
+ * inspector — gating Save on them page-wide cannot wedge legacy data,
+ * and it cannot be bypassed by structurally moving a touched widget.
+ */
+export function pageWidgetsHavePropertyIssues(
+  regions: readonly PageRegionWire[],
+): boolean {
+  const issues: PageWidgetInspectorIssue[] = [];
+  for (const region of regions) {
+    if (isPageRegionLocked(region)) {
+      continue;
+    }
+    for (const widget of region.widgets) {
+      if (isPageWidgetLocked(region, widget)) {
+        continue;
+      }
+      pagePropertyListIssues(widget.properties, issues);
+      pagePropertyListIssues(widget.cssProperties, issues);
+      if (issues.length > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Validation messages for one inspector-edited widget (#9488), mirroring
+ * the template editor's {@code issuesForWidget} rules: a non-blank name
+ * that is unique across the page (case-insensitive, matching the
+ * server's page-wide by-name asset lookup), plus per-list required /
+ * unique property names and valid JSON values. Locked or unknown
+ * widgets have no inspector and therefore no issues.
+ */
+export function pageWidgetInspectorIssues(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+): PageWidgetInspectorIssue[] {
+  const target = editablePageWidget(regions, regionName, widgetIndex);
+  if (target == null) {
+    return [];
+  }
+  const issues: PageWidgetInspectorIssue[] = [];
+  const name = (target.widget.name ?? "").trim();
+  if (!name) {
+    issues.push({ code: "widget-name-required", args: [] });
+  } else {
+    const lowered = name.toLowerCase();
+    const duplicate = regions.some((region) =>
+      region.widgets.some(
+        (widget, index) =>
+          !(region.name === regionName && index === widgetIndex) &&
+          (widget.name ?? "").trim().toLowerCase() === lowered,
+      ),
+    );
+    if (duplicate) {
+      issues.push({ code: "widget-name-duplicate", args: [name] });
+    }
+  }
+  pagePropertyListIssues(target.widget.properties, issues);
+  pagePropertyListIssues(target.widget.cssProperties, issues);
+  return issues;
+}
+
+/**
  * First unused instance name for {@code base} inside {@code region}:
  * {@code base}, {@code base 2}, {@code base 3}, ... The server matches
  * id-less widgets by name already present in the region
@@ -613,9 +884,80 @@ export function placeSharedAssetWidget(
  * server-side meanwhile) are dropped — submitting one breaks the
  * server asset pass after the page itself has saved.
  */
+/** Inspector-field equality for the baseline-aware merge (#9488). */
+function inspectorFieldsEqual(a: PageWidgetWire, b: PageWidgetWire): boolean {
+  return (
+    (a.name ?? "") === (b.name ?? "") &&
+    (a.description ?? "") === (b.description ?? "") &&
+    JSON.stringify(a.properties ?? []) === JSON.stringify(b.properties ?? []) &&
+    JSON.stringify(a.cssProperties ?? []) === JSON.stringify(b.cssProperties ?? [])
+  );
+}
+
+/**
+ * Baseline index for the inspector merge (#9488 codex round 4): widgets
+ * by server id and regions by name from the saved baseline document.
+ */
+function baselineInspectorIndex(baselineRegions?: readonly PageRegionWire[]): {
+  byId: Map<string, PageWidgetWire>;
+  regionByName: Map<string, PageRegionWire>;
+} {
+  const byId = new Map<string, PageWidgetWire>();
+  const regionByName = new Map<string, PageRegionWire>();
+  if (baselineRegions != null) {
+    for (const baselineRegion of baselineRegions) {
+      regionByName.set(baselineRegion.name, baselineRegion);
+      for (const baselineWidget of baselineRegion.widgets) {
+        const id = (baselineWidget.id ?? "").trim();
+        if (id && !byId.has(id)) {
+          byId.set(id, baselineWidget);
+        }
+      }
+    }
+  }
+  return { byId, regionByName };
+}
+
+/**
+ * Copies fresh inspector fields onto {@code mergedWidget} when the
+ * working widget still equals its baseline (#9488 codex round 4);
+ * author-edited fields keep their working values.
+ */
+function applyBaselineInspectorFields(
+  mergedWidget: PageWidgetWire,
+  match: PageWidgetWire,
+  baselineWidget: PageWidgetWire | undefined,
+  workingWidget: PageWidgetWire,
+): void {
+  if (baselineWidget == null || !inspectorFieldsEqual(baselineWidget, workingWidget)) {
+    return;
+  }
+  if (match.name === undefined) {
+    delete mergedWidget.name;
+  } else {
+    mergedWidget.name = match.name;
+  }
+  if (match.description === undefined) {
+    delete mergedWidget.description;
+  } else {
+    mergedWidget.description = match.description;
+  }
+  if (match.properties === undefined) {
+    delete mergedWidget.properties;
+  } else {
+    mergedWidget.properties = match.properties;
+  }
+  if (match.cssProperties === undefined) {
+    delete mergedWidget.cssProperties;
+  } else {
+    mergedWidget.cssProperties = match.cssProperties;
+  }
+}
+
 export function mergeWorkingPageRegions(
   freshRegions: readonly PageRegionWire[],
   workingRegions: readonly PageRegionWire[],
+  baselineRegions?: readonly PageRegionWire[],
 ): PageRegionWire[] {
   const workingByName = new Map(workingRegions.map((row) => [row.name, row]));
   // Cross-region moves (#9370): a widget moved to another region keeps
@@ -632,6 +974,13 @@ export function mergeWorkingPageRegions(
       }
     }
   }
+  // Baseline-aware inspector merge (#9488 codex round 4): when the
+  // caller passes the saved baseline, inspector fields the author never
+  // touched (working == baseline, matched by server id) take the fresh
+  // server values, so an unrelated reorder save from a stale tab cannot
+  // silently overwrite another tab's newer name/description/properties.
+  // Fields the author actually edited keep the working values.
+  const baseline = baselineInspectorIndex(baselineRegions);
   const allocatedNames = new Set<string>();
   const merged = freshRegions.map((fresh) => {
     if (isPageRegionLocked(fresh)) {
@@ -711,9 +1060,31 @@ export function mergeWorkingPageRegions(
       } else {
         mergedWidget.scope = match.scope;
       }
+      // Untouched inspector fields take the fresh values (baseline-aware
+      // merge, #9488 codex round 4); edited fields keep working values.
+      applyBaselineInspectorFields(
+        mergedWidget,
+        match,
+        baseline.byId.get((widget.id ?? "").trim()),
+        widget,
+      );
       return mergedWidget;
     });
-    return { ...working, widgets };
+    const mergedRegion: PageRegionWire = { ...working, widgets };
+    if (baselineRegions != null) {
+      const baselineRegion = baseline.regionByName.get(fresh.name);
+      if (
+        baselineRegion != null &&
+        (baselineRegion.cssClass ?? "") === (working.cssClass ?? "")
+      ) {
+        if (fresh.cssClass === undefined) {
+          delete mergedRegion.cssClass;
+        } else {
+          mergedRegion.cssClass = fresh.cssClass;
+        }
+      }
+    }
+    return mergedRegion;
   });
   // Working-only regions (removed server-side while the editor was
   // open) are DROPPED, never submitted: PageAdaptor.updateAssetInfo
@@ -724,18 +1095,23 @@ export function mergeWorkingPageRegions(
 }
 
 /**
- * Stable fingerprint of the editable override state (region widget
- * identity/order only; assets and other preserved fields do not affect
- * dirty state). Mirrors the design layout snapshot peer.
+ * Stable fingerprint of the editable override state (region cssClass
+ * plus widget identity/order and inspector fields — name, description,
+ * and both property row lists, #9488; assets and other preserved fields
+ * do not affect dirty state). Mirrors the design layout snapshot peer.
  */
 export function pageRegionsSnapshot(regions: readonly PageRegionWire[]): string {
   return JSON.stringify(
     regions.map((region) => ({
       name: region.name,
+      cssClass: region.cssClass ?? "",
       widgets: region.widgets.map((widget) => ({
         id: widget.id ?? "",
         name: widget.name ?? "",
         type: widget.type ?? "",
+        description: widget.description ?? "",
+        properties: widget.properties ?? [],
+        cssProperties: widget.cssProperties ?? [],
       })),
     })),
   );
@@ -820,18 +1196,19 @@ export function pageStyleDirty(baselineCss: string, workingCss: string): boolean
 /**
  * Sketch regions and their widgets for the shared style-preview panel:
  * every page region in document order, locked ones included (the preview
- * shows the page shape; only Layout mode edits it). Region CSS classes
- * are a template concern and stay empty here. Widgets are carried so the
+ * shows the page shape; only Layout mode edits it). Widgets are carried so the
  * sketch annotates them ({@code data-widget-id}) and Style-mode selection
  * / hover sync can target them (#9406); a widget without an id keeps an
- * empty id and is left unselectable rather than inventing one.
+ * empty id and is left unselectable rather than inventing one. The
+ * region {@code cssClass} rides the sketch (#9488) instead of the former
+ * constant "" so an inspector-edited class shows in the preview.
  */
 export function pageRegionsForStylePreview(
   regions: readonly PageRegionWire[],
 ): TemplatePreviewRegionInput[] {
   return regions.map((region) => ({
     regionId: region.name,
-    cssClass: "",
+    cssClass: region.cssClass ?? "",
     depth: 0,
     widgets: (region.widgets ?? []).map((widget) => ({
       widgetId: widget.id ?? "",

@@ -19,6 +19,7 @@ import { describe, expect, it } from "vitest";
 import type { PageRegionWire } from "../../../main/ts/api/pages/pagesApi";
 import {
   addPageRegionWidget,
+  addPageRegionWidgetProperty,
   applyPageCssOverrideToHead,
   compatibleWidgetOptionForAsset,
   extractPageCssOverride,
@@ -31,12 +32,18 @@ import {
   pageRegionsDirty,
   pageRegionsForStylePreview,
   pageStyleDirty,
+  pageWidgetInspectorIssues,
+  pageWidgetsHavePropertyIssues,
   placeSharedAssetWidget,
+  removePageRegionWidgetProperty,
   reorderPageRegionWidget,
   parsePageRegionWidgetDrag,
   removePageRegionWidget,
   serializePageRegionWidgetDrag,
   uniquePageWidgetName,
+  updatePageRegionCssClass,
+  updatePageRegionWidgetField,
+  updatePageRegionWidgetProperty,
   widgetAssetScope,
 } from "../../../main/ts/assembly/pageLayoutOverrides";
 
@@ -402,6 +409,63 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     ]);
   });
 
+  it("keeps fresh inspector fields for baseline-untouched widgets on merge (#9488 codex)", () => {
+    const baseline = regions();
+    baseline[1]!.widgets[0] = {
+      ...baseline[1]!.widgets[0]!,
+      description: "Old banner",
+      properties: [{ name: "variant", valueJson: '"narrow"' }],
+    };
+    baseline[1]!.cssClass = "old-class";
+    // Working copy == baseline for Hero (author only reordered widgets),
+    // while the fresh server copy gained newer inspector values.
+    const Tan = (name: string) =>
+      baseline[1]!.widgets.find((w) => w.name === name)!;
+    const working = regions();
+    working[1]!.widgets[0] = { ...Tan("Hero") };
+    working[1]!.widgets[1] = { ...Tan("Text") };
+    working[1]!.widgets[2] = { ...Tan("Promo") };
+    working[1]!.cssClass = "old-class";
+    const reordered = movePageRegionWidget(working, "Main", 1, "up");
+
+    const fresh = regions();
+    fresh[1]!.widgets[0] = {
+      id: "w2",
+      name: "HeroFresh",
+      type: "hero",
+      description: "New banner",
+      editable: true,
+      properties: [{ name: "variant", valueJson: '"wide"' }],
+    };
+    fresh[1]!.cssClass = "new-class";
+
+    const merged = mergeWorkingPageRegions(fresh, reordered, baseline);
+    const hero = merged[1]!.widgets.find((w) => w.id === "w2")!;
+    // Untouched in working copy: fresh name/description/properties win.
+    expect(hero).toMatchObject({
+      name: "HeroFresh",
+      description: "New banner",
+      properties: [{ name: "variant", valueJson: '"wide"' }],
+    });
+    expect(merged[1]?.cssClass).toBe("new-class");
+    // The reorder still applied.
+    expect(merged[1]!.widgets.map((w) => w.name)).toEqual([
+      "Text",
+      "HeroFresh",
+      "Promo",
+    ]);
+
+    // Author-edited fields keep working values over fresh ones.
+    const editedWorking = JSON.parse(JSON.stringify(reordered)) as PageRegionWire[];
+    editedWorking[1]!.widgets[1]!.description = "My edit";
+    editedWorking[1]!.cssClass = "my-class";
+    const mergedEdited = mergeWorkingPageRegions(fresh, editedWorking, baseline);
+    const editedHero = mergedEdited[1]!.widgets.find((w) => w.id === "w2")!;
+    expect(editedHero.description).toBe("My edit");
+    expect(editedHero.name).toBe("Hero");
+    expect(mergedEdited[1]?.cssClass).toBe("my-class");
+  });
+
   it("splices fresh assets for cross-region moved widgets by id (#9370)", () => {
     const base: PageRegionWire[] = [
       ...regions(),
@@ -508,6 +572,134 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     expect(merged.map((r) => r.name)).toEqual(["Header", "Main"]);
   });
 
+  it("edits widget name/description and region cssClass in unlocked regions only (#9488)", () => {
+    const base = regions();
+    const renamed = updatePageRegionWidgetField(base, "Main", 0, "name", "HeroMain");
+    expect(renamed[1]!.widgets[0]).toMatchObject({ name: "HeroMain", id: "w2" });
+    const described = updatePageRegionWidgetField(renamed, "Main", 0, "description", "Lead banner");
+    expect(described[1]!.widgets[0]?.description).toBe("Lead banner");
+    // Immutable: inputs untouched, locked region shares identity.
+    expect(described[0]).toBe(base[0]);
+    expect(base[1]!.widgets[0]).toMatchObject({ name: "Hero" });
+    expect(base[1]!.widgets[0]).not.toHaveProperty("description");
+    // Inspector edits are override state: dirty + history snapshots see them.
+    expect(pageRegionsDirty(base, described)).toBe(true);
+
+    const classed = updatePageRegionCssClass(base, "Main", "landing");
+    expect(classed[1]?.cssClass).toBe("landing");
+    expect(pageRegionsDirty(base, classed)).toBe(true);
+    expect(base[1]).not.toHaveProperty("cssClass");
+
+    // Locked region, locked widget, unknown region, bad index: same reference.
+    expect(updatePageRegionWidgetField(base, "Header", 0, "name", "X")).toBe(base);
+    expect(updatePageRegionWidgetField(base, "Main", 2, "name", "X")).toBe(base);
+    expect(updatePageRegionWidgetField(base, "Missing", 0, "name", "X")).toBe(base);
+    expect(updatePageRegionWidgetField(base, "Main", 9, "name", "X")).toBe(base);
+    expect(updatePageRegionCssClass(base, "Header", "landing")).toBe(base);
+    expect(updatePageRegionCssClass(base, "Missing", "landing")).toBe(base);
+  });
+
+  it("adds, updates, and removes widget property rows in unlocked regions only (#9488)", () => {
+    const base = regions();
+    const added = addPageRegionWidgetProperty(base, "Main", 0, "properties");
+    expect(added[1]!.widgets[0]?.properties).toEqual([{ name: "", valueJson: '""' }]);
+    const named = updatePageRegionWidgetProperty(added, "Main", 0, "properties", 0, {
+      name: "variant",
+    });
+    const valued = updatePageRegionWidgetProperty(named, "Main", 0, "properties", 0, {
+      valueJson: '"wide"',
+    });
+    expect(valued[1]!.widgets[0]?.properties).toEqual([
+      { name: "variant", valueJson: '"wide"' },
+    ]);
+    const cssAdded = addPageRegionWidgetProperty(valued, "Main", 0, "cssProperties");
+    const cssNamed = updatePageRegionWidgetProperty(
+      cssAdded,
+      "Main",
+      0,
+      "cssProperties",
+      0,
+      { name: "class", valueJson: '"hero"' },
+    );
+    expect(cssNamed[1]!.widgets[0]?.cssProperties).toEqual([
+      { name: "class", valueJson: '"hero"' },
+    ]);
+    const removed = removePageRegionWidgetProperty(cssNamed, "Main", 0, "properties", 0);
+    expect(removed[1]!.widgets[0]?.properties).toEqual([]);
+    expect(pageRegionsDirty(base, removed)).toBe(true);
+    // Original untouched.
+    expect(base[1]!.widgets[0]).not.toHaveProperty("properties");
+
+    // Locked region/widget, unknown region, bad indices: same reference.
+    expect(addPageRegionWidgetProperty(base, "Header", 0, "properties")).toBe(base);
+    expect(addPageRegionWidgetProperty(base, "Main", 2, "properties")).toBe(base);
+    expect(updatePageRegionWidgetProperty(base, "Main", 0, "properties", 0, { name: "x" })).toBe(base);
+    expect(removePageRegionWidgetProperty(base, "Main", 0, "cssProperties", 3)).toBe(base);
+    expect(removePageRegionWidgetProperty(base, "Missing", 0, "properties", 0)).toBe(base);
+  });
+
+  it("validates inspector edits like the template drawer (#9488)", () => {
+    const base = regions();
+    expect(pageWidgetInspectorIssues(base, "Main", 0)).toEqual([]);
+    // Locked/unknown targets have no inspector and no issues.
+    expect(pageWidgetInspectorIssues(base, "Header", 0)).toEqual([]);
+    expect(pageWidgetInspectorIssues(base, "Main", 2)).toEqual([]);
+    expect(pageWidgetInspectorIssues(base, "Missing", 0)).toEqual([]);
+
+    const blankName = updatePageRegionWidgetField(base, "Main", 0, "name", "  ");
+    expect(pageWidgetInspectorIssues(blankName, "Main", 0)).toContainEqual({
+      code: "widget-name-required",
+      args: [],
+    });
+    // Duplicate is page-wide and case-insensitive (Sidebar hero vs Main Hero).
+    const withSidebar: PageRegionWire[] = [
+      ...base,
+      {
+        name: "Sidebar",
+        editable: true,
+        widgets: [{ id: "w5", name: "HERO", type: "hero", editable: true }],
+      },
+    ];
+    expect(pageWidgetInspectorIssues(withSidebar, "Main", 0)).toContainEqual({
+      code: "widget-name-duplicate",
+      args: ["Hero"],
+    });
+
+    let edited = addPageRegionWidgetProperty(base, "Main", 0, "properties");
+    expect(pageWidgetInspectorIssues(edited, "Main", 0)).toContainEqual({
+      code: "property-name-required",
+      args: [],
+    });
+    edited = updatePageRegionWidgetProperty(edited, "Main", 0, "properties", 0, {
+      name: "variant",
+      valueJson: "{not-json",
+    });
+    expect(pageWidgetInspectorIssues(edited, "Main", 0)).toContainEqual({
+      code: "property-value-invalid-json",
+      args: ["variant"],
+    });
+    expect(pageWidgetsHavePropertyIssues(edited)).toBe(true);
+    edited = addPageRegionWidgetProperty(edited, "Main", 0, "properties");
+    edited = updatePageRegionWidgetProperty(edited, "Main", 0, "properties", 1, {
+      name: "variant",
+      valueJson: "1",
+    });
+    expect(pageWidgetInspectorIssues(edited, "Main", 0)).toContainEqual({
+      code: "property-duplicate",
+      args: ["variant"],
+    });
+    edited = updatePageRegionWidgetProperty(edited, "Main", 0, "properties", 0, {
+      valueJson: '"wide"',
+    });
+    edited = updatePageRegionWidgetProperty(edited, "Main", 0, "properties", 1, {
+      name: "count",
+    });
+    expect(pageWidgetInspectorIssues(edited, "Main", 0)).toEqual([]);
+    expect(pageWidgetsHavePropertyIssues(edited)).toBe(false);
+    // Clean server-shaped rows and locked-region rows never trip the gate.
+    expect(pageWidgetsHavePropertyIssues(base)).toBe(false);
+  });
+
   it("detects dirty state against the saved baseline only", () => {
     const base = regions();
     expect(pageRegionsDirty(base, regions())).toBe(false);
@@ -584,6 +776,9 @@ describe("pageLayoutOverrides style head block (#8967 T015)", () => {
   });
 
   it("sketches every region (locked included) with its widgets for the style preview", () => {
+    const withClass = regions();
+    withClass[1]!.cssClass = "landing";
+    expect(pageRegionsForStylePreview(withClass)[1]?.cssClass).toBe("landing");
     expect(pageRegionsForStylePreview(regions())).toEqual([
       {
         regionId: "Header",

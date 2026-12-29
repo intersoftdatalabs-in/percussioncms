@@ -399,6 +399,7 @@ import {
 } from "./pageEditorChrome";
 import {
   addPageRegionWidget,
+  addPageRegionWidgetProperty,
   applyPageCssOverrideToHead,
   extractPageCssOverride,
   isPageRegionLocked,
@@ -411,7 +412,11 @@ import {
   pageRegionsForStylePreview,
   pageStyleDirty,
   removePageRegionWidget,
+  removePageRegionWidgetProperty,
   reorderPageRegionWidget,
+  updatePageRegionCssClass,
+  updatePageRegionWidgetField,
+  updatePageRegionWidgetProperty,
 } from "./pageLayoutOverrides";
 import { PageRegionOverridesPanel } from "./PageRegionOverridesPanel";
 import { PageStyleOverridesPanel } from "./PageStyleOverridesPanel";
@@ -421,6 +426,9 @@ import {
   canUndoOverrideHistory,
   createPageLayoutHistory,
   createPageStyleHistory,
+  pageRegionsEqual,
+  PAGE_STYLE_HISTORY_COALESCE_MS,
+  pushOverrideHistory,
   pushPageLayoutHistory,
   pushPageStyleHistory,
   redoOverrideHistory,
@@ -1626,8 +1634,15 @@ export function AssemblyHost({
 
   function applyLayoutOverrideRegions(
     next: readonly PageRegionWire[],
+    // Inspector text/row edits (#9488) coalesce like Style CSS bursts so
+    // one typing run is one undo step, not one step per character.
+    coalesceTyping = false,
   ): void {
-    const nextHistory = pushPageLayoutHistory(layoutOverrideHistory, next);
+    const nextHistory = coalesceTyping
+      ? pushOverrideHistory(layoutOverrideHistory, next, pageRegionsEqual, {
+          coalesceWithinMs: PAGE_STYLE_HISTORY_COALESCE_MS,
+        })
+      : pushPageLayoutHistory(layoutOverrideHistory, next);
     if (nextHistory === layoutOverrideHistory) {
       return;
     }
@@ -6612,7 +6627,11 @@ export function AssemblyHost({
       ) {
         return;
       }
-      const body = mergeWorkingPageRegions(base.page.body ?? [], pageRegions);
+      const body = mergeWorkingPageRegions(
+        base.page.body ?? [],
+        pageRegions,
+        pageRegionsBaseline,
+      );
       const saved = await savePageOverrides(contentId, { body });
       const regions = Array.isArray(saved.body) ? saved.body : body;
       setPageOverrideContext({ ...base, page: saved });
@@ -10310,6 +10329,53 @@ export function AssemblyHost({
             ]),
           );
         }}
+        onUpdateWidgetField={(regionName, widgetIndex, field, value) =>
+          applyLayoutOverrideRegions(
+            updatePageRegionWidgetField(
+              pageRegions,
+              regionName,
+              widgetIndex,
+              field,
+              value,
+            ),
+            true,
+          )
+        }
+        onAddWidgetProperty={(regionName, widgetIndex, list) =>
+          applyLayoutOverrideRegions(
+            addPageRegionWidgetProperty(pageRegions, regionName, widgetIndex, list),
+          )
+        }
+        onUpdateWidgetProperty={(regionName, widgetIndex, list, propIndex, patch) =>
+          applyLayoutOverrideRegions(
+            updatePageRegionWidgetProperty(
+              pageRegions,
+              regionName,
+              widgetIndex,
+              list,
+              propIndex,
+              patch,
+            ),
+            true,
+          )
+        }
+        onRemoveWidgetProperty={(regionName, widgetIndex, list, propIndex) =>
+          applyLayoutOverrideRegions(
+            removePageRegionWidgetProperty(
+              pageRegions,
+              regionName,
+              widgetIndex,
+              list,
+              propIndex,
+            ),
+          )
+        }
+        onUpdateRegionCssClass={(regionName, cssClass) =>
+          applyLayoutOverrideRegions(
+            updatePageRegionCssClass(pageRegions, regionName, cssClass),
+            true,
+          )
+        }
         onRemove={(regionName, widgetIndex) =>
           applyLayoutOverrideRegions(
             removePageRegionWidget(pageRegions, regionName, widgetIndex),

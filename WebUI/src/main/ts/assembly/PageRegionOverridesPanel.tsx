@@ -32,6 +32,7 @@ import React, { useRef, useState } from "react";
 import type { LayoutWidgetOption } from "../api/design/types";
 import type {
   PageRegionWire,
+  PageWidgetPropertyWire,
   PageWidgetWire,
   WidgetAssetUsageWire,
 } from "../api/pages/pagesApi";
@@ -48,9 +49,13 @@ import {
   isPageRegionLocked,
   isPageWidgetLocked,
   PAGE_REGION_WIDGET_DRAG_MIME,
+  pageWidgetInspectorIssues,
+  pageWidgetsHavePropertyIssues,
   parsePageRegionWidgetDrag,
   serializePageRegionWidgetDrag,
   widgetAssetScope,
+  type PageWidgetInspectorIssueCode,
+  type PageWidgetPropertyListName,
 } from "./pageLayoutOverrides";
 import { WidgetAssetBinaryControl } from "./WidgetAssetBinaryControl";
 import {
@@ -98,6 +103,45 @@ export interface PageRegionOverridesPanelProps {
    * wires it to {@code duplicatePageRegionWidget} (undo/redo + notice).
    */
   onDuplicate?: (regionName: string, widgetIndex: number) => void;
+  /**
+   * Widget inspector edits (#9488): name/description fields and
+   * key/value property rows for widgets inside unlocked regions,
+   * mirroring the template editor's WidgetPropertiesDrawer. Optional
+   * so panel-only callers/tests render no inspector; AssemblyHost
+   * wires them through the guarded pageLayoutOverrides helpers into
+   * the bounded layout undo/redo history. Locked regions/widgets
+   * never render inspector controls.
+   */
+  onUpdateWidgetField?: (
+    regionName: string,
+    widgetIndex: number,
+    field: "name" | "description",
+    value: string,
+  ) => void;
+  onAddWidgetProperty?: (
+    regionName: string,
+    widgetIndex: number,
+    list: PageWidgetPropertyListName,
+  ) => void;
+  onUpdateWidgetProperty?: (
+    regionName: string,
+    widgetIndex: number,
+    list: PageWidgetPropertyListName,
+    propIndex: number,
+    patch: Partial<PageWidgetPropertyWire>,
+  ) => void;
+  onRemoveWidgetProperty?: (
+    regionName: string,
+    widgetIndex: number,
+    list: PageWidgetPropertyListName,
+    propIndex: number,
+  ) => void;
+  /**
+   * Region CSS-class edit (#9488) for unlocked regions. Optional so
+   * panel-only callers render no cssClass field; locked regions show
+   * their template class read-only instead.
+   */
+  onUpdateRegionCssClass?: (regionName: string, cssClass: string) => void;
   onRemove: (regionName: string, widgetIndex: number) => void;
   onAdd: (regionName: string, option: LayoutWidgetOption) => void;
   onSave: () => void;
@@ -162,6 +206,31 @@ export interface PageRegionOverridesPanelProps {
   onWidgetAssetBinaryUploaded?: () => void;
 }
 
+/** Inspector validation codes → TMX keys (#9488 codex round). */
+const INSPECTOR_ISSUE_MSG: Record<PageWidgetInspectorIssueCode, string> = {
+  "widget-name-required": ASSEMBLY_MSG.WIDGET_INSPECTOR_NAME_REQUIRED,
+  "widget-name-duplicate": ASSEMBLY_MSG.WIDGET_INSPECTOR_NAME_DUPLICATE,
+  "property-name-required": ASSEMBLY_MSG.WIDGET_INSPECTOR_PROPERTY_NAME_REQUIRED,
+  "property-duplicate": ASSEMBLY_MSG.WIDGET_INSPECTOR_PROPERTY_DUPLICATE,
+  "property-value-invalid-json":
+    ASSEMBLY_MSG.WIDGET_INSPECTOR_PROPERTY_VALUE_INVALID_JSON,
+};
+
+/**
+ * Stable touched-widget identity (#9488 codex round): server id when
+ * the widget has one (survives reorder/move edits), else its position.
+ * Position-keyed tracking alone let a structural move strand the
+ * touched mark on another widget and bypass the Save gate.
+ */
+function inspectorIdentityFor(
+  regionName: string,
+  widgetIndex: number,
+  widget: PageWidgetWire,
+): string {
+  const id = (widget.id ?? "").trim();
+  return id ? `id:${id}` : `pos:${regionName}:${widgetIndex}`;
+}
+
 function widgetLabel(widget: PageWidgetWire): string {
   const primary = widget.name?.trim() || widget.type?.trim() || widget.id?.trim();
   return primary || message(ASSEMBLY_MSG.REGION_WIDGET);
@@ -197,6 +266,11 @@ export function PageRegionOverridesPanel({
   onReorder,
   onMoveToRegion,
   onDuplicate,
+  onUpdateWidgetField,
+  onAddWidgetProperty,
+  onUpdateWidgetProperty,
+  onRemoveWidgetProperty,
+  onUpdateRegionCssClass,
   onRemove,
   onAdd,
   onSave,
@@ -231,7 +305,89 @@ export function PageRegionOverridesPanel({
   const [dropTargetRegion, setDropTargetRegion] = useState<string | null>(null);
   /** Keyboard move-to-region destination per widget row (#9370). */
   const [moveDestinationByKey, setMoveDestinationByKey] = useState<Record<string, string>>({});
+  /** Open widget-inspector row key ({@code region:index}, #9488). */
+  const [inspectorKey, setInspectorKey] = useState<string | null>(null);
+  /**
+   * Inspector widgets the author has edited, by stable identity
+   * ({@code id:<serverId>} or {@code pos:<region>:<index>} for unsaved
+   * widgets, #9488 codex round): name validation gates panel Save only
+   * for touched widgets, so pre-existing server data (e.g. legacy
+   * duplicate names) can never wedge unrelated layout saves — while
+   * property-row validity gates page-wide (see
+   * {@code pageWidgetsHavePropertyIssues}).
+   */
+  const [inspectorTouchedKeys, setInspectorTouchedKeys] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
   const draggingWidgetRef = useRef<WidgetDragPosition | null>(null);
+
+  const markInspectorTouched = (key: string): void => {
+    setInspectorTouchedKeys((prev) => {
+      if (prev.has(key)) {
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
+
+  // Touched identities deliberately persist for the panel's lifetime
+  // (#9488 codex round 3): clearing them when dirty flips false (undo
+  // to baseline) would let a redo restore an invalid name with no
+  // touched mark and Save enabled. Stale marks on now-valid widgets
+  // are inert because the gate always re-evaluates current issues.
+
+  const inspectorSaveBlocked =
+    regions != null &&
+    (pageWidgetsHavePropertyIssues(regions) ||
+      // Unsaved (id-less) widgets exist only because this session created
+      // them, so their completeness can gate page-wide: name validation
+      // survives structural moves that would strand position identities
+      // (#9488 codex round 2). Persisted widgets keep the touched gate.
+      regions.some(
+        (region) =>
+          !isPageRegionLocked(region) &&
+          region.widgets.some(
+            (widget, index) =>
+              !(widget.id ?? "").trim() &&
+              !isPageWidgetLocked(region, widget) &&
+              pageWidgetInspectorIssues(regions, region.name, index).length > 0,
+          ),
+      ) ||
+      [...inspectorTouchedKeys].some((identity) => {
+        // Resolve the touched identity against the current regions so a
+        // reorder/move between edit and save cannot strand the gate.
+        if (identity.startsWith("id:")) {
+          const widgetId = identity.slice("id:".length);
+          for (const region of regions) {
+            const widgetIndex = region.widgets.findIndex(
+              (widget) => (widget.id ?? "").trim() === widgetId,
+            );
+            if (widgetIndex >= 0) {
+              return (
+                pageWidgetInspectorIssues(regions, region.name, widgetIndex)
+                  .length > 0
+              );
+            }
+          }
+          return false;
+        }
+        if (identity.startsWith("pos:")) {
+          const rest = identity.slice("pos:".length);
+          const separator = rest.lastIndexOf(":");
+          if (separator < 0) {
+            return false;
+          }
+          const regionName = rest.slice(0, separator);
+          const widgetIndex = Number(rest.slice(separator + 1));
+          return (
+            Number.isInteger(widgetIndex) &&
+            pageWidgetInspectorIssues(regions, regionName, widgetIndex).length > 0
+          );
+        }
+        return false;
+      }));
 
   const clearWidgetDrag = (): void => {
     draggingWidgetRef.current = null;
@@ -497,6 +653,30 @@ export function PageRegionOverridesPanel({
                     </span>
                   ) : null}
                 </div>
+                {!locked && onUpdateRegionCssClass ? (
+                  <span className={styles.overrideAddRow}>
+                    <label htmlFor={`assembly-region-cssclass-${region.name}`}>
+                      {message(DESIGN_MSG.LAYOUT_REGION_CSS_CLASS)}
+                    </label>
+                    <input
+                      id={`assembly-region-cssclass-${region.name}`}
+                      className={styles.slotBtn}
+                      data-testid={`assembly-region-cssclass-${region.name}`}
+                      value={region.cssClass ?? ""}
+                      disabled={saving}
+                      onChange={(event) =>
+                        onUpdateRegionCssClass(region.name, event.target.value)
+                      }
+                    />
+                  </span>
+                ) : locked && region.cssClass ? (
+                  <span
+                    className={styles.overrideNote}
+                    data-testid={`assembly-region-cssclass-${region.name}-readonly`}
+                  >
+                    {`${message(DESIGN_MSG.LAYOUT_REGION_CSS_CLASS)}: ${region.cssClass}`}
+                  </span>
+                ) : null}
                 {region.widgets.length > 0 ? (
                   <ul className={styles.overrideWidgetList}>
                     {region.widgets.map((widget, index) => {
@@ -529,9 +709,112 @@ export function PageRegionOverridesPanel({
                         assetType === "" ||
                         (knownBinaryFields != null &&
                           knownBinaryFields.length > 0);
+                      const inspectorIdentity = inspectorIdentityFor(
+                        region.name,
+                        index,
+                        widget,
+                      );
+                      const inspectorOpen =
+                        editableWidget && inspectorKey === assetKey;
+                      const inspectorId = `assembly-region-widget-inspector-${region.name}-${index}`;
+                      const inspectorIssues = inspectorOpen
+                        ? pageWidgetInspectorIssues(regions ?? [], region.name, index)
+                        : [];
+                      const renderInspectorPropertyList = (
+                        list: PageWidgetPropertyListName,
+                        heading: string,
+                        testIdPrefix: string,
+                      ): React.ReactElement => {
+                        const rows = widget[list] ?? [];
+                        return (
+                          <span>
+                            <span className={styles.overrideNote}>{heading}</span>
+                            {rows.map((row, propIndex) => (
+                              <span
+                                key={`${testIdPrefix}-${propIndex}`}
+                                className={styles.overrideAddRow}
+                                data-testid={`${inspectorId}-${testIdPrefix}-row-${propIndex}`}
+                              >
+                                <input
+                                  data-testid={`${inspectorId}-${testIdPrefix}-name-${propIndex}`}
+                                  aria-label={message(DESIGN_MSG.LAYOUT_PROPERTY_NAME)}
+                                  placeholder={message(DESIGN_MSG.LAYOUT_PROPERTY_NAME)}
+                                  className={styles.slotBtn}
+                                  value={row.name}
+                                  disabled={saving || !onUpdateWidgetProperty}
+                                  onChange={(event) => {
+                                    markInspectorTouched(inspectorIdentity);
+                                    onUpdateWidgetProperty?.(
+                                      region.name,
+                                      index,
+                                      list,
+                                      propIndex,
+                                      { name: event.target.value },
+                                    );
+                                  }}
+                                />
+                                <input
+                                  data-testid={`${inspectorId}-${testIdPrefix}-value-${propIndex}`}
+                                  aria-label={message(DESIGN_MSG.LAYOUT_PROPERTY_VALUE)}
+                                  placeholder={message(DESIGN_MSG.LAYOUT_PROPERTY_VALUE)}
+                                  className={styles.slotBtn}
+                                  value={row.valueJson}
+                                  disabled={saving || !onUpdateWidgetProperty}
+                                  onChange={(event) => {
+                                    markInspectorTouched(inspectorIdentity);
+                                    onUpdateWidgetProperty?.(
+                                      region.name,
+                                      index,
+                                      list,
+                                      propIndex,
+                                      { valueJson: event.target.value },
+                                    );
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  className={styles.slotBtn}
+                                  data-testid={`${inspectorId}-${testIdPrefix}-remove-${propIndex}`}
+                                  aria-label={message(
+                                    DESIGN_MSG.LAYOUT_PROPERTY_REMOVE_ARIA,
+                                    [row.name || String(propIndex)],
+                                  )}
+                                  disabled={saving || !onRemoveWidgetProperty}
+                                  onClick={() => {
+                                    markInspectorTouched(inspectorIdentity);
+                                    onRemoveWidgetProperty?.(
+                                      region.name,
+                                      index,
+                                      list,
+                                      propIndex,
+                                    );
+                                  }}
+                                >
+                                  {message(DESIGN_MSG.EDITOR_BINDING_REMOVE)}
+                                </button>
+                              </span>
+                            ))}
+                            <button
+                              type="button"
+                              className={styles.slotBtn}
+                              data-testid={`${inspectorId}-${testIdPrefix}-add`}
+                              disabled={saving || !onAddWidgetProperty}
+                              onClick={() => {
+                                markInspectorTouched(inspectorIdentity);
+                                onAddWidgetProperty?.(region.name, index, list);
+                              }}
+                            >
+                              {message(DESIGN_MSG.LAYOUT_PROPERTY_ADD)}
+                            </button>
+                          </span>
+                        );
+                      };
                       return (
                         <li
-                          key={`${region.name}-${index}-${widget.id ?? widget.name ?? widget.type ?? ""}`}
+                          // No name in the row key (#9488 codex round): renaming an
+                          // unsaved widget must not remount its row and drop
+                          // inspector input focus after every character.
+                          key={`${region.name}-${index}-${widget.id ?? widget.type ?? ""}`}
                           className={styles.overrideWidgetRow}
                           data-testid={`assembly-region-widget-${region.name}-${index}`}
                           data-draggable={canReorderRow ? "true" : undefined}
@@ -714,6 +997,25 @@ export function PageRegionOverridesPanel({
                                   <span className={styles.srOnly}>{label}</span>
                                 </button>
                               ) : null}
+                              {onUpdateWidgetField ? (
+                                <button
+                                  type="button"
+                                  className={styles.slotBtn}
+                                  data-testid={`assembly-region-widget-properties-${region.name}-${index}`}
+                                  aria-expanded={inspectorOpen}
+                                  aria-controls={inspectorId}
+                                  disabled={saving}
+                                  onClick={() =>
+                                    setInspectorKey((current) =>
+                                      current === assetKey ? null : assetKey,
+                                    )
+                                  }
+                                >
+                                  {message(DESIGN_MSG.LAYOUT_DRAWER_TITLE)}
+                                  {" "}
+                                  <span className={styles.srOnly}>{label}</span>
+                                </button>
+                              ) : null}
                               {assetScope === "local" && onPromoteWidgetAsset ? (
                                 <button
                                   type="button"
@@ -840,6 +1142,104 @@ export function PageRegionOverridesPanel({
                               >
                                 {message(DESIGN_MSG.LAYOUT_WIDGET_MOVE_TO_REGION)}
                               </button>
+                            </span>
+                          ) : null}
+                          {inspectorOpen && onUpdateWidgetField ? (
+                            <span
+                              id={inspectorId}
+                              className={styles.assetUsageDrawer}
+                              data-testid={inspectorId}
+                              role="region"
+                              aria-label={`${message(DESIGN_MSG.LAYOUT_DRAWER_TITLE)}: ${label}`}
+                              onKeyDown={(event) => {
+                                if (event.key === "Escape") {
+                                  setInspectorKey(null);
+                                }
+                              }}
+                            >
+                              <span className={styles.overrideAddRow}>
+                                <strong>
+                                  {message(DESIGN_MSG.LAYOUT_DRAWER_TITLE)}
+                                </strong>
+                                <button
+                                  type="button"
+                                  className={styles.slotBtn}
+                                  data-testid={`${inspectorId}-close`}
+                                  aria-label={message(
+                                    DESIGN_MSG.LAYOUT_DRAWER_CLOSE_ARIA,
+                                  )}
+                                  onClick={() => setInspectorKey(null)}
+                                >
+                                  {message(DESIGN_MSG.LAYOUT_DRAWER_CLOSE)}
+                                </button>
+                              </span>
+                              {inspectorIssues.length > 0 ? (
+                                <span
+                                  role="alert"
+                                  data-testid={`${inspectorId}-error`}
+                                >
+                                  {inspectorIssues
+                                    .map((issue) =>
+                                      message(
+                                        INSPECTOR_ISSUE_MSG[issue.code],
+                                        issue.args,
+                                      ),
+                                    )
+                                    .join(" ")}
+                                </span>
+                              ) : null}
+                              <span className={styles.overrideAddRow}>
+                                <label htmlFor={`${inspectorId}-name-input`}>
+                                  {message(DESIGN_MSG.LAYOUT_WIDGET_NAME)}
+                                </label>
+                                <input
+                                  id={`${inspectorId}-name-input`}
+                                  className={styles.slotBtn}
+                                  data-testid={`${inspectorId}-name`}
+                                  value={widget.name ?? ""}
+                                  disabled={saving}
+                                  onChange={(event) => {
+                                    markInspectorTouched(inspectorIdentity);
+                                    onUpdateWidgetField(
+                                      region.name,
+                                      index,
+                                      "name",
+                                      event.target.value,
+                                    );
+                                  }}
+                                />
+                              </span>
+                              <span className={styles.overrideAddRow}>
+                                <label htmlFor={`${inspectorId}-description-input`}>
+                                  {message(DESIGN_MSG.LAYOUT_WIDGET_DESCRIPTION)}
+                                </label>
+                                <input
+                                  id={`${inspectorId}-description-input`}
+                                  className={styles.slotBtn}
+                                  data-testid={`${inspectorId}-description`}
+                                  value={widget.description ?? ""}
+                                  disabled={saving}
+                                  onChange={(event) => {
+                                    markInspectorTouched(inspectorIdentity);
+                                    onUpdateWidgetField(
+                                      region.name,
+                                      index,
+                                      "description",
+                                      event.target.value,
+                                    );
+                                  }}
+                                />
+                              </span>
+                              {renderInspectorPropertyList(
+                                "properties",
+                                message(DESIGN_MSG.LAYOUT_WIDGET_PROPERTIES),
+                                "prop",
+                              )}
+                              {renderInspectorPropertyList(
+                                "cssProperties",
+                                message(DESIGN_MSG.LAYOUT_WIDGET_CSS_PROPERTIES),
+                                "cssprop",
+                              )}
                             </span>
                           ) : null}
                           {promoteKey === assetKey && editableWidget ? (
@@ -1024,7 +1424,7 @@ export function PageRegionOverridesPanel({
               type="button"
               className={styles.slotBtn}
               data-testid="assembly-layout-override-save"
-              disabled={saving || !dirty}
+              disabled={saving || !dirty || inspectorSaveBlocked}
               onClick={onSave}
             >
               {message(ASSEMBLY_MSG.LAYOUT_OVERRIDE_SAVE)}
@@ -1034,7 +1434,13 @@ export function PageRegionOverridesPanel({
               className={styles.slotBtn}
               data-testid="assembly-layout-override-discard"
               disabled={saving || !dirty}
-              onClick={onDiscard}
+              onClick={() => {
+                // Explicit discard clears touched identities (#9488
+                // codex round 4) so restored legacy names cannot block
+                // later unrelated saves; undo/redo keep them (above).
+                setInspectorTouchedKeys(new Set());
+                onDiscard();
+              }}
             >
               {message(ASSEMBLY_MSG.SLOT_CANCEL)}
             </button>
