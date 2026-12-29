@@ -656,6 +656,76 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
   });
 
+  test("failed ad-hoc metadata refresh reconciles the persisted retry target into the editor (#9449)", async ({
+    page,
+  }) => {
+    const providerId = `qa-sso-refresh-fail-${Date.now() + 9}`;
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await page.getByTestId("sso-idp-id").fill(providerId);
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    await page
+      .getByTestId("sso-idp-config-metadata-url")
+      .fill("https://idp.example.com/old-metadata.xml");
+    await page.getByTestId("sso-idp-save").click();
+    await expect(page.getByTestId(`sso-idp-row-${providerId}`)).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId(`sso-idp-edit-${providerId}`).click();
+    await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
+      "https://idp.example.com/old-metadata.xml",
+    );
+    // Unrelated unsaved edit that the failure reconcile must preserve.
+    await page.getByTestId("sso-idp-display-name").fill("QA Refresh Fail");
+    // Ad-hoc refresh URL differs from the persisted form field; the fetch fails
+    // (unreachable host) and the server persists it as the retry target (#9364).
+    await page
+      .getByTestId("sso-idp-metadata-url")
+      .fill("https://idp.example.com/new-metadata.xml");
+    await page.getByTestId("sso-idp-metadata-refresh-btn").click();
+
+    // Editor form reconciles to the server-persisted retry target and shows the
+    // last-refresh error, without losing the unsaved display-name edit.
+    await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
+      "https://idp.example.com/new-metadata.xml",
+      { timeout: 30_000 },
+    );
+    await expect(page.getByTestId("sso-idp-display-name")).toHaveValue(
+      "QA Refresh Fail",
+    );
+    await expect(page.getByTestId("sso-idp-metadata-last-error")).toBeVisible();
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9449-sso-refresh-reconcile.png",
+      ),
+    });
+
+    // Saving now sends the reconciled retry target instead of reverting to the old URL.
+    await page.getByTestId("sso-idp-save").click();
+    await expect(page.getByTestId(`sso-idp-row-${providerId}`)).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId(`sso-idp-edit-${providerId}`).click();
+    await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
+      "https://idp.example.com/new-metadata.xml",
+    );
+    await expect(page.getByTestId("sso-idp-display-name")).toHaveValue(
+      "QA Refresh Fail",
+    );
+    await page.getByTestId("sso-idp-cancel").click();
+    await deleteProviderIfPresent(page, providerId);
+  });
+
   test("saves transient NameID with a Stable Attribute and prefills both on edit (#9416)", async ({
     page,
   }) => {

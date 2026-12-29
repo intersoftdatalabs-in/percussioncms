@@ -867,6 +867,40 @@ export const SsoIdpSection: React.FC = () => {
       await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_REFRESHED, seq);
     } catch (err) {
       handleApiError(err);
+      // A failed refresh still persists the attempted URL as the retry target plus the
+      // sanitized error server-side (#9364/#9449). Reconcile those server-maintained fields
+      // into the still-open editor so a later save cannot silently revert the retry target
+      // to the pre-refresh URL, and the displayed last-refresh result is not stale. Unrelated
+      // unsaved edits are preserved (only the three server-maintained fields are merged), and
+      // the editorSeq guard keeps a session switch/cancel during the awaits untouched.
+      if (
+        !isSessionRedirectError(err) &&
+        !isSsoIdpForbiddenError(err) &&
+        editorSeq.current === seq
+      ) {
+        try {
+          const refreshed = await fetchSsoIdpConfigs();
+          setConfigs(refreshed);
+          const refreshedConfig = refreshed.find((c) => c.id === targetId);
+          if (refreshedConfig && editorSeq.current === seq) {
+            // Merge metadataUrl only when the server actually persisted the attempted URL;
+            // a pre-persist validation failure keeps the stored URL server-side, and merging
+            // it would silently revert the typed form-field edit (Erlang suggestion, #9449).
+            const persistedAttempt =
+              (refreshedConfig.metadataUrl ?? "").trim() === effectiveMetadataUrl;
+            setForm((prev) => ({
+              ...prev,
+              metadataUrl: persistedAttempt
+                ? refreshedConfig.metadataUrl
+                : prev.metadataUrl,
+              metadataLastRefreshedAt: refreshedConfig.metadataLastRefreshedAt,
+              metadataLastRefreshError: refreshedConfig.metadataLastRefreshError,
+            }));
+          }
+        } catch {
+          // Secondary refetch failed: keep the original refresh error visible above.
+        }
+      }
     } finally {
       setMetadataBusy(false);
     }

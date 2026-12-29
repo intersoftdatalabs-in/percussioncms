@@ -1012,6 +1012,65 @@ describe("SsoIdpSection", () => {
     );
   });
 
+  it("reconciles the persisted refresh result after a failed ad-hoc refresh, preserving unsaved edits (#9449)", async () => {
+    const persisted = {
+      ...sampleSamlConfig(),
+      metadataUrl: "https://idp.example.com/old.xml",
+    };
+    const afterFailure = {
+      ...persisted,
+      metadataUrl: "https://idp.example.com/new.xml",
+      metadataLastRefreshedAt: "2026-12-29T00:00:00Z",
+      metadataLastRefreshError:
+        "Metadata fetch failed for https://idp.example.com/new.xml",
+    };
+    vi.mocked(api.fetchSsoIdpConfigs)
+      .mockResolvedValueOnce([persisted])
+      .mockResolvedValue([afterFailure]);
+    vi.mocked(api.refreshSamlMetadata).mockRejectedValue(
+      new Error("Metadata fetch failed"),
+    );
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    // Unrelated unsaved edit that must survive the failure reconcile.
+    fireEvent.change(screen.getByTestId("sso-idp-display-name"), {
+      target: { value: "ADFS Edited" },
+    });
+    // Ad-hoc refresh URL differs from the persisted form field URL.
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-url"), {
+      target: { value: "https://idp.example.com/new.xml" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-metadata-refresh-btn"));
+
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("sso-idp-config-metadata-url") as HTMLInputElement)
+          .value,
+      ).toBe("https://idp.example.com/new.xml"),
+    );
+    expect(
+      (screen.getByTestId("sso-idp-display-name") as HTMLInputElement).value,
+    ).toBe("ADFS Edited");
+    expect(
+      screen.getByTestId("sso-idp-metadata-last-error").textContent,
+    ).toContain("Metadata fetch failed");
+    expect(
+      screen.getByTestId("sso-idp-metadata-last-refreshed").textContent,
+    ).toContain("2026-12-29T00:00:00Z");
+    // The original refresh error banner survives the reconcile refetch.
+    expect(screen.getByTestId("sso-idp-error").textContent).toContain(
+      "Metadata fetch failed",
+    );
+
+    // A subsequent save sends the reconciled retry target, not the stale form URL.
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.metadataUrl).toBe("https://idp.example.com/new.xml");
+    expect(payload.displayName).toBe("ADFS Edited");
+  });
+
   it("rejects an out-of-range metadata refresh interval without saving (#9364)", async () => {
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
     render(<SsoIdpSection />);
