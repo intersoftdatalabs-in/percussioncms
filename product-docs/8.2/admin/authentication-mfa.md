@@ -157,6 +157,7 @@ Organizations can let users skip the two-step challenge on a device they trust, 
 - **Challenge-only bypass:** On later sign-ins, after the password (first factor) succeeds, a valid trusted-device cookie skips only the MFA challenge step. Mandatory first-time enrollment (`/auth/setup`) is never skipped, and a trusted-device sign-in does **not** grant step-up assurance — sensitive actions still require a recent MFA verification.
 - **Immediate revocation:** Trusted devices are revoked for a user when the password changes, an administrator performs break-glass MFA recovery/reset, the account `SESSION_VERSION` is bumped (including SSO back-channel logout and SCIM deactivation), or the user revokes devices in **My profile → Security** (individually or **Revoke all**; revocation requires recent step-up when MFA is enrolled). Disabling `auth.mfa.rememberDeviceDays` (back to `0`) also stops honoring existing cookies immediately.
 - **User visibility:** **My profile → Security → Trusted devices** lists each remembered device with its label (browser user-agent), trusted-since date, and expiry, with per-device revoke and revoke-all controls. Issuance and revocation are written to the security audit log (device id only).
+- **Administrator inspection and revocation:** Administrators inspect a target user's active trusted devices from **Admin → System Tools → Auth & MFA Readiness → Factor inspector** and can revoke one device or all of them after inline confirmation. Admin revocation requires the Admin role and recent Admin step-up MFA, is audited, and never exposes the raw cookie token or its stored hash.
 
 ## Step-up authentication for sensitive self-service changes
 
@@ -1199,8 +1200,18 @@ Endpoints (all require the **Admin** role; `403` otherwise):
 | `GET` | `/services/auth/admin/users/{userName}/factors` | Factor metadata for one user (`404` when the user does not exist). |
 | `DELETE` | `/services/auth/admin/users/{userName}/passkeys/{passkeyId}` | Revoke exactly one passkey of the target user. |
 | `DELETE` | `/services/auth/admin/users/{userName}/totp` | Reset the target user's TOTP factors. |
+| `DELETE` | `/services/auth/admin/users/{userName}/trusted-devices/{deviceId}` | Revoke exactly one trusted MFA device of the target user (#9402). |
+| `DELETE` | `/services/auth/admin/users/{userName}/trusted-devices` | Revoke all trusted MFA devices of the target user (#9402). |
 
-Safety properties of the two mutations:
+The factor inspector also returns metadata-only trusted-device summaries and a count
+(`trustedDevices` / `trustedDeviceCount`) alongside passkeys and TOTP factors; raw tokens and
+token hashes are never returned. Trusted-device revocation is selective: revoking one device leaves
+the target user's other trusted devices valid (the target `SESSION_VERSION` is not bumped for
+trusted-device revocation), and all successful admin trusted-device revocations write an audited
+`admin_trusted_device_revoke` / `admin_trusted_devices_revoke_all` event with the acting
+administrator, target user, and public device id (never token material).
+
+Safety properties of the mutations:
 
 - **Recent step-up MFA required:** the acting administrator must have completed MFA verification
   recently in the same session (HTTP `428` otherwise; the panel prompts inline). This mirrors the

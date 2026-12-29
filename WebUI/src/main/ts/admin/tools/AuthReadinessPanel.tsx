@@ -24,6 +24,8 @@ import {
   isStepUpRequiredError,
   resetAdminUserTotp,
   revokeAdminUserPasskey,
+  revokeAdminUserTrustedDevice,
+  revokeAllAdminUserTrustedDevices,
   sendAuthMailTest,
   StepUpRequiredError,
   type AdminRecoveryResponse,
@@ -116,11 +118,19 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
   const [pendingRevoke, setPendingRevoke] = useState<
     { userName: string; passkeyId: string } | null
   >(null);
+  const [pendingTrustedRevoke, setPendingTrustedRevoke] = useState<
+    { userName: string; deviceId: string } | null
+  >(null);
+  const [confirmRevokeAllTrusted, setConfirmRevokeAllTrusted] = useState<
+    string | null
+  >(null);
   const [confirmResetUser, setConfirmResetUser] = useState<string | null>(null);
   const [factorBusy, setFactorBusy] = useState<string | null>(null);
   const [factorStepUpAction, setFactorStepUpAction] = useState<
     | { type: "revoke"; userName: string; passkeyId: string }
     | { type: "resetTotp"; userName: string }
+    | { type: "revokeTrustedDevice"; userName: string; deviceId: string }
+    | { type: "revokeAllTrustedDevices"; userName: string }
     | null
   >(null);
   const [adminPasskeyAvailable, setAdminPasskeyAvailable] = useState<boolean>(false);
@@ -258,6 +268,8 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     setFactorError(null);
     setFactorStatus(null);
     setPendingRevoke(null);
+    setPendingTrustedRevoke(null);
+    setConfirmRevokeAllTrusted(null);
     setConfirmResetUser(null);
     setFactorStepUpAction(null);
     try {
@@ -346,6 +358,69 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     }
   };
 
+  const executeRevokeTrustedDevice = async (
+    targetUserName: string,
+    deviceId: string,
+  ): Promise<void> => {
+    const target = targetUserName.trim();
+    if (!target) {
+      return;
+    }
+    setFactorBusy(`trusted:${deviceId}`);
+    setFactorError(null);
+    setFactorStatus(null);
+    try {
+      const res = await revokeAdminUserTrustedDevice(target, deviceId);
+      setPendingTrustedRevoke(null);
+      await refreshFactorsAfterMutation();
+      setFactorStatus(res);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
+        setFactorStepUpAction({
+          type: "revokeTrustedDevice",
+          userName: target,
+          deviceId,
+        });
+      } else {
+        setFactorError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setFactorBusy(null);
+    }
+  };
+
+  const executeRevokeAllTrustedDevices = async (
+    targetUserName: string,
+  ): Promise<void> => {
+    const target = targetUserName.trim();
+    if (!target) {
+      return;
+    }
+    setFactorBusy("trusted-all");
+    setFactorError(null);
+    setFactorStatus(null);
+    try {
+      const res = await revokeAllAdminUserTrustedDevices(target);
+      setConfirmRevokeAllTrusted(null);
+      await refreshFactorsAfterMutation();
+      setFactorStatus(res);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
+        setFactorStepUpAction({ type: "revokeAllTrustedDevices", userName: target });
+      } else {
+        setFactorError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setFactorBusy(null);
+    }
+  };
+
   const onFactorStepUpVerified = async (): Promise<void> => {
     const action = factorStepUpAction;
     setFactorStepUpAction(null);
@@ -353,6 +428,10 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
       await executeRevokePasskey(action.userName, action.passkeyId);
     } else if (action?.type === "resetTotp") {
       await executeResetTotp(action.userName);
+    } else if (action?.type === "revokeTrustedDevice") {
+      await executeRevokeTrustedDevice(action.userName, action.deviceId);
+    } else if (action?.type === "revokeAllTrustedDevices") {
+      await executeRevokeAllTrustedDevices(action.userName);
     }
   };
 
@@ -951,6 +1030,137 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                         {message(ADMIN_MSG.AUTH_FACTOR_RESET_TOTP_BTN)}
                       </button>
                     )}
+                  </div>
+                )}
+
+                <h4 style={{ margin: "16px 0 6px", fontSize: 14 }}>
+                  {message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_TITLE)} (
+                  {factors.trustedDeviceCount})
+                </h4>
+                <p style={{ margin: "0 0 8px", color: "#64748b", fontSize: 13 }}>
+                  {message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_DESC)}
+                </p>
+                {factors.trustedDevices.length === 0 ? (
+                  <p
+                    data-testid="auth-factor-trusted-devices-empty"
+                    style={{ color: "#64748b", fontSize: 13 }}
+                  >
+                    {message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_EMPTY)}
+                  </p>
+                ) : (
+                  <div data-testid="auth-factor-trusted-devices-list">
+                    {factors.trustedDevices.map((device) => {
+                      const busy =
+                        factorBusy === `trusted:${device.deviceId}` ||
+                        factorBusy === "trusted-all";
+                      const confirming =
+                        pendingTrustedRevoke?.userName === factors.userName &&
+                        pendingTrustedRevoke.deviceId === device.deviceId;
+                      return (
+                        <div
+                          key={device.deviceId}
+                          data-testid={`auth-factor-trusted-device-row-${device.deviceId}`}
+                          style={{ marginBottom: 8 }}
+                        >
+                          <p style={{ margin: "0 0 4px", fontSize: 13 }}>
+                            <strong>{device.label || device.deviceId}</strong> ·{" "}
+                            {message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_SINCE, [
+                              device.createdAt || "—",
+                            ])}{" "}
+                            ·{" "}
+                            {message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_EXPIRES, [
+                              device.expiresAt || "—",
+                            ])}{" "}
+                            · {message(ADMIN_MSG.AUTH_FACTOR_COL_LAST_USED)}:{" "}
+                            {device.lastUsedAt || "—"}
+                          </p>
+                          {confirming ? (
+                            <span
+                              style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}
+                            >
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void executeRevokeTrustedDevice(
+                                    factors.userName,
+                                    device.deviceId,
+                                  )
+                                }
+                                data-testid={`auth-factor-trusted-device-revoke-confirm-${device.deviceId}`}
+                                style={dangerButtonStyle}
+                              >
+                                {busy
+                                  ? message(ADMIN_MSG.AUTH_FACTOR_BUSY_REVOKE)
+                                  : message(ADMIN_MSG.AUTH_FACTOR_REVOKE_CONFIRM)}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setPendingTrustedRevoke(null)}
+                                data-testid={`auth-factor-trusted-device-revoke-cancel-${device.deviceId}`}
+                                style={secondaryButtonStyle}
+                              >
+                                {message(ADMIN_MSG.AUTH_FACTOR_CANCEL_BTN)}
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingTrustedRevoke({
+                                  userName: factors.userName,
+                                  deviceId: device.deviceId,
+                                })
+                              }
+                              data-testid={`auth-factor-trusted-device-revoke-${device.deviceId}`}
+                              style={secondaryButtonStyle}
+                            >
+                              {message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_REVOKE_BTN)}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    <div style={{ marginTop: 8 }}>
+                      {confirmRevokeAllTrusted === factors.userName ? (
+                        <span
+                          style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}
+                        >
+                          <button
+                            type="button"
+                            disabled={factorBusy === "trusted-all"}
+                            onClick={() =>
+                              void executeRevokeAllTrustedDevices(factors.userName)
+                            }
+                            data-testid="auth-factor-trusted-devices-revoke-all-confirm"
+                            style={dangerButtonStyle}
+                          >
+                            {factorBusy === "trusted-all"
+                              ? message(ADMIN_MSG.AUTH_FACTOR_BUSY_REVOKE)
+                              : message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_CONFIRM_REVOKE_ALL)}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={factorBusy === "trusted-all"}
+                            onClick={() => setConfirmRevokeAllTrusted(null)}
+                            data-testid="auth-factor-trusted-devices-revoke-all-cancel"
+                            style={secondaryButtonStyle}
+                          >
+                            {message(ADMIN_MSG.AUTH_FACTOR_CANCEL_BTN)}
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRevokeAllTrusted(factors.userName)}
+                          data-testid="auth-factor-trusted-devices-revoke-all"
+                          style={secondaryButtonStyle}
+                        >
+                          {message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_REVOKE_ALL_BTN)}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

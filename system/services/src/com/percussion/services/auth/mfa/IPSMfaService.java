@@ -179,4 +179,24 @@ public interface IPSMfaService {
 
   /** Revokes every trusted device for the signed-in user; requires recent step-up when enrolled. */
   int revokeAllProfileTrustedDevices(String userName, HttpSession session);
+
+  /**
+   * Admin inspection (#9402): metadata-only summaries of the target user's active, non-expired
+   * trusted devices. Never returns raw tokens or token hashes. Callers enforce Admin RBAC.
+   */
+  List<PSTrustedDeviceSummary> listTrustedDevicesForAdmin(String userName);
+
+  /**
+   * Admin selective revocation (#9402): revoke one active trusted device owned by the target
+   * user. Callers enforce Admin RBAC, recent Admin step-up, self-target rejection, transaction and
+   * audit. Returns {@code false} when no active device matched.
+   */
+  boolean revokeTrustedDeviceForAdmin(String userName, String deviceId);
+
+  /**
+   * Admin bulk revocation (#9402): revoke every active trusted device owned by the target user.
+   * Callers enforce Admin RBAC, recent Admin step-up, self-target rejection, transaction and
+   * audit. Returns the number of devices revoked.
+   */
+  int revokeAllTrustedDevicesForAdmin(String userName);
 }

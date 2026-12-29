@@ -23,9 +23,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Admin factor-inspector response for one target user (#9240): enrolled passkey summaries,
- * metadata-only TOTP summaries, and the unused recovery-code count. Never carries credential
- * secrets, TOTP seeds, or WebAuthn public-key bytes.
+ * Admin factor-inspector response for one target user (#9240, #9402): enrolled passkey summaries,
+ * metadata-only TOTP summaries, metadata-only trusted-device summaries/count, and the unused
+ * recovery-code count. Never carries credential secrets, TOTP seeds, WebAuthn public-key bytes,
+ * trusted-device raw tokens, or token hashes.
  */
 @XmlRootElement(name = "AdminUserFactorsResponse")
 @JsonRootName("AdminUserFactorsResponse")
@@ -38,6 +39,8 @@ public class AdminUserFactorsResponse {
   private String mfaEnrollmentState;
   private List<PasskeySummary> passkeys = new ArrayList<>();
   private List<AdminTotpFactorSummary> totpFactors = new ArrayList<>();
+  private List<TrustedDeviceSummary> trustedDevices = new ArrayList<>();
+  private long trustedDeviceCount;
   private long recoveryCodesRemaining;
 
   public AdminUserFactorsResponse() {}
@@ -49,11 +52,32 @@ public class AdminUserFactorsResponse {
       List<PasskeySummary> passkeys,
       List<AdminTotpFactorSummary> totpFactors,
       long recoveryCodesRemaining) {
+    this(
+        userName,
+        providerType,
+        mfaEnrollmentState,
+        passkeys,
+        totpFactors,
+        List.of(),
+        recoveryCodesRemaining);
+  }
+
+  public AdminUserFactorsResponse(
+      String userName,
+      String providerType,
+      String mfaEnrollmentState,
+      List<PasskeySummary> passkeys,
+      List<AdminTotpFactorSummary> totpFactors,
+      List<TrustedDeviceSummary> trustedDevices,
+      long recoveryCodesRemaining) {
     this.userName = userName;
     this.providerType = providerType;
     this.mfaEnrollmentState = mfaEnrollmentState;
     this.passkeys = passkeys != null ? new ArrayList<>(passkeys) : new ArrayList<>();
     this.totpFactors = totpFactors != null ? new ArrayList<>(totpFactors) : new ArrayList<>();
+    this.trustedDevices =
+        trustedDevices != null ? new ArrayList<>(trustedDevices) : new ArrayList<>();
+    this.trustedDeviceCount = this.trustedDevices.size();
     this.recoveryCodesRemaining = recoveryCodesRemaining;
   }
 
@@ -95,6 +119,23 @@ public class AdminUserFactorsResponse {
 
   public void setTotpFactors(List<AdminTotpFactorSummary> totpFactors) {
     this.totpFactors = totpFactors != null ? new ArrayList<>(totpFactors) : new ArrayList<>();
+  }
+
+  public List<TrustedDeviceSummary> getTrustedDevices() {
+    return trustedDevices;
+  }
+
+  public void setTrustedDevices(List<TrustedDeviceSummary> trustedDevices) {
+    this.trustedDevices = trustedDevices != null ? new ArrayList<>(trustedDevices) : new ArrayList<>();
+    this.trustedDeviceCount = this.trustedDevices.size();
+  }
+
+  public long getTrustedDeviceCount() {
+    return trustedDeviceCount;
+  }
+
+  public void setTrustedDeviceCount(long trustedDeviceCount) {
+    this.trustedDeviceCount = trustedDeviceCount;
   }
 
   public long getRecoveryCodesRemaining() {

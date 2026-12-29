@@ -583,4 +583,204 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     });
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
   });
+
+  test("factor inspector lists trusted devices and revokes one after inline confirmation (#9402)", async ({
+    page,
+  }) => {
+    await mockReadinessReport(page);
+    let revoked = false;
+    await page.route("**/auth/admin/users/**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (
+        request.method() === "DELETE" &&
+        url.includes("/trusted-devices/td-qa-1")
+      ) {
+        revoked = true;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            MfaActionResult: {
+              success: true,
+              message: "Trusted device revoked for user qa-no-mfa.",
+            },
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/factors")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserFactorsResponse: {
+              userName: "qa-no-mfa",
+              providerType: "INTERNAL",
+              mfaEnrollmentState: "ENROLLED",
+              passkeys: [],
+              totpFactors: [],
+              trustedDevices: revoked
+                ? []
+                : [
+                    {
+                      deviceId: "td-qa-1",
+                      label: "QA office browser",
+                      createdAt: "2026-01-02T03:04:05Z",
+                      expiresAt: "2026-02-02T03:04:05Z",
+                      lastUsedAt: null,
+                    },
+                  ],
+              trustedDeviceCount: revoked ? 0 : 1,
+              recoveryCodesRemaining: 9,
+            },
+          }),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId("auth-account-inspect-qa-no-mfa").click();
+    await expect(
+      page.getByTestId("auth-factor-trusted-device-row-td-qa-1"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByTestId("auth-factor-trusted-device-row-td-qa-1"),
+    ).toContainText("QA office browser");
+    // Metadata only: no token/hash material rendered for trusted devices.
+    const inspectorText = await page
+      .getByTestId("auth-factor-inspector-result")
+      .innerText();
+    expect(inspectorText).not.toContain("tokenHash");
+    expect(inspectorText).not.toContain("rawToken");
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9402-trusted-devices.png",
+      ),
+    });
+
+    // First click only arms the inline confirmation; nothing is sent yet.
+    await page
+      .getByTestId("auth-factor-trusted-device-revoke-td-qa-1")
+      .click();
+    await expect(
+      page.getByTestId("auth-factor-trusted-device-revoke-confirm-td-qa-1"),
+    ).toBeVisible({ timeout: 15_000 });
+    expect(revoked).toBe(false);
+
+    await page
+      .getByTestId("auth-factor-trusted-device-revoke-confirm-td-qa-1")
+      .click();
+    await expect(page.getByTestId("auth-factor-status")).toContainText(
+      "Trusted device revoked for user qa-no-mfa.",
+      { timeout: 20_000 },
+    );
+    expect(revoked).toBe(true);
+    await expect(
+      page.getByTestId("auth-factor-trusted-devices-empty"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+  });
+
+  test("factor inspector revokes all trusted devices only after confirmation (#9402)", async ({
+    page,
+  }) => {
+    await mockReadinessReport(page);
+    let revokedAll = false;
+    await page.route("**/auth/admin/users/**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (
+        request.method() === "DELETE" &&
+        /\/trusted-devices$/.test(url)
+      ) {
+        revokedAll = true;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            MfaActionResult: {
+              success: true,
+              message: "All trusted devices revoked for user qa-no-mfa.",
+            },
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/factors")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserFactorsResponse: {
+              userName: "qa-no-mfa",
+              providerType: "INTERNAL",
+              mfaEnrollmentState: "ENROLLED",
+              passkeys: [],
+              totpFactors: [],
+              trustedDevices: revokedAll
+                ? []
+                : [
+                    {
+                      deviceId: "td-qa-1",
+                      label: "QA office browser",
+                      createdAt: "2026-01-02T03:04:05Z",
+                      expiresAt: "2026-02-02T03:04:05Z",
+                      lastUsedAt: null,
+                    },
+                    {
+                      deviceId: "td-qa-2",
+                      label: "QA home laptop",
+                      createdAt: "2026-01-03T03:04:05Z",
+                      expiresAt: "2026-02-03T03:04:05Z",
+                      lastUsedAt: "2026-01-04T03:04:05Z",
+                    },
+                  ],
+              trustedDeviceCount: revokedAll ? 0 : 2,
+              recoveryCodesRemaining: 9,
+            },
+          }),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId("auth-account-inspect-qa-no-mfa").click();
+    await expect(
+      page.getByTestId("auth-factor-trusted-device-row-td-qa-2"),
+    ).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId("auth-factor-trusted-devices-revoke-all").click();
+    await expect(
+      page.getByTestId("auth-factor-trusted-devices-revoke-all-confirm"),
+    ).toBeVisible({ timeout: 15_000 });
+    expect(revokedAll).toBe(false);
+
+    await page
+      .getByTestId("auth-factor-trusted-devices-revoke-all-confirm")
+      .click();
+    await expect(page.getByTestId("auth-factor-status")).toContainText(
+      "All trusted devices revoked for user qa-no-mfa.",
+      { timeout: 20_000 },
+    );
+    expect(revokedAll).toBe(true);
+    await expect(
+      page.getByTestId("auth-factor-trusted-devices-empty"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+  });
 });

@@ -1224,6 +1224,13 @@ export const PATHS = {
   authAdminUserTotp(userName: string) {
     return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/totp`;
   },
+  /** Admin trusted-device inspection/revocation (#9402). */
+  authAdminUserTrustedDevices(userName: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/trusted-devices`;
+  },
+  authAdminUserTrustedDevice(userName: string, deviceId: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/trusted-devices/${encodeURIComponent(deviceId)}`;
+  },
   /**
    * SSO identity-provider configurations (#8978, parent #8977 Track A).
    * {@code /services/sso/idp-configs} — Admin only; secrets write-only/encrypted at rest.

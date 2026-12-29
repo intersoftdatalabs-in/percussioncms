@@ -30,6 +30,7 @@ import type {
   AuthReadinessReport,
   MfaActionResult,
   PasskeySummary,
+  TrustedDeviceSummary,
 } from "./types";
 
 export const AUTH_READINESS_REPORT_ROOT = "AuthReadinessReport";
@@ -40,6 +41,7 @@ export const ADMIN_RECOVERY_RESPONSE_ROOT = "AdminRecoveryResponse";
 export const ADMIN_USER_FACTORS_ROOT = "AdminUserFactorsResponse";
 export const ADMIN_TOTP_FACTOR_ROOT = "AdminTotpFactorSummary";
 export const PASSKEY_SUMMARY_ROOT = "PasskeySummary";
+export const TRUSTED_DEVICE_SUMMARY_ROOT = "TrustedDeviceSummary";
 
 export class AuthReadinessForbiddenError extends Error {
   readonly status = 403;
@@ -334,6 +336,22 @@ function mapPasskeySummary(rec: Record<string, unknown>): PasskeySummary | null 
   };
 }
 
+function mapTrustedDeviceSummary(
+  rec: Record<string, unknown>,
+): TrustedDeviceSummary | null {
+  if (typeof rec.deviceId !== "string" || !rec.deviceId) {
+    return null;
+  }
+  // Metadata only: raw token/tokenHash fields in a payload are deliberately dropped (#9402).
+  return {
+    deviceId: rec.deviceId,
+    label: asString(rec.label, "Browser"),
+    createdAt: asNullableString(rec.createdAt),
+    expiresAt: asNullableString(rec.expiresAt),
+    lastUsedAt: asNullableString(rec.lastUsedAt),
+  };
+}
+
 function mapTotpFactorSummary(
   rec: Record<string, unknown>,
 ): AdminTotpFactorSummary | null {
@@ -372,6 +390,15 @@ export function unwrapAdminUserFactorsResponse(
       body.totpFactors,
       ADMIN_TOTP_FACTOR_ROOT,
       mapTotpFactorSummary,
+    ),
+    trustedDevices: unwrapList(
+      body.trustedDevices,
+      TRUSTED_DEVICE_SUMMARY_ROOT,
+      mapTrustedDeviceSummary,
+    ),
+    trustedDeviceCount: asNumber(
+      body.trustedDeviceCount,
+      Array.isArray(body.trustedDevices) ? body.trustedDevices.length : 0,
     ),
     recoveryCodesRemaining: asNumber(body.recoveryCodesRemaining),
   };
@@ -435,6 +462,45 @@ export async function resetAdminUserTotp(
   }
   try {
     const payload = await del<unknown>(PATHS.authAdminUserTotp(cleanUser));
+    return unwrapMfaActionResult(payload);
+  } catch (err) {
+    rethrowStepUpOrForbidden(err);
+  }
+}
+
+export async function revokeAdminUserTrustedDevice(
+  userName: string,
+  deviceId: string,
+): Promise<MfaActionResult> {
+  const cleanUser = (userName ?? "").trim();
+  const cleanDeviceId = (deviceId ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  if (!cleanDeviceId) {
+    throw new Error("Trusted device identifier is required");
+  }
+  try {
+    const payload = await del<unknown>(
+      PATHS.authAdminUserTrustedDevice(cleanUser, cleanDeviceId),
+    );
+    return unwrapMfaActionResult(payload);
+  } catch (err) {
+    rethrowStepUpOrForbidden(err);
+  }
+}
+
+export async function revokeAllAdminUserTrustedDevices(
+  userName: string,
+): Promise<MfaActionResult> {
+  const cleanUser = (userName ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  try {
+    const payload = await del<unknown>(
+      PATHS.authAdminUserTrustedDevices(cleanUser),
+    );
     return unwrapMfaActionResult(payload);
   } catch (err) {
     rethrowStepUpOrForbidden(err);
