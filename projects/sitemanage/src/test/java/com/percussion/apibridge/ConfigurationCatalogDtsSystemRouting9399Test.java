@@ -1234,4 +1234,57 @@ class ConfigurationCatalogDtsSystemRouting9399Test {
     assertFalse(legacy.getSecret());
     assertEquals("ps_manager", legacy.getCurrentValue());
   }
+
+  @Test
+  void collidingRealmBeanIdsAreDisambiguatedAndStableAcrossParses() throws Exception {
+    // Residual (#9450): distinct realm bean ids that normalize to the same token
+    // (realm.one vs realm-one) must not share a dts.realm.<token> prefix — the
+    // accumulator's putIfAbsent would silently drop the second bean's class/set entries.
+    String collidingRealmXml =
+        """
+        <?xml version="1.0"?>
+        <Configure id="Server" class="org.eclipse.jetty.server.Server">
+          <Call name="addBean">
+            <Arg>
+              <New id="realm.one" class="org.eclipse.jetty.security.HashLoginService">
+                <Set name="name">dotted</Set>
+                <Set name="hotReload">true</Set>
+              </New>
+              <New id="realm-one" class="com.example.SecondRealm">
+                <Set name="name">dashed</Set>
+                <Set name="hotReload">false</Set>
+              </New>
+            </Arg>
+          </Call>
+        </Configure>
+        """;
+    Path realmXml = write(ReadOnlyConfigDomains.SOURCE_DTS_REALM_XML, collidingRealmXml);
+    // Parse twice: the first-wins identity and the disambiguated suffix are deterministic.
+    for (int parse = 0; parse < 2; parse++) {
+      ConfigurationCatalogAdaptor collidingAdaptor =
+          adaptor(
+              true,
+              ReadOnlyConfigDomains.discoverDts(
+                  ReadOnlyConfigDomains.DtsConfigFiles.of(
+                      null, null, List.of(), null, null, null, null, null, realmXml, null)));
+      assertEquals(
+          "org.eclipse.jetty.security.HashLoginService",
+          entry(collidingAdaptor, "dts.realm.realm-one.class").getCurrentValue());
+      assertEquals(
+          "true",
+          entry(collidingAdaptor, "dts.realm.realm-one.set.hotReload").getCurrentValue());
+      assertEquals(
+          "com.example.SecondRealm",
+          entry(collidingAdaptor, "dts.realm.realm-one-1.class").getCurrentValue());
+      assertEquals(
+          "dashed",
+          entry(collidingAdaptor, "dts.realm.realm-one-1.set.name").getCurrentValue());
+      assertEquals(
+          "false",
+          entry(collidingAdaptor, "dts.realm.realm-one-1.set.hotReload").getCurrentValue());
+      // Both beans' class and two sets survive discovery (no silent omission).
+      assertEquals(
+          6, collidingAdaptor.listEntries(null, null, "dts-realm.xml").size());
+    }
+  }
 }
