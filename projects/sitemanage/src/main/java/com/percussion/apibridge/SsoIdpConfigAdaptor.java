@@ -3440,109 +3440,127 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       ObjectNode root = MAPPER.createObjectNode();
       ObjectNode providers = root.putObject("providers");
       for (Map.Entry<String, StoredIdp> e : registry.entrySet()) {
-        StoredIdp s = e.getValue();
-        ObjectNode node = providers.putObject(e.getKey());
-        putText(node, "displayName", s.displayName());
-        node.put("type", s.type().name());
-        node.put("enabled", s.enabled());
-        node.put("policy", s.policy().name());
-        node.put("breakGlassLocalAdminEnabled", s.breakGlassLocalAdminEnabled());
-        node.put("jitProvisioningEnabled", s.jitProvisioningEnabled());
-        node.put("roleSyncMode", s.roleSyncMode().name());
-        putText(node, "issuer", s.issuer());
-        putText(node, "clientId", s.clientId());
-        putText(node, "encryptedClientSecret", s.encryptedClientSecret());
-        putText(node, "authorizationEndpoint", s.authorizationEndpoint());
-        putText(node, "tokenEndpoint", s.tokenEndpoint());
-        putText(node, "tokenEndpointAuthMethod", s.tokenEndpointAuthMethod());
-        if (s.tokenEndpointAuthMethod() != null) {
-          node.put("tokenEndpointAuthMethodExplicit", s.tokenEndpointAuthMethodExplicit());
-        }
-        putText(node, "jwksUri", s.jwksUri());
-        putText(node, "userInfoEndpoint", s.userInfoEndpoint());
-        putText(node, "endSessionEndpoint", s.endSessionEndpoint());
-        putText(node, "redirectUri", s.redirectUri());
-        for (String scope : s.scopes()) {
-          node.withArrayProperty("scopes").add(scope);
-        }
-        putText(node, "usernameClaim", s.usernameClaim());
-        putText(node, "emailClaim", s.emailClaim());
-        putText(node, "groupsClaim", s.groupsClaim());
-        putText(node, "prompt", s.prompt());
-        for (String acrValue : s.acrValues()) {
-          node.withArrayProperty("acrValues").add(acrValue);
-        }
-        if (s.maxAge() != null) {
-          node.put("maxAge", s.maxAge().intValue());
-        }
-        for (String requiredAcrValue : s.requiredAcrValues()) {
-          node.withArrayProperty("requiredAcrValues").add(requiredAcrValue);
-        }
-        putText(node, "entityId", s.entityId());
-        putText(node, "ssoServiceUrl", s.ssoServiceUrl());
-        putText(node, "ssoServiceBinding", s.ssoServiceBinding());
-        putText(node, "sloServiceUrl", s.sloServiceUrl());
-        putText(node, "sloServiceBinding", s.sloServiceBinding());
-        putText(node, "idpCertificate", s.idpCertificate());
-        for (String certificate : s.idpCertificates()) {
-          node.withArrayProperty("idpCertificates").add(certificate);
-        }
-        putText(node, "signingCertificate", s.signingCertificate());
-        putText(node, "encryptedSigningPrivateKey", s.encryptedSigningPrivateKey());
-        putText(node, "encryptionCertificate", s.encryptionCertificate());
-        putText(node, "encryptedEncryptionPrivateKey", s.encryptedEncryptionPrivateKey());
-        putText(node, "stableAttribute", s.stableAttribute());
-        putText(node, "nameIdFormat", s.nameIdFormat());
-        if (s.forceAuthn()) {
-          node.put("forceAuthn", true);
-        }
-        putText(node, "authnContextClassRef", s.authnContextClassRef());
-        putText(node, "secondarySigningCertificate", s.secondarySigningCertificate());
-        putText(
-            node,
-            "encryptedSecondarySigningPrivateKey",
-            s.encryptedSecondarySigningPrivateKey());
-        putText(node, "secondaryEncryptionCertificate", s.secondaryEncryptionCertificate());
-        putText(
-            node,
-            "encryptedSecondaryEncryptionPrivateKey",
-            s.encryptedSecondaryEncryptionPrivateKey());
-        putText(node, "metadataUrl", s.metadataUrl());
-        if (s.metadataRefreshIntervalHours() != null) {
-          node.put("metadataRefreshIntervalHours", s.metadataRefreshIntervalHours().intValue());
-        }
-        putText(node, "metadataLastRefreshedAt", s.metadataLastRefreshedAt());
-        putText(node, "metadataLastRefreshError", s.metadataLastRefreshError());
-        if (s.allowIdpInitiated()) {
-          node.put("allowIdpInitiated", true);
-        }
-        for (ClaimRoleMapping m : s.claimRoleMappings()) {
-          ObjectNode mapping = node.withArrayProperty("claimRoleMappings").addObject();
-          putText(mapping, "sourceClaim", m.getSourceClaim());
-          putText(mapping, "externalValue", m.getExternalValue());
-          putText(mapping, "roleName", m.getRoleName());
-        }
+        putStoredIdp(providers, e.getKey(), e.getValue());
       }
-      Path tmp =
-          Files.createTempFile(
-              parent != null ? parent : Path.of(System.getProperty("java.io.tmpdir")),
-              "idp-configs",
-              ".tmp");
-      try {
-        Files.writeString(
-            tmp, MAPPER.writeValueAsString(root), StandardCharsets.UTF_8,
-            StandardOpenOption.TRUNCATE_EXISTING);
-        try {
-          Files.move(
-              tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException amnse) {
-          Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-        }
-      } finally {
-        Files.deleteIfExists(tmp);
-      }
+      writeRegistryAtomically(file, parent, root);
     } catch (IOException e) {
       throw new IllegalStateException("Unable to persist SSO identity providers", e);
+    }
+  }
+
+  /**
+   * Serialize one stored provider into the registry document (#9167; formerly inline in {@link
+   * #writeRegistry}, cognitive 22). Field insertion order is the on-disk contract and is
+   * unchanged; conditional fields keep their former presence rules.
+   */
+  private static void putStoredIdp(ObjectNode providers, String key, StoredIdp s) {
+    ObjectNode node = providers.putObject(key);
+    putText(node, "displayName", s.displayName());
+    node.put("type", s.type().name());
+    node.put("enabled", s.enabled());
+    node.put("policy", s.policy().name());
+    node.put("breakGlassLocalAdminEnabled", s.breakGlassLocalAdminEnabled());
+    node.put("jitProvisioningEnabled", s.jitProvisioningEnabled());
+    node.put("roleSyncMode", s.roleSyncMode().name());
+    putText(node, "issuer", s.issuer());
+    putText(node, "clientId", s.clientId());
+    putText(node, "encryptedClientSecret", s.encryptedClientSecret());
+    putText(node, "authorizationEndpoint", s.authorizationEndpoint());
+    putText(node, "tokenEndpoint", s.tokenEndpoint());
+    putText(node, "tokenEndpointAuthMethod", s.tokenEndpointAuthMethod());
+    if (s.tokenEndpointAuthMethod() != null) {
+      node.put("tokenEndpointAuthMethodExplicit", s.tokenEndpointAuthMethodExplicit());
+    }
+    putText(node, "jwksUri", s.jwksUri());
+    putText(node, "userInfoEndpoint", s.userInfoEndpoint());
+    putText(node, "endSessionEndpoint", s.endSessionEndpoint());
+    putText(node, "redirectUri", s.redirectUri());
+    for (String scope : s.scopes()) {
+      node.withArrayProperty("scopes").add(scope);
+    }
+    putText(node, "usernameClaim", s.usernameClaim());
+    putText(node, "emailClaim", s.emailClaim());
+    putText(node, "groupsClaim", s.groupsClaim());
+    putText(node, "prompt", s.prompt());
+    for (String acrValue : s.acrValues()) {
+      node.withArrayProperty("acrValues").add(acrValue);
+    }
+    if (s.maxAge() != null) {
+      node.put("maxAge", s.maxAge().intValue());
+    }
+    for (String requiredAcrValue : s.requiredAcrValues()) {
+      node.withArrayProperty("requiredAcrValues").add(requiredAcrValue);
+    }
+    putText(node, "entityId", s.entityId());
+    putText(node, "ssoServiceUrl", s.ssoServiceUrl());
+    putText(node, "ssoServiceBinding", s.ssoServiceBinding());
+    putText(node, "sloServiceUrl", s.sloServiceUrl());
+    putText(node, "sloServiceBinding", s.sloServiceBinding());
+    putText(node, "idpCertificate", s.idpCertificate());
+    for (String certificate : s.idpCertificates()) {
+      node.withArrayProperty("idpCertificates").add(certificate);
+    }
+    putText(node, "signingCertificate", s.signingCertificate());
+    putText(node, "encryptedSigningPrivateKey", s.encryptedSigningPrivateKey());
+    putText(node, "encryptionCertificate", s.encryptionCertificate());
+    putText(node, "encryptedEncryptionPrivateKey", s.encryptedEncryptionPrivateKey());
+    putText(node, "stableAttribute", s.stableAttribute());
+    putText(node, "nameIdFormat", s.nameIdFormat());
+    if (s.forceAuthn()) {
+      node.put("forceAuthn", true);
+    }
+    putText(node, "authnContextClassRef", s.authnContextClassRef());
+    putText(node, "secondarySigningCertificate", s.secondarySigningCertificate());
+    putText(
+        node,
+        "encryptedSecondarySigningPrivateKey",
+        s.encryptedSecondarySigningPrivateKey());
+    putText(node, "secondaryEncryptionCertificate", s.secondaryEncryptionCertificate());
+    putText(
+        node,
+        "encryptedSecondaryEncryptionPrivateKey",
+        s.encryptedSecondaryEncryptionPrivateKey());
+    putText(node, "metadataUrl", s.metadataUrl());
+    if (s.metadataRefreshIntervalHours() != null) {
+      node.put("metadataRefreshIntervalHours", s.metadataRefreshIntervalHours().intValue());
+    }
+    putText(node, "metadataLastRefreshedAt", s.metadataLastRefreshedAt());
+    putText(node, "metadataLastRefreshError", s.metadataLastRefreshError());
+    if (s.allowIdpInitiated()) {
+      node.put("allowIdpInitiated", true);
+    }
+    for (ClaimRoleMapping m : s.claimRoleMappings()) {
+      ObjectNode mapping = node.withArrayProperty("claimRoleMappings").addObject();
+      putText(mapping, "sourceClaim", m.getSourceClaim());
+      putText(mapping, "externalValue", m.getExternalValue());
+      putText(mapping, "roleName", m.getRoleName());
+    }
+  }
+
+  /**
+   * Atomically replace the registry file with {@code root} (#9167): temp file in the target
+   * directory (system temp when no parent), UTF-8 write, atomic move with plain-move fallback,
+   * temp cleanup in {@code finally} — exactly the former inline sequence.
+   */
+  private static void writeRegistryAtomically(Path file, Path parent, ObjectNode root)
+      throws IOException {
+    Path tmp =
+        Files.createTempFile(
+            parent != null ? parent : Path.of(System.getProperty("java.io.tmpdir")),
+            "idp-configs",
+            ".tmp");
+    try {
+      Files.writeString(
+          tmp, MAPPER.writeValueAsString(root), StandardCharsets.UTF_8,
+          StandardOpenOption.TRUNCATE_EXISTING);
+      try {
+        Files.move(
+            tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } catch (AtomicMoveNotSupportedException amnse) {
+        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } finally {
+      Files.deleteIfExists(tmp);
     }
   }
 
