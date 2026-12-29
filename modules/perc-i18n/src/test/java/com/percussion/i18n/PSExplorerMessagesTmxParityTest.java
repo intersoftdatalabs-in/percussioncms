@@ -1247,6 +1247,86 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
+   * Semantic copy-edits for issue #8487 (Codex review round-5 P2 findings plus a suspicious-stem
+   * sweep of the staging/check-in families): bulk force-check-in zh/ru/uk cells said other users
+   * will be unable to pay / place an order instead of losing their editing checkout; the
+   * Check in label zh/uk/ar used attendance/hotel/verify senses (报到 / Заїзд / تحقق); staging
+   * status cells zh/bn/hi used theatrical senses (上演 / মঞ্চস্থ / मंचन) and zh Stage failed /
+   * Staging results used phase senses (阶段失败 / 分期结果), he used theatre senses
+   * (הבמה / בימוי); and zh Recycle the checked items used the baggage sense (托运) for
+   * "checked"; and the same sweep found zh item cells using the commodity sense 商品 instead of
+   * 项目 (22 cells, corrected to 项目 / 項目). Each corrected segment uses the deployment/check-in
+   * stem established by sibling keys in this file (zh 暂存 / 签入, bn স্টেজিং, hi स्टेज, uk Чек-ін /
+   * вилучення, he הסטייג'ינג). TMX and cache updated together.
+   */
+  private static final Map<String, Map<String, String>> SEMANTIC_COPY_EDIT_8487_ROUND5 =
+      Map.ofEntries(
+          Map.entry("Check in", Map.ofEntries(Map.entry("ar", "تسجيل الوصول"), Map.entry("uk", "Чек-ін"), Map.entry("zh-cn", "签入"), Map.entry("zh-tw", "簽入"))),
+          Map.entry("Force check-in {count} selected items? Other users will lose their checkout. Folders in the selection are not force checked in.", Map.ofEntries(Map.entry("ru", "Принудительно зарегистрировать выбранные элементы: {count}? Другие пользователи потеряют своё извлечение. Папки в выборке не подлежат принудительному возврату."), Map.entry("uk", "Примусово зареєструвати {count} вибраних елементів? Інші користувачі втратять своє вилучення. Вибрані папки не реєструються примусово."), Map.entry("zh-cn", "强制签入 {count} 个所选项目？其他用户将失去其签出状态。所选文件夹中的文件夹不会被强制签入。"), Map.entry("zh-tw", "強制簽入 {count} 個所選項目？其他用戶將失去其簽出狀態。所選文件夾中的文件夾不會被強制簽入。"))),
+          Map.entry("Items to stage:", Map.ofEntries(Map.entry("bn", "স্টেজ করার আইটেম:"), Map.entry("hi", "स्टेज के लिए आइटम:"), Map.entry("zh-cn", "待暂存的项目："), Map.entry("zh-tw", "待暫存的項目："))),
+          Map.entry("Not every selected item was removed from staging. {detail}", Map.ofEntries(Map.entry("bn", "প্রতিটি নির্বাচিত আইটেম স্টেজিং থেকে সরানো হয়নি। {detail}"))),
+          Map.entry("Not every selected item was staged. {detail}", Map.ofEntries(Map.entry("bn", "প্রতিটি নির্বাচিত আইটেম স্টেজ করা হয়নি. {detail}"), Map.entry("hi", "प्रत्येक चयनित आइटम को स्टेज नहीं किया गया था. {detail}"), Map.entry("zh-cn", "并非所有选定的项目都已暂存。 {detail}"), Map.entry("zh-tw", "並非所有選定的項目都已暫存。 {detail}"))),
+          Map.entry("Not removed from staging", Map.ofEntries(Map.entry("bn", "স্টেজিং থেকে সরানো হয়নি"), Map.entry("hi", "स्टेजिंग से नहीं हटाया गया"))),
+          Map.entry("Not staged", Map.ofEntries(Map.entry("bn", "স্টেজ করা হয়নি"), Map.entry("hi", "स्टेज नहीं किया गया"), Map.entry("zh-cn", "未暂存"), Map.entry("zh-tw", "未暫存"))),
+          Map.entry("Nothing in the selection can be removed from staging. Folders are not removed.", Map.ofEntries(Map.entry("bn", "নির্বাচনের কিছুই স্টেজিং থেকে সরানো যাবে না। ফোল্ডার সরানো হয় না."))),
+          Map.entry("Nothing in the selection can be staged. Folders are not staged.", Map.ofEntries(Map.entry("bn", "নির্বাচনের কিছুই স্টেজ করা যাবে না। ফোল্ডার স্টেজ করা হয় না."), Map.entry("hi", "चयन में किसी भी चीज़ को स्टेज नहीं किया जा सकता. फ़ोल्डरों को स्टेज नहीं किया जाता है."), Map.entry("zh-cn", "选择中的任何内容都无法暂存。文件夹未暂存。"), Map.entry("zh-tw", "選擇中的任何內容都無法暫存。文件夾未暫存。"))),
+          Map.entry("Recycle the checked items? Folders in the selection are skipped.", Map.ofEntries(Map.entry("zh-cn", "回收已选中的物品？所选择的文件夹将被跳过。"), Map.entry("zh-tw", "回收已選中的物品？所選擇的文件夾將被跳過。"))),
+          Map.entry("Remove selected items from staging", Map.ofEntries(Map.entry("bn", "স্টেজিং থেকে নির্বাচিত আইটেম সরান"))),
+          Map.entry("Removed from staging", Map.ofEntries(Map.entry("bn", "স্টেজিং থেকে সরানো হয়েছে"), Map.entry("hi", "स्टेजिंग से हटा दिया गया"))),
+          Map.entry("Stage failed", Map.ofEntries(Map.entry("he", "הסטייג'ינג נכשל"), Map.entry("zh-cn", "暂存失败"), Map.entry("zh-tw", "暫存失敗"))),
+          Map.entry("Stage {count} selected items to the staging server? Folders in the selection are not staged.", Map.ofEntries(Map.entry("bn", "স্টেজ সার্ভারে নির্বাচিত আইটেম {count}? নির্বাচনের ফোল্ডারগুলি স্টেজ করা হয় না।"), Map.entry("hi", "स्टेज {count} स्टेजिंग सर्वर पर चयनित आइटम? चयन में फ़ोल्डरों को स्टेज नहीं किया गया है."))),
+          Map.entry("Staged", Map.ofEntries(Map.entry("bn", "স্টেজ করা হয়েছে"), Map.entry("hi", "स्टेज किया गया"), Map.entry("zh-cn", "已暂存"), Map.entry("zh-tw", "已暫存"))),
+          Map.entry("Staging results", Map.ofEntries(Map.entry("he", "תוצאות הסטייג'ינג"), Map.entry("hi", "स्टेजिंग परिणाम"), Map.entry("zh-cn", "暂存结果"), Map.entry("zh-tw", "暫存結果"))),
+          Map.entry("{ok} removed from staging, {skipped} skipped, {failed} failed.", Map.ofEntries(Map.entry("bn", "স্টেজিং থেকে {ok} সরানো হয়েছে, {skipped} এড়িয়ে গেছে, {failed} ব্যর্থ হয়েছে৷"))),
+          Map.entry("{ok} staged, {skipped} skipped, {failed} failed.", Map.ofEntries(Map.entry("bn", "{ok} স্টেজ করা হয়েছে, {skipped} এড়িয়ে যাওয়া, {failed} ব্যর্থ হয়েছে৷"), Map.entry("hi", "{ok} स्टेज किया गया, {skipped} छोड़ दिया गया, {failed} विफल।"), Map.entry("zh-cn", "{ok} 已暂存，{skipped} 已跳过，{failed} 失败。"), Map.entry("zh-tw", "{ok} 已暫存，{skipped} 已跳過，{failed} 失敗。"))),
+          Map.entry("Apply {trigger} to {count} selected items? One comment is sent with every item. Folders and non-workflow rows in the selection are skipped.", Map.ofEntries(Map.entry("zh-cn", "将 {trigger} 应用到 {count} 个所选项目？每件项目都会发送一条评论。将跳过所选内容中的文件夹和非工作流程行。"), Map.entry("zh-tw", "將 {trigger} 應用到 {count} 個所選項目？每件項目都會發送一條評論。將跳過所選內容中的文件夾和非工作流程行。"))),
+          Map.entry("Copy item id", Map.ofEntries(Map.entry("zh-cn", "复制项目 ID"), Map.entry("zh-tw", "複製項目 ID"))),
+          Map.entry("Could not copy the item URL", Map.ofEntries(Map.entry("zh-cn", "无法复制项目 URL"), Map.entry("zh-tw", "無法複製項目 URL"))),
+          Map.entry("Could not copy the item id", Map.ofEntries(Map.entry("zh-cn", "无法复制项目 ID"), Map.entry("zh-tw", "無法複製項目 ID"))),
+          Map.entry("Item is not checked out", Map.ofEntries(Map.entry("zh-cn", "项目未签出"), Map.entry("zh-tw", "項目未簽出"))),
+          Map.entry("Item is not checked out to you", Map.ofEntries(Map.entry("zh-cn", "项目未签出给您"), Map.entry("zh-tw", "項目未簽出給您"))),
+          Map.entry("No URL is available for this item", Map.ofEntries(Map.entry("zh-cn", "该项目没有可用的 URL"), Map.entry("zh-tw", "該項目沒有可用的 URL"))),
+          Map.entry("No recently opened items", Map.ofEntries(Map.entry("zh-cn", "没有最近打开的项目"), Map.entry("zh-tw", "沒有最近打開的項目"))),
+          Map.entry("That item is no longer available and was removed from recent items", Map.ofEntries(Map.entry("zh-cn", "该项目不再可用，并已从最近的项目中删除"), Map.entry("zh-tw", "該項目不再可用，並已從最近的項目中刪除"))),
+          Map.entry("You are not allowed to see who has this item checked out", Map.ofEntries(Map.entry("zh-cn", "您无权查看谁已签出此项目"), Map.entry("zh-tw", "您無權查看誰已簽出此項目"))),
+          Map.entry("{count} items selected", Map.ofEntries(Map.entry("zh-cn", "已选择 {count} 件项目"), Map.entry("zh-tw", "已選擇 {count} 件項目"))));
+
+  @Test
+  public void semanticCopyEdit8487Round5_usesCorrectSense() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND5.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "CmsUi.tmx #8487 round-5 semantic copy-edit regressed: " + offenders);
+  }
+
+  @Test
+  public void semanticCopyEdit8487Round5Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND5.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8487 round-5 semantic copy-edit: " + offenders);
+  }
+
+  /**
    * Review-driven copy-edit for issue #8514 (follow-up to #8502 batch-A nit): the machine
    * translation for {@code perc.ui.explorer@Use Rename Site to rename a site. Folder Rename does
    * not rename sites.} left the English UI action label "Folder Rename" in the {@code fr}, {@code
