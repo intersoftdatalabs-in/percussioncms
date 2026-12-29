@@ -1375,6 +1375,104 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     return attributes;
   }
 
+  /** Role sets loaded from the CMS directory for one identity mapping (#9167). */
+  private record RoleSets(List<String> allRoles, List<String> existingRoles) {}
+
+  /** Load all + existing roles, wrapping directory failures as CONFIG_ERROR (#9167). */
+  private RoleSets loadRoleSets(String userName) throws PSSsoSamlException {
+    try {
+      return new RoleSets(nullSafe(directory.allRoles()), nullSafe(directory.rolesForUser(userName)));
+    } catch (RuntimeException e) {
+      throw new PSSsoSamlException(
+          ErrorCode.CONFIG_ERROR, "CMS role directory lookup failed", e);
+    }
+  }
+
+  /**
+   * Sync roles for an existing CMS account (#9167): ADDITIVE (default) only adds mapped roles;
+   * AUTHORITATIVE also revokes roles this provider maps that the IdP no longer asserts,
+   * preserving local Admin and non-mapped local roles (see SsoRoleSync, #9316). The
+   * authoritative-empty guardrail denies sign-in instead of persisting a roleless account.
+   * Persisted only when the final set differs, then audited.
+   */
+  private List<String> syncExistingUserRoles(
+      SsoIdpConfig cfg,
+      String userName,
+      List<String> allRoles,
+      List<String> existingRoles,
+      List<String> mappedRoles)
+      throws PSSsoSamlException {
+    List<String> finalRoles =
+        SsoRoleSync.syncRoles(
+            SsoRoleSync.effectiveMode(cfg),
+            existingRoles,
+            mappedRoles,
+            SsoRoleSync.mappableRoleKeys(cfg.getClaimRoleMappings(), allRoles));
+    if (SsoRoleSync.isAuthoritative(cfg) && finalRoles.isEmpty()) {
+      // Guardrail: never persist an empty role set or strip the account roleless on an
+      // IdP-side removal of every mapped group; deny sign-in instead (existing roles in
+      // the CMS directory are left untouched).
+      log.warn(
+          "SAML authoritative role sync for {} would leave the account roleless; denying sign-in",
+          userName);
+      throw new PSSsoSamlException(
+          ErrorCode.NO_ROLES,
+          "Authoritative SSO role sync would leave this account without any CMS role");
+    }
+    if (!sameRoleSet(existingRoles, finalRoles)) {
+      try {
+        directory.setUserRoles(userName, finalRoles);
+      } catch (RuntimeException e) {
+        throw new PSSsoSamlException(
+            ErrorCode.CONFIG_ERROR, "Failed to update CMS roles for SAML user", e);
+      }
+      auditRoleSync(cfg, userName, existingRoles, finalRoles, "saml");
+    }
+    return finalRoles;
+  }
+
+  /**
+   * JIT-provision a new CMS account with the mapped roles (#9167): denied when JIT is disabled
+   * or no role is mapped; email/display-name stores are best-effort (logged and skipped) while
+   * the role write is required. Audited after provisioning.
+   */
+  private void provisionNewUser(
+      SsoIdpConfig cfg, String userName, Map<String, List<String>> attributes, List<String> mappedRoles)
+      throws PSSsoSamlException {
+    if (!Boolean.TRUE.equals(cfg.getJitProvisioningEnabled())) {
+      throw new PSSsoSamlException(
+          ErrorCode.PROVISIONING_DENIED,
+          "No CMS account exists and JIT provisioning is disabled");
+    }
+    if (mappedRoles.isEmpty()) {
+      throw new PSSsoSamlException(
+          ErrorCode.NO_ROLES, "No CMS role is mapped for this identity");
+    }
+    try {
+      directory.setUserRoles(userName, mappedRoles);
+      String email = firstAttribute(attributes, SsoIdpConfigAdaptor.EMAIL_ATTRIBUTES);
+      if (email != null && EMAIL.matcher(email).matches()) {
+        try {
+          directory.setUserEmail(userName, email);
+        } catch (RuntimeException e) {
+          log.debug("SAML JIT email store skipped for {}: {}", userName, e.getMessage());
+        }
+      }
+      String displayName = firstAttribute(attributes, DISPLAY_NAME_ATTRIBUTES);
+      if (displayName != null) {
+        try {
+          directory.setUserDisplayName(userName, displayName);
+        } catch (RuntimeException e) {
+          log.debug("SAML JIT display name store skipped for {}: {}", userName, e.getMessage());
+        }
+      }
+    } catch (RuntimeException e) {
+      throw new PSSsoSamlException(
+          ErrorCode.CONFIG_ERROR, "Failed to provision CMS roles for SAML user", e);
+    }
+    auditJitProvisioned(cfg, userName, mappedRoles, "saml");
+  }
+
   private PSSsoSamlLoginResult mapIdentity(
       SsoIdpConfig cfg,
       String userName,
@@ -1384,81 +1482,17 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       String sessionIndex,
       String nameIdFormat)
       throws PSSsoSamlException {
-    List<String> allRoles;
-    List<String> existingRoles;
-    try {
-      allRoles = nullSafe(directory.allRoles());
-      existingRoles = nullSafe(directory.rolesForUser(userName));
-    } catch (RuntimeException e) {
-      throw new PSSsoSamlException(
-          ErrorCode.CONFIG_ERROR, "CMS role directory lookup failed", e);
-    }
-    List<String> mappedRoles = canonicalRoles(cfg.getClaimRoleMappings(), attributes, allRoles);
+    RoleSets roleSets = loadRoleSets(userName);
+    List<String> mappedRoles =
+        canonicalRoles(cfg.getClaimRoleMappings(), attributes, roleSets.allRoles());
     List<String> finalRoles;
-    if (!existingRoles.isEmpty()) {
-      // #9316: ADDITIVE (default) only adds mapped roles; AUTHORITATIVE also revokes roles
-      // this provider maps that the IdP no longer asserts, preserving local Admin and
-      // non-mapped local roles (see SsoRoleSync).
+    if (!roleSets.existingRoles().isEmpty()) {
       finalRoles =
-          SsoRoleSync.syncRoles(
-              SsoRoleSync.effectiveMode(cfg),
-              existingRoles,
-              mappedRoles,
-              SsoRoleSync.mappableRoleKeys(cfg.getClaimRoleMappings(), allRoles));
-      if (SsoRoleSync.isAuthoritative(cfg) && finalRoles.isEmpty()) {
-        // Guardrail: never persist an empty role set or strip the account roleless on an
-        // IdP-side removal of every mapped group; deny sign-in instead (existing roles in
-        // the CMS directory are left untouched).
-        log.warn(
-            "SAML authoritative role sync for {} would leave the account roleless; denying sign-in",
-            userName);
-        throw new PSSsoSamlException(
-            ErrorCode.NO_ROLES,
-            "Authoritative SSO role sync would leave this account without any CMS role");
-      }
-      if (!sameRoleSet(existingRoles, finalRoles)) {
-        try {
-          directory.setUserRoles(userName, finalRoles);
-        } catch (RuntimeException e) {
-          throw new PSSsoSamlException(
-              ErrorCode.CONFIG_ERROR, "Failed to update CMS roles for SAML user", e);
-        }
-        auditRoleSync(cfg, userName, existingRoles, finalRoles, "saml");
-      }
+          syncExistingUserRoles(
+              cfg, userName, roleSets.allRoles(), roleSets.existingRoles(), mappedRoles);
     } else {
-      if (!Boolean.TRUE.equals(cfg.getJitProvisioningEnabled())) {
-        throw new PSSsoSamlException(
-            ErrorCode.PROVISIONING_DENIED,
-            "No CMS account exists and JIT provisioning is disabled");
-      }
-      if (mappedRoles.isEmpty()) {
-        throw new PSSsoSamlException(
-            ErrorCode.NO_ROLES, "No CMS role is mapped for this identity");
-      }
-      try {
-        directory.setUserRoles(userName, mappedRoles);
-        String email = firstAttribute(attributes, SsoIdpConfigAdaptor.EMAIL_ATTRIBUTES);
-        if (email != null && EMAIL.matcher(email).matches()) {
-          try {
-            directory.setUserEmail(userName, email);
-          } catch (RuntimeException e) {
-            log.debug("SAML JIT email store skipped for {}: {}", userName, e.getMessage());
-          }
-        }
-        String displayName = firstAttribute(attributes, DISPLAY_NAME_ATTRIBUTES);
-        if (displayName != null) {
-          try {
-            directory.setUserDisplayName(userName, displayName);
-          } catch (RuntimeException e) {
-            log.debug("SAML JIT display name store skipped for {}: {}", userName, e.getMessage());
-          }
-        }
-      } catch (RuntimeException e) {
-        throw new PSSsoSamlException(
-            ErrorCode.CONFIG_ERROR, "Failed to provision CMS roles for SAML user", e);
-      }
+      provisionNewUser(cfg, userName, attributes, mappedRoles);
       finalRoles = mappedRoles;
-      auditJitProvisioned(cfg, userName, mappedRoles, "saml");
     }
     if (finalRoles.isEmpty()) {
       throw new PSSsoSamlException(ErrorCode.NO_ROLES, "No CMS role is assigned for this user");
