@@ -424,6 +424,7 @@ class SsoIdpConfigAdaptorTest {
     SsoIdpConfig body = samlBody();
     body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
     body.setForceAuthn(true);
+    body.setAllowIdpInitiated(true);
     body.setAuthnContextClassRef(
         "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport");
     SsoIdpConfig stored = adaptor.saveConfig("adfs", body);
@@ -434,6 +435,8 @@ class SsoIdpConfigAdaptorTest {
         stored.getAuthnContextClassRef());
     assertEquals(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT, stored.effectiveNameIdFormat());
     assertTrue(stored.effectiveForceAuthn());
+    assertEquals(Boolean.TRUE, stored.getAllowIdpInitiated());
+    assertTrue(stored.effectiveAllowIdpInitiated());
 
     // A plain save (existing configs) defaults to the historical posture.
     SsoIdpConfig plain = adaptor.saveConfig("plain", samlBody());
@@ -442,7 +445,26 @@ class SsoIdpConfigAdaptorTest {
     assertNull(plain.getAuthnContextClassRef());
     assertEquals(SsoIdpConfig.NAMEID_FORMAT_UNSPECIFIED, plain.effectiveNameIdFormat());
     assertFalse(plain.effectiveForceAuthn());
+    assertEquals(Boolean.FALSE, plain.getAllowIdpInitiated());
+    assertFalse(plain.effectiveAllowIdpInitiated());
     assertNull(plain.effectiveAuthnContextClassRef());
+  }
+
+  @Test
+  void allowIdpInitiatedIsThreeStateOnUpdate() {
+    // #9363: omitted (null) keeps the stored opt-in so legacy clients cannot silently
+    // change it; an explicit false disables it again (fail-closed).
+    SsoIdpConfig optedIn = samlBody();
+    optedIn.setAllowIdpInitiated(true);
+    assertTrue(adaptor.saveConfig("adfs", optedIn).effectiveAllowIdpInitiated());
+
+    SsoIdpConfig omitted = samlBody();
+    omitted.setAllowIdpInitiated(null);
+    assertTrue(adaptor.saveConfig("adfs", omitted).effectiveAllowIdpInitiated());
+
+    SsoIdpConfig optedOut = samlBody();
+    optedOut.setAllowIdpInitiated(false);
+    assertFalse(adaptor.saveConfig("adfs", optedOut).effectiveAllowIdpInitiated());
   }
 
   @Test
@@ -765,6 +787,7 @@ class SsoIdpConfigAdaptorTest {
     SsoIdpConfig oidc = oidcBody();
     oidc.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
     oidc.setForceAuthn(true);
+    oidc.setAllowIdpInitiated(true);
     oidc.setAuthnContextClassRef("urn:example:context");
     oidc.setSecondarySigningCertificate("stale-cert");
     oidc.setSecondarySigningPrivateKey("stale-signing-key");
@@ -772,6 +795,8 @@ class SsoIdpConfigAdaptorTest {
     SsoIdpConfig stored = adaptor.saveConfig("okta", oidc);
     assertNull(stored.getNameIdFormat());
     assertEquals(Boolean.FALSE, stored.getForceAuthn());
+    assertEquals(Boolean.FALSE, stored.getAllowIdpInitiated());
+    assertFalse(stored.effectiveAllowIdpInitiated());
     assertNull(stored.getAuthnContextClassRef());
     assertNull(stored.getSecondarySigningCertificate());
     assertEquals(Boolean.FALSE, stored.getSecondarySigningPrivateKeyConfigured());
@@ -794,6 +819,8 @@ class SsoIdpConfigAdaptorTest {
     assertNull(legacy.getNameIdFormat());
     assertEquals(SsoIdpConfig.NAMEID_FORMAT_UNSPECIFIED, legacy.effectiveNameIdFormat());
     assertEquals(Boolean.FALSE, legacy.getForceAuthn());
+    assertEquals(Boolean.FALSE, legacy.getAllowIdpInitiated());
+    assertFalse(legacy.effectiveAllowIdpInitiated());
     assertNull(legacy.effectiveAuthnContextClassRef());
     assertNull(legacy.getSecondarySigningCertificate());
     assertEquals(Boolean.FALSE, legacy.getSecondaryEncryptionPrivateKeyConfigured());

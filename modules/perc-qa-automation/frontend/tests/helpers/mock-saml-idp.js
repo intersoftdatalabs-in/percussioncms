@@ -408,7 +408,11 @@ function buildAssertion(spec) {
                 NS_SAML_ASSERTION,
                 [
                   ["Recipient", spec.recipient],
-                  ["InResponseTo", spec.inResponseTo],
+                  // #9363: a null/absent inResponseTo omits the attribute entirely
+                  // (unsolicited IdP-initiated assertions carry no correlation).
+                  ...(spec.inResponseTo != null
+                    ? [["InResponseTo", spec.inResponseTo]]
+                    : []),
                   ["NotOnOrAfter", spec.notOnOrAfter],
                 ],
                 [],
@@ -719,6 +723,70 @@ function buildSamlResponse(spec, material, variantName) {
 }
 
 /**
+ * Build a plain (unencrypted), assertion-signed SAMLResponse (#9363).
+ * spec: { issuer, destination, audience, recipient, inResponseTo, nameId,
+ *         attributes } — a null/omitted inResponseTo emits an unsolicited
+ * IdP-initiated response with no InResponseTo on either the Response or the
+ * SubjectConfirmationData; a non-empty value correlates both layers.
+ * material: createMockSamlMaterial() result (only material.idp is used).
+ */
+function buildPlainSamlResponse(spec, material) {
+  const assertionSpec = {
+    assertionId: randomId("assert"),
+    issuer: spec.issuer,
+    audience: spec.audience,
+    recipient: spec.recipient,
+    inResponseTo: spec.inResponseTo,
+    nameId: spec.nameId,
+    attributes: spec.attributes || {},
+    issueInstant: instant(0),
+    notBefore: instant(-60),
+    notOnOrAfter: instant(300),
+  };
+  const assertion = buildAssertion(assertionSpec);
+  // Same ancestor-namespace signing context as the encrypted builder: the JDK
+  // validator canonicalizes the assertion inside the Response document.
+  signElement(assertion, `#${assertionSpec.assertionId}`, material.idp.privateKey, [
+    ["saml", NS_SAML_ASSERTION],
+    ["samlp", NS_SAML_PROTOCOL],
+  ]);
+  const responseAttrs = [
+    ["ID", randomId("resp")],
+    ["Version", "2.0"],
+    ["IssueInstant", assertionSpec.issueInstant],
+    ["Destination", spec.destination],
+    ...(spec.inResponseTo != null
+      ? [["InResponseTo", spec.inResponseTo]]
+      : []),
+  ];
+  const response = el(
+    "samlp",
+    "Response",
+    NS_SAML_PROTOCOL,
+    responseAttrs,
+    [
+      el("saml", "Issuer", NS_SAML_ASSERTION, [], [spec.issuer]),
+      el("samlp", "Status", NS_SAML_PROTOCOL, [], [
+        el("samlp", "StatusCode", NS_SAML_PROTOCOL, [
+          ["Value", "urn:oasis:names:tc:SAML:2.0:status:Success"],
+        ]),
+      ]),
+      assertion,
+    ],
+    [
+      ["saml", NS_SAML_ASSERTION],
+      ["samlp", NS_SAML_PROTOCOL],
+    ],
+  );
+  const xml = serialize(response);
+  return {
+    xml,
+    base64: Buffer.from(xml, "utf8").toString("base64"),
+    assertionId: assertionSpec.assertionId,
+  };
+}
+
+/**
  * Test-side verification mirroring the SP validator steps that are independent of
  * the Java runtime: recompute the enveloped digest of the signed root and verify
  * the RSA-SHA256 SignedInfo signature with the IdP certificate public key. Used by
@@ -752,6 +820,7 @@ module.exports = {
   NS_SAML_PROTOCOL,
   VARIANTS,
   buildAssertion,
+  buildPlainSamlResponse,
   buildSamlResponse,
   canonicalize,
   createMockSamlMaterial,

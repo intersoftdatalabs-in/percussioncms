@@ -38,6 +38,9 @@ import java.util.List;
  *     The profile-linking callback must link by this value — never by {@code subject} when
  *     the two differ — so an ephemeral NameID never becomes a link key. {@code null} or blank
  *     defaults to {@code subject} (historical NameID-as-selector behavior).
+ * @param idpInitiated {@code true} when the validated assertion answered no pending SP
+ *     AuthnRequest (unsolicited IdP-initiated SSO, #9363); {@code false} for every
+ *     SP-initiated completion and for back-compat constructions predating the opt-in
  */
 public record PSSsoSamlLoginResult(
     String userName,
@@ -45,7 +48,8 @@ public record PSSsoSamlLoginResult(
     String subject,
     String sessionIndex,
     String nameIdFormat,
-    String linkSubject) {
+    String linkSubject,
+    boolean idpInitiated) {
 
   public PSSsoSamlLoginResult {
     roles = roles == null ? List.of() : List.copyOf(roles);
@@ -56,12 +60,12 @@ public record PSSsoSamlLoginResult(
 
   /** Back-compat constructor for callers/tests predating linking/SLO fields (#8981). */
   public PSSsoSamlLoginResult(String userName, List<String> roles) {
-    this(userName, roles, null, null, null, null);
+    this(userName, roles, null, null, null, null, false);
   }
 
   /** Back-compat constructor for callers/tests predating the assertion NameID format (#9354). */
   public PSSsoSamlLoginResult(String userName, List<String> roles, String subject, String sessionIndex) {
-    this(userName, roles, subject, sessionIndex, null, null);
+    this(userName, roles, subject, sessionIndex, null, null, false);
   }
 
   /**
@@ -70,6 +74,17 @@ public record PSSsoSamlLoginResult(
    */
   public PSSsoSamlLoginResult(
       String userName, List<String> roles, String subject, String sessionIndex, String nameIdFormat) {
-    this(userName, roles, subject, sessionIndex, nameIdFormat, null);
+    this(userName, roles, subject, sessionIndex, nameIdFormat, null, false);
+  }
+
+  /** Back-compat constructor for callers predating the IdP-initiated mode flag (#9363). */
+  public PSSsoSamlLoginResult(
+      String userName,
+      List<String> roles,
+      String subject,
+      String sessionIndex,
+      String nameIdFormat,
+      String linkSubject) {
+    this(userName, roles, subject, sessionIndex, nameIdFormat, linkSubject, false);
   }
 }

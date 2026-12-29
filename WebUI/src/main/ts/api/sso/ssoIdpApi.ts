@@ -240,6 +240,7 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     // other SAML protocol options so an edit round-trips it (and the transient gate).
     stableAttribute: asString(rec.stableAttribute),
     forceAuthn: asBoolean(rec.forceAuthn),
+    allowIdpInitiated: asBoolean(rec.allowIdpInitiated),
     authnContextClassRef: asString(rec.authnContextClassRef),
     secondarySigningCertificate: asString(rec.secondarySigningCertificate),
     secondarySigningPrivateKeyConfigured: asBoolean(rec.secondarySigningPrivateKeyConfigured),

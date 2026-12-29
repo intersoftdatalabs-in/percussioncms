@@ -46,7 +46,7 @@ class SsoScimAuditErrorCodesTest {
       // Log templates take actor/target/detail params from PSSystemAuditLogger.ssoEvent.
       assertEquals(3, countPlaceholders(code.logMessageTemplate()), code.name());
     }
-    assertEquals(10, SsoAuditErrorCodes.values().length);
+    assertEquals(11, SsoAuditErrorCodes.values().length);
   }
 
   @Test
@@ -85,6 +85,10 @@ class SsoScimAuditErrorCodesTest {
     assertEquals(
         AuditEventType.USER_CREATE, SsoAuditErrorCodes.JIT_PROVISIONED.eventType());
     assertEquals(AuditEventType.ROLE_ASSIGN, SsoAuditErrorCodes.ROLE_SYNCED.eventType());
+    assertEquals(
+        AuditEventType.AUTH_LOGIN, SsoAuditErrorCodes.IDP_INITIATED_LOGIN.eventType());
+    assertEquals(2011, SsoAuditErrorCodes.IDP_INITIATED_LOGIN.numericCode());
+    assertEquals("SSO-2011", SsoAuditErrorCodes.IDP_INITIATED_LOGIN.qualifiedCode());
     assertEquals(
         AuditEventType.CONFIG_CHANGE, ScimAuditErrorCodes.TOKEN_GENERATED.eventType());
     assertEquals(

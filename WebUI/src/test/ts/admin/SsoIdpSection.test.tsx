@@ -1687,6 +1687,13 @@ describe("SsoIdpSection", () => {
       target: { value: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent" },
     });
     fireEvent.click(screen.getByTestId("sso-idp-force-authn"));
+    // #9363: the IdP-initiated opt-in starts off with no warning; ticking it shows the
+    // CSRF/security warning and the explicit boolean rides the save payload.
+    expect(screen.queryByTestId("sso-idp-allow-idp-initiated-warning")).toBeNull();
+    fireEvent.click(screen.getByTestId("sso-idp-allow-idp-initiated"));
+    expect(
+      screen.getByTestId("sso-idp-allow-idp-initiated-warning").textContent,
+    ).toMatch(/Security warning/);
     fireEvent.change(screen.getByTestId("sso-idp-authn-context"), {
       target: {
         value: "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
@@ -1719,6 +1726,7 @@ describe("SsoIdpSection", () => {
       "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
     );
     expect(payload.forceAuthn).toBe(true);
+    expect(payload.allowIdpInitiated).toBe(true);
     expect(payload.authnContextClassRef).toBe(
       "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
     );
@@ -1819,6 +1827,7 @@ describe("SsoIdpSection", () => {
         ...sampleSamlConfig(),
         nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
         forceAuthn: true,
+        allowIdpInitiated: true,
         authnContextClassRef:
           "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
         secondarySigningCertificate: "MIICertSp2",
@@ -1836,6 +1845,13 @@ describe("SsoIdpSection", () => {
     expect(
       (screen.getByTestId("sso-idp-force-authn") as HTMLInputElement).checked,
     ).toBe(true);
+    expect(
+      (screen.getByTestId("sso-idp-allow-idp-initiated") as HTMLInputElement)
+        .checked,
+    ).toBe(true);
+    expect(
+      screen.getByTestId("sso-idp-allow-idp-initiated-warning").textContent,
+    ).toMatch(/Security warning/);
     expect(
       (screen.getByTestId("sso-idp-authn-context") as HTMLInputElement).value,
     ).toBe("urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport");

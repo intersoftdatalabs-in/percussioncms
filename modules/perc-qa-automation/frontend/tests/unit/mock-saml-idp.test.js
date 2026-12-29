@@ -30,6 +30,7 @@ const crypto = require("node:crypto");
 const {
   VARIANTS,
   buildAssertion,
+  buildPlainSamlResponse,
   buildSamlResponse,
   createMockSamlMaterial,
   signElement,
@@ -196,4 +197,22 @@ test("response-signed variant signs the Response, not the assertion", () => {
   assert.match(xml, /<ds:Signature /);
   const plaintext = decryptAllVariants(material, "response-signed-gcm", xml);
   assert.doesNotMatch(plaintext, /<ds:Signature/);
+});
+
+test("plain unsolicited response carries no InResponseTo at either layer (#9363)", () => {
+  const material = createMockSamlMaterial();
+  const unsolicited = buildPlainSamlResponse(
+    { ...SPEC, inResponseTo: undefined },
+    material,
+  );
+  assert.doesNotMatch(unsolicited.xml, /InResponseTo/);
+  assert.match(unsolicited.xml, /<ds:Signature /);
+  assert.match(unsolicited.xml, /<saml:Assertion /);
+
+  const correlated = buildPlainSamlResponse(SPEC, material);
+  assert.equal(
+    correlated.xml.match(/InResponseTo="_req9376"/g).length,
+    2,
+    "correlated responses carry InResponseTo on Response and SubjectConfirmationData",
+  );
 });

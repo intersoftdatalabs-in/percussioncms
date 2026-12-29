@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -288,6 +289,71 @@ class PSSsoSamlAuthServletTest {
   }
 
   @Test
+  void acsWithoutPendingLoginCompletesIdpInitiatedWithSafeRelayState() throws Exception {
+    // #9363: no login start happened in this browser (no pending login, no correlation
+    // cookie); the service decides acceptance and reports the IdP-initiated mode.
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), isNull(), anyString()))
+        .thenReturn(
+            new PSSsoSamlLoginResult(
+                "alice", List.of("Editor"), "alice@idp", null, null, null, true));
+    MockHttpServletRequest req =
+        acsRequest("/saml/corp/acs", "/cm/app/spa.jsp?entry=home", "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertEquals("/cm/app/spa.jsp?entry=home", res.getRedirectedUrl());
+    assertNotNull(finalizedSubject.get());
+    assertTrue(
+        finalizedSubject
+            .get()
+            .getPrincipals()
+            .stream()
+            .anyMatch(principal -> principal.getName().contains("alice")));
+  }
+
+  @Test
+  void acsWithoutPendingLoginRejectsResultNotMarkedIdpInitiated() throws Exception {
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), isNull(), anyString()))
+        .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
+    MockHttpServletRequest req =
+        acsRequest("/saml/corp/acs", "/cm/app/spa.jsp?entry=home", "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    assertNull(finalizedSubject.get());
+  }
+
+  @Test
+  void idpInitiatedRelayStateAcceptsOnlySameOriginRelativePaths() {
+    MockHttpServletRequest req = request("POST", "/saml/corp/acs");
+    String fallback = PSLoginServlet.resolveSafePostLoginRedirect(req, null);
+    assertEquals(
+        "/cm/app/spa.jsp?entry=home",
+        PSSsoSamlAuthServlet.resolveIdpInitiatedRelayTarget(
+            req, "/cm/app/spa.jsp?entry=home"));
+    for (String hostile :
+        new String[] {
+          "https://evil.example.com/phish",
+          "//evil.example.com/phish",
+          "/\\evil.example.com/phish",
+          "%2f%2fevil.example.com/phish",
+          "javascript:alert(1)",
+          "/cm/app/\nhttps://evil.example.com",
+          null,
+        }) {
+      assertEquals(
+          fallback,
+          PSSsoSamlAuthServlet.resolveIdpInitiatedRelayTarget(req, hostile),
+          "RelayState must fall back: " + hostile);
+    }
+  }
+
+  @Test
   void acsCallbackStampsAssertionNameIdFormatOnSessionIdentity() throws Exception {
     startLogin();
     when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
@@ -436,6 +502,12 @@ class PSSsoSamlAuthServletTest {
 
   @Test
   void acsCallbackRejectsMissingOrReplayedRelayState() throws Exception {
+    // #9363: an unknown RelayState no longer short-circuits in the servlet — it reaches
+    // the service as a null-pending (IdP-initiated candidate) completion, and the service
+    // fails closed with INVALID_STATE unless the provider opted in. The observable outcome
+    // for a non-opted-in provider is unchanged: login error, no session.
+    when(service.completeLogin(eq("corp"), anyString(), isNull(), anyString()))
+        .thenThrow(new PSSsoSamlException(ErrorCode.INVALID_STATE, "pending state missing"));
     MockHttpServletRequest missing = request("POST", "/saml/corp/acs");
     missing.setParameter("RelayState", RELAY_STATE);
     missing.setParameter("SAMLResponse", "whatever");
@@ -445,7 +517,8 @@ class PSSsoSamlAuthServletTest {
 
     assertEquals(302, missingRes.getStatus());
     assertTrue(missingRes.getRedirectedUrl().startsWith("/login?j_error="));
-    verify(service, never()).completeLogin(any(), any(), any(), any());
+    assertNull(finalizedSubject.get());
+    verify(service).completeLogin(eq("corp"), anyString(), isNull(), anyString());
 
     startLogin();
     when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))

@@ -741,3 +741,305 @@ test.describe("SAML EncryptedAssertion variants (#9376)", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// IdP-initiated (unsolicited) SSO (#9363, parent #8977): a provider that opted
+// in via allowIdpInitiated accepts a SAMLResponse POSTed directly to the ACS
+// with no preceding SP login start (no pending state, no correlation cookie,
+// no InResponseTo at either layer), honors only same-origin relative
+// RelayState targets, and still rejects replayed assertions. A provider
+// without the opt-in rejects the identical unsolicited POST fail-closed.
+// Surface-filtered only:
+//   npm run test:surface -- --path tests/login-sso-saml.spec.js
+// ---------------------------------------------------------------------------
+
+const IDP_INIT_PROVIDER_ID = `qa-saml-idpinit-${Date.now()}`;
+const IDP_OFF_PROVIDER_ID = `qa-saml-idpoff-${Date.now()}`;
+const IDP_INIT_NAME_ID = `qaidpinit${Date.now()}`;
+const IDP_OFF_NAME_ID = `qaidpoff${Date.now()}`;
+
+let idpInitMaterial;
+let idpInitAdminContext;
+let idpInitAdminPage;
+const idpInitAcsByProvider = new Map();
+
+async function idpInitAcsEndpoints(providerId) {
+  if (!idpInitAcsByProvider.has(providerId)) {
+    const metadata = await idpInitAdminPage.evaluate(
+      async ({ baseUrl, providerId: pid }) => {
+        const res = await fetch(
+          `${baseUrl}/Rhythmyx/auth/saml/${pid}/metadata`,
+          { credentials: "same-origin" },
+        );
+        return { status: res.status, text: await res.text() };
+      },
+      { baseUrl: BASE_URL, providerId },
+    );
+    expect(metadata.status).toBe(200);
+    const acsUrl = (
+      metadata.text.match(/AssertionConsumerService[^>]*Location="([^"]+)"/) || []
+    )[1];
+    const spEntity = (
+      metadata.text.match(/EntityDescriptor[^>]*entityID="([^"]+)"/) || []
+    )[1];
+    expect(acsUrl).toBeTruthy();
+    expect(spEntity).toBeTruthy();
+    idpInitAcsByProvider.set(providerId, { acsUrl, spEntity });
+  }
+  return idpInitAcsByProvider.get(providerId);
+}
+
+async function postUnsolicitedSaml(page, providerId, nameId, relayState) {
+  const { acsUrl, spEntity } = await idpInitAcsEndpoints(providerId);
+  const { base64 } = mockSamlIdp.buildPlainSamlResponse(
+    {
+      issuer: ENC_ENTITY_ID,
+      destination: acsUrl,
+      audience: spEntity,
+      recipient: acsUrl,
+      inResponseTo: null,
+      nameId,
+      attributes: {
+        groups: ["qa-editors"],
+        email: [`${nameId}@example.com`],
+        displayName: ["QA IdP-initiated 9363"],
+      },
+    },
+    idpInitMaterial,
+  );
+  const acs = await page.evaluate(
+    async ({ baseUrl, providerId: pid, samlResponseBase64, relay }) => {
+      const body = new URLSearchParams({ SAMLResponse: samlResponseBase64 });
+      if (relay != null) body.set("RelayState", relay);
+      const res = await fetch(`${baseUrl}/Rhythmyx/auth/saml/${pid}/acs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        credentials: "same-origin",
+        body: body.toString(),
+      });
+      return { status: res.status, url: res.url };
+    },
+    {
+      baseUrl: BASE_URL,
+      providerId,
+      samlResponseBase64: base64,
+      relay: relayState,
+    },
+  );
+  return { acs, samlResponseBase64: base64 };
+}
+
+test.describe("SAML IdP-initiated SSO opt-in (#9363)", () => {
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(240_000);
+    idpInitMaterial = mockSamlIdp.createMockSamlMaterial();
+    idpInitAdminContext = await browser.newContext();
+    idpInitAdminPage = await idpInitAdminContext.newPage();
+    await loginAsAdmin(idpInitAdminPage);
+    await idpInitAdminPage.goto(
+      `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=sso&_=${Date.now()}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(
+      idpInitAdminPage.getByTestId("perc-sso-idp-section"),
+    ).toBeVisible({ timeout: 30_000 });
+
+    for (const [providerId, allow] of [
+      [IDP_INIT_PROVIDER_ID, true],
+      [IDP_OFF_PROVIDER_ID, false],
+    ]) {
+      const saved = await apiViaPage(
+        idpInitAdminPage,
+        "PUT",
+        `/sso/idp-configs/${providerId}`,
+        {
+          SsoIdpConfig: {
+            id: providerId,
+            displayName: "QA SAML IdP-initiated",
+            type: "SAML",
+            enabled: true,
+            policy: "HYBRID",
+            jitProvisioningEnabled: true,
+            allowIdpInitiated: allow,
+            entityId: ENC_ENTITY_ID,
+            ssoServiceUrl: "https://idp.example.com/saml/sso",
+            sloServiceUrl: "https://idp.example.com/saml/slo",
+            idpCertificate: idpInitMaterial.idp.certificate.pem,
+            claimRoleMappings: [
+              {
+                sourceClaim: "groups",
+                externalValue: "qa-editors",
+                roleName: "Editor",
+              },
+            ],
+          },
+        },
+      );
+      ensureOk(saved, `create QA SAML idp-initiated provider ${providerId}`);
+    }
+  });
+
+  test.afterAll(async () => {
+    try {
+      if (idpInitAdminPage) {
+        const deletedUser = await apiViaPage(
+          idpInitAdminPage,
+          "DELETE",
+          `/users/${IDP_INIT_NAME_ID}`,
+        );
+        if (!deletedUser.ok && deletedUser.status !== 404) {
+          console.warn(
+            `sso-saml-idpinit cleanup user delete -> HTTP ${deletedUser.status} ${deletedUser.text.slice(0, 200)}`,
+          );
+        }
+        for (const providerId of [IDP_INIT_PROVIDER_ID, IDP_OFF_PROVIDER_ID]) {
+          const deleted = await apiViaPage(
+            idpInitAdminPage,
+            "DELETE",
+            `/sso/idp-configs/${providerId}`,
+          );
+          if (!deleted.ok && deleted.status !== 404) {
+            console.warn(
+              `sso-saml-idpinit cleanup delete ${providerId} -> HTTP ${deleted.status} ${deleted.text.slice(0, 200)}`,
+            );
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`sso-saml-idpinit cleanup failed: ${err.message}`);
+    } finally {
+      await idpInitAdminContext
+        ?.close()
+        .catch((err) =>
+          console.warn(`sso-saml-idpinit context close failed: ${err.message}`),
+        );
+    }
+  });
+
+  test("opted-in provider accepts unsolicited assertion, honors safe RelayState, rejects replay (#9363)", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    try {
+      // No SP login start in this browser: no pending state, no correlation cookie.
+      await page.goto(`${BASE_URL}/Rhythmyx/login`, {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.getByTestId("perc-login-form")).toBeVisible({
+        timeout: 30_000,
+      });
+      const { acs, samlResponseBase64 } = await postUnsolicitedSaml(
+        page,
+        IDP_INIT_PROVIDER_ID,
+        IDP_INIT_NAME_ID,
+        "/cm/app/spa.jsp?entry=home",
+      );
+      expect(acs.url).not.toContain("j_error");
+      expect(acs.url).toContain("entry=home");
+
+      // Replaying the identical assertion is rejected fail-closed.
+      const replay = await page.evaluate(
+        async ({ baseUrl, providerId, samlResponseBase64: samlResponse }) => {
+          const body = new URLSearchParams({
+            SAMLResponse: samlResponse,
+            RelayState: "/cm/app/spa.jsp?entry=home",
+          });
+          const res = await fetch(
+            `${baseUrl}/Rhythmyx/auth/saml/${providerId}/acs`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/x-www-form-urlencoded" },
+              credentials: "same-origin",
+              body: body.toString(),
+            },
+          );
+          return { status: res.status, url: res.url };
+        },
+        {
+          baseUrl: BASE_URL,
+          providerId: IDP_INIT_PROVIDER_ID,
+          samlResponseBase64,
+        },
+      );
+      expect(replay.url).toContain("j_error");
+
+      await page.goto(
+        `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=home&_=${Date.now()}`,
+        { waitUntil: "domcontentloaded" },
+      );
+      await expect(page.getByTestId("perc-spa-user-menu")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId("perc-login-form")).toHaveCount(0);
+      await page.screenshot({
+        path: "test-results/live-proof-9363-saml-idp-initiated.png",
+      });
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("hostile RelayState falls back to CMS home but still signs in (#9363)", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await page.goto(`${BASE_URL}/Rhythmyx/login`, {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.getByTestId("perc-login-form")).toBeVisible({
+        timeout: 30_000,
+      });
+      const { acs } = await postUnsolicitedSaml(
+        page,
+        IDP_INIT_PROVIDER_ID,
+        IDP_INIT_NAME_ID,
+        "https://evil.example.com/phish",
+      );
+      expect(acs.url).not.toContain("evil.example.com");
+      expect(acs.url).not.toContain("j_error");
+      expect(acs.url).toContain("/cm/app/");
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("non-opted-in provider rejects unsolicited assertion fail-closed (#9363)", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await page.goto(`${BASE_URL}/Rhythmyx/login`, {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.getByTestId("perc-login-form")).toBeVisible({
+        timeout: 30_000,
+      });
+      const { acs } = await postUnsolicitedSaml(
+        page,
+        IDP_OFF_PROVIDER_ID,
+        IDP_OFF_NAME_ID,
+        "/cm/app/spa.jsp?entry=home",
+      );
+      expect(acs.url).toContain("/login?j_error=");
+
+      await page.goto(`${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=home`, {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(page.getByTestId("perc-login-form")).toBeVisible({
+        timeout: 30_000,
+      });
+    } finally {
+      await context.close();
+    }
+  });
+});

@@ -395,13 +395,26 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       PSSsoSamlLoginState pendingState,
       String baseUrl)
       throws PSSsoSamlException {
-    requireMatchingPendingState(providerId, pendingState);
+    // IdP-initiated mode (#9363): a null pending state means no SP AuthnRequest is live for
+    // this callback. That path is fail-closed — it proceeds only when the provider explicitly
+    // opted in via allowIdpInitiated — and every other validation below (signature, Issuer,
+    // Audience, Recipient, validity windows, replay) applies unchanged. A non-null pending
+    // state keeps the exact historical SP-initiated contract.
+    boolean idpInitiated = pendingState == null;
     Instant now = clock.instant();
     long nowMs = now.toEpochMilli();
-    requirePendingStateFreshness(pendingState, nowMs);
-    requirePendingStateIdentifiers(pendingState);
+    if (!idpInitiated) {
+      requireMatchingPendingState(providerId, pendingState);
+      requirePendingStateFreshness(pendingState, nowMs);
+      requirePendingStateIdentifiers(pendingState);
+    }
     requireNonBlankProviderId(providerId);
     SsoIdpConfig cfg = requireUsableSamlProvider(providerId, true);
+    if (idpInitiated && !cfg.effectiveAllowIdpInitiated()) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_STATE,
+          "Unsolicited SAML responses are not enabled for this identity provider");
+    }
     PSSsoSamlSpEndpoints endpoints = resolveSpEndpoints(baseUrl, cfg);
     List<X509Certificate> idpCerts = requireIdpCertificates(cfg);
 
@@ -413,7 +426,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
                 MAX_XML_BYTES,
                 ErrorCode.INVALID_RESPONSE));
     Element response = doc.getDocumentElement();
-    requireValidResponseEnvelope(response, endpoints, pendingState);
+    requireValidResponseEnvelope(response, endpoints, pendingState, idpInitiated);
     Element assertion =
         resolveAssertion(doc, response, cfg, idpCerts);
 
@@ -434,17 +447,19 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     // before replay recording and before any JIT provisioning could create an account named
     // by an opaque identifier. Email attributes never select a user.
     String linkedUserName = resolveLinkedUserName(cfg, accountSelector);
+    // An IdP-initiated completion has no pending state, so it can never be a profile-linking
+    // handshake (#9363): the effective name is the linked user or the account selector.
     String effectiveUserName =
         linkedUserName != null
             ? linkedUserName
-            : StringUtils.isNotBlank(pendingState.linkingUserName())
+            : pendingState != null && StringUtils.isNotBlank(pendingState.linkingUserName())
                 ? pendingState.linkingUserName().trim()
                 : accountSelector;
     if (!USER_NAME.matcher(effectiveUserName).matches()) {
       throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is not usable");
     }
     long assertionExpiryMs =
-        validateSubjectConfirmations(assertion, endpoints, pendingState, now);
+        validateSubjectConfirmations(assertion, endpoints, pendingState, now, idpInitiated);
     long conditionsExpiryMs = validateConditions(assertion, endpoints, now);
     // #9317: a configured required AuthnContext must match the assertion before the replay
     // cache records the assertion id, so a mismatched assertion never burns its id.
@@ -457,14 +472,20 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
 
     String sessionIndex = extractSessionIndex(assertion);
-    return mapIdentity(
-        cfg,
-        effectiveUserName,
-        attributes,
-        nameId,
-        accountSelector,
-        sessionIndex,
-        nameIdExtraction.nameIdFormat());
+    PSSsoSamlLoginResult result =
+        mapIdentity(
+            cfg,
+            effectiveUserName,
+            attributes,
+            nameId,
+            accountSelector,
+            sessionIndex,
+            nameIdExtraction.nameIdFormat(),
+            idpInitiated);
+    if (idpInitiated) {
+      auditIdpInitiatedLogin(cfg, result.userName());
+    }
+    return result;
   }
 
   private static void requireMatchingPendingState(
@@ -539,7 +560,10 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   }
 
   private static void requireValidResponseEnvelope(
-      Element response, PSSsoSamlSpEndpoints endpoints, PSSsoSamlLoginState pendingState)
+      Element response,
+      PSSsoSamlSpEndpoints endpoints,
+      PSSsoSamlLoginState pendingState,
+      boolean idpInitiated)
       throws PSSsoSamlException {
     if (!isElement(response, NS_SAML_PROTOCOL, "Response")) {
       throw new PSSsoSamlException(ErrorCode.INVALID_RESPONSE, "SAML payload is not a Response");
@@ -551,10 +575,15 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       throw new PSSsoSamlException(ErrorCode.INVALID_DESTINATION, "SAML Destination mismatch");
     }
     String responseInResponseTo = StringUtils.trimToNull(response.getAttribute("InResponseTo"));
-    if (responseInResponseTo != null
-        && !constantTimeEquals(responseInResponseTo, pendingState.requestId())) {
-      throw new PSSsoSamlException(
-          ErrorCode.INVALID_IN_RESPONSE_TO, "SAML Response InResponseTo mismatch");
+    if (responseInResponseTo != null) {
+      // #9363: an unsolicited response that nevertheless claims to answer a request is
+      // rejected — with no live pending request it can never match. SP-initiated keeps the
+      // exact correlation check against the pending AuthnRequest ID.
+      if (idpInitiated
+          || !constantTimeEquals(responseInResponseTo, pendingState.requestId())) {
+        throw new PSSsoSamlException(
+            ErrorCode.INVALID_IN_RESPONSE_TO, "SAML Response InResponseTo mismatch");
+      }
     }
     requireSuccessStatus(response);
   }
@@ -1226,7 +1255,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       Element assertion,
       PSSsoSamlSpEndpoints endpoints,
       PSSsoSamlLoginState pendingState,
-      Instant now)
+      Instant now,
+      boolean idpInitiated)
       throws PSSsoSamlException {
     List<Element> subjects = childElements(assertion, NS_SAML_ASSERTION, "Subject");
     List<Element> confirmations =
@@ -1252,7 +1282,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         continue;
       }
       try {
-        Instant notOnOrAfter = validateBearerConfirmation(dataList.get(0), endpoints, pendingState, now);
+        Instant notOnOrAfter =
+            validateBearerConfirmation(dataList.get(0), endpoints, pendingState, now, idpInitiated);
         foundValid = true;
         latestExpiryMs =
             Math.max(
@@ -1277,7 +1308,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       Element data,
       PSSsoSamlSpEndpoints endpoints,
       PSSsoSamlLoginState pendingState,
-      Instant now)
+      Instant now,
+      boolean idpInitiated)
       throws PSSsoSamlException {
     String recipient = StringUtils.trimToEmpty(data.getAttribute("Recipient"));
     if (!endpoints.acsUrl().equals(recipient)) {
@@ -1285,7 +1317,16 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
           ErrorCode.INVALID_RECIPIENT, "SAML SubjectConfirmation Recipient mismatch");
     }
     String inResponseTo = StringUtils.trimToEmpty(data.getAttribute("InResponseTo"));
-    if (!constantTimeEquals(inResponseTo, pendingState.requestId())) {
+    if (idpInitiated) {
+      // #9363: unsolicited assertions must carry no InResponseTo at all. A non-empty value
+      // claims a correlation this SP cannot honor, because no AuthnRequest is live — reject
+      // even when IdP-initiated SSO is opted in (fail-closed correlation).
+      if (!inResponseTo.isEmpty()) {
+        throw new PSSsoSamlException(
+            ErrorCode.INVALID_IN_RESPONSE_TO,
+            "SAML InResponseTo must be absent for IdP-initiated responses");
+      }
+    } else if (!constantTimeEquals(inResponseTo, pendingState.requestId())) {
       throw new PSSsoSamlException(
           ErrorCode.INVALID_IN_RESPONSE_TO, "SAML InResponseTo does not match AuthnRequest");
     }
@@ -1382,7 +1423,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       String nameId,
       String linkSubject,
       String sessionIndex,
-      String nameIdFormat)
+      String nameIdFormat,
+      boolean idpInitiated)
       throws PSSsoSamlException {
     List<String> allRoles;
     List<String> existingRoles;
@@ -1471,7 +1513,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     // callback links by the selector and never re-links by (possibly ephemeral) NameID.
     maybeAutoLink(cfg, linkSubject, userName);
     return new PSSsoSamlLoginResult(
-        userName, finalRoles, nameId, sessionIndex, nameIdFormat, linkSubject);
+        userName, finalRoles, nameId, sessionIndex, nameIdFormat, linkSubject, idpInitiated);
   }
 
   /**
@@ -1514,6 +1556,25 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
               + roles);
     } catch (RuntimeException e) {
       log.debug("SAML JIT audit emission skipped for {}: {}", userName, e.getMessage());
+    }
+  }
+
+  /**
+   * Structured audit for an accepted IdP-initiated login (#9363): records the login mode
+   * explicitly so unsolicited sign-ins are distinguishable from SP-initiated ones in the
+   * audit trail. Role names are not involved; failures never fail the sign-in.
+   */
+  private static void auditIdpInitiatedLogin(SsoIdpConfig cfg, String userName) {
+    try {
+      PSSystemAuditLogger.ssoEvent(
+          SsoAuditErrorCodes.IDP_INITIATED_LOGIN,
+          userName,
+          userName,
+          "provider="
+              + StringUtils.defaultString(cfg == null ? null : cfg.getId()).trim()
+              + " source=saml mode=idp-initiated");
+    } catch (RuntimeException e) {
+      log.debug("SAML IdP-initiated login audit emission skipped for {}: {}", userName, e.getMessage());
     }
   }
 

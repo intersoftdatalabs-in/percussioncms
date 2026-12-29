@@ -95,7 +95,10 @@ public interface IPSSsoSamlLoginService {
    *
    * @param providerId provider id from the callback path
    * @param samlResponse Base64-encoded SAML Response from the {@code SAMLResponse} POST field
-   * @param pendingState single-use pending login state previously returned by {@link #startLogin}
+   * @param pendingState single-use pending login state previously returned by {@link #startLogin};
+   *     {@code null} requests IdP-initiated (unsolicited) completion (#9363), which succeeds only
+   *     when the provider opted in via {@code allowIdpInitiated} and the Response and
+   *     SubjectConfirmationData carry no {@code InResponseTo}
    * @param baseUrl external base URL of this CMS installation
    * @return mapped CMS user + roles; never {@code null}
    * @throws PSSsoSamlException on any validation/provisioning rejection (no session may be issued)
