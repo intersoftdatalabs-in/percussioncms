@@ -22,7 +22,8 @@ icon (for user controls; hover for lock user and time, click for a toast with
 lock user, lock time, and last-save timestamp), and two tabs:
 
 - **General** — Control metadata, dimension/choice set, XSL source editor, and
-  design gaps.
+  design gaps. A deprecated control also shows a **Deprecated** badge in the
+  header and a warning banner with the replacement hint (below).
 - **Parameters** — Declared control parameters table.
 
 **System** controls (packaged defaults such as `sys_EditBox`) are listed but
@@ -53,6 +54,28 @@ Loading shows “Loading controls…”, an empty catalog shows “No controls
 returned.”, and a load failure shows an error status in place of the table.
 Use **New user control** (top right of the catalog) to start the create
 wizard; open any row to load its detail view.
+
+## Deprecated controls
+
+Some controls are marked deprecated by their CMS definition metadata
+(`deprecate="yes"`, optional `replacewith`). The detail view surfaces that
+signal:
+
+- A **Deprecated** badge appears beside the control title (visible on both the
+  **General** and **Parameters** tabs).
+- A warning banner above the tabs states **Deprecated control. Avoid using it
+  for new content types.** when no replacement is declared, or **Deprecated
+  control. Use `<replacementName>` instead.** when the definition names a
+  replacement control (for example packaged `sys_HtmlEditor` points at
+  `sys_eWebEditPro`).
+
+The deprecated flag and replacement name are **server-owned read-only
+metadata** (`deprecated` / `deprecatedReplacement` on `GET
+/services/cecontrols/{name}`). They render as a locked state beside the
+sibling fields — there is no checkbox or input for them, they do not mark the
+form dirty, and Save never sends them; the banner stays visible across
+**Edit**, **Cancel**, and **Save** on user controls. The catalog **Flags**
+column already lists **Deprecated** for the same controls.
 
 ## Permissions
 
@@ -232,8 +255,8 @@ The chrome calls:
 
 | Action | Request |
 |--------|---------|
-| List | `GET /services/cecontrols` |
-| Load | `GET /services/cecontrols/{name}` (user-control `xslSource` round-trip) |
+| List | `GET /services/cecontrols` (rows carry `deprecated`; detail also returns `deprecatedReplacement`) |
+| Load | `GET /services/cecontrols/{name}` (user-control `xslSource` round-trip; `deprecated` / `deprecatedReplacement` read-only metadata) |
 | Create | `POST /services/cecontrols` (`name` required; unique, no spaces or wildcards) |
 | Update | `PUT /services/cecontrols/{name}` (user controls; send `xslSource` to persist; omitted regenerates the default stylesheet) |
 | Delete | `DELETE /services/cecontrols/{name}` (**204**; following GET is **404**) |
