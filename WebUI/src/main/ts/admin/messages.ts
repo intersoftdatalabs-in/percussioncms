@@ -713,6 +713,11 @@ export const ADMIN_MSG = {
   SSO_ERR_TRANSIENT_STABLE_REQUIRED:
     "perc.ui.admin.sso@The transient NameID format requires a Stable Attribute.",
   SSO_FORM_FORCE_AUTHN: "perc.ui.admin.sso@Force authentication at the IdP (ForceAuthn)",
+  /** IdP-initiated (unsolicited) SAML SSO opt-in (#9363): label plus the security warning shown while enabled. */
+  SSO_FORM_ALLOW_IDP_INITIATED:
+    "perc.ui.admin.sso@Allow IdP-initiated SSO (unsolicited SAML responses)",
+  SSO_FORM_ALLOW_IDP_INITIATED_WARNING:
+    "perc.ui.admin.sso@Security warning: enabling this accepts SAML assertions sent directly by the IdP without an SP sign-in request (for example from an IdP app tile). Only enable this for a trusted IdP; every assertion is still signature-checked and replay-protected.",
   SSO_FORM_AUTHN_CONTEXT: "perc.ui.admin.sso@Required AuthnContext ClassRef (optional)",
   SSO_FORM_SECONDARY_SIGNING_CERT:
     "perc.ui.admin.sso@Secondary SP Signing Certificate (rollover)",

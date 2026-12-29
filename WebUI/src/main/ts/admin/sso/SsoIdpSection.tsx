@@ -629,6 +629,9 @@ export const SsoIdpSection: React.FC = () => {
       // omitted-keeps semantics still cover API clients that never send the field.
       stableAttribute: isOidc ? undefined : (form.stableAttribute ?? "").trim(),
       forceAuthn: isOidc ? undefined : Boolean(form.forceAuthn),
+      // IdP-initiated SSO opt-in (#9363): SAML only; the explicit boolean is always sent
+      // for SAML so unchecking the toggle disables a previously stored opt-in.
+      allowIdpInitiated: isOidc ? undefined : Boolean(form.allowIdpInitiated),
       authnContextClassRef: isOidc ? undefined : cleanOptional(form.authnContextClassRef),
       // Persisted SAML metadata refresh schedule (#9364): the URL is sent trimmed — an explicit
       // "" clears the stored URL while an omitted field (OIDC) drops it server-side. The
@@ -1184,6 +1187,7 @@ export const SsoIdpSection: React.FC = () => {
             nameIdFormat: undefined,
             stableAttribute: undefined,
             forceAuthn: undefined,
+            allowIdpInitiated: undefined,
             authnContextClassRef: undefined,
             secondarySigningCertificate: undefined,
             secondarySigningPrivateKey: undefined,
@@ -1979,6 +1983,22 @@ export const SsoIdpSection: React.FC = () => {
                 />{" "}
                 {message(ADMIN_MSG.SSO_FORM_FORCE_AUTHN)}
               </label>
+              <label>
+                <input
+                  type="checkbox"
+                  data-testid="sso-idp-allow-idp-initiated"
+                  checked={Boolean(form.allowIdpInitiated)}
+                  onChange={(e) =>
+                    setForm({ ...form, allowIdpInitiated: e.target.checked })
+                  }
+                />{" "}
+                {message(ADMIN_MSG.SSO_FORM_ALLOW_IDP_INITIATED)}
+              </label>
+              {Boolean(form.allowIdpInitiated) && (
+                <p role="alert" data-testid="sso-idp-allow-idp-initiated-warning">
+                  {message(ADMIN_MSG.SSO_FORM_ALLOW_IDP_INITIATED_WARNING)}
+                </p>
+              )}
               <label htmlFor="sso-idp-authn-context">
                 {message(ADMIN_MSG.SSO_FORM_AUTHN_CONTEXT)}
               </label>

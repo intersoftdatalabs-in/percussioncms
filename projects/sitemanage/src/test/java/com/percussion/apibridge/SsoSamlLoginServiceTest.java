@@ -1768,6 +1768,120 @@ class SsoSamlLoginServiceTest {
     assertEquals(ErrorCode.REPLAY_DETECTED, rejection(signed));
   }
 
+  private void configureAllowIdpInitiated(boolean jit, List<ClaimRoleMapping> mappings) {
+    SsoIdpConfig body = samlBody(jit, mappings);
+    body.setAllowIdpInitiated(true);
+    adaptor.saveConfig(PROVIDER, body);
+  }
+
+  private PSSsoSamlLoginResult completeUnsolicited(SignedResponse response) throws Exception {
+    return service.completeLogin(PROVIDER, response.base64, null, BASE_URL);
+  }
+
+  private ErrorCode unsolicitedRejection(SignedResponse response) throws Exception {
+    PSSsoSamlException ex =
+        assertThrows(
+            PSSsoSamlException.class, () -> completeUnsolicited(response));
+    return ex.getErrorCode();
+  }
+
+  @Test
+  void unsolicitedResponseIsRejectedByDefault() throws Exception {
+    // Default posture (#9363): allowIdpInitiated absent/false — a null pending state never
+    // completes, and the SP-initiated path still demands the exact InResponseTo correlation.
+    ResponseSpec unsolicited = validSpec(null);
+    assertEquals(ErrorCode.INVALID_STATE, unsolicitedRejection(sign(unsolicited)));
+
+    ResponseSpec spEmptyCorrelation = validSpec(null);
+    assertEquals(
+        ErrorCode.INVALID_IN_RESPONSE_TO, rejection(sign(spEmptyCorrelation)));
+  }
+
+  @Test
+  void idpInitiatedOptInAcceptsUnsolicitedAssertionAndMarksMode() throws Exception {
+    configureAllowIdpInitiated(
+        true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+
+    // SP-initiated completion of the same provider stays marked SP-initiated.
+    assertFalse(complete(sign(validSpec(REQUEST_ID))).idpInitiated());
+
+    PSSsoSamlLoginResult result = completeUnsolicited(sign(validSpec(null)));
+    assertEquals("alice", result.userName());
+    assertEquals(List.of("Editor"), result.roles());
+    // The mode flag (not a service-side audit) is the contract: the servlet stamps it on
+    // the session identity and emits SSO-2011 only after the session completes (#9363).
+    assertTrue(result.idpInitiated());
+    assertTrue(recordsWithCode("SSO-2011").isEmpty(), "no login-mode audit before completion");
+  }
+
+  @Test
+  void idpInitiatedRejectsNonEmptyInResponseToAtEitherLayer() throws Exception {
+    configureAllowIdpInitiated(
+        true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+
+    // SubjectConfirmationData claims a request correlation that cannot be live.
+    ResponseSpec confirmationCorrelation = validSpec(REQUEST_ID);
+    assertEquals(
+        ErrorCode.INVALID_IN_RESPONSE_TO, unsolicitedRejection(sign(confirmationCorrelation)));
+
+    // Response-level InResponseTo is rejected even when the confirmation is unsolicited.
+    ResponseSpec responseCorrelation = validSpec(null);
+    responseCorrelation.responseInResponseTo = REQUEST_ID;
+    assertEquals(
+        ErrorCode.INVALID_IN_RESPONSE_TO, unsolicitedRejection(sign(responseCorrelation)));
+  }
+
+  @Test
+  void idpInitiatedStillEnforcesSignatureIssuerAndReplay() throws Exception {
+    configureAllowIdpInitiated(
+        true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+
+    ResponseSpec wrongIssuer = validSpec(null);
+    wrongIssuer.issuer = "https://evil.example.com/saml";
+    assertEquals(ErrorCode.INVALID_ISSUER, unsolicitedRejection(sign(wrongIssuer)));
+
+    ResponseSpec wrongKey = validSpec(null);
+    SignedResponse forged =
+        SsoSamlTestSupport.signAssertion(wrongKey, SsoSamlTestSupport.newKeyMaterial());
+    assertEquals(ErrorCode.INVALID_SIGNATURE, unsolicitedRejection(forged));
+
+    SignedResponse valid = sign(validSpec(null));
+    assertEquals("alice", completeUnsolicited(valid).userName());
+    assertEquals(ErrorCode.REPLAY_DETECTED, unsolicitedRejection(valid));
+  }
+
+  @Test
+  void assertionBeyondReplayRetentionLifetimeIsRejected() throws Exception {
+    // #9363 Codex round 7: retention must cover the full accepted lifetime, so an
+    // assertion valid beyond the bound is rejected outright in both modes.
+    configureAllowIdpInitiated(
+        true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    ResponseSpec overLong = validSpec(null);
+    overLong.conditionsNotOnOrAfter = NOW.plusSeconds(25L * 60L * 60L).toString();
+    assertEquals(ErrorCode.INVALID_CONDITIONS, unsolicitedRejection(sign(overLong)));
+
+    ResponseSpec overLongSp = validSpec(REQUEST_ID);
+    overLongSp.confirmationNotOnOrAfter = NOW.plusSeconds(25L * 60L * 60L).toString();
+    assertEquals(ErrorCode.INVALID_CONDITIONS, rejection(sign(overLongSp)));
+  }
+
+  @Test
+  void replayCacheFailsClosedAtCapacityInsteadOfEvicting() {
+    // #9363 Codex round 7: at capacity, a new ID is rejected rather than evicting a
+    // live record (the cache is the sole replay guard for unsolicited assertions).
+    SsoSamlLoginService.SamlAssertionReplayCache cache =
+        new SsoSamlLoginService.SamlAssertionReplayCache();
+    long now = NOW.toEpochMilli();
+    long expiry = now + 60_000L;
+    for (int i = 0; i < 10_000; i++) {
+      assertFalse(cache.isReplayOrRecord("_assert-capacity-" + i, expiry, now));
+    }
+    assertTrue(cache.isReplayOrRecord("_assert-capacity-new", expiry, now));
+    assertTrue(cache.isReplayOrRecord("_assert-capacity-0", expiry, now));
+    // After expiry, records prune and new IDs are admitted again.
+    assertFalse(cache.isReplayOrRecord("_assert-capacity-new", expiry + 120_000L, expiry + 1));
+  }
+
   @Test
   void expiredOrMismatchedPendingStateIsRejected() throws Exception {
     configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));

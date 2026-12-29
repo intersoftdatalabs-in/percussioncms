@@ -304,7 +304,27 @@ public class PSSecurityFilter implements Filter {
     Subject verify(HttpServletRequest request, String userId, String password) throws LoginException;
   }
 
-  record PendingMfaContext(String txId, String userName, Subject subject) implements Serializable {}
+  /**
+   * Pending MFA transaction bound to the browser session. {@code idpInitiatedProviderId}
+   * (#9363) is the SAML provider id when this challenge was started for an unsolicited
+   * IdP-initiated sign-in, captured from the explicit per-attempt marker at challenge
+   * creation so the SSO-2011 audit fires only when THIS transaction completes — never
+   * for a later local login that happens to share the browser session.
+   * {@code clearStaleIdentityOnCompletion} is set explicitly by local-password sign-in
+   * challenges: a verified replacement login drops any prior SSO identity, while
+   * SSO/OIDC sign-in challenges (fresh stamp) and step-up challenges (established
+   * session) preserve theirs.
+   */
+  record PendingMfaContext(
+      String txId, String userName, Subject subject, String idpInitiatedProviderId,
+      boolean clearStaleIdentityOnCompletion)
+      implements Serializable {
+
+    /** Back-compat constructor for callers predating the IdP-initiated marker (#9363). */
+    PendingMfaContext(String txId, String userName, Subject subject) {
+      this(txId, userName, subject, null, false);
+    }
+  }
 
   static volatile Function<String, Long> sessionVersionResolver =
       PSSecurityFilter::resolveCurrentSessionVersion;
@@ -1118,7 +1138,7 @@ public class PSSecurityFilter implements Filter {
             Thread.currentThread().getName());
         return authReq;
       }
-      beginMfaLoginChallenge(request, response, sub, decision, null, null);
+      beginMfaLoginChallenge(request, response, sub, decision, null, null, null, false);
       return null;
     } catch (LoginException e) {
       response.sendError(401, "Authentication Failed: " + e.getLocalizedMessage());
@@ -1846,6 +1866,27 @@ public class PSSecurityFilter implements Filter {
       String safeRedirectUrl,
       String locale)
       throws IOException {
+    beginMfaLoginChallenge(request, response, sub, decision, safeRedirectUrl, locale, null, false);
+  }
+
+  /**
+   * Explicit-marker overload (#9363): {@code idpInitiatedProviderId} is the SAML provider
+   * id when this challenge belongs to an unsolicited IdP-initiated sign-in (passed by the
+   * ACS servlet for THIS attempt — never inferred from shared session state, which races
+   * across concurrent requests and reflects previous sign-ins);
+   * {@code clearStaleIdentityOnCompletion} marks local-password sign-in challenges whose
+   * verified completion supersedes any prior SSO identity.
+   */
+  public static void beginMfaLoginChallenge(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      Subject sub,
+      PSLoginPolicyDecision decision,
+      String safeRedirectUrl,
+      String locale,
+      String idpInitiatedProviderId,
+      boolean clearStaleIdentityOnCompletion)
+      throws IOException {
     IPSMfaService mfaService = resolveMfaService();
     if (mfaService == null) {
       response.sendError(
@@ -1864,7 +1905,10 @@ public class PSSecurityFilter implements Filter {
 
     HttpSession sess = request.getSession(true);
     sess.removeAttribute(SUBJECT);
-    sess.setAttribute(ATTR_PENDING_MFA_TX, new PendingMfaContext(tx.txId(), userName, sub));
+    sess.setAttribute(
+        ATTR_PENDING_MFA_TX,
+        new PendingMfaContext(
+            tx.txId(), userName, sub, idpInitiatedProviderId, clearStaleIdentityOnCompletion));
     new PSAuthCsrfGuard().ensureSessionToken(request);
 
     setAuthTxCookie(request, response, tx.txId(), 600);

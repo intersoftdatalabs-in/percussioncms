@@ -137,6 +137,14 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   private static final int MAX_XML_BYTES = 512 * 1024;
   private static final int MAX_TEXT_LENGTH = 2048;
   private static final int MAX_REDIRECT_LENGTH = 2048;
+
+  /**
+   * Maximum accepted assertion lifetime (#9363 Codex round 7): the replay cache retains
+   * each assertion ID until its expiry, so assertions living beyond this bound are
+   * rejected outright rather than recorded under a truncated expiry that would let a
+   * still-valid unsolicited assertion replay after retention lapses.
+   */
+  private static final long MAX_ASSERTION_LIFETIME_MILLIS = 24L * 60L * 60L * 1000L;
   private static final int MAX_LOCALE_LENGTH = 32;
 
   private static final Pattern PROVIDER_ID = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
@@ -395,13 +403,26 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       PSSsoSamlLoginState pendingState,
       String baseUrl)
       throws PSSsoSamlException {
-    requireMatchingPendingState(providerId, pendingState);
+    // IdP-initiated mode (#9363): a null pending state means no SP AuthnRequest is live for
+    // this callback. That path is fail-closed — it proceeds only when the provider explicitly
+    // opted in via allowIdpInitiated — and every other validation below (signature, Issuer,
+    // Audience, Recipient, validity windows, replay) applies unchanged. A non-null pending
+    // state keeps the exact historical SP-initiated contract.
+    boolean idpInitiated = pendingState == null;
     Instant now = clock.instant();
     long nowMs = now.toEpochMilli();
-    requirePendingStateFreshness(pendingState, nowMs);
-    requirePendingStateIdentifiers(pendingState);
+    if (!idpInitiated) {
+      requireMatchingPendingState(providerId, pendingState);
+      requirePendingStateFreshness(pendingState, nowMs);
+      requirePendingStateIdentifiers(pendingState);
+    }
     requireNonBlankProviderId(providerId);
     SsoIdpConfig cfg = requireUsableSamlProvider(providerId, true);
+    if (idpInitiated && !cfg.effectiveAllowIdpInitiated()) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_STATE,
+          "Unsolicited SAML responses are not enabled for this identity provider");
+    }
     PSSsoSamlSpEndpoints endpoints = resolveSpEndpoints(baseUrl, cfg);
     List<X509Certificate> idpCerts = requireIdpCertificates(cfg);
 
@@ -413,7 +434,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
                 MAX_XML_BYTES,
                 ErrorCode.INVALID_RESPONSE));
     Element response = doc.getDocumentElement();
-    requireValidResponseEnvelope(response, endpoints, pendingState);
+    requireValidResponseEnvelope(response, endpoints, pendingState, idpInitiated);
     Element assertion =
         resolveAssertion(doc, response, cfg, idpCerts);
 
@@ -434,29 +455,40 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     // before replay recording and before any JIT provisioning could create an account named
     // by an opaque identifier. Email attributes never select a user.
     String linkedUserName = resolveLinkedUserName(cfg, accountSelector);
+    // An IdP-initiated completion has no pending state, so it can never be a profile-linking
+    // handshake (#9363): the effective name is the linked user or the account selector.
     String effectiveUserName =
         linkedUserName != null
             ? linkedUserName
-            : StringUtils.isNotBlank(pendingState.linkingUserName())
+            : pendingState != null && StringUtils.isNotBlank(pendingState.linkingUserName())
                 ? pendingState.linkingUserName().trim()
                 : accountSelector;
     if (!USER_NAME.matcher(effectiveUserName).matches()) {
       throw new PSSsoSamlException(ErrorCode.INVALID_NAME_ID, "SAML NameID is not usable");
     }
     long assertionExpiryMs =
-        validateSubjectConfirmations(assertion, endpoints, pendingState, now);
+        validateSubjectConfirmations(assertion, endpoints, pendingState, now, idpInitiated);
     long conditionsExpiryMs = validateConditions(assertion, endpoints, now);
     // #9317: a configured required AuthnContext must match the assertion before the replay
     // cache records the assertion id, so a mismatched assertion never burns its id.
     requireRequiredAuthnContext(cfg, assertion);
     long expiryMs = Math.max(assertionExpiryMs, conditionsExpiryMs);
-    long cappedExpiry = Math.min(expiryMs, nowMs + 24L * 60L * 60L * 1000L);
+    if (expiryMs > nowMs + MAX_ASSERTION_LIFETIME_MILLIS) {
+      throw new PSSsoSamlException(
+          ErrorCode.INVALID_CONDITIONS,
+          "SAML Assertion validity exceeds the maximum accepted lifetime");
+    }
+    long cappedExpiry = expiryMs;
     String assertionId = requireAssertionId(assertion);
     if (replayCache.isReplayOrRecord(assertionId, cappedExpiry, nowMs)) {
       throw new PSSsoSamlException(ErrorCode.REPLAY_DETECTED, "SAML Assertion was replayed");
     }
 
     String sessionIndex = extractSessionIndex(assertion);
+    // No SSO-2011 audit here (#9363 Codex P2): the login-mode event is emitted by the
+    // servlet layer only after the session (including any MFA challenge) completes, so an
+    // abandoned MFA challenge never records a successful IdP-initiated login. The mode
+    // travels on the result (and then the stamped session identity) to that point.
     return mapIdentity(
         cfg,
         effectiveUserName,
@@ -464,7 +496,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         nameId,
         accountSelector,
         sessionIndex,
-        nameIdExtraction.nameIdFormat());
+        nameIdExtraction.nameIdFormat(),
+        idpInitiated);
   }
 
   private static void requireMatchingPendingState(
@@ -539,7 +572,10 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   }
 
   private static void requireValidResponseEnvelope(
-      Element response, PSSsoSamlSpEndpoints endpoints, PSSsoSamlLoginState pendingState)
+      Element response,
+      PSSsoSamlSpEndpoints endpoints,
+      PSSsoSamlLoginState pendingState,
+      boolean idpInitiated)
       throws PSSsoSamlException {
     if (!isElement(response, NS_SAML_PROTOCOL, "Response")) {
       throw new PSSsoSamlException(ErrorCode.INVALID_RESPONSE, "SAML payload is not a Response");
@@ -551,10 +587,15 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       throw new PSSsoSamlException(ErrorCode.INVALID_DESTINATION, "SAML Destination mismatch");
     }
     String responseInResponseTo = StringUtils.trimToNull(response.getAttribute("InResponseTo"));
-    if (responseInResponseTo != null
-        && !constantTimeEquals(responseInResponseTo, pendingState.requestId())) {
-      throw new PSSsoSamlException(
-          ErrorCode.INVALID_IN_RESPONSE_TO, "SAML Response InResponseTo mismatch");
+    if (responseInResponseTo != null) {
+      // #9363: an unsolicited response that nevertheless claims to answer a request is
+      // rejected — with no live pending request it can never match. SP-initiated keeps the
+      // exact correlation check against the pending AuthnRequest ID.
+      if (idpInitiated
+          || !constantTimeEquals(responseInResponseTo, pendingState.requestId())) {
+        throw new PSSsoSamlException(
+            ErrorCode.INVALID_IN_RESPONSE_TO, "SAML Response InResponseTo mismatch");
+      }
     }
     requireSuccessStatus(response);
   }
@@ -1226,7 +1267,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       Element assertion,
       PSSsoSamlSpEndpoints endpoints,
       PSSsoSamlLoginState pendingState,
-      Instant now)
+      Instant now,
+      boolean idpInitiated)
       throws PSSsoSamlException {
     List<Element> subjects = childElements(assertion, NS_SAML_ASSERTION, "Subject");
     List<Element> confirmations =
@@ -1252,7 +1294,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         continue;
       }
       try {
-        Instant notOnOrAfter = validateBearerConfirmation(dataList.get(0), endpoints, pendingState, now);
+        Instant notOnOrAfter =
+            validateBearerConfirmation(dataList.get(0), endpoints, pendingState, now, idpInitiated);
         foundValid = true;
         latestExpiryMs =
             Math.max(
@@ -1277,7 +1320,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       Element data,
       PSSsoSamlSpEndpoints endpoints,
       PSSsoSamlLoginState pendingState,
-      Instant now)
+      Instant now,
+      boolean idpInitiated)
       throws PSSsoSamlException {
     String recipient = StringUtils.trimToEmpty(data.getAttribute("Recipient"));
     if (!endpoints.acsUrl().equals(recipient)) {
@@ -1285,7 +1329,16 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
           ErrorCode.INVALID_RECIPIENT, "SAML SubjectConfirmation Recipient mismatch");
     }
     String inResponseTo = StringUtils.trimToEmpty(data.getAttribute("InResponseTo"));
-    if (!constantTimeEquals(inResponseTo, pendingState.requestId())) {
+    if (idpInitiated) {
+      // #9363: unsolicited assertions must carry no InResponseTo at all. A non-empty value
+      // claims a correlation this SP cannot honor, because no AuthnRequest is live — reject
+      // even when IdP-initiated SSO is opted in (fail-closed correlation).
+      if (!inResponseTo.isEmpty()) {
+        throw new PSSsoSamlException(
+            ErrorCode.INVALID_IN_RESPONSE_TO,
+            "SAML InResponseTo must be absent for IdP-initiated responses");
+      }
+    } else if (!constantTimeEquals(inResponseTo, pendingState.requestId())) {
       throw new PSSsoSamlException(
           ErrorCode.INVALID_IN_RESPONSE_TO, "SAML InResponseTo does not match AuthnRequest");
     }
@@ -1382,7 +1435,8 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       String nameId,
       String linkSubject,
       String sessionIndex,
-      String nameIdFormat)
+      String nameIdFormat,
+      boolean idpInitiated)
       throws PSSsoSamlException {
     List<String> allRoles;
     List<String> existingRoles;
@@ -1471,7 +1525,7 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     // callback links by the selector and never re-links by (possibly ephemeral) NameID.
     maybeAutoLink(cfg, linkSubject, userName);
     return new PSSsoSamlLoginResult(
-        userName, finalRoles, nameId, sessionIndex, nameIdFormat, linkSubject);
+        userName, finalRoles, nameId, sessionIndex, nameIdFormat, linkSubject, idpInitiated);
   }
 
   /**
@@ -1876,13 +1930,12 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
       if (previous != null && previous > nowMs) {
         return true;
       }
-      while (seen.size() >= MAX_ENTRIES) {
-        var iterator = seen.entrySet().iterator();
-        if (!iterator.hasNext()) {
-          break;
-        }
-        iterator.next();
-        iterator.remove();
+      if (seen.size() >= MAX_ENTRIES) {
+        // Fail closed (#9363 Codex round 7): never evict an unexpired ID to make room.
+        // For IdP-initiated assertions this cache is the sole replay guard, so admitting
+        // a new assertion by forgetting a live one would reopen replay within its
+        // validity window. Capacity pressure rejects the new assertion instead.
+        return true;
       }
       seen.put(assertionId, expiryEpochMs);
       return false;

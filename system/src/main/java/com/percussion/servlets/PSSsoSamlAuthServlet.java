@@ -17,6 +17,7 @@
 
 package com.percussion.servlets;
 
+import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
 import com.percussion.security.PSRoleEntry;
 import com.percussion.security.PSUserEntry;
 import com.percussion.security.utils.PSRedirectValidation;
@@ -149,7 +150,9 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         Subject sub,
         PSLoginPolicyDecision decision,
         String safeRedirectUrl,
-        String locale)
+        String locale,
+        String idpInitiatedProviderId,
+        boolean clearStaleIdentityOnCompletion)
         throws IOException;
   }
 
@@ -390,25 +393,33 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     }
     String relayState = request.getParameter("RelayState");
     PendingLogin pendingLogin = takePendingLogin(relayState);
-    if (pendingLogin == null) {
-      log.debug("SAML ACS callback rejected: missing, replayed, or unknown RelayState");
-      redirectLoginError(request, response, MSG_INVALID_STATE);
-      return;
-    }
-    PSSsoSamlLoginState pending = pendingLogin.state;
-    String correlationCookie = readCorrelationCookie(request);
-    if (!constantTimeEquals(correlationCookie, pendingLogin.correlationToken)) {
-      // Login CSRF protection: the ACS POST must originate from the browser that started
-      // this pending login, proven by the dedicated SameSite=None correlation cookie. This
-      // works even when a cross-site IdP POST omits the normal session cookie.
-      log.debug("SAML ACS callback rejected: missing or mismatched browser correlation cookie");
-      redirectLoginError(request, response, MSG_INVALID_STATE);
-      return;
-    }
-    if (!constantTimeEquals(providerId, pending.providerId())) {
-      log.debug("SAML ACS callback rejected: provider mismatch for RelayState");
-      redirectLoginError(request, response, MSG_INVALID_STATE);
-      return;
+    // IdP-initiated completion (#9363): when no pending login matches this RelayState, the
+    // callback may be an unsolicited IdP POST. The servlet does not decide acceptance — it
+    // forwards a null pending state and the login service fails closed unless the provider
+    // explicitly opted in via allowIdpInitiated (and then still requires empty InResponseTo
+    // correlation plus every signature/Conditions/replay check). A matched pending login
+    // keeps the correlation-cookie and provider checks below unchanged, so an SP-initiated
+    // handshake can never fall through to the unsolicited path.
+    PSSsoSamlLoginState pending = pendingLogin == null ? null : pendingLogin.state;
+    if (pendingLogin != null) {
+      String correlationCookie = readCorrelationCookie(request);
+      if (!constantTimeEquals(correlationCookie, pendingLogin.correlationToken)) {
+        // Login CSRF protection: the ACS POST must originate from the browser that started
+        // this pending login, proven by the dedicated SameSite=None correlation cookie. This
+        // works even when a cross-site IdP POST omits the normal session cookie.
+        log.debug("SAML ACS callback rejected: missing or mismatched browser correlation cookie");
+        redirectLoginError(request, response, MSG_INVALID_STATE);
+        return;
+      }
+      if (!constantTimeEquals(providerId, pending.providerId())) {
+        log.debug("SAML ACS callback rejected: provider mismatch for RelayState");
+        redirectLoginError(request, response, MSG_INVALID_STATE);
+        return;
+      }
+    } else {
+      log.debug(
+          "SAML ACS callback without pending login for provider {}; attempting IdP-initiated completion",
+          providerId);
     }
     String samlResponse = request.getParameter("SAMLResponse");
     if (StringUtils.isBlank(samlResponse)) {
@@ -428,7 +439,18 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     }
     try {
       PSSsoSamlLoginResult result = svc.completeLogin(providerId, samlResponse, pending, baseUrl);
-      if (StringUtils.isNotBlank(pending.linkingUserName())) {
+      if (pending == null && (result == null || !result.idpInitiated())) {
+        // Defense in depth: an unsolicited completion must be reported as IdP-initiated by
+        // the service; anything else is a contract violation and issues no session.
+        log.debug("SAML ACS callback rejected: unsolicited completion not marked IdP-initiated");
+        redirectLoginError(request, response, MSG_INVALID_STATE);
+        return;
+      }
+      if (result == null) {
+        redirectLoginError(request, response, MSG_LOGIN_FAILED);
+        return;
+      }
+      if (pending != null && StringUtils.isNotBlank(pending.linkingUserName())) {
         handleLinkingCallback(request, response, providerId, result, pending.linkingUserName());
         return;
       }
@@ -440,25 +462,43 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
               StringUtils.defaultIfBlank(result.subject(), result.userName()),
               result.sessionIndex(),
               null,
-              result.nameIdFormat()));
+              result.nameIdFormat(),
+              result.idpInitiated()));
       Subject subject = buildSubject(result);
       PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
       String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
       PSLoginPolicyDecision decision =
           policyEvaluator.evaluate(request, response, subject, userName);
       String safeRedirect =
-          contextPrefixedPath(request, resolvePostLoginTarget(request, pending));
+          contextPrefixedPath(request, resolvePostLoginTarget(request, pending, relayState));
+      String loginLocale = pending == null ? null : pending.locale();
       if (decision != PSLoginPolicyDecision.ALLOW_DIRECT_SESSION) {
+        // #9363: the IdP-initiated marker is passed explicitly for THIS attempt (never
+        // via shared session state, which races across concurrent requests).
         mfaChallengeStarter.start(
-            request, response, subject, decision, safeRedirect, pending.locale());
+            request,
+            response,
+            subject,
+            decision,
+            safeRedirect,
+            loginLocale,
+            result.idpInitiated() ? providerId : null,
+            false);
         return;
       }
       HttpServletRequest authReq =
-          sessionFinalizer.finalizeSession(request, response, subject, pending.locale());
+          sessionFinalizer.finalizeSession(request, response, subject, loginLocale);
       try {
         PSSystemAuditLogger.loginSuccess(authReq, userName);
       } catch (RuntimeException auditEx) {
         log.debug("SAML login success audit skipped: {}", auditEx.getMessage());
+      }
+      // SSO-2011 (#9363): emitted only here, after direct session finalization — the MFA
+      // branch above returns earlier and its completion audits from the tx-bound marker
+      // in PSAuthServlet.finalizeMfaSession, so an abandoned MFA challenge never records
+      // a successful IdP-initiated login (nor taints a later local login).
+      if (result.idpInitiated()) {
+        auditIdpInitiatedLogin(authReq, userName, providerId);
       }
       response.sendRedirect(safeRedirect);
     } catch (PSSsoSamlException e) {
@@ -822,6 +862,27 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     this.linkServiceOverride = linkService;
   }
 
+  /**
+   * SSO-2011 login-mode audit for a completed IdP-initiated sign-in (#9363): records the
+   * unsolicited mode explicitly so it is distinguishable from SP-initiated sign-ins.
+   * Package-visible and shared with the MFA-completion path in {@link PSAuthServlet};
+   * failures are swallowed so audit problems never fail a completed sign-in.
+   */
+  static void auditIdpInitiatedLogin(HttpServletRequest request, String userName, String providerId) {
+    try {
+      PSSystemAuditLogger.ssoEvent(
+          SsoAuditErrorCodes.IDP_INITIATED_LOGIN,
+          userName,
+          userName,
+          "provider="
+              + StringUtils.defaultString(providerId).trim()
+              + " source=saml mode=idp-initiated");
+    } catch (RuntimeException e) {
+      log.debug(
+          "SAML IdP-initiated login audit emission skipped for {}: {}", userName, e.getMessage());
+    }
+  }
+
   private static Subject buildSubject(PSSsoSamlLoginResult result) {
     PSRoleEntry[] roleEntries =
         result.roles().stream().map(role -> new PSRoleEntry(role, 0)).toArray(PSRoleEntry[]::new);
@@ -830,12 +891,45 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
   }
 
   private static String resolvePostLoginTarget(
-      HttpServletRequest request, PSSsoSamlLoginState pending) {
+      HttpServletRequest request, PSSsoSamlLoginState pending, String relayState) {
+    if (pending == null) {
+      return resolveIdpInitiatedRelayTarget(request, relayState);
+    }
     String raw = pending.postLoginRedirect();
     if (StringUtils.isBlank(raw)) {
       return PSLoginServlet.resolveSafePostLoginRedirect(request, null);
     }
     return PSLoginServlet.resolveSafePostLoginRedirect(request, raw);
+  }
+
+  /**
+   * Strict post-login target for an IdP-initiated callback (#9363): the IdP-supplied {@code
+   * RelayState} is honored only when it decodes to a same-origin, path-absolute relative path.
+   * Absolute URLs, protocol-relative values, backslash spellings, encoded variants, and
+   * control/space characters all fall back to the CMS index page — stricter than the
+   * SP-initiated resolver, which also accepts allow-listed absolute hosts, because here the
+   * value arrived unsolicited from a cross-site POST.
+   */
+  static String resolveIdpInitiatedRelayTarget(HttpServletRequest request, String relayState) {
+    String fallback = PSLoginServlet.resolveSafePostLoginRedirect(request, null);
+    String raw = StringUtils.trimToNull(relayState);
+    if (raw == null || raw.length() > 2048) {
+      return fallback;
+    }
+    String decoded = PSRedirectValidation.decodeOverEncodedRedirect(raw);
+    if (decoded == null
+        || hasControlOrSpace(decoded)
+        || decoded.indexOf('\\') >= 0
+        || !decoded.startsWith("/")
+        || decoded.startsWith("//")) {
+      return fallback;
+    }
+    String validated = PSRedirectValidation.validateInternalRedirectUrl(decoded);
+    if (validated == null) {
+      return fallback;
+    }
+    String rebuilt = PSRedirectValidation.rebuildValidatedRedirect(validated);
+    return rebuilt != null ? rebuilt : fallback;
   }
 
   /** Prefix a post-login path with the webapp context path (same contract as PSAuthServlet). */

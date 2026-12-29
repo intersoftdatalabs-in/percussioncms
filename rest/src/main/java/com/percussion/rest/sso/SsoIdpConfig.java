@@ -221,6 +221,11 @@ public class SsoIdpConfig {
   private Boolean forceAuthn;
   private String authnContextClassRef;
 
+  // SAML IdP-initiated (unsolicited) SSO opt-in (#9363): fail-closed by default. Only an
+  // administrator explicitly enabling it on a SAML provider lets that provider's ACS accept
+  // assertions that did not answer a pending AuthnRequest.
+  private Boolean allowIdpInitiated;
+
   // SAML stable-attribute account selection (#9422): when set, sign-in selects the CMS
   // account and records account links from this authenticated attribute instead of the NameID.
   // Blank keeps the historical NameID mapping. Email attributes are rejected on save and at
@@ -891,6 +896,16 @@ public class SsoIdpConfig {
   }
 
   /**
+   * Whether unsolicited IdP-initiated SAML assertions are accepted (#9363): only an explicit
+   * {@code true}. Absent/false (every legacy stored config) preserves strict SP-initiated
+   * rejection. Deliberately not named {@code isAllowIdpInitiated()} for the same Jackson
+   * autodetect reason as {@link #effectiveForceAuthn()}.
+   */
+  public boolean effectiveAllowIdpInitiated() {
+    return Boolean.TRUE.equals(allowIdpInitiated);
+  }
+
+  /**
    * Effective SP signing certificates (#9317): the primary certificate first, then the staged
    * secondary certificate, trimmed and deduplicated — mirrors {@link #effectiveIdpCertificates()}.
    * Not a bean getter — never serialized as its own wire field.
@@ -966,6 +981,22 @@ public class SsoIdpConfig {
 
   public void setAuthnContextClassRef(String authnContextClassRef) {
     this.authnContextClassRef = authnContextClassRef;
+  }
+
+  @Schema(
+      description =
+          "SAML only (#9363): when true, this provider accepts unsolicited IdP-initiated SAML"
+              + " responses (no pending SP AuthnRequest) after full signature, Issuer, Audience,"
+              + " Recipient, validity-window, and replay validation; assertions carrying a"
+              + " non-empty InResponseTo still require a matching live pending request. Default"
+              + " false/absent preserves strict SP-initiated-only sign-in. On update, omit to"
+              + " keep the stored value; OIDC providers drop it.")
+  public Boolean getAllowIdpInitiated() {
+    return allowIdpInitiated;
+  }
+
+  public void setAllowIdpInitiated(Boolean allowIdpInitiated) {
+    this.allowIdpInitiated = allowIdpInitiated;
   }
 
   @Schema(

@@ -622,6 +622,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             + candidate.roleSyncMode()
             + " metadataRefreshIntervalHours="
             + effectiveMetadataRefreshIntervalHours(candidate)
+            + " allowIdpInitiated="
+            + candidate.allowIdpInitiated()
             + " secretChanged="
             + secretChanged;
     auditSso(
@@ -839,7 +841,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         null,
         null,
-        null);
+        null,
+        // IdP-initiated SSO opt-in (#9363) is SAML-only; OIDC drops it (fail-closed false).
+        false);
   }
 
   private StoredIdp samlCandidate(
@@ -890,6 +894,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         body.getStableAttribute() == null
             ? (existing == null ? null : existing.stableAttribute())
             : cleanStableAttribute(body.getStableAttribute());
+    // IdP-initiated opt-in (#9363), three-state like stableAttribute above: omitted (null)
+    // keeps the stored value so legacy API clients cannot silently change it, an explicit
+    // value is taken as-is, and a new provider defaults to false (fail-closed).
+    boolean allowIdpInitiated =
+        body.getAllowIdpInitiated() == null
+            ? existing != null && existing.allowIdpInitiated()
+            : body.getAllowIdpInitiated();
     return new StoredIdp(
         cleanDisplayName(body, key),
         body.getType(),
@@ -949,7 +960,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             ? (existing == null ? null : existing.metadataRefreshIntervalHours())
             : cleanMetadataRefreshIntervalHours(body.getMetadataRefreshIntervalHours()),
         existing == null ? null : existing.metadataLastRefreshedAt(),
-        existing == null ? null : existing.metadataLastRefreshError());
+        existing == null ? null : existing.metadataLastRefreshError(),
+        allowIdpInitiated);
   }
 
   private static String cleanDisplayName(SsoIdpConfig body, String key) {
@@ -2239,7 +2251,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             outcome == null ? existing.metadataUrl() : outcome.metadataUrl(),
             existing.metadataRefreshIntervalHours(),
             outcome == null ? existing.metadataLastRefreshedAt() : outcome.lastRefreshedAt(),
-            outcome == null ? existing.metadataLastRefreshError() : outcome.lastRefreshError());
+            outcome == null ? existing.metadataLastRefreshError() : outcome.lastRefreshError(),
+            existing.allowIdpInitiated());
     registry.put(key, candidate);
     writeRegistry(registry);
     if (outcome == null) {
@@ -3153,6 +3166,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             : null);
     out.setMetadataLastRefreshedAt(stored.metadataLastRefreshedAt());
     out.setMetadataLastRefreshError(stored.metadataLastRefreshError());
+    // IdP-initiated opt-in (#9363): always carried on read (false for OIDC and legacy
+    // entries without the persisted flag) so an Admin save round-trips the stored value.
+    out.setAllowIdpInitiated(stored.allowIdpInitiated());
     return out;
   }
 
@@ -3345,7 +3361,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         type == SsoProviderType.SAML ? textOrNull(node, "metadataUrl") : null,
         type == SsoProviderType.SAML ? intOrNull(node, "metadataRefreshIntervalHours") : null,
         type == SsoProviderType.SAML ? textOrNull(node, "metadataLastRefreshedAt") : null,
-        type == SsoProviderType.SAML ? textOrNull(node, "metadataLastRefreshError") : null);
+        type == SsoProviderType.SAML ? textOrNull(node, "metadataLastRefreshError") : null,
+        // IdP-initiated opt-in (#9363): absent on legacy entries reads as false (fail-closed).
+        type == SsoProviderType.SAML && booleanOrFalse(node, "allowIdpInitiated"));
   }
 
   /** Tolerant registry read for the optional OIDC {@code maxAge} (#9318); absent/non-numeric is null. */
@@ -3495,6 +3513,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         }
         putText(node, "metadataLastRefreshedAt", s.metadataLastRefreshedAt());
         putText(node, "metadataLastRefreshError", s.metadataLastRefreshError());
+        if (s.allowIdpInitiated()) {
+          node.put("allowIdpInitiated", true);
+        }
         for (ClaimRoleMapping m : s.claimRoleMappings()) {
           ObjectNode mapping = node.withArrayProperty("claimRoleMappings").addObject();
           putText(mapping, "sourceClaim", m.getSourceClaim());
@@ -3660,7 +3681,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       String metadataUrl,
       Integer metadataRefreshIntervalHours,
       String metadataLastRefreshedAt,
-      String metadataLastRefreshError) {
+      String metadataLastRefreshError,
+      boolean allowIdpInitiated) {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, SsoRoleSyncMode roleSyncMode, String issuer, String clientId, String encryptedClientSecret,
         String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, boolean tokenEndpointAuthMethodExplicit, String jwksUri, String userInfoEndpoint,
@@ -3676,7 +3698,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         String secondarySigningCertificate, String encryptedSecondarySigningPrivateKey,
         String secondaryEncryptionCertificate, String encryptedSecondaryEncryptionPrivateKey,
         String metadataUrl, Integer metadataRefreshIntervalHours, String metadataLastRefreshedAt,
-        String metadataLastRefreshError) {
+        String metadataLastRefreshError, boolean allowIdpInitiated) {
       this.displayName = displayName;
       this.type = type;
       this.enabled = enabled;
@@ -3729,6 +3751,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.metadataRefreshIntervalHours = metadataRefreshIntervalHours;
       this.metadataLastRefreshedAt = metadataLastRefreshedAt;
       this.metadataLastRefreshError = metadataLastRefreshError;
+      this.allowIdpInitiated = allowIdpInitiated;
     }
 
     /**
@@ -3810,7 +3833,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           metadataUrl,
           metadataRefreshIntervalHours,
           metadataLastRefreshedAt,
-          metadataLastRefreshError);
+          metadataLastRefreshError,
+          allowIdpInitiated);
     }
 
     /** Copy with rotated secret ciphertexts (key-rotation re-encryption). */
@@ -3870,7 +3894,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           metadataUrl,
           metadataRefreshIntervalHours,
           metadataLastRefreshedAt,
-          metadataLastRefreshError);
+          metadataLastRefreshError,
+          allowIdpInitiated);
     }
 
     /** Copy with the SAML metadata refresh schedule/result fields replaced (#9364). */
@@ -3929,7 +3954,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           newMetadataUrl,
           newMetadataRefreshIntervalHours,
           newMetadataLastRefreshedAt,
-          newMetadataLastRefreshError);
+          newMetadataLastRefreshError,
+          allowIdpInitiated);
     }
 
     /**

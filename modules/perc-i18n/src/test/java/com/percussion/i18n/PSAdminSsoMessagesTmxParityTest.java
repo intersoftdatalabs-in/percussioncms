@@ -60,7 +60,7 @@ import org.xml.sax.InputSource;
  * #9317, taking the pin to 148 TUs, plus the 5 SAML metadata-refresh schedule keys under
  * #9364, taking the pin to 153 TUs, plus the 3 SAML stable-attribute/transient-NameID keys
  * under #9416, taking the pin to 156 TUs, plus the 2 private_key_jwt keys under #9361, taking
- * the pin to 158 TUs): every TU
+ * the pin to 158 TUs, plus the 2 IdP-initiated SSO keys under #9363, taking the pin to 160 TUs): every TU
  * in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
@@ -96,10 +96,10 @@ public class PSAdminSsoMessagesTmxParityTest {
    * dry-run-preview keys at #9241, +4 role-sync-mode keys at #9316, +9 OIDC discovery auto-import
    * keys at #9273, +6 OIDC authentication-policy keys at #9318, +14 SAML protocol-option/staged-keypair
    * keys at #9317, +5 SAML metadata-refresh schedule keys at #9364, +3 SAML
-   * stable-attribute/transient-NameID keys at #9416, +2 private_key_jwt keys at #9361;
-   * 158 total).
+   * stable-attribute/transient-NameID keys at #9416, +2 private_key_jwt keys at #9361, plus the 2 IdP-initiated SSO keys at #9363;
+   * 160 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 158;
+  private static final int EXPECTED_TOTAL_COUNT = 160;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
@@ -264,7 +264,15 @@ public class PSAdminSsoMessagesTmxParityTest {
               Map.ofEntries(Map.entry("hi", "द्वितीयक SP एन्क्रिप्शन प्रमाणपत्र और निजी कुंजी एक साथ प्रदान की जानी चाहिए, या द्वितीयक एन्क्रिप्शन कुंजीयुग्म को साफ़ करना चाहिए।"))),
           Map.entry(
               "Secondary SP certificates are published in SP metadata as additional KeyDescriptors so the IdP can trust the new keys before rollover.",
-              Map.ofEntries(Map.entry("he", "אישורי SP משניים מתפרסמים במטא נתונים של SP כתיאורי מפתח נוספים כך שה-IdP יכול לסמוך על המפתחות החדשים לפני המעבר."), Map.entry("pl", "Dodatkowe certyfikaty SP są publikowane w metadanych SP jako dodatkowe deskryptory kluczy, dzięki czemu IdP może zaufać nowym kluczom przed przeniesieniem."))));
+              Map.ofEntries(Map.entry("he", "אישורי SP משניים מתפרסמים במטא נתונים של SP כתיאורי מפתח נוספים כך שה-IdP יכול לסמוך על המפתחות החדשים לפני המעבר."), Map.entry("pl", "Dodatkowe certyfikaty SP są publikowane w metadanych SP jako dodatkowe deskryptory kluczy, dzięki czemu IdP może zaufać nowym kluczom przed przeniesieniem."))),
+          // #9363: machine drafts dropped/transliterated the embedded IdP/SP/SSO literals;
+          // pins lock the repaired segments that keep the Latin tokens.
+          Map.entry(
+              "Allow IdP-initiated SSO (unsolicited SAML responses)",
+              Map.ofEntries(Map.entry("ar", "السماح بتسجيل الدخول الموحد (SSO) الذي يبدأه IdP (استجابات SAML غير المرغوب فيها)"), Map.entry("fr", "Autoriser le SSO initié par l'IdP (réponses SAML non sollicitées)"), Map.entry("pl", "Zezwalaj na SSO inicjowane przez IdP (niezamówione odpowiedzi SAML)"), Map.entry("ru", "Разрешить SSO, инициированное IdP (незапрошенные ответы SAML)"), Map.entry("tr", "IdP tarafından başlatılan SSO'ya izin ver (istenmeyen SAML yanıtları)"), Map.entry("zh-tw", "允許 IdP 發起的 SSO（未經請求的 SAML 響應）"))),
+          Map.entry(
+              "Security warning: enabling this accepts SAML assertions sent directly by the IdP without an SP sign-in request (for example from an IdP app tile). Only enable this for a trusted IdP; every assertion is still signature-checked and replay-protected.",
+              Map.ofEntries(Map.entry("ar", "تحذير الأمان: يؤدي تمكين هذا إلى قبول تأكيدات SAML المرسلة مباشرة بواسطة IdP دون طلب تسجيل دخول SP (على سبيل المثال من إطار تطبيق IdP). قم بتمكين هذا فقط لـ IdP الموثوق به؛ لا يزال كل تأكيد قيد التحقق من التوقيع ومحميًا من إعادة التشغيل."), Map.entry("bn", "নিরাপত্তা সতর্কতা: এটি সক্ষম করলে IdP দ্বারা সরাসরি SP সাইন-ইন অনুরোধ ছাড়াই পাঠানো SAML দাবী গ্রহণ করা হয় (উদাহরণস্বরূপ একটি IdP অ্যাপ টাইল থেকে)। শুধুমাত্র একটি বিশ্বস্ত IdP-এর জন্য এটি সক্ষম করুন; প্রতিটি দাবী এখনও স্বাক্ষর-চেক করা এবং রিপ্লে-সুরক্ষিত।"), Map.entry("hi", "सुरक्षा चेतावनी: इसे सक्षम करने से SP साइन-इन अनुरोध के बिना IdP द्वारा सीधे भेजे गए एसएएमएल दावे स्वीकार किए जाते हैं (उदाहरण के लिए IdP ऐप टाइल से)। इसे केवल विश्वसनीय IdP के लिए ही सक्षम करें; प्रत्येक दावे की अभी भी हस्ताक्षर-जाँच की गई है और पुनः-संरक्षित किया गया है।"), Map.entry("pl", "Ostrzeżenie dotyczące bezpieczeństwa: włączenie tej opcji akceptuje potwierdzenia SAML wysłane bezpośrednio przez IdP bez żądania logowania się przez SP (na przykład z kafelka aplikacji IdP). Włącz tę opcję tylko dla zaufanego IdP; każde twierdzenie jest nadal sprawdzane pod kątem podpisu i chronione przed ponownym odtwarzaniem."), Map.entry("ru", "Предупреждение системы безопасности: включение этого параметра позволяет принимать утверждения SAML, отправленные непосредственно IdP без запроса на вход SP (например, из плитки приложения IdP). Включайте это только для доверенного IdP; каждое утверждение по-прежнему проверяется сигнатурой и защищено от повторного воспроизведения."), Map.entry("zh-tw", "安全警告：啟用此選項接受 IdP 直接發送的 SAML 斷言，無需 SP 登錄請求（例如來自 IdP 應用程序磁貼）。僅為受信任的 IdP 啟用此功能；每個斷言仍然經過簽名檢查和重放保護。"))));
 
   @Test
   public void adminSsoKeys_haveExpectedCount() throws Exception {

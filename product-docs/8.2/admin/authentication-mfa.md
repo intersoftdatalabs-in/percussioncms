@@ -192,7 +192,7 @@ Authentication and MFA security events record structured entries under `Authenti
 
 SSO configuration, account linking, just-in-time provisioning, and SCIM provisioning mutations also write structured audit entries, under the dedicated **`SSO`** and **`SCIM`** audit modules. Review them in **Admin → System Tools → Security Audit Log** using the **SSO events** and **SCIM events** quick-filter presets, or by filtering on the module code directly.
 
-- **SSO (`SSO-2001`–`SSO-2010`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded), **JIT provisioned** (a new CMS account created at first sign-in), and **role sync** (claim-driven role changes for an existing account, with added/removed role names). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), and the metadata refresh interval (`0` = manual only) in the redacted detail.
+- **SSO (`SSO-2001`–`SSO-2011`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail.
 - **SCIM admin (`SCIM-3001`–`SCIM-3006`):** provisioning **enabled / disabled**, named bearer token **created / revoked**, and **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
 - **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted** and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
 
@@ -441,6 +441,7 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate, Additional IdP Signing Certificates | SAML | Entity ID and SSO URL are required, as is at least one trusted IdP signing certificate: the primary certificate, or an entry under **Additional IdP Signing Certificates** for rollover. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
 | SP Encryption Certificate, SP Encryption Private Key | SAML | Optional pair, supplied together (an RSA key pair whose private key matches the certificate). The certificate is published in the SP metadata as an `encryption` KeyDescriptor so the IdP can encrypt assertions to it; the private key is write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key. To remove the pair, tick **Clear the SP encryption keypair on save** — clearing the fields alone is rejected as a half-pair rather than silently dropping the stored key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | NameID Format, Force authentication (ForceAuthn), Required AuthnContext ClassRef | SAML | Optional SAML 2.0 protocol choices, all blank/off by default so existing providers keep their current behavior. **NameID Format** chooses the standard nameid-format URN requested in the AuthnRequest and advertised in the SP metadata (blank = `unspecified`); the `transient` format is offered only together with a **Stable Attribute** (see below) — in the Admin form the transient option stays disabled while the Stable Attribute field is blank, and the server rejects the combination on save. **Force authentication** adds `ForceAuthn="true"` to the AuthnRequest so the IdP re-authenticates the user even with an existing IdP session. **Required AuthnContext ClassRef** sends a `RequestedAuthnContext` (exact match) and rejects assertions whose authentication context does not match it. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
+| Allow IdP-initiated SSO (`allowIdpInitiated`) | SAML | Off by default. When on, this provider also accepts **unsolicited** SAML responses posted directly by the IdP (for example from an IdP app tile) with no pending SP sign-in request, after the same signature, Issuer, Audience, Recipient, validity-window, and replay validation as SP-initiated sign-in; assertions carrying any `InResponseTo` value are still rejected without a matching live request. The Admin form shows a security warning while the toggle is on. Only enablement for a trusted IdP is supported — see [IdP-initiated sign-in](#saml-20-service-provider-sign-in). On update via the provider API, omit the field to keep the stored value or send `false` to disable it again; OIDC providers drop it. |
 | Stable Attribute (`stableAttribute`) | SAML | Optional SAML attribute name carrying a stable authenticated account identifier (for example `uid` or `employeeNumber`), resolved before NameID and account-link mapping. The assertion must carry exactly one usable value (missing or ambiguous values fail sign-in with no session); the value selects the linked CMS account, names a first-time JIT account, or matches an existing CMS user, and links are recorded under it. Ephemeral per-login NameIDs therefore never become CMS user names or link keys, which is why the `transient` NameID format requires a Stable Attribute: with one configured, account selection uses it instead of the ephemeral NameID (the AuthnRequest omits `AllowCreate` for transient, as SAML Errata E14 requires). Email attributes (`email`, `mail`, and the standard OID/WS-Federation email URIs) are rejected on save and at sign-in because email attributes never select a CMS user. Blank/absent on a new provider keeps the historical NameID mapping; on update via the provider API (`PUT /services/sso/idp-configs/{providerId}`), omit the field to keep the stored value or send it blank to clear it — never clear it while the NameID format is `transient`. In the Admin form the field sits under **NameID Format**, is prefilled from the stored provider, and blanking it clears the stored value. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | Secondary SP Signing Certificate / Private Key, Secondary SP Encryption Certificate / Private Key | SAML | Optional staged keypairs for SP key rollover, each supplied together like its primary counterpart. The secondary **certificates** are public and are published in the SP metadata as additional signing/encryption `KeyDescriptor` entries (in addition to the primary certificates), so the IdP can trust — and, for encryption, encrypt to — the new keys before rollover. The secondary **private keys** are write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key; tick **Clear the secondary SP signing/encryption keypair on save** to remove a staged pair deliberately. During rollover the IdP may encrypt assertions to either published encryption certificate and the server decrypts with either private key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | IdP Metadata URL, Metadata Refresh Interval | SAML | Optional persisted metadata document URL (`metadataUrl`, absolute `https`, loopback `http` only for mock IdPs, no embedded credentials) and refresh interval in hours (`metadataRefreshIntervalHours`, `0` = manual only, otherwise `1`–`720`). A successful manual refresh stores the URL it used; with a positive interval the server re-fetches it in the background (hourly due check, same SSRF/timeout/size bounds as manual refresh) so certificate rollovers apply automatically, keeping the active certificates on transient failures. The form shows the server-maintained last successful refresh time and last sanitized error. See **Scheduled SAML metadata refresh** below. |
@@ -760,7 +761,7 @@ Configured SAML 2.0 providers expose Service Provider endpoints under `/auth/sam
 |---|---|---|
 | `/auth/saml/{providerId}/metadata` | `GET` | Download SP metadata XML (entityID, HTTP-POST ACS URL, SLO URL, and the configured SP signing and encryption certificates) for import into the IdP. |
 | `/auth/saml/{providerId}/login` | `GET` | Start SP-initiated sign-in. Uses the binding recorded for the provider's SSO endpoint (from metadata import; HTTP-Redirect for manually entered endpoints); add `binding=post` or `binding=redirect` to override for one request. Optional `sys_redirect` and `j_locale` parameters preserve the post-login target and locale. |
-| `/auth/saml/{providerId}/acs` | `POST` | Assertion Consumer Service callback receiving the IdP's `SAMLResponse` and `RelayState`. |
+| `/auth/saml/{providerId}/acs` | `POST` | Assertion Consumer Service callback receiving the IdP's `SAMLResponse` and `RelayState`. Also receives unsolicited IdP-initiated responses when the provider opted in via **Allow IdP-initiated SSO** (default off; see below). |
 | `/auth/saml/{providerId}/slo` | `GET`/`POST` | Single Logout Service endpoint; clears the local CMS session and returns to sign-in. Also receives the IdP `LogoutResponse` that completes SP-initiated logout (see below). |
 
 Absolute SP URLs use `auth.publicBaseUrl` from `rxconfig/Server/server.properties` when configured
@@ -841,6 +842,29 @@ succeeds only if the assertion's `AuthnStatement` carries that exact `AuthnConte
 a mismatching or missing context fails sign-in with no session issued, and the check runs
 before the assertion ID is recorded for replay protection.
 
+**IdP-initiated (unsolicited) sign-in.** Off by default, every provider keeps the strict
+SP-initiated-only posture above: an ACS callback without a live pending request is rejected.
+An administrator may opt a SAML provider in with **Allow IdP-initiated SSO** in the Admin SSO
+form (the form shows a security warning while it is on), or through the provider API field
+`allowIdpInitiated` (omit it on update to keep the stored value; send `false` to disable it
+again). When opted in, the IdP may POST a `SAMLResponse` directly to the ACS endpoint — for
+example when a user launches CMS from an Okta or Microsoft Entra app tile — with no preceding
+SP AuthnRequest, no pending login state, and no browser correlation cookie. Such an assertion
+is accepted only when **both** the Response and the bearer `SubjectConfirmationData` carry no
+`InResponseTo` value at all: an assertion that claims to answer a request (`InResponseTo`
+present) is rejected, because no live request exists for it to match. Every other validation
+is unchanged — XML signature against the trusted IdP certificates, `Destination`, `Status`,
+`Issuer`, `Conditions` validity window with bounded skew, `AudienceRestriction`, `Recipient`,
+required AuthnContext when configured, identity/role mapping, and single-use assertion replay
+protection — and a successful unsolicited sign-in is written to the audit log as `SSO-2011`
+with `mode=idp-initiated` in the detail. The `RelayState` an IdP sends with an unsolicited
+response is honored only when it is a same-origin relative path (for example
+`/cm/app/spa.jsp?entry=home`); absolute URLs, protocol-relative values, and encoded or
+backslash spellings fall back to the CMS home page, so an IdP-supplied `RelayState` cannot
+redirect the browser off-origin. Because an unsolicited callback has no pending state to bind
+it to the initiating browser, only enable this option for a trusted IdP whose assertions you
+accept from a direct cross-site POST, and keep assertion validity windows short.
+
 For **SP key rollover**, configure a secondary (staged) signing and/or encryption keypair
 next to the primary pair. Each secondary certificate is published in the SP metadata as an
 additional `KeyDescriptor` (primary first, secondary second; identical certificates are
@@ -868,9 +892,11 @@ half-pair error rather than a silent removal — use the explicit clear checkbox
 primary signing key remains the key that signs AuthnRequests until promotion, so an IdP that
 has not yet imported the updated metadata keeps verifying requests exactly as before. The
 `/auth/saml/{providerId}/acs` and `/slo` routes are exempted from the OWASP CSRFGuard token filter
-because IdP POSTs cannot carry a CMS CSRF token; they remain bound to the initiating browser by
-the single-use pending state and `SameSite=None` correlation cookie, plus signed-assertion and
-`InResponseTo` validation.
+because IdP POSTs cannot carry a CMS CSRF token; SP-initiated callbacks remain bound to the
+initiating browser by the single-use pending state and `SameSite=None` correlation cookie,
+plus signed-assertion and `InResponseTo` validation. IdP-initiated callbacks (opted in per
+provider, off by default) have no pending state by design and rely on the provider opt-in,
+signature validation, empty-`InResponseTo` correlation, and replay protection instead.
 
 For each SAML sign-in the server builds an AuthnRequest with a unique request ID, single-use
 RelayState, and single-use pending login state (10-minute lifetime). On the ACS callback the
@@ -889,7 +915,8 @@ fixed error message and **no** CMS session is issued:
 - `Conditions` `NotBefore`/`NotOnOrAfter` are valid with a bounded 2-minute clock skew, and an
   `AudienceRestriction` contains this SP's entityID.
 - Bearer `SubjectConfirmationData` has `Recipient` equal to the ACS URL, `InResponseTo` equal to
-  the pending AuthnRequest ID, and an unexpired `NotOnOrAfter`.
+  the pending AuthnRequest ID (or, for an opted-in IdP-initiated sign-in with no pending
+  request, no `InResponseTo` value at all — see above), and an unexpired `NotOnOrAfter`.
 - When a **Required AuthnContext ClassRef** is configured, the assertion's `AuthnStatement`
   carries that exact `AuthnContextClassRef` (see above).
 - The RelayState/AuthnRequest is single-use and the Assertion ID has not been replayed.

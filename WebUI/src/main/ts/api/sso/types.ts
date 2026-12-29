@@ -126,6 +126,11 @@ export interface SsoIdpConfig {
   stableAttribute?: string;
   /** SAML ForceAuthn request flag (#9317); absent/false preserves current behavior. */
   forceAuthn?: boolean;
+  /**
+   * SAML IdP-initiated (unsolicited) SSO opt-in (#9363); absent/false preserves strict
+   * SP-initiated-only sign-in. SAML only — omitted for OIDC.
+   */
+  allowIdpInitiated?: boolean;
   /** Required SAML AuthnContext class reference (#9317); blank/absent requires no context. */
   authnContextClassRef?: string;
   /** Staged secondary SP signing certificate (public; extra metadata KeyDescriptor, #9317). */

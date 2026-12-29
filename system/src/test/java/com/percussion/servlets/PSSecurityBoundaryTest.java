@@ -38,6 +38,7 @@ import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.PSMfaTxStatus;
 import com.percussion.services.auth.policy.IPSAuthPolicyService;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
+import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.security.PSJaasUtils;
 import com.percussion.services.security.PSServletRequestWrapper;
 import com.percussion.system.utils.IPSHtmlParameters;
@@ -143,6 +144,107 @@ class PSSecurityBoundaryTest {
     List<String> setCookies = res.getHeaders("Set-Cookie");
     assertTrue(setCookies.stream().anyMatch(c -> c.startsWith("PERC_AUTH_TX=tx-opaque-1;")));
     assertFalse(setCookies.stream().anyMatch(c -> c.startsWith("pssessionid=")));
+  }
+
+  @Test
+  void beginMfaChallengeBindsIdpInitiatedMarkerOnlyFromExplicitParameter() throws Exception {
+    // #9363: the SSO-2011 marker is passed explicitly by the current attempt's servlet
+    // into the transaction at challenge creation — never inferred from shared session
+    // state or previous authentication (Codex rounds 2-6).
+    Subject alice = subjectFor("alice", "Admin");
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    when(mfa.createLoginTransaction(
+            eq("MFA_CHALLENGE"), eq("alice"), eq("/cm/app/home"), eq("en-us"), anyCollection()))
+        .thenReturn(
+            new PSMfaTxStatus(
+                true,
+                "tx-idp-9363",
+                "MFA_CHALLENGE",
+                "alice",
+                "/cm/app/home",
+                "en-us",
+                List.of("Admin"),
+                true,
+                false,
+                10L,
+                Instant.now().plusSeconds(300)));
+    PSSecurityFilter.mfaServiceOverride = mfa;
+    try {
+      MockHttpServletRequest stampedReq = new MockHttpServletRequest("POST", "/login");
+      stampedReq.setScheme("https");
+      stampedReq.setServerName("cms.example.com");
+      stampedReq.setServerPort(443);
+      PSSsoSessionAttributes.stamp(
+          stampedReq,
+          new PSSsoSessionIdentity("corp", "SAML", "alice@idp", null, null, null, true));
+      PSSecurityFilter.beginMfaLoginChallenge(
+          stampedReq,
+          new MockHttpServletResponse(),
+          alice,
+          PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE,
+          "/cm/app/home",
+          "en-us",
+          "corp",
+          false);
+      Object pendingAttr =
+          stampedReq.getSession().getAttribute(PSSecurityFilter.ATTR_PENDING_MFA_TX);
+      assertTrue(pendingAttr instanceof PSSecurityFilter.PendingMfaContext);
+      assertEquals(
+          "corp",
+          ((PSSecurityFilter.PendingMfaContext) pendingAttr).idpInitiatedProviderId());
+      assertFalse(
+          ((PSSecurityFilter.PendingMfaContext) pendingAttr).clearStaleIdentityOnCompletion());
+
+      MockHttpServletRequest plainReq = new MockHttpServletRequest("POST", "/login");
+      plainReq.setScheme("https");
+      plainReq.setServerName("cms.example.com");
+      plainReq.setServerPort(443);
+      PSSecurityFilter.beginMfaLoginChallenge(
+          plainReq,
+          new MockHttpServletResponse(),
+          alice,
+          PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE,
+          "/cm/app/home",
+          "en-us");
+      Object plainPending =
+          plainReq.getSession().getAttribute(PSSecurityFilter.ATTR_PENDING_MFA_TX);
+      assertTrue(plainPending instanceof PSSecurityFilter.PendingMfaContext);
+      assertNull(
+          ((PSSecurityFilter.PendingMfaContext) plainPending).idpInitiatedProviderId());
+      assertFalse(
+          ((PSSecurityFilter.PendingMfaContext) plainPending).clearStaleIdentityOnCompletion());
+
+      // An ACS callback arriving with an already-authenticated browser session still
+      // captures the marker passed explicitly for the current attempt (Codex round 4):
+      // previous-session authentication state must not discard the current attempt.
+      MockHttpServletRequest authedReq = new MockHttpServletRequest("POST", "/login");
+      authedReq.setScheme("https");
+      authedReq.setServerName("cms.example.com");
+      authedReq.setServerPort(443);
+      authedReq.getSession(true).setAttribute(PSSecurityFilter.SUBJECT, alice);
+      PSSsoSessionAttributes.stamp(
+          authedReq,
+          new PSSsoSessionIdentity("corp", "SAML", "alice@idp", null, null, null, true));
+      PSSecurityFilter.beginMfaLoginChallenge(
+          authedReq,
+          new MockHttpServletResponse(),
+          alice,
+          PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE,
+          "/cm/app/home",
+          "en-us",
+          "corp",
+          false);
+      Object authedPending =
+          authedReq.getSession().getAttribute(PSSecurityFilter.ATTR_PENDING_MFA_TX);
+      assertTrue(authedPending instanceof PSSecurityFilter.PendingMfaContext);
+      assertEquals(
+          "corp",
+          ((PSSecurityFilter.PendingMfaContext) authedPending).idpInitiatedProviderId());
+      assertFalse(
+          ((PSSecurityFilter.PendingMfaContext) authedPending).clearStaleIdentityOnCompletion());
+    } finally {
+      PSSecurityFilter.mfaServiceOverride = null;
+    }
   }
 
   @Test

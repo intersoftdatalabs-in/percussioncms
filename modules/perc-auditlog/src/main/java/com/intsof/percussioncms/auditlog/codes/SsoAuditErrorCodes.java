@@ -113,7 +113,15 @@ public enum SsoAuditErrorCodes implements SystemErrorCode {
       AuditEventType.CONFIG_CHANGE,
       AuditOutcome.FAILURE,
       "SSO SAML IdP metadata refresh failed for {}",
-      "SSO metadata refresh failed actor={} target={} detail={}");
+      "SSO metadata refresh failed actor={} target={} detail={}"),
+
+  IDP_INITIATED_LOGIN(
+      2011,
+      true,
+      AuditEventType.AUTH_LOGIN,
+      AuditOutcome.SUCCESS,
+      "SSO IdP-initiated SAML login for user {}",
+      "SSO IdP-initiated login actor={} target={} detail={}");
 
   private final int numericCode;
   private final boolean auditable;

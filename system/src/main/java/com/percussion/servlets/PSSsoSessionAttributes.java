@@ -57,6 +57,29 @@ final class PSSsoSessionAttributes {
     }
   }
 
+  /**
+   * Drops the stamped SSO identity (and its cross-session SLO registration) from the
+   * current session (#9363): used when an authentication attempt is cancelled or a fresh
+   * local credential login starts, so a stale IdP-initiated marker from an abandoned SSO
+   * attempt can never attach to a later, unrelated login in the same browser session.
+   */
+  static void clear(HttpServletRequest request) {
+    if (request == null) {
+      return;
+    }
+    HttpSession session;
+    try {
+      session = request.getSession(false);
+    } catch (RuntimeException e) {
+      return;
+    }
+    if (session == null) {
+      return;
+    }
+    session.removeAttribute(ATTR_IDENTITY);
+    PSSsoSamlSessionRegistry.removeSession(session);
+  }
+
   static Optional<PSSsoSessionIdentity> read(HttpServletRequest request) {
     if (request == null) {
       return Optional.empty();
