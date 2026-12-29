@@ -1307,6 +1307,87 @@ describe("SsoIdpSection", () => {
     expect(payload.clearSecondaryEncryptionKeypair).toBeUndefined();
   });
 
+  it("gates transient NameID behind the Stable Attribute and submits both trimmed (#9416)", async () => {
+    const TRANSIENT = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+    fireEvent.change(screen.getByTestId("sso-idp-type"), {
+      target: { value: "SAML" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "adfs-transient" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-entity-id"), {
+      target: { value: "https://idp.example.com/saml" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-sso-url"), {
+      target: { value: "https://idp.example.com/saml/sso" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-idp-cert"), {
+      target: { value: "MIICertIdp" },
+    });
+
+    // Without a Stable Attribute the transient option is disabled and the help explains why.
+    const formatSelect = screen.getByTestId(
+      "sso-idp-nameid-format",
+    ) as HTMLSelectElement;
+    const transientOption = formatSelect.querySelector(
+      `option[value="${TRANSIENT}"]`,
+    ) as HTMLOptionElement;
+    expect(transientOption).not.toBeNull();
+    expect(transientOption.disabled).toBe(true);
+    expect(screen.getByTestId("sso-idp-transient-stable-help")).toBeDefined();
+
+    // Filling the Stable Attribute enables transient; both submit trimmed.
+    fireEvent.change(screen.getByTestId("sso-idp-stable-attribute"), {
+      target: { value: "  uid  " },
+    });
+    expect(transientOption.disabled).toBe(false);
+    fireEvent.change(formatSelect, { target: { value: TRANSIENT } });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.nameIdFormat).toBe(TRANSIENT);
+    expect(payload.stableAttribute).toBe("uid");
+  });
+
+  it("prefills transient NameID with its Stable Attribute on edit and blocks clearing the attribute alone (#9416)", async () => {
+    const TRANSIENT = "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleSamlConfig(),
+        nameIdFormat: TRANSIENT,
+        stableAttribute: "employeeNumber",
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    expect(
+      (screen.getByTestId("sso-idp-nameid-format") as HTMLSelectElement).value,
+    ).toBe(TRANSIENT);
+    expect(
+      (screen.getByTestId("sso-idp-stable-attribute") as HTMLInputElement).value,
+    ).toBe("employeeNumber");
+    const transientOption = (
+      screen.getByTestId("sso-idp-nameid-format") as HTMLSelectElement
+    ).querySelector(
+      `option[value="${TRANSIENT}"]`,
+    ) as HTMLOptionElement;
+    expect(transientOption.disabled).toBe(false);
+
+    // Clearing the Stable Attribute while transient stays selected is blocked client-side.
+    fireEvent.change(screen.getByTestId("sso-idp-stable-attribute"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    expect(await screen.findByTestId("sso-idp-form-errors")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-form-errors").textContent).toMatch(
+      /transient NameID format requires a Stable Attribute/i,
+    );
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+  });
+
   it("prefills SAML protocol options and staged certs on edit without staged keys, and clears only on explicit clear (#9317)", async () => {
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
       {

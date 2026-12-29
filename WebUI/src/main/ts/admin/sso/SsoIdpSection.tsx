@@ -54,15 +54,20 @@ const ID_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 /**
  * SAML NameID formats offered in the provider form (#9317). Option labels are the format
  * URNs themselves (technical identifiers administrators copy); the empty value keeps the
- * server-side unspecified default. `transient` is deliberately not offered (#9354 round 3):
- * its ephemeral per-login identifiers cannot identify a returning user because sign-in uses
- * the NameID itself as the CMS username/account-link key, and the server rejects it on save.
+ * server-side unspecified default. `transient` is offered only with a Stable Attribute
+ * (#9416): its ephemeral per-login identifiers cannot identify a returning user, but with a
+ * stable attribute configured account selection resolves that attribute before any NameID
+ * mapping (#9422) — the option is disabled while the Stable Attribute field is blank, and
+ * the server rejects the combination on save regardless.
  */
 const NAMEID_FORMAT_UNSPECIFIED =
   "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
+const NAMEID_FORMAT_TRANSIENT =
+  "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
 const NAMEID_FORMAT_OPTIONS: string[] = [
   "",
   "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+  NAMEID_FORMAT_TRANSIENT,
   "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
 ];
 
@@ -368,6 +373,14 @@ export const SsoIdpSection: React.FC = () => {
       if (!cleanOptional(form.idpCertificate) && !hasAdditionalCert) {
         errors.push(message(ADMIN_MSG.SSO_ERR_IDP_CERT_REQUIRED));
       }
+      // Transient NameID requires a Stable Attribute (#9416), mirroring the server gate:
+      // ephemeral NameIDs never select or name an account when one is configured (#9422).
+      if (
+        cleanOptional(form.nameIdFormat) === NAMEID_FORMAT_TRANSIENT &&
+        !cleanOptional(form.stableAttribute)
+      ) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_TRANSIENT_STABLE_REQUIRED));
+      }
       const certPresent = Boolean(cleanOptional(form.signingCertificate));
       const keyPresent =
         Boolean(cleanOptional(form.signingPrivateKey)) ||
@@ -574,6 +587,11 @@ export const SsoIdpSection: React.FC = () => {
       // SAML protocol options (#9317): SAML only; blank keeps the historical defaults
       // (unspecified NameID format, no ForceAuthn, no required AuthnContext).
       nameIdFormat: isOidc ? undefined : cleanOptional(form.nameIdFormat),
+      // Stable account-selection attribute (#9422/#9416): SAML only. The trimmed value is
+      // always sent for SAML — "" explicitly clears the stored attribute (the form is
+      // prefilled from the stored config, so blank means the admin cleared it); the server's
+      // omitted-keeps semantics still cover API clients that never send the field.
+      stableAttribute: isOidc ? undefined : (form.stableAttribute ?? "").trim(),
       forceAuthn: isOidc ? undefined : Boolean(form.forceAuthn),
       authnContextClassRef: isOidc ? undefined : cleanOptional(form.authnContextClassRef),
       // Persisted SAML metadata refresh schedule (#9364): the URL is sent trimmed — an explicit
@@ -1075,6 +1093,7 @@ export const SsoIdpSection: React.FC = () => {
             encryptionPrivateKeyConfigured: undefined,
             clearEncryptionKeypair: undefined,
             nameIdFormat: undefined,
+            stableAttribute: undefined,
             forceAuthn: undefined,
             authnContextClassRef: undefined,
             secondarySigningCertificate: undefined,
@@ -1797,11 +1816,36 @@ export const SsoIdpSection: React.FC = () => {
                 onChange={(e) => setForm({ ...form, nameIdFormat: e.target.value })}
               >
                 {NAMEID_FORMAT_OPTIONS.map((value) => (
-                  <option key={value || "unspecified"} value={value}>
+                  <option
+                    key={value || "unspecified"}
+                    value={value}
+                    disabled={
+                      value === NAMEID_FORMAT_TRANSIENT &&
+                      !cleanOptional(form.stableAttribute)
+                    }
+                  >
                     {value || NAMEID_FORMAT_UNSPECIFIED}
                   </option>
                 ))}
               </select>
+              <label htmlFor="sso-idp-stable-attribute">
+                {message(ADMIN_MSG.SSO_FORM_STABLE_ATTRIBUTE)}
+              </label>
+              <input
+                id="sso-idp-stable-attribute"
+                data-testid="sso-idp-stable-attribute"
+                placeholder="uid"
+                value={text(form.stableAttribute)}
+                onChange={(e) =>
+                  setForm({ ...form, stableAttribute: e.target.value })
+                }
+              />
+              {(cleanOptional(form.nameIdFormat) === NAMEID_FORMAT_TRANSIENT ||
+                !cleanOptional(form.stableAttribute)) && (
+                <p data-testid="sso-idp-transient-stable-help">
+                  {message(ADMIN_MSG.SSO_FORM_TRANSIENT_STABLE_HELP)}
+                </p>
+              )}
               <label>
                 <input
                   type="checkbox"

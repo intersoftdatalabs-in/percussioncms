@@ -67,11 +67,10 @@ public class SsoIdpConfig {
       "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
 
   /**
-   * SAML NameID format: transient (#9317). Retained with its correct SAML 2.0 URN, but not
-   * accepted on save (#9354 round 3): transient identifiers are ephemeral per login while
-   * sign-in uses the NameID itself as the CMS username/account-link key, so an honoring IdP
-   * would break returning users until account selection can use a stable authenticated
-   * attribute independent of the NameID.
+   * SAML NameID format: transient (#9317). Correct SAML 2.0 URN. Accepted on save only when
+   * a usable {@code stableAttribute} is configured (#9416, after #9422): transient identifiers
+   * are ephemeral per login, so without a stable authenticated attribute selecting the account
+   * (resolved before any NameID mapping) an honoring IdP would break returning users.
    */
   public static final String NAMEID_FORMAT_TRANSIENT =
       "urn:oasis:names:tc:SAML:2.0:nameid-format:transient";
@@ -913,13 +912,14 @@ public class SsoIdpConfig {
               + " Supported values are the unspecified, persistent, and emailAddress"
               + " nameid-format URNs — the stable formats the assertion parser can consume"
               + " (persistent values are opaque: linked subjects resolve through account"
-              + " linking and unlinked opaque subjects are rejected at sign-in);"
-              + " transient is rejected on save because its ephemeral per-login identifiers"
-              + " cannot identify a returning user (the NameID is used as the CMS"
-              + " username/account-link key), and other standard formats (encrypted,"
-              + " kerberos, X509SubjectName, WindowsDomainQualifiedName) are rejected until"
-              + " subject handling for them exists. Blank uses unspecified, the historical"
-              + " default (#9317).")
+              + " linking and unlinked opaque subjects are rejected at sign-in) — plus transient,"
+              + " which is accepted only when stableAttribute is configured (#9416): transient"
+              + " identifiers are ephemeral per login, so account selection must use the stable"
+              + " authenticated attribute (resolved before NameID mapping, #9422) instead of"
+              + " the NameID as the CMS username/account-link key. Other standard formats"
+              + " (encrypted, kerberos, X509SubjectName, WindowsDomainQualifiedName) are"
+              + " rejected until subject handling for them exists. Blank uses unspecified, the"
+              + " historical default (#9317).")
   public String getNameIdFormat() {
     return nameIdFormat;
   }
@@ -962,9 +962,10 @@ public class SsoIdpConfig {
               + " the NameID) names a first-time JIT account or matched CMS user, so ephemeral"
               + " per-login NameIDs never become CMS user names. Email attributes (email, mail,"
               + " and the standard OID/WS-Federation email URIs) are rejected because email"
-              + " attributes never select a user. Omit on update to keep the stored attribute;"
-              + " send it blank to clear it (blank/absent on a new provider keeps the historical"
-              + " NameID mapping).")
+              + " attributes never select a user. Required when nameIdFormat is transient"
+              + " (#9416): the ephemeral NameID then never selects or names an account. Omit on"
+              + " update to keep the stored attribute; send it blank to clear it (blank/absent"
+              + " on a new provider keeps the historical NameID mapping).")
   public String getStableAttribute() {
     return stableAttribute;
   }

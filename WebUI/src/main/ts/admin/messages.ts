@@ -692,6 +692,11 @@ export const ADMIN_MSG = {
 
   /** SAML 2.0 protocol options and secondary SP key rollover (#9317). */
   SSO_FORM_NAMEID_FORMAT: "perc.ui.admin.sso@NameID Format (optional)",
+  SSO_FORM_STABLE_ATTRIBUTE: "perc.ui.admin.sso@Stable Attribute (optional)",
+  SSO_FORM_TRANSIENT_STABLE_HELP:
+    "perc.ui.admin.sso@Transient NameID requires a Stable Attribute; account selection then uses the stable attribute instead of the ephemeral NameID.",
+  SSO_ERR_TRANSIENT_STABLE_REQUIRED:
+    "perc.ui.admin.sso@The transient NameID format requires a Stable Attribute.",
   SSO_FORM_FORCE_AUTHN: "perc.ui.admin.sso@Force authentication at the IdP (ForceAuthn)",
   SSO_FORM_AUTHN_CONTEXT: "perc.ui.admin.sso@Required AuthnContext ClassRef (optional)",
   SSO_FORM_SECONDARY_SIGNING_CERT:

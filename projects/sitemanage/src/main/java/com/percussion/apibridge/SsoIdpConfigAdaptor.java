@@ -179,15 +179,17 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * formats ({@code WindowsDomainQualifiedName}, {@code X509SubjectName}, {@code kerberos})
    * stay excluded until their format-specific subject semantics (canonicalization and
    * escaping) are defined.
-   * {@code transient} parses, but its identifiers are ephemeral per login (Core §8.3.4) while
-   * sign-in uses the NameID itself as the CMS username/account-link key
-   * ({@code SsoSamlLoginService.completeLogin}), so an honoring IdP would break returning
-   * users ({@code PROVISIONING_DENIED} with JIT disabled, a fresh JIT account per login with
-   * JIT enabled) until account selection can use a stable authenticated attribute independent
-   * of the NameID (#9354 round 3). The {@code SsoIdpConfig.NAMEID_FORMAT_*} constants for those
-   * formats keep their correct standard URNs (encrypted/kerberos/transient are SAML 2.0;
-   * X509/Windows keep their SAML 1.1 URNs with X/W casing, Core §8.3.3/§8.3.4) for when that
-   * handling lands. The admin UI offers exactly this consumable set.
+   * {@code transient} parses, but its identifiers are ephemeral per login (Core §8.3.4), so it
+   * is accepted only when a usable {@code stableAttribute} is configured (#9416, after #9422):
+   * sign-in then resolves the stable authenticated attribute before any NameID/account-link
+   * mapping ({@code SsoSamlLoginService.completeLogin}), and the ephemeral NameID never
+   * becomes a CMS user name or link key. Without a stable attribute an honoring IdP would
+   * break returning users ({@code PROVISIONING_DENIED} with JIT disabled, a fresh JIT account
+   * per login with JIT enabled), so save and {@code testConfig} reject/flag it (#9354 round
+   * 3). The {@code SsoIdpConfig.NAMEID_FORMAT_*} constants for those formats keep their
+   * correct standard URNs (encrypted/kerberos/transient are SAML 2.0; X509/Windows keep their
+   * SAML 1.1 URNs with X/W casing, Core §8.3.3/§8.3.4) for when that handling lands. The admin
+   * UI offers exactly this consumable set, with transient gated on the stable attribute.
    */
   private static final Set<String> NAMEID_FORMATS =
       Set.of(
@@ -865,6 +867,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
                 "secondaryEncryptionCertificate",
                 MAX_CERT_LENGTH,
                 null);
+    // #9422 three-state stable attribute, resolved before the NameID format so the transient
+    // gate (#9416) judges the effective post-save value: omitted (null) keeps the stored
+    // attribute so existing Admin UI saves, which do not send the field yet, cannot silently
+    // clear it; an explicit blank clears it; an explicit value is cleaned (email rejected).
+    String stableAttribute =
+        body.getStableAttribute() == null
+            ? (existing == null ? null : existing.stableAttribute())
+            : cleanStableAttribute(body.getStableAttribute());
     return new StoredIdp(
         cleanDisplayName(body, key),
         body.getType(),
@@ -904,12 +914,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         List.of(),
         null,
         List.of(),
-        // #9422: omitted (null) keeps the stored stable attribute so existing Admin UI saves,
-        // which do not send the field yet, cannot silently clear it; an explicit blank clears.
-        body.getStableAttribute() == null
-            ? (existing == null ? null : existing.stableAttribute())
-            : cleanStableAttribute(body.getStableAttribute()),
-        cleanNameIdFormat(body.getNameIdFormat()),
+        stableAttribute,
+        // #9416: transient is accepted only with a usable effective stableAttribute (above).
+        cleanNameIdFormat(body.getNameIdFormat(), stableAttribute),
         Boolean.TRUE.equals(body.getForceAuthn()),
         cleanAuthnContextClassRef(body.getAuthnContextClassRef()),
         secondarySigningCertificate,
@@ -2334,11 +2341,12 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     if (stored.effectiveIdpCertificates().isEmpty()) {
       problems.add("SAML idpCertificate is required");
     }
-    // A stored NameID format outside the consumable set (#9354 round 2; transient removed in
-    // round 3) — e.g. a legacy entry saved before the allowlist narrowed, or a hand-edited
-    // registry — cannot complete sign-in, so testConfig flags it instead of reporting the
-    // provider complete. Save rejects such values earlier in cleanNameIdFormat; this covers
-    // already-stored entries.
+    // A stored NameID format outside the consumable set (#9354 round 2) — e.g. a legacy entry
+    // saved before the allowlist narrowed, or a hand-edited registry — cannot complete
+    // sign-in, so testConfig flags it instead of reporting the provider complete. Save rejects
+    // such values earlier in cleanNameIdFormat; this covers already-stored entries. Transient
+    // (#9416) is supported only with a usable stable attribute: without one its ephemeral
+    // per-login NameIDs cannot identify a returning user.
     // A stored stable account-selection attribute that names an email attribute (#9422) is
     // never usable: email attributes never select a CMS user. Save rejects it earlier in
     // cleanStableAttribute; this covers legacy/hand-edited registry entries.
@@ -2348,18 +2356,25 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           "SAML stableAttribute must not be an email attribute: email attributes never select"
               + " a CMS user");
     }
-    if (StringUtils.isNotBlank(stored.nameIdFormat())
-        && !NAMEID_FORMATS.contains(stored.nameIdFormat().trim())) {
-      if (SsoIdpConfig.NAMEID_FORMAT_TRANSIENT.equals(stored.nameIdFormat().trim())) {
+    String storedNameIdFormat = StringUtils.trimToNull(stored.nameIdFormat());
+    boolean transientFormat =
+        SsoIdpConfig.NAMEID_FORMAT_TRANSIENT.equals(storedNameIdFormat);
+    boolean supportedNameIdFormat =
+        storedNameIdFormat != null
+            && (NAMEID_FORMATS.contains(storedNameIdFormat)
+                || (transientFormat && isUsableStableAttribute(stableAttribute)));
+    if (storedNameIdFormat != null && !supportedNameIdFormat) {
+      if (transientFormat) {
         problems.add(
-            "SAML nameIdFormat transient is not supported: transient NameIDs are ephemeral"
-                + " per login and cannot identify a returning CMS user (the NameID is used"
-                + " as the username/account-link key); use unspecified, persistent, or"
+            "SAML nameIdFormat transient requires a stableAttribute that is not an email"
+                + " attribute: transient NameIDs are ephemeral per login and cannot identify"
+                + " a returning CMS user (the NameID is used as the username/account-link"
+                + " key); configure stableAttribute, or use unspecified, persistent, or"
                 + " emailAddress");
       } else {
         problems.add(
             "SAML nameIdFormat is not a supported format the assertion parser can consume"
-                + " (unspecified, persistent, emailAddress)");
+                + " (unspecified, persistent, transient with stableAttribute, emailAddress)");
       }
     }
     // A stored metadata refresh interval outside 0-720 (#9364) — a legacy/hand-edited registry
@@ -2706,32 +2721,51 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   /**
+   * Whether the (effective, post-save) stable attribute can select an account for a transient
+   * NameID provider (#9416): present and not an email attribute. The login path additionally
+   * requires exactly one usable asserted value and fails closed otherwise (#9422).
+   */
+  private static boolean isUsableStableAttribute(String stableAttribute) {
+    String trimmed = StringUtils.trimToNull(stableAttribute);
+    return trimmed != null && !isEmailAttributeName(trimmed);
+  }
+
+  /**
    * Normalizes the requested SAML NameID format on save (#9317): blank means {@code null}
    * (the historical unspecified default at runtime); otherwise the trimmed value must be one
    * of the consumable {@link #NAMEID_FORMATS} or the save is a 400. Standard-but-unconsumable
    * formats (encrypted, kerberos, X509SubjectName, WindowsDomainQualifiedName) are rejected
-   * here rather than saved into a guaranteed-failing sign-in configuration, as is {@code
-   * transient} (#9354 round 3): its ephemeral per-login identifiers cannot identify a
-   * returning user because sign-in uses the NameID itself as the CMS username/link key.
+   * here rather than saved into a guaranteed-failing sign-in configuration. {@code transient}
+   * (#9354 round 3, re-enabled by #9416) is accepted only when the effective post-save {@code
+   * stableAttribute} is usable: its ephemeral per-login identifiers cannot identify a
+   * returning user because sign-in otherwise uses the NameID itself as the CMS username/link
+   * key, but with a stable attribute configured account selection resolves that attribute
+   * before any NameID mapping (#9422), so the NameID is never a user name or link key.
    * {@code persistent} is accepted: its opaque values are preserved (bounded) through
    * account-link resolution at sign-in and the effective CMS user name is validated
    * separately (#9354 round 4).
    */
-  private static String cleanNameIdFormat(String value) {
+  private static String cleanNameIdFormat(String value, String effectiveStableAttribute) {
     String cleaned = cleanText(value, "nameIdFormat", MAX_TEXT_LENGTH, null);
     if (cleaned == null) {
       return null;
     }
     if (SsoIdpConfig.NAMEID_FORMAT_TRANSIENT.equals(cleaned)) {
-      throw new IllegalArgumentException(
-          "nameIdFormat transient is not supported: transient NameIDs are ephemeral per"
-              + " login and cannot identify a returning CMS user (the NameID is used as the"
-              + " username/account-link key); use unspecified, persistent, or emailAddress");
+      if (!isUsableStableAttribute(effectiveStableAttribute)) {
+        throw new IllegalArgumentException(
+            "nameIdFormat transient requires a stableAttribute: transient NameIDs are"
+                + " ephemeral per login and cannot identify a returning CMS user (the NameID"
+                + " is used as the username/account-link key); configure stableAttribute so"
+                + " account selection uses the stable authenticated attribute, or use"
+                + " unspecified, persistent, or emailAddress");
+      }
+      return cleaned;
     }
     if (!NAMEID_FORMATS.contains(cleaned)) {
       throw new IllegalArgumentException(
           "nameIdFormat must be one of the supported SAML nameid-format URNs (unspecified,"
-              + " persistent, emailAddress; blank uses unspecified)");
+              + " persistent, transient with stableAttribute, emailAddress; blank uses"
+              + " unspecified)");
     }
     return cleaned;
   }

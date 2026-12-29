@@ -681,8 +681,8 @@ class SsoSamlLoginServiceTest {
   void legacyStoredTransientAuthnRequestOmitsAllowCreate() throws Exception {
     // SAML 2.0 Errata E14 (§3.4.1.1): AllowCreate MUST NOT be used with the transient
     // format, so the emitted NameIDPolicy carries Format only — no AllowCreate attribute.
-    // Transient is no longer accepted on save (#9354 round 3 — ephemeral IDs cannot
-    // identify a returning user), so this seeds a legacy stored entry by rewriting the
+    // Transient without a stable attribute is rejected on save (#9354 round 3), so this
+    // seeds a legacy stored entry (no stable attribute) by rewriting the
     // registry file directly and pins the protocol-correct legacy behavior.
     SsoIdpConfig body = samlBody(false, List.of());
     body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
@@ -705,6 +705,36 @@ class SsoSamlLoginServiceTest {
     assertEquals(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT, policy.getAttribute("Format"));
     assertFalse(policy.hasAttribute("AllowCreate"), requestXml);
     assertEquals("", policy.getAttribute("AllowCreate"));
+  }
+
+  @Test
+  void transientWithStableAttributeSavesAndOmitsAllowCreate() throws Exception {
+    // #9416: transient is now saveable (no registry rewrite) when a stable attribute is
+    // configured; the emitted NameIDPolicy still omits AllowCreate (Errata E14), and the
+    // SP metadata advertises the transient format.
+    SsoIdpConfig body = samlBody(false, List.of());
+    body.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT);
+    body.setStableAttribute("uid");
+    assertEquals(
+        SsoIdpConfig.NAMEID_FORMAT_TRANSIENT,
+        adaptor.saveConfig("corp-transient-stable", body).getNameIdFormat());
+
+    String metadata = service.buildSpMetadata("corp-transient-stable", BASE_URL);
+    assertTrue(
+        metadata.contains(
+            "<md:NameIDFormat>" + SsoIdpConfig.NAMEID_FORMAT_TRANSIENT + "</md:NameIDFormat>"),
+        metadata);
+
+    PSSsoSamlLoginStart start =
+        service.startLogin("corp-transient-stable", BASE_URL, null, null, null);
+    String requestXml = inflateRedirectRequest(start.redirectUrl());
+    Document doc = SsoSamlTestSupport.parseXml(requestXml);
+    Element policy =
+        (Element)
+            doc.getElementsByTagNameNS("urn:oasis:names:tc:SAML:2.0:protocol", "NameIDPolicy")
+                .item(0);
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT, policy.getAttribute("Format"));
+    assertFalse(policy.hasAttribute("AllowCreate"), requestXml);
   }
 
   @Test
