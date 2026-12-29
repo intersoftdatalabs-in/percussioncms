@@ -88,6 +88,11 @@
  * with revision writes (round 5): while a restore confirm/write owns
  * the item the slot Move controls lock and send nothing.</p>
  *
+ * <p>#9404 adds the unsaved-changes review drawer over the Content-mode
+ * dirty session: old→new rows from the Review changes control, per-field
+ * revert (painted overlay + autosave draft) and bulk revert, all
+ * client-side with no fields PUT.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -1050,6 +1055,104 @@ test.describe("assembly host editor modes and unified session", () => {
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-host"]',
       });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "unsaved-changes review drawer lists old→new diffs with per-field and bulk revert (#9404)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { fieldPuts: puts } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator('[data-testid="assembly-overlay-field-displaytitle"]');
+      const alt = page.locator('[data-testid="assembly-overlay-field-heroImage_alt"]');
+      await expect(title).toBeVisible({ timeout: 15_000 });
+      await expect(alt).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('[data-testid="assembly-review-open"]')).toHaveCount(0);
+
+      await title.fill("Edited title");
+      await alt.fill("Crew portrait");
+      await expect(page.locator('[data-testid="assembly-session-dirty"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect
+        .poll(() =>
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
+        )
+        .toContain("Edited title");
+
+      // The dirty indicator's Review changes control opens the drawer with
+      // one old→new row per changed Content field.
+      await page.locator('[data-testid="assembly-review-open"]').click();
+      await expect(page.locator('[data-testid="assembly-review-drawer"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect(page.locator('[data-testid="assembly-review-old-42-displaytitle"]')).toHaveText(
+        "Welcome",
+      );
+      await expect(page.locator('[data-testid="assembly-review-new-42-displaytitle"]')).toHaveText(
+        "Edited title",
+      );
+      await expect(page.locator('[data-testid="assembly-review-old-42-heroImage_alt"]')).toHaveText(
+        "Team photo",
+      );
+      await expect(page.locator('[data-testid="assembly-review-new-42-heroImage_alt"]')).toHaveText(
+        "Crew portrait",
+      );
+      await expect(page.locator('[data-testid="assembly-review-notice"]')).toContainText("2");
+
+      // C5 Live Proof (#9404): drawer open over the dirty session.
+      // Committed copy: docs/ai-generated/proofs/issue-9404-assembly-review-drawer.png
+      await page.screenshot({
+        path: "test-results/live-proof-9404-assembly-review-drawer.png",
+        fullPage: true,
+      });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+
+      // Per-field revert restores only that painted field, updates the
+      // autosave draft, and keeps the drawer open for the sibling edit.
+      await page.locator('[data-testid="assembly-review-revert-42-displaytitle"]').click();
+      await expect(title).toHaveValue("Welcome", { timeout: 10_000 });
+      await expect(alt).toHaveValue("Crew portrait");
+      await expect(page.locator('[data-testid="assembly-review-row-42-displaytitle"]')).toHaveCount(
+        0,
+      );
+      await expect(page.locator('[data-testid="assembly-review-row-42-heroImage_alt"]')).toBeVisible();
+      await expect
+        .poll(() =>
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
+        )
+        .toContain("Crew portrait");
+      await expect
+        .poll(() =>
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
+        )
+        .not.toContain("Edited title");
+
+      // Bulk revert restores every remaining Content field cleanly and
+      // sends no fields PUT (client-side only).
+      await page.locator('[data-testid="assembly-review-revert-all"]').click();
+      await expect(alt).toHaveValue("Team photo", { timeout: 10_000 });
+      await expect(title).toHaveValue("Welcome");
+      await expect(page.locator('[data-testid="assembly-session-clean"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect(page.locator('[data-testid="assembly-review-empty"]')).toBeVisible();
+      await expect
+        .poll(() =>
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
+        )
+        .toBe("");
+      expect(puts, "review reverts must not write").toEqual([]);
+
       assertQuietConsole(consoleErrors);
     },
   );
