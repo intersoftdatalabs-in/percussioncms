@@ -2276,20 +2276,21 @@ export function AssemblyHost({
         if (cancelled) {
           return;
         }
-        setFieldPayload(fields);
-        if (fields.contentType) {
-          try {
-            const detail = await loadType(fields.contentType);
-            if (!cancelled) {
-              setSchemaFields(detail.fields ?? []);
-            }
-          } catch {
-            if (!cancelled) {
-              setSchemaFields([]);
-            }
-          }
-        } else if (!cancelled) {
+        // Fail closed when the owner schema cannot be loaded (#9453): a
+        // payload-only overlay silently drops schema-only metadata
+        // (readOnly, required, kind/dataType/numericFloat). Mirror the
+        // loadFields failure path instead of opening degraded fields.
+        const contentType = (fields.contentType ?? "").trim();
+        const detail = contentType ? await loadType(contentType) : null;
+        if (cancelled) {
+          return;
+        }
+        if (detail == null || !Array.isArray(detail.fields)) {
+          setFieldPayload(null);
           setSchemaFields([]);
+        } else {
+          setFieldPayload(fields);
+          setSchemaFields(detail.fields);
         }
       } catch {
         if (!cancelled) {
@@ -7547,16 +7548,19 @@ export function AssemblyHost({
     if (ownerId !== pageOwnerId) {
       try {
         const ownerPayload = await loadFields(ownerId);
-        let ownerSchemaFields: ContentTypeFieldSummary[] = [];
-        if (ownerPayload.contentType) {
-          try {
-            ownerSchemaFields =
-              (await loadType(ownerPayload.contentType)).fields ?? [];
-          } catch {
-            ownerSchemaFields = [];
-          }
+        // Fail closed when the owner schema cannot be loaded (#9453):
+        // payload-only classification silently drops schema-only metadata
+        // (readOnly, required, kind/dataType/numericFloat), so reject the
+        // commit via the same path as a loadFields failure instead.
+        const ownerContentType = (ownerPayload.contentType ?? "").trim();
+        if (!ownerContentType) {
+          throw new Error("owner content type unavailable");
         }
-        ownerFields = contentOverlayFields(ownerPayload, ownerSchemaFields);
+        const ownerDetail = await loadType(ownerContentType);
+        if (ownerDetail == null || !Array.isArray(ownerDetail.fields)) {
+          throw new Error("owner content type schema unavailable");
+        }
+        ownerFields = contentOverlayFields(ownerPayload, ownerDetail.fields);
       } catch {
         const detail = message(ASSEMBLY_MSG.FIELD_SAVE_FAILED);
         setFieldNoticeRole("alert");

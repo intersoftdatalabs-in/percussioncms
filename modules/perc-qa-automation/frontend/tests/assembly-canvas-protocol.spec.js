@@ -53,7 +53,7 @@ function fieldsBody(title) {
   };
 }
 
-function previewHtml(title) {
+function previewHtml(title, extraBody = "") {
   return `<!DOCTYPE html><html><body>
     <h1 data-perc-field="displaytitle">${title}</h1>
     <div data-region-id="Main" data-testid="canvas-region-main">
@@ -63,6 +63,7 @@ function previewHtml(title) {
     <div data-region-id="Header" data-testid="canvas-region-header">
       <div data-widget-id="w1" data-testid="canvas-widget-w1">Template banner</div>
     </div>
+    ${extraBody}
   </body></html>`;
 }
 
@@ -95,6 +96,9 @@ function fieldValue(rows, name) {
 
 async function installAssemblyRoutes(page, options = {}) {
   const titleState = options.title || { current: OLD_TEXT };
+  const fieldsByItem = options.fieldsByItem || {};
+  const contentTypeByType = options.contentTypeByType || {};
+  const extraPreviewHtml = options.extraPreviewHtml || "";
   const puts = [];
   await page.route("**/services/actions/find/templates/**", async (route) => {
     await route.fulfill({
@@ -146,6 +150,11 @@ async function installAssemblyRoutes(page, options = {}) {
     await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });
   await page.route("**/itemmanagement/item/fields/**", async (route) => {
+    const itemMatch = route
+      .request()
+      .url()
+      .match(/\/itemmanagement\/item\/fields\/([^/?#]+)/);
+    const itemId = itemMatch ? decodeURIComponent(itemMatch[1]) : "";
     if (route.request().method() === "PUT") {
       puts.push(route.request().postData() || "");
       if (options.putStatus) {
@@ -167,6 +176,14 @@ async function installAssemblyRoutes(page, options = {}) {
         // Keep the previous text when the body cannot be read.
       }
     }
+    if (Object.prototype.hasOwnProperty.call(fieldsByItem, itemId)) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(fieldsByItem[itemId]),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -174,6 +191,19 @@ async function installAssemblyRoutes(page, options = {}) {
     });
   });
   await page.route("**/services/contenttypes/**", async (route) => {
+    const typeMatch = route
+      .request()
+      .url()
+      .match(/\/services\/contenttypes\/([^/?#]+)/);
+    const typeName = typeMatch ? decodeURIComponent(typeMatch[1]) : "";
+    if (Object.prototype.hasOwnProperty.call(contentTypeByType, typeName)) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(contentTypeByType[typeName]),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -239,7 +269,7 @@ async function installAssemblyRoutes(page, options = {}) {
     await route.fulfill({
       status: 200,
       contentType: "text/html",
-      body: previewHtml(titleState.current),
+      body: previewHtml(titleState.current, extraPreviewHtml),
     });
   });
   return puts;
@@ -325,6 +355,65 @@ test.describe("assembly host canvas protocol messages", () => {
         /required/i,
       );
       expect(puts.length).toBe(putCount);
+      assertQuiet(consoleErrors);
+    },
+  );
+
+  test(
+    "rejects a snippet inline commit when the owner content-type schema cannot be loaded (#9453)",
+    { tag: ["@assembly-canvas-protocol", "@explorer-active-assembly", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchNoise(page);
+      const puts = await installAssemblyRoutes(page, {
+        fieldsByItem: {
+          "77": {
+            contentId: "77",
+            contentType: "percSnippet",
+            name: "Snippet",
+            checkoutUser: "Admin",
+            revision: 1,
+            fields: [{ name: "displaytitle", value: "Snippet title" }],
+          },
+        },
+        // An unrecognized content-type detail resolves without a fields array:
+        // the owner schema is unavailable and the commit must fail closed.
+        contentTypeByType: { percSnippet: {} },
+        extraPreviewHtml:
+          '<span data-perc-field="displaytitle" data-assembly-content-id="77">Snippet title</span>',
+      });
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const frame = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const snippetTitle = frame.locator('[data-assembly-content-id="77"]');
+      await expect(snippetTitle).toBeVisible({ timeout: 15_000 });
+      await expect(snippetTitle).toHaveAttribute("contenteditable", "true", {
+        timeout: 15_000,
+      });
+
+      await snippetTitle.evaluate((node) => {
+        node.textContent = "Changed snippet title";
+        node.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await expect(
+        frame.locator('[data-testid="assembly-inline-ack"]'),
+      ).toHaveAttribute("data-perc-inline-ack", "rejected", { timeout: 15_000 });
+      await expect(
+        frame.locator('[data-testid="assembly-inline-ack"]'),
+      ).toContainText(/Could not save fields/i);
+      await expect(
+        page.locator('[data-testid="assembly-field-notice"]'),
+      ).toContainText(/Could not save fields/i);
+      expect(puts.length).toBe(0);
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9453-owner-schema-reject.png",
+        ),
+      });
       assertQuiet(consoleErrors);
     },
   );
