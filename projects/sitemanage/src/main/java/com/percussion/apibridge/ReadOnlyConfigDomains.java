@@ -4024,9 +4024,11 @@ final class ReadOnlyConfigDomains {
   private static void addJettyGetChildren(
       Element element, String base, String label, String category, String sourceFile, Accumulator acc) {
     Set<String> usedCalls = new LinkedHashSet<>();
+    Set<String> usedNew = new LinkedHashSet<>();
     Set<String> usedSets = new LinkedHashSet<>();
     int argIndex = 0;
     int callIndex = 0;
+    int newIndex = 0;
     int setIndex = 0;
     for (Element child : childElements(element)) {
       switch (localTag(child)) {
@@ -4042,7 +4044,11 @@ final class ReadOnlyConfigDomains {
         case "New" -> {
           String rawId = StringUtils.trimToNull(child.getAttribute("id"));
           String rawClass = StringUtils.trimToNull(child.getAttribute("class"));
-          String segment = identityToken(rawId != null ? rawId : rawClass, "new");
+          String segment =
+              uniqueIdentity(
+                  identityToken(rawId != null ? rawId : rawClass, "new"),
+                  newIndex++,
+                  usedNew);
           addJettyNew(
               child, base + "." + segment, label + " " + segment, false, category, sourceFile, acc);
         }
@@ -4080,9 +4086,11 @@ final class ReadOnlyConfigDomains {
     }
     addJettyAttributes(element, base, label, secretContext, category, sourceFile, acc, "id", "class");
     Set<String> usedCalls = new LinkedHashSet<>();
+    Set<String> usedNew = new LinkedHashSet<>();
     Set<String> usedSets = new LinkedHashSet<>();
     int argIndex = 0;
     int callIndex = 0;
+    int newIndex = 0;
     int setIndex = 0;
     for (Element child : childElements(element)) {
       switch (localTag(child)) {
@@ -4098,7 +4106,11 @@ final class ReadOnlyConfigDomains {
         case "New" -> {
           String rawId = StringUtils.trimToNull(child.getAttribute("id"));
           String rawClass = StringUtils.trimToNull(child.getAttribute("class"));
-          String segment = identityToken(rawId != null ? rawId : rawClass, "new");
+          String segment =
+              uniqueIdentity(
+                  identityToken(rawId != null ? rawId : rawClass, "new"),
+                  newIndex++,
+                  usedNew);
           addJettyNew(child, base + "." + segment, label + " " + segment, secretContext, category, sourceFile, acc);
         }
         default -> {
@@ -4133,13 +4145,19 @@ final class ReadOnlyConfigDomains {
       return setIndex + 1;
     }
     boolean refEmitted = false;
+    Set<String> usedNew = new LinkedHashSet<>();
+    int newIndex = 0;
     for (Element child : children) {
       String tag = localTag(child);
       switch (tag) {
         case "New" -> {
           String rawId = StringUtils.trimToNull(child.getAttribute("id"));
           String rawClass = StringUtils.trimToNull(child.getAttribute("class"));
-          String seg = identityToken(rawId != null ? rawId : rawClass, "new");
+          String seg =
+              uniqueIdentity(
+                  identityToken(rawId != null ? rawId : rawClass, "new"),
+                  newIndex++,
+                  usedNew);
           addJettyNew(child, childBase + "." + seg, childLabel + " " + seg, childSecret, category, sourceFile, acc);
         }
         case "Property" -> addJettyProperty(child, childBase + ".property", childLabel + " property", childSecret, category, sourceFile, acc);
@@ -4184,12 +4202,15 @@ final class ReadOnlyConfigDomains {
       addJettyRuntimeValue(acc, childBase + ".name", childLabel + " name", category, sourceFile, name, childSecret);
     }
     int argIndex = 0;
+    int otherIndex = 0;
+    Set<String> usedOther = new LinkedHashSet<>();
     for (Element child : children) {
       if ("Arg".equals(localTag(child))) {
         addJettyArg(child, childBase, childLabel, argIndex++, childSecret, category, sourceFile, acc);
       } else {
         String tag = localTag(child);
-        addJettyGeneric(child, childBase + "." + camelToken(tag, tag), childLabel + " " + tag, childSecret || looksSecretKey(tag), category, sourceFile, acc);
+        String seg = uniqueIdentity(camelToken(tag, tag), otherIndex++, usedOther);
+        addJettyGeneric(child, childBase + "." + seg, childLabel + " " + tag, childSecret || looksSecretKey(tag), category, sourceFile, acc);
       }
     }
     return callIndex + 1;
@@ -4221,10 +4242,31 @@ final class ReadOnlyConfigDomains {
       }
       return;
     }
+    // Repeated <New> siblings under one <Arg> share the arg base; only when a second New appears
+    // do they gain identity segments so single-New keys (the common case) stay unchanged.
+    long newChildCount = children.stream().filter(c -> "New".equals(localTag(c))).count();
+    Set<String> usedNew = new LinkedHashSet<>();
+    int newIndex = 0;
     for (Element child : children) {
       String tag = localTag(child);
       switch (tag) {
-        case "New" -> addJettyNew(child, childBase, childLabel, argSecret, category, sourceFile, acc);
+        case "New" -> {
+          String newBase = childBase;
+          String newLabel = childLabel;
+          if (newChildCount > 1) {
+            String rawId = StringUtils.trimToNull(child.getAttribute("id"));
+            String rawClass = StringUtils.trimToNull(child.getAttribute("class"));
+            String seg =
+                uniqueIdentity(
+                    identityToken(rawId != null ? rawId : rawClass, "new"),
+                    newIndex,
+                    usedNew);
+            newBase = childBase + "." + seg;
+            newLabel = childLabel + " " + seg;
+          }
+          newIndex++;
+          addJettyNew(child, newBase, newLabel, argSecret, category, sourceFile, acc);
+        }
         case "Property" -> addJettyProperty(child, childBase + ".property", childLabel + " property", argSecret, category, sourceFile, acc);
         case "Ref" -> {
           String refid = StringUtils.trimToNull(child.getAttribute("refid"));
