@@ -70,6 +70,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * SCIM provisioning against in-memory user/role fakes: bearer authentication, user lifecycle
@@ -1779,6 +1781,52 @@ class ScimProvisioningAdaptorTest {
     ScimUser fetched = adaptor.getUser("carol");
     assertEquals("Engineering", fetched.getEnterpriseUser().getDepartment());
     assertNull(adaptor.getUser("alice").getEnterpriseUser());
+  }
+
+  @Test
+  void mixedCaseEnterpriseScalarsRoundTripOnCreateAndReplace() throws Exception {
+    // Regression (#9460 round 2): mixed-case enterprise scalar keys (Department,
+    // EMPLOYEENUMBER, ...) were dropped on POST and erased on PUT by the case-sensitive bean
+    // binding while manager sub-keys already resolved case-insensitively. Parse with
+    // production-mapper settings (unknown properties ignored) the way the REST resources do.
+    var mapper =
+        JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+    String createJson =
+        "{\"userName\":\"carol\",\"active\":true,"
+            + "\"emails\":[{\"value\":\"carol@example.com\",\"primary\":true}],\""
+            + ScimEnterpriseUser.SCHEMA
+            + "\":{\"Department\":\"Engineering\",\"EMPLOYEENUMBER\":\"E-200\","
+            + "\"CostCenter\":\"CC-1\",\"ORGANIZATION\":\"Acme\",\"Division\":\"EMEA\","
+            + "\"MANAGER\":{\"VaLuE\":\"bob\",\"$REF\":\"https://example.com/scim/v2/Users/bob\","
+            + "\"DISPLAY\":\"Bob Boss\"},\"unknownThing\":\"ignored\"}}";
+
+    ScimUser created = adaptor.createUser(mapper.readValue(createJson, ScimUser.class));
+
+    assertEquals("Engineering", created.getEnterpriseUser().getDepartment());
+    assertEquals("E-200", created.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("CC-1", created.getEnterpriseUser().getCostCenter());
+    assertEquals("Acme", created.getEnterpriseUser().getOrganization());
+    assertEquals("EMEA", created.getEnterpriseUser().getDivision());
+    assertEquals("bob", created.getEnterpriseUser().getManager().getValue());
+    assertEquals(
+        "https://example.com/scim/v2/Users/bob", created.getEnterpriseUser().getManager().getRef());
+    assertEquals("Bob Boss", created.getEnterpriseUser().getManager().getDisplayName());
+    assertEquals("Engineering", adaptor.getUser("carol").getEnterpriseUser().getDepartment());
+
+    // PUT with differently-cased keys updates the stored values instead of erasing them.
+    String putJson =
+        "{\"userName\":\"carol\",\"active\":true,"
+            + "\"emails\":[{\"value\":\"carol@example.com\",\"primary\":true}],\""
+            + ScimEnterpriseUser.SCHEMA
+            + "\":{\"department\":\"Operations\",\"EmployeeNumber\":\"E-201\","
+            + "\"MANAGER\":{\"VALUE\":\"alice\"}}}";
+    ScimUser replaced = adaptor.replaceUser("carol", mapper.readValue(putJson, ScimUser.class));
+
+    assertEquals("Operations", replaced.getEnterpriseUser().getDepartment());
+    assertEquals("E-201", replaced.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("alice", replaced.getEnterpriseUser().getManager().getValue());
+    assertEquals("Operations", adaptor.getUser("carol").getEnterpriseUser().getDepartment());
+    assertEquals("E-201", adaptor.getUser("carol").getEnterpriseUser().getEmployeeNumber());
   }
 
   @Test

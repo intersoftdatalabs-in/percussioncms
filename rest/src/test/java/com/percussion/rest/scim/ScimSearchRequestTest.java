@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -194,6 +195,44 @@ public class ScimSearchRequestTest {
 
     assertEquals("alice", aliasParsed.getEnterpriseUser().getManager().getValue());
     assertEquals("Alice Chief", aliasParsed.getEnterpriseUser().getManager().getDisplayName());
+  }
+
+  @Test
+  public void enterpriseScalarAndManagerKeysAreCaseInsensitive() throws Exception {
+    // Regression (#9460 round 2): scalar enterprise keys (Department, EMPLOYEENUMBER, ...) were
+    // case-sensitive while manager sub-keys were not, so a mixed-case POST silently dropped the
+    // scalars and a mixed-case PUT erased them. The production mapper disables
+    // FAIL_ON_UNKNOWN_PROPERTIES, so unknown keys must still be ignored (not fail binding).
+    ObjectMapper productionLike =
+        JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+    String json =
+        "{\"userName\":\"alice\",\""
+            + ScimEnterpriseUser.SCHEMA
+            + "\":{\"Department\":\"Engineering\",\"EMPLOYEENUMBER\":\"E-200\","
+            + "\"CostCenter\":\"CC-1\",\"ORGANIZATION\":\"Acme\",\"Division\":\"EMEA\","
+            + "\"MANAGER\":{\"VaLuE\":\"boss\",\"$REF\":\"https://example.com/scim/v2/Users/boss\","
+            + "\"DISPLAYNAME\":\"Boss Person\"},\"unknownThing\":\"ignored\"}}";
+
+    ScimUser parsed = productionLike.readValue(json, ScimUser.class);
+
+    assertNotNull(parsed.getEnterpriseUser());
+    assertEquals("Engineering", parsed.getEnterpriseUser().getDepartment());
+    assertEquals("E-200", parsed.getEnterpriseUser().getEmployeeNumber());
+    assertEquals("CC-1", parsed.getEnterpriseUser().getCostCenter());
+    assertEquals("Acme", parsed.getEnterpriseUser().getOrganization());
+    assertEquals("EMEA", parsed.getEnterpriseUser().getDivision());
+    assertEquals("boss", parsed.getEnterpriseUser().getManager().getValue());
+    assertEquals(
+        "https://example.com/scim/v2/Users/boss", parsed.getEnterpriseUser().getManager().getRef());
+    assertEquals("Boss Person", parsed.getEnterpriseUser().getManager().getDisplayName());
+
+    // Round-trip: values serialize back under their canonical names only.
+    String serialized = productionLike.writeValueAsString(parsed);
+    assertTrue(serialized.contains("\"department\":\"Engineering\""), serialized);
+    assertTrue(serialized.contains("\"employeeNumber\":\"E-200\""), serialized);
+    assertFalse(serialized.contains("\"Department\""), serialized);
+    assertFalse(serialized.contains("\"EMPLOYEENUMBER\""), serialized);
+    assertFalse(serialized.contains("unknownThing"), serialized);
   }
 
   @Test

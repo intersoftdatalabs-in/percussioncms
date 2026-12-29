@@ -53,6 +53,11 @@ public class ScimEnterpriseManagerDeserializer extends ValueDeserializer<ScimEnt
       return text == null || text.isBlank() ? null : new ScimEnterpriseManager(text.trim());
     }
     JsonNode node = ctxt != null ? ctxt.readTree(parser) : parser.readValueAsTree();
+    return fromNode(node);
+  }
+
+  /** Parses a manager from an already-read tree node (shared with the enterprise deserializer). */
+  static ScimEnterpriseManager fromNode(JsonNode node) {
     if (node == null || node.isNull()) {
       return null;
     }

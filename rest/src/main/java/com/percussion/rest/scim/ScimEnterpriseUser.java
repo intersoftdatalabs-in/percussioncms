@@ -19,6 +19,7 @@ package com.percussion.rest.scim;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
  * SCIM 2.0 Enterprise User extension (RFC 7643 section 4.2, #9365): {@code employeeNumber}, {@code
@@ -28,6 +29,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * (same sidecar that carries {@code externalId}).
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
+@JsonDeserialize(using = ScimEnterpriseUserDeserializer.class)
 public class ScimEnterpriseUser {
 
   public static final String SCHEMA =

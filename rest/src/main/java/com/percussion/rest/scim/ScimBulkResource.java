@@ -66,8 +66,12 @@ import tools.jackson.databind.json.JsonMapper;
  * id-carrying data position of a {@code groups}/{@code members} reference: {@code value},
  * {@code display}, or {@code $ref} (bare {@code bulkId:x} or the final segment of a resource URL
  * such as {@code ../Groups/bulkId:x}); a reference carried only by {@code $ref} also populates
- * {@code value} with the created id (#9297). References must match the created resource type and
- * must name an earlier successful {@code POST}; anything else fails that operation with {@code
+ * {@code value} with the created id (#9297). The Enterprise User {@code manager} reference is
+ * resolved the same way in its {@code value} and {@code $ref} positions on user create/replace
+ * and in every user PATCH manager form (whole {@code manager}, {@code manager.value}/
+ * {@code manager.$ref}, whole-extension and pathless bodies), so a {@code bulkId:*} manager
+ * reference is never persisted literally (#9460). References must match the created resource type
+ * and must name an earlier successful {@code POST}; anything else fails that operation with {@code
  * 400 invalidValue}. An operation {@code version} is passed through as the {@code If-Match}
  * precondition for {@code PUT}/{@code PATCH}/{@code DELETE}.
  */
@@ -239,6 +243,7 @@ public class ScimBulkResource {
     if (path.isUser()) {
       ScimUser user = convert(op.getData(), ScimUser.class, "user");
       resolveUserGroups(user, createdByBulkId);
+      resolveEnterpriseManager(user, createdByBulkId);
       ScimUser created = a.createUser(user);
       applyUserMeta(created);
       result.setVersion(created == null || created.getMeta() == null ? null : created.getMeta().getVersion());
@@ -270,6 +275,7 @@ public class ScimBulkResource {
     if (path.isUser()) {
       ScimUser user = convert(op.getData(), ScimUser.class, "user");
       resolveUserGroups(user, createdByBulkId);
+      resolveEnterpriseManager(user, createdByBulkId);
       ScimUser replaced = a.replaceUser(id, user, op.getVersion());
       applyUserMeta(replaced);
       result.setVersion(replaced == null || replaced.getMeta() == null ? null : replaced.getMeta().getVersion());
@@ -298,13 +304,16 @@ public class ScimBulkResource {
     requireData(op);
     List<ScimPatchOp> ops = patchOperations(op.getData());
     for (ScimPatchOp patchOp : ops) {
-      if (patchOp != null && patchOp.getPath() != null) {
-        String patchPath = patchOp.getPath().trim();
-        if (path.isUser() && patchPath.equalsIgnoreCase("groups")) {
-          patchOp.setValue(resolveRefValue(patchOp.getValue(), "Group", createdByBulkId));
-        } else if (!path.isUser() && patchPath.equalsIgnoreCase("members")) {
-          patchOp.setValue(resolveRefValue(patchOp.getValue(), "User", createdByBulkId));
-        }
+      if (patchOp == null) {
+        continue;
+      }
+      String patchPath = patchOp.getPath() == null ? "" : patchOp.getPath().trim();
+      if (path.isUser() && patchPath.equalsIgnoreCase("groups")) {
+        patchOp.setValue(resolveRefValue(patchOp.getValue(), "Group", createdByBulkId));
+      } else if (!path.isUser() && patchPath.equalsIgnoreCase("members")) {
+        patchOp.setValue(resolveRefValue(patchOp.getValue(), "User", createdByBulkId));
+      } else if (path.isUser()) {
+        resolvePatchManagerValue(patchOp, patchPath, createdByBulkId);
       }
     }
     if (path.isUser()) {
@@ -446,6 +455,189 @@ public class ScimBulkResource {
     for (ScimGroupRef ref : group.getMembers()) {
       resolveGroupRef(ref, "User", createdByBulkId);
     }
+  }
+
+  /**
+   * Resolves {@code bulkId:*} references in the Enterprise User {@code manager} of a user being
+   * created/replaced in bulk (#9460): {@code manager.value} (bare {@code bulkId:x} or a resource
+   * URL whose final segment is {@code bulkId:x}) and {@code manager.$ref}, reusing the group/member
+   * machinery. A reference carried only by {@code $ref} also populates {@code value}. Unresolvable
+   * or type-mismatched references fail the operation with {@code 400 invalidValue} instead of
+   * persisting the literal token.
+   */
+  private static void resolveEnterpriseManager(
+      ScimUser user, Map<String, CreatedRef> createdByBulkId) {
+    ScimEnterpriseUser enterprise = user == null ? null : user.getEnterpriseUser();
+    if (enterprise == null) {
+      return;
+    }
+    ScimEnterpriseManager manager = enterprise.getManager();
+    if (manager == null) {
+      return;
+    }
+    String resolvedValue = resolvedIdOf(manager.getValue(), "User", createdByBulkId);
+    if (resolvedValue != null) {
+      manager.setValue(resolvedValue);
+    }
+    ResolvedRefValue resolvedRef = resolveRefString(manager.getRef(), "User", createdByBulkId);
+    if (resolvedRef != null) {
+      manager.setRef(resolvedRef.value());
+      if (manager.getValue() == null || manager.getValue().isBlank()) {
+        manager.setValue(resolvedRef.id());
+      }
+    }
+  }
+
+  /**
+   * Resolves {@code bulkId:*} manager references in one user PATCH operation (#9460). Covers the
+   * whole-{@code manager} forms (object or bare string), the {@code manager.value} /
+   * {@code manager.$ref} sub-attribute paths (plain or schema-qualified), the whole-extension
+   * body addressed by the enterprise URN, and pathless bodies whose attributes may be plain,
+   * schema-qualified, or the extension URN itself. Filtered manager paths are left untouched:
+   * the adaptor rejects them, so no literal can be persisted through them.
+   */
+  private static void resolvePatchManagerValue(
+      ScimPatchOp patchOp, String patchPath, Map<String, CreatedRef> createdByBulkId) {
+    if (patchPath.equalsIgnoreCase(ScimEnterpriseUser.SCHEMA)) {
+      patchOp.setValue(resolveEnterpriseExtensionValue(patchOp.getValue(), createdByBulkId));
+      return;
+    }
+    if (patchPath.isEmpty()) {
+      if (patchOp.getValue() instanceof Map<?, ?> attributes) {
+        patchOp.setValue(resolvePathlessManagerValue(attributes, createdByBulkId));
+      }
+      return;
+    }
+    if (patchPath.contains("[")) {
+      return;
+    }
+    String attribute = patchAttributeOf(patchPath);
+    if (attribute.equals("manager")) {
+      patchOp.setValue(resolveManagerPatchValue(patchOp.getValue(), createdByBulkId));
+    } else if (attribute.startsWith("manager.")) {
+      patchOp.setValue(
+          resolveManagerSubAttributeValue(
+              patchOp.getValue(), attribute.substring("manager.".length()), createdByBulkId));
+    }
+  }
+
+  /** Resolves manager sub-attribute scalar PATCH values ({@code manager.value} / {@code manager.$ref}). */
+  private static Object resolveManagerSubAttributeValue(
+      Object value, String subAttribute, Map<String, CreatedRef> createdByBulkId) {
+    if (!(value instanceof String text)) {
+      return value;
+    }
+    if (subAttribute.equals("value")) {
+      String resolved = resolvedIdOf(text, "User", createdByBulkId);
+      return resolved == null ? value : resolved;
+    }
+    if (subAttribute.equals("$ref")) {
+      ResolvedRefValue resolved = resolveRefString(text, "User", createdByBulkId);
+      return resolved == null ? value : resolved.value();
+    }
+    return value;
+  }
+
+  /** Resolves the {@code manager} entry of a whole-extension PATCH value map (any key casing). */
+  private static Object resolveEnterpriseExtensionValue(
+      Object value, Map<String, CreatedRef> createdByBulkId) {
+    if (!(value instanceof Map<?, ?> attributes)) {
+      return value;
+    }
+    Map<Object, Object> copy = new LinkedHashMap<>();
+    for (Map.Entry<?, ?> entry : attributes.entrySet()) {
+      Object entryValue = entry.getValue();
+      if (patchAttributeOf(String.valueOf(entry.getKey())).equals("manager")) {
+        entryValue = resolveManagerPatchValue(entryValue, createdByBulkId);
+      }
+      copy.put(entry.getKey(), entryValue);
+    }
+    return copy;
+  }
+
+  /** Resolves manager references carried by a pathless PATCH attribute map. */
+  private static Object resolvePathlessManagerValue(
+      Map<?, ?> attributes, Map<String, CreatedRef> createdByBulkId) {
+    Map<Object, Object> copy = new LinkedHashMap<>();
+    for (Map.Entry<?, ?> entry : attributes.entrySet()) {
+      String key = String.valueOf(entry.getKey()).trim();
+      Object entryValue = entry.getValue();
+      if (key.equalsIgnoreCase(ScimEnterpriseUser.SCHEMA)) {
+        entryValue = resolveEnterpriseExtensionValue(entryValue, createdByBulkId);
+      } else {
+        String attribute = patchAttributeOf(key);
+        if (attribute.equals("manager")) {
+          entryValue = resolveManagerPatchValue(entryValue, createdByBulkId);
+        } else if (attribute.startsWith("manager.")) {
+          entryValue =
+              resolveManagerSubAttributeValue(
+                  entryValue, attribute.substring("manager.".length()), createdByBulkId);
+        }
+      }
+      copy.put(entry.getKey(), entryValue);
+    }
+    return copy;
+  }
+
+  /**
+   * Resolves one whole-{@code manager} PATCH value (bare string or object map): {@code value} and
+   * {@code $ref} entries (any casing) are resolved like {@link #resolveEnterpriseManager}, and a
+   * map carried only by {@code $ref} gains a {@code value} with the created id.
+   */
+  private static Object resolveManagerPatchValue(
+      Object value, Map<String, CreatedRef> createdByBulkId) {
+    if (value instanceof String text) {
+      String resolved = resolvedIdOf(text, "User", createdByBulkId);
+      return resolved == null ? value : resolved;
+    }
+    if (!(value instanceof Map<?, ?> map)) {
+      return value;
+    }
+    Map<Object, Object> copy = new LinkedHashMap<>();
+    for (Map.Entry<?, ?> entry : map.entrySet()) {
+      copy.put(entry.getKey(), entry.getValue());
+    }
+    Object valueKey = null;
+    Object currentValue = null;
+    String refOnlyId = null;
+    for (Map.Entry<Object, Object> entry : copy.entrySet()) {
+      String sub = String.valueOf(entry.getKey()).trim().toLowerCase(Locale.ROOT);
+      if (sub.equals("value") && entry.getValue() instanceof String text) {
+        valueKey = entry.getKey();
+        currentValue = entry.getValue();
+        String resolved = resolvedIdOf(text, "User", createdByBulkId);
+        if (resolved != null) {
+          entry.setValue(resolved);
+          currentValue = resolved;
+        }
+      } else if (sub.equals("$ref") && entry.getValue() instanceof String text) {
+        ResolvedRefValue resolvedRef = resolveRefString(text, "User", createdByBulkId);
+        if (resolvedRef != null) {
+          entry.setValue(resolvedRef.value());
+          if (!(currentValue instanceof String current) || current.isBlank()) {
+            refOnlyId = resolvedRef.id();
+          }
+        }
+      }
+    }
+    boolean valueBlank =
+        currentValue == null
+            || (currentValue instanceof String current && current.isBlank());
+    if (refOnlyId != null && valueBlank) {
+      // Applied after the loop so adding a new "value" key cannot invalidate the iteration;
+      // a blank existing value entry under another casing of the key is reused when present, and
+      // a non-blank value seen after the $ref entry is never overwritten.
+      copy.put(valueKey != null ? valueKey : "value", refOnlyId);
+    }
+    return copy;
+  }
+
+  /** Lower-cased attribute named by a PATCH path/key, with any schema-URN prefix stripped. */
+  private static String patchAttributeOf(String rawPath) {
+    String path = rawPath == null ? "" : rawPath.trim();
+    int colon = path.lastIndexOf(':');
+    String attribute = colon >= 0 ? path.substring(colon + 1) : path;
+    return attribute.trim().toLowerCase(Locale.ROOT);
   }
 
   /**
