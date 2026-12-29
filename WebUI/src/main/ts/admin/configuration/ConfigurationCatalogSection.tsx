@@ -135,6 +135,33 @@ const inputStyle: React.CSSProperties = {
   fontSize: 13,
 };
 
+const chipStyle: React.CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 6,
+  padding: "4px 6px 4px 10px",
+  border: "1px solid #cbd5e1",
+  borderRadius: 999,
+  background: "#f1f5f9",
+  fontSize: 13,
+};
+
+const chipRemoveStyle: React.CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  width: 20,
+  height: 20,
+  padding: 0,
+  border: "none",
+  borderRadius: 999,
+  background: "transparent",
+  color: "#475569",
+  cursor: "pointer",
+  fontSize: 14,
+  lineHeight: 1,
+};
+
 const buttonStyle: React.CSSProperties = {
   padding: "6px 14px",
   border: "1px solid #cbd5e1",
@@ -295,12 +322,76 @@ function numericConstraintError(
   return null;
 }
 
+/**
+ * True when the entry renders the schema-driven multi-token / chip editor (#9483): the server
+ * advertises {@code dataType === "list"} for comma-separated multi-value keys (CORS origins,
+ * WebAuthn AAGUIDs, TLS ciphers, ...). Secrets never render their values as readable chips, so a
+ * (hypothetical) secret list key keeps the write-only password editor instead.
+ */
+function isListEntry(entry: ConfigurationCatalogEntry): boolean {
+  return entry.dataType === "list" && !entry.secret;
+}
+
+/** Parse a comma-separated list value into chips: trim each entry, drop blank segments (#9483). */
+function parseListValue(value: string): string[] {
+  if (!value) {
+    return [];
+  }
+  return value
+    .split(",")
+    .map((token) => token.trim())
+    .filter((token) => token !== "");
+}
+
+/** Serialize chips back to the comma-separated form the REST API expects (#9483). */
+function serializeListValue(tokens: string[]): string {
+  return tokens.join(",");
+}
+
+/**
+ * Validate candidate new entries against the current chips (#9483): blank entries and duplicates
+ * (case-insensitive, because origins/methods/AAGUID UUIDs compare case-insensitively) are rejected
+ * with a localized inline error before anything is added. Returns null when every candidate may
+ * be added.
+ */
+function newListTokenError(existing: string[], segments: string[]): string | null {
+  if (segments.some((segment) => segment === "")) {
+    return message(ADMIN_MSG.CONFIG_LIST_EMPTY_ERROR);
+  }
+  const seen = new Set(existing.map((token) => token.toLowerCase()));
+  for (const segment of segments) {
+    if (seen.has(segment.toLowerCase())) {
+      return message(ADMIN_MSG.CONFIG_LIST_DUPLICATE_ERROR, [segment]);
+    }
+    seen.add(segment.toLowerCase());
+  }
+  return null;
+}
+
+/** Contextual format hint under the chip editor (#9483): AAGUID UUIDs, origin URLs, else generic. */
+function listFormatHint(entry: ConfigurationCatalogEntry): string {
+  const key = entry.key ?? "";
+  if (/aaguid/i.test(key)) {
+    return message(ADMIN_MSG.CONFIG_LIST_HINT_AAGUID);
+  }
+  if (/(^|\.)allowedOrigins$/i.test(key)) {
+    return message(ADMIN_MSG.CONFIG_LIST_HINT_ORIGIN);
+  }
+  return message(ADMIN_MSG.CONFIG_LIST_HINT_GENERIC);
+}
+
 /** Initial editor value: secrets start blank (keep stored); selects normalize to their vocab. */
 function initialEditValue(entry: ConfigurationCatalogEntry): string {
   if (entry.secret) {
     return "";
   }
   const raw = entry.currentValue ?? entry.defaultValue ?? "";
+  if (isListEntry(entry)) {
+    // Canonical comma-separated serialization (#9483): chips derive from this via parseListValue,
+    // so a save with no chip edits round-trips the trimmed, blank-segment-free form the server
+    // accepts (its list validation rejects blank entries).
+    return serializeListValue(parseListValue(raw));
+  }
   if (isSelectEntry(entry)) {
     const options = selectOptions(entry);
     if (options.includes(raw)) {
@@ -319,7 +410,8 @@ function initialEditValue(entry: ConfigurationCatalogEntry): string {
  * Admin/Developer Configuration browser with typed edits (#9029 Slices 1–2, Server/JVM domain)
  * plus the redacted JSON export button (Slice 3, #9068).
  * Search/filter server-side (`q`/`category`/`sourceFile`), inspect via the detail endpoint.
- * The detail panel carries an inline typed editor: saves are validated server-side (400 surfaces
+ * The detail panel carries an inline typed editor (including the schema-driven chip/token editor
+ * for `list` keys, #9483): saves are validated server-side (400 surfaces
  * inline, nothing written), secret fields start blank meaning "keep the stored secret", and
  * restart-required edits raise a pending-restart banner distinguishing them from live-reload
  * keys. Browse filters are server-side: search/category/source-file plus the #9482
@@ -345,6 +437,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
+  // Chip-editor draft + inline guard error for list keys (#9483). The draft is the not-yet-added
+  // entry text; added chips live in editValue as the comma-separated serialization.
+  const [listDraft, setListDraft] = useState("");
+  const [listError, setListError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [rollingBack, setRollingBack] = useState(false);
   // One-click reset to the shipped default (#9481): same shared write lock as save/rollback.
@@ -740,6 +836,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
         const detail = await getConfigurationCatalogEntry(key);
         setSelected(detail);
         setEditValue(initialEditValue(detail));
+        setListDraft("");
+        setListError(null);
         setEditError(null);
         setEditSuccess(null);
         // Invalidate any history load started for the previously selected key
@@ -809,6 +907,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
       setSelected(updated);
       // Secrets always return to the blank "keep stored" state after any save/rollback.
       setEditValue(updated.secret ? "" : initialEditValue(updated));
+      setListDraft("");
+      setListError(null);
     },
     [applyUpdatedEntryToCatalog],
   );
@@ -976,6 +1076,38 @@ export const ConfigurationCatalogSection: React.FC = () => {
     void loadAuditPage(0, appliedAuditFilters);
   }, [auditOpen, loadAuditPage, appliedAuditFilters]);
 
+  // Chip editor (#9483): add the draft entry (or a comma-pasted batch of entries) as chips.
+  // Blank or duplicate candidates are rejected inline with nothing added; on success the pending
+  // save value (editValue) is re-serialized comma-separated and the draft clears.
+  const addListTokens = useCallback(() => {
+    if (!selected || selected.readOnly || !isListEntry(selected)) {
+      return;
+    }
+    const segments = listDraft.split(",").map((token) => token.trim());
+    const existing = parseListValue(editValue);
+    const error = newListTokenError(existing, segments);
+    if (error) {
+      setListError(error);
+      return;
+    }
+    setEditValue(serializeListValue([...existing, ...segments]));
+    setListDraft("");
+    setListError(null);
+  }, [selected, listDraft, editValue]);
+
+  /** Chip editor (#9483): remove one chip by index; the pending save value re-serializes cleanly. */
+  const removeListToken = useCallback(
+    (index: number) => {
+      if (!selected || selected.readOnly || !isListEntry(selected)) {
+        return;
+      }
+      const tokens = parseListValue(editValue).filter((_, i) => i !== index);
+      setEditValue(serializeListValue(tokens));
+      setListError(null);
+    },
+    [selected, editValue],
+  );
+
   const saveEdit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
@@ -993,9 +1125,25 @@ export const ConfigurationCatalogSection: React.FC = () => {
         setEditError(constraintError);
         return;
       }
+      // Chip editor (#9483): fold a not-yet-added draft entry into the value being saved, with the
+      // same blank/duplicate guard as Add — an invalid draft blocks the save inline and sends
+      // nothing. A valid draft is included in this save and the editor state re-serializes.
+      let valueToSave = editValue;
+      if (isListEntry(selected) && listDraft.trim() !== "") {
+        const segments = listDraft.split(",").map((token) => token.trim());
+        const draftError = newListTokenError(parseListValue(editValue), segments);
+        if (draftError) {
+          setListError(draftError);
+          return;
+        }
+        valueToSave = serializeListValue([...parseListValue(editValue), ...segments]);
+        setEditValue(valueToSave);
+        setListDraft("");
+        setListError(null);
+      }
       setSaving(true);
       try {
-        const updated = await updateConfigurationCatalogEntry(inspectedKey, editValue);
+        const updated = await updateConfigurationCatalogEntry(inspectedKey, valueToSave);
         // #9172: catalog row always updates; detail/editor/history only when
         // this inspection is still current (not closed/replaced meanwhile).
         if (inspectionGen.current === gen) {
@@ -1018,6 +1166,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     [
       selected,
       editValue,
+      listDraft,
       applyUpdatedEntry,
       applyUpdatedEntryToCatalog,
       handleEditFailure,
@@ -1328,6 +1477,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
       </div>
     );
   }
+
+  // Chips shown by the list editor (#9483): derived from the pending comma-separated value so
+  // adds/removes (state updates through setEditValue) re-render the chip row immediately.
+  const listTokens =
+    selected != null && isListEntry(selected) ? parseListValue(editValue) : [];
 
   return (
     <div
@@ -2390,7 +2544,92 @@ export const ConfigurationCatalogSection: React.FC = () => {
               <label htmlFor="perc-config-edit-value" style={{ display: "block", fontSize: 12 }}>
                 {message(ADMIN_MSG.CONFIG_EDIT_VALUE_LABEL)}
               </label>
-              {isSelectEntry(selected) ? (
+              {isListEntry(selected) ? (
+                <div data-testid="config-list-editor">
+                  {listTokens.length > 0 && (
+                    <ul
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: 6,
+                        listStyle: "none",
+                        padding: 0,
+                        margin: "0 0 8px",
+                      }}
+                    >
+                      {listTokens.map((token, index) => (
+                        <li
+                          key={`${index}-${token}`}
+                          data-testid={`config-list-token-${index}`}
+                          style={chipStyle}
+                        >
+                          <span>{token}</span>
+                          <button
+                            type="button"
+                            data-testid={`config-list-remove-${index}`}
+                            aria-label={message(ADMIN_MSG.CONFIG_LIST_REMOVE_ENTRY, [token])}
+                            style={chipRemoveStyle}
+                            onClick={() => removeListToken(index)}
+                            disabled={selected.readOnly || writeBusy}
+                          >
+                            {"×"}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <input
+                      id="perc-config-edit-value"
+                      data-testid="config-list-input"
+                      style={{ ...inputStyle, minWidth: 260 }}
+                      type="text"
+                      value={listDraft}
+                      onChange={(e) => {
+                        setListDraft(e.target.value);
+                        if (listError) {
+                          setListError(null);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          // Enter adds the draft as a chip (#9483) — it must not submit the form.
+                          e.preventDefault();
+                          addListTokens();
+                        } else if (e.key === "Backspace" && listDraft === "" && listTokens.length > 0) {
+                          removeListToken(listTokens.length - 1);
+                        }
+                      }}
+                      autoComplete="off"
+                      disabled={selected.readOnly || writeBusy}
+                    />
+                    <button
+                      type="button"
+                      data-testid="config-list-add-button"
+                      style={buttonStyle}
+                      onClick={addListTokens}
+                      disabled={selected.readOnly || writeBusy}
+                    >
+                      {message(ADMIN_MSG.CONFIG_LIST_ADD)}
+                    </button>
+                  </div>
+                  <div
+                    data-testid="config-list-hint"
+                    style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}
+                  >
+                    {listFormatHint(selected)}
+                  </div>
+                  {listError && (
+                    <p
+                      role="alert"
+                      data-testid="config-list-error"
+                      style={{ color: "#b91c1c", fontSize: 12, marginTop: 4 }}
+                    >
+                      {listError}
+                    </p>
+                  )}
+                </div>
+              ) : isSelectEntry(selected) ? (
                 <select
                   id="perc-config-edit-value"
                   data-testid="config-edit-input"

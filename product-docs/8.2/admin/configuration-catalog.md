@@ -162,6 +162,23 @@ In the detail panel, set **New value** and choose **Save**:
   authoritative for rules not expressible as min/max (for example `0` is
   rejected for `psxServerCacheSettings.maxPageSize` and `agingTime`, and
   cross-key CORS/retention rules still return 400).
+- **List keys use a chip/token editor (#9483).** Keys whose catalog data type is
+  `list` — for example `allowedOrigins`, `allowedMethods`, `allowedHeaders`,
+  `enabledCiphers`, `auth.mfa.requiredCohorts`, the WebAuthn origin lists, the
+  WebAuthn AAGUID allowlist/blocklist (`auth.webauthn.allowedAaguids`,
+  `auth.webauthn.blockedAaguids`), and `noCacheTemplates` — render as removable
+  chips instead of a raw comma-delimited text field. Type an entry and press
+  **Enter** or **Add entry** to add it as a chip (pasting several comma-separated
+  entries adds them together); each chip's **×** button removes that entry, and
+  the remove buttons are keyboard-focusable. Entries are trimmed, and blank or
+  duplicate entries are rejected inline with an explanation before anything is
+  saved. A contextual hint under the editor shows the expected format where one
+  applies (an origin URL such as `https://example.com`, or `*`, for CORS/WebAuthn
+  origin lists; a canonical authenticator AAGUID UUID for the WebAuthn AAGUID
+  lists). Saving serializes the chips back to the comma-separated value the
+  server stores, so a save/reload round-trip preserves exactly the listed
+  entries. Read-only list keys show their chips with the add/remove controls
+  disabled.
 - **Cross-key CORS validation (#9268):** `allowCredentials` accepts only
   `true`/`false` (the CORS filter reads it with `Boolean.parseBoolean`) and
   cannot be `true` while `allowedOrigins` is or contains the `*` wildcard;

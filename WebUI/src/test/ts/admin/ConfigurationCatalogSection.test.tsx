@@ -3595,4 +3595,189 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       "bindPort",
     );
   });
+
+  // #9483: schema-driven multi-token / chip editor for list keys.
+  const ALLOWED_ORIGINS_LIST = {
+    key: "allowedOrigins",
+    displayName: "Allowed CORS origins",
+    category: "Security",
+    sourceFile: "server.properties",
+    dataType: "list",
+    defaultValue: "*",
+    // Space after the comma proves entries are trimmed into chips.
+    currentValue: "https://example.com, https://app.example.com",
+    secret: false,
+    restartRequired: true,
+    visibility: "ADMIN",
+    modifiedFromDefault: true,
+  };
+
+  const AAGUID_LIST = {
+    key: "auth.webauthn.allowedAaguids",
+    displayName: "WebAuthn allowed authenticator AAGUIDs",
+    category: "Security",
+    sourceFile: "server.properties",
+    dataType: "list",
+    defaultValue: "",
+    currentValue: "",
+    secret: false,
+    restartRequired: false,
+    visibility: "ADMIN",
+    modifiedFromDefault: false,
+  };
+
+  const AAGUID_UUID = "123e4567-e89b-12d3-a456-426614174000";
+
+  it("renders list keys as chips with add/remove, blank+duplicate guards, and a clean save round-trip (#9483)", async () => {
+    mockedList.mockResolvedValue([ALLOWED_ORIGINS_LIST]);
+    mockedGet.mockResolvedValue(ALLOWED_ORIGINS_LIST);
+    mockedUpdate.mockResolvedValue({
+      ...ALLOWED_ORIGINS_LIST,
+      currentValue: "https://app.example.com",
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-allowedOrigins"));
+    await screen.findByTestId("config-detail");
+
+    // Chip editor replaces the raw comma-delimited text input.
+    expect(screen.getByTestId("config-list-editor")).toBeDefined();
+    expect(screen.queryByTestId("config-edit-input")).toBeNull();
+    expect(screen.getByTestId("config-list-token-0").textContent).toContain(
+      "https://example.com",
+    );
+    expect(screen.getByTestId("config-list-token-1").textContent).toContain(
+      "https://app.example.com",
+    );
+    expect(screen.getByTestId("config-list-hint").textContent).toContain("origin URL");
+    const removeFirst = screen.getByTestId("config-list-remove-0");
+    expect(removeFirst.getAttribute("aria-label")).toContain("Remove https://example.com");
+
+    // Add via Enter trims whitespace and clears the draft without saving.
+    const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
+    fireEvent.change(draft, { target: { value: "  https://new.example.com  " } });
+    fireEvent.keyDown(draft, { key: "Enter" });
+    expect(screen.getByTestId("config-list-token-2").textContent).toContain(
+      "https://new.example.com",
+    );
+    expect((screen.getByTestId("config-list-input") as HTMLInputElement).value).toBe("");
+    expect(mockedUpdate).not.toHaveBeenCalled();
+
+    // Duplicate (case-insensitive) entries are rejected inline; nothing is added.
+    fireEvent.change(draft, { target: { value: "HTTPS://EXAMPLE.COM" } });
+    fireEvent.click(screen.getByTestId("config-list-add-button"));
+    expect(screen.getByTestId("config-list-error").textContent).toContain("Duplicate entry");
+    expect(screen.queryByTestId("config-list-token-3")).toBeNull();
+
+    // Blank entries are rejected inline; nothing is added.
+    fireEvent.change(draft, { target: { value: "   " } });
+    fireEvent.keyDown(draft, { key: "Enter" });
+    expect(screen.getByTestId("config-list-error").textContent).toContain("must not be blank");
+    expect(screen.queryByTestId("config-list-token-3")).toBeNull();
+
+    // Remove is a native button (keyboard-focusable/activatable); removing the first chip
+    // re-serializes the pending value cleanly.
+    removeFirst.focus();
+    expect(document.activeElement).toBe(removeFirst);
+    fireEvent.click(removeFirst);
+    expect(screen.getByTestId("config-list-token-0").textContent).toContain(
+      "https://app.example.com",
+    );
+    expect(screen.getByTestId("config-list-token-1").textContent).toContain(
+      "https://new.example.com",
+    );
+
+    // Backspace on an empty draft removes the last chip.
+    fireEvent.change(draft, { target: { value: "" } });
+    fireEvent.keyDown(draft, { key: "Backspace" });
+    expect(screen.queryByTestId("config-list-token-1")).toBeNull();
+
+    // Save sends exactly the remaining chips, comma-separated, and reloads them as chips.
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(mockedUpdate).toHaveBeenCalledWith("allowedOrigins", "https://app.example.com"),
+    );
+    await screen.findByTestId("config-edit-success");
+    expect(screen.getByTestId("config-list-token-0").textContent).toContain(
+      "https://app.example.com",
+    );
+    expect(screen.queryByTestId("config-list-token-1")).toBeNull();
+  });
+
+  it("shows the AAGUID format hint and folds a pending draft into the save with duplicate guard (#9483)", async () => {
+    mockedList.mockResolvedValue([AAGUID_LIST]);
+    mockedGet.mockResolvedValue(AAGUID_LIST);
+    mockedUpdate.mockResolvedValue({ ...AAGUID_LIST, currentValue: AAGUID_UUID });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-auth.webauthn.allowedAaguids"));
+    await screen.findByTestId("config-detail");
+
+    expect(screen.getByTestId("config-list-hint").textContent).toContain("AAGUID UUID");
+    expect(screen.queryByTestId("config-list-token-0")).toBeNull();
+
+    // Saving with an un-added draft folds it into the saved comma-separated value.
+    const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
+    fireEvent.change(draft, { target: { value: ` ${AAGUID_UUID} ` } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("auth.webauthn.allowedAaguids", AAGUID_UUID));
+    await screen.findByTestId("config-edit-success");
+    expect(screen.getByTestId("config-list-token-0").textContent).toContain(AAGUID_UUID);
+    expect((screen.getByTestId("config-list-input") as HTMLInputElement).value).toBe("");
+
+    // A duplicate draft blocks the next save inline and sends nothing.
+    fireEvent.change(draft, { target: { value: AAGUID_UUID.toUpperCase() } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-list-error").textContent).toContain("Duplicate entry"),
+    );
+    expect(mockedUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables chip add/remove controls for read-only list keys (#9483)", async () => {
+    const readonlyList = { ...ALLOWED_ORIGINS_LIST, readOnly: true };
+    mockedList.mockResolvedValue([readonlyList]);
+    mockedGet.mockResolvedValue(readonlyList);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-allowedOrigins"));
+    await screen.findByTestId("config-detail");
+
+    expect(screen.getByTestId("config-list-token-0").textContent).toContain(
+      "https://example.com",
+    );
+    expect((screen.getByTestId("config-list-input") as HTMLInputElement).disabled).toBe(true);
+    expect(
+      (screen.getByTestId("config-list-add-button") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("config-list-remove-0") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("adds a comma-pasted batch atomically and rejects the whole batch on a blank segment (#9483)", async () => {
+    const emptyOrigins = { ...ALLOWED_ORIGINS_LIST, currentValue: "", modifiedFromDefault: false };
+    mockedList.mockResolvedValue([emptyOrigins]);
+    mockedGet.mockResolvedValue(emptyOrigins);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-allowedOrigins"));
+    await screen.findByTestId("config-detail");
+
+    const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
+    fireEvent.change(draft, {
+      target: { value: "https://a.example.com, https://b.example.com" },
+    });
+    fireEvent.click(screen.getByTestId("config-list-add-button"));
+    expect(screen.getByTestId("config-list-token-0").textContent).toContain(
+      "https://a.example.com",
+    );
+    expect(screen.getByTestId("config-list-token-1").textContent).toContain(
+      "https://b.example.com",
+    );
+
+    fireEvent.change(draft, {
+      target: { value: "https://c.example.com,,https://d.example.com" },
+    });
+    fireEvent.click(screen.getByTestId("config-list-add-button"));
+    expect(screen.getByTestId("config-list-error").textContent).toContain("must not be blank");
+    expect(screen.queryByTestId("config-list-token-2")).toBeNull();
+  });
 });
