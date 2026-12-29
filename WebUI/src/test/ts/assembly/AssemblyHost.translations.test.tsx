@@ -343,13 +343,37 @@ describe("AssemblyHost TranslationsPanel parity (#9403)", () => {
       expect(confirmDiscardUnsaved).toHaveBeenCalledTimes(1);
     });
 
-    // Navigate elsewhere while the confirm is still pending, then approve:
-    // the stale approval must not switch away from the new item.
+    // Navigate elsewhere while the confirm is still pending, dirty the new
+    // item, then approve: the stale approval must neither switch away from
+    // the new item nor discard its drafts (#9509 — the discard step itself
+    // is epoch-guarded, not just the caller's post-confirm stale check).
     fireEvent.click(screen.getByTestId("nav-probe"));
     await waitFor(() => {
       expect(screen.getByTestId("assembly-content-id").textContent).toContain(
         "46",
       );
+    });
+    await awaitTitleField();
+    // Dirty item 46 state-aware: the metadata panel/group may still be open
+    // from item 42's session, so only toggle what is actually collapsed.
+    if (!screen.queryByTestId("assembly-metadata-field-page_title")) {
+      const metadataToggle = screen.getByTestId("assembly-metadata-toggle");
+      if (metadataToggle.getAttribute("aria-expanded") !== "true") {
+        fireEvent.click(metadataToggle);
+      }
+      await waitFor(() => {
+        expect(screen.getByTestId("editor-metadata-group-toggle-seo")).toBeTruthy();
+      });
+      fireEvent.click(screen.getByTestId("editor-metadata-group-toggle-seo"));
+      await waitFor(() => {
+        expect(screen.getByTestId("assembly-metadata-field-page_title")).toBeTruthy();
+      });
+    }
+    fireEvent.change(screen.getByTestId("assembly-metadata-field-page_title"), {
+      target: { value: "Draft for item 46 must survive" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
     });
     await act(async () => {
       resolveConfirm?.(true);
@@ -358,6 +382,11 @@ describe("AssemblyHost TranslationsPanel parity (#9403)", () => {
     expect(screen.getByTestId("assembly-content-id").textContent).toContain(
       "46",
     );
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+    expect(
+      (screen.getByTestId("assembly-metadata-field-page_title") as HTMLInputElement)
+        .value,
+    ).toBe("Draft for item 46 must survive");
     expect(
       loadFields.mock.calls.map((call) => call[0]),
     ).not.toContain("43");

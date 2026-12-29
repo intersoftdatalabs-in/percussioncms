@@ -7192,8 +7192,20 @@ export function AssemblyHost({
     if (!sessionDirtyRef.current) {
       return true;
     }
+    // Capture the lifecycle epoch + live item before awaiting approval (#9509):
+    // a confirmation approved after navigating to another item is stale and must
+    // never discard the NEW item's drafts. Fail closed (return false, no discard)
+    // when stale — callers also re-check lifecycleRequestStale, but the discard
+    // happens here, before any caller check can run. Production wiring already
+    // resolves fail-closed on item change (resetKey=contentId, #9368); this guard
+    // makes the invariant hold for every confirm seam and call site.
+    const genAtConfirm = lifecycleGenRef.current;
+    const itemAtConfirm = activeContentIdRef.current ?? "";
     const confirmFn = confirmDiscardUnsaved ?? editorConfirmDialogs.confirm;
     if (!(await confirmFn(message(EDITOR_MSG.CONFIRM_LEAVE_UNSAVED)))) {
+      return false;
+    }
+    if (lifecycleRequestStale(genAtConfirm, itemAtConfirm)) {
       return false;
     }
     discardUnsavedSessionEdits();
