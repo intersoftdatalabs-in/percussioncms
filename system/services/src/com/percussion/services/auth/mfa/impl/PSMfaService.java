@@ -882,10 +882,12 @@ public class PSMfaService implements IPSMfaService {
   @Override
   public List<PSTrustedDeviceSummary> listTrustedDevicesForAdmin(String userName) {
     String cleanUser = requireUserName(userName);
+    long currentVersion = authSecurityDao.findSessionVersion(cleanUser);
     Instant now = clock.instant();
     return authSecurityDao.findActiveTrustedDevicesByUser(cleanUser).stream()
         .filter(d -> PSMfaTrustedDevice.STATUS_ACTIVE.equals(d.getStatus()))
         .filter(d -> d.getExpiresAt() != null && d.getExpiresAt().toInstant().isAfter(now))
+        .filter(d -> d.getSessionVersion() == currentVersion)
         .map(PSMfaService::toTrustedDeviceSummary)
         .toList();
   }

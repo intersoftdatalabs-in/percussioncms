@@ -444,8 +444,18 @@ class PSMfaServiceTest {
     revoked.setStatus(PSMfaTrustedDevice.STATUS_REVOKED);
     revoked.setExpiresAt(Date.from(Instant.parse("2026-12-20T00:00:00Z")));
 
+    PSMfaTrustedDevice staleVersion = new PSMfaTrustedDevice();
+    staleVersion.setDeviceId("dev-stale");
+    staleVersion.setUserName("alice");
+    staleVersion.setTokenHash("hash-must-never-leak-4");
+    staleVersion.setLabel("Stale browser");
+    staleVersion.setStatus(PSMfaTrustedDevice.STATUS_ACTIVE);
+    staleVersion.setSessionVersion(1L);
+    staleVersion.setExpiresAt(Date.from(Instant.parse("2026-12-15T00:00:00Z")));
+
+    when(dao.findSessionVersion("alice")).thenReturn(2L);
     when(dao.findActiveTrustedDevicesByUser("alice"))
-        .thenReturn(List.of(active, expired, revoked));
+        .thenReturn(List.of(active, expired, revoked, staleVersion));
 
     var listed = service.listTrustedDevicesForAdmin(" alice ");
     assertEquals(1, listed.size());
