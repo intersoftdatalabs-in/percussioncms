@@ -45,6 +45,37 @@ function adminConfigurationUrl() {
 }
 
 /**
+ * Wait for the browser network to settle so the configuration tab's own
+ * mount-time `GET /services/configcatalog` list response has been fully read
+ * before a test closes its page (#9459). If Playwright tears the context down
+ * while that streaming JSON list response is still being written, the browser
+ * aborts the connection mid-body and CXF logs a spurious `Problem with writing
+ * the data, class java.util.ArrayList` ERROR in server.log. Settling the
+ * network keeps the surface run server.log-clean without masking real server
+ * errors (the CXF line is client-abort noise, not a dropped response).
+ *
+ * @param {import('@playwright/test').Page} page
+ */
+async function settleConfigurationCatalogNetwork(page) {
+  await page.waitForLoadState("networkidle");
+}
+
+/**
+ * Navigate to the admin configuration tab using only the SPA shell wait, for
+ * live-API tests that do not wait on the rendered catalog table. Settles the
+ * tab's mount-time catalog request before returning (#9459).
+ *
+ * @param {import('@playwright/test').Page} page
+ */
+async function gotoConfigurationCatalogShell(page) {
+  await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+  await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+    timeout: 30_000,
+  });
+  await settleConfigurationCatalogNetwork(page);
+}
+
+/**
  * @param {import('@playwright/test').Page} page
  */
 async function openConfigurationCatalog(page) {
@@ -58,6 +89,7 @@ async function openConfigurationCatalog(page) {
   await expect(page.getByTestId("perc-configuration-section")).toBeVisible({
     timeout: 20_000,
   });
+  await settleConfigurationCatalogNetwork(page);
 }
 
 // Peer console-scope pattern (assembly-editor-modes.spec.js / non-page-routing.spec.js,
@@ -1543,10 +1575,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsEditor(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
-      timeout: 30_000,
-    });
+    await gotoConfigurationCatalogShell(page);
     const result = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
         document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") ||
@@ -1656,10 +1685,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
-      timeout: 30_000,
-    });
+    await gotoConfigurationCatalogShell(page);
 
     const result = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -1811,10 +1837,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
-      timeout: 30_000,
-    });
+    await gotoConfigurationCatalogShell(page);
 
     const result = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -1962,10 +1985,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
-      timeout: 30_000,
-    });
+    await gotoConfigurationCatalogShell(page);
 
     const result = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -2246,10 +2266,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
-      timeout: 30_000,
-    });
+    await gotoConfigurationCatalogShell(page);
 
     const summary = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -2344,10 +2361,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
-      timeout: 30_000,
-    });
+    await gotoConfigurationCatalogShell(page);
 
     const result = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -2512,10 +2526,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
-      timeout: 30_000,
-    });
+    await gotoConfigurationCatalogShell(page);
 
     const result = await page.evaluate(async (baseUrl) => {
       const sources = [
@@ -2631,8 +2642,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+    await gotoConfigurationCatalogShell(page);
 
     const summary = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -2712,8 +2722,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+    await gotoConfigurationCatalogShell(page);
 
     const result = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -3172,8 +3181,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+    await gotoConfigurationCatalogShell(page);
 
     const result = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -3203,12 +3211,22 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         `${baseUrl}/Rhythmyx/services/configcatalog/no.such.key/history`,
         { headers },
       );
-      return {
+      // Drain every response body before returning: closing the page with an
+      // unread 200 ArrayList history body in flight aborts the server write and
+      // logs a spurious CXF `Problem with writing the data` ERROR (#9459).
+      const statuses = {
         historyStatus: historyResponse.status,
         traversalStatus: traversalResponse.status,
         unknownStatus: unknownResponse.status,
         unknownKeyStatus: unknownKeyResponse.status,
       };
+      await Promise.all([
+        historyResponse.text(),
+        traversalResponse.text(),
+        unknownResponse.text(),
+        unknownKeyResponse.text(),
+      ]);
+      return statuses;
     }, BASE_URL);
 
     expect(result.historyStatus).toBe(200);
@@ -3219,8 +3237,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
 
   test("non-Admin history request is rejected (#9121)", async ({ page }) => {
     await loginAsEditor(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+    await gotoConfigurationCatalogShell(page);
     const result = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
         document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
@@ -3628,8 +3645,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
 
   test("non-Admin audit history request is rejected (#9190)", async ({ page }) => {
     await loginAsEditor(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+    await gotoConfigurationCatalogShell(page);
     const result = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
         document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
@@ -3868,8 +3884,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+    await gotoConfigurationCatalogShell(page);
 
     const summary = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -4013,8 +4028,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
 
   test("live CMS Jetty runtime files are discovered read-only (#9398)", async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+    await gotoConfigurationCatalogShell(page);
 
     const summary = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -4190,8 +4204,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
 
   test("live DTS realm and routing files are discovered read-only (#9399)", async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+    await gotoConfigurationCatalogShell(page);
 
     const summary = await page.evaluate(async (baseUrl) => {
       const meta = (name) =>
@@ -4293,10 +4306,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
 
   test("non-Admin never mounts the configuration tab", async ({ page }) => {
     await loginAsEditor(page);
-    await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
-      timeout: 30_000,
-    });
+    await gotoConfigurationCatalogShell(page);
     // RequireRole gate → navigate home; Admin shell must not mount.
     await expect(page.getByTestId("perc-configuration-section")).toHaveCount(0, {
       timeout: 15_000,
