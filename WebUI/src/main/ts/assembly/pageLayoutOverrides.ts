@@ -282,6 +282,12 @@ export function duplicatePageRegionWidget(
     editable: true,
   };
   delete copy.id;
+  // Carry the source identity so the server clones its persisted
+  // configuration (properties/CSS/description), which the wire never
+  // exposes (#9370).
+  if (widget.id) {
+    copy.duplicateOfId = widget.id;
+  }
   const widgets = region.widgets.slice();
   widgets.splice(widgetIndex + 1, 0, copy);
   return withRegionWidgets(regions, regionName, widgets);
@@ -598,12 +604,27 @@ export function mergeWorkingPageRegions(
     // (Codex P1). Identity matching mirrors the server: id when the
     // working widget carries one, else name.
     const widgets = working.widgets.map((widget) => {
-      const match = widget.id
-        ? (fresh.widgets.find((row) => row.id === widget.id) ??
-          freshById.get(widget.id))
-        : fresh.widgets.find(
-            (row) => (row.name ?? "") === (widget.name ?? ""),
-          );
+      if (!widget.id) {
+        // Id-less working widgets are always newly added/duplicated:
+        // never adopt a same-name fresh widget's asset (that instance
+        // may be one the author removed), and uniquify the name against
+        // the persisted region so the server creates a fresh instance
+        // instead of reusing the namesake (#9370).
+        const name = (widget.name ?? "").trim();
+        if (
+          name &&
+          fresh.widgets.some((row) => (row.name ?? "").trim() === name)
+        ) {
+          // Uniquify against the name stem so a colliding "Hero 2"
+          // becomes "Hero 3", not "Hero 2 2".
+          const stem = name.replace(/ \d+$/, "");
+          return { ...widget, name: uniquePageWidgetName(fresh, stem) };
+        }
+        return widget;
+      }
+      const match =
+        fresh.widgets.find((row) => row.id === widget.id) ??
+        freshById.get(widget.id);
       if (match == null) {
         return widget;
       }

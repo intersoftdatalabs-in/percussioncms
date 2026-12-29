@@ -452,6 +452,20 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
               existingWidget.setDefinitionId(updateWidget.getType());
               existingWidget.setId(updateWidget.getId());
               existingWidget.setName(updateWidget.getName());
+              // Duplicated widgets (#9370) carry the source instance id:
+              // clone its server-side configuration, which the wire
+              // contract never exposes, onto the new instance.
+              if (StringUtils.isNotBlank(updateWidget.getDuplicateOfId())) {
+                PSWidgetItem source = pageWidgetsById.get(updateWidget.getDuplicateOfId());
+                if (source != null) {
+                  if (StringUtils.isBlank(updateWidget.getType())) {
+                    existingWidget.setDefinitionId(source.getDefinitionId());
+                  }
+                  source.getDescription().ifPresent(existingWidget::setDescription);
+                  existingWidget.setProperties(new HashMap<>(source.getProperties()));
+                  existingWidget.setCssProperties(new HashMap<>(source.getCssProperties()));
+                }
+              }
             }
           }
           // will add placeholder nulls for non editable regions
@@ -1553,13 +1567,34 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       }
       PSPage saved = pageService.save(psPage);
       PSPage effective = saved != null ? saved : psPage;
-      // Mirror the full-page save (#9370): after region info persists (new
-      // widgets now carry server ids), run the asset pass so placed or
-      // duplicated asset-backed widgets gain/retain their asset
-      // relationships instead of losing content on reload. Without this,
-      // the scoped endpoint silently dropped every asset association.
-      if (regionDocument != null) {
-        updateAssetInfo(baseUri, regionDocument, effective, template);
+      // Mirror the full-page save (#9370) for NEW asset associations
+      // only: after region info persists (new widgets now carry server
+      // ids), link placed/duplicated asset-backed widgets. Existing
+      // widgets are deliberately excluded — re-running the full asset
+      // pass on them would rewrite local asset fields from their
+      // string-serialized wire form and corrupt multi-valued content
+      // during ordinary layout-only saves.
+      if (regionDocument != null && regionDocument.getBody() != null) {
+        Page assetDocument = new Page();
+        List<Region> assetRegions = new ArrayList<>();
+        for (Region region : regionDocument.getBody()) {
+          List<Widget> freshWidgets = new ArrayList<>();
+          for (Widget widget : ApiUtils.orEmpty(region.getWidgets())) {
+            if (StringUtils.isBlank(widget.getId()) && widget.getAsset() != null) {
+              freshWidgets.add(widget);
+            }
+          }
+          if (!freshWidgets.isEmpty()) {
+            Region assetRegion = new Region();
+            assetRegion.setName(region.getName());
+            assetRegion.setWidgets(freshWidgets);
+            assetRegions.add(assetRegion);
+          }
+        }
+        if (!assetRegions.isEmpty()) {
+          assetDocument.setBody(assetRegions);
+          updateAssetInfo(baseUri, assetDocument, effective, template);
+        }
       }
       if (checkedOutHere) {
         itemWorkflowService.checkIn(psPage.getId());

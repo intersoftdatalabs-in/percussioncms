@@ -241,6 +241,9 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     expect(widgets.map((w) => w.name)).toEqual(["Hero", "Hero 2", "Text", "Promo"]);
     // Copy carries no server id (server creates it on save) and stays editable.
     expect(widgets[1]).not.toHaveProperty("id");
+    // ...but carries the source identity so the server clones its
+    // persisted configuration onto the new instance (#9370).
+    expect(widgets[1]?.duplicateOfId).toBe("w2");
     expect(widgets[1]?.editable).toBe(true);
     expect(widgets[1]?.type).toBe("hero");
     // Asset wire is deep-cloned, not shared with the source widget.
@@ -414,6 +417,31 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
       fields: [{ name: "title", value: "New" }],
     });
     expect(hero.scope).toBe("local");
+  });
+
+  it("never splices a removed namesake's asset onto an id-less duplicate (#9370)", () => {
+    const base = regions();
+    // Server-fresh Main still holds Hero 2 (id w9) with its own asset;
+    // the author's working copy removed it, then duplicated Hero —
+    // the copy landed on the removed widget's name with the source asset.
+    const fresh = regions();
+    fresh[1]!.widgets.push({
+      id: "w9",
+      name: "Hero 2",
+      type: "hero",
+      editable: true,
+      asset: { id: "removed-asset" },
+    });
+    const working = duplicatePageRegionWidget(base, "Main", 0);
+    working[1]!.widgets[1]!.asset = { id: "source-asset" };
+    expect(working[1]!.widgets[1]?.name).toBe("Hero 2");
+
+    const merged = mergeWorkingPageRegions(fresh, working);
+    const copy = merged[1]!.widgets.find((w) => w.duplicateOfId === "w2")!;
+    // Renamed clear of the persisted namesake; source asset retained.
+    expect(copy.name).toBe("Hero 3");
+    expect(copy.asset).toEqual({ id: "source-asset" });
+    expect(copy.duplicateOfId).toBe("w2");
   });
 
   it("drops stale assets removed server-side and working-only regions (Codex P2)", () => {

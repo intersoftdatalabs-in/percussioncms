@@ -682,6 +682,78 @@ class PageAdaptorLayoutStyleOverridesTest {
   }
 
   @Test
+  void updatePageLayoutStyleOverrides_existingLocalAssetIsNotRewritten() throws Exception {
+    // #9370 Codex r4: layout-only saves must not re-run the asset pass
+    // over existing widgets — their wire fields are string-serialized
+    // and writing them back would corrupt multi-valued content.
+    PSPage page = newPage(null, pageBranches("Hero"));
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(false);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+    stubSaveEcho();
+
+    Widget existing = overrideWidget("100", "Hero", WIDGET_DEF);
+    Asset asset = new Asset();
+    com.percussion.rest.assets.AssetField field = new com.percussion.rest.assets.AssetField();
+    field.setName("tags");
+    field.setValue("[a, b]");
+    asset.setFields(new com.percussion.rest.assets.AssetFieldList(List.of(field)));
+    existing.setAsset(asset);
+
+    PageLayoutStyleOverrides request = overridesWithBody(overrideRegion(existing));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+    }
+    verify(pageService).save(any(PSPage.class));
+    verify(assetService, never()).save(any(com.percussion.assetmanagement.data.PSAsset.class));
+    verify(assetService, never()).createAssetWidgetRelationship(any());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_duplicateClonesSourceConfiguration() throws Exception {
+    // #9370 Codex r4: an id-less duplicate carrying duplicateOfId clones
+    // the source instance's persisted properties/CSS/description.
+    PSPage page = newPage(null, pageBranches("Hero"));
+    PSWidgetItem heroItem = page.getRegionBranches().getRegion(REGION_ID).getWidgetItems().get(0);
+    heroItem.setDescription("Hero desc");
+    heroItem.setProperties(new java.util.HashMap<>(Map.of("title", "Hello")));
+    heroItem.setCssProperties(new java.util.HashMap<>(Map.of("bg", "red")));
+    PSTemplate template = newTemplate(false);
+    when(pageService.load(PAGE_ID)).thenReturn(page);
+    when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(false);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+    stubSaveEchoWithGeneratedWidgetIds();
+
+    Widget copy = overrideWidget(null, "Hero 2", WIDGET_DEF);
+    copy.setDuplicateOfId("100");
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            overrideRegion(overrideWidget("100", "Hero", WIDGET_DEF), copy));
+
+    try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+      adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    verify(pageService).save(saved.capture());
+    PSWidgetItem savedCopy =
+        saved.getValue().getRegionBranches().getRegion(REGION_ID).getWidgetItems().get(1);
+    assertEquals("Hero 2", savedCopy.getName().orElse(null));
+    assertEquals("999", savedCopy.getId());
+    assertEquals("Hero desc", savedCopy.getDescription().orElse(null));
+    assertEquals(Map.of("title", "Hello"), savedCopy.getProperties());
+    assertEquals(Map.of("bg", "red"), savedCopy.getCssProperties());
+  }
+
+  @Test
   void updatePageLayoutStyleOverrides_unknownWidgetIdStillFailsClosed() throws Exception {
     PSPage page = newPage(null, twoRegionBranches());
     stubAssigneeEditablePage(page);
