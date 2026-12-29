@@ -247,6 +247,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
   test("SCIM bearer token expiry row renders and links to SCIM provisioning (#9433)", async ({
     page,
   }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err && err.message ? err.message : err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
     const scimReport = {
       ...MOCK_REPORT,
       overallStatus: "WARN",
@@ -306,6 +313,7 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       timeout: 20_000,
     });
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
   });
 
   test("non-Admin is denied Admin tools and auth readiness panel", async ({
