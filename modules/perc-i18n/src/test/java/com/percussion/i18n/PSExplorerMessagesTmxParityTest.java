@@ -1191,6 +1191,62 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
+   * Semantic copy-edits for issue #8487 (Codex review round-4 P2/P3 findings): takedown-progress
+   * ja/ru/uk/zh cells used delete-sense stems; bulk-checkout ru/he/te/uk/ar cells used
+   * view/examine/delete senses (he folders "are not sold") instead of the checkout reservation
+   * sense established by sibling keys; zh check-in cells used baggage/hotel senses (托运 / 入住)
+   * and ru/uk/hi/te/ar/bn check-in cells used inspect/register/hotel senses; the staging-folder
+   * confirmation ru/uk/zh/bn/hi cells described moving items into the folder instead of staging
+   * this folder's items; and the empty-views zh/hi cells described comments/thoughts instead of
+   * saved views. Each corrected segment uses the faithful stem from sibling keys in this file.
+   * TMX and cache updated together.
+   */
+  private static final Map<String, Map<String, String>> SEMANTIC_COPY_EDIT_8487_ROUND4 =
+      Map.ofEntries(
+          Map.entry("Check out {count} selected items? Folders in the selection are not checked out.", Map.ofEntries(Map.entry("ar", "هل تريد سحب {count} من العناصر المحددة؟ لا يتم سحب المجلدات الموجودة في التحديد."), Map.entry("he", "האם לבצע צ'ק-אאוט {count} פריטים נבחרים? תיקיות בבחירה אינן עוברות צ'ק-אאוט."), Map.entry("ru", "Извлечь выбранные элементы ({count})? Папки в выборке не извлекаются."), Map.entry("te", "ఎంచుకున్న {count} అంశాలను చెక్ అవుట్ చేయాలా? ఎంపికలోని ఫోల్డర్‌లు చెక్ అవుట్ చేయబడలేదు."), Map.entry("uk", "Вилучити {count} вибраних елементів? Вибрані папки не вилучаються."))),
+          Map.entry("Check-in was rejected", Map.ofEntries(Map.entry("uk", "Реєстрацію відхилено"), Map.entry("zh-cn", "签入被拒绝"), Map.entry("zh-tw", "簽入被拒絕"))),
+          Map.entry("Folders are not checked out: {names}", Map.ofEntries(Map.entry("he", "תיקיות אינן עוברות צ'ק-אאוט: {names}"))),
+          Map.entry("No views in this group", Map.ofEntries(Map.entry("hi", "इस समूह में कोई व्यूज़ नहीं"), Map.entry("zh-cn", "该群组没有任何视图"), Map.entry("zh-tw", "該群組沒有任何視圖"))),
+          Map.entry("Stage the items in this folder now? Nested folders are not included.", Map.ofEntries(Map.entry("bn", "এখন এই ফোল্ডারের আইটেমগুলো স্টেজ করবেন? নেস্টেড ফোল্ডার অন্তর্ভুক্ত করা হয় না."), Map.entry("hi", "अब इस फ़ोल्डर के आइटम स्टेज करें? नेस्टेड फ़ोल्डर शामिल नहीं हैं।"), Map.entry("ru", "Разместить элементы этой папки в staging сейчас? Вложенные папки не включаются."), Map.entry("uk", "Поставити елементи цієї папки на staging зараз? Вкладені папки не включені."), Map.entry("zh-cn", "现在暂存此文件夹中的项目吗？不包括嵌套文件夹。"), Map.entry("zh-tw", "現在暫存此文件夾中的項目嗎？不包括嵌套文件夾。"))),
+          Map.entry("Taking down {count} items…", Map.ofEntries(Map.entry("ja-jp", "{count} 個のアイテムを公開停止中…"), Map.entry("ru", "Снятие с публикации {count} элементов…"), Map.entry("uk", "Зняття {count} елементів з публікації…"), Map.entry("zh-cn", "正在下线 {count} 件物品..."), Map.entry("zh-tw", "正在下線 {count} 件物品..."))),
+          Map.entry("You are not allowed to check in this item", Map.ofEntries(Map.entry("ar", "غير مسموح لك بتسجيل وصول هذا العنصر"), Map.entry("bn", "এই আইটেমটি চেক ইন করার অনুমতি আপনার নেই"), Map.entry("hi", "आपको इस आइटम को चेक-इन करने की अनुमति नहीं है"), Map.entry("ru", "Вам не разрешено зарегистрировать этот элемент"), Map.entry("te", "ఈ అంశాన్ని చెక్-ఇన్ చేయడానికి మీకు అనుమతి లేదు"), Map.entry("uk", "Вам заборонено реєструвати цей елемент"), Map.entry("zh-cn", "您无权签入该项目"), Map.entry("zh-tw", "您無權簽入該項目"))));
+
+  @Test
+  public void semanticCopyEdit8487Round4_usesCorrectSense() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND4.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "CmsUi.tmx #8487 round-4 semantic copy-edit regressed: " + offenders);
+  }
+
+  @Test
+  public void semanticCopyEdit8487Round4Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND4.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8487 round-4 semantic copy-edit: " + offenders);
+  }
+
+  /**
    * Review-driven copy-edit for issue #8514 (follow-up to #8502 batch-A nit): the machine
    * translation for {@code perc.ui.explorer@Use Rename Site to rename a site. Folder Rename does
    * not rename sites.} left the English UI action label "Folder Rename" in the {@code fr}, {@code
