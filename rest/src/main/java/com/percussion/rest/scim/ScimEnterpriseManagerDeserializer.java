@@ -17,6 +17,9 @@
 
 package com.percussion.rest.scim;
 
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
@@ -27,7 +30,8 @@ import tools.jackson.databind.ValueDeserializer;
 /**
  * Deserializes {@link ScimEnterpriseManager} from either the RFC 7643 object form ({@code
  * {"value": "...", "$ref": "...", "displayName": "..."}}) or the bare-string form some IdPs send
- * ({@code "manager-user"}), which normalizes to {@code {value: "manager-user"}}.
+ * ({@code "manager-user"}), which normalizes to {@code {value: "manager-user"}}. Object-form
+ * sub-attribute names are matched case-insensitively, per SCIM attribute-name semantics.
  */
 public class ScimEnterpriseManagerDeserializer extends ValueDeserializer<ScimEnterpriseManager> {
 
@@ -59,11 +63,20 @@ public class ScimEnterpriseManagerDeserializer extends ValueDeserializer<ScimEnt
     if (!node.isObject()) {
       throw ScimException.invalidValue("manager value must be an object or a string");
     }
+    // SCIM attribute names are case-insensitive (RFC 7643 section 3.2); normalize keys before
+    // resolving sub-attributes so e.g. {"VALUE":"boss","DISPLAYNAME":"..."} is not discarded.
+    Map<String, JsonNode> fieldsByLowerName = new HashMap<>();
+    for (Map.Entry<String, JsonNode> field : node.properties()) {
+      if (field.getKey() != null) {
+        fieldsByLowerName.put(field.getKey().toLowerCase(Locale.ROOT), field.getValue());
+      }
+    }
     ScimEnterpriseManager manager = new ScimEnterpriseManager();
-    manager.setValue(textOrNull(node.get("value")));
-    manager.setRef(textOrNull(node.get("$ref")));
-    String displayName = textOrNull(node.get("displayName"));
-    manager.setDisplayName(displayName != null ? displayName : textOrNull(node.get("display")));
+    manager.setValue(textOrNull(fieldsByLowerName.get("value")));
+    manager.setRef(textOrNull(fieldsByLowerName.get("$ref")));
+    String displayName = textOrNull(fieldsByLowerName.get("displayname"));
+    manager.setDisplayName(
+        displayName != null ? displayName : textOrNull(fieldsByLowerName.get("display")));
     return manager;
   }
 

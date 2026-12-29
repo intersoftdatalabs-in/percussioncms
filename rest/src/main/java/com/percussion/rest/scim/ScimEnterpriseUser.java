@@ -17,6 +17,7 @@
 
 package com.percussion.rest.scim;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
@@ -42,6 +43,7 @@ public class ScimEnterpriseUser {
   public ScimEnterpriseUser() {}
 
   /** True when no attribute (including every manager sub-attribute) carries a value. */
+  @JsonIgnore
   public boolean isEmpty() {
     return isBlank(employeeNumber)
         && isBlank(costCenter)

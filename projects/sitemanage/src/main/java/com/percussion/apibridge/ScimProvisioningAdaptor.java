@@ -1067,9 +1067,10 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   /**
    * Apply a {@code manager} PATCH: the whole manager (object or bare string), or one sub-attribute
-   * ({@code manager.value} / {@code manager.displayName} / {@code manager.$ref}). The manager is
-   * single-valued, so whole-value {@code add} replaces like {@code replace}; {@code remove} clears
-   * the addressed (sub-)attribute.
+   * ({@code manager.value} / {@code manager.displayName} / {@code manager.$ref}). Whole-value
+   * {@code add} merges into the existing manager (RFC 7644 complex-attribute add preserves
+   * unspecified sub-attributes); {@code replace} swaps the whole value; {@code remove} clears the
+   * addressed (sub-)attribute.
    */
   private static void applyManagerPatch(
       ScimUser working, String kind, PatchTarget target, Object value) {
@@ -1083,7 +1084,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         }
         return;
       }
-      ensureEnterpriseUser(working).setManager(parseManagerPatchValue(value, null));
+      ScimEnterpriseUser enterprise = ensureEnterpriseUser(working);
+      ScimEnterpriseManager base = kind.equals("add") ? enterprise.getManager() : null;
+      enterprise.setManager(parseManagerPatchValue(value, base));
       return;
     }
     String sub = target.subAttribute();
@@ -1117,7 +1120,12 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       if (trimmed == null) {
         throw ScimException.invalidValue("manager value is required");
       }
-      return new ScimEnterpriseManager(trimmed);
+      ScimEnterpriseManager manager = new ScimEnterpriseManager(trimmed);
+      if (base != null) {
+        manager.setRef(base.getRef());
+        manager.setDisplayName(base.getDisplayName());
+      }
+      return manager;
     }
     if (!(value instanceof Map<?, ?> map)) {
       throw ScimException.invalidValue("manager value must be an object or a string");

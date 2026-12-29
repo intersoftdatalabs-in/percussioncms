@@ -18,12 +18,14 @@
 package com.percussion.rest.scim;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
@@ -163,6 +165,54 @@ public class ScimSearchRequestTest {
     assertEquals("E-100", parsed.getEnterpriseUser().getEmployeeNumber());
     assertEquals("boss", parsed.getEnterpriseUser().getManager().getValue());
     assertNull(parsed.getEnterpriseUser().getManager().getDisplayName());
+  }
+
+  @Test
+  public void enterpriseManagerObjectFormIsCaseInsensitive() throws Exception {
+    // SCIM attribute names are case-insensitive: VALUE/$REF/DISPLAYNAME (and the DISPLAY alias)
+    // must resolve exactly like their canonical spellings instead of deserializing to empty.
+    String json =
+        "{\"userName\":\"alice\",\"" + ScimEnterpriseUser.SCHEMA + "\":"
+            + "{\"manager\":{\"VALUE\":\"boss\","
+            + "\"$REF\":\"https://example.com/scim/v2/Users/boss\","
+            + "\"DISPLAYNAME\":\"Boss Person\"}}}";
+
+    ScimUser parsed = MAPPER.readValue(json, ScimUser.class);
+
+    assertNotNull(parsed.getEnterpriseUser());
+    assertNotNull(parsed.getEnterpriseUser().getManager());
+    assertEquals("boss", parsed.getEnterpriseUser().getManager().getValue());
+    assertEquals(
+        "https://example.com/scim/v2/Users/boss", parsed.getEnterpriseUser().getManager().getRef());
+    assertEquals("Boss Person", parsed.getEnterpriseUser().getManager().getDisplayName());
+
+    String aliasJson =
+        "{\"userName\":\"alice\",\"" + ScimEnterpriseUser.SCHEMA + "\":"
+            + "{\"manager\":{\"VaLuE\":\"alice\",\"DISPLAY\":\"Alice Chief\"}}}";
+
+    ScimUser aliasParsed = MAPPER.readValue(aliasJson, ScimUser.class);
+
+    assertEquals("alice", aliasParsed.getEnterpriseUser().getManager().getValue());
+    assertEquals("Alice Chief", aliasParsed.getEnterpriseUser().getManager().getDisplayName());
+  }
+
+  @Test
+  public void enterpriseExtensionSerializesWithoutEmptyProperty() throws Exception {
+    ScimEnterpriseUser enterprise = new ScimEnterpriseUser();
+    enterprise.setDepartment("Engineering");
+    ScimEnterpriseManager manager = new ScimEnterpriseManager("boss");
+    manager.setDisplayName("Boss Person");
+    enterprise.setManager(manager);
+
+    String json = MAPPER.writeValueAsString(enterprise);
+
+    assertFalse(json.contains("\"empty\""), json);
+    assertEquals(
+        Set.of("department", "manager"), Set.copyOf(MAPPER.readTree(json).propertyNames()), json);
+    assertEquals(
+        Set.of("value", "displayName"),
+        Set.copyOf(MAPPER.readTree(json).get("manager").propertyNames()),
+        json);
   }
 
   @Test

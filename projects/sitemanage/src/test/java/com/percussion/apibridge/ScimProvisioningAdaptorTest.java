@@ -1878,6 +1878,60 @@ class ScimProvisioningAdaptorTest {
   }
 
   @Test
+  void patchManagerAddPreservesUnspecifiedSubAttributesAndAppliesSupplied() {
+    createUserWithEnterprise("carol", fullEnterprise());
+
+    // Whole-manager add (path form) mentioning only displayName must keep value/$ref.
+    ScimUser patched =
+        adaptor.patchUser(
+            "carol",
+            List.of(patchOp("add", "manager", Map.of("displayName", "Alice Chief"))));
+    assertEquals("bob", patched.getEnterpriseUser().getManager().getValue());
+    assertEquals(
+        "https://example.com/scim/v2/Users/bob", patched.getEnterpriseUser().getManager().getRef());
+    assertEquals("Alice Chief", patched.getEnterpriseUser().getManager().getDisplayName());
+
+    // Every supplied field of an add is applied (value + $ref here), unspecified displayName kept.
+    patched =
+        adaptor.patchUser(
+            "carol",
+            List.of(
+                patchOp(
+                    "add",
+                    "manager",
+                    Map.of("value", "alice", "$ref", "https://example.com/scim/v2/Users/alice"))));
+    assertEquals("alice", patched.getEnterpriseUser().getManager().getValue());
+    assertEquals(
+        "https://example.com/scim/v2/Users/alice", patched.getEnterpriseUser().getManager().getRef());
+    assertEquals("Alice Chief", patched.getEnterpriseUser().getManager().getDisplayName());
+
+    // Pathless add:{manager:{...}} merges the same way.
+    patched =
+        adaptor.patchUser(
+            "carol",
+            List.of(patchOp("add", null, Map.of("manager", Map.of("displayName", "Alice Boss")))));
+    assertEquals("alice", patched.getEnterpriseUser().getManager().getValue());
+    assertEquals(
+        "https://example.com/scim/v2/Users/alice", patched.getEnterpriseUser().getManager().getRef());
+    assertEquals("Alice Boss", patched.getEnterpriseUser().getManager().getDisplayName());
+
+    // Bare-string add updates value but keeps the seeded $ref/displayName.
+    patched = adaptor.patchUser("carol", List.of(patchOp("add", "manager", "carol-boss")));
+    assertEquals("carol-boss", patched.getEnterpriseUser().getManager().getValue());
+    assertEquals(
+        "https://example.com/scim/v2/Users/alice", patched.getEnterpriseUser().getManager().getRef());
+    assertEquals("Alice Boss", patched.getEnterpriseUser().getManager().getDisplayName());
+
+    // Replace still swaps wholesale: unmentioned sub-attributes are cleared.
+    patched =
+        adaptor.patchUser(
+            "carol", List.of(patchOp("replace", "manager", Map.of("value", "bob2"))));
+    assertEquals("bob2", patched.getEnterpriseUser().getManager().getValue());
+    assertNull(patched.getEnterpriseUser().getManager().getRef());
+    assertNull(patched.getEnterpriseUser().getManager().getDisplayName());
+  }
+
+  @Test
   void patchWholeEnterpriseExtensionByUrnPathAndPathlessKey() {
     createUserWithEnterprise("carol", fullEnterprise());
 
