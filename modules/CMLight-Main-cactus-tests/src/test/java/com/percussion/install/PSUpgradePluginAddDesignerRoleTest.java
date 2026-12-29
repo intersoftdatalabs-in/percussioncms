@@ -16,8 +16,25 @@
  */
 package com.percussion.install;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import com.percussion.services.PSBaseServiceLocator;
+import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.guidmgr.IPSGuidManager;
+import com.percussion.services.guidmgr.PSGuidManagerLocator;
+import com.percussion.services.guidmgr.data.PSGuid;
+import com.percussion.services.security.IPSBackEndRoleMgr;
+import com.percussion.services.security.PSRoleMgrLocator;
 import com.percussion.services.workflow.IPSWorkflowService;
 import com.percussion.services.workflow.PSWorkflowServiceLocator;
 import com.percussion.services.workflow.data.PSAssignedRole;
@@ -27,158 +44,151 @@ import com.percussion.services.workflow.data.PSTransition;
 import com.percussion.services.workflow.data.PSTransitionRole;
 import com.percussion.services.workflow.data.PSWorkflow;
 import com.percussion.services.workflow.data.PSWorkflowRole;
-import com.percussion.testing.PSAbstractSpringContextTest;
-import com.percussion.util.PSResourceUtils;
 import com.percussion.utils.guid.IPSGuid;
-
-import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
-
-import com.percussion.utils.annotations.IgnoreInWebAppSpringContext;
-
-import com.percussion.utils.testing.SpringContextTest;
-import org.apache.commons.io.FileUtils;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.Tag;
+import org.mockito.MockedStatic;
 import org.xml.sax.SAXException;
 
 /**
- * @author JaySeletz
- *
+ * Adjudicated under #9372 (parent #4530, batch 3). The original test ran as a live Spring context
+ * test whose plugin constructor required real workflow/role/GUID services. The restored test stubs
+ * the service locators and loads the workflow XML fixture from the module test resources; the two
+ * unused live-service maintenance helpers ({@code updateDefaultWorkflow}/{@code
+ * updateLocalWorkflow}) were removed because they mutated seeded workflows in a live CMS and were
+ * not tests.
  */
+public class PSUpgradePluginAddDesignerRoleTest {
 
-@Tag("SpringContextTest")
-@Disabled
-public class PSUpgradePluginAddDesignerRoleTest extends PSAbstractSpringContextTest
-{
+  private static final IPSGuid DESIGNER_ROLE_ID = new PSGuid(PSTypeEnum.WORKFLOW_ROLE, 77);
 
-   @Test
-   public void test() throws IOException, SAXException
-   {
+  @Test
+  public void test() throws IOException, SAXException {
+    IPSWorkflowService wfService = mock(IPSWorkflowService.class);
+    IPSBackEndRoleMgr roleMgr = mock(IPSBackEndRoleMgr.class);
+    IPSGuidManager guidMgr = mock(IPSGuidManager.class);
+    when(guidMgr.createGuid(PSTypeEnum.WORKFLOW_ROLE)).thenReturn(DESIGNER_ROLE_ID);
+    stubAddRoleToWorkflow(wfService);
+
+    try (MockedStatic<PSBaseServiceLocator> base = mockStatic(PSBaseServiceLocator.class);
+        MockedStatic<PSWorkflowServiceLocator> wfLocator =
+            mockStatic(PSWorkflowServiceLocator.class);
+        MockedStatic<PSRoleMgrLocator> roleLocator = mockStatic(PSRoleMgrLocator.class);
+        MockedStatic<PSGuidManagerLocator> guidLocator =
+            mockStatic(PSGuidManagerLocator.class)) {
+      base.when(PSBaseServiceLocator::isInitialized).thenReturn(true);
+      wfLocator.when(PSWorkflowServiceLocator::getWorkflowService).thenReturn(wfService);
+      roleLocator.when(PSRoleMgrLocator::getBackEndRoleManager).thenReturn(roleMgr);
+      guidLocator.when(PSGuidManagerLocator::getGuidMgr).thenReturn(guidMgr);
+
       PSUpgradePluginAddDesignerRole plugin = new PSUpgradePluginAddDesignerRole();
-
       plugin.setLogger(System.out);
 
-      File wfFile = PSResourceUtils.getFile(PSUpgradePluginAddDesignerRoleTest.class,"/com/percussion/rxupgrade/AddDesignerRoleWorkflow.xml",null);
       PSWorkflow testWF = new PSWorkflow();
-      testWF.fromXML(FileUtils.readFileToString(wfFile));
+      testWF.fromXML(loadResource("/com/percussion/rxupgrade/AddDesignerRoleWorkflow.xml"));
 
       assertFalse(isDesignerAssignee(testWF));
       plugin.addRoleToWorkflow(testWF);
       assertTrue(isDesignerAssignee(testWF));
-   }
+      verify(wfService, times(1))
+          .addRoleToWorkflow(
+              DESIGNER_ROLE_ID, PSUpgradePluginAddDesignerRole.DESIGNER_ROLE_NAME, testWF);
 
-   /**
-    * Check that the designer role is an assignee of every state, and has a transition role for every transition in the supplied
-    * workflow
-    *
-    * @param workflow The workflow to check, assumed not <code>null</code>.
-    *
-    * @return <code>true</code> if so, <code>false</code> if not.
-    */
-   private boolean isDesignerAssignee(PSWorkflow workflow)
-   {
-      List<PSWorkflowRole> roles = workflow.getRoles();
-      IPSGuid roleId = null;
-      for (PSWorkflowRole role : roles)
-      {
-         if (role.getName().equals(PSUpgradePluginAddDesignerRole.DESIGNER_ROLE_NAME))
-         {
-            roleId = role.getGUID();
-            break;
-         }
+      // Second run keeps the existing Designer role and does not add it twice.
+      plugin.addRoleToWorkflow(testWF);
+      assertTrue(isDesignerAssignee(testWF));
+      verify(wfService, times(1)).addRoleToWorkflow(any(), anyString(), any());
+    }
+  }
+
+  private static String loadResource(String path) throws IOException {
+    try (InputStream in = PSUpgradePluginAddDesignerRoleTest.class.getResourceAsStream(path)) {
+      assertNotNull(in, "Missing test resource " + path);
+      return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+    }
+  }
+
+  /**
+   * Mimics {@code PSWorkflowService.addRoleToWorkflow}: registers the role on the workflow and adds
+   * a READER assigned role to every state, which the plugin then promotes to ASSIGNEE.
+   */
+  private static void stubAddRoleToWorkflow(IPSWorkflowService wfService) {
+    doAnswer(
+            inv -> {
+              IPSGuid roleId = inv.getArgument(0);
+              String roleName = inv.getArgument(1);
+              PSWorkflow workflow = inv.getArgument(2);
+              PSWorkflowRole role = new PSWorkflowRole();
+              role.setGUID(roleId);
+              role.setName(roleName);
+              role.setWorkflowId(workflow.getGUID().getUUID());
+              workflow.addRole(role);
+              for (PSState state : workflow.getStates()) {
+                PSAssignedRole assignedRole = new PSAssignedRole();
+                assignedRole.setGUID(roleId);
+                assignedRole.setWorkflowId(workflow.getGUID().getUUID());
+                assignedRole.setAssignmentType(PSAssignmentTypeEnum.READER);
+                assignedRole.setDoNotify(false);
+                state.addAssignedRole(assignedRole);
+              }
+              return null;
+            })
+        .when(wfService)
+        .addRoleToWorkflow(any(), anyString(), any());
+  }
+
+  /**
+   * Check that the designer role is an assignee of every state, and has a transition role for every
+   * transition in the supplied workflow.
+   *
+   * @param workflow The workflow to check, assumed not <code>null</code>.
+   * @return <code>true</code> if so, <code>false</code> if not.
+   */
+  private boolean isDesignerAssignee(PSWorkflow workflow) {
+    List<PSWorkflowRole> roles = workflow.getRoles();
+    IPSGuid roleId = null;
+    for (PSWorkflowRole role : roles) {
+      if (role.getName().equals(PSUpgradePluginAddDesignerRole.DESIGNER_ROLE_NAME)) {
+        roleId = role.getGUID();
+        break;
       }
+    }
 
-      if (roleId == null)
-         return false;
+    if (roleId == null) return false;
 
+    List<PSState> states = workflow.getStates();
+    for (PSState state : states) {
       boolean hasStateRole = false;
-      List<PSState> states = workflow.getStates();
-      for (PSState state : states)
-      {
-         List<PSAssignedRole> stateRoles = state.getAssignedRoles();
-         for (PSAssignedRole stateRole : stateRoles)
-         {
-            if (stateRole.getGUID().equals(roleId))
-            {
-               if (stateRole.getAssignmentType().equals(PSAssignmentTypeEnum.ASSIGNEE))
-               {
-                  hasStateRole = true;
-                  break;
-               }
-            }
-         }
-
-         if (!hasStateRole)
-            return false;
-
-         List<PSTransition> transitions = state.getTransitions();
-         for (PSTransition transition : transitions)
-         {
-            boolean hasTransRole = false;
-            List<PSTransitionRole>transRoles = transition.getTransitionRoles();
-            for (PSTransitionRole transRole : transRoles)
-            {
-               if (transRole.getRoleId() == roleId.getUUID())
-               {
-                  hasTransRole = true;
-                  break;
-               }
-            }
-
-            if (!hasTransRole)
-               return false;
-         }
+      List<PSAssignedRole> stateRoles = state.getAssignedRoles();
+      for (PSAssignedRole stateRole : stateRoles) {
+        if (stateRole.getGUID().equals(roleId)) {
+          if (stateRole.getAssignmentType().equals(PSAssignmentTypeEnum.ASSIGNEE)) {
+            hasStateRole = true;
+            break;
+          }
+        }
       }
 
-      return true;
-   }
+      if (!hasStateRole) return false;
 
-   /**
-    * Actually updates the default workflow to add the role.  Was used to update the Default Workflow for re-package, not run as part of the plugin test.
-    *
-    * @throws IOException
-    * @throws SAXException
-    */
-   public void updateDefaultWorkflow() throws IOException, SAXException
-   {
-      IPSWorkflowService wfService = PSWorkflowServiceLocator.getWorkflowService();
-      List<PSWorkflow> wfs = wfService.findWorkflowsByName("Default Workflow");
-      assertTrue(wfs.size() == 1);
-      PSWorkflow defaultWF = wfs.get(0);
+      List<PSTransition> transitions = state.getTransitions();
+      for (PSTransition transition : transitions) {
+        boolean hasTransRole = false;
+        List<PSTransitionRole> transRoles = transition.getTransitionRoles();
+        for (PSTransitionRole transRole : transRoles) {
+          if (transRole.getRoleId() == roleId.getUUID()) {
+            hasTransRole = true;
+            break;
+          }
+        }
 
-      PSUpgradePluginAddDesignerRole plugin = new PSUpgradePluginAddDesignerRole();
-      plugin.setLogger(System.out);
+        if (!hasTransRole) return false;
+      }
+    }
 
-      plugin.addRoleToWorkflow(defaultWF);
-
-      wfService.saveWorkflow(defaultWF);
-
-   }
-
-
-   /**
-    * Actually updates the local workflow to add the role.  Was used to update the Local Workflow for re-package, not run as part of the plugin test.
-    *
-    * @throws IOException
-    * @throws SAXException
-    */
-   public void updateLocalWorkflow() throws IOException, SAXException
-   {
-      IPSWorkflowService wfService = PSWorkflowServiceLocator.getWorkflowService();
-      List<PSWorkflow> wfs = wfService.findWorkflowsByName("LocalContent");
-      assertTrue(wfs.size() == 1);
-      PSWorkflow localWF = wfs.get(0);
-
-      PSUpgradePluginAddDesignerRole plugin = new PSUpgradePluginAddDesignerRole();
-      plugin.setLogger(System.out);
-
-      plugin.addRoleToWorkflow(localWF);
-
-      wfService.saveWorkflow(localWF);
-
-   }
-
+    return true;
+  }
 }

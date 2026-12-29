@@ -34,7 +34,6 @@ import java.util.Map;
 
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
-import org.junit.jupiter.api.Disabled;
 
 import org.junit.jupiter.api.Tag;
 
@@ -49,7 +48,7 @@ import org.junit.jupiter.api.Tag;
  */
 
 @TestInstance(Lifecycle.PER_CLASS)
-@Disabled("Temporarily disabled — failing in perc-system test run")
+// ARCHIVED by #9372 (batch 3): live-server Cactus test, preserved outside the compiled test tree.
 public class PSSearchQueryTest
    implements IPSServerBasedJunitTest
 {

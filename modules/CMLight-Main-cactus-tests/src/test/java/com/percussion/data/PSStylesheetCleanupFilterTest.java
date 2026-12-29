@@ -16,113 +16,93 @@
  */
 package com.percussion.data;
 
-
-import com.percussion.xml.PSXmlDocumentBuilder;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Tag;
-import org.w3c.dom.Document;
-
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
-
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.xml.PSXmlDocumentBuilder;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.w3c.dom.Document;
+
 /**
- *  Test class used to test methods in <code>PSStylesheetCleanupFilter</code>
+ * Test class used to test methods in {@code PSStylesheetCleanupFilter}.
+ *
+ * <p>Adjudicated under #9372 (parent #4530, batch 3). The original test called {@code
+ * PSStylesheetCleanupFilter.getInstance()}, which resolves {@code
+ * rxconfig/Server/stylesheetCleanupFilter.xml} under {@code PSServer.getRxDir()} and fails in a
+ * standalone Surefire run with no installed CMS root. The restored test writes the same filter XML
+ * to a temporary file, initializes the singleton through the public {@code getInstance(File)}
+ * overload, and reloads the same rules per test through the package-protected {@code fromXml}
+ * hook so results are independent of singleton initialization order.
  */
+public class PSStylesheetCleanupFilterTest {
 
-@Disabled("Temporarily disabled — failing in perc-system test run")
-public class PSStylesheetCleanupFilterTest{
+  @TempDir static Path tempDir;
 
-   public PSStylesheetCleanupFilterTest()
-   {
-   }
+  private static PSStylesheetCleanupFilter m_filter;
 
-   @BeforeAll
-   public static  void setupFilter() throws Exception
-   {
-      initFilter();
-   }
+  @BeforeAll
+  public static void initFilter() throws Exception {
+    Path filterFile = tempDir.resolve("stylesheetCleanupFilter.xml");
+    Files.writeString(filterFile, FILTER_XML, StandardCharsets.UTF_8);
+    m_filter = PSStylesheetCleanupFilter.getInstance(filterFile.toFile());
+  }
 
-   @Test
-   public void testIsNSDeclarationAllowed()
-   {
-      assertTrue(
-         !m_filter.isNSDeclarationAllowed("jsp","http://java.sun.com/jsp"));
-      assertTrue(
-         m_filter.isNSDeclarationAllowed("", "http://www.w3.org/1999/xhtml"));
-      assertTrue(
-         !m_filter.isNSDeclarationAllowed("", "http://www.w3.org/1999/foo"));
-   }
+  @BeforeEach
+  public void loadRules() throws Exception {
+    try (ByteArrayInputStream bis =
+        new ByteArrayInputStream(FILTER_XML.getBytes(StandardCharsets.UTF_8))) {
+      Document doc = PSXmlDocumentBuilder.createXmlDocument(bis, false);
+      m_filter.fromXml(doc.getDocumentElement());
+    }
+  }
 
-   @Test
-   public void testIsNSAttributeAllowed()
-   {
-      assertTrue(m_filter.isNSAttributeAllowed("","foo"));
-      assertTrue(m_filter.isNSAttributeAllowed("xml", "lang"));
-      assertTrue(m_filter.isNSAttributeAllowed("xml", "space"));
-      assertTrue(!m_filter.isNSAttributeAllowed("xml", "bar"));
-      assertTrue(!m_filter.isNSAttributeAllowed("x", "foo"));
-      assertTrue(m_filter.isNSAttributeAllowed("jsp", "page"));
-   }
+  @Test
+  public void testIsNSDeclarationAllowed() {
+    assertFalse(m_filter.isNSDeclarationAllowed("jsp", "http://java.sun.com/jsp"));
+    assertTrue(m_filter.isNSDeclarationAllowed("", "http://www.w3.org/1999/xhtml"));
+    assertFalse(m_filter.isNSDeclarationAllowed("", "http://www.w3.org/1999/foo"));
+  }
 
-   @Test
-   public void testIsNSElementAllowed()
-   {
-      assertTrue(m_filter.isNSElementAllowed("","foo"));
-      assertTrue(!m_filter.isNSElementAllowed("xml", "bar"));
-      assertTrue(!m_filter.isNSElementAllowed("x", "foo"));
-      assertTrue(m_filter.isNSElementAllowed("jsp", "include"));
-   }
+  @Test
+  public void testIsNSAttributeAllowed() {
+    assertTrue(m_filter.isNSAttributeAllowed("", "foo"));
+    assertTrue(m_filter.isNSAttributeAllowed("xml", "lang"));
+    assertTrue(m_filter.isNSAttributeAllowed("xml", "space"));
+    assertFalse(m_filter.isNSAttributeAllowed("xml", "bar"));
+    assertFalse(m_filter.isNSAttributeAllowed("x", "foo"));
+    assertTrue(m_filter.isNSAttributeAllowed("jsp", "page"));
+  }
 
+  @Test
+  public void testIsNSElementAllowed() {
+    assertTrue(m_filter.isNSElementAllowed("", "foo"));
+    assertFalse(m_filter.isNSElementAllowed("xml", "bar"));
+    assertFalse(m_filter.isNSElementAllowed("x", "foo"));
+    assertTrue(m_filter.isNSElementAllowed("jsp", "include"));
+  }
 
-   /**
-    * Creates the <code>PSStylesheetCleanupFilter<code> object to be used
-    * by the tests.
-    * @throws Exception on IO error
-    */
-   private static void initFilter() throws Exception
-   {
-
-      try(ByteArrayInputStream bis = new ByteArrayInputStream(FILTER_XML.getBytes(StandardCharsets.UTF_8)))
-      {
-         instance = new PSStylesheetCleanupFilterTest();
-         Document doc = PSXmlDocumentBuilder.createXmlDocument(bis, false);
-         instance.m_filter =
-             PSStylesheetCleanupFilter.getInstance();
-         instance.m_filter.fromXml(doc.getDocumentElement());
-
-      }
-   }
-
-   static PSStylesheetCleanupFilterTest instance;
-   /**
-    * The filter that will be used by the tests. Initialized in
-    * {@link #initFilter()} which is called by {@link #setUp()}.
-    * Should not be <code>null</code> after that.
-    */
-   private PSStylesheetCleanupFilter m_filter;
-
-   /**
-    *  Test xml filter
-    */
-   private static final String FILTER_XML =
-      "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>" +
-      "<stylesheetCleanupFilter>" +
-         "<allowedNamespace name=\"\" declAllowed=\"true \" declValue=\"*xhtml*\">" +
-            "<allowedElement name=\"*\"/>" +
-            "<allowedAttribute name=\"*\"/>" +
-         "</allowedNamespace>" +
-         "<allowedNamespace name=\"xml\" declAllowed=\"false \">" +
-            "<allowedAttribute name=\"lang\"/>" +
-            "<allowedAttribute name=\"space\"/>" +
-         "</allowedNamespace>" +
-         "<allowedNamespace name=\"jsp\" declAllowed=\"false \">" +
-            "<allowedElement name=\"*\"/>" +
-            "<allowedAttribute name=\"*\"/>" +
-         "</allowedNamespace>" +
-      "</stylesheetCleanupFilter>";
-
+  /** Test xml filter. */
+  private static final String FILTER_XML =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>"
+          + "<stylesheetCleanupFilter>"
+          + "<allowedNamespace name=\"\" declAllowed=\"true \" declValue=\"*xhtml*\">"
+          + "<allowedElement name=\"*\"/>"
+          + "<allowedAttribute name=\"*\"/>"
+          + "</allowedNamespace>"
+          + "<allowedNamespace name=\"xml\" declAllowed=\"false \">"
+          + "<allowedAttribute name=\"lang\"/>"
+          + "<allowedAttribute name=\"space\"/>"
+          + "</allowedNamespace>"
+          + "<allowedNamespace name=\"jsp\" declAllowed=\"false \">"
+          + "<allowedElement name=\"*\"/>"
+          + "<allowedAttribute name=\"*\"/>"
+          + "</allowedNamespace>"
+          + "</stylesheetCleanupFilter>";
 }
