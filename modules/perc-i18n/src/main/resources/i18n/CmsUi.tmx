@@ -37061,6 +37061,30 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="zh-tw"><seg>開啟 SSO Providers</seg></tuv>
       <tuv xml:lang="lou"><seg>Open SSO Providers</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.admin.authreadiness@Enabled SCIM provisioning bearer tokens expiring within 30 days or already expired are reported above. Open SSO Providers and use SCIM Provisioning to rotate or revoke tokens.">
+      <tuv xml:lang="en-us"><seg>Enabled SCIM provisioning bearer tokens expiring within 30 days or already expired are reported above. Open SSO Providers and use SCIM Provisioning to rotate or revoke tokens.</seg></tuv>
+      <tuv xml:lang="ar"><seg>تُبلَّغ أعلاه رموز bearer الممكّنة لتزويد SCIM التي تنتهي خلال 30 يومًا أو انتهت صلاحيتها. افتح SSO Providers واستخدم SCIM Provisioning لتدوير الرموز أو إبطالها.</seg></tuv>
+      <tuv xml:lang="bn"><seg>30 দিনের মধ্যে মেয়াদ শেষ হওয়া বা ইতিমধ্যে মেয়াদোত্তীর্ণ সক্ষম SCIM প্রভিশনিং bearer টোকেন উপরে জানানো হয়েছে। টোকেন রোটেট বা প্রত্যাহার করতে SSO Providers খুলে SCIM Provisioning ব্যবহার করুন।</seg></tuv>
+      <tuv xml:lang="de"><seg>Aktivierte SCIM-Provisioning-Bearer-Tokens, die innerhalb von 30 Tagen ablaufen oder bereits abgelaufen sind, werden oben gemeldet. Öffnen Sie SSO Providers und verwenden Sie SCIM Provisioning, um Tokens zu rotieren oder zu widerrufen.</seg></tuv>
+      <tuv xml:lang="es"><seg>Los tokens bearer de aprovisionamiento SCIM habilitados que caducan en 30 días o ya han caducado se muestran arriba. Abra SSO Providers y use SCIM Provisioning para rotar o revocar tokens.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Les jetons bearer d’approvisionnement SCIM activés qui expirent dans les 30 jours ou qui sont déjà expirés sont signalés ci-dessus. Ouvrez SSO Providers et utilisez SCIM Provisioning pour renouveler ou révoquer les jetons.</seg></tuv>
+      <tuv xml:lang="he"><seg>טוקני bearer של הקצאת SCIM מופעלים שפגים בתוך 30 יום או שכבר פג תוקפם מדווחים לעיל. פתחו את SSO Providers והשתמשו ב-SCIM Provisioning כדי לסובב או לבטל טוקנים.</seg></tuv>
+      <tuv xml:lang="hi"><seg>30 दिनों के भीतर समाप्त होने वाले या पहले से समाप्त सक्षम SCIM प्रावधान bearer टोकन ऊपर रिपोर्ट किए गए हैं। टोकन रोटेट या निरस्त करने के लिए SSO Providers खोलें और SCIM Provisioning का उपयोग करें।</seg></tuv>
+      <tuv xml:lang="it"><seg>I token bearer di provisioning SCIM abilitati in scadenza entro 30 giorni o già scaduti sono segnalati sopra. Apri SSO Providers e usa SCIM Provisioning per ruotare o revocare i token.</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>30 日以内に期限切れになる、またはすでに期限切れの有効な SCIM プロビジョニング bearer トークンが上記に報告されています。トークンをローテーションまたは失効するには、SSO Providers を開いて SCIM Provisioning を使用してください。</seg></tuv>
+      <tuv xml:lang="nb"><seg>Aktiverte bearer-tokener for SCIM-klargjøring som utløper innen 30 dager eller allerede er utløpt, rapporteres ovenfor. Åpne SSO Providers og bruk SCIM Provisioning for å rotere eller tilbakekalle tokener.</seg></tuv>
+      <tuv xml:lang="nl"><seg>Ingeschakelde bearer-tokens voor SCIM-provisionering die binnen 30 dagen verlopen of al zijn verlopen, worden hierboven gemeld. Open SSO Providers en gebruik SCIM Provisioning om tokens te roteren of in te trekken.</seg></tuv>
+      <tuv xml:lang="pl"><seg>Włączone tokeny bearer do aprowizacji SCIM wygasające w ciągu 30 dni lub już wygasłe są zgłaszane powyżej. Otwórz SSO Providers i użyj SCIM Provisioning, aby obrócić lub odwołać tokeny.</seg></tuv>
+      <tuv xml:lang="pt"><seg>Os tokens bearer de provisionamento SCIM ativados que expiram em 30 dias ou já expiraram são relatados acima. Abra SSO Providers e use SCIM Provisioning para rotacionar ou revogar tokens.</seg></tuv>
+      <tuv xml:lang="ru"><seg>Включённые bearer-токены подготовки SCIM, истекающие в течение 30 дней или уже истёкшие, указаны выше. Откройте SSO Providers и используйте SCIM Provisioning, чтобы обновить или отозвать токены.</seg></tuv>
+      <tuv xml:lang="sv"><seg>Aktiverade bearer-token för SCIM-etablering som löper ut inom 30 dagar eller redan har löpt ut rapporteras ovan. Öppna SSO Providers och använd SCIM Provisioning för att rotera eller återkalla token.</seg></tuv>
+      <tuv xml:lang="te"><seg>30 రోజుల్లోపు గడువు ముగిసే లేదా ఇప్పటికే గడువు ముగిసిన ప్రారంభించిన SCIM ప్రావిజనింగ్ bearer టోకెన్‌లు పైన నివేదించబడ్డాయి. టోకెన్‌లను రొటేట్ చేయడానికి లేదా రద్దు చేయడానికి SSO Providers తెరిచి SCIM Provisioning ఉపయోగించండి.</seg></tuv>
+      <tuv xml:lang="tr"><seg>30 gün içinde süresi dolacak veya zaten süresi dolmuş etkin SCIM sağlama bearer belirteçleri yukarıda bildirilmektedir. Belirteçleri döndürmek veya iptal etmek için SSO Providers'ı açın ve SCIM Provisioning'i kullanın.</seg></tuv>
+      <tuv xml:lang="uk"><seg>Увімкнені bearer-токени підготовки SCIM, термін дії яких спливає протягом 30 днів або вже сплив, наведено вище. Відкрийте SSO Providers і використайте SCIM Provisioning, щоб оновити або відкликати токени.</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>30 天内到期或已经到期的已启用 SCIM 预配 bearer 令牌见上。打开 SSO Providers 并使用 SCIM Provisioning 轮换或吊销令牌。</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>30 天內到期或已經到期的已啟用 SCIM 佈建 bearer 權杖見上。開啟 SSO Providers 並使用 SCIM Provisioning 輪換或撤銷權杖。</seg></tuv>
+      <tuv xml:lang="lou"><seg>Enabled SCIM provisioning bearer tokens expiring within 30 days or already expired are reported above. Open SSO Providers and use SCIM Provisioning to rotate or revoke tokens.</seg></tuv>
+    </tu>
     <tu tuid="perc.ui.users@Are you sure you want to delete user &quot;{0}&quot;?">
       <tuv xml:lang="en-us"><seg>Are you sure you want to delete user "{0}"?</seg></tuv>
       <tuv xml:lang="ar"><seg>هل أنت متأكد من حذف المستخدم "{0}"؟</seg></tuv>

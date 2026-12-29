@@ -34,4 +34,19 @@ public interface IPSAuthReadinessService {
       List<PSSsoProviderReadinessInput> providers, Instant now) {
     return List.of();
   }
+
+  /**
+   * Evaluates SCIM provisioning bearer token expiry health (#9433): an enabled SCIM configuration
+   * with a token that is expired (or carries an unparseable expiry) is FAIL; a token expiring
+   * within 30 days — including a migrated previous-overlap grace token whose deadline closes in
+   * that window — is WARN. Disabled provisioning, no configured tokens, and tokens that never
+   * expire are PASS. The supplied snapshot is secret-free (expiry instants and counts only; no
+   * token material or hashes). The default implementation returns no checks so existing stubs keep
+   * compiling; the production service overrides it and the sitemanage adaptor appends the check to
+   * the readiness report.
+   */
+  default List<PSAuthInfraCheck> evaluateScimHealth(
+      PSScimProvisioningReadinessInput input, Instant now) {
+    return List.of();
+  }
 }

@@ -164,6 +164,15 @@ describe("AuthReadinessPanel", () => {
         summary: "OIDC IdP (oidc-idp): missing issuer, jwksUri",
         remediation: "Open SSO Providers and set the missing values.",
       },
+      {
+        code: "SSO_SCIM_TOKEN",
+        label: "SCIM Bearer Token Expiry",
+        status: "WARN",
+        summary:
+          "1 configured SCIM bearer token(s) expiring within 30 days (earliest expiry 2027-01-05T12:00:00Z)",
+        remediation:
+          "Open SSO Providers and use SCIM Provisioning to rotate the expiring token(s).",
+      },
     ];
     vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(report);
     const onOpenSsoConfig = vi.fn();
@@ -174,13 +183,44 @@ describe("AuthReadinessPanel", () => {
       expect(screen.getByTestId("auth-infra-row-SSO_SAML_CERTIFICATE")).toBeDefined();
     });
     expect(screen.getByTestId("auth-infra-row-SSO_OIDC_CONFIGURATION")).toBeDefined();
+    expect(screen.getByTestId("auth-infra-row-SSO_SCIM_TOKEN")).toBeDefined();
     expect(screen.getByTestId("auth-readiness-sso-health")).toBeDefined();
     // Fallback label from the catalog key split renders the localized hint text.
     expect(screen.getByTestId("auth-readiness-sso-hint").textContent).toContain(
       "SSO Providers",
     );
+    expect(screen.getByTestId("auth-readiness-scim-hint").textContent).toContain(
+      "SCIM Provisioning",
+    );
     fireEvent.click(screen.getByTestId("auth-readiness-sso-open"));
     expect(onOpenSsoConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the SCIM token health hint when only the SCIM check is present (#9433)", async () => {
+    const report = sampleReport();
+    report.infraChecks = [
+      {
+        code: "SSO_SCIM_TOKEN",
+        label: "SCIM Bearer Token Expiry",
+        status: "FAIL",
+        summary: "1 of 1 configured SCIM bearer token(s) expired (latest expiry 2026-12-01T00:00:00Z)",
+        remediation:
+          "Open SSO Providers and use SCIM Provisioning to rotate the expired token(s).",
+      },
+    ];
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(report);
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-infra-row-SSO_SCIM_TOKEN")).toBeDefined();
+    });
+    expect(screen.getByTestId("auth-readiness-sso-health")).toBeDefined();
+    expect(screen.getByTestId("auth-readiness-scim-hint").textContent).toContain(
+      "SCIM Provisioning",
+    );
+    // Without shell wiring the Open SSO Providers action is omitted.
+    expect(screen.queryByTestId("auth-readiness-sso-open")).toBeNull();
   });
 
   it("sends test auth email and displays status feedback", async () => {

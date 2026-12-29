@@ -54,7 +54,9 @@ import com.percussion.services.auth.readiness.IPSAuthReadinessService;
 import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
+import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
+import com.percussion.services.auth.readiness.impl.PSAuthReadinessService;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryIssueResult;
 import com.percussion.user.data.PSUser;
@@ -614,6 +616,198 @@ class AuthReadinessAdaptorTest {
     assertEquals(1, captor.getValue().size());
     assertEquals("saml-idp", captor.getValue().get(0).getProviderId());
     assertTrue(captor.getValue().get(0).getCertificateNotAfter().get(0) == null);
+  }
+
+  @Test
+  void scimSnapshotProjectsExpiryStateWithoutTokenMaterial() {
+    String future = "2027-02-01T00:00:00Z";
+    ScimConfigStore.Token primary =
+        new ScimConfigStore.Token(
+            "tok-1",
+            "IdP token",
+            List.of("users:read"),
+            "deadbeefhash",
+            "2026-12-01T00:00:00Z",
+            future,
+            null);
+    ScimConfigStore.Token neverExpires =
+        new ScimConfigStore.Token(
+            "tok-2",
+            "Never expires",
+            List.of("groups:read"),
+            "cafebabehash",
+            "2026-12-01T00:00:00Z",
+            null,
+            null);
+    ScimConfigStore.Token overlap =
+        new ScimConfigStore.Token(
+            ScimConfigStore.LEGACY_PREVIOUS_TOKEN_ID,
+            ScimConfigStore.LEGACY_PREVIOUS_TOKEN_NAME,
+            List.of("users:read"),
+            "overlaphash",
+            null,
+            "2026-12-31T00:00:00Z",
+            null);
+    ScimConfigStore.Token corrupt =
+        new ScimConfigStore.Token(
+            "tok-4",
+            "Corrupt expiry",
+            List.of("users:read"),
+            "corrupthash",
+            null,
+            "not-a-date",
+            null);
+
+    PSScimProvisioningReadinessInput input =
+        AuthReadinessAdaptor.toScimReadinessInput(
+            new ScimConfigStore.Config(
+                true, List.of(primary, neverExpires, overlap, corrupt)));
+
+    assertTrue(input.isEnabled());
+    assertTrue(input.isTokenConfigured());
+    assertEquals(4, input.getTokens().size());
+    assertEquals(Instant.parse(future), input.getTokens().get(0).expiresAt());
+    assertFalse(input.getTokens().get(0).overlapGrace());
+    assertFalse(input.getTokens().get(0).unparseableExpiry());
+    assertTrue(input.getTokens().get(1).expiresAt() == null);
+    assertTrue(input.getTokens().get(2).overlapGrace());
+    assertEquals(Instant.parse("2026-12-31T00:00:00Z"), input.getTokens().get(2).expiresAt());
+    assertTrue(input.getTokens().get(3).unparseableExpiry());
+    assertTrue(input.getTokens().get(3).expiresAt() == null);
+
+    // Null and disabled configurations project onto the disabled snapshot.
+    assertFalse(AuthReadinessAdaptor.toScimReadinessInput(null).isEnabled());
+    assertFalse(
+        AuthReadinessAdaptor.toScimReadinessInput(
+                new ScimConfigStore.Config(false, List.of()))
+            .isEnabled());
+  }
+
+  @Test
+  void scimHealthSummaryCarriesCountsAndInstantsNeverTokenMaterial() {
+    IPSAuthReadinessService service =
+        new PSAuthReadinessService(
+            mock(IPSAuthMailService.class), mock(IPSAuthSecurityDao.class));
+    ScimConfigStore.Config config =
+        new ScimConfigStore.Config(
+            true,
+            List.of(
+                new ScimConfigStore.Token(
+                    "secret-token-id",
+                    "prod-idp-token",
+                    List.of("users:read"),
+                    "deadbeefcafebabehash",
+                    "2026-12-01T00:00:00Z",
+                    "2026-12-31T00:00:00Z",
+                    null)));
+    PSScimProvisioningReadinessInput snapshot =
+        AuthReadinessAdaptor.toScimReadinessInput(config);
+
+    List<PSAuthInfraCheck> checks =
+        service.evaluateScimHealth(snapshot, Instant.parse("2026-12-15T00:00:00Z"));
+
+    assertEquals(1, checks.size());
+    PSAuthInfraCheck check = checks.get(0);
+    assertEquals("SSO_SCIM_TOKEN", check.getCode());
+    assertEquals(PSAuthCheckStatus.WARN, check.getStatus());
+    assertTrue(check.getSummary().contains("2026-12-31T00:00:00Z"));
+    assertFalse(check.getSummary().contains("deadbeefcafebabehash"));
+    assertFalse(check.getSummary().contains("prod-idp-token"));
+    assertFalse(check.getSummary().contains("secret-token-id"));
+    assertFalse(check.getRemediation().contains("deadbeef"));
+  }
+
+  @Test
+  void readinessReportAppendsScimHealthCheckAndDegradesWhenSnapshotFails() throws Exception {
+    IPSAuthReadinessService readiness = mock(IPSAuthReadinessService.class);
+    when(readiness.evaluateInfrastructure()).thenReturn(sampleInfra(PSAuthCheckStatus.PASS));
+    PSAuthInfraCheck scimWarn =
+        new PSAuthInfraCheck(
+            "SSO_SCIM_TOKEN",
+            "SCIM Bearer Token Expiry",
+            PSAuthCheckStatus.WARN,
+            "1 configured SCIM bearer token(s) expiring within 30 days (earliest expiry 2026-12-31T00:00:00Z)",
+            "Open SSO Providers and use SCIM Provisioning to rotate the expiring token(s).");
+    when(readiness.evaluateScimHealth(
+            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        .thenReturn(List.of(scimWarn));
+
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    PSUserList list = new PSUserList();
+    list.setUsers(List.of("readyUser"));
+    when(users.getUsers()).thenReturn(list);
+    when(users.find("readyUser"))
+        .thenReturn(makeUser("readyUser", PSUserProviderType.INTERNAL, "ready@example.com"));
+    PSAccountSecurity readySec = new PSAccountSecurity();
+    readySec.setUserName("readyUser");
+    readySec.setEmailNormalized("ready@example.com");
+    readySec.setEmailVerified(true);
+    readySec.setMfaEnrollmentState(PSAccountSecurity.MFA_STATE_ENROLLED);
+    when(dao.findAllAccountSecurity()).thenReturn(List.of(readySec));
+    when(dao.countActiveTotpByUsers()).thenReturn(Map.of("readyUser", 1));
+    when(dao.countActivePasskeysByUsers()).thenReturn(Map.of());
+    when(dao.countUnusedRecoveryCodesByUsers()).thenReturn(Map.of("readyUser", 10));
+
+    AuthReadinessAdaptor adaptor =
+        new AuthReadinessAdaptor(
+            readiness,
+            mock(IPSAuthMailService.class),
+            dao,
+            users,
+            () -> List.of("Admin"),
+            () -> "admin1");
+    adaptor.setScimConfigSupplier(
+        () ->
+            new ScimConfigStore.Config(
+                true,
+                List.of(
+                    new ScimConfigStore.Token(
+                        "tok-1",
+                        "IdP token",
+                        List.of("users:read"),
+                        "hidden-token-hash",
+                        "2026-12-01T00:00:00Z",
+                        "2026-12-31T00:00:00Z",
+                        null))));
+
+    AuthReadinessReport report = adaptor.getReadinessReport();
+    assertEquals("WARN", report.getOverallStatus());
+    assertTrue(
+        report.getInfraChecks().stream()
+            .anyMatch(
+                c ->
+                    "SSO_SCIM_TOKEN".equals(c.getCode())
+                        && "WARN".equals(c.getStatus())
+                        && c.getSummary().contains("expiring within 30 days")));
+
+    org.mockito.ArgumentCaptor<PSScimProvisioningReadinessInput> captor =
+        org.mockito.ArgumentCaptor.forClass(PSScimProvisioningReadinessInput.class);
+    verify(readiness)
+        .evaluateScimHealth(captor.capture(), org.mockito.ArgumentMatchers.any());
+    PSScimProvisioningReadinessInput snapshot = captor.getValue();
+    assertTrue(snapshot.isEnabled());
+    assertTrue(snapshot.isTokenConfigured());
+    assertEquals(1, snapshot.getTokens().size());
+    assertEquals(
+        Instant.parse("2026-12-31T00:00:00Z"), snapshot.getTokens().get(0).expiresAt());
+
+    // Registry snapshot failure degrades to no SCIM check instead of failing the report.
+    AuthReadinessAdaptor degradedAdaptor =
+        new AuthReadinessAdaptor(
+            readiness,
+            mock(IPSAuthMailService.class),
+            dao,
+            users,
+            () -> List.of("Admin"),
+            () -> "admin1");
+    degradedAdaptor.setScimConfigSupplier(
+        () -> {
+          throw new IllegalStateException("SCIM registry unreadable");
+        });
+    AuthReadinessReport degraded = degradedAdaptor.getReadinessReport();
+    assertFalse(
+        degraded.getInfraChecks().stream().anyMatch(c -> "SSO_SCIM_TOKEN".equals(c.getCode())));
   }
 
   @Test
