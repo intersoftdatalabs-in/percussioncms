@@ -110,7 +110,11 @@ import type {
 } from "../api/contentExplorer/types";
 import { getContentTypeDetail } from "../api/developer/contentTypesApi";
 import { listKeywords } from "../api/developer/keywordsApi";
-import type { ContentTypeFieldSummary, KeywordSummary } from "../api/developer/types";
+import type {
+  ContentTypeFieldSummary,
+  KeywordSummary,
+  LocaleSummary,
+} from "../api/developer/types";
 import { ContentBrowser } from "../contentBrowser/ContentBrowser";
 import {
   dispatchAction,
@@ -211,6 +215,14 @@ import { EditorWorkflowHistoryPanel } from "../editor/EditorWorkflowHistoryPanel
 import { EditorPublishNowDialog } from "../editor/EditorPublishNowDialog";
 import { EditorScheduledTransitionsPanel } from "../editor/EditorScheduledTransitionsPanel";
 import { EditorWorkflowPanel } from "../editor/EditorWorkflowPanel";
+import { TranslationsPanel } from "../contentExplorer/TranslationsPanel";
+import {
+  createTranslations,
+  listItemTranslationVariants,
+  type CreateTranslationsResult,
+  type ItemTranslationVariants,
+} from "../api/contentExplorer/translationsApi";
+import { listLocales } from "../api/developer/localesApi";
 import { resolveApproveRejectTriggers } from "../editor/editorApproveReject";
 import {
   approveEditorItemToIncrementalQueue,
@@ -522,6 +534,18 @@ function defaultLoadRevisions(contentId: number): Promise<ItemRevisionsSummary> 
   return fetchItemRevisions(String(contentId));
 }
 
+/**
+ * Default locale-catalog loader for the translations panel (#9403, mirrors
+ * EditorHost): translation targets only — system-only locales are excluded
+ * server-side and TranslationsPanel additionally skips
+ * {@code contentUsable === false} rows (#6387). A named default (not an
+ * inline arrow) keeps the loader identity stable across host re-renders so
+ * the panel does not refetch the catalog on every keystroke.
+ */
+function defaultLoadTranslationLocales(): Promise<LocaleSummary[]> {
+  return listLocales({ contentUsableOnly: true });
+}
+
 export interface AssemblyHostProps {
   fetchPreview?: (
     contentId: number,
@@ -657,6 +681,17 @@ export interface AssemblyHostProps {
    * page item. Undefined resolves {@code fetchPageSiteImpact} in the panel.
    */
   loadSiteImpact?: (itemId: string) => Promise<PageSiteImpact>;
+  /**
+   * Translations panel seams (#9403, mirrors EditorHost): variant list,
+   * content-usable locale catalog, and create-variant POST for the shared
+   * TranslationsPanel. Undefined resolves the public REST defaults.
+   */
+  loadTranslationVariants?: (itemId: string) => Promise<ItemTranslationVariants>;
+  loadTranslationLocales?: () => Promise<LocaleSummary[]>;
+  createTranslationVariants?: (body: {
+    itemIds: number[];
+    locales?: string[];
+  }) => Promise<CreateTranslationsResult>;
   /**
    * Incremental-queue action seams (#9321, mirrors EditorHost #5124/#5161/
    * #5162): approve, unapprove, or remove the open page/asset.
@@ -1237,6 +1272,9 @@ export function AssemblyHost({
   loadRelatedLocal,
   loadRelatedFolder,
   loadSiteImpact,
+  loadTranslationVariants = listItemTranslationVariants,
+  loadTranslationLocales = defaultLoadTranslationLocales,
+  createTranslationVariants = createTranslations,
   approveIncremental = approveEditorItemToIncrementalQueue,
   unapproveIncremental = unapproveEditorItemOnIncrementalQueue,
   removeIncremental = removeEditorItemFromIncrementalQueue,
@@ -1487,6 +1525,25 @@ export function AssemblyHost({
   );
   /** Bumped per item so late lifecycle responses never land on the next item. */
   const lifecycleGenRef = useRef(0);
+  /**
+   * Per-create lifecycle epochs for translation creates (#9471, #9503):
+   * each epoch + item pair is captured BEFORE its own create POST starts
+   * and stored keyed by that create's resolved result object.
+   * TranslationsPanel awaits the create seam and only then fires onCreated
+   * with the same result object, so onCreated consumes exactly its own
+   * create's capture — overlapping creates (a create on item A still in
+   * flight while the author switches to B and creates there) can never
+   * validate against each other's epoch. An epoch read inside onCreated
+   * would already be post-POST (#9368 pattern); a shared single slot let
+   * B's capture overwrite A's, so A's late landing validated as fresh and
+   * reached the discard guard on B's drafts (#9503). Entries are consumed
+   * on use (a per-result queue tolerates a seam resolving overlapping
+   * creates with the same result object; consumption order matches
+   * completion/onCreated order), and a missing entry drops the landing.
+   */
+  const translationCreateEpochsRef = useRef<
+    Map<CreateTranslationsResult, Array<{ gen: number; itemId: string }>>
+  >(new Map());
   const renameSyncedForRef = useRef<string | null>(null);
   const copyToFolderButtonRef = useRef<HTMLButtonElement | null>(null);
   const recycleErrorRef = useRef<HTMLDivElement | null>(null);
@@ -1944,6 +2001,16 @@ export function AssemblyHost({
    */
   const [slotCanvasVersion, setSlotCanvasVersion] = useState(0);
   const [siteImpactOpen, setSiteImpactOpen] = useState(false);
+  /**
+   * Translations panel section (#9403, mirrors EditorHost's mount of the
+   * shared TranslationsPanel): collapsed behind a workflow-bar toggle and
+   * loads only when opened. Reset on item change like the other companion
+   * panels so a variant switch never leaves the previous item's panel open.
+   */
+  const [translationsOpen, setTranslationsOpen] = useState(false);
+  useEffect(() => {
+    setTranslationsOpen(false);
+  }, [contentId]);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleSaving, setScheduleSaving] = useState(false);
@@ -2827,13 +2894,16 @@ export function AssemblyHost({
    * the assembly edit session: delegation is edit-only (hidden in
    * Preview only), workflow history is viewable in edit and view, site
    * impact is page-only, and related content lists in every mode while
-   * its mutations follow Preview only (read-only there).
+   * its mutations follow Preview only (read-only there). Translations
+   * (#9403) mirror EditorHost: available in every mode once the payload
+   * loads; opening a variant keeps the current assembly mode.
    */
   const showDelegation = contentId != null && !previewOnly;
   const showWorkflowHistory =
     contentId != null && canViewWorkflowHistoryFromEditor("edit");
   const showSiteImpact = contentId != null && isPageMetadata;
   const showRelatedContent = contentId != null && fieldPayload != null;
+  const showTranslations = contentId != null && fieldPayload != null;
   /**
    * Item lifecycle controls (#9368) mirror EditorHost: edit session only
    * (hidden while Preview only maps to the read-only view mode), after the
@@ -7226,6 +7296,29 @@ export function AssemblyHost({
     setSearchParams(assemblySwitchItemParams(params, nextId));
   }
 
+  /**
+   * Switch to a translation variant (#9403): opening an existing locale
+   * copy or landing on the single newly created copy (EditorHost parity).
+   * Unsaved session edits go through the same discard guard as copy
+   * landings, and a confirmation resolved after navigating to another item
+   * is dropped as stale (epoch + live item id), so it can never switch away
+   * from under the item the author is now editing.
+   */
+  async function switchToTranslationVariant(nextId: number): Promise<void> {
+    if (!nextId || contentId == null || nextId === contentId) {
+      return;
+    }
+    const gen = lifecycleGenRef.current;
+    const itemId = String(contentId);
+    if (
+      !(await confirmDiscardForLeave()) ||
+      lifecycleRequestStale(gen, itemId)
+    ) {
+      return;
+    }
+    switchOpenItem(nextId);
+  }
+
   function openExplorerOrNavigate(href: string): void {
     (openExplorer ?? ((next: string) => navigate(next)))(href);
   }
@@ -8700,6 +8793,19 @@ export function AssemblyHost({
             )}
           </button>
         ) : null}
+        {showTranslations ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-translations-toggle"
+            aria-expanded={translationsOpen}
+            aria-controls="assembly-translations-panel"
+            disabled={loading || fieldPayload == null}
+            onClick={() => setTranslationsOpen((open) => !open)}
+          >
+            {message(EXPLORER_MSG.TRANSLATIONS_TITLE)}
+          </button>
+        ) : null}
         {showRestore ? (
           <button
             type="button"
@@ -8955,6 +9061,76 @@ export function AssemblyHost({
           <EditorSiteImpactPanel
             itemId={String(contentId)}
             loadSiteImpact={loadSiteImpact}
+          />
+        </section>
+      ) : null}
+      {showTranslations && translationsOpen ? (
+        <section
+          className={styles.companionPanel}
+          id="assembly-translations-panel"
+          data-testid="assembly-translations-section"
+        >
+          <TranslationsPanel
+            itemId={String(contentId)}
+            loadVariants={loadTranslationVariants}
+            loadLocaleCatalog={loadTranslationLocales}
+            createVariants={async (body) => {
+              // Capture the lifecycle epoch + live item BEFORE the POST
+              // (#9471): onCreated fires after this seam resolves, so only
+              // a pre-POST capture can tell a create that completed after
+              // unmount/item navigation (epoch bumped, #9368) from one that
+              // completed while this item was still open. The capture is a
+              // per-invocation local, keyed below by THIS create's result,
+              // so an overlapping create on another item cannot overwrite
+              // it (#9503).
+              const createEpoch = {
+                gen: lifecycleGenRef.current,
+                itemId: activeContentIdRef.current ?? "",
+              };
+              const result = await createTranslationVariants(body);
+              const pending =
+                translationCreateEpochsRef.current.get(result) ?? [];
+              pending.push(createEpoch);
+              translationCreateEpochsRef.current.set(result, pending);
+              return result;
+            }}
+            onOpenVariant={(nextId) => {
+              void switchToTranslationVariant(nextId);
+            }}
+            onCreated={(result) => {
+              // Consume only THIS create's pre-POST capture (#9503): the
+              // seam keyed it by this result object, so a late landing from
+              // an earlier item validates against its own (now stale)
+              // epoch — never the current item's — and is dropped BEFORE
+              // switchToTranslationVariant can prompt/discard on the
+              // current item's drafts. No entry means no seam call owned
+              // this landing; drop rather than guess.
+              const pending =
+                translationCreateEpochsRef.current.get(result);
+              const createEpoch = pending?.shift();
+              if (pending != null && pending.length === 0) {
+                translationCreateEpochsRef.current.delete(result);
+              }
+              // Single-created landing (EditorHost parity): only an
+              // exactly-one result switches; multi-create stays on the
+              // refreshed variant list.
+              const created = result.created ?? [];
+              if (created.length !== 1 || !created[0]?.contentId) {
+                return;
+              }
+              // Drop a landing whose create completed after the host
+              // unmounted or moved to another item (#9471): the epoch was
+              // captured before the POST, so the unmount/item-change bump
+              // makes it stale here even though the live refs have since
+              // settled on fresh values.
+              if (
+                createEpoch == null ||
+                lifecycleRequestStale(createEpoch.gen, createEpoch.itemId)
+              ) {
+                return;
+              }
+              void switchToTranslationVariant(created[0].contentId);
+            }}
           />
         </section>
       ) : null}

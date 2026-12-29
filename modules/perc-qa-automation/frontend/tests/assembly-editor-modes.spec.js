@@ -2295,6 +2295,189 @@ test.describe("assembly host editor modes and unified session", () => {
   );
 
   test(
+    "visual editor Translations toggle opens variants, guards unsaved switches, and lands on created copies (#9403)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      await installAssemblyRoutes(page);
+      // TranslationsPanel parity (#9403): stateful variant reads echo the
+      // requested item; create-variant POST lands on locale copy 44.
+      const translationGets = [];
+      const translationPosts = [];
+      await page.route(
+        "**/rest/content-explorer/translations/**",
+        async (route) => {
+          const url = route.request().url();
+          const requested = url.split("/translations/").pop().split(/[?#/]/)[0];
+          translationGets.push(requested);
+          const sourceId = Number(requested) || 42;
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              itemId: sourceId,
+              locale: "en-us",
+              variants: [
+                { contentId: sourceId, locale: "en-us", role: "source" },
+                { contentId: 43, locale: "fr-fr", role: "translation" },
+              ],
+            }),
+          });
+        },
+      );
+      await page.route(
+        "**/rest/content-explorer/translations",
+        async (route) => {
+          translationPosts.push(route.request().postData() || "");
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              created: [
+                { contentId: 44, locale: "de-de", role: "translation" },
+              ],
+            }),
+          });
+        },
+      );
+      await page.route("**/services/locales**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([
+            { languageString: "en-us", label: "English", contentUsable: true },
+            { languageString: "fr-fr", label: "French", contentUsable: true },
+            { languageString: "de-de", label: "German", contentUsable: true },
+          ]),
+        });
+      });
+      // The created-copy landing (44) reads layout/style overrides like
+      // item 43; without a mock the real endpoint 500s on the fake id.
+      await page.route(
+        "**/rest/pages/44/layout-style-overrides",
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              id: "44",
+              name: "About",
+              siteName: "SiteA",
+              folderPath: "/About/",
+              templateName: "Generic",
+              body: [
+                {
+                  name: "Main",
+                  type: "PAGE",
+                  editable: true,
+                  widgets: [
+                    {
+                      id: "w44",
+                      name: "AboutOnly",
+                      type: "hero",
+                      editable: true,
+                    },
+                  ],
+                },
+              ],
+              head: "",
+            }),
+          });
+        },
+      );
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator(
+        '[data-testid="assembly-overlay-field-displaytitle"]',
+      );
+      await expect(title).toBeVisible({ timeout: 15_000 });
+
+      // Collapsed by default: no panel mounted and no variant read fired.
+      const toggle = page.locator('[data-testid="assembly-translations-toggle"]');
+      await expect(toggle).toBeEnabled();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(toggle).toHaveAttribute(
+        "aria-controls",
+        "assembly-translations-panel",
+      );
+      await expect(page.locator('[data-testid="translations-panel"]')).toHaveCount(0);
+      expect(translationGets).toHaveLength(0);
+
+      // Dirty the session: switching variants must ask before discarding.
+      await title.fill("Edited before translations switch");
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible({ timeout: 10_000 });
+
+      await toggle.click();
+      await expect(page.locator('[data-testid="translations-panel"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect(
+        page.locator('[data-testid="translations-current-locale-value"]'),
+      ).toContainText("en-us");
+      await expect(
+        page.locator('[data-testid="translations-variant-row-43"]'),
+      ).toBeVisible();
+      expect(translationGets).toContain("42");
+
+      // C5 Live Proof (#9403): committed copy under
+      // docs/ai-generated/proofs/issue-9403-translations-panel.png
+      await page.screenshot({
+        path: "test-results/live-proof-9403-assembly-translations-panel.png",
+        fullPage: true,
+      });
+
+      // Cancel keeps the item, the draft, and the panel session intact.
+      await page.locator('[data-testid="translations-open-variant-43"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-lifecycle-confirm"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="assembly-lifecycle-confirm-cancel"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("42");
+      await expect(title).toHaveValue("Edited before translations switch");
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible();
+
+      // Approve discards the draft and switches to the French copy; the
+      // translations section closes and resets for the new item.
+      await page.locator('[data-testid="translations-open-variant-43"]').click();
+      await page.locator('[data-testid="assembly-lifecycle-confirm-ok"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("43", { timeout: 10_000 });
+      await expect(page.locator('[data-testid="translations-panel"]')).toHaveCount(0);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+      // Create a German copy from item 43: the single-created landing
+      // switches the host to the new copy (44).
+      await toggle.click();
+      await expect(page.locator('[data-testid="translations-panel"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await page.locator('[data-testid="translations-locale-option-de-de"]').check();
+      await page.locator('[data-testid="translations-create-submit"]').click();
+      await expect.poll(() => translationPosts.length).toBe(1);
+      expect(translationPosts[0]).toContain('"de-de"');
+      await expect(page).toHaveURL(/contentId=44/, { timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("44");
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
     "Layout mode shows shared/local badges, promotes/detaches assets, warns on usage, and accepts shared-asset drops (#8969)",
     { tag: ["@assembly-editor-modes", "@explorer"] },
     async ({ page }) => {

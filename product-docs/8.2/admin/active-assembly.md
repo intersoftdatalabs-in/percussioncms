@@ -548,7 +548,7 @@ default and loads the item's dates (`GET
   Content, Layout, and Style edits — and the close-tab / **Check In** dirty
   guards — are preserved across a schedule save.
 
-## Delegation, workflow history, related content, and site impact
+## Delegation, workflow history, related content, site impact, and translations
 
 The workflow bar also carries the same collapse toggles the
 [Content Editor](id:admin-content-editor) header uses for an open item, so
@@ -587,6 +587,19 @@ survive opening, using, and closing every panel below.
   from `GET /services/itemmanagement/item/siteimpact/page/{id}`. Nothing
   else linking to the page shows **Nothing else links to this page**; a
   load failure shows an error with **Retry**.
+- **Translations** opens the same translations panel the Content Editor
+  shows for the open item: the item's current locale and its translation
+  variants (locale, role, and content id) from `GET
+  /rest/content-explorer/translations/{itemId}`, plus a create form listing
+  the content-usable target locales that do not have a copy yet. **Open
+  locale copy** switches the visual editor to that variant in the current
+  mode (Content, Layout, Style, or Preview only); creating variants posts
+  to `POST /rest/content-explorer/translations`, and when exactly one copy
+  is created the editor lands on it. Switching away with unsaved edits asks
+  through the same discard confirmation as other item switches — cancelling
+  keeps the item and every draft, and approving discards them. The panel
+  closes whenever you switch items, and it is available in edit sessions
+  and Preview only alike.
 
 ## Compare revisions and Publish Now
 
