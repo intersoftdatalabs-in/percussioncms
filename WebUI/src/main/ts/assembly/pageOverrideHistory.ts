@@ -142,7 +142,15 @@ export function pushPageLayoutHistory(
   history: PageLayoutOverrideHistory,
   next: readonly PageRegionWire[],
 ): PageLayoutOverrideHistory {
-  return pushOverrideHistory(history, next, pageRegionsEqual);
+  const pushed = pushOverrideHistory(history, next, pageRegionsEqual);
+  if (pushed === history) {
+    return pushed;
+  }
+  // Discrete layout operations (add/move/remove/drop) must not seed the
+  // typing-burst coalescing window (#9488 codex round): an inspector
+  // keystroke within the window after a structural edit would otherwise
+  // coalesce into the structural step, and one Undo would revert both.
+  return { past: pushed.past, present: pushed.present, future: pushed.future };
 }
 
 export function pushPageStyleHistory(

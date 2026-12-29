@@ -50,6 +50,14 @@ public class Region {
   @Schema(name = "widgets", description = "List of widgets within the region.")
   private List<Widget> widgets;
 
+  @Schema(
+      name = "cssClass",
+      description =
+          "CSS class of the merged region (#9488). On save it is applied only to the"
+              + " page's own region branch for unlocked regions; locked template regions"
+              + " keep the template value. Null leaves the stored class unchanged.")
+  private String cssClass;
+
   /** Gets the region name. */
   public String getName() {
     return name;
@@ -75,6 +83,15 @@ public class Region {
 
   public void setEditable(boolean editable) {
     this.editable = editable;
+  }
+
+  /** Gets the CSS class of the merged region (#9488). */
+  public String getCssClass() {
+    return cssClass;
+  }
+
+  public void setCssClass(String cssClass) {
+    this.cssClass = cssClass;
   }
 
   /** Gets the widgets in this region. */

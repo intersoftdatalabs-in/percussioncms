@@ -24,6 +24,8 @@ import {
   createPageStyleHistory,
   isTextEditingTarget,
   MAX_PAGE_OVERRIDE_HISTORY,
+  pageRegionsEqual,
+  pushOverrideHistory,
   overrideHistoryShortcutAction,
   overrideHistoryShortcutCommand,
   type OverrideHistoryShortcutHandlers,
@@ -77,6 +79,31 @@ describe("pageOverrideHistory (#9244 bounded Layout/Style undo/redo)", () => {
     // Inputs were never mutated by history bookkeeping.
     expect(initial[0]?.widgets.map((w) => w.name)).toEqual(["Hero", "Text"]);
     expect(moved[0]?.widgets.map((w) => w.name)).toEqual(["Text", "Hero"]);
+  });
+
+  it("does not let a typing burst coalesce into a preceding structural step (#9488 codex)", () => {
+    const initial = regions(["Hero", "Text"]);
+    let history = createPageLayoutHistory(initial);
+    const structural = movePageRegionWidget(initial, "Main", 1, "up");
+    history = pushPageLayoutHistory(history, structural);
+    // Discrete pushes seed no coalescing window.
+    expect(history.lastEditAt).toBeUndefined();
+    const pastBefore = history.past.length;
+
+    const typedRegions = regions(["Text", "Hero"]);
+    typedRegions[0]!.widgets[0]!.description = "edited";
+    const typed = pushOverrideHistory(history, typedRegions, pageRegionsEqual, {
+      coalesceWithinMs: 1000,
+      now: Date.now(),
+    });
+    // A new undo step was recorded instead of merging into the move step.
+    expect(typed.past.length).toBe(pastBefore + 1);
+    const undone = undoOverrideHistory(typed);
+    expect(undone.present).toBe(structural);
+    expect(undone.present[0]?.widgets.map((w) => w.name)).toEqual([
+      "Text",
+      "Hero",
+    ]);
   });
 
   it("returns the same history reference for no-op (snapshot-equal) pushes", () => {

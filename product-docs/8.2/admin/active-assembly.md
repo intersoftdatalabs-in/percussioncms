@@ -140,7 +140,19 @@ switching tabs never loses an unsaved edit):
   reordering (**Undo**/**Redo**, or Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z) and
   every completed move or duplicate is announced to screen readers.
   On Page Templates, the layout editor's widget cards carry the same
-  **Duplicate widget** action next to Move/Remove. **Save layout overrides** persists those
+  **Duplicate widget** action next to Move/Remove. Each editable widget
+  in an unlocked region also has a **Widget properties** inspector:
+  open it to edit the widget's name and description, add or remove
+  key/value **Properties** and **CSS properties** (values are JSON —
+  for example `"wide"` or `42`), and edit the region's CSS class next
+  to the region name. Inspector edits join the same Layout undo/redo
+  history and save with **Save layout overrides**; renaming a widget
+  keeps its asset content linked. A widget name is required and must
+  be unique on the page, property names are required and unique within
+  their list, and property values must be valid JSON — while an edited
+  widget is invalid, saving is blocked and the inspector shows why.
+  Locked template regions show their CSS class read-only and never
+  open an inspector. **Save layout overrides** persists those
   page-level changes on the page itself. Dragging a widget row and using
   **Move up** / **Move down** both record the same layout undo step, and
   widget reorder drags never conflict with shared-asset drops. **Locked**

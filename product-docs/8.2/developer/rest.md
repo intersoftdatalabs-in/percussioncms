@@ -94,6 +94,12 @@ override block lives here).
 - Locked template regions are re-enforced server-side (`editable=false` in the
   response) and are never modified by an override save; the parent Page
   Template is untouched.
+- Widget `name`, `description`, `properties`, and `cssProperties` (rows of
+  `name` plus the JSON-encoded `valueJson`, mirroring the template layout
+  editor) and the region `cssClass` are applied on save only inside unlocked
+  regions. A null property list leaves the stored values unchanged; an empty
+  list clears them. Blank or duplicate property names and non-JSON values are
+  rejected, and locked template regions ignore all of these fields.
 
 ## Pages (`/rest/pages`)
 
