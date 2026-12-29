@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -40,6 +41,7 @@ import com.percussion.assetmanagement.service.impl.PSPreviewPageUtils;
 import com.percussion.cms.objectstore.PSComponentSummary;
 import com.percussion.contentmigration.service.IPSContentMigrationService;
 import com.percussion.itemmanagement.service.IPSItemService;
+import com.percussion.itemmanagement.data.PSItemStateTransition;
 import com.percussion.itemmanagement.service.IPSItemWorkflowService;
 import com.percussion.itemmanagement.service.IPSWorkflowHelper;
 import com.percussion.pagemanagement.data.PSPage;
@@ -56,26 +58,34 @@ import com.percussion.pagemanagement.service.IPSWidgetService;
 import com.percussion.pathmanagement.service.IPSPathService;
 import com.percussion.recent.service.rest.IPSRecentService;
 import com.percussion.rest.assets.IAssetAdaptor;
+import com.percussion.services.workflow.IPSWorkflowService;
+import com.percussion.services.workflow.PSWorkflowServiceLocator;
+import com.percussion.services.workflow.data.PSWorkflow;
 import com.percussion.rest.errors.BackendException;
 import com.percussion.rest.errors.NotAuthorizedException;
 import com.percussion.rest.errors.PageNotFoundException;
 import com.percussion.pathmanagement.data.PSPathItem;
 import com.percussion.rest.assets.Asset;
+import com.percussion.rest.pages.Page;
 import com.percussion.rest.pages.PageLayoutStyleOverrides;
 import com.percussion.rest.pages.Region;
 import com.percussion.rest.pages.Widget;
 import com.percussion.share.dao.IPSContentItemDao;
 import com.percussion.share.dao.IPSFolderHelper;
+import com.percussion.share.dao.impl.PSContentItem;
+import com.percussion.share.data.PSItemProperties;
 import com.percussion.share.service.IPSDataService;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.share.service.IPSNameGenerator;
 import com.percussion.sitemanage.service.IPSSiteDataService;
 import com.percussion.sitemanage.service.IPSSiteSectionService;
+import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
 import jakarta.ws.rs.WebApplicationException;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -83,6 +93,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 
 /**
@@ -112,6 +123,8 @@ class PageAdaptorLayoutStyleOverridesTest {
   private com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService widgetAssetService;
   private IPSIdMapper idMapper;
   private IPSSiteDataService siteDataService;
+  private IPSUserService userService;
+  private IPSContentItemDao contentItemDao;
   private PageAdaptor adaptor;
 
   @BeforeEach
@@ -123,13 +136,13 @@ class PageAdaptorLayoutStyleOverridesTest {
     pageService = mock(IPSPageService.class);
     templateService = mock(IPSTemplateService.class);
     wfHelper = mock(IPSWorkflowHelper.class);
-    IPSContentItemDao contentItemDao = mock(IPSContentItemDao.class);
+    contentItemDao = mock(IPSContentItemDao.class);
     widgetService = mock(IPSWidgetService.class);
     widgetAssetService = mock(IPSWidgetAssetRelationshipService.class);
     IPSNameGenerator nameGenerator = mock(IPSNameGenerator.class);
     itemWorkflowService = mock(IPSItemWorkflowService.class);
     assetService = mock(IPSAssetService.class);
-    IPSUserService userService = mock(IPSUserService.class);
+    userService = mock(IPSUserService.class);
     IAssetAdaptor assetAdaptor = mock(IAssetAdaptor.class);
     siteDataService = mock(IPSSiteDataService.class);
     adaptor =
@@ -875,6 +888,100 @@ class PageAdaptorLayoutStyleOverridesTest {
     assertEquals(77, captor.getValue().getRelationshipId());
     assertEquals("Hero 2", captor.getValue().getWidgetInstanceName().orElse(null));
     assertEquals("55-101-3", captor.getValue().getAssetId());
+  }
+
+  @Test
+  void updatePage_crossRegionRelocationRenameSyncsAssetRelationshipName() throws Exception {
+    // #9370 (Erlang/Codex P2 on final tip): the full-page save path
+    // (updatePage -> createNewPage) must sync a relocated+renamed widget's
+    // named asset relationship (PDU_WIDGET_NAME) exactly like the
+    // layout-overrides path; discarding the rename orphans its content.
+    PSPage page = newPage(null, twoRegionBranches());
+    page.getRegionBranches().getRegion("sidebar").getWidgetItems().get(0).setName("Hero");
+
+    PSCurrentUser admin = new PSCurrentUser();
+    admin.setName("admin1");
+    when(userService.getCurrentUser()).thenReturn(admin);
+    when(userService.isAdminUser("admin1")).thenReturn(true);
+
+    PSPathItem pathItem = mock(PSPathItem.class);
+    when(pathItem.getType()).thenReturn("percPage");
+    when(pathService.find(anyString())).thenReturn(pathItem);
+    PSItemProperties props = new PSItemProperties();
+    props.setId(PAGE_ID);
+    props.setStatus("Draft");
+    when(pathService.findItemProperties(anyString())).thenReturn(props);
+
+    when(pageService.findPageByPath(anyString())).thenReturn(page);
+    when(templateService.load(TEMPLATE_ID)).thenReturn(twoRegionTemplate());
+    when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+    when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+    stubSummaryCheckout("");
+    PSItemStateTransition transitions = mock(PSItemStateTransition.class);
+    when(transitions.getStateName()).thenReturn("Draft");
+    when(itemWorkflowService.getTransitions(PAGE_ID)).thenReturn(transitions);
+    stubSaveEcho();
+
+    PSContentItem contentItem = new PSContentItem();
+    contentItem.setFields(new HashMap<>());
+    when(contentItemDao.find(anyString())).thenReturn(contentItem);
+
+    PSRelationship rel = mock(PSRelationship.class);
+    PSRelationshipConfig relConfig = mock(PSRelationshipConfig.class);
+    when(relConfig.getName()).thenReturn("LocalContent");
+    when(rel.getConfig()).thenReturn(relConfig);
+    when(rel.getId()).thenReturn(77);
+    when(rel.getDependent())
+        .thenReturn(mock(com.percussion.design.objectstore.PSLocator.class));
+    when(idMapper.getString(any(com.percussion.design.objectstore.PSLocator.class)))
+        .thenReturn("55-101-3");
+
+    IPSWorkflowService workflowService = mock(IPSWorkflowService.class);
+    PSWorkflow workflow = mock(PSWorkflow.class);
+    when(workflow.getName()).thenReturn("Simple Workflow");
+    when(workflowService.loadWorkflow(any())).thenReturn(workflow);
+
+    Page toPage = new Page();
+    toPage.setName("home");
+    toPage.setSiteName("mysite");
+    toPage.setFolderPath("/folder");
+    toPage.setBody(
+        new ArrayList<>(
+            List.of(
+                namedRegion("main"),
+                namedRegion(
+                    "sidebar",
+                    overrideWidget("200", "Hero", WIDGET_DEF),
+                    overrideWidget("100", "Hero 2", WIDGET_DEF)))));
+
+    MockedStatic<PSPreviewPageUtils> preview = mockStatic(PSPreviewPageUtils.class);
+    preview
+        .when(() -> PSPreviewPageUtils.getUsedPageAssets(any(PSPage.class), any(PSTemplate.class)))
+        .thenReturn(Map.of("100", rel));
+    preview
+        .when(() -> PSPreviewPageUtils.getEmptyTemplateWidgets(any(PSTemplate.class)))
+        .thenReturn(Set.of());
+    try (preview;
+        var workflowLocator = mockStatic(PSWorkflowServiceLocator.class)) {
+      workflowLocator.when(PSWorkflowServiceLocator::getWorkflowService).thenReturn(workflowService);
+      adaptor.updatePage(BASE, toPage);
+    }
+
+    ArgumentCaptor<PSPage> saved = ArgumentCaptor.forClass(PSPage.class);
+    ArgumentCaptor<PSAssetWidgetRelationship> captor =
+        ArgumentCaptor.forClass(PSAssetWidgetRelationship.class);
+    InOrder inOrder = inOrder(pageService, widgetAssetService);
+    inOrder.verify(pageService).save(saved.capture());
+    inOrder.verify(widgetAssetService, times(1)).updateAssetWidgetRelationship(captor.capture());
+    assertEquals(77, captor.getValue().getRelationshipId());
+    assertEquals("Hero 2", captor.getValue().getWidgetInstanceName().orElse(null));
+    assertEquals("55-101-3", captor.getValue().getAssetId());
+
+    List<PSWidgetItem> sidebarWidgets =
+        saved.getValue().getRegionBranches().getRegion("sidebar").getWidgetItems();
+    assertEquals(
+        List.of("Hero", "Hero 2"),
+        sidebarWidgets.stream().map(item -> item.getName().orElse(null)).toList());
   }
 
   @Test

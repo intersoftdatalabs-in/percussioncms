@@ -1023,12 +1023,24 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       page.setLinkTitle(toPage.getDisplayName());
     }
 
-    updateRegionInfo(toPage, page, template);
+    // Snapshot the page's named asset relationships BEFORE the region
+    // update (#9370): a cross-region relocation may rename its widget in
+    // this payload, and the renamed PDU_WIDGET_NAME must be re-synced
+    // after the save or the by-name content finder orphans the moved
+    // widget's content. This is the full-page counterpart of the
+    // overrides-path sync in updatePageLayoutStyleOverrides. A brand-new
+    // page has neither pre-existing assets nor relocations.
+    Map<String, PSRelationship> preChangeAssetWidgets =
+        !newPage && toPage.getBody() != null && !toPage.getBody().isEmpty()
+            ? getUsedPageAssets(page, template)
+            : null;
+    RegionUpdateOutcome outcome = updateRegionInfo(toPage, page, template);
     try {
       page = pageService.save(page);
     } catch (PSDataServiceException e) {
       throw new BackendException(e.getMessage(), e);
     }
+    syncRelocatedWidgetRelationshipNames(page, preChangeAssetWidgets, outcome.renames);
 
     if (toPage.getBookmarkedUsers() != null && !toPage.getBookmarkedUsers().isEmpty()) {
       updateBookmarkedUsers(page.getId(), toPage.getBookmarkedUsers());
@@ -1118,14 +1130,6 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
   }
 
   /**
-   * Widgets to update must already have been created and saved. Widget asset will not be updated if
-   * a widget name, or widget id has not been set.
-   *
-   * @param toPage
-   * @param page
-   * @param template
-   */
-  /**
    * Keeps named asset relationships in sync when a relocated widget was renamed (#9370):
    * the content finder matches relationships by widget name, so a stale {@code
    * PDU_WIDGET_NAME} would orphan the moved widget's content.
@@ -1158,6 +1162,14 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     }
   }
 
+  /**
+   * Widgets to update must already have been created and saved. Widget asset will not be updated if
+   * a widget name, or widget id has not been set.
+   *
+   * @param toPage
+   * @param page
+   * @param template
+   */
   private void updateAssetInfo(URI baseUri, Page toPage, PSPage page, PSTemplate template)
       throws BackendException, PSDataServiceException {
     updateAssetInfo(baseUri, toPage, page, template, getUsedPageAssets(page, template));
