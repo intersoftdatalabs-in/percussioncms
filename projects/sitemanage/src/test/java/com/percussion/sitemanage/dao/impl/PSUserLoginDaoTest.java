@@ -60,11 +60,14 @@ import org.mockito.MockitoAnnotations;
  * (create/find/findAll/save/delete) plus the newer {@code remove}/{@code findByName} contracts are
  * now pinned against a mocked Hibernate {@link Session}/{@link EntityManager}: entity lookups,
  * merge-vs-save-not-found behavior, flush-in-finally, criteria query wiring, and Hibernate
- * failure wrapping. No database, container, or silent deletion: every original assertion theme
- * (row present/absent, password updated, listing contains the login) is preserved hermetically.
+ * failure wrapping. Renamed from {@code PSUserLoginDaoTestIntegration} to {@code PSUserLoginDaoTest}
+ * so Surefire's {@code *Test.java} discovery includes it in normal builds (the old name only
+ * ran under an explicit {@code -Dtest} filter). No database, container, or silent deletion: every
+ * original assertion theme (row present/absent, password updated, listing contains the login) is
+ * preserved hermetically.
  */
 @Tag("UnitTest")
-class PSUserLoginDaoTestIntegration {
+class PSUserLoginDaoTest {
 
   @Mock private EntityManager entityManager;
   @Mock private Session session;

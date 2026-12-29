@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -62,6 +63,8 @@ class PSSiteSectionMetaDataServiceTest {
     service = new PSSiteSectionMetaDataService(folderHelper, contentWs);
     section = new PSSiteSectionMetaDataService.SectionPath(SECTION);
     when(folderHelper.pathSeparator()).thenReturn("/");
+    // These answers call folderHelper.pathSeparator(); tests that restub concatPath must use
+    // doReturn(...).when(...) so Mockito does not execute this answer during stubbing capture.
     when(folderHelper.concatPath(anyString(), anyString(), anyString()))
         .thenAnswer(
             inv -> {
@@ -130,7 +133,7 @@ class PSSiteSectionMetaDataServiceTest {
 
   @Test
   void containCategoryFolderReflectsContentLookup() {
-    when(folderHelper.concatPath(SECTION, ".system")).thenReturn(SECTION + "/.system");
+    doReturn(SECTION + "/.system").when(folderHelper).concatPath(SECTION, ".system");
     when(contentWs.getIdByPath(SECTION + "/.system")).thenReturn(mock(com.percussion.utils.guid.IPSGuid.class));
     assertTrue(service.containCategoryFolder(section));
 
@@ -146,7 +149,7 @@ class PSSiteSectionMetaDataServiceTest {
 
   @Test
   void findCategoriesMapsChildPathsToNames() throws Exception {
-    when(folderHelper.concatPath(SECTION, ".system")).thenReturn(SECTION + "/.system");
+    doReturn(SECTION + "/.system").when(folderHelper).concatPath(SECTION, ".system");
     when(folderHelper.findChildren(SECTION + "/.system"))
         .thenReturn(List.of(SECTION + "/.system/Templates", SECTION + "/.system/PageCatalog"));
     when(folderHelper.name(anyString()))
@@ -157,7 +160,7 @@ class PSSiteSectionMetaDataServiceTest {
 
   @Test
   void findCategoriesReturnsEmptyWhenHelperFails() throws Exception {
-    when(folderHelper.concatPath(SECTION, ".system")).thenReturn(SECTION + "/.system");
+    doReturn(SECTION + "/.system").when(folderHelper).concatPath(SECTION, ".system");
     when(folderHelper.findChildren(anyString())).thenThrow(new Exception("no folder"));
     assertTrue(service.findCategories(section).isEmpty());
   }
@@ -186,7 +189,7 @@ class PSSiteSectionMetaDataServiceTest {
 
   @Test
   void findSectionsFiltersToSystemCategorySuffixAndStripsIt() throws Exception {
-    when(folderHelper.concatPath(".system", "Templates")).thenReturn(".system/Templates");
+    doReturn(".system/Templates").when(folderHelper).concatPath(".system", "Templates");
     when(folderHelper.findPaths("101"))
         .thenReturn(
             List.of(
