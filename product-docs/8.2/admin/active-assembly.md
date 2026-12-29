@@ -55,7 +55,14 @@ where the server resolves them, numeric ids otherwise).
   outlines that make the slots obvious while editing. The preview runs a
   small same-origin sender bridge: click and hover post origin-checked
   `canvas/select` / `canvas/hover` protocol messages back to the host
-  editor, targeted at the exact editor origin (never `*`). Inline field
+  editor, targeted at the exact editor origin (never `*`). The same
+  bridge also receives the host's messages: selecting or hovering a slot
+  in the host chrome outlines the matching marker inside the preview
+  (selection and hover outlines are independent and clear when the host
+  clears them), and the host's viewport preset is stamped on the preview
+  document's root element as `data-perc-viewport-*` attributes and
+  `--perc-viewport-*` CSS custom properties so preview content can react
+  to the chosen width. Inline field
   edits post `canvas/inline-commit` and the host answers with
   `host/inline-ack` (saved or rejected, with a short in-frame status
   badge); drags over annotated canvas targets post `canvas/drop-target`
@@ -97,9 +104,10 @@ Snippet chips are draggable (**Drag to reorder**):
 - **In-frame drag/drop protocol.** The preview iframe reports the
   annotated drop target while a drag is over the canvas
   (`canvas/drop-target`) and the dropped item on release (`canvas/drop`).
-  The host accepts drops only on **unlocked** page regions: a widget or
-  shared-asset drop on an unlocked page region adds or reorders the widget
-  in the Layout working copy (saved with **Save layout overrides**), while
+  The host accepts drops only on **unlocked** page regions: a widget drop
+  on an unlocked page region adds, reorders, or moves the widget across
+  regions, and a shared-asset drop places the asset, in the Layout
+  working copy (saved with **Save layout overrides**), while
   a drop on a **locked** template region is refused with the locked hint
   and changes nothing. A drag from a foreign payload or an unverified
   frame is ignored.
@@ -121,7 +129,18 @@ switching tabs never loses an unsaved edit):
   row onto another widget to reorder it (a visible drop indicator outlines
   the target row), move widgets up/down with the keyboard-accessible
   **Move up** / **Move down** buttons (the keyboard equivalent of the
-  drag), and remove widgets; **Save layout overrides** persists those
+  drag), and remove widgets. You can also drag a widget row onto a widget
+  in **another unlocked region** to move the widget across regions
+  (dropping on the region itself appends it there), or use the
+  keyboard-accessible **Move to region** destination picker on the row —
+  locked regions are never offered as destinations and reject every
+  drop. The **Duplicate** button copies a widget inside its region
+  (immediately after the original, with a fresh instance identity) —
+  cross-region moves and duplicates record the same layout undo step as
+  reordering (**Undo**/**Redo**, or Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z) and
+  every completed move or duplicate is announced to screen readers.
+  On Page Templates, the layout editor's widget cards carry the same
+  **Duplicate widget** action next to Move/Remove. **Save layout overrides** persists those
   page-level changes on the page itself. Dragging a widget row and using
   **Move up** / **Move down** both record the same layout undo step, and
   widget reorder drags never conflict with shared-asset drops. **Locked**
@@ -148,9 +167,11 @@ switching tabs never loses an unsaved edit):
   widgets: clicking or hovering a region or widget inside the preview
   sketch highlights the matching host target row, and selecting or
   hovering a host target posts origin-checked `host/select` /
-  `host/hover` messages to the preview iframe (the same same-origin
+  `host/hover` messages to the preview iframe, which outlines the
+  matching sketch region or widget inside the iframe (the same same-origin
   sender bridge the assembled preview uses — click and hover in the
-  sketch post `canvas/select` / `canvas/hover` back to the host, and
+  sketch post `canvas/select` / `canvas/hover` back to the host, the
+  viewport switcher posts `host/viewport`, and
   invalid, cross-origin, or unknown targets are ignored). Selection and
   hover are viewing aids only — they never change the CSS override,
   dirty state, or saved page.
@@ -223,7 +244,15 @@ under the public Pages REST resource: `POST
 The session strip above the tabs shows **Unsaved changes** (with a count)
 or **No unsaved changes**, and keeps **Save fields** and **Cancel**
 reachable from every mode. **Cancel** discards every unsaved edit and
-restores the loaded values. Unsaved edits are mirrored to a per-item
+restores the loaded values. While edits are unsaved, **Review changes**
+opens a review drawer listing each changed Content field with its loaded
+value and new value side by side: **Revert {field}** on a row restores
+just that field (in the preview, the field bar, and the autosave draft),
+and **Revert changes** in the drawer restores every unsaved Content
+field at once. Reverts are local only — nothing is written to the server
+until you save — and **Close review** (or Escape) leaves every edit
+untouched. Layout and Style override edits are not reverted by the
+drawer; use their panels' own save/discard flow for those. Unsaved edits are mirrored to a per-item
 autosave draft in the browser as you type: after a reload the host offers
 the draft with **Restore draft** / **Discard draft**; restoring only fills
 the form — nothing is written until you save. Closing the tab or
@@ -334,7 +363,11 @@ it also commits that field: the preview posts `canvas/inline-commit`, the
 host validates and saves the single field through the same fields PUT, and
 replies with `host/inline-ack` — a **saved** or **rejected** badge appears
 inside the preview frame and the session notice mirrors the result; a
-rejected commit leaves the stored value in place.
+rejected commit leaves the stored value in place. If the owning item's
+content-type schema cannot be loaded, the editor fails closed instead of
+validating payload-only: the inline commit is rejected (**Could not save
+fields**) and the stored value stays, and on load the field bar shows no
+editable fields rather than guessing field kinds.
 
 Validation refuses the save before anything is written:
 
@@ -515,7 +548,7 @@ default and loads the item's dates (`GET
   Content, Layout, and Style edits — and the close-tab / **Check In** dirty
   guards — are preserved across a schedule save.
 
-## Delegation, workflow history, related content, and site impact
+## Delegation, workflow history, related content, site impact, and translations
 
 The workflow bar also carries the same collapse toggles the
 [Content Editor](id:admin-content-editor) header uses for an open item, so
@@ -554,6 +587,19 @@ survive opening, using, and closing every panel below.
   from `GET /services/itemmanagement/item/siteimpact/page/{id}`. Nothing
   else linking to the page shows **Nothing else links to this page**; a
   load failure shows an error with **Retry**.
+- **Translations** opens the same translations panel the Content Editor
+  shows for the open item: the item's current locale and its translation
+  variants (locale, role, and content id) from `GET
+  /rest/content-explorer/translations/{itemId}`, plus a create form listing
+  the content-usable target locales that do not have a copy yet. **Open
+  locale copy** switches the visual editor to that variant in the current
+  mode (Content, Layout, Style, or Preview only); creating variants posts
+  to `POST /rest/content-explorer/translations`, and when exactly one copy
+  is created the editor lands on it. Switching away with unsaved edits asks
+  through the same discard confirmation as other item switches — cancelling
+  keeps the item and every draft, and approving discards them. The panel
+  closes whenever you switch items, and it is available in edit sessions
+  and Preview only alike.
 
 ## Compare revisions and Publish Now
 

@@ -252,6 +252,43 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
   });
 
+  it("offers the DTS/secure webapp source files (#9480)", async () => {
+    mockedList.mockResolvedValue([]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-source-filter");
+
+    for (const source of [
+      "perc-context.properties",
+      "perc-form-processor.properties",
+      "perc-email.properties",
+      "perc-membership-services.properties",
+      "cacheManage.properties",
+      "perc-metadata-services.properties",
+      "perc-polls-services.properties",
+      "perc-encryption.properties",
+      "perc-secured-sections.properties",
+    ]) {
+      expect(
+        screen
+          .getByTestId("config-source-filter")
+          .querySelector(`option[value="${source}"]`),
+      ).not.toBeNull();
+    }
+
+    fireEvent.change(screen.getByTestId("config-source-filter"), {
+      target: { value: "perc-secured-sections.properties" },
+    });
+    fireEvent.click(screen.getByTestId("config-refresh"));
+
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith({
+        query: "",
+        category: undefined,
+        sourceFile: "perc-secured-sections.properties",
+      }),
+    );
+  });
+
   it("modified-from-default filter narrows visible rows client-side", async () => {
     mockedList.mockResolvedValue([
       PORT,

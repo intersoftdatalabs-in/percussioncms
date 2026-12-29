@@ -722,6 +722,97 @@ const DEPENDENCY_MAP_ENTRY = {
   readOnly: true,
 };
 
+// Read-only DTS service-webapp / CMS secure-webapp domain samples (#9480). Synthetic
+// masked values only — never real secrets.
+const DTS_CONTEXT_ENTRY = {
+  key: "dts.forms.contextLocation",
+  displayName: "Spring context location",
+  category: "Server",
+  sourceFile: "perc-context.properties",
+  dataType: "string",
+  currentValue: "/WEB-INF/beans.xml",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const RECAPTCHA_SECRET_ENTRY = {
+  key: "dts.forms.recaptcha.secret",
+  displayName: "Forms reCAPTCHA secret",
+  category: "Security",
+  sourceFile: "perc-form-processor.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const DTS_EMAIL_PWD_ENTRY = {
+  key: "dts.membership.email.password",
+  displayName: "SMTP password",
+  category: "Security",
+  sourceFile: "perc-email.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const CACHE_PWD_ENTRY = {
+  key: "dts.metadata.cacheMgr.password",
+  displayName: "Cache manager password",
+  category: "Cache",
+  sourceFile: "cacheManage.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const SECURE_EMAIL_PWD_ENTRY = {
+  key: "secure.email.password",
+  displayName: "SMTP password",
+  category: "Security",
+  sourceFile: "perc-email.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const LDAP_PWD_ENTRY = {
+  key: "secure.ldap.manager.password",
+  displayName: "LDAP manager password",
+  category: "Auth",
+  sourceFile: "perc-secured-sections.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
 test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
   test("Admin can search the live catalog and inspect the restart flag", async ({
     page,
@@ -4301,6 +4392,185 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     if (realmConfig) {
       expect(realmConfig.category).toBe("Security");
       expect(realmConfig.currentValue).toBe("dts-realm.properties");
+    }
+  });
+
+  test("DTS/secure webapp files render read-only with filters (#9480)", async ({ page }) => {
+    // Deterministic intercept: DTS context/form-processor/email/cache and CMS secure
+    // email/LDAP masked entries must show the Read-only badge, Admin visibility, the
+    // ******** mask, and the new source filters.
+    const consoleErrors = watchConsole(page);
+    const entries = [
+      DTS_CONTEXT_ENTRY,
+      RECAPTCHA_SECRET_ENTRY,
+      DTS_EMAIL_PWD_ENTRY,
+      CACHE_PWD_ENTRY,
+      SECURE_EMAIL_PWD_ENTRY,
+      LDAP_PWD_ENTRY,
+    ];
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of entries) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText("Admin");
+    }
+    await expect(page.getByTestId("config-current-dts.forms.contextLocation")).toContainText(
+      "/WEB-INF/beans.xml",
+    );
+    for (const secretKey of [
+      "dts.forms.recaptcha.secret",
+      "dts.membership.email.password",
+      "dts.metadata.cacheMgr.password",
+      "secure.email.password",
+      "secure.ldap.manager.password",
+    ]) {
+      await expect(page.getByTestId(`config-current-${secretKey}`)).toContainText("********");
+    }
+
+    for (const source of [
+      "perc-context.properties",
+      "perc-form-processor.properties",
+      "perc-email.properties",
+      "perc-membership-services.properties",
+      "cacheManage.properties",
+      "perc-metadata-services.properties",
+      "perc-polls-services.properties",
+      "perc-encryption.properties",
+      "perc-secured-sections.properties",
+    ]) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9480-config-secure-webapp-readonly.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live DTS/secure webapp files are discovered read-only (#9480)", async ({ page }) => {
+    await loginAsAdmin(page);
+    await gotoConfigurationCatalogShell(page);
+
+    const summary = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const sources = [
+        "perc-context.properties",
+        "perc-form-processor.properties",
+        "perc-email.properties",
+        "perc-membership-services.properties",
+        "cacheManage.properties",
+        "perc-metadata-services.properties",
+        "perc-polls-services.properties",
+        "perc-encryption.properties",
+        "perc-secured-sections.properties",
+      ];
+      const bySource = {};
+      for (const sourceFile of sources) {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        if (!response.ok) {
+          throw new Error(
+            `configcatalog fetch failed for ${sourceFile}: HTTP ${response.status}`,
+          );
+        }
+        const data = await response.json();
+        const rows = Array.isArray(data)
+          ? data
+          : data.ConfigurationCatalogEntry || data.entries;
+        if (!Array.isArray(rows)) {
+          throw new Error(
+            `Unexpected configcatalog shape for ${sourceFile}: ${Object.keys(data).join(",")}`,
+          );
+        }
+        bySource[sourceFile] = rows;
+      }
+      return bySource;
+    }, BASE_URL);
+
+    // A cell without the deployed secure conf/perc layout returns no secure.* entries
+    // (unit tests cover discovery deterministically); skip rather than pass vacuously.
+    // Keyed on secure-specific entries, not source emptiness: perc-email.properties may
+    // carry DTS dts.membership.* entries while secure.* is absent (Codex P2, #9480).
+    const secureSpecific = [
+      ...(summary["perc-email.properties"] || []),
+      ...(summary["perc-encryption.properties"] || []),
+      ...(summary["perc-secured-sections.properties"] || []),
+    ].filter((e) => String(e.key || "").startsWith("secure."));
+    test.skip(secureSpecific.length === 0, "no secure-webapp files discovered on this cell layout");
+    // Whatever the cell ships (DTS trees are often absent on a CMS-only cell), every
+    // returned entry must be read-only Admin and secrets must never leak raw/ENC values.
+    const maskedKeys = [
+      "dts.forms.recaptcha.secret",
+      "dts.membership.email.password",
+      "dts.metadata.cacheMgr.password",
+      "secure.email.password",
+      "secure.ldap.manager.password",
+    ];
+    for (const [sourceFile, entries] of Object.entries(summary)) {
+      for (const entry of entries) {
+        expect(entry.readOnly, `${sourceFile}:${entry.key}`).toBe(true);
+        expect(entry.visibility, `${sourceFile}:${entry.key}`).toBe("ADMIN");
+        expect(String(entry.currentValue ?? "")).not.toContain("ENC(");
+        if (maskedKeys.includes(entry.key) && entry.secretConfigured) {
+          expect(entry.currentValue, `${sourceFile}:${entry.key}`).toBe("********");
+        }
+      }
+    }
+    const securePwd = (summary["perc-email.properties"] || []).find(
+      (e) => e.key === "secure.email.password",
+    );
+    if (securePwd) {
+      expect(securePwd.secret).toBe(true);
+      if (securePwd.secretConfigured) {
+        expect(securePwd.currentValue).toBe("********");
+      }
+    }
+    const encryption = (summary["perc-encryption.properties"] || []).find(
+      (e) => e.key === "secure.encryption.type",
+    );
+    if (encryption) {
+      expect(encryption.category).toBe("Security");
+      expect(encryption.sourceFile).toBe("perc-encryption.properties");
+    }
+    const context = (summary["perc-context.properties"] || []).find(
+      (e) => e.key === "dts.forms.contextLocation",
+    );
+    if (context) {
+      expect(context.category).toBe("Server");
+      expect(context.currentValue).toContain("beans");
     }
   });
 

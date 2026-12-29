@@ -83,6 +83,7 @@ import {
   MAX_REGION_COLUMN_SPAN,
   moveRegion,
   moveWidgetToRegion,
+  duplicateWidget,
   nestRegion,
   outdentRegion,
   previousSiblingRegionPath,
@@ -669,6 +670,40 @@ export function PageTemplateLayoutEditor({
         "{0}",
         widget.name || widget.definitionId || "widget",
       ).replace("{1}", toRegionId),
+    );
+  }
+
+  /**
+   * Duplicate a widget in its region (#9370): same model helper as the
+   * canvas/tree controls, inserted after the source with a fresh id.
+   * Selection follows the copy and the action is announced via the
+   * role=status notice (set after {@code patchLayout}, whose notice
+   * reset would otherwise clear it — mirroring the keyboard move).
+   */
+  function handleDuplicateWidget(regionId: string, widgetIndex: number): void {
+    if (!layout || disabled) return;
+    const widget = widgetsForRegion(layout, regionId)[widgetIndex];
+    if (!widget) return;
+    const next = duplicateWidget(layout, regionId, widgetIndex);
+    if (next === layout) return;
+    const copy = widgetsForRegion(next, regionId)[widgetIndex + 1];
+    patchLayout(() => next);
+    setSelectedRegionId(regionId);
+    if (copy) {
+      setSelectedWidgetId(copy.id ? copy.id : null);
+      setSelectedCanvas(
+        widgetCanvasSelection(
+          regionId,
+          widgetIndex + 1,
+          copy.id ? copy.id : undefined,
+        ),
+      );
+    }
+    setNotice(
+      DESIGN_MSG.LAYOUT_WIDGET_DUPLICATED.replace(
+        "{0}",
+        widget.name || widget.definitionId || "widget",
+      ),
     );
   }
 
@@ -1759,6 +1794,22 @@ export function PageTemplateLayoutEditor({
                                 }
                               >
                                 {DESIGN_MSG.LAYOUT_WIDGET_REMOVE}
+                              </ActionButton>
+                              <ActionButton
+                                testId={`design-layout-widget-duplicate-${regionIndex}-${widgetIndex}`}
+                                ariaLabel={DESIGN_MSG.LAYOUT_WIDGET_DUPLICATE_ARIA.replace(
+                                  "{0}",
+                                  widget.name || widget.definitionId || "widget",
+                                )}
+                                disabled={disabled}
+                                onClick={() =>
+                                  handleDuplicateWidget(
+                                    region.regionId,
+                                    widgetIndex,
+                                  )
+                                }
+                              >
+                                {DESIGN_MSG.LAYOUT_WIDGET_DUPLICATE}
                               </ActionButton>
                             </div>
                           </div>

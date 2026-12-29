@@ -75,6 +75,14 @@ function pageDocument(): PageLayoutStyleOverridesWire {
         ],
       },
       {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [
+          { id: "w9", name: "Side", type: "side", editable: true },
+        ],
+      },
+      {
         name: "Header",
         type: "PAGE",
         editable: false,
@@ -770,6 +778,123 @@ describe("AssemblyHost canvas protocol wiring (#9405)", () => {
     ).toBe(false);
   });
 
+  it("rejects a snippet inline commit when the owner schema cannot be loaded (#9453)", async () => {
+    const previewDoc = document.implementation.createHTMLDocument("preview");
+    previewDoc.body.innerHTML =
+      `<h1 data-perc-field="displaytitle">Welcome</h1>` +
+      `<p data-perc-field="notes">Notes body</p>` +
+      `<span data-perc-field="displaytitle" data-assembly-content-id="77">Snippet 77</span>` +
+      `<span data-perc-field="displaytitle" data-assembly-content-id="78">Snippet 78</span>` +
+      `<span data-perc-field="displaytitle" data-assembly-content-id="79">Snippet 79</span>`;
+    const snippetPayload = (
+      contentId: string,
+      contentType: string,
+      title: string,
+    ): ItemEditorFields => ({
+      contentId,
+      contentType,
+      name: `Snippet ${contentId}`,
+      checkoutUser: "Admin",
+      revision: 1,
+      fields: [{ name: "displaytitle", value: title }],
+    });
+    const loadFields = vi.fn().mockImplementation(async (itemId: string) => {
+      if (itemId === "77") {
+        return snippetPayload("77", "percSnippetFail", "Snippet 77");
+      }
+      if (itemId === "78") {
+        return snippetPayload("78", "percSnippetNoFields", "Snippet 78");
+      }
+      if (itemId === "79") {
+        return snippetPayload("79", "", "Snippet 79");
+      }
+      return pageFields();
+    });
+    const loadType = vi.fn().mockImplementation(async (typeName: string) => {
+      if (typeName === "percSnippetFail") {
+        throw new Error("schema unavailable");
+      }
+      if (typeName === "percSnippetNoFields") {
+        return {};
+      }
+      return { fields: pageSchema };
+    });
+    const saveFields = vi.fn().mockImplementation(
+      async (_itemId: string, payload: ItemEditorFields) => payload,
+    );
+    renderHost(
+      baseProps({
+        getPreviewDocument: () => previewDoc,
+        saveFields,
+        loadFields,
+        loadType,
+      }),
+    );
+    const frame = (await waitFor(() =>
+      screen.getByTestId("assembly-preview-frame"),
+    )) as HTMLIFrameElement;
+    const postMessage = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-field-chip-displaytitle")).toBeTruthy();
+    });
+
+    for (const ownerId of ["77", "78", "79"]) {
+      dispatchCanvasMessage(
+        frame,
+        createCanvasMessage("canvas/inline-commit", {
+          fieldName: "displaytitle",
+          value: `Changed ${ownerId}`,
+          kind: "text",
+          contentId: ownerId,
+        }),
+      );
+      await waitFor(() => {
+        expect(
+          inlineAckCalls(postMessage).some(
+            (message) =>
+              (message.payload as Record<string, unknown>).contentId ===
+                ownerId &&
+              (message.payload as Record<string, unknown>).status ===
+                "rejected",
+          ),
+        ).toBe(true);
+      });
+    }
+    expect(saveFields).not.toHaveBeenCalled();
+    expect(loadType).not.toHaveBeenCalledWith("");
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-field-notice").textContent,
+      ).toContain("Could not save fields");
+    });
+  });
+
+  it("fails closed when the page content-type schema cannot be loaded (#9453)", async () => {
+    const previewDoc = createPreviewDoc();
+    const loadType = vi.fn().mockRejectedValue(new Error("schema down"));
+    renderHost(
+      baseProps({
+        getPreviewDocument: () => previewDoc,
+        loadType,
+      }),
+    );
+    await waitFor(() => {
+      expect(loadType).toHaveBeenCalledWith("percPage");
+      expect(screen.getByTestId("assembly-field-empty")).toBeTruthy();
+    });
+    expect(
+      screen.queryByTestId("assembly-overlay-field-displaytitle"),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("assembly-field-chip-displaytitle"),
+    ).toBeNull();
+    expect(
+      (
+        screen.getByTestId("assembly-field-save") as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+  });
+
   it("restores only the failed commit owner's fields after a failed snippet save (#9439 round 2)", async () => {
     const previewDoc = document.implementation.createHTMLDocument("preview");
     previewDoc.body.innerHTML =
@@ -993,5 +1118,43 @@ describe("AssemblyHost canvas protocol wiring (#9405)", () => {
       expect(screen.getByTestId("assembly-region-widget-Main-1").textContent)
         .toContain("Hero");
     });
+  });
+
+  it("moves widgets across regions on canvas drops honoring after position (#9370)", async () => {
+    renderHost(baseProps());
+    const frame = (await waitFor(() =>
+      screen.getByTestId("assembly-preview-frame"),
+    )) as HTMLIFrameElement;
+    fireEvent.click(screen.getByTestId("assembly-mode-tab-layout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-page-regions")).toBeTruthy();
+      expect(screen.getByTestId("assembly-region-widget-Sidebar-0")).toBeTruthy();
+    });
+
+    // Drop Text (Main index 1) after Side (Sidebar index 0): the moved
+    // widget lands at Sidebar index 1, announced in the layout notice.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/drop", {
+        target: { kind: "widget", regionId: "Sidebar", widgetId: "w9" },
+        position: "after",
+        item: {
+          kind: "widget-move",
+          sourceRegionId: "Main",
+          sourceWidgetIndex: 1,
+        },
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-region-widget-Sidebar-1").textContent)
+        .toContain("Text");
+      expect(
+        screen.getByTestId("assembly-layout-override-notice").textContent,
+      ).toMatch(/moved to region Sidebar/);
+    });
+    expect(screen.queryByTestId("assembly-region-widget-Main-1")).toBeNull();
+    expect(screen.getByTestId("assembly-region-widget-Main-0").textContent).toContain(
+      "Hero",
+    );
   });
 });

@@ -298,6 +298,18 @@ export const ADMIN_MSG = {
     "perc.ui.admin.authreadiness@Unused recovery codes remaining",
   AUTH_FACTOR_TARGET_REQUIRED:
     "perc.ui.admin.authreadiness@Target username is required.",
+  /** Admin trusted-device inspection/revocation (#9402) */
+  AUTH_FACTOR_TRUSTED_TITLE: "perc.ui.profile.modern@Trusted devices",
+  AUTH_FACTOR_TRUSTED_DESC:
+    "perc.ui.admin.authreadiness@Remembered devices can skip two-step verification for this user. Revoking a device requires recent step-up verification and is written to the security audit log.",
+  AUTH_FACTOR_TRUSTED_EMPTY:
+    "perc.ui.admin.authreadiness@No trusted devices registered for this user.",
+  AUTH_FACTOR_TRUSTED_SINCE: "perc.ui.profile.modern@Trusted since {0}",
+  AUTH_FACTOR_TRUSTED_EXPIRES: "perc.ui.profile.modern@Expires {0}",
+  AUTH_FACTOR_TRUSTED_REVOKE_BTN: "perc.ui.profile.modern@Revoke",
+  AUTH_FACTOR_TRUSTED_REVOKE_ALL_BTN: "perc.ui.profile.modern@Revoke all",
+  AUTH_FACTOR_TRUSTED_CONFIRM_REVOKE_ALL:
+    "perc.ui.admin.authreadiness@Confirm revoke all",
 
   /** Package Manager tab & grid (#8046 / #8052) */
   TAB_PACKAGES: "perc.ui.admin@Packages",
@@ -754,6 +766,13 @@ export const ADMIN_MSG = {
   SCIM_REVOKE_PREVIOUS_PROMPT:
     "perc.ui.admin.scim@Revoke the previous token now? Identity providers still using it will fail with 401.",
   SCIM_PREVIOUS_TOKEN_REVOKED: "perc.ui.admin.scim@Previous token revoked.",
+  SCIM_SCOPES: "perc.ui.admin.scim@Scopes",
+  SCIM_EXPIRES_COL: "perc.ui.admin.scim@Expires",
+  SCIM_NEVER: "perc.ui.admin.scim@Never",
+  SCIM_NAME_REQUIRED: "perc.ui.admin.scim@Token name is required.",
+  SCIM_SCOPE_REQUIRED: "perc.ui.admin.scim@Select at least one scope.",
+  SCIM_REVOKE_NAMED_PROMPT:
+    "perc.ui.admin.scim@Revoke token {0}? Identity providers still using it will fail with 401.",
 
   /** Configuration catalog tab & browser (#9029 Slice 1, read-only Server/JVM domain) */
   TAB_CONFIGURATION: "perc.ui.admin.configcatalog@Configuration",

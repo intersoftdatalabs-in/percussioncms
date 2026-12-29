@@ -86,7 +86,8 @@ public class ScimGroupsResource {
       @QueryParam("excludedAttributes") String excludedAttributes) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.GROUPS_READ);
       ScimAttributeProjection projection =
           ScimAttributeProjection.parse(attributes, excludedAttributes, ScimGroup.SCHEMA);
       ScimGroupListResponse list = a.listGroups(filter, startIndex, count, sortBy, sortOrder);
@@ -119,7 +120,8 @@ public class ScimGroupsResource {
       @HeaderParam("Authorization") String authorization, ScimSearchRequest body) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.GROUPS_READ);
       ScimSearchRequest request = ScimSearchRequest.requireValid(body);
       ScimAttributeProjection projection =
           ScimAttributeProjection.parse(
@@ -155,7 +157,8 @@ public class ScimGroupsResource {
       @QueryParam("excludedAttributes") String excludedAttributes) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.GROUPS_READ);
       ScimAttributeProjection projection =
           ScimAttributeProjection.parse(attributes, excludedAttributes, ScimGroup.SCHEMA);
       ScimGroup group = a.getGroup(id);
@@ -190,7 +193,8 @@ public class ScimGroupsResource {
       @HeaderParam("Authorization") String authorization, ScimGroup group) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.GROUPS_WRITE);
       ScimGroup created = a.createGroup(group);
       Response.ResponseBuilder builder =
           Response.status(201).entity(created).type(ScimResponses.WIRE_JSON);
@@ -230,7 +234,8 @@ public class ScimGroupsResource {
       ScimGroup group) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.GROUPS_WRITE);
       return okGroup(a.replaceGroup(id, group, ifMatch));
     } catch (ScimException e) {
       return ScimResponses.error(e);
@@ -259,7 +264,8 @@ public class ScimGroupsResource {
       ScimPatchRequest body) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.GROUPS_WRITE);
       return okGroup(
           a.patchGroup(id, body == null ? null : body.getOperations(), ifMatch));
     } catch (ScimException e) {
@@ -287,7 +293,8 @@ public class ScimGroupsResource {
       @PathParam("id") String id) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.GROUPS_WRITE);
       a.deleteGroup(id, ifMatch);
       return Response.noContent().build();
     } catch (ScimException e) {

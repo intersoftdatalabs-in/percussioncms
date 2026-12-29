@@ -327,8 +327,17 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     return page;
   }
 
-  private boolean updateRegionInfo(Page page, PSPage psPage, PSTemplate template)
+  /** Outcome of {@link #updateRegionInfo}: whether the page changed, plus relocated-widget
+   * renames ({@code [widgetId, newName]} entries) whose asset relationships must be synced
+   * after the page save (#9370). */
+  private static final class RegionUpdateOutcome {
+    boolean changed;
+    final List<String[]> renames = new ArrayList<>();
+  }
+
+  private RegionUpdateOutcome updateRegionInfo(Page page, PSPage psPage, PSTemplate template)
       throws PSDataServiceException {
+    RegionUpdateOutcome outcome = new RegionUpdateOutcome();
     boolean savePage = false;
 
     PSAbstractMergedRegionTree tree =
@@ -336,10 +345,32 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
     Collection<Region> updateRegions = ApiUtils.orEmpty(page.getBody());
     if (CollectionUtils.isEmpty(updateRegions)) {
-      return false;
+      return outcome;
     }
 
     Map<String, PSMergedRegion> regionMap = tree.getMergedRegionMap();
+
+    // Cross-region moves (#9370): a widget already saved on the page may be
+    // submitted under a different region than the one owning it today.
+    // Snapshot every page-owned widget by id up front so the destination
+    // region can claim the existing instance (preserving its server-side
+    // relationships) instead of failing with "Cannot find widget id".
+    Map<String, PSWidgetItem> pageWidgetsById = new java.util.HashMap<>();
+    Map<String, String> pageWidgetRegionById = new java.util.HashMap<>();
+    if (psPage.getRegionBranches() != null) {
+      for (PSRegionWidgets assoc :
+          psPage.getRegionBranches().getRegionWidgetAssociations()) {
+        for (PSWidgetItem item : assoc.getWidgetItems()) {
+          if (item != null && item.getId() != null && !item.getId().isBlank()) {
+            pageWidgetsById.put(item.getId(), item);
+            pageWidgetRegionById.put(item.getId(), assoc.getRegionId());
+          }
+        }
+      }
+    }
+    Set<String> claimedWidgetIds = new java.util.HashSet<>();
+    // (widgetId, sourceRegionName) per accepted relocation (#9370).
+    List<String[]> relocations = new ArrayList<>();
 
     for (Region updateRegion : updateRegions) {
       PSMergedRegion existingRegion = regionMap.get(updateRegion.getName());
@@ -368,26 +399,88 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
         for (Widget updateWidget : ApiUtils.orEmpty(updateRegion.getWidgets())) {
 
-          PSWidgetItem existingWidget = findWidget(existingInstances, updateWidget);
+          // ID-bearing submissions resolve exclusively by ID (#9370): a
+          // name match against a different instance in this region would
+          // claim the wrong widget (e.g. a removed namesake) and discard
+          // the submitted source instance.
+          PSWidgetItem existingWidget =
+              StringUtils.isNotEmpty(updateWidget.getId())
+                  ? findWidgetById(existingInstances, updateWidget.getId())
+                  : findWidget(existingInstances, updateWidget);
+
+          if (existingWidget != null
+              && StringUtils.isNotEmpty(updateWidget.getId())
+              && !claimedWidgetIds.add(updateWidget.getId())) {
+            throw new RuntimeException(
+                "Widget id "
+                    + updateWidget.getId()
+                    + " is submitted under more than one region");
+          }
 
           if (existingWidget == null && regionEditable) {
             if (StringUtils.isNotEmpty(updateWidget.getId())) {
-              throw new RuntimeException(
-                  "Cannot find widget id "
-                      + updateWidget.getId()
-                      + " on region "
-                      + updateRegion.getName());
+              // Relocate an existing page widget submitted under a new
+              // region (#9370) when its source region is editable and the
+              // instance has not already been claimed by another region in
+              // this payload; otherwise fail closed as before.
+              PSWidgetItem relocated =
+                  relocatablePageWidget(
+                      pageWidgetsById,
+                      pageWidgetRegionById,
+                      regionMap,
+                      updateWidget.getId(),
+                      updateRegion.getName());
+              if (relocated != null && claimedWidgetIds.add(updateWidget.getId())) {
+                existingWidget = relocated;
+                // Persist the client's collision-free instance name
+                // (#9370): reusing the instance without its submitted
+                // name would leave a duplicate name in the destination.
+                if (StringUtils.isNotBlank(updateWidget.getName())) {
+                  String oldName = relocated.getName().orElse("");
+                  if (!oldName.equals(updateWidget.getName())) {
+                    outcome.renames.add(
+                        new String[] {updateWidget.getId(), updateWidget.getName()});
+                  }
+                  relocated.setName(updateWidget.getName());
+                }
+                relocations.add(
+                    new String[] {
+                      updateWidget.getId(), pageWidgetRegionById.get(updateWidget.getId())
+                    });
+              } else {
+                throw new RuntimeException(
+                    "Cannot find widget id "
+                        + updateWidget.getId()
+                        + " on region "
+                        + updateRegion.getName());
+              }
             }
 
-            if (StringUtils.isEmpty(updateWidget.getId())
-                && StringUtils.isEmpty(updateWidget.getName())) {
-              throw new RuntimeException("Must specify either id or name on widget");
-            }
+            if (existingWidget == null) {
+              if (StringUtils.isEmpty(updateWidget.getId())
+                  && StringUtils.isEmpty(updateWidget.getName())) {
+                throw new RuntimeException("Must specify either id or name on widget");
+              }
 
-            existingWidget = new PSWidgetItem();
-            existingWidget.setDefinitionId(updateWidget.getType());
-            existingWidget.setId(updateWidget.getId());
-            existingWidget.setName(updateWidget.getName());
+              existingWidget = new PSWidgetItem();
+              existingWidget.setDefinitionId(updateWidget.getType());
+              existingWidget.setId(updateWidget.getId());
+              existingWidget.setName(updateWidget.getName());
+              // Duplicated widgets (#9370) carry the source instance id:
+              // clone its server-side configuration, which the wire
+              // contract never exposes, onto the new instance.
+              if (StringUtils.isNotBlank(updateWidget.getDuplicateOfId())) {
+                PSWidgetItem source = pageWidgetsById.get(updateWidget.getDuplicateOfId());
+                if (source != null) {
+                  if (StringUtils.isBlank(updateWidget.getType())) {
+                    existingWidget.setDefinitionId(source.getDefinitionId());
+                  }
+                  source.getDescription().ifPresent(existingWidget::setDescription);
+                  existingWidget.setProperties(new HashMap<>(source.getProperties()));
+                  existingWidget.setCssProperties(new HashMap<>(source.getCssProperties()));
+                }
+              }
+            }
           }
           // will add placeholder nulls for non editable regions
           newWidgetList.add(existingWidget);
@@ -429,7 +522,25 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       }
     }
 
-    return savePage;
+    // Atomic relocation (#9370): a payload that submits only the
+    // destination region must not leave the widget associated with its
+    // source region as well.
+    for (String[] relocation : relocations) {
+      String widgetId = relocation[0];
+      String sourceRegionName = relocation[1];
+      if (psPage.getRegionBranches() == null || sourceRegionName == null) {
+        continue;
+      }
+      for (PSRegionWidgets assoc :
+          psPage.getRegionBranches().getRegionWidgetAssociations()) {
+        if (sourceRegionName.equals(assoc.getRegionId()) && assoc.getWidgetItems() != null) {
+          assoc.getWidgetItems().removeIf(item -> widgetId.equals(item.getId()));
+        }
+      }
+    }
+
+    outcome.changed = savePage;
+    return outcome;
   }
 
   private void getRegionInfo(URI baseUri, Page page, PSPage psPage, PSTemplate template)
@@ -559,23 +670,66 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     }
   }
 
+  /**
+   * Returns the existing page widget {@code widgetId} when it may relocate into {@code
+   * targetRegionName} (#9370): the widget is page-owned today under a different region and
+   * that source region is editable (page-owned, or a template region carrying no instances).
+   * Anything else returns {@code null} so the caller fails closed.
+   */
+  private PSWidgetItem relocatablePageWidget(
+      Map<String, PSWidgetItem> pageWidgetsById,
+      Map<String, String> pageWidgetRegionById,
+      Map<String, PSMergedRegion> regionMap,
+      String widgetId,
+      String targetRegionName) {
+    PSWidgetItem item = pageWidgetsById.get(widgetId);
+    String sourceRegionName = pageWidgetRegionById.get(widgetId);
+    if (item == null
+        || sourceRegionName == null
+        || sourceRegionName.equals(targetRegionName)) {
+      return null;
+    }
+    PSMergedRegion source = regionMap.get(sourceRegionName);
+    if (source == null) {
+      return null;
+    }
+    List<PSWidgetInstance> sourceInstances = source.getWidgetInstances();
+    boolean sourceEditable =
+        sourceInstances == null
+            || sourceInstances.isEmpty()
+            || PSMergedRegionOwner.PAGE.equals(source.getOwner());
+    return sourceEditable ? item : null;
+  }
+
+  private PSWidgetItem findWidgetById(List<PSWidgetInstance> existingInstances, String widgetId) {
+    for (PSWidgetInstance instance : existingInstances) {
+      PSWidgetItem widget = instance.getItem();
+      if (widget != null && widgetId.equals(widget.getId())) {
+        return widget;
+      }
+    }
+    return null;
+  }
+
   private PSWidgetItem findWidget(List<PSWidgetInstance> existingInstances, Widget updateWidget) {
-    PSWidgetItem existingWidget = null;
+    // An explicit ID match always wins over a name match (#9370): two
+    // instances may share a name across a relocation rename boundary.
+    if (updateWidget.getId() != null) {
+      PSWidgetItem byId = findWidgetById(existingInstances, updateWidget.getId());
+      if (byId != null) {
+        return byId;
+      }
+    }
     for (PSWidgetInstance instance : existingInstances) {
       PSWidgetItem widget = instance.getItem();
 
-      if (updateWidget.getId() != null
-          && widget.getId() != null
-          && updateWidget.getId().equals(widget.getId())) {
-        existingWidget = widget;
-      }
       if (updateWidget.getName() != null
           && widget.getName().isPresent()
           && updateWidget.getName().equals(widget.getName().orElse(null))) {
-        existingWidget = widget;
+        return widget;
       }
     }
-    return existingWidget;
+    return null;
   }
 
   private void pullTemplateRegionToPage(PSPage psPage, PSTemplate template, String regionName) {
@@ -869,12 +1023,27 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       page.setLinkTitle(toPage.getDisplayName());
     }
 
-    updateRegionInfo(toPage, page, template);
+    // Snapshot the page's named asset relationships BEFORE the region
+    // update (#9370): a cross-region relocation may rename its widget in
+    // this payload, and the renamed PDU_WIDGET_NAME must be re-synced
+    // after the save or the by-name content finder orphans the moved
+    // widget's content. This is the full-page counterpart of the
+    // overrides-path sync in updatePageLayoutStyleOverrides. The same
+    // snapshot must also resolve duplicateOfId in the asset pass after
+    // the save (#9506): a source widget removed in this payload is
+    // absent from any post-save re-query. A brand-new page has neither
+    // pre-existing assets nor relocations.
+    Map<String, PSRelationship> preChangeAssetWidgets =
+        !newPage && toPage.getBody() != null && !toPage.getBody().isEmpty()
+            ? getUsedPageAssets(page, template)
+            : null;
+    RegionUpdateOutcome outcome = updateRegionInfo(toPage, page, template);
     try {
       page = pageService.save(page);
     } catch (PSDataServiceException e) {
       throw new BackendException(e.getMessage(), e);
     }
+    syncRelocatedWidgetRelationshipNames(page, preChangeAssetWidgets, outcome.renames);
 
     if (toPage.getBookmarkedUsers() != null && !toPage.getBookmarkedUsers().isEmpty()) {
       updateBookmarkedUsers(page.getId(), toPage.getBookmarkedUsers());
@@ -886,7 +1055,15 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
     // getRegionInfo(toPage, page, template, false);
 
-    updateAssetInfo(baseUri, toPage, page, template);
+    // Resolve assets against the pre-change snapshot (see above), not a
+    // post-save re-query, so a duplicate whose source was removed in
+    // this same save still resolves duplicateOfId (#9506), mirroring
+    // the overrides path. New pages keep the post-save query.
+    if (preChangeAssetWidgets != null) {
+      updateAssetInfo(baseUri, toPage, page, template, preChangeAssetWidgets);
+    } else {
+      updateAssetInfo(baseUri, toPage, page, template);
+    }
 
     CalendarInfo calInfo = toPage.getCalendar();
     List<String> categories = toPage.getSeo() == null ? null : toPage.getSeo().getCategories();
@@ -964,6 +1141,39 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
   }
 
   /**
+   * Keeps named asset relationships in sync when a relocated widget was renamed (#9370):
+   * the content finder matches relationships by widget name, so a stale {@code
+   * PDU_WIDGET_NAME} would orphan the moved widget's content.
+   */
+  private void syncRelocatedWidgetRelationshipNames(
+      PSPage page, Map<String, PSRelationship> assetWidgets, List<String[]> renames)
+      throws BackendException {
+    if (assetWidgets == null || renames == null || renames.isEmpty()) {
+      return;
+    }
+    for (String[] rename : renames) {
+      PSRelationship rel = assetWidgets.get(rename[0]);
+      if (rel == null) {
+        continue;
+      }
+      try {
+        PSAssetWidgetRelationship awRel =
+            new PSAssetWidgetRelationship(
+                page.getId(),
+                Long.parseLong(rename[0]),
+                rename[1],
+                idMapper.getString(rel.getDependent()),
+                0);
+        awRel.setRelationshipId(rel.getId());
+        awRel.setWidgetInstanceName(rename[1]);
+        widgetAssetService.updateAssetWidgetRelationship(awRel);
+      } catch (PSDataServiceException e) {
+        throw new BackendException(e.getMessage(), e);
+      }
+    }
+  }
+
+  /**
    * Widgets to update must already have been created and saved. Widget asset will not be updated if
    * a widget name, or widget id has not been set.
    *
@@ -973,11 +1183,20 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
    */
   private void updateAssetInfo(URI baseUri, Page toPage, PSPage page, PSTemplate template)
       throws BackendException, PSDataServiceException {
+    updateAssetInfo(baseUri, toPage, page, template, getUsedPageAssets(page, template));
+  }
+
+  private void updateAssetInfo(
+      URI baseUri,
+      Page toPage,
+      PSPage page,
+      PSTemplate template,
+      Map<String, PSRelationship> assetWidgets)
+      throws BackendException, PSDataServiceException {
     if (toPage.getBody() == null) {
       return;
     }
 
-    Map<String, PSRelationship> assetWidgets = getUsedPageAssets(page, template);
 
     PSAbstractMergedRegionTree tree =
         new PSMergedRegionTree(widgetService, template.getRegionTree(), page.getRegionBranches());
@@ -993,6 +1212,11 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       for (Region region : bodyRegions) {
         PSMergedRegion systemRegion =
             tree.getMergedRegionMap().get(region.getName());
+        if (systemRegion == null) {
+          // Unknown/stale regions are ignored by updateRegionInfo; the
+          // asset pass must not dereference them after persistence (#9370).
+          continue;
+        }
         List<Widget> widgets = region.getWidgets();
         List<PSWidgetInstance> systemRegionWidgets = systemRegion.getWidgetInstances();
 
@@ -1007,6 +1231,16 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
                         || systemRegion.getOwner().equals(PSMergedRegionOwner.PAGE));
 
             if (isEditable && widget.getAsset() != null) {
+
+              // Newly placed/duplicated widgets are submitted id-less; the
+              // asset helpers below parse the submitted id, so backfill it
+              // from the persisted instance matched above (#9370).
+              if (StringUtils.isBlank(widget.getId())) {
+                widget.setId(widgetItem.getId());
+              }
+              if (StringUtils.isBlank(widget.getType())) {
+                widget.setType(widgetItem.getDefinitionId());
+              }
 
               String id = widgetItem.getId();
 
@@ -1044,7 +1278,7 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
                   updateSharedAsset(page, widget, assetRels, asset);
 
                 } else {
-                  updateLocalAsset(page, template, widget, id, assetRels, asset);
+                  updateLocalAsset(page, template, widget, id, assetRels, asset, assetWidgets);
                 }
               }
             } // if ediable widget
@@ -1054,13 +1288,58 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     } // end if bodyRegions != null
   }
 
+
+  /**
+   * Clones the source widget's local asset for a duplicated widget (#9370), preserving typed
+   * field values server-side. Returns the new asset id, or {@code null} when this submission is
+   * not a duplicate of a local-asset widget (callers fall back to orphan/create handling).
+   */
+  private String cloneDuplicatedLocalAsset(
+      PSPage page,
+      Widget widget,
+      String persistedWidgetId,
+      Map<String, PSRelationship> assetWidgets)
+      throws BackendException {
+    if (StringUtils.isBlank(widget.getDuplicateOfId()) || assetWidgets == null) {
+      return null;
+    }
+    PSRelationship sourceRel = assetWidgets.get(widget.getDuplicateOfId());
+    if (sourceRel == null || !"LocalContent".equals(sourceRel.getConfig().getName())) {
+      return null;
+    }
+    try {
+      String sourceGuid = idMapper.getString(sourceRel.getDependent());
+      PSAsset sourceAsset = assetService.load(sourceGuid, true);
+      PSAsset copy = new PSAsset();
+      copy.setType(sourceAsset.getType());
+      String newName = nameGenerator.generateLocalContentName();
+      copy.setName(newName);
+      Map<String, Object> copyFields = copy.getFields();
+      copyFields.putAll(sourceAsset.getFields());
+      copyFields.put(IPSHtmlParameters.SYS_TITLE, newName);
+      PSAsset saved = assetService.save(copy);
+      PSAssetWidgetRelationship awRel =
+          new PSAssetWidgetRelationship(
+              page.getId(),
+              Long.parseLong(persistedWidgetId),
+              widget.getType(),
+              saved.getId(),
+              0);
+      assetService.createAssetWidgetRelationship(awRel);
+      return saved.getId();
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+  }
+
   private void updateLocalAsset(
       PSPage page,
       PSTemplate template,
       Widget widget,
       String id,
       PSRelationship assetRels,
-      Asset asset)
+      Asset asset,
+      Map<String, PSRelationship> assetWidgets)
       throws BackendException {
     // LOCAL ASSET
 
@@ -1079,6 +1358,11 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       }
 
       if (assetRels == null) {
+        // Duplicated local-asset widgets (#9370) clone the source
+        // asset's typed server-side fields instead of round-tripping
+        // lossy string-serialized wire fields.
+        guidString = cloneDuplicatedLocalAsset(page, widget, id, assetWidgets);
+        if (guidString == null) {
 
         // Re Associate to unused asset if one
         // exists with same widget name.
@@ -1114,10 +1398,11 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
           }
         }
 
-        if (!foundOrphan) {
-          guidString =
-              createAndAssociateLocalAsset(
-                  page.getId(), id, widget.getType(), fields);
+          if (!foundOrphan) {
+            guidString =
+                createAndAssociateLocalAsset(
+                    page.getId(), id, widget.getType(), fields);
+          }
         }
       } else // existing asset
       {
@@ -1389,11 +1674,20 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     PSTemplate template = loadTemplateForOverrides(psPage);
 
     boolean changed = false;
+    Page regionDocument = null;
+    List<String[]> relocationRenames = List.of();
+    Map<String, PSRelationship> preChangeAssetWidgets = null;
     if (overrides.getBody() != null) {
-      Page regionDocument = new Page();
+      regionDocument = new Page();
       regionDocument.setBody(overrides.getBody());
       try {
-        changed = updateRegionInfo(regionDocument, psPage, template);
+        // Snapshot asset relationships BEFORE the layout change (#9370):
+        // a source widget removed in the same payload must still resolve
+        // for typed duplicate cloning.
+        preChangeAssetWidgets = getUsedPageAssets(psPage, template);
+        RegionUpdateOutcome outcome = updateRegionInfo(regionDocument, psPage, template);
+        changed = outcome.changed;
+        relocationRenames = outcome.renames;
       } catch (PSDataServiceException e) {
         throw new BackendException(e.getMessage(), e);
       }
@@ -1414,11 +1708,42 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
         checkedOutHere = true;
       }
       PSPage saved = pageService.save(psPage);
+      PSPage effective = saved != null ? saved : psPage;
+      // Mirror the full-page save (#9370) for NEW asset associations
+      // only: after region info persists (new widgets now carry server
+      // ids), link placed/duplicated asset-backed widgets. Existing
+      // widgets are deliberately excluded — re-running the full asset
+      // pass on them would rewrite local asset fields from their
+      // string-serialized wire form and corrupt multi-valued content
+      // during ordinary layout-only saves.
+      syncRelocatedWidgetRelationshipNames(effective, preChangeAssetWidgets, relocationRenames);
+      if (regionDocument != null && regionDocument.getBody() != null) {
+        Page assetDocument = new Page();
+        List<Region> assetRegions = new ArrayList<>();
+        for (Region region : regionDocument.getBody()) {
+          List<Widget> freshWidgets = new ArrayList<>();
+          for (Widget widget : ApiUtils.orEmpty(region.getWidgets())) {
+            if (StringUtils.isBlank(widget.getId()) && widget.getAsset() != null) {
+              freshWidgets.add(widget);
+            }
+          }
+          if (!freshWidgets.isEmpty()) {
+            Region assetRegion = new Region();
+            assetRegion.setName(region.getName());
+            assetRegion.setWidgets(freshWidgets);
+            assetRegions.add(assetRegion);
+          }
+        }
+        if (!assetRegions.isEmpty()) {
+          assetDocument.setBody(assetRegions);
+          updateAssetInfo(baseUri, assetDocument, effective, template, preChangeAssetWidgets);
+        }
+      }
       if (checkedOutHere) {
         itemWorkflowService.checkIn(psPage.getId());
         checkedOutHere = false;
       }
-      return buildPageLayoutStyleOverrides(baseUri, saved != null ? saved : psPage, template);
+      return buildPageLayoutStyleOverrides(baseUri, effective, template);
     } catch (WebApplicationException e) {
       throw e;
     } catch (PSDataServiceException | IPSItemWorkflowService.PSItemWorkflowServiceException e) {

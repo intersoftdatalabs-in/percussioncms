@@ -33,6 +33,7 @@ import com.percussion.services.auth.data.PSMfaPasskey;
 import com.percussion.services.auth.sso.SsoSamlTestSupport;
 import com.percussion.services.auth.data.PSMfaTotp;
 import com.percussion.services.auth.mfa.IPSMfaService;
+import com.percussion.services.auth.mfa.PSTrustedDeviceSummary;
 import java.util.Date;
 import java.util.Optional;
 
@@ -363,6 +364,10 @@ class AuthReadinessAdaptorTest {
     assertThrows(
         SecurityException.class, () -> adaptor.revokeAdminUserPasskey("alice", "pk-1"));
     assertThrows(SecurityException.class, () -> adaptor.resetAdminUserTotp("alice"));
+    assertThrows(
+        SecurityException.class, () -> adaptor.revokeAdminUserTrustedDevice("alice", "td-1"));
+    assertThrows(
+        SecurityException.class, () -> adaptor.revokeAllAdminUserTrustedDevices("alice"));
     verifyNoInteractions(dao, users, mfa);
   }
 
@@ -381,14 +386,29 @@ class AuthReadinessAdaptorTest {
     sec.setMfaEnrollmentState(PSAccountSecurity.MFA_STATE_ENROLLED);
     when(dao.findAccountSecurity("alice")).thenReturn(Optional.of(sec));
 
-    AuthReadinessAdaptor adaptor =
-        factorInspector(dao, users, mock(IPSMfaService.class), mock(HttpSession.class));
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    when(mfa.listTrustedDevicesForAdmin("alice"))
+        .thenReturn(
+            List.of(
+                new PSTrustedDeviceSummary(
+                    "td-1",
+                    "Office browser",
+                    Instant.parse("2026-01-03T04:05:06Z"),
+                    Instant.parse("2026-02-03T04:05:06Z"),
+                    null)));
+    AuthReadinessAdaptor adaptor = factorInspector(dao, users, mfa, mock(HttpSession.class));
     AdminUserFactorsResponse resp = adaptor.getAdminUserFactors("alice");
 
     assertEquals("alice", resp.getUserName());
     assertEquals("INTERNAL", resp.getProviderType());
     assertEquals(PSAccountSecurity.MFA_STATE_ENROLLED, resp.getMfaEnrollmentState());
     assertEquals(7L, resp.getRecoveryCodesRemaining());
+    assertEquals(1, resp.getTrustedDevices().size());
+    assertEquals(1L, resp.getTrustedDeviceCount());
+    assertEquals("td-1", resp.getTrustedDevices().get(0).getDeviceId());
+    assertEquals("Office browser", resp.getTrustedDevices().get(0).getLabel());
+    assertEquals("2026-01-03T04:05:06Z", resp.getTrustedDevices().get(0).getCreatedAt());
+    assertEquals("2026-02-03T04:05:06Z", resp.getTrustedDevices().get(0).getExpiresAt());
     assertEquals(1, resp.getPasskeys().size());
     assertEquals("Work laptop", resp.getPasskeys().get(0).getLabel());
     assertEquals("2026-01-02T03:04:05Z", resp.getPasskeys().get(0).getCreatedAt());
@@ -619,5 +639,61 @@ class AuthReadinessAdaptorTest {
     verify(dao).incrementSessionVersion("alice");
     // Remaining passkey keeps the account ENROLLED.
     assertEquals(PSAccountSecurity.MFA_STATE_ENROLLED, sec.getMfaEnrollmentState());
+  }
+
+  @Test
+  void revokeAdminUserTrustedDeviceRequiresStepUpAndRevokesOnlyTarget() throws Exception {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    HttpSession session = mock(HttpSession.class);
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(users.find("admin1"))
+        .thenReturn(makeUser("admin1", PSUserProviderType.INTERNAL, "admin@example.com"));
+
+    AuthReadinessAdaptor adaptor = factorInspector(dao, users, mfa, session);
+
+    // Step-up missing: nothing is revoked.
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(mfa)
+        .requireStepUpIfEnrolled("admin1", session);
+    assertThrows(
+        PSStepUpRequiredException.class, () -> adaptor.revokeAdminUserTrustedDevice("alice", "td-1"));
+    assertThrows(
+        PSStepUpRequiredException.class, () -> adaptor.revokeAllAdminUserTrustedDevices("alice"));
+    verify(mfa, never()).revokeTrustedDeviceForAdmin(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+    verify(mfa, never()).revokeAllTrustedDevicesForAdmin(org.mockito.ArgumentMatchers.anyString());
+
+    // Self-targeting and blank device ids are rejected before any mutation.
+    org.mockito.Mockito.doNothing().when(mfa).requireStepUpIfEnrolled("admin1", session);
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.revokeAdminUserTrustedDevice("admin1", "td-1"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.revokeAllAdminUserTrustedDevices("admin1"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.revokeAdminUserTrustedDevice("alice", " "));
+
+    // Unknown/foreign device: not found, no session version bump.
+    when(mfa.revokeTrustedDeviceForAdmin("alice", "td-missing")).thenReturn(false);
+    IllegalArgumentException missing =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.revokeAdminUserTrustedDevice("alice", "td-missing"));
+    assertTrue(missing.getMessage().contains("not found"));
+
+    // Step-up satisfied: only the targeted device is revoked; no SESSION_VERSION bump so
+    // other trusted devices stay valid (selective blast radius).
+    when(mfa.revokeTrustedDeviceForAdmin("alice", "td-1")).thenReturn(true);
+    assertTrue(adaptor.revokeAdminUserTrustedDevice("alice", "td-1").isSuccess());
+    verify(mfa).revokeTrustedDeviceForAdmin("alice", "td-1");
+    verify(dao, never())
+        .incrementSessionVersion(org.mockito.ArgumentMatchers.anyString());
+
+    when(mfa.revokeAllTrustedDevicesForAdmin("alice")).thenReturn(2);
+    assertTrue(adaptor.revokeAllAdminUserTrustedDevices("alice").isSuccess());
+    verify(mfa).revokeAllTrustedDevicesForAdmin("alice");
+    verify(dao, never())
+        .incrementSessionVersion(org.mockito.ArgumentMatchers.anyString());
   }
 }

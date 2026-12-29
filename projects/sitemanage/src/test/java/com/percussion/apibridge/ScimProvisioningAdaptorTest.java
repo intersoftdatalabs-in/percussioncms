@@ -39,7 +39,9 @@ import com.percussion.rest.scim.ScimException;
 import com.percussion.rest.scim.ScimGroup;
 import com.percussion.rest.scim.ScimGroupRef;
 import com.percussion.rest.scim.ScimPatchOp;
+import com.percussion.rest.scim.ScimScopes;
 import com.percussion.rest.scim.ScimSearchRequest;
+import com.percussion.rest.scim.ScimTokenPrincipal;
 import com.percussion.rest.scim.ScimUser;
 import com.percussion.role.data.PSRole;
 import com.percussion.role.service.impl.PSRoleService;
@@ -316,6 +318,132 @@ class ScimProvisioningAdaptorTest {
         assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer good-token"))
             .getHttpStatus());
     adaptor.authenticate("Bearer new-token");
+  }
+
+  @Test
+  void namedTokenScopesAreReturnedAndMissingScopeIs403WithAudit() {
+    store.save(
+        new ScimConfigStore.Config(
+            true,
+            List.of(
+                new ScimConfigStore.Token(
+                    "aud",
+                    "Directory auditor",
+                    List.of(ScimScopes.USERS_READ),
+                    ScimConfigStore.sha256Hex("read-token"),
+                    "2026-01-01T00:00:00Z",
+                    null,
+                    null),
+                new ScimConfigStore.Token(
+                    "wr",
+                    "Okta connector",
+                    List.of(ScimScopes.USERS_WRITE, ScimScopes.GROUPS_WRITE),
+                    ScimConfigStore.sha256Hex("write-token"),
+                    "2026-01-01T00:00:00Z",
+                    null,
+                    null))));
+
+    ScimTokenPrincipal readOnly = adaptor.authenticate("Bearer read-token");
+    assertEquals("aud", readOnly.getTokenId());
+    assertEquals("Directory auditor", readOnly.getTokenName());
+    assertEquals(Set.of(ScimScopes.USERS_READ), readOnly.getScopes());
+    adaptor.requireScope(readOnly, ScimScopes.USERS_READ);
+
+    ScimException denied =
+        assertThrows(
+            ScimException.class, () -> adaptor.requireScope(readOnly, ScimScopes.USERS_WRITE));
+    assertEquals(403, denied.getHttpStatus());
+    assertTrue(denied.getMessage().contains(ScimScopes.USERS_WRITE));
+    List<AuditRecord> denials = recordsWithCode("SCIM-3006");
+    assertEquals(1, denials.size());
+    assertTrue(denials.get(0).attributes().get("detail").contains("tokenId=aud"));
+    assertTrue(denials.get(0).attributes().get("detail").contains("requiredScope=users:write"));
+
+    ScimTokenPrincipal writer = adaptor.authenticate("Bearer write-token");
+    adaptor.requireScope(writer, ScimScopes.USERS_WRITE);
+    adaptor.requireScope(writer, ScimScopes.GROUPS_WRITE);
+    assertEquals(1, recordsWithCode("SCIM-3006").size(), "authorized calls emit no denial");
+
+    assertEquals(
+        401,
+        assertThrows(
+                ScimException.class,
+                () -> adaptor.requireScope(null, ScimScopes.USERS_READ))
+            .getHttpStatus());
+  }
+
+  @Test
+  void expiredNamedTokenIs401WhileAnotherTokenStillAuthenticates() {
+    String past = Instant.now().minus(java.time.Duration.ofHours(1)).toString();
+    store.save(
+        new ScimConfigStore.Config(
+            true,
+            List.of(
+                new ScimConfigStore.Token(
+                    "expired",
+                    "Expired auditor",
+                    List.of(ScimScopes.USERS_READ),
+                    ScimConfigStore.sha256Hex("expired-token"),
+                    "2026-01-01T00:00:00Z",
+                    past,
+                    null),
+                new ScimConfigStore.Token(
+                    "live",
+                    "Live connector",
+                    List.of(ScimScopes.USERS_WRITE),
+                    ScimConfigStore.sha256Hex("live-token"),
+                    "2026-01-01T00:00:00Z",
+                    null,
+                    null))));
+
+    assertEquals(
+        401,
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer expired-token"))
+            .getHttpStatus());
+    ScimTokenPrincipal live = adaptor.authenticate("Bearer live-token");
+    assertEquals("live", live.getTokenId());
+  }
+
+  @Test
+  void authenticationRecordsLastUsedTimestamp() throws Exception {
+    java.util.concurrent.atomic.AtomicReference<Instant> clock =
+        new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-02-01T12:00:00Z"));
+    adaptor =
+        new ScimProvisioningAdaptor(
+            () -> tempDir.resolve("scim-config.json"),
+            fakeUserService(),
+            fakeRoleService(),
+            bumped::add,
+            clock::get);
+
+    adaptor.authenticate("Bearer good-token");
+
+    assertEquals(
+        "2026-02-01T12:00:00Z", store.load().tokens().get(0).lastUsedAt());
+  }
+
+  @Test
+  void revokedNamedTokenIs401() {
+    // Only the surviving named token remains in the registry after a revocation removes the
+    // revoked token's entry; the revoked credential must fail with 401.
+    store.save(
+        new ScimConfigStore.Config(
+            true,
+            List.of(
+                new ScimConfigStore.Token(
+                    "live",
+                    "Surviving token",
+                    List.of(ScimScopes.USERS_READ),
+                    ScimConfigStore.sha256Hex("live-token"),
+                    "2026-01-01T00:00:00Z",
+                    null,
+                    null))));
+
+    assertEquals(
+        401,
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer revoked-token"))
+            .getHttpStatus());
+    assertNotNull(adaptor.authenticate("Bearer live-token"));
   }
 
   // -------------------------------------------------------------------------------------------

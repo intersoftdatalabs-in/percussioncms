@@ -168,6 +168,137 @@ export function reorderPageRegionWidget(
   return withRegionWidgets(regions, regionName, widgets);
 }
 
+function clonePageWidgetAsset(
+  asset: PageWidgetWire["asset"],
+): PageWidgetWire["asset"] {
+  if (asset == null || typeof asset !== "object" || Array.isArray(asset)) {
+    return asset;
+  }
+  return JSON.parse(JSON.stringify(asset)) as PageWidgetWire["asset"];
+}
+
+/**
+ * Move one widget from one unlocked page region to another (#9370).
+ * {@code toIndex} is the final index the widget occupies in the target
+ * region; when omitted the widget is appended. Same-region moves delegate
+ * to {@link reorderPageRegionWidget}. Locked source/target regions, locked
+ * widgets, unknown regions, and out-of-range/non-integer indices return
+ * the input unchanged (same reference). A moved widget keeps its server
+ * id, but gains a region-unique instance name when its name already
+ * exists in the target region (the server matches id-less widgets by
+ * name, so a collision would silently reuse the existing widget).
+ */
+export function movePageRegionWidgetToRegion(
+  regions: readonly PageRegionWire[],
+  fromRegionName: string,
+  fromIndex: number,
+  toRegionName: string,
+  toIndex?: number,
+): PageRegionWire[] {
+  if (
+    !Number.isInteger(fromIndex) ||
+    (toIndex !== undefined && !Number.isInteger(toIndex))
+  ) {
+    return regions as PageRegionWire[];
+  }
+  const source = regions.find((row) => row.name === fromRegionName);
+  const target = regions.find((row) => row.name === toRegionName);
+  if (
+    source == null ||
+    target == null ||
+    isPageRegionLocked(source) ||
+    isPageRegionLocked(target)
+  ) {
+    return regions as PageRegionWire[];
+  }
+  const widget = source.widgets[fromIndex];
+  if (widget == null || isPageWidgetLocked(source, widget)) {
+    return regions as PageRegionWire[];
+  }
+  if (fromRegionName === toRegionName) {
+    return reorderPageRegionWidget(
+      regions,
+      fromRegionName,
+      fromIndex,
+      toIndex ?? source.widgets.length - 1,
+    );
+  }
+  const insertAt = toIndex ?? target.widgets.length;
+  if (insertAt < 0 || insertAt > target.widgets.length) {
+    return regions as PageRegionWire[];
+  }
+  const moved: PageWidgetWire = {
+    ...widget,
+    asset: clonePageWidgetAsset(widget.asset),
+    name: (widget.name ?? "").trim()
+      ? uniquePageWidgetNamePageWide(regions, (widget.name ?? "").trim(), {
+          regionName: fromRegionName,
+          widgetIndex: fromIndex,
+        })
+      : widget.name,
+  };
+  const sourceWidgets = source.widgets.filter(
+    (_row, index) => index !== fromIndex,
+  );
+  const targetWidgets = target.widgets.slice();
+  targetWidgets.splice(insertAt, 0, moved);
+  return regions.map((region) => {
+    if (region.name === fromRegionName) {
+      return { ...region, widgets: sourceWidgets };
+    }
+    if (region.name === toRegionName) {
+      return { ...region, widgets: targetWidgets };
+    }
+    return region;
+  });
+}
+
+/**
+ * Duplicate one widget inside its unlocked region (#9370), inserted
+ * immediately after the source. The copy drops the server id (the server
+ * creates a fresh widget from name/type on save), deep-clones the asset
+ * wire, and gets a region-unique instance name so a repeated name cannot
+ * silently reuse the source widget. Locked input (region, widget,
+ * unknown region, bad index) returns the input unchanged.
+ */
+export function duplicatePageRegionWidget(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+): PageRegionWire[] {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return regions as PageRegionWire[];
+  }
+  const widget = region.widgets[widgetIndex];
+  if (widget == null || isPageWidgetLocked(region, widget)) {
+    return regions as PageRegionWire[];
+  }
+  const baseName = (widget.name ?? "").trim() || (widget.type ?? "").trim();
+  if (!baseName) {
+    return regions as PageRegionWire[];
+  }
+  const copy: PageWidgetWire = {
+    ...widget,
+    asset: clonePageWidgetAsset(widget.asset),
+    // Page-wide allocation (#9370): asset lookup is page-wide by name,
+    // so a same-name widget in another region must also be avoided.
+    name: uniquePageWidgetNamePageWide(regions, baseName),
+    editable: true,
+  };
+  delete copy.id;
+  // Carry the source identity so the server clones its persisted
+  // configuration (properties/CSS/description), which the wire never
+  // exposes (#9370).
+  if (widget.id) {
+    copy.duplicateOfId = widget.id;
+  }
+  const widgets = region.widgets.slice();
+  widgets.splice(widgetIndex + 1, 0, copy);
+  return withRegionWidgets(regions, regionName, widgets);
+}
+
+
 /** MIME type carrying the JSON page-region widget reorder drag payload (#9323). */
 export const PAGE_REGION_WIDGET_DRAG_MIME =
   "application/x-perc-page-region-widget";
@@ -263,6 +394,44 @@ export function uniquePageWidgetName(
   }
   let suffix = 2;
   while (taken.has(`${base} ${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base} ${suffix}`;
+}
+
+/**
+ * First name unused across the whole page (case-insensitive, matching
+ * the server's page-wide asset lookup by widget name, #9370):
+ * {@code base}, {@code base 2}, {@code base 3}, ... Optionally skips
+ * one widget instance (the widget being moved) by reference identity
+ * of region+index via {@code exclude}.
+ */
+export function uniquePageWidgetNamePageWide(
+  regions: readonly PageRegionWire[],
+  base: string,
+  exclude?: { regionName: string; widgetIndex: number },
+): string {
+  const taken = new Set<string>();
+  for (const region of regions) {
+    region.widgets.forEach((widget, index) => {
+      if (
+        exclude &&
+        region.name === exclude.regionName &&
+        index === exclude.widgetIndex
+      ) {
+        return;
+      }
+      const name = (widget.name ?? "").trim().toLowerCase();
+      if (name) {
+        taken.add(name);
+      }
+    });
+  }
+  if (!taken.has(base.toLowerCase())) {
+    return base;
+  }
+  let suffix = 2;
+  while (taken.has(`${base} ${suffix}`.toLowerCase())) {
     suffix += 1;
   }
   return `${base} ${suffix}`;
@@ -449,6 +618,21 @@ export function mergeWorkingPageRegions(
   workingRegions: readonly PageRegionWire[],
 ): PageRegionWire[] {
   const workingByName = new Map(workingRegions.map((row) => [row.name, row]));
+  // Cross-region moves (#9370): a widget moved to another region keeps
+  // its server id, so fresh asset/scope lookup falls back to a
+  // page-wide id index when the destination region has no match —
+  // otherwise a stale working asset snapshot would be resubmitted and
+  // overwrite newer content on save.
+  const freshById = new Map<string, PageWidgetWire>();
+  for (const freshRegion of freshRegions) {
+    for (const freshWidget of freshRegion.widgets) {
+      const id = (freshWidget.id ?? "").trim();
+      if (id && !freshById.has(id)) {
+        freshById.set(id, freshWidget);
+      }
+    }
+  }
+  const allocatedNames = new Set<string>();
   const merged = freshRegions.map((fresh) => {
     if (isPageRegionLocked(fresh)) {
       return fresh;
@@ -463,10 +647,53 @@ export function mergeWorkingPageRegions(
     // cannot resubmit stale asset fields for the server to write back
     // (Codex P1). Identity matching mirrors the server: id when the
     // working widget carries one, else name.
+    // Names a renamed id-less widget must avoid: every persisted name
+    // plus every working name on the page (case-insensitive, matching
+    // the server's page-wide by-name asset lookup, #9370), so two
+    // renames in one merge cannot collide with each other or any row.
+    const freshNames = new Set<string>();
+    for (const freshRegion of freshRegions) {
+      for (const row of freshRegion.widgets) {
+        const n = (row.name ?? "").trim().toLowerCase();
+        if (n) freshNames.add(n);
+      }
+    }
+    const reservedNames = new Set<string>(freshNames);
+    for (const workingRegion of workingRegions) {
+      for (const row of workingRegion.widgets) {
+        const n = (row.name ?? "").trim().toLowerCase();
+        if (n) reservedNames.add(n);
+      }
+    }
     const widgets = working.widgets.map((widget) => {
-      const match = fresh.widgets.find((row) =>
-        widget.id ? row.id === widget.id : (row.name ?? "") === (widget.name ?? ""),
-      );
+      if (!widget.id) {
+        // Id-less working widgets are always newly added/duplicated:
+        // never adopt a same-name fresh widget's asset (that instance
+        // may be one the author removed), and uniquify the name against
+        // the persisted region so the server creates a fresh instance
+        // instead of reusing the namesake (#9370).
+        const name = (widget.name ?? "").trim();
+        if (name && freshNames.has(name.toLowerCase())) {
+          // Allocate against persisted + working names (stem-based so a
+          // colliding "Hero 2" becomes "Hero 3", not "Hero 2 2").
+          const stem = name.replace(/ \d+$/, "");
+          let candidate = stem;
+          let suffix = 2;
+          while (
+            reservedNames.has(candidate.toLowerCase()) ||
+            allocatedNames.has(candidate.toLowerCase())
+          ) {
+            candidate = `${stem} ${suffix}`;
+            suffix += 1;
+          }
+          allocatedNames.add(candidate.toLowerCase());
+          return { ...widget, name: candidate };
+        }
+        return widget;
+      }
+      const match =
+        fresh.widgets.find((row) => row.id === widget.id) ??
+        freshById.get(widget.id);
       if (match == null) {
         return widget;
       }

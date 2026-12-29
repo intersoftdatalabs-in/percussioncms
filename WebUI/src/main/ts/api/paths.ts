@@ -1224,6 +1224,13 @@ export const PATHS = {
   authAdminUserTotp(userName: string) {
     return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/totp`;
   },
+  /** Admin trusted-device inspection/revocation (#9402). */
+  authAdminUserTrustedDevices(userName: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/trusted-devices`;
+  },
+  authAdminUserTrustedDevice(userName: string, deviceId: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/trusted-devices/${encodeURIComponent(deviceId)}`;
+  },
   /**
    * SSO identity-provider configurations (#8978, parent #8977 Track A).
    * {@code /services/sso/idp-configs} — Admin only; secrets write-only/encrypted at rest.
@@ -1277,9 +1284,13 @@ export const PATHS = {
   get SCIM_ADMIN_CONFIG() {
     return `${SERVICES_ROOT}/scim/admin/config`;
   },
-  /** Admin SCIM bearer-token generate/rotate/revoke (#9124). */
-  get SCIM_ADMIN_TOKEN() {
-    return `${SERVICES_ROOT}/scim/admin/token`;
+  /** Admin SCIM named bearer-token collection: create (POST) (#9124, #9366). */
+  get SCIM_ADMIN_TOKENS() {
+    return `${SERVICES_ROOT}/scim/admin/tokens`;
+  },
+  /** Admin SCIM named bearer-token revoke: DELETE /scim/admin/tokens/{id} (#9366). */
+  scimAdminToken(tokenId: string) {
+    return `${SERVICES_ROOT}/scim/admin/tokens/${encodeURIComponent(tokenId)}`;
   },
   /** SCIM 2.0 provisioning base URL for identity-provider configuration (#9124). */
   get SCIM_BASE() {

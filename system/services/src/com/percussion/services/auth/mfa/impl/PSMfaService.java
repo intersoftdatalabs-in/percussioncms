@@ -875,15 +875,45 @@ public class PSMfaService implements IPSMfaService {
         .filter(d -> PSMfaTrustedDevice.STATUS_ACTIVE.equals(d.getStatus()))
         .filter(d -> d.getExpiresAt() != null && d.getExpiresAt().toInstant().isAfter(now))
         .filter(d -> d.getSessionVersion() == currentVersion)
-        .map(
-            d ->
-                new PSTrustedDeviceSummary(
-                    d.getDeviceId(),
-                    StringUtils.defaultIfBlank(d.getLabel(), "Browser"),
-                    d.getCreatedAt() != null ? d.getCreatedAt().toInstant() : null,
-                    d.getExpiresAt() != null ? d.getExpiresAt().toInstant() : null,
-                    d.getLastUsedAt() != null ? d.getLastUsedAt().toInstant() : null))
+        .map(PSMfaService::toTrustedDeviceSummary)
         .toList();
+  }
+
+  @Override
+  public List<PSTrustedDeviceSummary> listTrustedDevicesForAdmin(String userName) {
+    String cleanUser = requireUserName(userName);
+    long currentVersion = authSecurityDao.findSessionVersion(cleanUser);
+    Instant now = clock.instant();
+    return authSecurityDao.findActiveTrustedDevicesByUser(cleanUser).stream()
+        .filter(d -> PSMfaTrustedDevice.STATUS_ACTIVE.equals(d.getStatus()))
+        .filter(d -> d.getExpiresAt() != null && d.getExpiresAt().toInstant().isAfter(now))
+        .filter(d -> d.getSessionVersion() == currentVersion)
+        .map(PSMfaService::toTrustedDeviceSummary)
+        .toList();
+  }
+
+  @Override
+  public boolean revokeTrustedDeviceForAdmin(String userName, String deviceId) {
+    String cleanUser = requireUserName(userName);
+    if (StringUtils.isBlank(deviceId)) {
+      return false;
+    }
+    return authSecurityDao.revokeTrustedDevice(deviceId.trim(), cleanUser) == 1;
+  }
+
+  @Override
+  public int revokeAllTrustedDevicesForAdmin(String userName) {
+    String cleanUser = requireUserName(userName);
+    return authSecurityDao.revokeAllTrustedDevicesByUser(cleanUser);
+  }
+
+  private static PSTrustedDeviceSummary toTrustedDeviceSummary(PSMfaTrustedDevice d) {
+    return new PSTrustedDeviceSummary(
+        d.getDeviceId(),
+        StringUtils.defaultIfBlank(d.getLabel(), "Browser"),
+        d.getCreatedAt() != null ? d.getCreatedAt().toInstant() : null,
+        d.getExpiresAt() != null ? d.getExpiresAt().toInstant() : null,
+        d.getLastUsedAt() != null ? d.getLastUsedAt().toInstant() : null);
   }
 
   @Override

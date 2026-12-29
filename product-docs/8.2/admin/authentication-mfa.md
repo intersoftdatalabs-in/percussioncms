@@ -157,6 +157,7 @@ Organizations can let users skip the two-step challenge on a device they trust, 
 - **Challenge-only bypass:** On later sign-ins, after the password (first factor) succeeds, a valid trusted-device cookie skips only the MFA challenge step. Mandatory first-time enrollment (`/auth/setup`) is never skipped, and a trusted-device sign-in does **not** grant step-up assurance — sensitive actions still require a recent MFA verification.
 - **Immediate revocation:** Trusted devices are revoked for a user when the password changes, an administrator performs break-glass MFA recovery/reset, the account `SESSION_VERSION` is bumped (including SSO back-channel logout and SCIM deactivation), or the user revokes devices in **My profile → Security** (individually or **Revoke all**; revocation requires recent step-up when MFA is enrolled). Disabling `auth.mfa.rememberDeviceDays` (back to `0`) also stops honoring existing cookies immediately.
 - **User visibility:** **My profile → Security → Trusted devices** lists each remembered device with its label (browser user-agent), trusted-since date, and expiry, with per-device revoke and revoke-all controls. Issuance and revocation are written to the security audit log (device id only).
+- **Administrator inspection and revocation:** Administrators inspect a target user's active trusted devices from **Admin → System Tools → Auth & MFA Readiness → Factor inspector** and can revoke one device or all of them after inline confirmation. Admin revocation requires the Admin role and recent Admin step-up MFA, is audited, and never exposes the raw cookie token or its stored hash.
 
 ## Step-up authentication for sensitive self-service changes
 
@@ -192,7 +193,7 @@ Authentication and MFA security events record structured entries under `Authenti
 SSO configuration, account linking, just-in-time provisioning, and SCIM provisioning mutations also write structured audit entries, under the dedicated **`SSO`** and **`SCIM`** audit modules. Review them in **Admin → System Tools → Security Audit Log** using the **SSO events** and **SCIM events** quick-filter presets, or by filtering on the module code directly.
 
 - **SSO (`SSO-2001`–`SSO-2010`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded), **JIT provisioned** (a new CMS account created at first sign-in), and **role sync** (claim-driven role changes for an existing account, with added/removed role names). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), and the metadata refresh interval (`0` = manual only) in the redacted detail.
-- **SCIM admin (`SCIM-3001`–`SCIM-3005`):** provisioning **enabled / disabled**, bearer token **generated / revoked**, and **previous (overlap) token revoked** (`SCIM-3005`, ending the grace window early while the current token stays valid). Token events record only the issuance timestamp or whether a token was present — never the token or its stored hash.
+- **SCIM admin (`SCIM-3001`–`SCIM-3006`):** provisioning **enabled / disabled**, named bearer token **created / revoked**, and **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
 - **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted** and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
 
 Raw secrets, bearer tokens, token hashes, private keys, certificates, SAML assertions, ID tokens, claim values, and user passwords never appear in audit records. The audit redactor additionally scrubs credential-like patterns from every field before an entry is written to `server.log` or the durable audit store.
@@ -534,7 +535,13 @@ refreshes can reuse it without retyping, and stamps the last successful refresh 
 record a sanitized error (host and HTTP status only — never a response body, stack trace, or
 credentials) that the provider form shows as **Last metadata refresh** / **Last metadata refresh
 error**, and both result fields are server-maintained (values sent on save are ignored) and
-audited as `SSO-2009`/`SSO-2010`. With a positive interval, a bounded background refresher
+audited as `SSO-2009`/`SSO-2010`. A failed manual **Refresh Metadata** with an ad-hoc URL
+entered in the refresh field (distinct from the persisted **IdP Metadata URL** field) likewise
+stores that ad-hoc URL as the retry target for the next attempt, keeping the currently active
+certificates. The open editor reconciles the persisted URL, last-refresh time, and error
+immediately — without a reload and without discarding unrelated unsaved edits — so saving the
+provider afterwards keeps the retry target instead of silently reverting it to the previously
+persisted URL. With a positive interval, a bounded background refresher
 checks hourly (on a single daemon thread) for due providers — URL set, interval elapsed since
 the last *successful* refresh — and re-fetches the persisted URL under exactly the same
 SSRF-safe rules as a manual refresh (`https` only, loopback `http` only for mock IdPs, no
@@ -1136,27 +1143,41 @@ controls abort behavior: when omitted it aborts after the first failed operation
 aborts once `N` operations have failed (the failing operations are still reported; later ones are
 not attempted), and `0` attempts every operation. A negative `failOnErrors` returns `400`.
 
-**Authentication.** Every `/services/scim/v2/*` request requires
-`Authorization: Bearer <token>`. Unauthenticated or invalid-bearer requests — including when
-provisioning is disabled or no token is configured — return `401` in the SCIM error schema
-(`urn:ietf:params:scim:schemas:core:2.0:Error`); all SCIM errors use that schema. Generate or
-rotate the token in **Admin → SSO Providers → SCIM Provisioning** (the plaintext is shown
-exactly once; only its SHA-256 hash is stored in `rxconfig/Scim/scim-config.json`), copy the
-displayed SCIM base URL (`https://<cms-host>/Rhythmyx/services/scim/v2`) and discovery endpoint
-URLs into the IdP, and enable provisioning. Rotating or revoking a token takes effect immediately,
-unless you use an overlap grace window (below).
+**Authentication and named bearer tokens.** Every `/services/scim/v2/*` request requires
+`Authorization: Bearer <token>`. Unauthenticated, invalid, expired, or revoked tokens — including
+when provisioning is disabled or no token is configured — return `401` in the SCIM error schema
+(`urn:ietf:params:scim:schemas:core:2.0:Error`); all SCIM errors use that schema.
 
-**Token expiry and zero-downtime rotation (#9239).** When generating or rotating the token you can
-optionally set an expiry (in days; blank = the token never expires) and an overlap grace window
-(in minutes; `0` = immediate). During the grace window **both** the new and the previous token
-authenticate, so the IdP can switch credentials with no downtime; when the window ends — or when
-you choose **Revoke previous token** in the panel — the previous token is rejected with `401`
-immediately. The overlap is bounded (maximum 7 days) and never extends a token past its own
-expiry: an expired token, primary or previous, always returns `401`. The panel shows the primary
-token's expiry timestamp, a warning when it expires within 7 days (or has already expired), and a
-countdown of the previous token's remaining overlap minutes. Existing configurations created
-before this feature have no expiry and behave exactly as before. Token comparisons are
-constant-time over the stored SHA-256 hashes, and plaintext tokens are never logged or stored.
+Administrators create **named, scoped, independently revocable** tokens in **Admin → SSO Providers
+→ SCIM Provisioning**. Each token has a display name, a subset of these scopes, and an optional
+expiry in days (blank = never expires):
+
+| Scope | Grants |
+|---|---|
+| `users:read` | `GET /Users`, `GET /Users/{id}`, `POST /Users/.search` |
+| `users:write` | `POST`/`PUT`/`PATCH`/`DELETE` on `/Users` |
+| `groups:read` | `GET /Groups`, `GET /Groups/{id}`, `POST /Groups/.search` |
+| `groups:write` | `POST`/`PUT`/`PATCH`/`DELETE` on `/Groups` |
+| `bulk` | `POST /Bulk` (in addition to each operation's `users:write`/`groups:write` scope) |
+
+The discovery endpoints (`ServiceProviderConfig`, `ResourceTypes`, `Schemas`) accept any valid,
+unexpired token regardless of scope. A valid token that lacks the scope an endpoint requires gets
+`403 Forbidden` (SCIM error schema), and the denial is written to the security audit log; an
+expired or revoked token gets `401`. The token plaintext is shown exactly once on creation; only
+its SHA-256 hash is stored in `rxconfig/Scim/scim-config.json` and verification is constant-time.
+The panel lists each token's name, scopes, created time, expiry, and last-used time (never token
+values), and **Revoke token** removes one token immediately without affecting the others. Copy
+the displayed SCIM base URL (`https://<cms-host>/Rhythmyx/services/scim/v2`) and discovery
+endpoint URLs into the IdP, and enable provisioning.
+
+**Legacy single-token configs.** Existing `rxconfig/Scim/scim-config.json` files written before
+named tokens (a single `tokenHash`, optional expiry, and the #9239 `previousTokenHash` overlap
+slot) are migrated on load into named full-scope entries (`Legacy token` and, when present,
+`Legacy previous token` whose expiry is the overlap deadline), so existing integrations keep
+working until the administrator revokes or replaces them. A `previousTokenHash` without an
+overlap deadline is not migrated: under the legacy format it never authenticated, so it is
+dropped rather than upgraded to a permanent token. The next configuration write persists
+the named `tokens` format.
 
 **Deprovisioning.** Setting `active=false` (PUT/PATCH) records the user as deactivated in
 `rxconfig/Scim/scim-deactivated-users.json` and revokes the user's active CMS sessions
@@ -1167,13 +1188,12 @@ deactivation record. If the session revocation fails, the request returns `500` 
 error schema instead of a success response (`DELETE` leaves the user in place; a failed
 inactive create is rolled back, so a retried `POST` can complete it) — configure the
 IdP to retry deprovisioning requests that fail this way. System groups (`System`, `Default`)
-cannot be deleted via SCIM. Admin configuration REST:
-`GET`/`PUT /services/scim/admin/config` (enable/disable; Admin-only, session authenticated;
-the response includes the token expiry and any previous-token overlap deadline),
-`POST /services/scim/admin/token` (generate/rotate; plaintext returned once; optional
-`expiresInDays` and `overlapMinutes` query parameters), `DELETE /services/scim/admin/token`
-(revoke all tokens), and `DELETE /services/scim/admin/token/previous` (revoke only the previous
-overlap token, keeping the current token valid).
+cannot be deleted via SCIM. Admin configuration REST (`/services/scim/admin/*`, Admin-only,
+session authenticated): `GET`/`PUT /services/scim/admin/config` (enable/disable and list
+non-secret token summaries: id, name, scopes, created, expires, last-used timestamps),
+`POST /services/scim/admin/tokens` (create a named scoped token; body `{name, scopes,
+expiresInDays?}`; plaintext returned once), and `DELETE /services/scim/admin/tokens/{id}`
+(revoke one named token immediately).
 
 ## Admin passkey & MFA factor inspector (#9240)
 
@@ -1199,8 +1219,18 @@ Endpoints (all require the **Admin** role; `403` otherwise):
 | `GET` | `/services/auth/admin/users/{userName}/factors` | Factor metadata for one user (`404` when the user does not exist). |
 | `DELETE` | `/services/auth/admin/users/{userName}/passkeys/{passkeyId}` | Revoke exactly one passkey of the target user. |
 | `DELETE` | `/services/auth/admin/users/{userName}/totp` | Reset the target user's TOTP factors. |
+| `DELETE` | `/services/auth/admin/users/{userName}/trusted-devices/{deviceId}` | Revoke exactly one trusted MFA device of the target user (#9402). |
+| `DELETE` | `/services/auth/admin/users/{userName}/trusted-devices` | Revoke all trusted MFA devices of the target user (#9402). |
 
-Safety properties of the two mutations:
+The factor inspector also returns metadata-only trusted-device summaries and a count
+(`trustedDevices` / `trustedDeviceCount`) alongside passkeys and TOTP factors; raw tokens and
+token hashes are never returned. Trusted-device revocation is selective: revoking one device leaves
+the target user's other trusted devices valid (the target `SESSION_VERSION` is not bumped for
+trusted-device revocation), and all successful admin trusted-device revocations write an audited
+`admin_trusted_device_revoke` / `admin_trusted_devices_revoke_all` event with the acting
+administrator, target user, and public device id (never token material).
+
+Safety properties of the mutations:
 
 - **Recent step-up MFA required:** the acting administrator must have completed MFA verification
   recently in the same session (HTTP `428` otherwise; the panel prompts inline). This mirrors the

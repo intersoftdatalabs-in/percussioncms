@@ -225,7 +225,11 @@ public class ScimAttributeProjectionTest {
             "emails[value eq \"work\"]",
             "user name",
             "1userName",
-            "emails. value");
+            "emails. value",
+            ":userName",
+            "userName:",
+            "bad prefix:userName",
+            "a".repeat(257));
     for (String attributes : malformed) {
       ScimException error =
           assertThrows(

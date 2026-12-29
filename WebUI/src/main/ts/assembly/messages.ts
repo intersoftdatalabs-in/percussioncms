@@ -186,6 +186,22 @@ export const ASSEMBLY_MSG = {
   REGION_WIDGET_REMOVE_LABEL: "perc.ui.assembly@Remove {0}",
   REGION_WIDGET_MOVE_UP_LABEL: "perc.ui.assembly@Move {0} up",
   REGION_WIDGET_MOVE_DOWN_LABEL: "perc.ui.assembly@Move {0} down",
+  /**
+   * Cross-region move + duplicate widget actions (#9370) in the page
+   * Layout-mode overrides panel: visible button labels, accessible
+   * names composed from {0}=widget label / {1}=destination region, and
+   * the role=status announcements wired through the host. The
+   * destination select/button copy reuses the cataloged design keys
+   * (LAYOUT_WIDGET_MOVE_DESTINATION* / LAYOUT_WIDGET_MOVE_TO_REGION)
+   * so this slice adds only the strings below.
+   */
+  REGION_WIDGET_DUPLICATE: "perc.ui.assembly@Duplicate",
+  REGION_WIDGET_DUPLICATE_LABEL: "perc.ui.assembly@Duplicate {0}",
+  REGION_WIDGET_MOVE_TO_REGION_LABEL: "perc.ui.assembly@Move {0} to region {1}",
+  REGION_WIDGET_MOVED_TO_REGION: "perc.ui.assembly@Widget {0} moved to region {1}.",
+  REGION_WIDGET_DUPLICATED: "perc.ui.assembly@Widget {0} duplicated.",
+  REGION_WIDGET_DRAG_HINT:
+    "perc.ui.assembly@Drag to reorder or move to another region",
   LAYOUT_OVERRIDE_SAVE: "perc.ui.assembly@Save layout overrides",
   LAYOUT_OVERRIDE_SAVED: "perc.ui.assembly@Layout overrides saved",
   LAYOUT_OVERRIDE_FAILED: "perc.ui.assembly@Could not save layout overrides",

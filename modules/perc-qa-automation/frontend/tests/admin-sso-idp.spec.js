@@ -39,6 +39,7 @@ const POLICY_PROVIDER_ID = `qa-sso-policy-${Date.now() + 4}`;
 const PROTO_PROVIDER_ID = `qa-sso-proto-${Date.now() + 5}`;
 const METADATA_PROVIDER_ID = `qa-sso-metadata-${Date.now() + 6}`;
 const TRANSIENT_PROVIDER_ID = `qa-sso-transient-${Date.now() + 7}`;
+const RETRY_PROVIDER_ID = `qa-sso-retry-${Date.now() + 8}`;
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -117,6 +118,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       PROTO_PROVIDER_ID,
       METADATA_PROVIDER_ID,
       TRANSIENT_PROVIDER_ID,
+      RETRY_PROVIDER_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
@@ -656,74 +658,80 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
   });
 
-  test("failed ad-hoc metadata refresh reconciles the persisted retry target into the editor (#9449)", async ({
+  test("failed SAML metadata refresh reconciles the persisted retry target into the editor (#9449)", async ({
     page,
   }) => {
-    const providerId = `qa-sso-refresh-fail-${Date.now() + 9}`;
     await openSsoTab(page);
     await page.getByTestId("sso-idp-add").click();
     await expect(page.getByTestId("sso-idp-form")).toBeVisible();
     await page.getByTestId("sso-idp-type").selectOption("SAML");
-    await page.getByTestId("sso-idp-id").fill(providerId);
+    await page.getByTestId("sso-idp-id").fill(RETRY_PROVIDER_ID);
     await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
     await page
       .getByTestId("sso-idp-sso-url")
       .fill("https://idp.example.com/saml/sso");
     await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    // Persisted form field only: save validates the URL shape, it never fetches on save.
     await page
       .getByTestId("sso-idp-config-metadata-url")
-      .fill("https://idp.example.com/old-metadata.xml");
+      .fill("https://idp.example.com/saved-metadata.xml");
     await page.getByTestId("sso-idp-save").click();
-    await expect(page.getByTestId(`sso-idp-row-${providerId}`)).toBeVisible({
-      timeout: 20_000,
-    });
 
-    await page.getByTestId(`sso-idp-edit-${providerId}`).click();
+    const row = page.getByTestId(`sso-idp-row-${RETRY_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId(`sso-idp-edit-${RETRY_PROVIDER_ID}`).click();
     await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
-      "https://idp.example.com/old-metadata.xml",
+      "https://idp.example.com/saved-metadata.xml",
     );
-    // Unrelated unsaved edit that the failure reconcile must preserve.
-    await page.getByTestId("sso-idp-display-name").fill("QA Refresh Fail");
-    // Ad-hoc refresh URL differs from the persisted form field; the fetch fails
-    // (unreachable host) and the server persists it as the retry target (#9364).
+    await expect(page.getByTestId("sso-idp-metadata-last-error")).toHaveCount(0);
+
+    // An unrelated unsaved edit must survive the failed-refresh reconciliation.
+    await page.getByTestId("sso-idp-display-name").fill("QA 9449 Retry");
+    // Ad-hoc refresh URL differs from the persisted form field. The host does not
+    // resolve, so the server-side fetch fails: the server persists this ad-hoc URL
+    // as the retry target plus a sanitized error, then returns an error (#9364).
     await page
       .getByTestId("sso-idp-metadata-url")
-      .fill("https://idp.example.com/new-metadata.xml");
+      .fill("https://idp.example.com/retry-metadata.xml");
     await page.getByTestId("sso-idp-metadata-refresh-btn").click();
 
-    // Editor form reconciles to the server-persisted retry target and shows the
-    // last-refresh error, without losing the unsaved display-name edit.
+    // Without reload, the editor reconciles the server-persisted retry target and
+    // last-refresh result fields into the open form (#9449).
     await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
-      "https://idp.example.com/new-metadata.xml",
+      "https://idp.example.com/retry-metadata.xml",
       { timeout: 30_000 },
     );
-    await expect(page.getByTestId("sso-idp-display-name")).toHaveValue(
-      "QA Refresh Fail",
+    await expect(page.getByTestId("sso-idp-metadata-last-error")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("sso-idp-metadata-last-error")).toContainText(
+      /Metadata fetch failed/i,
     );
-    await expect(page.getByTestId("sso-idp-metadata-last-error")).toBeVisible();
+    // A failed refresh records the error but does not stamp a new last-success
+    // time, and this provider never refreshed successfully: still absent.
+    await expect(page.getByTestId("sso-idp-metadata-last-refreshed")).toHaveCount(0);
+    await expect(page.getByTestId("sso-idp-display-name")).toHaveValue(
+      "QA 9449 Retry",
+    );
     await page.screenshot({
       path: path.join(
         __dirname,
         "..",
         "test-results",
-        "live-proof-9449-sso-refresh-reconcile.png",
+        "live-proof-9449-saml-refresh-reconcile.png",
       ),
     });
 
-    // Saving now sends the reconciled retry target instead of reverting to the old URL.
+    // A subsequent save keeps the retry target instead of silently reverting it.
     await page.getByTestId("sso-idp-save").click();
-    await expect(page.getByTestId(`sso-idp-row-${providerId}`)).toBeVisible({
-      timeout: 20_000,
-    });
-    await page.getByTestId(`sso-idp-edit-${providerId}`).click();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId(`sso-idp-edit-${RETRY_PROVIDER_ID}`).click();
     await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
-      "https://idp.example.com/new-metadata.xml",
-    );
-    await expect(page.getByTestId("sso-idp-display-name")).toHaveValue(
-      "QA Refresh Fail",
+      "https://idp.example.com/retry-metadata.xml",
     );
     await page.getByTestId("sso-idp-cancel").click();
-    await deleteProviderIfPresent(page, providerId);
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
   });
 
   test("saves transient NameID with a Stable Attribute and prefills both on edit (#9416)", async ({

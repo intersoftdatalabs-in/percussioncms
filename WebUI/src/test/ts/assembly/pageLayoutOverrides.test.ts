@@ -25,7 +25,9 @@ import {
   isPageRegionLocked,
   isPageWidgetLocked,
   mergeWorkingPageRegions,
+  duplicatePageRegionWidget,
   movePageRegionWidget,
+  movePageRegionWidgetToRegion,
   pageRegionsDirty,
   pageRegionsForStylePreview,
   pageStyleDirty,
@@ -170,6 +172,123 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     ).toBeNull();
   });
 
+  it("moves widgets across unlocked regions with unique target names (#9370)", () => {
+    const base: PageRegionWire[] = [
+      ...regions(),
+      {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w5", name: "Hero", type: "hero", editable: true }],
+      },
+    ];
+    // Append: Hero leaves Main and lands after Sidebar's Hero (name uniquified).
+    const appended = movePageRegionWidgetToRegion(base, "Main", 0, "Sidebar");
+    expect(appended.find((r) => r.name === "Main")?.widgets.map((w) => w.name)).toEqual([
+      "Text",
+      "Promo",
+    ]);
+    expect(
+      appended.find((r) => r.name === "Sidebar")?.widgets.map((w) => w.name),
+    ).toEqual(["Hero", "Hero 2"]);
+    // Moved widget keeps its server id (it is the same instance).
+    expect(appended.find((r) => r.name === "Sidebar")?.widgets[1]?.id).toBe("w2");
+    // Explicit insert index 0 puts it first (name still uniquified).
+    const inserted = movePageRegionWidgetToRegion(base, "Main", 1, "Sidebar", 0);
+    expect(
+      inserted.find((r) => r.name === "Sidebar")?.widgets.map((w) => w.name),
+    ).toEqual(["Text", "Hero"]);
+    // Same-region moves delegate to reorder semantics.
+    expect(
+      movePageRegionWidgetToRegion(base, "Main", 0, "Main", 1)[1]!.widgets.map(
+        (w) => w.name,
+      ),
+    ).toEqual(["Text", "Hero", "Promo"]);
+    // Originals untouched; locked region shares identity.
+    expect(base[1]!.widgets.map((w) => w.name)).toEqual(["Hero", "Text", "Promo"]);
+    expect(appended[0]).toBe(base[0]);
+    expect(pageRegionsDirty(base, appended)).toBe(true);
+  });
+
+  it("refuses cross-region moves for locked source/target/widget and bad indices (#9370)", () => {
+    const base: PageRegionWire[] = [
+      ...regions(),
+      { name: "Sidebar", type: "PAGE", editable: true, widgets: [] },
+    ];
+    // Locked target region (Header) and unknown regions.
+    expect(movePageRegionWidgetToRegion(base, "Main", 0, "Header")).toBe(base);
+    expect(movePageRegionWidgetToRegion(base, "Main", 0, "Missing")).toBe(base);
+    expect(movePageRegionWidgetToRegion(base, "Missing", 0, "Sidebar")).toBe(base);
+    // Locked source region and locked widget (Promo, editable=false).
+    expect(movePageRegionWidgetToRegion(base, "Header", 0, "Sidebar")).toBe(base);
+    expect(movePageRegionWidgetToRegion(base, "Main", 2, "Sidebar")).toBe(base);
+    // Out-of-range / non-integer indices fail closed by reference.
+    expect(movePageRegionWidgetToRegion(base, "Main", 9, "Sidebar")).toBe(base);
+    expect(movePageRegionWidgetToRegion(base, "Main", 0, "Sidebar", 1)).toBe(base);
+    expect(movePageRegionWidgetToRegion(base, "Main", 0, "Sidebar", -1)).toBe(base);
+    expect(movePageRegionWidgetToRegion(base, "Main", 0.5, "Sidebar")).toBe(base);
+    expect(movePageRegionWidgetToRegion(base, "Main", 0, "Sidebar", 0.5)).toBe(base);
+  });
+
+  it("duplicates a widget after its source with a fresh instance identity (#9370)", () => {
+    const base = regions();
+    base[1]!.widgets[0] = {
+      ...base[1]!.widgets[0]!,
+      asset: { id: "a1", fields: [{ name: "title", value: "Hi" }] },
+    };
+    const duplicated = duplicatePageRegionWidget(base, "Main", 0);
+    const widgets = duplicated[1]!.widgets;
+    expect(widgets.map((w) => w.name)).toEqual(["Hero", "Hero 2", "Text", "Promo"]);
+    // Copy carries no server id (server creates it on save) and stays editable.
+    expect(widgets[1]).not.toHaveProperty("id");
+    // ...but carries the source identity so the server clones its
+    // persisted configuration onto the new instance (#9370).
+    expect(widgets[1]?.duplicateOfId).toBe("w2");
+    expect(widgets[1]?.editable).toBe(true);
+    expect(widgets[1]?.type).toBe("hero");
+    // Asset wire is deep-cloned, not shared with the source widget.
+    expect(widgets[1]?.asset).toEqual(widgets[0]?.asset);
+    expect(widgets[1]?.asset).not.toBe(widgets[0]?.asset);
+    // Duplicating again uniquifies further; dirty snapshot sees the copy.
+    const twice = duplicatePageRegionWidget(duplicated, "Main", 0);
+    expect(twice[1]!.widgets.map((w) => w.name)).toEqual([
+      "Hero",
+      "Hero 3",
+      "Hero 2",
+      "Text",
+      "Promo",
+    ]);
+    expect(pageRegionsDirty(base, duplicated)).toBe(true);
+    // Original untouched.
+    expect(base[1]!.widgets.map((w) => w.name)).toEqual(["Hero", "Text", "Promo"]);
+  });
+
+  it("allocates duplicate names page-wide, case-insensitively (#9370)", () => {
+    const base: PageRegionWire[] = [
+      ...regions(),
+      {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w5", name: "hero 2", type: "hero", editable: true }],
+      },
+    ];
+    // Sidebar already owns "hero 2" (different case): duplicating Main's
+    // Hero must skip to "Hero 3" because server asset lookup is
+    // page-wide and case-insensitive.
+    const duplicated = duplicatePageRegionWidget(base, "Main", 0);
+    expect(duplicated[1]!.widgets[1]?.name).toBe("Hero 3");
+    expect(duplicated[1]!.widgets[1]?.duplicateOfId).toBe("w2");
+  });
+
+  it("refuses duplicate in locked regions and for locked widgets (#9370)", () => {
+    const base = regions();
+    expect(duplicatePageRegionWidget(base, "Header", 0)).toBe(base);
+    expect(duplicatePageRegionWidget(base, "Main", 2)).toBe(base);
+    expect(duplicatePageRegionWidget(base, "Missing", 0)).toBe(base);
+    expect(duplicatePageRegionWidget(base, "Main", 9)).toBe(base);
+  });
+
   it("refuses move/remove/add in locked regions and for locked widgets", () => {
     const base = regions();
     expect(movePageRegionWidget(base, "Header", 0, "down")).toBe(base);
@@ -281,6 +400,95 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
       "Hero",
       "Promo",
     ]);
+  });
+
+  it("splices fresh assets for cross-region moved widgets by id (#9370)", () => {
+    const base: PageRegionWire[] = [
+      ...regions(),
+      {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w5", name: "Side", type: "side", editable: true }],
+      },
+    ];
+    // Author moves Hero Main -> Sidebar in the working copy (stale asset).
+    const working = movePageRegionWidgetToRegion(base, "Main", 0, "Sidebar");
+    const staleHero = working
+      .find((r) => r.name === "Sidebar")!
+      .widgets.find((w) => w.id === "w2")!;
+    staleHero.asset = { id: "stale-asset" };
+    // Meanwhile the server copy of Hero (still in Main) gained new content.
+    const fresh = JSON.parse(JSON.stringify(base)) as PageRegionWire[];
+    fresh.find((r) => r.name === "Main")!.widgets[0]!.asset = {
+      id: "fresh-asset",
+      fields: [{ name: "title", value: "New" }],
+    };
+    fresh.find((r) => r.name === "Main")!.widgets[0]!.scope = "local";
+
+    const merged = mergeWorkingPageRegions(fresh, working);
+    const hero = merged
+      .find((r) => r.name === "Sidebar")!
+      .widgets.find((w) => w.name === "Hero")!;
+    expect(hero.asset).toEqual({
+      id: "fresh-asset",
+      fields: [{ name: "title", value: "New" }],
+    });
+    expect(hero.scope).toBe("local");
+  });
+
+  it("never splices a removed namesake's asset onto an id-less duplicate (#9370)", () => {
+    const base = regions();
+    // Server-fresh Main still holds Hero 2 (id w9) with its own asset;
+    // the author's working copy removed it, then duplicated Hero —
+    // the copy landed on the removed widget's name with the source asset.
+    const fresh = regions();
+    fresh[1]!.widgets.push({
+      id: "w9",
+      name: "Hero 2",
+      type: "hero",
+      editable: true,
+      asset: { id: "removed-asset" },
+    });
+    const working = duplicatePageRegionWidget(base, "Main", 0);
+    working[1]!.widgets[1]!.asset = { id: "source-asset" };
+    expect(working[1]!.widgets[1]?.name).toBe("Hero 2");
+
+    const merged = mergeWorkingPageRegions(fresh, working);
+    const copy = merged[1]!.widgets.find((w) => w.duplicateOfId === "w2")!;
+    // Renamed clear of the persisted namesake; source asset retained.
+    expect(copy.name).toBe("Hero 3");
+    expect(copy.asset).toEqual({ id: "source-asset" });
+    expect(copy.duplicateOfId).toBe("w2");
+  });
+
+  it("allocates merged duplicate names against working names too (#9370)", () => {
+    const baseWithHero2: PageRegionWire[] = [
+      ...regions(),
+    ];
+    baseWithHero2[1]!.widgets.push({
+      id: "w9",
+      name: "Hero 2",
+      type: "hero",
+      editable: true,
+      asset: { id: "removed-asset" },
+    });
+    const fresh = JSON.parse(JSON.stringify(baseWithHero2)) as PageRegionWire[];
+    // Author removes persisted Hero 2, then duplicates Hero twice.
+    let working = removePageRegionWidget(baseWithHero2, "Main", 3);
+    working = duplicatePageRegionWidget(working, "Main", 0);
+    working = duplicatePageRegionWidget(working, "Main", 0);
+    expect(
+      working[1]!.widgets.filter((w) => w.duplicateOfId === "w2").map((w) => w.name),
+    ).toEqual(["Hero 3", "Hero 2"]);
+
+    const merged = mergeWorkingPageRegions(fresh, working);
+    const names = merged[1]!.widgets.map((w) => w.name);
+    expect(new Set(names).size).toBe(names.length);
+    // The copy that landed on the removed namesake's name is renamed
+    // clear of both persisted and working names (not onto Hero 3).
+    const renamed = merged[1]!.widgets.filter((w) => w.duplicateOfId === "w2");
+    expect(renamed.map((w) => w.name).sort()).toEqual(["Hero 3", "Hero 4"]);
   });
 
   it("drops stale assets removed server-side and working-only regions (Codex P2)", () => {

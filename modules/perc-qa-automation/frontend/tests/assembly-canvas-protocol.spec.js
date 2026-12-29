@@ -53,7 +53,7 @@ function fieldsBody(title) {
   };
 }
 
-function previewHtml(title) {
+function previewHtml(title, extraBody = "") {
   return `<!DOCTYPE html><html><body>
     <h1 data-perc-field="displaytitle">${title}</h1>
     <div data-region-id="Main" data-testid="canvas-region-main">
@@ -63,6 +63,7 @@ function previewHtml(title) {
     <div data-region-id="Header" data-testid="canvas-region-header">
       <div data-widget-id="w1" data-testid="canvas-widget-w1">Template banner</div>
     </div>
+    ${extraBody}
   </body></html>`;
 }
 
@@ -95,6 +96,9 @@ function fieldValue(rows, name) {
 
 async function installAssemblyRoutes(page, options = {}) {
   const titleState = options.title || { current: OLD_TEXT };
+  const fieldsByItem = options.fieldsByItem || {};
+  const contentTypeByType = options.contentTypeByType || {};
+  const extraPreviewHtml = options.extraPreviewHtml || "";
   const puts = [];
   await page.route("**/services/actions/find/templates/**", async (route) => {
     await route.fulfill({
@@ -146,6 +150,11 @@ async function installAssemblyRoutes(page, options = {}) {
     await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });
   await page.route("**/itemmanagement/item/fields/**", async (route) => {
+    const itemMatch = route
+      .request()
+      .url()
+      .match(/\/itemmanagement\/item\/fields\/([^/?#]+)/);
+    const itemId = itemMatch ? decodeURIComponent(itemMatch[1]) : "";
     if (route.request().method() === "PUT") {
       puts.push(route.request().postData() || "");
       if (options.putStatus) {
@@ -167,6 +176,14 @@ async function installAssemblyRoutes(page, options = {}) {
         // Keep the previous text when the body cannot be read.
       }
     }
+    if (Object.prototype.hasOwnProperty.call(fieldsByItem, itemId)) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(fieldsByItem[itemId]),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -174,6 +191,19 @@ async function installAssemblyRoutes(page, options = {}) {
     });
   });
   await page.route("**/services/contenttypes/**", async (route) => {
+    const typeMatch = route
+      .request()
+      .url()
+      .match(/\/services\/contenttypes\/([^/?#]+)/);
+    const typeName = typeMatch ? decodeURIComponent(typeMatch[1]) : "";
+    if (Object.prototype.hasOwnProperty.call(contentTypeByType, typeName)) {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(contentTypeByType[typeName]),
+      });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -239,7 +269,7 @@ async function installAssemblyRoutes(page, options = {}) {
     await route.fulfill({
       status: 200,
       contentType: "text/html",
-      body: previewHtml(titleState.current),
+      body: previewHtml(titleState.current, extraPreviewHtml),
     });
   });
   return puts;
@@ -325,6 +355,65 @@ test.describe("assembly host canvas protocol messages", () => {
         /required/i,
       );
       expect(puts.length).toBe(putCount);
+      assertQuiet(consoleErrors);
+    },
+  );
+
+  test(
+    "rejects a snippet inline commit when the owner content-type schema cannot be loaded (#9453)",
+    { tag: ["@assembly-canvas-protocol", "@explorer-active-assembly", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchNoise(page);
+      const puts = await installAssemblyRoutes(page, {
+        fieldsByItem: {
+          "77": {
+            contentId: "77",
+            contentType: "percSnippet",
+            name: "Snippet",
+            checkoutUser: "Admin",
+            revision: 1,
+            fields: [{ name: "displaytitle", value: "Snippet title" }],
+          },
+        },
+        // An unrecognized content-type detail resolves without a fields array:
+        // the owner schema is unavailable and the commit must fail closed.
+        contentTypeByType: { percSnippet: {} },
+        extraPreviewHtml:
+          '<span data-perc-field="displaytitle" data-assembly-content-id="77">Snippet title</span>',
+      });
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const frame = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const snippetTitle = frame.locator('[data-assembly-content-id="77"]');
+      await expect(snippetTitle).toBeVisible({ timeout: 15_000 });
+      await expect(snippetTitle).toHaveAttribute("contenteditable", "true", {
+        timeout: 15_000,
+      });
+
+      await snippetTitle.evaluate((node) => {
+        node.textContent = "Changed snippet title";
+        node.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await expect(
+        frame.locator('[data-testid="assembly-inline-ack"]'),
+      ).toHaveAttribute("data-perc-inline-ack", "rejected", { timeout: 15_000 });
+      await expect(
+        frame.locator('[data-testid="assembly-inline-ack"]'),
+      ).toContainText(/Could not save fields/i);
+      await expect(
+        page.locator('[data-testid="assembly-field-notice"]'),
+      ).toContainText(/Could not save fields/i);
+      expect(puts.length).toBe(0);
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9453-owner-schema-reject.png",
+        ),
+      });
       assertQuiet(consoleErrors);
     },
   );
@@ -588,6 +677,171 @@ test.describe("assembly host canvas protocol messages", () => {
           "live-proof-9406-style-preview-sync.png",
         ),
       });
+      assertQuiet(consoleErrors);
+    },
+  );
+
+  test(
+    "host select/hover/viewport envelopes highlight the preview sketch, clear on null, and clean up on dispose (#9487)",
+    { tag: ["@assembly-canvas-protocol", "@explorer-active-assembly", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchNoise(page);
+      await installAssemblyRoutes(page);
+      await page.goto(
+        assemblySpaUrl(BASE_URL, "contentId=42&templateId=7&mode=style"),
+      );
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.locator('[data-testid="assembly-mode-tab-style"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-style-css"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      const previewDoc = page.frameLocator(
+        '[data-testid="assembly-style-preview-iframe"]',
+      );
+      const previewMainRegion = previewDoc.locator(
+        '[data-testid="assembly-style-preview-region-0"]',
+      );
+      const previewHeaderRegion = previewDoc.locator(
+        '[data-testid="assembly-style-preview-region-1"]',
+      );
+      const previewMainWidget = previewDoc.locator(
+        '[data-testid="assembly-style-preview-region-0-widget-0"]',
+      );
+      const previewRoot = previewDoc.locator("html");
+      await expect(previewMainRegion).toBeVisible({ timeout: 15_000 });
+      await expect(previewHeaderRegion).toBeVisible();
+
+      // The panel's initial host/viewport post lands on the sketch root.
+      await expect(previewRoot).toHaveAttribute(
+        "data-perc-viewport-preset",
+        "desktop",
+        { timeout: 10_000 },
+      );
+      await expect(previewRoot).toHaveAttribute(
+        "data-perc-viewport-width",
+        "1280",
+      );
+
+      // Host -> preview: selecting a host target stamps the sketch node.
+      await page
+        .locator('[data-testid="assembly-style-target-region-select-Header"]')
+        .click();
+      await expect(previewHeaderRegion).toHaveAttribute(
+        "data-perc-canvas-selected",
+        "true",
+        { timeout: 10_000 },
+      );
+      await expect(previewMainRegion).not.toHaveAttribute(
+        "data-perc-canvas-selected",
+        "true",
+      );
+
+      // Host -> preview: hovering a host target stamps hover only; the
+      // selection stamp survives.
+      await page
+        .locator('[data-testid="assembly-style-target-widget-Main-w2"]')
+        .hover();
+      await expect(previewMainWidget).toHaveAttribute(
+        "data-perc-canvas-hovered",
+        "true",
+        { timeout: 10_000 },
+      );
+      await expect(previewHeaderRegion).toHaveAttribute(
+        "data-perc-canvas-selected",
+        "true",
+      );
+
+      // Host -> preview: switching the viewport restamps the sketch root
+      // dataset attributes and CSS custom properties.
+      await page
+        .locator('[data-testid="assembly-style-preview-viewport-mobile"]')
+        .click();
+      await expect(previewRoot).toHaveAttribute(
+        "data-perc-viewport-preset",
+        "mobile",
+        { timeout: 10_000 },
+      );
+      await expect(previewRoot).toHaveAttribute(
+        "data-perc-viewport-width",
+        "375",
+      );
+      await expect(previewRoot).toHaveAttribute(
+        "data-perc-viewport-height",
+        "812",
+      );
+      const viewportVars = await page.evaluate(() => {
+        const iframe = document.querySelector(
+          '[data-testid="assembly-style-preview-iframe"]',
+        );
+        const root = iframe.contentDocument.documentElement;
+        return {
+          width: root.style.getPropertyValue("--perc-viewport-width"),
+          height: root.style.getPropertyValue("--perc-viewport-height"),
+        };
+      });
+      expect(viewportVars).toEqual({ width: "375px", height: "812px" });
+
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9487-canvas-host-envelopes.png",
+        ),
+      });
+
+      // Null targets clear the stamps (validated host envelopes posted
+      // through the real iframe window, exactly as the host posts them).
+      await page.evaluate(() => {
+        const iframe = document.querySelector(
+          '[data-testid="assembly-style-preview-iframe"]',
+        );
+        const envelope = (type, payload) => ({
+          channel: "percussion.visual-canvas",
+          version: 1,
+          direction: "host->canvas",
+          type,
+          payload,
+        });
+        iframe.contentWindow.postMessage(
+          envelope("host/select", { target: null }),
+          window.location.origin,
+        );
+        iframe.contentWindow.postMessage(
+          envelope("host/hover", { target: null }),
+          window.location.origin,
+        );
+      });
+      await expect(previewHeaderRegion).not.toHaveAttribute(
+        "data-perc-canvas-selected",
+        "true",
+        { timeout: 10_000 },
+      );
+      await expect(previewMainWidget).not.toHaveAttribute(
+        "data-perc-canvas-hovered",
+        "true",
+      );
+
+      // Disposing the in-frame bridge removes viewport markers and the
+      // injected highlight stylesheet.
+      const cleaned = await page.evaluate(() => {
+        const iframe = document.querySelector(
+          '[data-testid="assembly-style-preview-iframe"]',
+        );
+        iframe.contentWindow.__percCanvasSenderBridge.dispose();
+        const root = iframe.contentDocument.documentElement;
+        return {
+          preset: root.getAttribute("data-perc-viewport-preset"),
+          stylePresent:
+            iframe.contentDocument.querySelector(
+              "style[data-perc-canvas-host-highlight]",
+            ) !== null,
+        };
+      });
+      expect(cleaned).toEqual({ preset: null, stylePresent: false });
       assertQuiet(consoleErrors);
     },
   );

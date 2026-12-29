@@ -65,6 +65,11 @@
  * (drop indicator, layout undo/redo history, shared-asset drop
  * coexistence, and locked-region guards).</p>
  *
+ * <p>#9370 extends Layout mode with cross-region widget drag-and-drop
+ * moves (row and region-append drops, keyboard move-to-region picker,
+ * locked-target rejection) and in-region widget duplicate, both wired
+ * into the bounded layout undo/redo history with live announcements.</p>
+ *
  * <p>#9367 adds the Content Editor item-level publishing actions to the
  * visual editor session bar: Stage, Remove from staging, Take down (linked
  * pages listed on the confirm), and Publishing history (read-only dialog),
@@ -87,6 +92,11 @@
  * checkout behind an owner-naming confirm. Slot mutations serialize
  * with revision writes (round 5): while a restore confirm/write owns
  * the item the slot Move controls lock and send nothing.</p>
+ *
+ * <p>#9404 adds the unsaved-changes review drawer over the Content-mode
+ * dirty session: old→new rows from the Review changes control, per-field
+ * revert (painted overlay + autosave draft) and bulk revert, all
+ * client-side with no fields PUT.</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
@@ -249,6 +259,14 @@ async function installAssemblyRoutes(page) {
                 },
               },
         ],
+      },
+      // #9370: second unlocked region so cross-region move/duplicate
+      // flows have a legal destination distinct from locked Header.
+      {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w5", name: "Side", type: "side", editable: true }],
       },
     ];
   }
@@ -1050,6 +1068,104 @@ test.describe("assembly host editor modes and unified session", () => {
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-host"]',
       });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "unsaved-changes review drawer lists old→new diffs with per-field and bulk revert (#9404)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { fieldPuts: puts } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator('[data-testid="assembly-overlay-field-displaytitle"]');
+      const alt = page.locator('[data-testid="assembly-overlay-field-heroImage_alt"]');
+      await expect(title).toBeVisible({ timeout: 15_000 });
+      await expect(alt).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('[data-testid="assembly-review-open"]')).toHaveCount(0);
+
+      await title.fill("Edited title");
+      await alt.fill("Crew portrait");
+      await expect(page.locator('[data-testid="assembly-session-dirty"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect
+        .poll(() =>
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
+        )
+        .toContain("Edited title");
+
+      // The dirty indicator's Review changes control opens the drawer with
+      // one old→new row per changed Content field.
+      await page.locator('[data-testid="assembly-review-open"]').click();
+      await expect(page.locator('[data-testid="assembly-review-drawer"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect(page.locator('[data-testid="assembly-review-old-42-displaytitle"]')).toHaveText(
+        "Welcome",
+      );
+      await expect(page.locator('[data-testid="assembly-review-new-42-displaytitle"]')).toHaveText(
+        "Edited title",
+      );
+      await expect(page.locator('[data-testid="assembly-review-old-42-heroImage_alt"]')).toHaveText(
+        "Team photo",
+      );
+      await expect(page.locator('[data-testid="assembly-review-new-42-heroImage_alt"]')).toHaveText(
+        "Crew portrait",
+      );
+      await expect(page.locator('[data-testid="assembly-review-notice"]')).toContainText("2");
+
+      // C5 Live Proof (#9404): drawer open over the dirty session.
+      // Committed copy: docs/ai-generated/proofs/issue-9404-assembly-review-drawer.png
+      await page.screenshot({
+        path: "test-results/live-proof-9404-assembly-review-drawer.png",
+        fullPage: true,
+      });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+
+      // Per-field revert restores only that painted field, updates the
+      // autosave draft, and keeps the drawer open for the sibling edit.
+      await page.locator('[data-testid="assembly-review-revert-42-displaytitle"]').click();
+      await expect(title).toHaveValue("Welcome", { timeout: 10_000 });
+      await expect(alt).toHaveValue("Crew portrait");
+      await expect(page.locator('[data-testid="assembly-review-row-42-displaytitle"]')).toHaveCount(
+        0,
+      );
+      await expect(page.locator('[data-testid="assembly-review-row-42-heroImage_alt"]')).toBeVisible();
+      await expect
+        .poll(() =>
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
+        )
+        .toContain("Crew portrait");
+      await expect
+        .poll(() =>
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
+        )
+        .not.toContain("Edited title");
+
+      // Bulk revert restores every remaining Content field cleanly and
+      // sends no fields PUT (client-side only).
+      await page.locator('[data-testid="assembly-review-revert-all"]').click();
+      await expect(alt).toHaveValue("Team photo", { timeout: 10_000 });
+      await expect(title).toHaveValue("Welcome");
+      await expect(page.locator('[data-testid="assembly-session-clean"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect(page.locator('[data-testid="assembly-review-empty"]')).toBeVisible();
+      await expect
+        .poll(() =>
+          page.evaluate(() => localStorage.getItem("perc-assembly-autosave-42") || ""),
+        )
+        .toBe("");
+      expect(puts, "review reverts must not write").toEqual([]);
+
       assertQuietConsole(consoleErrors);
     },
   );
@@ -2179,6 +2295,189 @@ test.describe("assembly host editor modes and unified session", () => {
   );
 
   test(
+    "visual editor Translations toggle opens variants, guards unsaved switches, and lands on created copies (#9403)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      await installAssemblyRoutes(page);
+      // TranslationsPanel parity (#9403): stateful variant reads echo the
+      // requested item; create-variant POST lands on locale copy 44.
+      const translationGets = [];
+      const translationPosts = [];
+      await page.route(
+        "**/rest/content-explorer/translations/**",
+        async (route) => {
+          const url = route.request().url();
+          const requested = url.split("/translations/").pop().split(/[?#/]/)[0];
+          translationGets.push(requested);
+          const sourceId = Number(requested) || 42;
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              itemId: sourceId,
+              locale: "en-us",
+              variants: [
+                { contentId: sourceId, locale: "en-us", role: "source" },
+                { contentId: 43, locale: "fr-fr", role: "translation" },
+              ],
+            }),
+          });
+        },
+      );
+      await page.route(
+        "**/rest/content-explorer/translations",
+        async (route) => {
+          translationPosts.push(route.request().postData() || "");
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              created: [
+                { contentId: 44, locale: "de-de", role: "translation" },
+              ],
+            }),
+          });
+        },
+      );
+      await page.route("**/services/locales**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([
+            { languageString: "en-us", label: "English", contentUsable: true },
+            { languageString: "fr-fr", label: "French", contentUsable: true },
+            { languageString: "de-de", label: "German", contentUsable: true },
+          ]),
+        });
+      });
+      // The created-copy landing (44) reads layout/style overrides like
+      // item 43; without a mock the real endpoint 500s on the fake id.
+      await page.route(
+        "**/rest/pages/44/layout-style-overrides",
+        async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              id: "44",
+              name: "About",
+              siteName: "SiteA",
+              folderPath: "/About/",
+              templateName: "Generic",
+              body: [
+                {
+                  name: "Main",
+                  type: "PAGE",
+                  editable: true,
+                  widgets: [
+                    {
+                      id: "w44",
+                      name: "AboutOnly",
+                      type: "hero",
+                      editable: true,
+                    },
+                  ],
+                },
+              ],
+              head: "",
+            }),
+          });
+        },
+      );
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator(
+        '[data-testid="assembly-overlay-field-displaytitle"]',
+      );
+      await expect(title).toBeVisible({ timeout: 15_000 });
+
+      // Collapsed by default: no panel mounted and no variant read fired.
+      const toggle = page.locator('[data-testid="assembly-translations-toggle"]');
+      await expect(toggle).toBeEnabled();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(toggle).toHaveAttribute(
+        "aria-controls",
+        "assembly-translations-panel",
+      );
+      await expect(page.locator('[data-testid="translations-panel"]')).toHaveCount(0);
+      expect(translationGets).toHaveLength(0);
+
+      // Dirty the session: switching variants must ask before discarding.
+      await title.fill("Edited before translations switch");
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible({ timeout: 10_000 });
+
+      await toggle.click();
+      await expect(page.locator('[data-testid="translations-panel"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect(
+        page.locator('[data-testid="translations-current-locale-value"]'),
+      ).toContainText("en-us");
+      await expect(
+        page.locator('[data-testid="translations-variant-row-43"]'),
+      ).toBeVisible();
+      expect(translationGets).toContain("42");
+
+      // C5 Live Proof (#9403): committed copy under
+      // docs/ai-generated/proofs/issue-9403-translations-panel.png
+      await page.screenshot({
+        path: "test-results/live-proof-9403-assembly-translations-panel.png",
+        fullPage: true,
+      });
+
+      // Cancel keeps the item, the draft, and the panel session intact.
+      await page.locator('[data-testid="translations-open-variant-43"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-lifecycle-confirm"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="assembly-lifecycle-confirm-cancel"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("42");
+      await expect(title).toHaveValue("Edited before translations switch");
+      await expect(
+        page.locator('[data-testid="assembly-session-dirty"]'),
+      ).toBeVisible();
+
+      // Approve discards the draft and switches to the French copy; the
+      // translations section closes and resets for the new item.
+      await page.locator('[data-testid="translations-open-variant-43"]').click();
+      await page.locator('[data-testid="assembly-lifecycle-confirm-ok"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("43", { timeout: 10_000 });
+      await expect(page.locator('[data-testid="translations-panel"]')).toHaveCount(0);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+      // Create a German copy from item 43: the single-created landing
+      // switches the host to the new copy (44).
+      await toggle.click();
+      await expect(page.locator('[data-testid="translations-panel"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await page.locator('[data-testid="translations-locale-option-de-de"]').check();
+      await page.locator('[data-testid="translations-create-submit"]').click();
+      await expect.poll(() => translationPosts.length).toBe(1);
+      expect(translationPosts[0]).toContain('"de-de"');
+      await expect(page).toHaveURL(/contentId=44/, { timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-content-id"]'),
+      ).toContainText("44");
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
     "Layout mode shows shared/local badges, promotes/detaches assets, warns on usage, and accepts shared-asset drops (#8969)",
     { tag: ["@assembly-editor-modes", "@explorer"] },
     async ({ page }) => {
@@ -2503,6 +2802,160 @@ test.describe("assembly host editor modes and unified session", () => {
       // docs/ai-generated/proofs/issue-9323-widget-drag-reorder.png
       await page.screenshot({
         path: "test-results/live-proof-9323-widget-drag-reorder.png",
+        fullPage: true,
+      });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "Layout mode duplicates widgets and moves them across unlocked regions into undo history, rejecting locked targets (#9370)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { pagePuts } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-page-regions"]'),
+      ).toBeVisible();
+
+      // Fixture shape: Main [Hero, Text], Sidebar [Side], Header locked [Nav].
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Sidebar-0"]'),
+      ).toContainText("Side");
+      // Locked targets are never offered: no duplicate control on the
+      // locked widget and Header is absent from move destinations.
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-duplicate-Header-0"]'),
+      ).toHaveCount(0);
+      const destinationOptions = await page
+        .locator('[data-testid="assembly-region-widget-move-region-Main-0"] option')
+        .evaluateAll((opts) => opts.map((o) => o.value).filter((v) => v));
+      expect(destinationOptions).toEqual(["Sidebar"]);
+
+      // Duplicate Hero inside Main: copy lands right after the source,
+      // announced in the live notice, nothing saved yet.
+      await page
+        .locator('[data-testid="assembly-region-widget-duplicate-Main-0"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-1"]'),
+      ).toContainText("Hero 2");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Widget Hero duplicated.");
+      expect(pagePuts).toHaveLength(0);
+
+      // The duplicate joins layout history: Undo removes it, Redo restores.
+      const undo = page.locator('[data-testid="assembly-layout-override-undo"]');
+      const redo = page.locator('[data-testid="assembly-layout-override-redo"]');
+      await expect(undo).toBeEnabled();
+      await undo.click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-1"]'),
+      ).toContainText("Text");
+      await redo.click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-1"]'),
+      ).toContainText("Hero 2");
+
+      // Keyboard move-to-region: Text (Main-2) appends to Sidebar.
+      await page
+        .locator('[data-testid="assembly-region-widget-move-region-Main-2"]')
+        .selectOption("Sidebar");
+      await page
+        .locator('[data-testid="assembly-region-widget-move-to-region-Main-2"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Sidebar-1"]'),
+      ).toContainText("Text");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Widget Text moved to region Sidebar.");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-2"]'),
+      ).toHaveCount(0);
+
+      // Cross-region drag: Hero (Main-0) dropped on Side (Sidebar-0)
+      // inserts before it in Sidebar.
+      await page.evaluate(() => {
+        const source = document.querySelector(
+          '[data-testid="assembly-region-widget-Main-0"]',
+        );
+        const target = document.querySelector(
+          '[data-testid="assembly-region-widget-Sidebar-0"]',
+        );
+        const transfer = new DataTransfer();
+        window.__perc9370Transfer = transfer;
+        source.dispatchEvent(
+          new DragEvent("dragstart", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        target.dispatchEvent(
+          new DragEvent("dragover", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        target.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: transfer,
+          }),
+        );
+        delete window.__perc9370Transfer;
+      });
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Sidebar-0"]'),
+      ).toContainText("Hero");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Widget Hero moved to region Sidebar.");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Hero 2");
+
+      // Undo the drag move only: Hero returns to Main-0.
+      await undo.click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-0"]'),
+      ).toContainText("Hero");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Sidebar-0"]'),
+      ).toContainText("Side");
+
+      // Save persists duplicate + cross-region move; locked Header untouched.
+      await page.locator('[data-testid="assembly-layout-override-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      const saved = unwrapOverridesPut(pagePuts[pagePuts.length - 1]);
+      const mainRegion = saved.body.find((r) => r.name === "Main");
+      const sidebarRegion = saved.body.find((r) => r.name === "Sidebar");
+      const headerRegion = saved.body.find((r) => r.name === "Header");
+      expect(mainRegion.widgets.map((w) => w.name)).toEqual(["Hero", "Hero 2"]);
+      expect(sidebarRegion.widgets.map((w) => w.name)).toEqual(["Side", "Text"]);
+      expect(headerRegion.widgets.map((w) => w.name)).toEqual(["Nav"]);
+
+      await page.screenshot({
+        path: "test-results/live-proof-9370-widget-duplicate-move.png",
         fullPage: true,
       });
 

@@ -26,6 +26,7 @@ import com.percussion.rest.auth.AuthReadinessReport;
 import com.percussion.rest.auth.IAuthReadinessAdaptor;
 import com.percussion.rest.auth.MfaActionResult;
 import com.percussion.rest.auth.PasskeySummary;
+import com.percussion.rest.auth.TrustedDeviceSummary;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -96,6 +97,13 @@ public class TestAuthReadinessAdaptor implements IAuthReadinessAdaptor {
                 "2026-01-01T00:00:00Z",
                 "2026-01-01T00:01:00Z",
                 null)),
+        List.of(
+            new TrustedDeviceSummary(
+                "test-trusted-device-1",
+                "Test stub browser",
+                "2026-01-02T00:00:00Z",
+                "2026-02-01T00:00:00Z",
+                null)),
         10L);
   }
 
@@ -107,5 +115,15 @@ public class TestAuthReadinessAdaptor implements IAuthReadinessAdaptor {
   @Override
   public MfaActionResult resetAdminUserTotp(String userName) {
     return new MfaActionResult(true, "Test stub TOTP factors reset for " + userName + ".");
+  }
+
+  @Override
+  public MfaActionResult revokeAdminUserTrustedDevice(String userName, String deviceId) {
+    return new MfaActionResult(true, "Test stub trusted device revoked for " + userName + ".");
+  }
+
+  @Override
+  public MfaActionResult revokeAllAdminUserTrustedDevices(String userName) {
+    return new MfaActionResult(true, "Test stub trusted devices revoked for " + userName + ".");
   }
 }

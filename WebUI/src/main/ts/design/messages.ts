@@ -323,6 +323,12 @@ const KEYS = {
     "perc.ui.design.modern@Move widget {0} to region {1}",
   LAYOUT_WIDGET_MOVED_TO_REGION:
     "perc.ui.design.modern@Widget {0} moved to region {1}.",
+  /** Duplicate-widget action on the template layout tree widget card (#9370). */
+  LAYOUT_WIDGET_DUPLICATE: "perc.ui.design.modern@Duplicate widget",
+  LAYOUT_WIDGET_DUPLICATE_ARIA:
+    "perc.ui.design.modern@Duplicate widget {0}",
+  LAYOUT_WIDGET_DUPLICATED:
+    "perc.ui.design.modern@Widget {0} duplicated.",
   LAYOUT_PROPERTY_NAME: "perc.ui.design.modern@Property name",
   LAYOUT_PROPERTY_VALUE: "perc.ui.design.modern@JSON value",
   LAYOUT_PROPERTY_ADD: "perc.ui.design.modern@Add property",

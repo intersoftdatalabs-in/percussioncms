@@ -291,6 +291,127 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     expect(onReorder).not.toHaveBeenCalled();
   });
 
+  it("drag-moves widgets across unlocked regions, rejects locked targets, and appends on region drop (#9370)", () => {
+    const onMoveToRegion = vi.fn();
+    const onReorder = vi.fn();
+    const sidebar: PageRegionWire = {
+      name: "Sidebar",
+      type: "PAGE",
+      editable: true,
+      widgets: [{ id: "w9", name: "Side", type: "side", editable: true }],
+    };
+    renderPanel({
+      onMoveToRegion,
+      onReorder,
+      regions: [lockedRegion(), unlockedRegion(), sidebar],
+    });
+
+    const dt = dragDataTransfer();
+    const source = screen.getByTestId("assembly-region-widget-Main-0");
+    const sideRow = screen.getByTestId("assembly-region-widget-Sidebar-0");
+    const lockedRow = screen.getByTestId("assembly-region-widget-Header-0");
+
+    // Cross-region drag over an unlocked target row shows the indicator
+    // and drops with insert index 0 (before the target row).
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    fireEvent.dragOver(sideRow, { dataTransfer: dt });
+    expect(sideRow.getAttribute("data-drop-target")).toBe("true");
+    fireEvent.drop(sideRow, { dataTransfer: dt });
+    expect(onMoveToRegion).toHaveBeenCalledWith("Main", 0, "Sidebar", 0);
+    expect(onReorder).not.toHaveBeenCalled();
+
+    // Locked Header rows/regions never accept the drop.
+    onMoveToRegion.mockClear();
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    fireEvent.dragOver(lockedRow, { dataTransfer: dt });
+    expect(lockedRow.getAttribute("data-drop-target")).toBeNull();
+    fireEvent.drop(lockedRow, { dataTransfer: dt });
+    fireEvent.dragEnd(source, { dataTransfer: dt });
+    expect(onMoveToRegion).not.toHaveBeenCalled();
+
+    // Region-level drop appends (toIndex = target widget count).
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    const sidebarRegion = screen.getByTestId("assembly-region-Sidebar");
+    fireEvent.dragOver(sidebarRegion, { dataTransfer: dt });
+    expect(sidebarRegion.getAttribute("data-widget-drop-target")).toBe("true");
+    fireEvent.drop(sidebarRegion, { dataTransfer: dt });
+    expect(onMoveToRegion).toHaveBeenCalledWith("Main", 0, "Sidebar", 1);
+  });
+
+  it("cross-region drags stay inert until onMoveToRegion is wired (#9370)", () => {
+    const onReorder = vi.fn();
+    const sidebar: PageRegionWire = {
+      name: "Sidebar",
+      type: "PAGE",
+      editable: true,
+      widgets: [{ id: "w9", name: "Side", type: "side", editable: true }],
+    };
+    renderPanel({
+      onReorder,
+      regions: [lockedRegion(), unlockedRegion(), sidebar],
+    });
+    const dt = dragDataTransfer();
+    const source = screen.getByTestId("assembly-region-widget-Main-0");
+    const sideRow = screen.getByTestId("assembly-region-widget-Sidebar-0");
+    fireEvent.dragStart(source, { dataTransfer: dt });
+    fireEvent.dragOver(sideRow, { dataTransfer: dt });
+    expect(sideRow.getAttribute("data-drop-target")).toBeNull();
+    fireEvent.drop(sideRow, { dataTransfer: dt });
+    expect(onReorder).not.toHaveBeenCalled();
+  });
+
+  it("duplicate button fires with an accessible name and stays off locked widgets (#9370)", () => {
+    const onDuplicate = vi.fn();
+    renderPanel({ onDuplicate });
+
+    const duplicate = button("assembly-region-widget-duplicate-Main-1");
+    expect(duplicate.getAttribute("aria-label")).toBe("Duplicate Text");
+    fireEvent.click(duplicate);
+    expect(onDuplicate).toHaveBeenCalledWith("Main", 1);
+
+    // Locked widget and locked region render no duplicate control.
+    expect(screen.queryByTestId("assembly-region-widget-duplicate-Main-2")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-widget-duplicate-Header-0")).toBeNull();
+  });
+
+  it("renders no duplicate button until the host wires onDuplicate (#9370)", () => {
+    renderPanel();
+    expect(screen.queryByTestId("assembly-region-widget-duplicate-Main-0")).toBeNull();
+  });
+
+  it("keyboard move-to-region offers only unlocked destinations and fires the handler (#9370)", () => {
+    const onMoveToRegion = vi.fn();
+    const sidebar: PageRegionWire = {
+      name: "Sidebar",
+      type: "PAGE",
+      editable: true,
+      widgets: [],
+    };
+    renderPanel({
+      onMoveToRegion,
+      regions: [lockedRegion(), unlockedRegion(), sidebar],
+    });
+
+    const select = screen.getByTestId(
+      "assembly-region-widget-move-region-Main-0",
+    ) as HTMLSelectElement;
+    const optionValues = Array.from(select.querySelectorAll("option")).map(
+      (option) => option.value,
+    );
+    // Locked Header is never offered as a destination.
+    expect(optionValues).toEqual(["", "Sidebar"]);
+
+    const moveBtn = button("assembly-region-widget-move-to-region-Main-0");
+    expect(moveBtn.disabled).toBe(true);
+    fireEvent.change(select, { target: { value: "Sidebar" } });
+    expect(moveBtn.disabled).toBe(false);
+    expect(moveBtn.getAttribute("aria-label")).toBe(
+      "Move to region Sidebar — Move Hero to region Sidebar",
+    );
+    fireEvent.click(moveBtn);
+    expect(onMoveToRegion).toHaveBeenCalledWith("Main", 0, "Sidebar");
+  });
+
   it("disables drag reordering while saving (#9323)", () => {
     const onReorder = vi.fn();
     renderPanel({ onReorder, saving: true });

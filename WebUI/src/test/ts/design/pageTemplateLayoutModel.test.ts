@@ -48,6 +48,7 @@ import {
   moveRegion,
   moveWidget,
   moveWidgetToRegion,
+  duplicateWidget,
   nestRegion,
   nextRegionId,
   pushLayoutHistory,
@@ -1503,6 +1504,42 @@ describe("pageTemplateLayoutModel drag-and-drop widget mutations (#8964)", () =>
     expect(moveWidgetToRegion(layout, "content", 0, "content", 0)).toBe(layout);
     expect(moveWidgetToRegion(layout, "content", 0, "ghost")).toBe(layout);
     expect(moveWidgetToRegion(layout, "content", 9, "content", 1)).toBe(layout);
+  });
+
+  it("duplicates a widget after its source with fresh id and unique name (#9370)", () => {
+    const layout = sample();
+    const duplicated = duplicateWidget(layout, "content", 0);
+    const widgets = widgetsForRegion(duplicated, "content");
+    expect(widgets.map((w) => w.name)).toEqual(["Hero", "Hero 2", "Sidebar"]);
+    const copy = widgets[1]!;
+    expect(copy.id).not.toBe("957627309");
+    expect(copy.id.trim()).not.toBe("");
+    expect(copy.definitionId).toBe("percWidgetOne");
+    // Property rows are cloned, not shared with the source widget.
+    expect(copy.properties).toEqual(widgets[0]!.properties);
+    expect(copy.properties).not.toBe(widgets[0]!.properties);
+    expect(copy.cssProperties).not.toBe(widgets[0]!.cssProperties);
+    // Original untouched; duplicated layout validates clean.
+    expect(widgetsForRegion(layout, "content").map((w) => w.name)).toEqual([
+      "Hero",
+      "Sidebar",
+    ]);
+    expect(validatePageTemplateLayout(duplicated).ok).toBe(true);
+    // A second duplicate uniquifies against the first copy's name.
+    const twice = duplicateWidget(duplicated, "content", 0);
+    expect(widgetsForRegion(twice, "content").map((w) => w.name)).toEqual([
+      "Hero",
+      "Hero 3",
+      "Hero 2",
+      "Sidebar",
+    ]);
+  });
+
+  it("refuses duplicate for unknown regions and bad indices (#9370)", () => {
+    const layout = sample();
+    expect(duplicateWidget(layout, "ghost", 0)).toBe(layout);
+    expect(duplicateWidget(layout, "content", 9)).toBe(layout);
+    expect(duplicateWidget(layout, "content", -1)).toBe(layout);
   });
 
   it("locates widgets by id for the properties drawer", () => {

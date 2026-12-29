@@ -3,6 +3,9 @@
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -16,7 +19,10 @@ package com.percussion.apibridge;
 import com.intsof.percussioncms.auditlog.codes.ScimAuditErrorCodes;
 import com.percussion.rest.scim.IScimAdminAdaptor;
 import com.percussion.rest.scim.ScimAdminConfig;
+import com.percussion.rest.scim.ScimScopes;
+import com.percussion.rest.scim.ScimTokenCreateRequest;
 import com.percussion.rest.scim.ScimTokenResult;
+import com.percussion.rest.scim.ScimTokenSummary;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.system.utils.PSSiteManageBean;
@@ -27,7 +33,11 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import org.apache.commons.lang3.StringUtils;
@@ -37,16 +47,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 
 /**
- * Admin SCIM provisioning configuration (#9124, parent #8977). Every method requires the Admin
- * role. Bearer tokens are 32 random bytes (base64url); only their SHA-256 hash is persisted via
- * {@link ScimConfigStore}, and generate/rotate returns the plaintext exactly once (token material
- * is never logged).
+ * Admin SCIM provisioning configuration (#9124, #9366, parent #8977). Every method requires the
+ * Admin role. Bearer tokens are named, scoped, and independently revocable (#9366): each has a
+ * display name, a subset of {@link ScimScopes}, an optional expiry, and a non-secret id. Token
+ * values are 32 random bytes (base64url); only their SHA-256 hash is persisted via {@link
+ * ScimConfigStore}, and create returns the plaintext exactly once (token material is never
+ * logged or audited). Revoking one token stops it authenticating immediately without touching
+ * any other token.
  *
- * <p>Expiry and zero-downtime rotation (#9239): {@link #generateToken(Integer, Integer)} may set
- * an expiry on the new token and keep the superseded token valid for a bounded overlap grace
- * window, so an identity provider can switch credentials without downtime. The no-argument
- * generate keeps the pre-#9239 semantics (no expiry, previous token invalidated immediately).
- * {@link #revokePreviousToken()} ends the grace window early without touching the current token.
+ * <p>Legacy single-token registries (including the #9239 expiry/overlap shape) still load: {@link
+ * ScimConfigStore} migrates them into named full-scope entries (previous overlap slot kept as its
+ * own expiring token) so existing deployments keep working until migrated or revoked.
  */
 @PSSiteManageBean
 @Lazy
@@ -58,11 +69,13 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
 
   private static final int TOKEN_BYTES = 32;
 
+  /** Longest accepted token name: 100 characters. */
+  static final int MAX_NAME_LENGTH = 100;
+
   /** Longest accepted token lifetime: ten years (generous, still bounded validation). */
   static final int MAX_EXPIRES_IN_DAYS = 3650;
 
-  /** Longest accepted overlap grace window: seven days. */
-  static final int MAX_OVERLAP_MINUTES = 7 * 24 * 60;
+  private static final int TOKEN_ID_BYTES = 12;
 
   private final ScimConfigStore store;
   private final BooleanSupplier adminChecker;
@@ -100,18 +113,10 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   }
 
   @Override
-  public synchronized ScimAdminConfig setEnabled(boolean enabled) {
+  public ScimAdminConfig setEnabled(boolean enabled) {
     requireAdmin();
-    ScimConfigStore.Config current = store.load();
     ScimConfigStore.Config next =
-        new ScimConfigStore.Config(
-            enabled,
-            current.tokenHashHex(),
-            current.tokenCreatedAt(),
-            current.tokenExpiresAt(),
-            current.previousTokenHashHex(),
-            current.previousTokenExpiresAt());
-    store.save(next);
+        store.update(current -> new ScimConfigStore.Config(enabled, current.tokens()));
     log.info("SCIM provisioning {} by Admin", enabled ? "enabled" : "disabled");
     auditScim(
         enabled ? ScimAuditErrorCodes.ENABLED : ScimAuditErrorCodes.DISABLED,
@@ -121,121 +126,186 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   }
 
   @Override
-  public ScimTokenResult generateToken() {
-    return generateToken(null, null);
-  }
-
-  @Override
-  public synchronized ScimTokenResult generateToken(Integer expiresInDays, Integer overlapMinutes) {
+  public ScimTokenResult createToken(ScimTokenCreateRequest request) {
     requireAdmin();
-    int overlap = validateGenerationParams(expiresInDays, overlapMinutes);
+    String name = validateName(request);
+    List<String> scopes = validateScopes(request);
+    Instant now = clock.get();
+    String expiresAt = validateExpiry(request, now);
+    String createdAt = now.toString();
     byte[] raw = new byte[TOKEN_BYTES];
     new SecureRandom().nextBytes(raw);
     String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-    Instant now = clock.get();
-    String createdAt = now.toString();
-    String expiresAt =
-        expiresInDays == null ? null : now.plus(Duration.ofDays(expiresInDays)).toString();
-    ScimConfigStore.Config current = store.load();
-    String previousHash = null;
-    String previousExpiresAt = null;
-    if (overlap > 0
-        && current.tokenHashHex() != null
-        && !current.tokenHashHex().isBlank()
-        && !ScimConfigStore.isExpiredForRotation(current, now)) {
-      previousHash = current.tokenHashHex();
-      Instant graceEnd = now.plus(Duration.ofMinutes(overlap));
-      Instant previousOwnExpiry = ScimConfigStore.parseInstantOrNull(current.tokenExpiresAt());
-      if (previousOwnExpiry != null && previousOwnExpiry.isBefore(graceEnd)) {
-        graceEnd = previousOwnExpiry;
-      }
-      previousExpiresAt = graceEnd.toString();
-    }
-    store.save(
-        new ScimConfigStore.Config(
-            current.enabled(),
-            ScimConfigStore.sha256Hex(token),
-            createdAt,
-            expiresAt,
-            previousHash,
-            previousExpiresAt));
+    String tokenHash = ScimConfigStore.sha256Hex(token);
+    String[] tokenIdHolder = new String[1];
+    // Duplicate-name check + id allocation + append happen atomically under the registry lock so a
+    // concurrent last-used update or second admin call cannot lose or duplicate a token.
+    store.update(
+        current -> {
+          for (ScimConfigStore.Token existing : current.tokens()) {
+            if (existing.name() != null && existing.name().equalsIgnoreCase(name)) {
+              throw new WebApplicationException(
+                  "A SCIM token named \"" + name + "\" already exists", 400);
+            }
+          }
+          String tokenId = newTokenId(current.tokens());
+          tokenIdHolder[0] = tokenId;
+          List<ScimConfigStore.Token> tokens = new ArrayList<>(current.tokens());
+          tokens.add(
+              new ScimConfigStore.Token(
+                  tokenId,
+                  name,
+                  scopes,
+                  tokenHash,
+                  createdAt,
+                  expiresAt,
+                  null));
+          return new ScimConfigStore.Config(current.enabled(), tokens);
+        });
+    String tokenId = tokenIdHolder[0];
     log.info(
-        "SCIM bearer token generated/rotated by Admin (expiry={}, overlapUntil={})",
-        expiresAt,
-        previousExpiresAt);
-    // Structured audit (#9238): never the token or its hash — only the issuance timestamp.
-    auditScim(ScimAuditErrorCodes.TOKEN_GENERATED, "scim", "tokenCreatedAt=" + createdAt);
-    return new ScimTokenResult(token, createdAt, expiresAt, previousExpiresAt);
+        "SCIM bearer token created by Admin (id={}, name={}, scopes={}, expiresAt={})",
+        tokenId,
+        name,
+        scopes,
+        expiresAt);
+    // Structured audit (#9238): never the token or its hash — only non-secret metadata.
+    auditScim(
+        ScimAuditErrorCodes.TOKEN_GENERATED,
+        "scim/token/" + tokenId,
+        "tokenId=" + tokenId + " name=" + name + " scopes=" + scopes + " expiresAt=" + expiresAt);
+    return new ScimTokenResult(token, tokenId, name, scopes, createdAt, expiresAt);
   }
 
-  /** Returns the effective overlap minutes (0 when {@code null}); rejects out-of-range input. */
-  private static int validateGenerationParams(Integer expiresInDays, Integer overlapMinutes) {
-    if (expiresInDays != null && (expiresInDays < 1 || expiresInDays > MAX_EXPIRES_IN_DAYS)) {
+  @Override
+  public void revokeToken(String tokenId) {
+    requireAdmin();
+    if (StringUtils.isBlank(tokenId)) {
+      throw new WebApplicationException("token id is required", 400);
+    }
+    ScimConfigStore.Token[] revokedHolder = new ScimConfigStore.Token[1];
+    store.update(
+        current -> {
+          List<ScimConfigStore.Token> remaining = new ArrayList<>();
+          ScimConfigStore.Token revoked = null;
+          for (ScimConfigStore.Token token : current.tokens()) {
+            if (tokenId.equals(token.id())) {
+              revoked = token;
+            } else {
+              remaining.add(token);
+            }
+          }
+          if (revoked == null) {
+            throw new WebApplicationException("SCIM token not found: " + tokenId, 404);
+          }
+          revokedHolder[0] = revoked;
+          return new ScimConfigStore.Config(current.enabled(), remaining);
+        });
+    ScimConfigStore.Token revoked = revokedHolder[0];
+    log.info("SCIM bearer token revoked by Admin (id={}, name={})", tokenId, revoked.name());
+    auditScim(
+        ScimAuditErrorCodes.TOKEN_REVOKED,
+        "scim/token/" + tokenId,
+        "tokenId=" + tokenId + " name=" + revoked.name());
+  }
+
+  private static String validateName(ScimTokenCreateRequest request) {
+    if (request == null) {
+      throw new WebApplicationException("request body is required", 400);
+    }
+    String name = request.getName() == null ? "" : request.getName().trim();
+    if (name.isEmpty()) {
+      throw new WebApplicationException("name is required", 400);
+    }
+    if (name.length() > MAX_NAME_LENGTH) {
+      throw new WebApplicationException(
+          "name must be at most " + MAX_NAME_LENGTH + " characters", 400);
+    }
+    return name;
+  }
+
+  private static List<String> validateScopes(ScimTokenCreateRequest request) {
+    if (request.getScopes() == null || request.getScopes().isEmpty()) {
+      throw new WebApplicationException(
+          "scopes must include at least one of: " + String.join(", ", ScimScopes.ALL), 400);
+    }
+    Set<String> requested = new LinkedHashSet<>();
+    for (String raw : request.getScopes()) {
+      String normalized = ScimScopes.normalize(raw);
+      if (normalized == null) {
+        continue;
+      }
+      if (!ScimScopes.isSupported(normalized)) {
+        throw new WebApplicationException(
+            "Unsupported SCIM scope: "
+                + raw
+                + " (supported: "
+                + String.join(", ", ScimScopes.ALL)
+                + ")",
+            400);
+      }
+      requested.add(normalized);
+    }
+    if (requested.isEmpty()) {
+      throw new WebApplicationException(
+          "scopes must include at least one of: " + String.join(", ", ScimScopes.ALL), 400);
+    }
+    // Canonical allowlist order for deterministic storage/display.
+    List<String> canonical = new ArrayList<>();
+    for (String scope : ScimScopes.ALL) {
+      if (requested.contains(scope)) {
+        canonical.add(scope);
+      }
+    }
+    return canonical;
+  }
+
+  private static String validateExpiry(ScimTokenCreateRequest request, Instant now) {
+    Integer expiresInDays = request.getExpiresInDays();
+    if (expiresInDays == null) {
+      return null;
+    }
+    if (expiresInDays < 1 || expiresInDays > MAX_EXPIRES_IN_DAYS) {
       throw new WebApplicationException(
           "expiresInDays must be between 1 and " + MAX_EXPIRES_IN_DAYS, 400);
     }
-    int overlap = overlapMinutes == null ? 0 : overlapMinutes;
-    if (overlap < 0 || overlap > MAX_OVERLAP_MINUTES) {
-      throw new WebApplicationException(
-          "overlapMinutes must be between 0 and " + MAX_OVERLAP_MINUTES, 400);
+    return now.plus(Duration.ofDays(expiresInDays)).toString();
+  }
+
+  private static String newTokenId(List<ScimConfigStore.Token> existing) {
+    Set<String> ids = new LinkedHashSet<>();
+    for (ScimConfigStore.Token token : existing) {
+      if (token.id() != null) {
+        ids.add(token.id());
+      }
     }
-    return overlap;
-  }
-
-  @Override
-  public synchronized void revokeToken() {
-    requireAdmin();
-    ScimConfigStore.Config current = store.load();
-    store.save(new ScimConfigStore.Config(current.enabled(), null, null, null, null, null));
-    log.info("SCIM bearer token revoked by Admin");
-    auditScim(
-        ScimAuditErrorCodes.TOKEN_REVOKED,
-        "scim",
-        "tokenPresent=" + (current.tokenHashHex() != null && !current.tokenHashHex().isBlank()));
-  }
-
-  @Override
-  public synchronized void revokePreviousToken() {
-    requireAdmin();
-    ScimConfigStore.Config current = store.load();
-    boolean previousTokenPresent =
-        current.previousTokenHashHex() != null && !current.previousTokenHashHex().isBlank();
-    store.save(
-        new ScimConfigStore.Config(
-            current.enabled(),
-            current.tokenHashHex(),
-            current.tokenCreatedAt(),
-            current.tokenExpiresAt(),
-            null,
-            null));
-    // Never log token material; the previous token simply stops authenticating from now on.
-    log.info("Previous SCIM bearer token revoked by Admin");
-    // Structured audit (#9285): distinct from full TOKEN_REVOKED (SCIM-3004) — the current
-    // token stays valid. Detail carries only whether a previous token was present, mirroring
-    // revokeToken()'s tokenPresent; never the token or its hash.
-    auditScim(
-        ScimAuditErrorCodes.PREVIOUS_TOKEN_REVOKED,
-        "scim",
-        "previousTokenPresent=" + previousTokenPresent);
+    for (int attempt = 0; attempt < 5; attempt++) {
+      byte[] raw = new byte[TOKEN_ID_BYTES];
+      new SecureRandom().nextBytes(raw);
+      String id = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+      if (!ids.contains(id)) {
+        return id;
+      }
+    }
+    throw new IllegalStateException("Unable to allocate a unique SCIM token id");
   }
 
   private ScimAdminConfig toWire(ScimConfigStore.Config config) {
     ScimAdminConfig wire = new ScimAdminConfig();
     wire.setEnabled(config.enabled());
-    wire.setTokenConfigured(config.tokenHashHex() != null && !config.tokenHashHex().isBlank());
-    wire.setTokenCreatedAt(config.tokenCreatedAt());
-    wire.setTokenExpiresAt(config.tokenExpiresAt());
-    // Only report the previous token as configured while its grace deadline is still in the
-    // future: after the deadline the persisted hash remains on disk but authentication already
-    // rejects it, so flagging it active would mislead the panel (Codex review, #9239).
-    Instant previousExpiry = ScimConfigStore.parseInstantOrNull(config.previousTokenExpiresAt());
-    boolean previousActive =
-        config.previousTokenHashHex() != null
-            && !config.previousTokenHashHex().isBlank()
-            && previousExpiry != null
-            && clock.get().isBefore(previousExpiry);
-    wire.setPreviousTokenConfigured(previousActive);
-    wire.setPreviousTokenExpiresAt(previousActive ? config.previousTokenExpiresAt() : null);
+    wire.setTokenConfigured(!config.tokens().isEmpty());
+    List<ScimTokenSummary> summaries = new ArrayList<>();
+    for (ScimConfigStore.Token token : config.tokens()) {
+      summaries.add(
+          new ScimTokenSummary(
+              token.id(),
+              token.name(),
+              token.scopes(),
+              token.createdAt(),
+              token.expiresAt(),
+              token.lastUsedAt()));
+    }
+    wire.setTokens(summaries);
     return wire;
   }
 

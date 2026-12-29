@@ -89,7 +89,8 @@ public class ScimUsersResource {
       @QueryParam("excludedAttributes") String excludedAttributes) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.USERS_READ);
       ScimAttributeProjection projection =
           ScimAttributeProjection.parse(attributes, excludedAttributes, ScimUser.SCHEMA);
       ScimUserListResponse list = a.listUsers(filter, startIndex, count, sortBy, sortOrder);
@@ -122,7 +123,8 @@ public class ScimUsersResource {
       @HeaderParam("Authorization") String authorization, ScimSearchRequest body) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.USERS_READ);
       ScimSearchRequest request = ScimSearchRequest.requireValid(body);
       // Validate the projection before adaptor work (fail fast, #9275) and apply it after the
       // ETag/meta annotation below so meta.version stays projection-invariant, exactly as list.
@@ -160,7 +162,8 @@ public class ScimUsersResource {
       @QueryParam("excludedAttributes") String excludedAttributes) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.USERS_READ);
       ScimAttributeProjection projection =
           ScimAttributeProjection.parse(attributes, excludedAttributes, ScimUser.SCHEMA);
       ScimUser user = a.getUser(id);
@@ -196,7 +199,8 @@ public class ScimUsersResource {
       @HeaderParam("Authorization") String authorization, ScimUser user) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.USERS_WRITE);
       ScimUser created = a.createUser(user);
       Response.ResponseBuilder builder =
           Response.status(201).entity(created).type(ScimResponses.WIRE_JSON);
@@ -236,7 +240,8 @@ public class ScimUsersResource {
       ScimUser user) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.USERS_WRITE);
       return okUser(a.replaceUser(id, user, ifMatch));
     } catch (ScimException e) {
       return ScimResponses.error(e);
@@ -265,7 +270,8 @@ public class ScimUsersResource {
       ScimPatchRequest body) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.USERS_WRITE);
       return okUser(
           a.patchUser(id, body == null ? null : body.getOperations(), ifMatch));
     } catch (ScimException e) {
@@ -292,7 +298,8 @@ public class ScimUsersResource {
       @PathParam("id") String id) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.USERS_WRITE);
       a.deleteUser(id, ifMatch);
       return Response.noContent().build();
     } catch (ScimException e) {

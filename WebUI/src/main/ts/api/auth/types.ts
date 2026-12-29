@@ -211,5 +211,8 @@ export interface AdminUserFactorsResponse {
   mfaEnrollmentState: string;
   passkeys: PasskeySummary[];
   totpFactors: AdminTotpFactorSummary[];
+  /** Metadata-only trusted-device summaries (#9402). */
+  trustedDevices: TrustedDeviceSummary[];
+  trustedDeviceCount: number;
   recoveryCodesRemaining: number;
 }
