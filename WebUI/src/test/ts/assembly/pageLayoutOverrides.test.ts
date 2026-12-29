@@ -375,10 +375,24 @@ describe("pageLayoutOverrides style head block (#8967 T015)", () => {
     expect(pageStyleDirty(".a{}", ".b{}")).toBe(true);
   });
 
-  it("sketches every region (locked included) for the style preview", () => {
+  it("sketches every region (locked included) with its widgets for the style preview", () => {
     expect(pageRegionsForStylePreview(regions())).toEqual([
-      { regionId: "Header", cssClass: "", depth: 0 },
-      { regionId: "Main", cssClass: "", depth: 0 },
+      {
+        regionId: "Header",
+        cssClass: "",
+        depth: 0,
+        widgets: [{ widgetId: "w1", name: "Nav" }],
+      },
+      {
+        regionId: "Main",
+        cssClass: "",
+        depth: 0,
+        widgets: [
+          { widgetId: "w2", name: "Hero" },
+          { widgetId: "w3", name: "Text" },
+          { widgetId: "w4", name: "Promo" },
+        ],
+      },
     ]);
   });
 });

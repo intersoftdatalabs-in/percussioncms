@@ -14,11 +14,12 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { PageStyleOverridesPanel } from "../../../main/ts/assembly/PageStyleOverridesPanel";
 import type { PageStyleOverridesPanelProps } from "../../../main/ts/assembly/PageStyleOverridesPanel";
+import { createCanvasMessage, normalizeOrigin } from "../../../main/ts/visualCanvas";
 
 function renderPanel(
   overrides: Partial<PageStyleOverridesPanelProps> = {},
@@ -309,5 +310,321 @@ describe("PageStyleOverridesPanel (#9198 direct tests)", () => {
     expect(
       (screen.getByTestId("assembly-style-redo") as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+});
+
+const styleSelectionRegions = [
+  {
+    regionId: "container",
+    cssClass: "hero",
+    depth: 0,
+    widgets: [{ widgetId: "w1", name: "Hero" }],
+  },
+  {
+    regionId: "content",
+    cssClass: "content-area",
+    depth: 1,
+    widgets: [
+      { widgetId: "w2", name: "Text" },
+      { widgetId: "", name: "Unsaved widget" },
+    ],
+  },
+];
+
+function previewIframe(): HTMLIFrameElement {
+  return screen.getByTestId(
+    "assembly-style-preview-iframe",
+  ) as HTMLIFrameElement;
+}
+
+function dispatchCanvasMessage(
+  frame: HTMLIFrameElement,
+  message: unknown,
+  origin: string = window.location.origin,
+  eventSource: unknown = frame.contentWindow,
+): void {
+  window.dispatchEvent(
+    new MessageEvent("message", {
+      data: message,
+      origin,
+      source: eventSource as MessageEventSource,
+    }),
+  );
+}
+
+function postedHostMessages(postMessage: {
+  mock: { calls: ReadonlyArray<unknown> };
+}): Array<{ message: Record<string, unknown>; origin: string }> {
+  const calls = postMessage.mock.calls as Array<
+    [Record<string, unknown>, string]
+  >;
+  return calls.map(([message, origin]) => ({ message, origin }));
+}
+
+describe("PageStyleOverridesPanel style preview selection/hover sync (#9406)", () => {
+  it("renders host target rows for regions and widgets and skips widgets without an id", () => {
+    renderPanel({ regions: styleSelectionRegions });
+
+    expect(screen.getByTestId("assembly-style-targets")).toBeTruthy();
+    expect(screen.getByTestId("assembly-style-target-region-container")).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-style-target-region-select-container"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-style-target-widget-container-w1").textContent,
+    ).toBe("Hero");
+    expect(
+      screen.getByTestId("assembly-style-target-widget-content-w2").textContent,
+    ).toBe("Text");
+    // A widget without an id is sketched but cannot be selected as a target.
+    expect(
+      screen.queryByTestId("assembly-style-target-widget-content-"),
+    ).toBeNull();
+  });
+
+  it("does not render the host target list when the style panel is unavailable", () => {
+    renderPanel({ available: false, regions: styleSelectionRegions });
+
+    expect(screen.queryByTestId("assembly-style-targets")).toBeNull();
+  });
+
+  it("clicks and hovers in the preview update Style-mode selection/hover state and highlight matching host targets", async () => {
+    renderPanel({ regions: styleSelectionRegions });
+    const frame = previewIframe();
+
+    // Region click inside the preview sketch selects the host region row.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/select", {
+        target: { kind: "region", regionId: "container" },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-region-container")
+          .getAttribute("data-selected"),
+      ).toBe("true");
+    });
+    expect(
+      screen
+        .getByTestId("assembly-style-target-region-select-container")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    // Widget click selects the widget row and highlights its region card.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/select", {
+        target: { kind: "widget", regionId: "content", widgetId: "w2" },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-widget-content-w2")
+          .getAttribute("data-selected"),
+      ).toBe("true");
+      expect(
+        screen
+          .getByTestId("assembly-style-target-region-content")
+          .getAttribute("data-selected"),
+      ).toBe("true");
+    });
+    expect(
+      screen
+        .getByTestId("assembly-style-target-region-container")
+        .getAttribute("data-selected"),
+    ).toBeNull();
+
+    // Widget hover highlights the widget row; hover clear removes it.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/hover", {
+        target: { kind: "widget", regionId: "container", widgetId: "w1" },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-widget-container-w1")
+          .getAttribute("data-hovered"),
+      ).toBe("true");
+    });
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/hover", { target: null }),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-widget-container-w1")
+          .getAttribute("data-hovered"),
+      ).toBeNull();
+    });
+  });
+
+  it("ignores unknown targets, foreign origins, and wrong sources from the preview", async () => {
+    renderPanel({ regions: styleSelectionRegions });
+    const frame = previewIframe();
+
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/select", {
+        target: { kind: "region", regionId: "container" },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-region-container")
+          .getAttribute("data-selected"),
+      ).toBe("true");
+    });
+
+    // Unknown target, foreign origin, and foreign source must not change state.
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/select", {
+        target: { kind: "region", regionId: "ghost" },
+      }),
+    );
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/select", {
+        target: { kind: "widget", regionId: "content", widgetId: "w2" },
+      }),
+      "https://evil.example",
+    );
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/select", {
+        target: { kind: "widget", regionId: "content", widgetId: "w2" },
+      }),
+      window.location.origin,
+      {},
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-widget-content-w2")
+          .getAttribute("data-selected"),
+      ).toBeNull();
+    });
+  });
+
+  it("selecting and hovering from the host target list posts host/select and host/hover to the preview iframe with the exact origin", async () => {
+    renderPanel({ regions: styleSelectionRegions });
+    const frame = previewIframe();
+    const postMessage = vi.spyOn(frame.contentWindow!, "postMessage");
+    fireEvent.load(frame);
+    await waitFor(() => {
+      expect(postMessage).toHaveBeenCalled();
+    });
+    postMessage.mockClear();
+
+    fireEvent.click(
+      screen.getByTestId("assembly-style-target-region-select-container"),
+    );
+    await waitFor(() => {
+      const messages = postedHostMessages(postMessage);
+      expect(
+        messages.some(
+          ({ message }) =>
+            message.type === "host/select" &&
+            (message.payload as { target?: { kind?: string; regionId?: string } })
+              .target?.kind === "region" &&
+            (message.payload as { target?: { regionId?: string } }).target
+              ?.regionId === "container",
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.mouseEnter(
+      screen.getByTestId("assembly-style-target-widget-content-w2"),
+    );
+    await waitFor(() => {
+      const messages = postedHostMessages(postMessage);
+      expect(
+        messages.some(
+          ({ message }) =>
+            message.type === "host/hover" &&
+            (message.payload as {
+              target?: { kind?: string; regionId?: string; widgetId?: string };
+            }).target?.kind === "widget" &&
+            (message.payload as { target?: { regionId?: string } }).target
+              ?.regionId === "content" &&
+            (message.payload as { target?: { widgetId?: string } }).target
+              ?.widgetId === "w2",
+        ),
+      ).toBe(true);
+    });
+
+    const origin = normalizeOrigin(window.location.origin);
+    expect(origin).toBeTruthy();
+    for (const { origin: targetOrigin } of postedHostMessages(postMessage)) {
+      expect(targetOrigin).toBe(origin);
+    }
+  });
+
+  it("clears stale selection and hover when the target disappears from the regions", async () => {
+    const props: PageStyleOverridesPanelProps = {
+      available: true,
+      cssOverride: "",
+      onCssChange: vi.fn(),
+      theme: "",
+      regions: styleSelectionRegions,
+      saving: false,
+      dirty: false,
+      notice: null,
+      noticeRole: "status",
+      onSave: vi.fn(),
+      onDiscard: vi.fn(),
+    };
+    const { rerender } = render(<PageStyleOverridesPanel {...props} />);
+    const frame = previewIframe();
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/select", {
+        target: { kind: "region", regionId: "container" },
+      }),
+    );
+    dispatchCanvasMessage(
+      frame,
+      createCanvasMessage("canvas/hover", {
+        target: { kind: "region", regionId: "container" },
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-region-container")
+          .getAttribute("data-selected"),
+      ).toBe("true");
+      expect(
+        screen
+          .getByTestId("assembly-style-target-region-container")
+          .getAttribute("data-hovered"),
+      ).toBe("true");
+    });
+
+    rerender(<PageStyleOverridesPanel {...props} regions={[]} />);
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-style-targets")).toBeNull();
+    });
+    // Re-adding the region does not resurrect the stale highlight.
+    rerender(<PageStyleOverridesPanel {...props} />);
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-style-target-region-container")
+          .getAttribute("data-selected"),
+      ).toBeNull();
+      expect(
+        screen
+          .getByTestId("assembly-style-target-region-container")
+          .getAttribute("data-hovered"),
+      ).toBeNull();
+    });
   });
 });

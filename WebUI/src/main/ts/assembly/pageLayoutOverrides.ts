@@ -591,10 +591,13 @@ export function pageStyleDirty(baselineCss: string, workingCss: string): boolean
 }
 
 /**
- * Sketch regions for the shared style-preview panel: every page region
- * in document order, locked ones included (the preview shows the page
- * shape; only Layout mode edits it). Region CSS classes are a template
- * concern and stay empty here.
+ * Sketch regions and their widgets for the shared style-preview panel:
+ * every page region in document order, locked ones included (the preview
+ * shows the page shape; only Layout mode edits it). Region CSS classes
+ * are a template concern and stay empty here. Widgets are carried so the
+ * sketch annotates them ({@code data-widget-id}) and Style-mode selection
+ * / hover sync can target them (#9406); a widget without an id keeps an
+ * empty id and is left unselectable rather than inventing one.
  */
 export function pageRegionsForStylePreview(
   regions: readonly PageRegionWire[],
@@ -603,5 +606,9 @@ export function pageRegionsForStylePreview(
     regionId: region.name,
     cssClass: "",
     depth: 0,
+    widgets: (region.widgets ?? []).map((widget) => ({
+      widgetId: widget.id ?? "",
+      name: widget.name ?? "",
+    })),
   }));
 }

@@ -2529,6 +2529,15 @@ export function AssemblyHost({
   const styleOverridesDirty =
     pageOverrideContext != null &&
     pageStyleDirty(pageCssOverrideBaseline, pageCssOverride);
+  /**
+   * Stable style-preview region sketch (regions + widgets, #9406) so the
+   * Style panel selection staleness effect only reruns when the working
+   * page regions actually change.
+   */
+  const stylePreviewRegions = useMemo(
+    () => pageRegionsForStylePreview(pageRegions),
+    [pageRegions],
+  );
   /** Unified dirty session mirror for async lifecycle leave guards (#9368). */
   const sessionDirtyRef = useRef(false);
   sessionDirtyRef.current =
@@ -9655,7 +9664,7 @@ export function AssemblyHost({
           onCssChange={applyStyleOverrideCss}
           theme={pageOverrideContext?.theme ?? ""}
           themeCssFilePath={pageOverrideContext?.themeCssFilePath}
-          regions={pageRegionsForStylePreview(pageRegions)}
+          regions={stylePreviewRegions}
           saving={savingPageOverrides}
           dirty={styleOverridesDirty}
           notice={styleOverrideNotice}

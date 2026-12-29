@@ -17,7 +17,8 @@
 
 /**
  * Assembly host — preview canvas protocol inline-commit/ack and drop wiring
- * (#9405, parent #8960).
+ * (#9405, parent #8960), plus Style-mode preview region/widget selection
+ * and hover sync (#9406).
  *
  * <p>Tags: {@code @assembly-canvas-protocol} {@code @explorer-active-assembly}</p>
  *
@@ -418,6 +419,175 @@ test.describe("assembly host canvas protocol messages", () => {
       await expect(
         page.locator('[data-testid^="assembly-region-widget-Header-"]'),
       ).toHaveCount(1);
+      assertQuiet(consoleErrors);
+    },
+  );
+
+  test(
+    "style preview sketch and host target list stay in sync for region/widget selection and hover (#9406)",
+    { tag: ["@assembly-canvas-protocol", "@explorer-active-assembly", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchNoise(page);
+      await installAssemblyRoutes(page);
+      await page.goto(
+        assemblySpaUrl(BASE_URL, "contentId=42&templateId=7&mode=style"),
+      );
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.locator('[data-testid="assembly-mode-tab-style"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-style-css"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      // Host target list renders every page region and its widgets.
+      const mainRegion = page.locator(
+        '[data-testid="assembly-style-target-region-Main"]',
+      );
+      const headerRegion = page.locator(
+        '[data-testid="assembly-style-target-region-Header"]',
+      );
+      const mainWidget = page.locator(
+        '[data-testid="assembly-style-target-widget-Main-w2"]',
+      );
+      await expect(mainRegion).toBeVisible();
+      await expect(headerRegion).toBeVisible();
+      await expect(mainWidget).toContainText("Hero");
+
+      // Preview sketch carries annotated regions/widgets and the exact-origin bridge.
+      const previewIframe = page.locator(
+        '[data-testid="assembly-style-preview-iframe"]',
+      );
+      const previewDoc = page.frameLocator(
+        '[data-testid="assembly-style-preview-iframe"]',
+      );
+      const previewRegion = previewDoc.locator(
+        '[data-testid="assembly-style-preview-region-0"]',
+      );
+      const previewWidget = previewDoc.locator(
+        '[data-testid="assembly-style-preview-region-0-widget-0"]',
+      );
+      await expect(previewRegion).toBeVisible({ timeout: 15_000 });
+      await expect(previewWidget).toBeVisible({ timeout: 15_000 });
+      const hostOrigin = await page.evaluate(() => window.location.origin);
+      const srcdoc = (await previewIframe.getAttribute("srcdoc")) || "";
+      expect(srcdoc).toContain("<script data-perc-preview-canvas-bridge>");
+      expect(srcdoc).toContain(`"targetOrigin":"${hostOrigin}"`);
+      expect(srcdoc).not.toContain('"targetOrigin":"*"');
+
+      // Preview -> host: clicking a region selects its host row.
+      await previewRegion.click({ position: { x: 5, y: 5 } });
+      await expect(mainRegion).toHaveAttribute("data-selected", "true");
+
+      // Preview -> host: clicking a widget selects the widget row.
+      await previewWidget.click();
+      await expect(mainWidget).toHaveAttribute("data-selected", "true");
+
+      // Preview -> host: hovering a widget highlights the widget row.
+      await previewWidget.hover();
+      await expect(mainWidget).toHaveAttribute("data-hovered", "true");
+
+      // Host -> preview: capture host/* protocol messages on the preview frame.
+      await page.evaluate(() => {
+        window.__percHostCanvasMessages = [];
+        const iframe = document.querySelector(
+          '[data-testid="assembly-style-preview-iframe"]',
+        );
+        iframe.contentWindow.addEventListener("message", (event) => {
+          const data = event.data;
+          if (
+            data &&
+            data.channel === "percussion.visual-canvas" &&
+            typeof data.type === "string" &&
+            data.type.startsWith("host/")
+          ) {
+            window.__percHostCanvasMessages.push({
+              type: data.type,
+              direction: data.direction,
+              target: data.payload && data.payload.target,
+              origin: event.origin,
+            });
+          }
+        });
+      });
+      const hasHostMessage = (predicate) =>
+        page.evaluate(
+          ({ expectedType, kind, regionId, widgetId, origin }) =>
+            (window.__percHostCanvasMessages || []).some((entry) => {
+              const target = entry.target || {};
+              return (
+                entry.type === expectedType &&
+                entry.direction === "host->canvas" &&
+                entry.origin === origin &&
+                target.kind === kind &&
+                target.regionId === regionId &&
+                (widgetId === undefined || target.widgetId === widgetId)
+              );
+            }),
+          { ...predicate, origin: hostOrigin },
+        );
+
+      // Selecting from the host target list posts host/select.
+      await page
+        .locator('[data-testid="assembly-style-target-region-select-Header"]')
+        .click();
+      await expect(headerRegion).toHaveAttribute("data-selected", "true");
+      await expect
+        .poll(
+          () =>
+            hasHostMessage({
+              expectedType: "host/select",
+              kind: "region",
+              regionId: "Header",
+            }),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+
+      // Hovering from the host target list posts host/hover.
+      await mainWidget.hover();
+      await expect(mainWidget).toHaveAttribute("data-hovered", "true");
+      await expect
+        .poll(
+          () =>
+            hasHostMessage({
+              expectedType: "host/hover",
+              kind: "widget",
+              regionId: "Main",
+              widgetId: "w2",
+            }),
+          { timeout: 10_000 },
+        )
+        .toBe(true);
+
+      // Leaving the target list clears the hover highlight.
+      await page.locator('[data-testid="assembly-style-css"]').hover();
+      await expect(mainWidget).not.toHaveAttribute("data-hovered", "true");
+
+      // Existing Style behavior intact: viewport switcher resizes the sketch
+      // and CSS override save persists to the marked head block.
+      await page
+        .locator('[data-testid="assembly-style-preview-viewport-mobile"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-style-preview-frame"]'),
+      ).toHaveAttribute("data-viewport", "mobile");
+      await page
+        .locator('[data-testid="assembly-style-css"]')
+        .fill(".hero { color: #b91c1c; }");
+      await page.locator('[data-testid="assembly-style-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-style-notice"]'),
+      ).toContainText(/Style overrides saved/i, { timeout: 15_000 });
+
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9406-style-preview-sync.png",
+        ),
+      });
       assertQuiet(consoleErrors);
     },
   );
