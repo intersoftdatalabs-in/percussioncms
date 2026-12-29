@@ -1259,6 +1259,57 @@ describe("visualCanvas sender bridge (#9322)", () => {
     harness.dispose();
   });
 
+  it("stamps only the owning marker when annotated descendants nest inside a slot or widget (#9487)", () => {
+    const previewDoc = createPreviewDoc(
+      `<div data-assembly-slot-id="7" data-testid="slot">` +
+        `<h1 data-testid="slot-title" data-assembly-field="displaytitle">Title</h1>` +
+        `<p data-testid="slot-body" data-assembly-field="body">Body</p>` +
+        `</div>` +
+        `<div data-region-id="content" data-testid="region">` +
+        `<div data-widget-id="w1" data-testid="widget">` +
+        `<span data-testid="widget-field" data-assembly-field="caption">Cap</span>` +
+        `</div></div>`,
+    );
+    const origin = "http://localhost:3000";
+    const harness = runBridge(
+      previewDoc,
+      buildCanvasSenderBridgeScript(origin)!,
+      origin,
+    );
+    const send = (data: unknown) =>
+      harness.dispatchMessage({ origin, source: harness.hostWindow, data });
+    const selected = () =>
+      [...previewDoc.querySelectorAll(`[${CANVAS_HOST_SELECTED_ATTRIBUTE}]`)].map(
+        (el) => el.getAttribute("data-testid"),
+      );
+
+    // Selecting the slot stamps the slot marker only, not the annotated
+    // fields nested inside it (Codex review on this change).
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "slot", slotId: 7 },
+      }),
+    );
+    expect(selected()).toEqual(["slot"]);
+
+    // Selecting the widget stamps the widget only, not its field child.
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "widget", regionId: "content", widgetId: "w1" },
+      }),
+    );
+    expect(selected()).toEqual(["widget"]);
+
+    // Selecting the nested field stamps the field only.
+    send(
+      createCanvasMessage("host/select", {
+        target: { kind: "field", fieldName: "caption" },
+      }),
+    );
+    expect(selected()).toEqual(["widget-field"]);
+    harness.dispose();
+  });
+
   it("applies host/viewport onto documentElement dataset and CSS vars (#9487)", () => {
     const previewDoc = createPreviewDoc(`<div data-region-id="content"></div>`);
     const origin = "http://localhost:3000";

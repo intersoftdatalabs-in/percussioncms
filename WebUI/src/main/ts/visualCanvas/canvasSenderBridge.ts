@@ -1031,6 +1031,44 @@ export function buildCanvasSenderBridgeScript(
     return false;
   }
 
+  function hasClassToken(el, token) {
+    if (el && typeof el.matches === "function") {
+      try {
+        return el.matches("." + token);
+      } catch (e) {
+        return false;
+      }
+    }
+    var parts = String(attr(el, "class") || "").split(" ");
+    return parts.indexOf(token) >= 0;
+  }
+
+  // True only when {@code el} itself carries the marker that owns the
+  // target. Descendants (for example annotated inline fields inside a
+  // widget or slot) resolve to their enclosing marker through
+  // {@code resolveTarget}, but they must not receive the outline too.
+  function isOwningHostMarker(el, target) {
+    if (target.kind === "region") {
+      return attr(el, "data-region-id") === target.regionId;
+    }
+    if (target.kind === "widget") {
+      if (attr(el, "data-widget-id") !== target.widgetId) return false;
+      var regionEl = closest(el, "[data-region-id]");
+      return (
+        !!regionEl && attr(regionEl, "data-region-id") === target.regionId
+      );
+    }
+    if (target.kind === "slot") {
+      if (attr(el, "data-assembly-slot-id") !== "") {
+        return (
+          positiveInt(attr(el, "data-assembly-slot-id")) === target.slotId
+        );
+      }
+      return hasClassToken(el, "PsAaSnippet") || hasClassToken(el, "PsAaSlot");
+    }
+    return false;
+  }
+
   function findHostTargetElements(target) {
     var found = [];
     if (!target || !doc || typeof doc.querySelectorAll !== "function") {
@@ -1050,7 +1088,9 @@ export function buildCanvasSenderBridgeScript(
         matched =
           !!inline && inline.el === el && inline.fieldName === target.fieldName;
       } else {
-        matched = resolvedTargetMatches(resolveTarget(el), target);
+        matched =
+          isOwningHostMarker(el, target) &&
+          resolvedTargetMatches(resolveTarget(el), target);
       }
       if (matched && found.indexOf(el) < 0) found.push(el);
     }
