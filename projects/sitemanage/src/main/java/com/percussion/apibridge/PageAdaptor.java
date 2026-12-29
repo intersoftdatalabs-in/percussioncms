@@ -79,6 +79,7 @@ import com.percussion.rest.pages.PageLayoutStyleOverrides;
 import com.percussion.rest.pages.Region;
 import com.percussion.rest.pages.SeoInfo;
 import com.percussion.rest.pages.Widget;
+import com.percussion.rest.pages.WidgetProperty;
 import com.percussion.rest.pages.WidgetAssetPromoteRequest;
 import com.percussion.rest.pages.WidgetAssetScopeChange;
 import com.percussion.rest.pages.WidgetAssetUsage;
@@ -97,6 +98,7 @@ import com.percussion.share.service.IPSDataService;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.share.service.IPSNameGenerator;
 import com.percussion.share.service.exception.PSDataServiceException;
+import com.percussion.share.dao.PSSerializerUtils;
 import com.percussion.share.service.exception.PSValidationException;
 import com.percussion.sitemanage.data.PSSiteSummary;
 import com.percussion.sitemanage.service.IPSSiteDataService;
@@ -113,6 +115,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -125,6 +128,7 @@ import org.apache.commons.lang3.time.FastDateFormat;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
 
@@ -161,6 +165,9 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
   private IPSIdMapper idMapper;
 
   public static final Logger log = LogManager.getLogger(PageAdaptor.class);
+
+  /** Strict JSON codec for widget property rows (#9488); readValue/writeValueAsString are thread-safe. */
+  private static final ObjectMapper WIDGET_PROPERTY_MAPPER = new ObjectMapper();
 
   @Autowired
   public PageAdaptor(
@@ -327,12 +334,126 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     return page;
   }
 
-  /** Outcome of {@link #updateRegionInfo}: whether the page changed, plus relocated-widget
-   * renames ({@code [widgetId, newName]} entries) whose asset relationships must be synced
-   * after the page save (#9370). */
+  /** Outcome of {@link #updateRegionInfo}: whether the page changed, plus widget renames
+   * ({@code [widgetId, newName]} entries: cross-region relocations #9370 and inspector
+   * renames #9488) whose asset relationships must be synced after the page save. */
   private static final class RegionUpdateOutcome {
     boolean changed;
     final List<String[]> renames = new ArrayList<>();
+  }
+
+  /**
+   * Stored widget property map as wire rows (#9488), sorted by name like the JAXB
+   * property adapter marshals them. Each value is JSON-encoded with the shared
+   * serializer so the client edits the same {@code valueJson} text the template
+   * layout editor round-trips.
+   */
+  private static List<WidgetProperty> widgetPropertyRows(Map<String, Object> properties) {
+    List<WidgetProperty> rows = new ArrayList<>();
+    if (properties == null || properties.isEmpty()) {
+      return rows;
+    }
+    List<String> names = new ArrayList<>(properties.keySet());
+    names.sort(String::compareTo);
+    for (String name : names) {
+      Object value = properties.get(name);
+      rows.add(
+          new WidgetProperty(
+              name, value == null ? "null" : PSSerializerUtils.getJsonFromObject(value)));
+    }
+    return rows;
+  }
+
+  /**
+   * Wire property rows as the stored {@link PSWidgetItem} map (#9488). Null lists
+   * never reach here (callers treat them as "leave unchanged"); an empty list
+   * clears the map. Blank/duplicate names and non-JSON values fail closed —
+   * the client validation gate should have refused them already.
+   */
+  private static Map<String, Object> widgetPropertyMap(
+      List<WidgetProperty> rows, String label) {
+    Map<String, Object> map = new LinkedHashMap<>();
+    for (WidgetProperty row : rows) {
+      String name = row == null ? "" : StringUtils.defaultString(row.getName()).trim();
+      if (name.isEmpty()) {
+        throw new RuntimeException(label + " property name is required");
+      }
+      if (map.containsKey(name)) {
+        throw new RuntimeException("Duplicate " + label + " property '" + name + "'");
+      }
+      String valueJson = row.getValueJson();
+      if (StringUtils.isBlank(valueJson)) {
+        throw new RuntimeException(label + " property '" + name + "' value must be valid JSON");
+      }
+      try {
+        map.put(name, WIDGET_PROPERTY_MAPPER.readValue(valueJson, Object.class));
+      } catch (Exception e) {
+        throw new RuntimeException(
+            label + " property '" + name + "' value must be valid JSON", e);
+      }
+    }
+    return map;
+  }
+
+  /**
+   * Applies inspector-submitted widget fields (#9488) to an editable-region widget:
+   * rename (recording the asset-relationship sync the relocation path uses),
+   * description, and the properties/CSS-properties maps. Null wire fields leave
+   * the stored values unchanged so older clients that never send them cannot
+   * wipe configuration. Callers gate this on the region being editable, so
+   * locked template widgets are never touched.
+   */
+  private static void applyWidgetInspectorFields(
+      PSWidgetItem item, Widget submitted, RegionUpdateOutcome outcome) {
+    if (StringUtils.isNotBlank(submitted.getName())
+        && !submitted.getName().equals(item.getName().orElse(""))) {
+      if (StringUtils.isNotBlank(item.getId())) {
+        outcome.renames.add(new String[] {item.getId(), submitted.getName()});
+      }
+      item.setName(submitted.getName());
+    }
+    if (submitted.getDescription() != null) {
+      item.setDescription(submitted.getDescription());
+    }
+    if (submitted.getProperties() != null) {
+      item.setProperties(widgetPropertyMap(submitted.getProperties(), "Widget"));
+    }
+    if (submitted.getCssProperties() != null) {
+      item.setCssProperties(widgetPropertyMap(submitted.getCssProperties(), "CSS"));
+    }
+  }
+
+  /**
+   * Applies a submitted region {@code cssClass} (#9488) to the page's own
+   * region branch (pulled from the template first when absent) and returns
+   * whether the page changed. Unchanged submissions — every save
+   * round-trips the current class — must not pull the template region.
+   * Callers gate on the region being editable.
+   */
+  private boolean applyRegionCssClass(
+      PSPage psPage, PSTemplate template, PSMergedRegion existingRegion, Region updateRegion) {
+    if (updateRegion.getCssClass() == null) {
+      return false;
+    }
+    String currentCssClass =
+        existingRegion.getOriginalRegion() == null
+            ? ""
+            : StringUtils.defaultString(existingRegion.getOriginalRegion().getCssClass());
+    if (currentCssClass.equals(updateRegion.getCssClass())) {
+      return false;
+    }
+    pullTemplateRegionToPage(psPage, template, updateRegion.getName());
+    if (psPage.getRegionBranches() == null
+        || psPage.getRegionBranches().getRegions() == null) {
+      return false;
+    }
+    for (PSRegion pageRegion : psPage.getRegionBranches().getRegions()) {
+      if (pageRegion != null && updateRegion.getName().equals(pageRegion.getRegionId())) {
+        pageRegion.setCssClass(updateRegion.getCssClass());
+        return true;
+      }
+    }
+    return false;
   }
 
   private RegionUpdateOutcome updateRegionInfo(Page page, PSPage psPage, PSTemplate template)
@@ -467,8 +588,8 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
               existingWidget.setId(updateWidget.getId());
               existingWidget.setName(updateWidget.getName());
               // Duplicated widgets (#9370) carry the source instance id:
-              // clone its server-side configuration, which the wire
-              // contract never exposes, onto the new instance.
+              // clone its server-side configuration onto the new instance
+              // (submitted inspector rows, when present, win below, #9488).
               if (StringUtils.isNotBlank(updateWidget.getDuplicateOfId())) {
                 PSWidgetItem source = pageWidgetsById.get(updateWidget.getDuplicateOfId());
                 if (source != null) {
@@ -482,10 +603,21 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
               }
             }
           }
+          // Inspector fields (#9488): name/description/properties apply only
+          // inside editable regions; locked template widgets stay untouched.
+          if (existingWidget != null && regionEditable) {
+            applyWidgetInspectorFields(existingWidget, updateWidget, outcome);
+          }
           // will add placeholder nulls for non editable regions
           newWidgetList.add(existingWidget);
 
           updateWidgetList.add(existingWidget);
+        }
+
+        // Region CSS class (#9488), extracted to keep this loop readable.
+        if (regionEditable
+            && applyRegionCssClass(psPage, template, existingRegion, updateRegion)) {
+          savePage = true;
         }
 
         // update region widgets
@@ -539,6 +671,62 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       }
     }
 
+    // Rename uniqueness (#9488 codex round): every proposed rename
+    // (relocation or inspector) must be page-wide unique in the resulting
+    // document, matched case-insensitively like the asset content finder
+    // that resolves relationships by widget name — two same-name widgets
+    // could otherwise resolve each other's content after this save.
+    // Validated against the post-update branches, so removing the
+    // conflicting widget in the same payload still passes.
+    if (psPage.getRegionBranches() != null) {
+      for (String[] rename : outcome.renames) {
+        String proposed = rename[1].trim().toLowerCase();
+        int matches = 0;
+        Set<String> branchWidgetIds = new java.util.HashSet<>();
+        for (PSRegionWidgets assoc :
+            psPage.getRegionBranches().getRegionWidgetAssociations()) {
+          if (assoc.getWidgetItems() == null) {
+            continue;
+          }
+          for (PSWidgetItem item : assoc.getWidgetItems()) {
+            if (item == null) {
+              continue;
+            }
+            if (StringUtils.isNotBlank(item.getId())) {
+              branchWidgetIds.add(item.getId());
+            }
+            if (proposed.equals(
+                StringUtils.defaultString(item.getName().orElse("")).trim().toLowerCase())) {
+              matches++;
+            }
+          }
+        }
+        // Template-owned widgets in locked regions never appear in the
+        // page branches but do participate in by-name content lookup
+        // (#9488 codex round 3): count merged template instances that
+        // the branches do not already represent (by widget id).
+        for (PSMergedRegion mergedRegion : regionMap.values()) {
+          if (mergedRegion.getOwner() != PSMergedRegionOwner.TEMPLATE
+              || mergedRegion.getWidgetInstances() == null) {
+            continue;
+          }
+          for (PSWidgetInstance instance : mergedRegion.getWidgetInstances()) {
+            PSWidgetItem item = instance == null ? null : instance.getItem();
+            if (item == null || branchWidgetIds.contains(item.getId())) {
+              continue;
+            }
+            if (proposed.equals(
+                StringUtils.defaultString(item.getName().orElse("")).trim().toLowerCase())) {
+              matches++;
+            }
+          }
+        }
+        if (matches > 1) {
+          throw new RuntimeException("Widget name '" + rename[1] + "' is already in use");
+        }
+      }
+    }
+
     outcome.changed = savePage;
     return outcome;
   }
@@ -575,6 +763,13 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       itemRegions.add(itemRegion);
 
       itemRegion.setType(mergedRegion.getOwner().name());
+      // Merged region CSS class (#9488): the chosen (page-override or
+      // template) region node carries it; locked regions expose the
+      // template value read-only.
+      if (mergedRegion.getOriginalRegion() != null) {
+        String mergedCssClass = mergedRegion.getOriginalRegion().getCssClass();
+        itemRegion.setCssClass(StringUtils.isBlank(mergedCssClass) ? null : mergedCssClass);
+      }
 
       boolean readOnlyRegion = false;
 
@@ -608,6 +803,16 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
           itemWidget.setId(id);
           itemWidget.setName(name);
           itemWidget.setType(widget.getDefinitionId());
+          // Inspector fields (#9488): description + property rows ride the
+          // override wire so unlocked-region widgets can be edited in
+          // Page Layout mode; empty maps stay omitted (NON_NULL lean wire).
+          itemWidget.setDescription(widget.getDescription().orElse(null));
+          if (!widget.getProperties().isEmpty()) {
+            itemWidget.setProperties(widgetPropertyRows(widget.getProperties()));
+          }
+          if (!widget.getCssProperties().isEmpty()) {
+            itemWidget.setCssProperties(widgetPropertyRows(widget.getCssProperties()));
+          }
           regionWidgets.add(itemWidget);
           PSRelationship assetRels = assetWidgets.get(id);
 

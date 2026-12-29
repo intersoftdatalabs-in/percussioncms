@@ -39,6 +39,13 @@
 import { get, post, put } from "../client";
 import { PATHS } from "../paths";
 
+/** One key/value widget property row ({@code WidgetProperty} wire, #9488). */
+export interface PageWidgetPropertyWire {
+  name: string;
+  /** JSON-encoded property value — the same text shape the template layout editor edits. */
+  valueJson: string;
+}
+
 /** One widget inside a page region ({@code Widget} wire). */
 export interface PageWidgetWire {
   id?: string;
@@ -46,6 +53,12 @@ export interface PageWidgetWire {
   type?: string;
   scope?: string;
   editable?: boolean;
+  /** Widget instance description (#9488); absent reads as "". */
+  description?: string;
+  /** Key/value widget properties (#9488); absent reads as no rows. */
+  properties?: PageWidgetPropertyWire[];
+  /** Key/value CSS properties (#9488); absent reads as no rows. */
+  cssProperties?: PageWidgetPropertyWire[];
   /** Preserved verbatim (asset, ...) so save round-trips untouched fields. */
   [key: string]: unknown;
 }
@@ -55,6 +68,8 @@ export interface PageRegionWire {
   name: string;
   type?: string;
   editable?: boolean;
+  /** Merged region CSS class (#9488); absent reads as "". */
+  cssClass?: string;
   widgets: PageWidgetWire[];
   [key: string]: unknown;
 }
@@ -124,6 +139,44 @@ function optionalBoolean(value: unknown): boolean | undefined {
   return undefined;
 }
 
+/**
+ * Normalize one widget property list (#9488): canonical rows ({@code
+ * {name, valueJson}}) pass through, capitalized variants unwrap, and a
+ * plain map shape ({@code {key: value}}) converts to rows with
+ * JSON-encoded values — tolerant like the rest of this unwrapper.
+ */
+function unwrapWidgetPropertyRows(value: unknown): PageWidgetPropertyWire[] | undefined {
+  if (Array.isArray(value)) {
+    const rows: PageWidgetPropertyWire[] = [];
+    for (const entry of value) {
+      const row = asRecord(entry);
+      if (row == null) {
+        continue;
+      }
+      const name = String(row.name ?? row.Name ?? "");
+      const raw = row.valueJson ?? row.ValueJson ?? row.value ?? row.Value;
+      rows.push({
+        name,
+        valueJson:
+          typeof raw === "string" ? raw : (JSON.stringify(raw ?? null) ?? "null"),
+      });
+    }
+    return rows.length > 0 ? rows : undefined;
+  }
+  const map = asRecord(value);
+  if (map != null) {
+    const rows = Object.entries(map).map(([name, entry]) => ({
+      name,
+      valueJson:
+        typeof entry === "string"
+          ? (JSON.stringify(entry) ?? "null")
+          : (JSON.stringify(entry ?? null) ?? "null"),
+    }));
+    return rows.length > 0 ? rows : undefined;
+  }
+  return undefined;
+}
+
 /** Unwrap one widget wire row, preserving fields the editor does not model. */
 export function unwrapPageWidget(payload: unknown): PageWidgetWire {
   const inner = unwrapInner(payload, ["Widget", "widget"]);
@@ -133,6 +186,11 @@ export function unwrapPageWidget(payload: unknown): PageWidgetWire {
   const type = optionalText(inner.type ?? inner.Type);
   const scope = optionalText(inner.scope ?? inner.Scope);
   const editable = optionalBoolean(inner.editable ?? inner.Editable);
+  const description = optionalText(inner.description ?? inner.Description);
+  const properties = unwrapWidgetPropertyRows(inner.properties ?? inner.Properties);
+  const cssProperties = unwrapWidgetPropertyRows(
+    inner.cssProperties ?? inner.CssProperties,
+  );
   delete widget.id;
   delete widget.Id;
   delete widget.name;
@@ -143,12 +201,21 @@ export function unwrapPageWidget(payload: unknown): PageWidgetWire {
   delete widget.Scope;
   delete widget.editable;
   delete widget.Editable;
+  delete widget.description;
+  delete widget.Description;
+  delete widget.properties;
+  delete widget.Properties;
+  delete widget.cssProperties;
+  delete widget.CssProperties;
   return {
     ...(id ? { id } : {}),
     ...(name ? { name } : {}),
     ...(type ? { type } : {}),
     ...(scope ? { scope } : {}),
     ...(editable !== undefined ? { editable } : {}),
+    ...(description !== undefined ? { description } : {}),
+    ...(properties !== undefined ? { properties } : {}),
+    ...(cssProperties !== undefined ? { cssProperties } : {}),
     ...widget,
   };
 }
@@ -159,6 +226,7 @@ export function unwrapPageRegion(payload: unknown): PageRegionWire {
   const preserved: Record<string, unknown> = { ...inner };
   const type = optionalText(inner.type ?? inner.Type);
   const editable = optionalBoolean(inner.editable ?? inner.Editable);
+  const cssClass = optionalText(inner.cssClass ?? inner.CssClass);
   const rawWidgets = inner.widgets ?? inner.Widgets;
   const widgets = Array.isArray(rawWidgets)
     ? rawWidgets.map((row) => unwrapPageWidget(row))
@@ -170,6 +238,8 @@ export function unwrapPageRegion(payload: unknown): PageRegionWire {
     "Type",
     "editable",
     "Editable",
+    "cssClass",
+    "CssClass",
     "widgets",
     "Widgets",
   ]) {
@@ -180,6 +250,7 @@ export function unwrapPageRegion(payload: unknown): PageRegionWire {
     name: String(inner.name ?? inner.Name ?? ""),
     ...(type ? { type } : {}),
     ...(editable !== undefined ? { editable } : {}),
+    ...(cssClass !== undefined ? { cssClass } : {}),
     widgets,
   };
 }

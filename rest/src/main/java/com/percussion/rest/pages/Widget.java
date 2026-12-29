@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.percussion.rest.assets.Asset;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.List;
 
 /**
  * Represents a Widget. Sunny Sal: "Widget ka hero, content ka zero!"
@@ -52,6 +53,29 @@ public class Widget implements Cloneable {
 
   @Schema(name = "editable", description = "Denotes if widget is editable.")
   private Boolean editable;
+
+  @Schema(
+      name = "description",
+      description =
+          "Widget instance description (#9488); applied on save only for widgets in"
+              + " unlocked page regions. Null leaves the stored description unchanged.")
+  private String description;
+
+  @Schema(
+      name = "properties",
+      description =
+          "Key/value widget properties as JSON-value rows (#9488); applied on save only"
+              + " for widgets in unlocked page regions. Null leaves stored properties"
+              + " unchanged; an empty list clears them.")
+  private List<WidgetProperty> properties;
+
+  @Schema(
+      name = "cssProperties",
+      description =
+          "Key/value CSS properties as JSON-value rows (#9488); applied on save only for"
+              + " widgets in unlocked page regions. Null leaves stored CSS properties"
+              + " unchanged; an empty list clears them.")
+  private List<WidgetProperty> cssProperties;
 
   @Schema(name = "asset", description = "Asset within the widget.")
   private Asset asset;
@@ -120,6 +144,33 @@ public class Widget implements Cloneable {
 
   public void setAsset(Asset asset) {
     this.asset = asset;
+  }
+
+  /** Gets the widget description (#9488). */
+  public String getDescription() {
+    return description;
+  }
+
+  public void setDescription(String description) {
+    this.description = description;
+  }
+
+  /** Gets the key/value widget properties (#9488). */
+  public List<WidgetProperty> getProperties() {
+    return properties;
+  }
+
+  public void setProperties(List<WidgetProperty> properties) {
+    this.properties = properties;
+  }
+
+  /** Gets the key/value CSS properties (#9488). */
+  public List<WidgetProperty> getCssProperties() {
+    return cssProperties;
+  }
+
+  public void setCssProperties(List<WidgetProperty> cssProperties) {
+    this.cssProperties = cssProperties;
   }
 
   /** Gets the duplicate-of widget id (#9370). */

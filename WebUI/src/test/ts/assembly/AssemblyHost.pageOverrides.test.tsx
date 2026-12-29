@@ -276,6 +276,131 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
     ).toBe(true);
   });
 
+  it("edits widget properties and region cssClass through history and saves them in the PUT body (#9488)", async () => {
+    const savePageOverrides = saveEcho();
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    // Locked regions/widgets expose no inspector; unlocked Hero does.
+    expect(
+      screen.queryByTestId("assembly-region-widget-properties-Header-0"),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("assembly-region-widget-properties-Main-2"),
+    ).toBeNull();
+    expect(screen.queryByTestId("assembly-region-cssclass-Header")).toBeNull();
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-properties-Main-0"),
+    );
+    const inspector = "assembly-region-widget-inspector-Main-0";
+    fireEvent.change(screen.getByTestId(`${inspector}-name`), {
+      target: { value: "HeroMain" },
+    });
+    fireEvent.change(screen.getByTestId(`${inspector}-description`), {
+      target: { value: "Lead banner" },
+    });
+    fireEvent.click(screen.getByTestId(`${inspector}-prop-add`));
+    fireEvent.change(screen.getByTestId(`${inspector}-prop-name-0`), {
+      target: { value: "variant" },
+    });
+    fireEvent.change(screen.getByTestId(`${inspector}-prop-value-0`), {
+      target: { value: '"wide"' },
+    });
+    fireEvent.click(screen.getByTestId(`${inspector}-cssprop-add`));
+    fireEvent.change(screen.getByTestId(`${inspector}-cssprop-name-0`), {
+      target: { value: "class" },
+    });
+    fireEvent.change(screen.getByTestId(`${inspector}-cssprop-value-0`), {
+      target: { value: '"hero"' },
+    });
+    fireEvent.change(screen.getByTestId("assembly-region-cssclass-Main"), {
+      target: { value: "landing" },
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId(`${inspector}-name`) as HTMLInputElement).value,
+      ).toBe("HeroMain");
+    });
+
+    // Typing-burst coalescing: one Undo returns to the pre-inspector
+    // baseline (name/description cleared back, save clean again)... but
+    // the discrete property add/remove steps sit between bursts, so
+    // undo until the name field is back at the baseline first.
+    const undoButton = screen.getByTestId(
+      "assembly-layout-override-undo",
+    ) as HTMLButtonElement;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      if (
+        (screen.getByTestId(`${inspector}-name`) as HTMLInputElement).value ===
+        "Hero"
+      ) {
+        break;
+      }
+      fireEvent.click(undoButton);
+    }
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId(`${inspector}-name`) as HTMLInputElement).value,
+      ).toBe("Hero");
+    });
+    const redoButton = screen.getByTestId(
+      "assembly-layout-override-redo",
+    ) as HTMLButtonElement;
+    fireEvent.click(redoButton);
+    // Redo walks forward again; the name returns at an intermediate
+    // step, so redo until the last edit (region cssClass) is back.
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      if (
+        (
+          screen.getByTestId("assembly-region-cssclass-Main") as HTMLInputElement
+        ).value === "landing"
+      ) {
+        break;
+      }
+      fireEvent.click(redoButton);
+    }
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-region-cssclass-Main") as HTMLInputElement)
+          .value,
+      ).toBe("landing");
+      expect(
+        (screen.getByTestId(`${inspector}-name`) as HTMLInputElement).value,
+      ).toBe("HeroMain");
+    });
+
+    const saveButton = screen.getByTestId(
+      "assembly-layout-override-save",
+    ) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+    fireEvent.click(saveButton);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /Layout overrides saved/,
+      );
+    });
+    expect(savePageOverrides).toHaveBeenCalledTimes(1);
+    const layoutUpdate = savePageOverrides.mock
+      .calls[0]?.[1] as PageLayoutStyleOverridesUpdateWire;
+    const main = layoutUpdate.body?.find((region) => region.name === "Main");
+    const headerSaved = layoutUpdate.body?.find((region) => region.name === "Header");
+    expect(main?.cssClass).toBe("landing");
+    const hero = main?.widgets.find((widget) => widget.id === "w2");
+    expect(hero).toMatchObject({
+      name: "HeroMain",
+      description: "Lead banner",
+      properties: [{ name: "variant", valueJson: '"wide"' }],
+      cssProperties: [{ name: "class", valueJson: '"hero"' }],
+    });
+    // Locked template region round-trips untouched.
+    expect(headerSaved?.widgets.map((w) => w.name)).toEqual(["Nav"]);
+    expect(headerSaved?.cssClass).toBeUndefined();
+  });
+
   it("drag-reorders widgets in unlocked regions into layout history; undo/redo restores order (#9323)", async () => {
     const savePageOverrides = saveEcho();
     renderHost(
