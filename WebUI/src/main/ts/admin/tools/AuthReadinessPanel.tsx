@@ -564,7 +564,8 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
           {report.infraChecks.some(
             (check) =>
               check.code === "SSO_SAML_CERTIFICATE" ||
-              check.code === "SSO_OIDC_CONFIGURATION",
+              check.code === "SSO_OIDC_CONFIGURATION" ||
+              check.code === "SSO_SCIM_TOKEN",
           ) && (
             <section
               data-testid="auth-readiness-sso-health"
@@ -585,6 +586,16 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
               >
                 {message(ADMIN_MSG.AUTH_READINESS_SSO_HINT)}
               </p>
+              {report.infraChecks.some(
+                (check) => check.code === "SSO_SCIM_TOKEN",
+              ) && (
+                <p
+                  data-testid="auth-readiness-scim-hint"
+                  style={{ margin: "0 0 8px", color: "#64748b", fontSize: 13 }}
+                >
+                  {message(ADMIN_MSG.AUTH_READINESS_SCIM_HINT)}
+                </p>
+              )}
               {onOpenSsoConfig && (
                 <button
                   type="button"

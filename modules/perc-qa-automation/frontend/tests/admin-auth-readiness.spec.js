@@ -161,7 +161,12 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(
       page.getByTestId("auth-infra-row-SSO_OIDC_CONFIGURATION"),
     ).toBeVisible();
+    // #9433: the SCIM bearer token expiry check is reported alongside the SSO checks.
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SCIM_TOKEN"),
+    ).toBeVisible();
     await expect(page.getByTestId("auth-readiness-sso-health")).toBeVisible();
+    await expect(page.getByTestId("auth-readiness-scim-hint")).toBeVisible();
     await expect(page.getByTestId("auth-readiness-error")).toHaveCount(0);
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
   });
@@ -234,6 +239,70 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       { timeout: 15_000 },
     );
     await expect(page.getByTestId("perc-sso-idp-section")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+  });
+
+  test("SCIM bearer token expiry row renders and links to SCIM provisioning (#9433)", async ({
+    page,
+  }) => {
+    const scimReport = {
+      ...MOCK_REPORT,
+      overallStatus: "WARN",
+      infraChecks: [
+        {
+          code: "SSO_SCIM_TOKEN",
+          label: "SCIM Bearer Token Expiry",
+          status: "WARN",
+          summary:
+            "1 configured SCIM bearer token(s) expiring within 30 days (earliest expiry 2027-01-05T12:00:00Z)",
+          remediation:
+            "Open SSO Providers and use SCIM Provisioning to rotate the expiring or expired SCIM bearer token(s), or revoke tokens that are no longer used.",
+        },
+      ],
+    };
+    await page.route("**/auth/admin/readiness", async (route) => {
+      if (route.request().method() === "GET" || route.request().method() === "POST") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(scimReport),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SCIM_TOKEN"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SCIM_TOKEN"),
+    ).toContainText("within 30 days");
+    await expect(page.getByTestId("auth-readiness-scim-hint")).toContainText(
+      "SCIM Provisioning",
+    );
+
+    // Proof capture: readiness panel with the SCIM token expiry row + hint visible.
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9433-scim-token.png",
+      ),
+    });
+
+    await page.getByTestId("auth-readiness-sso-open").click();
+    await expect(page.getByTestId("tab-sso")).toHaveAttribute(
+      "aria-selected",
+      "true",
+      { timeout: 15_000 },
+    );
+    await expect(page.getByTestId("perc-scim-section")).toBeVisible({
       timeout: 20_000,
     });
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);

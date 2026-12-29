@@ -28,6 +28,8 @@ import com.percussion.services.auth.mail.PSAuthMailConfig.ConfigSource;
 import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
+import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
+import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput.TokenExpiry;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -342,5 +344,128 @@ class PSAuthReadinessServiceTest {
     assertEquals(PSAuthCheckStatus.WARN, discoverable.getStatus());
     assertTrue(discoverable.getSummary().contains("missing authorizationEndpoint, jwksUri"));
     assertFalse(discoverable.getSummary().contains("tokenEndpoint"));
+  }
+
+  private static TokenExpiry scimToken(Instant expiresAt) {
+    return new TokenExpiry(expiresAt, false, false);
+  }
+
+  private static TokenExpiry scimOverlapToken(Instant expiresAt) {
+    return new TokenExpiry(expiresAt, true, false);
+  }
+
+  private static PSScimProvisioningReadinessInput scimInput(
+      boolean enabled, TokenExpiry... tokens) {
+    return new PSScimProvisioningReadinessInput(
+        enabled, tokens.length > 0, List.of(tokens));
+  }
+
+  private static PSAuthInfraCheck scimCheck(
+      PSScimProvisioningReadinessInput input, Instant now) {
+    List<PSAuthInfraCheck> checks = ssoService().evaluateScimHealth(input, now);
+    assertEquals(1, checks.size());
+    return checks.get(0);
+  }
+
+  @Test
+  void scimHealthPassesWhenDisabledOrNoTokensConfigured() {
+    PSAuthInfraCheck disabled =
+        scimCheck(
+            scimInput(false, scimToken(SSO_NOW.minusSeconds(86_400L))),
+            SSO_NOW);
+    assertEquals(PSAuthReadinessService.CHECK_SSO_SCIM_TOKEN, disabled.getCode());
+    assertEquals(PSAuthCheckStatus.PASS, disabled.getStatus());
+    assertTrue(disabled.getSummary().contains("disabled"));
+
+    PSAuthInfraCheck noTokens =
+        scimCheck(scimInput(true), SSO_NOW);
+    assertEquals(PSAuthCheckStatus.PASS, noTokens.getStatus());
+    assertTrue(noTokens.getSummary().contains("no bearer tokens configured"));
+
+    PSAuthInfraCheck nullInput = scimCheck(null, SSO_NOW);
+    assertEquals(PSAuthCheckStatus.PASS, nullInput.getStatus());
+  }
+
+  @Test
+  void scimHealthPassesForHealthyTokensIncludingNeverExpiring() {
+    PSAuthInfraCheck check =
+        scimCheck(
+            scimInput(
+                true,
+                scimToken(SSO_NOW.plusSeconds(365 * 86_400L)),
+                scimToken(null)),
+            SSO_NOW);
+    assertEquals(PSAuthCheckStatus.PASS, check.getStatus());
+    assertTrue(check.getSummary().contains("All 2 configured SCIM bearer token(s)"));
+    assertTrue(check.getSummary().contains("beyond 30 days"));
+    assertEquals("", check.getRemediation());
+  }
+
+  @Test
+  void scimHealthWarnsWhenTokenExpiresWithinThirtyDays() {
+    Instant expiring = SSO_NOW.plusSeconds(10 * 86_400L);
+    PSAuthInfraCheck check =
+        scimCheck(
+            scimInput(true, scimToken(SSO_NOW.plusSeconds(365 * 86_400L)), scimToken(expiring)),
+            SSO_NOW);
+    assertEquals(PSAuthCheckStatus.WARN, check.getStatus());
+    assertTrue(check.getSummary().contains("1 configured SCIM bearer token(s) expiring within 30 days"));
+    assertTrue(check.getSummary().contains(expiring.toString()));
+    assertTrue(check.getRemediation().contains("SCIM Provisioning"));
+
+    // Exactly 30 days out is still inside the inclusive warning window; one second beyond passes.
+    PSAuthInfraCheck boundary =
+        scimCheck(scimInput(true, scimToken(SSO_NOW.plusSeconds(30 * 86_400L))), SSO_NOW);
+    assertEquals(PSAuthCheckStatus.WARN, boundary.getStatus());
+    PSAuthInfraCheck justOutside =
+        scimCheck(
+            scimInput(true, scimToken(SSO_NOW.plusSeconds(30 * 86_400L + 1))), SSO_NOW);
+    assertEquals(PSAuthCheckStatus.PASS, justOutside.getStatus());
+  }
+
+  @Test
+  void scimHealthWarnsWhenOverlapGraceDeadlineClosesWithinThirtyDays() {
+    Instant graceDeadline = SSO_NOW.plusSeconds(5 * 86_400L);
+    PSAuthInfraCheck check =
+        scimCheck(
+            scimInput(
+                true,
+                scimToken(SSO_NOW.plusSeconds(365 * 86_400L)),
+                scimOverlapToken(graceDeadline)),
+            SSO_NOW);
+    assertEquals(PSAuthCheckStatus.WARN, check.getStatus());
+    assertTrue(
+        check.getSummary().contains("previous overlap token grace deadline closes"));
+    assertTrue(check.getSummary().contains(graceDeadline.toString()));
+  }
+
+  @Test
+  void scimHealthFailsWhenTokenExpiredUnparseableOrOverlapWindowEnded() {
+    Instant expiredAt = SSO_NOW.minusSeconds(3_600L);
+    PSAuthInfraCheck expired =
+        scimCheck(scimInput(true, scimToken(expiredAt)), SSO_NOW);
+    assertEquals(PSAuthCheckStatus.FAIL, expired.getStatus());
+    assertTrue(expired.getSummary().contains("1 of 1 configured SCIM bearer token(s) expired"));
+    assertTrue(expired.getSummary().contains(expiredAt.toString()));
+
+    PSAuthInfraCheck unparseable =
+        scimCheck(scimInput(true, new TokenExpiry(null, false, true)), SSO_NOW);
+    assertEquals(PSAuthCheckStatus.FAIL, unparseable.getStatus());
+    assertTrue(unparseable.getSummary().contains("unparseable expiry"));
+
+    Instant overlapExpiredAt = SSO_NOW.minusSeconds(60L);
+    PSAuthInfraCheck overlapEnded =
+        scimCheck(scimInput(true, scimOverlapToken(overlapExpiredAt)), SSO_NOW);
+    assertEquals(PSAuthCheckStatus.FAIL, overlapEnded.getStatus());
+    assertTrue(overlapEnded.getSummary().contains("previous overlap token grace window has ended"));
+
+    // Mixed expired + expiring-soon tokens report FAIL with both findings.
+    Instant expiring = SSO_NOW.plusSeconds(2 * 86_400L);
+    PSAuthInfraCheck mixed =
+        scimCheck(
+            scimInput(true, scimToken(expiredAt), scimToken(expiring)), SSO_NOW);
+    assertEquals(PSAuthCheckStatus.FAIL, mixed.getStatus());
+    assertTrue(mixed.getSummary().contains("expired"));
+    assertTrue(mixed.getSummary().contains("expiring within 30 days"));
   }
 }
