@@ -185,6 +185,16 @@ final class SamlSpSigner {
     return redirectSigAlgUri;
   }
 
+  /** Validated SP signing private key (already proven to match {@link #certificate()}). */
+  PrivateKey privateKey() {
+    return privateKey;
+  }
+
+  /** SP signing certificate whose public key matches {@link #privateKey()}. */
+  X509Certificate certificate() {
+    return certificate;
+  }
+
   /**
    * Sign a redirect-binding query string per SAML Bindings §3.4.4.1 and return the full query
    * with {@code SigAlg} and {@code Signature} appended.

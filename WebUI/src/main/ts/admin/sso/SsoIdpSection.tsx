@@ -336,8 +336,28 @@ export const SsoIdpSection: React.FC = () => {
       if (!cleanOptional(form.clientId)) {
         errors.push(message(ADMIN_MSG.SSO_ERR_CLIENT_ID_REQUIRED));
       }
-      if (!cleanOptional(form.clientSecret) && (isCreate || !form.clientSecretConfigured)) {
+      // private_key_jwt (#9361) authenticates with the SP signing keypair instead of a shared
+      // client secret: the secret is not required, but the signing certificate + private key
+      // pair is (fail closed here, mirrored server-side). Automatic (discovery-driven) with a
+      // complete pair also waives the secret, matching the server's save validation (#9361).
+      const authMethod = form.tokenEndpointAuthMethod ?? "auto";
+      const usePrivateKeyJwt = authMethod === "private_key_jwt";
+      const certPresent = Boolean(cleanOptional(form.signingCertificate));
+      const keyPresent =
+        Boolean(cleanOptional(form.signingPrivateKey)) ||
+        Boolean(form.signingPrivateKeyConfigured);
+      const hasSigningPair = certPresent && keyPresent;
+      const automaticWithPair = authMethod === "auto" && hasSigningPair;
+      if (
+        !usePrivateKeyJwt &&
+        !automaticWithPair &&
+        !cleanOptional(form.clientSecret) &&
+        (isCreate || !form.clientSecretConfigured)
+      ) {
         errors.push(message(ADMIN_MSG.SSO_ERR_CLIENT_SECRET_REQUIRED));
+      }
+      if (usePrivateKeyJwt && !hasSigningPair) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_PRIVATE_KEY_JWT_KEY_REQUIRED));
       }
       // OIDC authentication-policy controls (#9318), mirroring server save validation.
       const promptText = cleanOptional(form.prompt);
@@ -483,6 +503,11 @@ export const SsoIdpSection: React.FC = () => {
       }))
       .filter((m) => m.sourceClaim && m.roleName);
     const isOidc = form.type === "OIDC";
+    // OIDC methods that can authenticate with the SP signing pair (#9361): explicit
+    // private_key_jwt, or Automatic where discovery may select it. Mirrors validate().
+    const oidcAuthMethod = form.tokenEndpointAuthMethod ?? "auto";
+    const isOidcSigningPairMethod =
+      oidcAuthMethod === "private_key_jwt" || oidcAuthMethod === "auto";
     // SAML metadata refresh interval (#9364): blank means 0 (manual refresh only); validate()
     // has already rejected non-numeric/out-of-range text.
     const metadataIntervalRaw = metadataIntervalText.trim();
@@ -558,14 +583,25 @@ export const SsoIdpSection: React.FC = () => {
         : (form.idpCertificates ?? [])
             .map((entry) => ({ certificate: cleanOptional(entry.certificate) ?? "" }))
             .filter((entry) => entry.certificate),
-      signingCertificate: isOidc ? undefined : cleanOptional(form.signingCertificate),
+      // SP signing pair (#9361): for OIDC it is submitted when private_key_jwt is selected or
+      // under Automatic (discovery may select private_key_jwt, so validation accepts and must
+      // preserve a supplied pair); secret-based OIDC methods omit it so the stored pair is kept
+      // server-side. For SAML it is always submitted as before.
+      signingCertificate: isOidc
+        ? isOidcSigningPairMethod
+          ? cleanOptional(form.signingCertificate)
+          : undefined
+        : cleanOptional(form.signingCertificate),
       signingPrivateKeyConfigured: isOidc
-        ? undefined
+        ? isOidcSigningPairMethod
+          ? form.signingPrivateKeyConfigured
+          : undefined
         : form.signingPrivateKeyConfigured,
-      signingPrivateKey: isOidc
-        ? undefined
-        : form.signingPrivateKey && form.signingPrivateKey.trim()
-          ? form.signingPrivateKey
+      signingPrivateKey:
+        !isOidc || isOidcSigningPairMethod
+          ? form.signingPrivateKey && form.signingPrivateKey.trim()
+            ? form.signingPrivateKey
+            : undefined
           : undefined,
       // SP encryption pair (#9272): submitted only for SAML; an explicit clear sends the
       // clear instruction alone (no cert/key material) so the server removes the stored pair.
@@ -1681,7 +1717,42 @@ export const SsoIdpSection: React.FC = () => {
                 <option value="client_secret_post">
                   {message(ADMIN_MSG.SSO_TOKEN_AUTH_POST)}
                 </option>
+                <option value="private_key_jwt">
+                  {message(ADMIN_MSG.SSO_TOKEN_AUTH_PRIVATE_KEY_JWT)}
+                </option>
               </select>
+              {form.tokenEndpointAuthMethod === "private_key_jwt" && (
+                <>
+                  <label htmlFor="sso-idp-signing-cert">
+                    {message(ADMIN_MSG.SSO_FORM_SIGNING_CERT)}
+                  </label>
+                  <textarea
+                    id="sso-idp-signing-cert"
+                    data-testid="sso-idp-signing-cert"
+                    value={text(form.signingCertificate)}
+                    onChange={(e) =>
+                      setForm({ ...form, signingCertificate: e.target.value })
+                    }
+                  />
+                  <label htmlFor="sso-idp-signing-key">
+                    {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY)}
+                  </label>
+                  <textarea
+                    id="sso-idp-signing-key"
+                    data-testid="sso-idp-signing-key"
+                    autoComplete="off"
+                    value={text(form.signingPrivateKey)}
+                    onChange={(e) =>
+                      setForm({ ...form, signingPrivateKey: e.target.value })
+                    }
+                  />
+                  {editingId != null && form.signingPrivateKeyConfigured && (
+                    <p data-testid="sso-idp-signing-key-keep">
+                      {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
+                    </p>
+                  )}
+                </>
+              )}
               <label htmlFor="sso-idp-scopes">{message(ADMIN_MSG.SSO_FORM_SCOPES)}</label>
               <input
                 id="sso-idp-scopes"

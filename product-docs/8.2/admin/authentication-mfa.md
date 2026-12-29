@@ -434,8 +434,9 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | Allow break-glass local admin sign-in | both | When on (default), local admin sign-in always remains available so an IdP outage or misconfiguration cannot lock administrators out. |
 | Provision new users on first SSO sign-in (JIT) | both | Create CMS accounts automatically on first successful SSO sign-in. |
 | SSO Role Sync Mode | both | How sign-in reconciles an existing user's CMS roles with the roles mapped from the current IdP claims. **Additive** (default) only adds mapped roles. **Authoritative** also revokes mapped roles the user no longer gets from the IdP — see [SSO role sync modes](#sso-role-sync-modes-additive-and-authoritative). |
-| Issuer URL, Client ID, Client Secret, Scopes | OIDC | Issuer and client ID are required; the client secret is required when creating a provider and is **write-only** — it is encrypted at rest with the cluster encryption key, never returned by the API or shown in the UI, and blank-on-edit keeps the stored secret. |
-| Token Endpoint Auth Method | OIDC | How client credentials are presented at the token endpoint: **Automatic (from discovery)** (default), **Client secret (HTTP Basic header)** (`client_secret_basic`), or **Client secret (form body)** (`client_secret_post`). An explicit basic/post choice always wins over discovery metadata — including when explicit endpoint overrides skip discovery. Set this explicitly for IdPs that require Basic authentication but whose discovery metadata is unavailable or omits `token_endpoint_auth_methods_supported`. |
+| Issuer URL, Client ID, Client Secret, Scopes | OIDC | Issuer and client ID are required; the client secret is required when creating a provider **unless** the provider uses `private_key_jwt` (explicitly, or under **Automatic** with a complete SP signing keypair — see [OIDC `private_key_jwt` client authentication](#oidc-private_key_jwt-client-authentication)). The client secret is **write-only** — it is encrypted at rest with the cluster encryption key, never returned by the API or shown in the UI, and blank-on-edit keeps the stored secret. |
+| Token Endpoint Auth Method | OIDC | How client credentials are presented at the token endpoint: **Automatic (from discovery)** (default), **Client secret (HTTP Basic header)** (`client_secret_basic`), **Client secret (form body)** (`client_secret_post`), or **Private key JWT** (`private_key_jwt`, RFC 7523 — no shared secret is sent; a short-lived client assertion is signed with the SP signing keypair). An explicit non-Automatic choice always wins over discovery metadata — including when explicit endpoint overrides skip discovery. Set this explicitly for IdPs that require Basic authentication but whose discovery metadata is unavailable or omits `token_endpoint_auth_methods_supported`. |
+| SP Signing Certificate, SP Signing Private Key | OIDC (`private_key_jwt`) | Signing keypair used to sign `private_key_jwt` client assertions (the same pair SAML providers use for request signing). Supplied together; the certificate is public and returned on read for IdP registration, the private key is **write-only**, encrypted at rest, never returned, and blank-on-edit keeps the stored key (RSA PKCS#8/PKCS#1 or EC P-256/P-384/P-521 PKCS#8). Shown in the form only when **Private key JWT** is selected. |
 | UserInfo Endpoint | OIDC | Optional override for the OpenID Connect **UserInfo** endpoint. When blank, the `userinfo_endpoint` from provider discovery is used. At sign-in the endpoint is called only when the verified ID token lacks a claim sign-in needs (see [UserInfo fallback](#userinfo-fallback-for-missing-id-token-claims)); it must share the issuer's origin (`https`, or loopback `http` for mock IdPs) or the fallback is skipped. |
 | IdP Entity ID, IdP SSO URL, IdP SLO URL, IdP Signing Certificate, Additional IdP Signing Certificates | SAML | Entity ID and SSO URL are required, as is at least one trusted IdP signing certificate: the primary certificate, or an entry under **Additional IdP Signing Certificates** for rollover. The SP signing certificate and private key must be supplied together; the private key is likewise write-only and encrypted at rest. |
 | SP Encryption Certificate, SP Encryption Private Key | SAML | Optional pair, supplied together (an RSA key pair whose private key matches the certificate). The certificate is published in the SP metadata as an `encryption` KeyDescriptor so the IdP can encrypt assertions to it; the private key is write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key. To remove the pair, tick **Clear the SP encryption keypair on save** — clearing the fields alone is rejected as a half-pair rather than silently dropping the stored key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
@@ -596,18 +597,22 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
    `state`/`nonce`/PKCE verifier values are held server-side for 10 minutes and are single-use.
 3. The server exchanges the code at the token endpoint (PKCE `code_verifier` plus client
    credentials). Client authentication is governed by the provider's **Token Endpoint Auth
-   Method** setting: an explicit `client_secret_basic` (HTTP Basic `Authorization` header) or
-   `client_secret_post` (form body `client_id` and `client_secret`) choice always wins, including
-   when explicit endpoint overrides skip discovery and when discovery advertises a different
-   method. Under the default **Automatic (from discovery)**, the server follows the provider
-   discovery metadata `token_endpoint_auth_methods_supported`: `client_secret_post` is used when
-   the provider advertises it; when the provider advertises only `client_secret_basic`, the
-   server sends the credentials in the Basic header instead. **Automatic** with omitted discovery
+   Method** setting: an explicit `client_secret_basic` (HTTP Basic `Authorization` header),
+   `client_secret_post` (form body `client_id` and `client_secret`), or `private_key_jwt`
+   (signed client assertion, see [OIDC `private_key_jwt` client authentication](#oidc-private_key_jwt-client-authentication))
+   choice always wins, including when explicit endpoint overrides skip discovery and when
+   discovery advertises a different method. Under the default **Automatic (from discovery)**,
+   the server follows the provider discovery metadata `token_endpoint_auth_methods_supported`:
+   `client_secret_post` is used when the provider advertises it; when the provider advertises
+   only `client_secret_basic`, the server sends the credentials in the Basic header instead;
+   when the provider advertises only `private_key_jwt` and an SP signing keypair is configured,
+   the server signs a client assertion instead. **Automatic** with omitted discovery
    metadata — or with discovery skipped by explicit endpoint overrides — deliberately keeps the
    `client_secret_post` fallback for backward compatibility (rather than the OIDC Discovery
    default of `client_secret_basic`); basic-only IdPs in that situation should set the explicit
-   Basic override. Discovery metadata advertising none of those methods fails sign-in closed
-   under **Automatic**. The server verifies
+   Basic override. Discovery metadata advertising none of those methods — or only
+   `private_key_jwt` without a configured signing keypair — fails sign-in closed under
+   **Automatic**. The server verifies
    the ID token signature against the IdP JWKS, and validates `iss`, `aud` (including
    authorized-party checks for multi-audience tokens), `exp`, `nbf`, and `nonce`. Any failure —
    invalid or replayed `state`, bad signature, wrong `iss`/`aud`/`exp`/`nbf`/`nonce`, or token
@@ -642,6 +647,46 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
    An unknown user is created only when **Provision new users on first SSO sign-in (JIT)** is
    enabled **and** at least one CMS role maps; the verified `email` claim and the `name` claim
    are stored on the JIT account when present.
+
+#### OIDC `private_key_jwt` client authentication
+
+Some enterprise IdPs (for example Microsoft Entra ID, Okta, Ping, or Keycloak app
+registrations) disable shared-secret client authentication entirely. For those, set the
+provider's **Token Endpoint Auth Method** to **Private key JWT** (`private_key_jwt`, RFC 7523):
+at the token endpoint the server then presents a short-lived (two-minute) signed JWT client
+assertion (`client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`)
+with `iss` and `sub` set to the client ID, `aud` set to the token endpoint URL, and a unique
+`jti` — and sends **no** `client_secret` in the body or header. RSA keypairs sign `RS256`;
+EC keypairs sign `ES256`/`ES384`/`ES512` by curve. The assertion header carries the RFC 7638
+thumbprint of the signing certificate's public key as `kid` plus the RFC 7515 X.509 certificate
+thumbprints (`x5t` SHA-1 and `x5t#S256` SHA-256) so the IdP can select the registered key
+whether it matches on a JWK thumbprint or on an uploaded certificate (for example Microsoft
+Entra ID certificate registrations).
+
+Setup:
+
+1. Generate an RSA (2048-bit or stronger) or EC (P-256, P-384, or P-521) keypair. OpenSSL
+   examples: `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out client-key.pem`
+   followed by `openssl req -new -x509 -key client-key.pem -out client-cert.pem -days 730
+   -sha256`, or `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out
+   client-key.pem` with the same certificate command.
+2. In the provider form select **Private key JWT**, paste the certificate into **SP Signing
+   Certificate** and the private key into **SP Signing Private Key**, and save. The client
+   secret field is not required for this method and no secret is sent. Saving without the
+   complete pair is rejected; the private key is write-only, encrypted at rest, never
+   returned by the API, and blank-on-edit keeps the stored key (the same behavior as the
+   SAML SP signing pair, which this reuses).
+3. Register the public side with the IdP: upload the certificate (or its thumbprint/`kid`)
+   as the client's credential for `private_key_jwt` authentication, and make sure the IdP
+   registration advertises/allows `private_key_jwt` at the token endpoint. The certificate
+   stays visible on the provider form and in `GET` responses for this registration step.
+4. Alternatively leave the method on **Automatic (from discovery)** with the keypair
+   configured: when discovery advertises only `private_key_jwt`, the server selects it
+   automatically. An explicit **Private key JWT** choice always wins over discovery.
+
+Sign-in fails closed with a configuration error if `private_key_jwt` ends up selected without
+a usable keypair (missing, malformed, or a private key that does not match the configured
+certificate) — no unsigned or secret-based fallback exchange is attempted.
 
 #### UserInfo fallback for missing ID token claims
 
@@ -699,9 +744,12 @@ the stored provider's validated JWKS URI). OIDC providers also expose
 discovery document (Admin-only; 400 for non-OIDC providers or an unsafe stored issuer; 502 when
 the discovery fetch, issuer check, or discovered-endpoint validation fails), returning a
 field-level change summary. OIDC read responses include `tokenEndpointAuthMethodExplicit`
-(`true` only for an administrator-saved `client_secret_basic`/`client_secret_post` override,
-`false` for Automatic or a discovery-selected method); send it back unchanged on `PUT` so an
-unrelated edit preserves discovery provenance. Saved SAML providers also expose the SP metadata
+(`true` only for an administrator-saved non-Automatic override, `false` for Automatic or a
+discovery-selected method); send it back unchanged on `PUT` so an unrelated edit preserves
+discovery provenance. For `private_key_jwt` providers the `signingCertificate` is returned on
+read (public, for IdP registration) while `signingPrivateKey` stays write-only with only
+`signingPrivateKeyConfigured` reported; `clientSecretConfigured` is `false` when no shared
+secret is stored. Saved SAML providers also expose the SP metadata
 download in Admin (**Download SP Metadata**, `GET /auth/saml/{providerId}/metadata`).
 
 ### SAML 2.0 Service Provider sign-in

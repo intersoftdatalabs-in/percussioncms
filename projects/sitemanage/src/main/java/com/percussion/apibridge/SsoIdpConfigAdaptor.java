@@ -156,12 +156,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private static final int MAX_PREVIEW_CLAIMS = 200;
   private static final int MAX_PREVIEW_CLAIM_VALUES = 100;
 
-  /** OIDC token-endpoint client authentication values accepted on save (#9056). */
+  /** OIDC token-endpoint client authentication values accepted on save (#9056, #9361). */
   private static final Set<String> TOKEN_AUTH_METHODS =
       Set.of(
           SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO,
           SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC,
-          SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST);
+          SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST,
+          SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
 
   /**
    * SAML NameID formats accepted on save (#9317): only the formats the assertion parser can
@@ -598,6 +599,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     boolean secretChanged =
         oidc
             ? StringUtils.isNotBlank(body.getClientSecret())
+                || StringUtils.isNotBlank(body.getSigningPrivateKey())
             : StringUtils.isNotBlank(body.getSigningPrivateKey())
                 || StringUtils.isNotBlank(body.getEncryptionPrivateKey())
                 || StringUtils.isNotBlank(body.getSecondarySigningPrivateKey())
@@ -637,6 +639,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
   /**
    * Effective secret ciphertexts for a save: the selected protocol's secrets, the other's null.
+   * The SP signing private key is the exception — it belongs to both protocols (#9361: SAML
+   * request signing, OIDC {@code private_key_jwt} client assertions).
    */
   private record EffectiveSecrets(
       String encryptedClientSecret,
@@ -691,8 +695,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return new EffectiveSecrets(
         effectiveEncryptedSecret(
             oidc, newClientSecret, storedClientSecret(existing), "client secret"),
+        // The SP signing key is selected for BOTH protocols (#9361): SAML signs AuthnRequests
+        // with it, OIDC private_key_jwt signs client assertions with it. Blank keeps stored.
         effectiveEncryptedSecret(
-            !oidc, newSigningKey, storedSigningKey(existing), "signing private key"),
+            true, newSigningKey, storedSigningKey(existing), "signing private key"),
         clearEncryption
             ? null
             : effectiveEncryptedSecret(
@@ -764,13 +770,22 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       StoredIdp existing,
       EffectiveSecrets secrets) {
     if (oidc) {
-      return oidcCandidate(key, body, secrets);
+      return oidcCandidate(key, body, secrets, existing);
     }
     return samlCandidate(key, body, existing, secrets);
   }
 
-  private StoredIdp oidcCandidate(String key, SsoIdpConfig body, EffectiveSecrets secrets) {
+  private StoredIdp oidcCandidate(
+      String key, SsoIdpConfig body, EffectiveSecrets secrets, StoredIdp existing) {
     String authMethod = cleanTokenEndpointAuthMethod(body.getTokenEndpointAuthMethod());
+    // SP signing certificate for private_key_jwt (#9361): the certificate is public and
+    // round-trips on read, but a blank value on update keeps the stored certificate (the
+    // standing secret rule for its private-key half) instead of silently dropping the pair.
+    String signingCertificate =
+        cleanText(body.getSigningCertificate(), "signingCertificate", MAX_CERT_LENGTH, null);
+    if (signingCertificate == null && existing != null) {
+      signingCertificate = existing.signingCertificate();
+    }
     return new StoredIdp(
         cleanDisplayName(body, key),
         body.getType(),
@@ -801,8 +816,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         null,
         List.of(),
-        null,
-        null,
+        signingCertificate,
+        secrets.encryptedSigningKey(),
         null,
         null,
         cleanMappings(body.getClaimRoleMappings()),
@@ -1598,7 +1613,12 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       boolean explicitAuth =
           latest.tokenEndpointAuthMethodExplicit()
               && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(currentAuth);
-      String chosenAuth = supportedDiscoveryAuthMethod(discovered.tokenEndpointAuthMethods());
+      boolean hasSigningKeypair =
+          StringUtils.isNotBlank(latest.signingCertificate())
+              && StringUtils.isNotBlank(latest.encryptedSigningPrivateKey());
+      String chosenAuth =
+          supportedDiscoveryAuthMethod(
+              discovered.tokenEndpointAuthMethods(), hasSigningKeypair);
       String newAuth = !explicitAuth && chosenAuth != null ? chosenAuth : currentAuth;
 
       List<SsoOidcDiscoveryChange> changes = new ArrayList<>();
@@ -1782,9 +1802,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
   /**
    * Supported token-endpoint auth method advertised by discovery: {@code client_secret_post} when
-   * offered, otherwise {@code client_secret_basic}; {@code null} when none supported/absent.
+   * offered, otherwise {@code client_secret_basic}, otherwise {@code private_key_jwt} when the
+   * provider carries a complete SP signing keypair (#9361); {@code null} when none usable/absent.
+   * A discovery-derived method is persisted with {@code explicit=false} and re-derived on the
+   * next refresh, so it never freezes as an administrator override.
    */
-  private static String supportedDiscoveryAuthMethod(List<String> advertised) {
+  private static String supportedDiscoveryAuthMethod(
+      List<String> advertised, boolean hasSigningKeypair) {
     if (advertised == null || advertised.isEmpty()) {
       return null;
     }
@@ -1793,6 +1817,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
     if (advertised.contains(SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC)) {
       return SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC;
+    }
+    if (hasSigningKeypair
+        && advertised.contains(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT)) {
+      return SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT;
     }
     return null;
   }
@@ -2322,8 +2350,28 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     if (StringUtils.isBlank(stored.clientId())) {
       problems.add("OIDC clientId is required");
     }
-    if (StringUtils.isBlank(stored.encryptedClientSecret())) {
+    boolean privateKeyJwt =
+        SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT.equals(stored.tokenEndpointAuthMethod());
+    // SP signing pair (#9361): all-or-nothing for OIDC exactly as for SAML — half a pair can
+    // neither sign a private_key_jwt assertion nor publish a verifiable public key.
+    boolean hasCert = StringUtils.isNotBlank(stored.signingCertificate());
+    boolean hasKey = StringUtils.isNotBlank(stored.encryptedSigningPrivateKey());
+    if (hasCert != hasKey) {
+      problems.add("OIDC signingCertificate and signingPrivateKey must be supplied together");
+    }
+    // The shared secret is waived when asymmetric auth is certain: explicit private_key_jwt,
+    // or `auto` with a complete signing pair (discovery may select private_key_jwt, #9361;
+    // if discovery instead resolves a secret method, sign-in fails closed at exchange).
+    boolean auto =
+        stored.tokenEndpointAuthMethod() == null
+            || SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(stored.tokenEndpointAuthMethod());
+    boolean secretWaived = privateKeyJwt || (auto && hasCert && hasKey);
+    if (!secretWaived && StringUtils.isBlank(stored.encryptedClientSecret())) {
       problems.add("OIDC clientSecret is required");
+    }
+    if (privateKeyJwt && !(hasCert && hasKey)) {
+      problems.add(
+          "OIDC private_key_jwt requires a signingCertificate and signingPrivateKey");
     }
   }
 
@@ -2589,7 +2637,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   /**
    * Normalizes the OIDC token-endpoint auth-method override on save (#9056): blank means {@code
    * auto}; values are trimmed/lowercased and must be one of {@code auto}, {@code
-   * client_secret_basic}, or {@code client_secret_post} (anything else is a 400 on save).
+   * client_secret_basic}, {@code client_secret_post}, or {@code private_key_jwt} (anything else
+   * is a 400 on save).
    */
   private static String cleanTokenEndpointAuthMethod(String value) {
     if (value == null || value.isBlank()) {
@@ -2598,7 +2647,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     String normalized = value.trim().toLowerCase(Locale.ROOT);
     if (!TOKEN_AUTH_METHODS.contains(normalized)) {
       throw new IllegalArgumentException(
-          "tokenEndpointAuthMethod must be one of auto, client_secret_basic, client_secret_post");
+          "tokenEndpointAuthMethod must be one of auto, client_secret_basic, client_secret_post,"
+              + " private_key_jwt");
     }
     return normalized;
   }

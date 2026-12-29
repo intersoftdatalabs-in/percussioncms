@@ -246,11 +246,12 @@ describe("fetchSsoIdpConfigs", () => {
     expect(out[1]?.metadataLastRefreshError).toBeUndefined();
   });
 
-  it("maps tokenEndpointAuthMethod and defaults unknown/absent values to auto (#9056)", async () => {
+  it("maps tokenEndpointAuthMethod and defaults unknown/absent values to auto (#9056, #9361)", async () => {
     const raw: unknown[] = [
       { ...SAMPLE, tokenEndpointAuthMethod: "client_secret_basic" },
       { ...SAMPLE, id: "post-idp", tokenEndpointAuthMethod: "client_secret_post" },
-      { ...SAMPLE, id: "legacy", tokenEndpointAuthMethod: "private_key_jwt" },
+      { ...SAMPLE, id: "pkjwt-idp", tokenEndpointAuthMethod: "private_key_jwt" },
+      { ...SAMPLE, id: "legacy", tokenEndpointAuthMethod: "totally_unknown" },
       { ...SAMPLE, id: "absent" },
     ];
     vi.mocked(client.get).mockResolvedValue({ SsoIdpConfig: raw });
@@ -258,6 +259,7 @@ describe("fetchSsoIdpConfigs", () => {
     expect(out.map((c) => c.tokenEndpointAuthMethod)).toEqual([
       "client_secret_basic",
       "client_secret_post",
+      "private_key_jwt",
       "auto",
       "auto",
     ]);

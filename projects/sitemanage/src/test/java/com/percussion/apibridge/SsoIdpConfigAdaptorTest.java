@@ -270,12 +270,12 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(Boolean.TRUE, adaptor.testConfig("adfs").getValid());
 
     // Symmetric: a valid OIDC save carrying stale invalid SAML fields also succeeds.
+    // (The SP signing pair is NOT stale for OIDC anymore: since #9361 it backs
+    // private_key_jwt, so it is deliberately excluded from this stale-field set.)
     SsoIdpConfig oidc = oidcBody();
     oidc.setEntityId("stale-entity");
     oidc.setSsoServiceUrl("http://idp.example.com/sso");
     oidc.setSloServiceUrl("not-a-url");
-    oidc.setSigningCertificate("stale-cert");
-    oidc.setSigningPrivateKey("stale-key");
     SsoIdpConfig storedOidc = adaptor.saveConfig("okta", oidc);
 
     assertEquals(SsoProviderType.OIDC, storedOidc.getType());
@@ -1061,8 +1061,67 @@ class SsoIdpConfigAdaptorTest {
   @Test
   void invalidTokenEndpointAuthMethodRejectedOnSave() {
     SsoIdpConfig body = oidcBody();
-    body.setTokenEndpointAuthMethod("private_key_jwt");
+    body.setTokenEndpointAuthMethod("bearer");
     assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", body));
+    assertNull(adaptor.getConfig("okta"), "rejected save must not persist a provider");
+  }
+
+  @Test
+  void privateKeyJwtSavesWithSigningPairAndNoClientSecret() throws Exception {
+    // RFC 7523 (#9361): the SP signing keypair replaces the shared secret entirely.
+    var material = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body = oidcBody();
+    body.setClientSecret(null);
+    body.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    body.setSigningCertificate(material.certificatePem());
+    body.setSigningPrivateKey(material.privateKeyPkcs8Pem());
+
+    SsoIdpConfig saved = adaptor.saveConfig("okta", body);
+
+    assertEquals(
+        SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT, saved.getTokenEndpointAuthMethod());
+    assertEquals(Boolean.FALSE, saved.getClientSecretConfigured());
+    assertEquals(Boolean.TRUE, saved.getSigningPrivateKeyConfigured());
+    assertEquals(material.certificatePem(), saved.getSigningCertificate());
+    assertNull(saved.getSigningPrivateKey(), "read DTO must never carry the private key");
+
+    // Encrypted at rest via the cipher seam; the plaintext key never reaches the registry.
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertFalse(
+        fileText.contains(material.privateKeyPkcs8Base64()),
+        "plaintext signing key leaked to disk");
+    assertEquals(
+        material.privateKeyPkcs8Pem(),
+        adaptor.decryptSecrets("okta").orElseThrow().signingPrivateKey());
+
+    // Blank-key update keeps the stored key (write-only standing rule).
+    SsoIdpConfig edit = adaptor.getConfig("okta");
+    edit.setDisplayName("Renamed");
+    adaptor.saveConfig("okta", edit);
+    assertEquals(
+        material.privateKeyPkcs8Pem(),
+        adaptor.decryptSecrets("okta").orElseThrow().signingPrivateKey());
+    assertEquals(
+        SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT,
+        adaptor.getConfig("okta").getTokenEndpointAuthMethod());
+  }
+
+  @Test
+  void privateKeyJwtRejectedWithoutCompleteSigningPairOnSave() throws Exception {
+    // No pair at all.
+    SsoIdpConfig noPair = oidcBody();
+    noPair.setClientSecret(null);
+    noPair.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", noPair));
+    assertNull(adaptor.getConfig("okta"), "rejected save must not persist a provider");
+
+    // Certificate without its key is a half-pair.
+    var material = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig halfPair = oidcBody();
+    halfPair.setClientSecret(null);
+    halfPair.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    halfPair.setSigningCertificate(material.certificatePem());
+    assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", halfPair));
     assertNull(adaptor.getConfig("okta"), "rejected save must not persist a provider");
   }
 
@@ -3018,6 +3077,37 @@ class SsoIdpConfigAdaptorTest {
     assertTrue(
         unsupportedResult.getChanges().stream()
             .noneMatch(c -> "tokenEndpointAuthMethod".equals(c.getField())));
+  }
+
+  @Test
+  void oidcDiscoveryRefreshSelectsPrivateKeyJwtWhenOnlyAdvertisedAndPairConfigured()
+      throws Exception {
+    // #9361: with a complete SP signing keypair stored, an IdP advertising only
+    // private_key_jwt selects it from discovery (explicit=false, re-derived next refresh).
+    var material = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body = oidcBody();
+    body.setClientSecret(null);
+    body.setSigningCertificate(material.certificatePem());
+    body.setSigningPrivateKey(material.privateKeyPkcs8Pem());
+    adaptor.saveConfig("azure", body);
+
+    String pkjwtOnly =
+        """
+        {
+          "issuer": "https://idp.example.com",
+          "authorization_endpoint": "https://idp.example.com/oauth2/authorize",
+          "token_endpoint": "https://idp.example.com/oauth2/token",
+          "jwks_uri": "https://idp.example.com/oauth2/jwks",
+          "token_endpoint_auth_methods_supported": ["private_key_jwt"]
+        }
+        """;
+    SsoOidcDiscoveryRefreshResult result =
+        adaptorWithDiscoveryBody(pkjwtOnly, null, 200).refreshOidcDiscovery("azure");
+    assertEquals("private_key_jwt", result.getConfig().getTokenEndpointAuthMethod());
+    assertEquals(Boolean.FALSE, result.getConfig().getTokenEndpointAuthMethodExplicit());
+    assertTrue(
+        result.getChanges().stream()
+            .anyMatch(c -> "tokenEndpointAuthMethod".equals(c.getField())));
   }
 
   @Test
