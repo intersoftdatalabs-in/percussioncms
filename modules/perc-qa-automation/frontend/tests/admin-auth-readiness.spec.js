@@ -587,6 +587,11 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
   test("factor inspector lists trusted devices and revokes one after inline confirmation (#9402)", async ({
     page,
   }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
     await mockReadinessReport(page);
     let revoked = false;
     await page.route("**/auth/admin/users/**", async (route) => {
@@ -689,11 +694,17 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       page.getByTestId("auth-factor-trusted-devices-empty"),
     ).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
   });
 
   test("factor inspector revokes all trusted devices only after confirmation (#9402)", async ({
     page,
   }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
     await mockReadinessReport(page);
     let revokedAll = false;
     await page.route("**/auth/admin/users/**", async (route) => {
@@ -782,5 +793,6 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       page.getByTestId("auth-factor-trusted-devices-empty"),
     ).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
   });
 });
