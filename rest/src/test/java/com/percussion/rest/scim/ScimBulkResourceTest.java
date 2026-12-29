@@ -1035,6 +1035,47 @@ public class ScimBulkResourceTest {
   }
 
   @Test
+  public void patchResultsCarryMetaLocationAndVersionForUserAndGroup() {
+    when(adaptor.patchUser(eq("alice"), any(), eq("\"v1\""))).thenReturn(user("alice"));
+    when(adaptor.patchGroup(eq("Editors"), any(), eq("\"v2\""))).thenReturn(group("Editors"));
+    ScimBulkOperation userPatch =
+        op(
+            "PATCH",
+            null,
+            "/Users/alice",
+            Map.of("Operations", List.of(Map.of("op", "replace", "path", "active", "value", false))));
+    userPatch.setVersion("\"v1\"");
+    ScimBulkOperation groupPatch =
+        op(
+            "PATCH",
+            null,
+            "/Groups/Editors",
+            Map.of("Operations", List.of(Map.of("op", "replace", "path", "displayName", "value", "Editors"))));
+    groupPatch.setVersion("\"v2\"");
+
+    ScimBulkResponse response =
+        body(callBulk("Bearer tok", request(0, List.of(userPatch, groupPatch))));
+
+    ScimBulkOperationResult userResult = response.getOperations().get(0);
+    assertEquals("200", userResult.getStatus());
+    assertEquals("/Users/alice", userResult.getLocation());
+    ScimUser patchedUser = (ScimUser) userResult.getResponse();
+    assertNotNull(patchedUser.getMeta());
+    assertEquals("User", patchedUser.getMeta().getResourceType());
+    assertEquals(ScimEtag.forUser(patchedUser), userResult.getVersion());
+    assertEquals(patchedUser.getMeta().getVersion(), userResult.getVersion());
+
+    ScimBulkOperationResult groupResult = response.getOperations().get(1);
+    assertEquals("200", groupResult.getStatus());
+    assertEquals("/Groups/Editors", groupResult.getLocation());
+    ScimGroup patchedGroup = (ScimGroup) groupResult.getResponse();
+    assertNotNull(patchedGroup.getMeta());
+    assertEquals("Group", patchedGroup.getMeta().getResourceType());
+    assertEquals(ScimEtag.forGroup(patchedGroup), groupResult.getVersion());
+    assertEquals(patchedGroup.getMeta().getVersion(), groupResult.getVersion());
+  }
+
+  @Test
   public void missingAdaptorReturns503ScimError() {
     Response response =
         new ScimBulkResource()
