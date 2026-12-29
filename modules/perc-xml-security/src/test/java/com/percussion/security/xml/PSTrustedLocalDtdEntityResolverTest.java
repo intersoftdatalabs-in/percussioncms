@@ -19,16 +19,19 @@ package com.percussion.security.xml;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import javax.xml.parsers.DocumentBuilder;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.xml.sax.ErrorHandler;
@@ -40,7 +43,9 @@ import org.xml.sax.SAXParseException;
  * PSXmlSecurityOptions}, the fail-closed local-only {@link PSTrustedLocalDtdEntityResolver}, and a
  * validating parse through {@link PSSecureXMLUtils#getTrustedLocalDtdDocumentBuilder} whose DTD
  * includes a sibling by relative name. All fixtures are written under a JUnit {@code @TempDir}
- * with portable {@link Path} joins — no network, no repository-tree paths.
+ * with portable {@link Path} joins — no network, no repository-tree paths. The symlink cases
+ * (#9499) pin the real-path containment check in {@code allowedFile}; they abort (not fail)
+ * where the platform/filesystem cannot create symlinks.
  */
 class PSTrustedLocalDtdEntityResolverTest {
 
@@ -67,6 +72,23 @@ class PSTrustedLocalDtdEntityResolverTest {
       return sb.toString();
     }
     return "";
+  }
+
+  /**
+   * Creates {@code link} -> {@code target}, or aborts the test when this platform/filesystem
+   * cannot create symbolic links (e.g. Windows CI without Developer Mode / symlink privilege).
+   * Portable: callers build both paths with {@link Path#resolve}; no separator literals are used
+   * for filesystem paths here.
+   */
+  private static Path createSymbolicLinkOrAbort(Path link, Path target) {
+    try {
+      return Files.createSymbolicLink(link, target);
+    } catch (UnsupportedOperationException | IOException | SecurityException e) {
+      Assumptions.abort(
+          "Symbolic link creation unavailable on this platform/filesystem, skipping symlink pin: "
+              + e);
+      return link;
+    }
   }
 
   // --- PSXmlSecurityOptions allow-list ---
@@ -144,6 +166,51 @@ class PSTrustedLocalDtdEntityResolverTest {
     assertEquals("", readRemaining(resolver.resolveEntity(null, "  ")));
     // Malformed path identifiers (e.g. embedded NUL) block instead of throwing.
     assertEquals("", readRemaining(resolver.resolveEntity(null, "bad\u0000name.dtd")));
+  }
+
+  @Test
+  void resolverBlocksSymlinkEscapingTrustedDirectory() throws Exception {
+    // #9499 pin: a link *inside* the trusted directory whose real target is outside must be
+    // blocked. The normalized (link) path passes the plain containment check, so this fails if
+    // the real-path (symlink-resolved) check in allowedFile is ever dropped.
+    Path evil = writeDtd(outsideDir, "evil.dtd", "<!-- evil -->");
+    Path escapeLink = createSymbolicLinkOrAbort(trustedDir.resolve("escape.dtd"), evil);
+    PSTrustedLocalDtdEntityResolver resolver = new PSTrustedLocalDtdEntityResolver(trustedDir);
+
+    assertEquals("", readRemaining(resolver.resolveEntity(null, "escape.dtd")));
+    assertEquals("", readRemaining(resolver.resolveEntity(null, escapeLink.toString())));
+    assertEquals("", readRemaining(resolver.resolveEntity(null, escapeLink.toUri().toString())));
+    assertNull(resolver.resolveTrustedFile("escape.dtd"));
+    assertNull(resolver.resolveTrustedFile(escapeLink.toString()));
+
+    // Same escape through a linked directory component.
+    Path linkedDir = createSymbolicLinkOrAbort(trustedDir.resolve("linked-outside"), outsideDir);
+    Path throughLink = linkedDir.resolve("evil.dtd");
+    assertEquals("", readRemaining(resolver.resolveEntity(null, throughLink.toString())));
+    assertEquals("", readRemaining(resolver.resolveEntity(null, throughLink.toUri().toString())));
+    assertNull(resolver.resolveTrustedFile(throughLink.toString()));
+  }
+
+  @Test
+  void resolverServesSymlinkResolvingInsideTrustedDirectory() throws Exception {
+    // #9499 control: a link inside the trusted directory resolving to a real file also inside
+    // is served. The current contract returns the normalized (link) path from allowedFile —
+    // returning the real path instead was tried for TOCTOU hardening and reverted: it changes
+    // the InputSource system id to the canonical URI, which blocks relative sibling includes
+    // under a symlinked trusted root. See the residual filed from this change.
+    Path real = writeDtd(trustedDir, "real-inside.dtd", "<!-- inside -->");
+    Path alias = createSymbolicLinkOrAbort(trustedDir.resolve("alias-inside.dtd"), real);
+    PSTrustedLocalDtdEntityResolver resolver = new PSTrustedLocalDtdEntityResolver(trustedDir);
+
+    assertEquals(
+        "<!-- inside -->", readRemaining(resolver.resolveEntity(null, "alias-inside.dtd")));
+    assertEquals("<!-- inside -->", readRemaining(resolver.resolveEntity(null, alias.toString())));
+    assertEquals(
+        "<!-- inside -->", readRemaining(resolver.resolveEntity(null, alias.toUri().toString())));
+
+    Path resolved = resolver.resolveTrustedFile("alias-inside.dtd");
+    assertNotNull(resolved);
+    assertEquals(alias.toAbsolutePath().normalize(), resolved);
   }
 
   @Test
