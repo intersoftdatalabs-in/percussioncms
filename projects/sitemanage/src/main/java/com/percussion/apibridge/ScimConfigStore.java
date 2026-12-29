@@ -32,7 +32,9 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import tools.jackson.databind.JsonNode;
@@ -73,6 +75,17 @@ final class ScimConfigStore {
   static final long LAST_USED_THROTTLE_SECONDS = 60;
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
+
+  /**
+   * Shared per-registry-file monitors so every {@link ScimConfigStore} instance pointing at the
+   * same file (the Admin adaptor, the provisioning adaptor, and tests) serializes
+   * read-modify-write mutations and last-used updates on the same lock. Without this, a
+   * {@code markUsed()} save could overwrite a concurrent admin create/revoke with a stale
+   * snapshot (resurrecting a revoked token or dropping a new one).
+   */
+  private static final ConcurrentHashMap<String, Object> REGISTRY_LOCKS = new ConcurrentHashMap<>();
+
+  private static final Object NULL_PATH_LOCK = new Object();
 
   private final Supplier<Path> registryFile;
 
@@ -199,11 +212,26 @@ final class ScimConfigStore {
     }
   }
 
-  synchronized Config load() {
-    Path file = registryFile.get();
-    if (file == null || !Files.exists(file)) {
-      return EMPTY;
+  /** Monitor shared by all store instances whose supplier resolves the same registry file. */
+  private static Object lockFor(Path file) {
+    if (file == null) {
+      return NULL_PATH_LOCK;
     }
+    String key = file.toAbsolutePath().normalize().toString();
+    return REGISTRY_LOCKS.computeIfAbsent(key, ignored -> new Object());
+  }
+
+  Config load() {
+    Path file = registryFile.get();
+    synchronized (lockFor(file)) {
+      if (file == null || !Files.exists(file)) {
+        return EMPTY;
+      }
+      return loadLocked(file);
+    }
+  }
+
+  private static Config loadLocked(Path file) {
     try {
       JsonNode root = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
       if (root == null || !root.isObject()) {
@@ -232,6 +260,21 @@ final class ScimConfigStore {
     } catch (IOException | RuntimeException e) {
       log.warn("SCIM registry unreadable; treating provisioning as disabled: {}", e.getMessage());
       return EMPTY;
+    }
+  }
+
+  /**
+   * Atomically read, transform, and persist the registry under the shared per-file lock. Use this
+   * for admin mutations (enable/disable, create token, revoke token) so no concurrent
+   * {@code markUsed()} or admin write can interleave between load and save.
+   */
+  Config update(UnaryOperator<Config> mutator) {
+    Path file = registryFile.get();
+    synchronized (lockFor(file)) {
+      Config current = load();
+      Config next = mutator.apply(current);
+      save(next);
+      return next;
     }
   }
 
@@ -267,11 +310,17 @@ final class ScimConfigStore {
         textOrNull(entry.get("lastUsedAt")));
   }
 
-  synchronized void save(Config config) {
+  void save(Config config) {
     Path file = registryFile.get();
     if (file == null) {
       throw new IllegalStateException("Rx dir unavailable for SCIM registry");
     }
+    synchronized (lockFor(file)) {
+      saveLocked(file, config);
+    }
+  }
+
+  private static void saveLocked(Path file, Config config) {
     ObjectNode node = MAPPER.createObjectNode();
     node.put("enabled", config.enabled());
     ArrayNode tokens = node.putArray("tokens");
@@ -353,29 +402,32 @@ final class ScimConfigStore {
    * re-read by id so a concurrent revocation is never resurrected; unknown/revoked ids are a
    * no-op.
    */
-  synchronized void markUsed(String tokenId, Instant now) {
+  void markUsed(String tokenId, Instant now) {
     if (tokenId == null || now == null) {
       return;
     }
-    Config config = load();
-    List<Token> tokens = new ArrayList<>(config.tokens());
-    boolean changed = false;
-    for (int i = 0; i < tokens.size(); i++) {
-      Token token = tokens.get(i);
-      if (!tokenId.equals(token.id())) {
-        continue;
+    Path file = registryFile.get();
+    synchronized (lockFor(file)) {
+      Config config = load();
+      List<Token> tokens = new ArrayList<>(config.tokens());
+      boolean changed = false;
+      for (int i = 0; i < tokens.size(); i++) {
+        Token token = tokens.get(i);
+        if (!tokenId.equals(token.id())) {
+          continue;
+        }
+        Instant previous = parseInstantOrNull(token.lastUsedAt());
+        if (previous != null
+            && !now.isAfter(previous.plusSeconds(LAST_USED_THROTTLE_SECONDS))) {
+          return;
+        }
+        tokens.set(i, token.withLastUsedAt(now.toString()));
+        changed = true;
+        break;
       }
-      Instant previous = parseInstantOrNull(token.lastUsedAt());
-      if (previous != null
-          && !now.isAfter(previous.plusSeconds(LAST_USED_THROTTLE_SECONDS))) {
-        return;
+      if (changed) {
+        save(new Config(config.enabled(), tokens));
       }
-      tokens.set(i, token.withLastUsedAt(now.toString()));
-      changed = true;
-      break;
-    }
-    if (changed) {
-      save(new Config(config.enabled(), tokens));
     }
   }
 

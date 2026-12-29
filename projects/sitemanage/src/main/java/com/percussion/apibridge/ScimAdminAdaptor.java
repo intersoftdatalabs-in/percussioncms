@@ -113,12 +113,10 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   }
 
   @Override
-  public synchronized ScimAdminConfig setEnabled(boolean enabled) {
+  public ScimAdminConfig setEnabled(boolean enabled) {
     requireAdmin();
-    ScimConfigStore.Config current = store.load();
     ScimConfigStore.Config next =
-        new ScimConfigStore.Config(enabled, current.tokens());
-    store.save(next);
+        store.update(current -> new ScimConfigStore.Config(enabled, current.tokens()));
     log.info("SCIM provisioning {} by Admin", enabled ? "enabled" : "disabled");
     auditScim(
         enabled ? ScimAuditErrorCodes.ENABLED : ScimAuditErrorCodes.DISABLED,
@@ -128,35 +126,43 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   }
 
   @Override
-  public synchronized ScimTokenResult createToken(ScimTokenCreateRequest request) {
+  public ScimTokenResult createToken(ScimTokenCreateRequest request) {
     requireAdmin();
     String name = validateName(request);
     List<String> scopes = validateScopes(request);
     Instant now = clock.get();
     String expiresAt = validateExpiry(request, now);
     String createdAt = now.toString();
-    ScimConfigStore.Config current = store.load();
-    for (ScimConfigStore.Token existing : current.tokens()) {
-      if (existing.name() != null && existing.name().equalsIgnoreCase(name)) {
-        throw new WebApplicationException(
-            "A SCIM token named \"" + name + "\" already exists", 400);
-      }
-    }
-    String tokenId = newTokenId(current.tokens());
     byte[] raw = new byte[TOKEN_BYTES];
     new SecureRandom().nextBytes(raw);
     String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-    List<ScimConfigStore.Token> tokens = new ArrayList<>(current.tokens());
-    tokens.add(
-        new ScimConfigStore.Token(
-            tokenId,
-            name,
-            scopes,
-            ScimConfigStore.sha256Hex(token),
-            createdAt,
-            expiresAt,
-            null));
-    store.save(new ScimConfigStore.Config(current.enabled(), tokens));
+    String tokenHash = ScimConfigStore.sha256Hex(token);
+    String[] tokenIdHolder = new String[1];
+    // Duplicate-name check + id allocation + append happen atomically under the registry lock so a
+    // concurrent last-used update or second admin call cannot lose or duplicate a token.
+    store.update(
+        current -> {
+          for (ScimConfigStore.Token existing : current.tokens()) {
+            if (existing.name() != null && existing.name().equalsIgnoreCase(name)) {
+              throw new WebApplicationException(
+                  "A SCIM token named \"" + name + "\" already exists", 400);
+            }
+          }
+          String tokenId = newTokenId(current.tokens());
+          tokenIdHolder[0] = tokenId;
+          List<ScimConfigStore.Token> tokens = new ArrayList<>(current.tokens());
+          tokens.add(
+              new ScimConfigStore.Token(
+                  tokenId,
+                  name,
+                  scopes,
+                  tokenHash,
+                  createdAt,
+                  expiresAt,
+                  null));
+          return new ScimConfigStore.Config(current.enabled(), tokens);
+        });
+    String tokenId = tokenIdHolder[0];
     log.info(
         "SCIM bearer token created by Admin (id={}, name={}, scopes={}, expiresAt={})",
         tokenId,
@@ -172,25 +178,30 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   }
 
   @Override
-  public synchronized void revokeToken(String tokenId) {
+  public void revokeToken(String tokenId) {
     requireAdmin();
     if (StringUtils.isBlank(tokenId)) {
       throw new WebApplicationException("token id is required", 400);
     }
-    ScimConfigStore.Config current = store.load();
-    List<ScimConfigStore.Token> remaining = new ArrayList<>();
-    ScimConfigStore.Token revoked = null;
-    for (ScimConfigStore.Token token : current.tokens()) {
-      if (tokenId.equals(token.id())) {
-        revoked = token;
-      } else {
-        remaining.add(token);
-      }
-    }
-    if (revoked == null) {
-      throw new WebApplicationException("SCIM token not found: " + tokenId, 404);
-    }
-    store.save(new ScimConfigStore.Config(current.enabled(), remaining));
+    ScimConfigStore.Token[] revokedHolder = new ScimConfigStore.Token[1];
+    store.update(
+        current -> {
+          List<ScimConfigStore.Token> remaining = new ArrayList<>();
+          ScimConfigStore.Token revoked = null;
+          for (ScimConfigStore.Token token : current.tokens()) {
+            if (tokenId.equals(token.id())) {
+              revoked = token;
+            } else {
+              remaining.add(token);
+            }
+          }
+          if (revoked == null) {
+            throw new WebApplicationException("SCIM token not found: " + tokenId, 404);
+          }
+          revokedHolder[0] = revoked;
+          return new ScimConfigStore.Config(current.enabled(), remaining);
+        });
+    ScimConfigStore.Token revoked = revokedHolder[0];
     log.info("SCIM bearer token revoked by Admin (id={}, name={})", tokenId, revoked.name());
     auditScim(
         ScimAuditErrorCodes.TOKEN_REVOKED,

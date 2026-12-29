@@ -35,7 +35,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
@@ -333,6 +339,70 @@ class ScimAdminAdaptorTest {
     timed.revokeToken(issued.getTokenId());
     store.markUsed(issued.getTokenId(), laterUse.plusSeconds(120));
     assertTrue(timed.getConfig().getTokens().isEmpty());
+  }
+
+  @Test
+  void concurrentMarkUsedAndAdminMutationShareRegistryLock() throws Exception {
+    ScimTokenResult base =
+        adaptor.createToken(request("Base", List.of(ScimScopes.USERS_READ), null));
+    // A second store instance models the provisioning adaptor's separate store on the same file.
+    ScimConfigStore second = new ScimConfigStore(registryFile::get);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    CountDownLatch start = new CountDownLatch(1);
+    try {
+      Future<?> uses =
+          pool.submit(
+              () -> {
+                start.await();
+                for (int i = 0; i < 60; i++) {
+                  store.markUsed(base.getTokenId(), T0.plusSeconds(i * 120L));
+                }
+                return null;
+              });
+      Future<?> creates =
+          pool.submit(
+              () -> {
+                start.await();
+                for (int i = 0; i < 20; i++) {
+                  final int index = i;
+                  second.update(
+                      cfg -> {
+                        List<ScimConfigStore.Token> tokens = new ArrayList<>(cfg.tokens());
+                        tokens.add(
+                            new ScimConfigStore.Token(
+                                "concurrent-" + index,
+                                "Concurrent " + index,
+                                List.of(ScimScopes.USERS_READ),
+                                ScimConfigStore.sha256Hex("concurrent-token-" + index),
+                                T0.toString(),
+                                null,
+                                null));
+                        return new ScimConfigStore.Config(cfg.enabled(), tokens);
+                      });
+                }
+                return null;
+              });
+      start.countDown();
+      uses.get(30, TimeUnit.SECONDS);
+      creates.get(30, TimeUnit.SECONDS);
+    } finally {
+      pool.shutdownNow();
+    }
+
+    ScimAdminConfig config = adaptor.getConfig();
+    assertEquals(21, config.getTokens().size(), "no concurrent admin token may be dropped");
+    for (int i = 0; i < 20; i++) {
+      final String id = "concurrent-" + i;
+      assertTrue(
+          config.getTokens().stream().anyMatch(t -> id.equals(t.getId())),
+          "missing concurrent token " + id);
+    }
+    ScimTokenSummary baseSummary =
+        config.getTokens().stream()
+            .filter(t -> base.getTokenId().equals(t.getId()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(T0.plusSeconds(59 * 120L).toString(), baseSummary.getLastUsedAt());
   }
 
   @Test
