@@ -10,7 +10,6 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -27,8 +26,8 @@ import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
-import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -36,9 +35,10 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * Admin SCIM provisioning configuration (#9124, parent #8977): enable/disable plus bearer-token
- * generate/rotate/revoke. Session-authenticated and Admin-only (unlike the bearer-authenticated
- * {@code /scim/v2/*} provisioning resources); the token plaintext is returned exactly once.
+ * Admin SCIM provisioning configuration (#9124, #9366, parent #8977): enable/disable plus named,
+ * scoped, independently revocable bearer-token management. Session-authenticated and Admin-only
+ * (unlike the bearer-authenticated {@code /scim/v2/*} provisioning resources); each token's
+ * plaintext is returned exactly once on creation.
  */
 @PSSiteManageBean(value = "restScimAdminResource")
 @Path("/scim/admin")
@@ -107,26 +107,27 @@ public class ScimAdminResource {
   }
 
   @POST
-  @Path("/token")
+  @Path("/tokens")
+  @Consumes({MediaType.APPLICATION_JSON})
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
-      summary = "Generate or rotate the SCIM bearer token (plaintext returned once)",
+      summary = "Create a named SCIM bearer token (plaintext returned once)",
       description =
-          "Optional expiresInDays sets the new token expiry; optional overlapMinutes keeps the"
-              + " previous token valid alongside the new one for a bounded grace window"
-              + " (zero-downtime rotation, #9239). Omit both for the legacy behavior: no expiry,"
-              + " previous token invalidated immediately.",
+          "Creates a named, scoped token. Required fields: name and scopes (users:read,"
+              + " users:write, groups:read, groups:write, bulk); optional expiresInDays sets"
+              + " the token expiry (blank = never expires).",
       responses = {
         @ApiResponse(responseCode = "200", description = "New token (shown once)"),
-        @ApiResponse(responseCode = "400", description = "Invalid expiry/overlap parameters"),
+        @ApiResponse(responseCode = "400", description = "Invalid name, scopes, or expiry"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured")
       })
-  public ScimTokenResult generateToken(
-      @QueryParam("expiresInDays") Integer expiresInDays,
-      @QueryParam("overlapMinutes") Integer overlapMinutes) {
+  public ScimTokenResult createToken(ScimTokenCreateRequest body) {
     try {
-      return requireAdaptor().generateToken(expiresInDays, overlapMinutes);
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      return requireAdaptor().createToken(body);
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {
@@ -137,40 +138,23 @@ public class ScimAdminResource {
   }
 
   @DELETE
-  @Path("/token")
+  @Path("/tokens/{tokenId}")
   @Operation(
-      summary = "Revoke the SCIM bearer token",
+      summary = "Revoke one named SCIM bearer token",
       responses = {
         @ApiResponse(responseCode = "204", description = "Revoked"),
+        @ApiResponse(responseCode = "404", description = "Token not found"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured")
       })
-  public Response revokeToken() {
+  public Response revokeToken(@PathParam("tokenId") String tokenId) {
     try {
-      requireAdaptor().revokeToken();
+      requireAdaptor().revokeToken(tokenId);
       return Response.noContent().build();
     } catch (WebApplicationException e) {
       throw e;
-    } catch (RuntimeException e) {
-      throw new WebApplicationException(e, 500);
-    }
-  }
-
-  @DELETE
-  @Path("/token/previous")
-  @Operation(
-      summary = "Revoke only the previous (overlap) SCIM bearer token, keeping the current token",
-      responses = {
-        @ApiResponse(responseCode = "204", description = "Previous token revoked"),
-        @ApiResponse(responseCode = "403", description = "Admin role required"),
-        @ApiResponse(responseCode = "503", description = "Adaptor not configured")
-      })
-  public Response revokePreviousToken() {
-    try {
-      requireAdaptor().revokePreviousToken();
-      return Response.noContent().build();
-    } catch (WebApplicationException e) {
-      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
     } catch (RuntimeException e) {
       throw new WebApplicationException(e, 500);
     }

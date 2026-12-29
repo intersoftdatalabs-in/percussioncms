@@ -17,9 +17,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
+  createScimToken,
   fetchScimAdminConfig,
-  generateScimToken,
-  revokePreviousScimToken,
   revokeScimToken,
   scimDiscoveryUrls,
   setScimEnabled,
@@ -36,17 +35,35 @@ vi.mock("../../../../main/ts/api/client", () => ({
     typeof (err as { status?: unknown }).status === "number",
 }));
 
-describe("scimApi (#9124)", () => {
+describe("scimApi (#9124, #9366)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("maps the wrapped config response and never surfaces a token", async () => {
+  it("maps the wrapped config and named token summaries without token material", async () => {
     vi.mocked(client.get).mockResolvedValue({
       ScimAdminConfig: {
         enabled: true,
         tokenConfigured: true,
-        tokenCreatedAt: "2026-01-01T00:00:00Z",
+        tokens: [
+          {
+            id: "tok1",
+            name: "Okta connector",
+            scopes: ["users:read", "users:write"],
+            createdAt: "2026-01-01T00:00:00Z",
+            expiresAt: "2026-01-31T00:00:00Z",
+            lastUsedAt: "2026-01-02T00:00:00Z",
+            // A server must never send these, but even if present they are dropped.
+            token: "should-not-surface",
+            tokenHash: "hash-should-not-surface",
+          },
+          {
+            id: "tok2",
+            name: "Directory auditor",
+            scopes: ["users:read"],
+            createdAt: "2026-01-02T00:00:00Z",
+          },
+        ],
         basePath: "/services/scim/v2",
       },
     });
@@ -55,6 +72,17 @@ describe("scimApi (#9124)", () => {
 
     expect(out.enabled).toBe(true);
     expect(out.tokenConfigured).toBe(true);
+    expect(out.tokens).toHaveLength(2);
+    expect(out.tokens[0]).toEqual({
+      id: "tok1",
+      name: "Okta connector",
+      scopes: ["users:read", "users:write"],
+      createdAt: "2026-01-01T00:00:00Z",
+      expiresAt: "2026-01-31T00:00:00Z",
+      lastUsedAt: "2026-01-02T00:00:00Z",
+    });
+    expect(JSON.stringify(out)).not.toContain("should-not-surface");
+    expect(JSON.stringify(out)).not.toContain("hash-should-not-surface");
     expect(client.get).toHaveBeenCalledWith(expect.stringContaining("/scim/admin/config"));
   });
 
@@ -62,6 +90,7 @@ describe("scimApi (#9124)", () => {
     vi.mocked(client.put).mockResolvedValue({
       enabled: true,
       tokenConfigured: false,
+      tokens: [],
     });
 
     const out = await setScimEnabled(true);
@@ -75,66 +104,72 @@ describe("scimApi (#9124)", () => {
     expect(out.enabled).toBe(true);
   });
 
-  it("maps expiry/overlap fields on config and token result (#9239)", async () => {
-    vi.mocked(client.get).mockResolvedValue({
-      ScimAdminConfig: {
-        enabled: true,
-        tokenConfigured: true,
-        tokenCreatedAt: "2026-01-01T00:00:00Z",
-        tokenExpiresAt: "2026-01-31T00:00:00Z",
-        previousTokenConfigured: true,
-        previousTokenExpiresAt: "2026-01-01T01:00:00Z",
-        basePath: "/services/scim/v2",
-      },
-    });
-
-    const out = await fetchScimAdminConfig();
-
-    expect(out.tokenExpiresAt).toBe("2026-01-31T00:00:00Z");
-    expect(out.previousTokenConfigured).toBe(true);
-    expect(out.previousTokenExpiresAt).toBe("2026-01-01T01:00:00Z");
-  });
-
-  it("sends expiry/overlap as query params and revokes previous via DELETE previous (#9239)", async () => {
+  it("creates a named scoped token with expiry via POST /scim/admin/tokens", async () => {
     vi.mocked(client.post).mockResolvedValue({
       ScimTokenResult: {
-        token: "abc123",
+        token: "fresh-plaintext-value",
+        tokenId: "tok9",
+        name: "Okta connector",
+        scopes: ["users:read", "bulk"],
         createdAt: "2026-01-02T00:00:00Z",
         expiresAt: "2026-02-01T00:00:00Z",
-        previousTokenExpiresAt: "2026-01-02T01:00:00Z",
       },
     });
-    vi.mocked(client.del).mockResolvedValue(undefined);
 
-    const issued = await generateScimToken({ expiresInDays: 30, overlapMinutes: 60 });
+    const issued = await createScimToken({
+      name: "Okta connector",
+      scopes: ["users:read", "bulk"],
+      expiresInDays: 30,
+    });
+
+    expect(issued.token).toBe("fresh-plaintext-value");
+    expect(issued.tokenId).toBe("tok9");
+    expect(issued.name).toBe("Okta connector");
+    expect(issued.scopes).toEqual(["users:read", "bulk"]);
     expect(issued.expiresAt).toBe("2026-02-01T00:00:00Z");
-    expect(issued.previousTokenExpiresAt).toBe("2026-01-02T01:00:00Z");
-    expect(client.post).toHaveBeenCalledWith(
-      expect.stringContaining("/scim/admin/token?expiresInDays=30&overlapMinutes=60"),
-      {},
-    );
-
-    await revokePreviousScimToken();
-    expect(client.del).toHaveBeenCalledWith(
-      expect.stringContaining("/scim/admin/token/previous"),
-    );
+    const [url, body] = vi.mocked(client.post).mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(url).toMatch(/\/scim\/admin\/tokens$/);
+    expect(body).toEqual({
+      name: "Okta connector",
+      scopes: ["users:read", "bulk"],
+      expiresInDays: 30,
+    });
   });
 
-  it("maps the one-time token result on generate and calls DELETE on revoke", async () => {
+  it("omits expiresInDays when creating a non-expiring token", async () => {
     vi.mocked(client.post).mockResolvedValue({
-      ScimTokenResult: { token: "abc123", createdAt: "2026-01-02T00:00:00Z" },
+      token: "fresh-plaintext-value",
+      tokenId: "tok9",
+      name: "Directory auditor",
+      scopes: ["users:read"],
+      createdAt: "2026-01-02T00:00:00Z",
     });
+
+    const issued = await createScimToken({
+      name: "Directory auditor",
+      scopes: ["users:read"],
+    });
+
+    expect(issued.expiresAt).toBeUndefined();
+    const [, body] = vi.mocked(client.post).mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(body).toEqual({ name: "Directory auditor", scopes: ["users:read"] });
+    expect(body).not.toHaveProperty("expiresInDays");
+  });
+
+  it("revokes one named token via DELETE /scim/admin/tokens/{encoded id}", async () => {
     vi.mocked(client.del).mockResolvedValue(undefined);
 
-    const issued = await generateScimToken();
-    expect(issued.token).toBe("abc123");
-    expect(client.post).toHaveBeenCalledWith(
-      expect.stringContaining("/scim/admin/token"),
-      {},
-    );
+    await revokeScimToken("tok/1");
 
-    await revokeScimToken();
-    expect(client.del).toHaveBeenCalledWith(expect.stringContaining("/scim/admin/token"));
+    expect(client.del).toHaveBeenCalledWith(
+      expect.stringContaining("/scim/admin/tokens/tok%2F1"),
+    );
   });
 
   it("derives the RFC 7644 discovery endpoint URLs from the SCIM base URL (#9194)", () => {

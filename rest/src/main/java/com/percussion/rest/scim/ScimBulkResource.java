@@ -120,7 +120,8 @@ public class ScimBulkResource {
   public Response bulk(@HeaderParam("Authorization") String authorization, String rawBody) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
-      a.authenticate(authorization);
+      ScimTokenPrincipal principal = a.authenticate(authorization);
+      a.requireScope(principal, ScimScopes.BULK);
       // Enforce the payload bound on the incoming bytes, before deserialization, so whitespace
       // or properties this server ignores cannot smuggle an oversized request past the limit
       // advertised in ServiceProviderConfig (#9242 review round 2).
@@ -143,7 +144,8 @@ public class ScimBulkResource {
       Set<String> definedBulkIds = new LinkedHashSet<>();
       int errorCount = 0;
       for (ScimBulkOperation op : body.getOperations()) {
-        ScimBulkOperationResult result = executeOperation(a, op, createdByBulkId, definedBulkIds);
+        ScimBulkOperationResult result =
+            executeOperation(a, principal, op, createdByBulkId, definedBulkIds);
         results.add(result);
         if (isError(result)) {
           errorCount++;
@@ -192,6 +194,7 @@ public class ScimBulkResource {
 
   private ScimBulkOperationResult executeOperation(
       IScimProvisioningAdaptor a,
+      ScimTokenPrincipal principal,
       ScimBulkOperation op,
       Map<String, CreatedRef> createdByBulkId,
       Set<String> definedBulkIds) {
@@ -204,10 +207,10 @@ public class ScimBulkResource {
         throw ScimException.invalidValue("Bulk operation is required");
       }
       switch (method.toUpperCase(Locale.ROOT)) {
-        case "POST" -> executeCreate(a, op, createdByBulkId, definedBulkIds, result);
-        case "PUT" -> executeReplace(a, op, createdByBulkId, result);
-        case "PATCH" -> executePatch(a, op, createdByBulkId, result);
-        case "DELETE" -> executeDelete(a, op, createdByBulkId, result);
+        case "POST" -> executeCreate(a, principal, op, createdByBulkId, definedBulkIds, result);
+        case "PUT" -> executeReplace(a, principal, op, createdByBulkId, result);
+        case "PATCH" -> executePatch(a, principal, op, createdByBulkId, result);
+        case "DELETE" -> executeDelete(a, principal, op, createdByBulkId, result);
         default -> throw ScimException.invalidValue("Unsupported bulk method: " + method);
       }
       return result;
@@ -227,11 +230,14 @@ public class ScimBulkResource {
 
   private void executeCreate(
       IScimProvisioningAdaptor a,
+      ScimTokenPrincipal principal,
       ScimBulkOperation op,
       Map<String, CreatedRef> createdByBulkId,
       Set<String> definedBulkIds,
       ScimBulkOperationResult result) {
     ParsedPath path = parsePath(op.getPath());
+    a.requireScope(
+        principal, path.isUser() ? ScimScopes.USERS_WRITE : ScimScopes.GROUPS_WRITE);
     if (path.idPart() != null) {
       throw ScimException.invalidPath("POST path must not include a resource id: " + op.getPath());
     }
@@ -266,10 +272,13 @@ public class ScimBulkResource {
 
   private void executeReplace(
       IScimProvisioningAdaptor a,
+      ScimTokenPrincipal principal,
       ScimBulkOperation op,
       Map<String, CreatedRef> createdByBulkId,
       ScimBulkOperationResult result) {
     ParsedPath path = parsePath(op.getPath());
+    a.requireScope(
+        principal, path.isUser() ? ScimScopes.USERS_WRITE : ScimScopes.GROUPS_WRITE);
     String id = requireId(path, op, createdByBulkId);
     requireData(op);
     if (path.isUser()) {
@@ -296,10 +305,13 @@ public class ScimBulkResource {
 
   private void executePatch(
       IScimProvisioningAdaptor a,
+      ScimTokenPrincipal principal,
       ScimBulkOperation op,
       Map<String, CreatedRef> createdByBulkId,
       ScimBulkOperationResult result) {
     ParsedPath path = parsePath(op.getPath());
+    a.requireScope(
+        principal, path.isUser() ? ScimScopes.USERS_WRITE : ScimScopes.GROUPS_WRITE);
     String id = requireId(path, op, createdByBulkId);
     requireData(op);
     List<ScimPatchOp> ops = patchOperations(op.getData());
@@ -335,10 +347,13 @@ public class ScimBulkResource {
 
   private void executeDelete(
       IScimProvisioningAdaptor a,
+      ScimTokenPrincipal principal,
       ScimBulkOperation op,
       Map<String, CreatedRef> createdByBulkId,
       ScimBulkOperationResult result) {
     ParsedPath path = parsePath(op.getPath());
+    a.requireScope(
+        principal, path.isUser() ? ScimScopes.USERS_WRITE : ScimScopes.GROUPS_WRITE);
     String id = requireId(path, op, createdByBulkId);
     if (path.isUser()) {
       a.deleteUser(id, op.getVersion());

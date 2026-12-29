@@ -145,6 +145,50 @@ public class ScimBulkResourceTest {
   }
 
   @Test
+  public void bulkRequiresBulkScopeAndReports403WhenMissing() {
+    ScimTokenPrincipal principal =
+        new ScimTokenPrincipal("tok", "Connector", List.of(ScimScopes.BULK));
+    when(adaptor.authenticate("Bearer tok")).thenReturn(principal);
+    doThrow(ScimException.forbiddenScope(ScimScopes.BULK))
+        .when(adaptor)
+        .requireScope(principal, ScimScopes.BULK);
+
+    Response response =
+        callBulk(
+            "Bearer tok",
+            request(null, List.of(op("POST", "u1", "/Users", userData("alice")))));
+
+    assertEquals(403, response.getStatus());
+    assertTrue(response.getEntity() instanceof ScimError);
+    verify(adaptor).requireScope(principal, ScimScopes.BULK);
+    verify(adaptor, never()).createUser(any(ScimUser.class));
+  }
+
+  @Test
+  public void bulkEnforcesPerOperationResourceScopes() {
+    ScimTokenPrincipal readOnlyBulk =
+        new ScimTokenPrincipal(
+            "tok",
+            "Bulk reader",
+            List.of(ScimScopes.BULK, ScimScopes.USERS_READ, ScimScopes.GROUPS_READ));
+    when(adaptor.authenticate("Bearer tok")).thenReturn(readOnlyBulk);
+    doThrow(ScimException.forbiddenScope(ScimScopes.USERS_WRITE))
+        .when(adaptor)
+        .requireScope(readOnlyBulk, ScimScopes.USERS_WRITE);
+
+    Response response =
+        callBulk(
+            "Bearer tok",
+            request(null, List.of(op("POST", "u1", "/Users", userData("alice")))));
+
+    ScimBulkResponse bulk = body(response);
+    assertEquals("403", bulk.getOperations().get(0).getStatus());
+    verify(adaptor).requireScope(readOnlyBulk, ScimScopes.BULK);
+    verify(adaptor).requireScope(readOnlyBulk, ScimScopes.USERS_WRITE);
+    verify(adaptor, never()).createUser(any(ScimUser.class));
+  }
+
+  @Test
   public void bulkIdReferencesResolveInGroupsAndMembersValues() {
     Map<String, Object> groupWithMember = groupData("Editors");
     groupWithMember.put("members", List.of(Map.of("value", "bulkId:u1")));

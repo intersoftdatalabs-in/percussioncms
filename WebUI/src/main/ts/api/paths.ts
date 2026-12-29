@@ -1284,9 +1284,13 @@ export const PATHS = {
   get SCIM_ADMIN_CONFIG() {
     return `${SERVICES_ROOT}/scim/admin/config`;
   },
-  /** Admin SCIM bearer-token generate/rotate/revoke (#9124). */
-  get SCIM_ADMIN_TOKEN() {
-    return `${SERVICES_ROOT}/scim/admin/token`;
+  /** Admin SCIM named bearer-token collection: create (POST) (#9124, #9366). */
+  get SCIM_ADMIN_TOKENS() {
+    return `${SERVICES_ROOT}/scim/admin/tokens`;
+  },
+  /** Admin SCIM named bearer-token revoke: DELETE /scim/admin/tokens/{id} (#9366). */
+  scimAdminToken(tokenId: string) {
+    return `${SERVICES_ROOT}/scim/admin/tokens/${encodeURIComponent(tokenId)}`;
   },
   /** SCIM 2.0 provisioning base URL for identity-provider configuration (#9124). */
   get SCIM_BASE() {

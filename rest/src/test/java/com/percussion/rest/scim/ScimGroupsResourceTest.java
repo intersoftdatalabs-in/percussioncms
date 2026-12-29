@@ -66,6 +66,27 @@ public class ScimGroupsResourceTest {
   }
 
   @Test
+  public void readAndWriteEndpointsEnforceGroupScopes() {
+    ScimTokenPrincipal reader =
+        new ScimTokenPrincipal("tok", "Group auditor", List.of(ScimScopes.GROUPS_READ));
+    when(adaptor.authenticate("Bearer tok")).thenReturn(reader);
+    when(adaptor.getGroup("Editors")).thenReturn(group("Editors"));
+
+    Response read = resource.getGroup("Bearer tok", "Editors", null, null);
+    assertEquals(200, read.getStatus());
+    verify(adaptor).requireScope(reader, ScimScopes.GROUPS_READ);
+
+    doThrow(ScimException.forbiddenScope(ScimScopes.GROUPS_WRITE))
+        .when(adaptor)
+        .requireScope(reader, ScimScopes.GROUPS_WRITE);
+    Response denied = resource.deleteGroup("Bearer tok", null, "Editors");
+    assertEquals(403, denied.getStatus());
+    assertTrue(denied.getEntity() instanceof ScimError);
+    verify(adaptor).requireScope(reader, ScimScopes.GROUPS_WRITE);
+    verify(adaptor, never()).deleteGroup("Editors", null);
+  }
+
+  @Test
   public void createGroupReturns201AndDelete204() {
     when(adaptor.createGroup(any(ScimGroup.class))).thenReturn(group("Editors"));
 

@@ -109,15 +109,17 @@ public class PSAdminMessagesTmxParityTest {
    * ({@code perc.ui.admin.configcatalog@*} constraint-editor keys, full 21-locale parity pinned
    * by PSAdminConfigCatalogMessagesTmxParityTest), plus 3 added by #9276
    * ({@code perc.ui.admin.authreadiness@*} SSO provider health strings), plus 3 added by #9402
-   * ({@code perc.ui.admin.authreadiness@*} admin trusted-device revocation strings).
+   * ({@code perc.ui.admin.authreadiness@*} admin trusted-device revocation strings), plus 6 added
+   * by #9366 ({@code perc.ui.admin.scim@*} named scoped-token management strings, full 21-locale
+   * parity).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 509;
+  private static final int EXPECTED_TOTAL_COUNT = 515;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
 
-  /** Total {@code perc.ui.admin.scim@*} translation units in {@code CmsUi.tmx} (#9142, #9194, #9239). */
-  private static final int EXPECTED_SCIM_COUNT = 27;
+  /** Total {@code perc.ui.admin.scim@*} translation units in {@code CmsUi.tmx} (#9142, #9194, #9239, #9366). */
+  private static final int EXPECTED_SCIM_COUNT = 33;
 
   /**
    * TUs backfilled by #8892 (incomplete on {@code main} at the slice start; 289), plus the 17

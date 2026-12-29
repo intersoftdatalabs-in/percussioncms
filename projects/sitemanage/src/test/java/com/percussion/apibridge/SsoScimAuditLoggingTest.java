@@ -26,6 +26,10 @@ import com.intsof.percussioncms.auditlog.AuditModule;
 import com.intsof.percussioncms.auditlog.AuditRecord;
 import com.intsof.percussioncms.auditlog.DefaultAuditLogService;
 import com.intsof.percussioncms.auditlog.spi.ConcurrentMemoryAuditLogRepository;
+import com.percussion.rest.scim.ScimException;
+import com.percussion.rest.scim.ScimScopes;
+import com.percussion.rest.scim.ScimTokenCreateRequest;
+import com.percussion.rest.scim.ScimTokenPrincipal;
 import com.percussion.rest.scim.ScimTokenResult;
 import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.SsoIdpConfig;
@@ -198,7 +202,7 @@ class SsoScimAuditLoggingTest {
   }
 
   @Test
-  void scimAdminLifecycleEmitsEventsWithoutTokenMaterial() {
+  void scimAdminNamedTokenLifecycleEmitsEventsWithoutTokenMaterial() {
     AtomicReference<Path> scimRegistry = new AtomicReference<>(tempDir.resolve("scim.json"));
     AtomicBoolean admin = new AtomicBoolean(true);
     ScimAdminAdaptor scimAdmin = new ScimAdminAdaptor(scimRegistry::get, admin::get);
@@ -207,15 +211,23 @@ class SsoScimAuditLoggingTest {
     assertEquals(1, recordsWithCode("SCIM-3001").size());
     assertEquals("scim", recordsWithCode("SCIM-3001").get(0).target().orElseThrow());
 
-    ScimTokenResult issued = scimAdmin.generateToken();
+    ScimTokenResult issued =
+        scimAdmin.createToken(
+            new ScimTokenCreateRequest("Okta connector", List.of(ScimScopes.USERS_READ), 30));
     List<AuditRecord> generated = recordsWithCode("SCIM-3003");
     assertEquals(1, generated.size());
-    assertTrue(
-        generated.get(0).attributes().get("detail").contains("tokenCreatedAt=" + issued.getCreatedAt()));
+    String createdDetail = generated.get(0).attributes().get("detail");
+    assertTrue(createdDetail.contains("tokenId=" + issued.getTokenId()));
+    assertTrue(createdDetail.contains("name=Okta connector"));
+    assertTrue(createdDetail.contains("scopes=[users:read]"));
+    assertTrue(createdDetail.contains("expiresAt=" + issued.getExpiresAt()));
 
-    scimAdmin.revokeToken();
-    assertEquals(1, recordsWithCode("SCIM-3004").size());
-    assertTrue(recordsWithCode("SCIM-3004").get(0).attributes().get("detail").contains("tokenPresent=true"));
+    scimAdmin.revokeToken(issued.getTokenId());
+    List<AuditRecord> revoked = recordsWithCode("SCIM-3004");
+    assertEquals(1, revoked.size());
+    String revokedDetail = revoked.get(0).attributes().get("detail");
+    assertTrue(revokedDetail.contains("tokenId=" + issued.getTokenId()));
+    assertTrue(revokedDetail.contains("name=Okta connector"));
 
     scimAdmin.setEnabled(false);
     assertEquals(1, recordsWithCode("SCIM-3002").size());
@@ -228,43 +240,31 @@ class SsoScimAuditLoggingTest {
   }
 
   @Test
-  void scimPreviousTokenRevocationEmitsDedicatedRedactedEvent() {
-    AtomicReference<Path> scimRegistry = new AtomicReference<>(tempDir.resolve("scim.json"));
-    AtomicBoolean admin = new AtomicBoolean(true);
-    ScimAdminAdaptor scimAdmin = new ScimAdminAdaptor(scimRegistry::get, admin::get);
+  void scimScopeDenialEmitsRedactedAuditEvent() {
+    AtomicReference<Path> scimRegistry = new AtomicReference<>(tempDir.resolve("scim-scope.json"));
+    ScimProvisioningAdaptor scimProvisioning =
+        new ScimProvisioningAdaptor(scimRegistry::get, null, null, null);
 
-    ScimTokenResult first = scimAdmin.generateToken();
-    ScimTokenResult second = scimAdmin.generateToken(null, 60);
+    ScimTokenPrincipal readOnly =
+        new ScimTokenPrincipal("token-92f3", "Directory auditor", List.of(ScimScopes.USERS_READ));
+    scimProvisioning.requireScope(readOnly, ScimScopes.USERS_READ);
+    assertTrue(recordsWithCode("SCIM-3006").isEmpty(), "authorized scope emits no denial event");
 
-    // A non-admin attempt is rejected before any structured audit event is emitted (#9285).
-    admin.set(false);
-    assertThrows(WebApplicationException.class, scimAdmin::revokePreviousToken);
-    assertTrue(recordsWithCode("SCIM-3005").isEmpty(), "forbidden attempt emits no event");
+    ScimException denied =
+        assertThrows(
+            ScimException.class,
+            () -> scimProvisioning.requireScope(readOnly, ScimScopes.USERS_WRITE));
+    assertEquals(403, denied.getHttpStatus());
 
-    admin.set(true);
-    scimAdmin.revokePreviousToken();
-
-    List<AuditRecord> revoked = recordsWithCode("SCIM-3005");
-    assertEquals(1, revoked.size());
-    assertEquals("scim", revoked.get(0).target().orElseThrow());
-    assertEquals(AuditModule.SCIM, revoked.get(0).code().module());
-    assertTrue(
-        revoked.get(0).attributes().get("detail").contains("previousTokenPresent=true"));
-    assertTrue(
-        recordsWithCode("SCIM-3004").isEmpty(),
-        "previous-token revocation must not be reported as full token revocation");
-
-    // Repeating the admin action still audits it, now recording that no previous token remained.
-    scimAdmin.revokePreviousToken();
-    assertEquals(2, recordsWithCode("SCIM-3005").size());
-    assertTrue(
-        recordsWithCode("SCIM-3005").stream()
-            .anyMatch(
-                r -> r.attributes().get("detail").contains("previousTokenPresent=false")));
-
-    assertNoRecordContains(first.getToken());
-    assertNoRecordContains(second.getToken());
-    assertNoRecordContains(ScimConfigStore.sha256Hex(first.getToken()));
-    assertNoRecordContains(ScimConfigStore.sha256Hex(second.getToken()));
+    List<AuditRecord> events = recordsWithCode("SCIM-3006");
+    assertEquals(1, events.size());
+    assertEquals(AuditModule.SCIM, events.get(0).code().module());
+    assertEquals("scim", events.get(0).actor().orElseThrow());
+    assertEquals("scim/token/token-92f3", events.get(0).target().orElseThrow());
+    String detail = events.get(0).attributes().get("detail");
+    assertTrue(detail.contains("tokenId=token-92f3"));
+    assertTrue(detail.contains("name=Directory auditor"));
+    assertTrue(detail.contains("requiredScope=users:write"));
+    assertNoRecordContains("Bearer");
   }
 }

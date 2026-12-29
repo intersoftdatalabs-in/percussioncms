@@ -38,6 +38,14 @@ public class ScimException extends RuntimeException {
     return new ScimException(401, null, "Bearer token missing, invalid, or SCIM provisioning disabled");
   }
 
+  /**
+   * 403 Forbidden: the bearer token is valid and unexpired but lacks the scope required by the
+   * endpoint (#9366).
+   */
+  public static ScimException forbiddenScope(String requiredScope) {
+    return new ScimException(403, null, "Bearer token lacks required scope: " + requiredScope);
+  }
+
   public static ScimException notFound(String detail) {
     return new ScimException(404, null, detail);
   }

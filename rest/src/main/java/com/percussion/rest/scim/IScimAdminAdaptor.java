@@ -10,7 +10,6 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
@@ -18,47 +17,33 @@
 package com.percussion.rest.scim;
 
 /**
- * Adaptor for Admin-managed SCIM provisioning configuration (#9124). Every method requires the
- * Admin role (session authenticated, unlike the bearer-authenticated provisioning endpoints).
+ * Adaptor for Admin-managed SCIM provisioning configuration (#9124, #9366). Every method requires
+ * the Admin role (session authenticated, unlike the bearer-authenticated provisioning endpoints).
+ * Bearer tokens are named, scoped, and independently revocable; plaintext is returned once on
+ * creation and stored only as a SHA-256 hash.
  */
 public interface IScimAdminAdaptor {
 
-  /** Current configuration (token never included). */
+  /** Current configuration with non-secret summaries of every named token. */
   ScimAdminConfig getConfig();
 
   /** Enable or disable SCIM provisioning. Disabling rejects every bearer request with 401. */
   ScimAdminConfig setEnabled(boolean enabled);
 
   /**
-   * Generate a new bearer token with no expiry and no overlap grace (rotating any existing token:
-   * the old token stops working immediately — the pre-#9239 behavior). Returns the plaintext
-   * exactly once.
-   */
-  ScimTokenResult generateToken();
-
-  /**
-   * Generate a new bearer token with an optional expiry and dual-token overlap grace (#9239).
+   * Create one named, scoped bearer token. The plaintext is returned exactly once in the result;
+   * only its SHA-256 hash is persisted.
    *
-   * @param expiresInDays {@code null} for a token that never expires; otherwise the new token
-   *     expires this many days from issuance (expired tokens are rejected with 401)
-   * @param overlapMinutes {@code null} or {@code 0} for immediate invalidation of the previous
-   *     token; otherwise the previous token remains accepted alongside the new one until this
-   *     many minutes from rotation (bounded by the implementation; also bounded by the previous
-   *     token's own expiry when it has one)
-   * @return the plaintext exactly once, plus the new expiry / overlap deadline when set
+   * @throws jakarta.ws.rs.WebApplicationException 400 on a missing/invalid name, unsupported or
+   *     empty scope set, duplicate name, or out-of-range expiry
    */
-  default ScimTokenResult generateToken(Integer expiresInDays, Integer overlapMinutes) {
-    return generateToken();
-  }
-
-  /** Revoke the bearer token immediately (primary and any previous overlap token). */
-  void revokeToken();
+  ScimTokenResult createToken(ScimTokenCreateRequest request);
 
   /**
-   * Revoke only the previous overlap token (#9239), leaving the current token untouched. The
-   * previous token stops authenticating immediately. No-op when no previous token is configured.
+   * Revoke (remove) one named token immediately. Tokens using the revoked bearer value fail
+   * authentication with 401 from the next request onward.
+   *
+   * @throws jakarta.ws.rs.WebApplicationException 404 when no token has this id
    */
-  default void revokePreviousToken() {
-    // Default no-op keeps older adaptor implementations source-compatible.
-  }
+  void revokeToken(String tokenId);
 }
