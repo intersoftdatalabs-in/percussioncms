@@ -297,6 +297,7 @@ import {
   assemblyRevertDraft,
   assemblyReviewTestIdKey,
   buildAssemblyReviewEntries,
+  resolveAssemblyRevertValue,
   type AssemblyReviewEntry,
 } from "./assemblyReviewDrawer";
 import { errorsWithoutField } from "../editor/editorReviewDrawer";
@@ -1284,15 +1285,30 @@ export function AssemblyHost({
   /**
    * Unsaved-changes review drawer (#9404, parent #8960): per-field
    * old→new rows over the Content-mode dirty session, with per-field and
-   * bulk revert. Entries are rebuilt from the painted overlay on open
-   * (and after every revert) because Assembly edits live on overlay
-   * nodes, not in React draft state. Escape closes without touching the
+   * bulk revert. Entries are rebuilt from the painted overlay on open,
+   * after every revert, and on value-only edits behind the open drawer
+   * (see {@code sessionValuesRevision}) because Assembly edits live on
+   * overlay nodes, not in React draft state. Escape closes without touching the
    * draft; focus returns to the invoking control via the shared hooks.
    */
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewEntries, setReviewEntries] = useState<AssemblyReviewEntry[]>(
     [],
   );
+  /**
+   * Value-change revision for the open drawer (#9474 Erlang/Codex P2):
+   * a value-only edit to an already-dirty field leaves the dirty-name
+   * set unchanged, so {@code syncSessionDraft} preserves the
+   * {@code dirtyFieldNames} array identity and an effect keyed on it
+   * never re-derives the drawer rows. Bumping this revision (only while
+   * the drawer is open, and only when the visible values actually
+   * changed) re-runs that refresh without forcing a re-render on every
+   * keystroke while the drawer is closed.
+   */
+  const [sessionValuesRevision, setSessionValuesRevision] = useState(0);
+  const sessionValuesSignatureRef = useRef<string | null>(null);
+  const reviewOpenRef = useRef(false);
+  reviewOpenRef.current = reviewOpen;
   const reviewDialogRef = useRef<HTMLDivElement>(null);
   const reviewCloseRef = useRef<HTMLButtonElement>(null);
   /** Screen-reader announcements for open/revert, mirroring EditorHost. */
@@ -2502,6 +2518,19 @@ export function AssemblyHost({
       metadataDraftRef.current,
     );
     const visibleWithMetadata = [...visible, ...metadataEdits];
+    // Value-only edits keep the dirty-name set identical (and its array
+    // identity preserved below), so signal the open drawer through the
+    // values revision instead (#9474): refresh rows when any visible
+    // value changed, not only when the set of dirty names changes.
+    const valuesSignature = JSON.stringify(
+      visibleWithMetadata.map((row) => [overlayEditKey(row), row.value]),
+    );
+    if (sessionValuesSignatureRef.current !== valuesSignature) {
+      sessionValuesSignatureRef.current = valuesSignature;
+      if (reviewOpenRef.current) {
+        setSessionValuesRevision((revision) => revision + 1);
+      }
+    }
     const dirty = sessionDirtyFieldNames(
       fieldBaselineRef.current,
       visible,
@@ -2587,12 +2616,22 @@ export function AssemblyHost({
   /**
    * Keep an open drawer current while the author edits behind it
    * (field-bar edits or metadata panel changes re-sync dirty state).
+   * {@code sessionValuesRevision} covers value-only edits to an
+   * already-dirty field, where the dirty-name set (and its array
+   * identity) is unchanged so {@code dirtyFieldNames} alone would
+   * leave the drawer rows stale (#9474).
    */
   useEffect(() => {
     if (reviewOpen) {
       refreshReviewEntries();
     }
-  }, [reviewOpen, dirtyFieldNames, metadataDraft, refreshReviewEntries]);
+  }, [
+    reviewOpen,
+    dirtyFieldNames,
+    metadataDraft,
+    sessionValuesRevision,
+    refreshReviewEntries,
+  ]);
 
   /**
    * Post-revert focus move for the review drawer (#9404): after a
@@ -6922,12 +6961,14 @@ export function AssemblyHost({
     const storedOverlayValue = overlayFieldsRef.current.find(
       (field) => field.name === entry.name,
     )?.value;
-    const restoreValue =
-      baselineValue !== undefined
-        ? baselineValue
-        : entry.oldKnown
-          ? entry.oldValue
-          : storedOverlayValue;
+    // Owner-gated stored fallback (#9474): a non-owner entry whose old
+    // value is unknown resolves to undefined here, so the page owner's
+    // same-named stored value is never injected into a snippet field.
+    const restoreValue = resolveAssemblyRevertValue(entry, {
+      baselineValue,
+      ownerId,
+      storedOverlayValue,
+    });
     if (restoreValue === undefined) {
       return;
     }

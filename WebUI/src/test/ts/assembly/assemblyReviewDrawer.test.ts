@@ -20,6 +20,7 @@ import {
   assemblyRevertDraft,
   assemblyReviewTestIdKey,
   buildAssemblyReviewEntries,
+  resolveAssemblyRevertValue,
 } from "../../../main/ts/assembly/assemblyReviewDrawer";
 
 const overlayFields = [
@@ -146,6 +147,54 @@ describe("buildAssemblyReviewEntries (#9404)", () => {
       ],
     });
     expect(rows.map((row) => row.name)).toEqual(["summary", "displaytitle"]);
+  });
+
+  it("non-owner unknown-old revert does not inject the owner's same-named stored value (#9474)", () => {
+    const rows = entries({
+      baseline: new Map(),
+      visibleEdits: [
+        { contentId: "99", name: "displaytitle", value: "Snippet edit" },
+      ],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].oldKnown).toBe(false);
+    // The stored overlay value is the page owner's ("Welcome" for
+    // displaytitle on item 42). Resolving a revert for the snippet row
+    // (99) must refuse it instead of restoring it into the snippet.
+    expect(
+      resolveAssemblyRevertValue(rows[0], {
+        ownerId: "42",
+        storedOverlayValue: "Welcome",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("owner unknown-old revert may fall back to the owner's stored value (#9474)", () => {
+    expect(
+      resolveAssemblyRevertValue(
+        { contentId: "42", oldKnown: false, oldValue: "" },
+        { ownerId: "42", storedOverlayValue: "Old summary" },
+      ),
+    ).toBe("Old summary");
+  });
+
+  it("revert resolution prefers baseline, then the known old value (#9474)", () => {
+    expect(
+      resolveAssemblyRevertValue(
+        { contentId: "99", oldKnown: true, oldValue: "Snippet title" },
+        {
+          baselineValue: "Baseline title",
+          ownerId: "42",
+          storedOverlayValue: "Welcome",
+        },
+      ),
+    ).toBe("Baseline title");
+    expect(
+      resolveAssemblyRevertValue(
+        { contentId: "99", oldKnown: true, oldValue: "Snippet title" },
+        { ownerId: "42", storedOverlayValue: "Welcome" },
+      ),
+    ).toBe("Snippet title");
   });
 
   it("sanitizes test-id keys and builds an owner-keyed revert draft", () => {

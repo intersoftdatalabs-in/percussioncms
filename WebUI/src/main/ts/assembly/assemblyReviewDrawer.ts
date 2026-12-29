@@ -57,9 +57,11 @@ export interface AssemblyReviewEntry extends ReviewFieldDiff {
    * True when {@link AssemblyReviewEntry.oldValue} comes from the baseline
    * snapshot or the owner's stored field value. False only when a changed
    * edit has no baseline entry and is not owner-known (the snapshot race
-   * {@code changedOverlayEdits} already treats as changed); the host then
-   * resolves the stored overlay value by name at revert time instead of
-   * trusting {@code oldValue}.
+   * {@code changedOverlayEdits} already treats as changed). At revert time
+   * {@link resolveAssemblyRevertValue} may still fall back to the stored
+   * overlay value for the <em>owner's own</em> row only; a non-owner
+   * unknown-old row has no safe restore value and must never take the
+   * page owner's same-named stored value.
    */
   oldKnown: boolean;
 }
@@ -128,7 +130,10 @@ function labelFor(
  * {@code syncSessionDraft}), while the row keeps its first-seen position,
  * matching the dirty-badge ordering. Rows whose new value equals the old
  * value are omitted; rows with no known old value stay listed (changed,
- * with {@code oldKnown: false}) so the author can still revert them.
+ * with {@code oldKnown: false}) so the author still sees the change. A
+ * per-field revert of a non-owner unknown-old row is a no-op (no safe
+ * restore value — see {@link resolveAssemblyRevertValue}); bulk Cancel
+ * remains the path that repaints every overlay field.
  */
 export function buildAssemblyReviewEntries(
   input: AssemblyReviewEntriesInput,
@@ -187,4 +192,32 @@ export function assemblyRevertDraft(
   entry: Pick<AssemblyReviewEntry, "key" | "oldValue">,
 ): Record<string, string> {
   return { [entry.key]: entry.oldValue };
+}
+
+/**
+ * Resolve the value a per-field revert restores for one drawer entry.
+ * Baseline wins, then the entry's known old value. Only when the old
+ * value is unknown may the stored overlay value be used — and only for
+ * the page owner's own row: a non-owner (snippet) entry with no baseline
+ * must never restore the page owner's same-named stored value into the
+ * snippet, so it resolves to {@code undefined} (revert is a no-op; the
+ * caller returns without touching the painted node).
+ */
+export function resolveAssemblyRevertValue(
+  entry: Pick<AssemblyReviewEntry, "contentId" | "oldKnown" | "oldValue">,
+  input: {
+    baselineValue?: string;
+    ownerId: string;
+    storedOverlayValue?: string;
+  },
+): string | undefined {
+  if (input.baselineValue !== undefined) {
+    return input.baselineValue;
+  }
+  if (entry.oldKnown) {
+    return entry.oldValue;
+  }
+  return entry.contentId === input.ownerId
+    ? input.storedOverlayValue
+    : undefined;
 }

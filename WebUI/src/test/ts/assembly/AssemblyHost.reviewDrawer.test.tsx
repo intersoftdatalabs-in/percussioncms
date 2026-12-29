@@ -159,6 +159,39 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     );
   });
 
+  it("refreshes the open drawer row on a value-only edit to an already-dirty field (#9474)", async () => {
+    renderHost(baseProps());
+    const title = await awaitField("displaytitle");
+    fireEvent.change(title, { target: { value: "Edited title" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-review-open")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-review-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-review-row-42-displaytitle")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("assembly-review-new-42-displaytitle").textContent,
+    ).toBe("Edited title");
+
+    // Value-only edit: the dirty-name set is still just {displaytitle},
+    // so dirtyFieldNames identity is preserved by syncSessionDraft. The
+    // open drawer must still re-derive the row's new value.
+    fireEvent.change(screen.getByTestId("assembly-overlay-field-displaytitle"), {
+      target: { value: "Edited title again" },
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-review-new-42-displaytitle").textContent,
+      ).toBe("Edited title again");
+    });
+    expect(
+      screen.getByTestId("assembly-review-old-42-displaytitle").textContent,
+    ).toBe("Welcome");
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+    expect(screen.queryByTestId("assembly-review-row-42-summary")).toBeNull();
+  });
+
   it("per-field revert restores one painted field, updates the autosave draft, and keeps reviewing", async () => {
     const storage = fakeStorage();
     renderHost(baseProps({ autosaveStorage: storage }));
