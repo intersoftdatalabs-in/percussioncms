@@ -113,6 +113,12 @@ export interface SsoIdpConfig {
   claimRoleMappings?: ClaimRoleMapping[];
   /** SAML NameID format URN requested at sign-in (#9317); blank/absent uses unspecified. */
   nameIdFormat?: string;
+  /**
+   * SAML stable account-selection attribute (#9422): when set, sign-in resolves this
+   * authenticated attribute before NameID mapping. Required for the transient NameID
+   * format (#9416). Send "" to clear on update; omit to keep the stored value.
+   */
+  stableAttribute?: string;
   /** SAML ForceAuthn request flag (#9317); absent/false preserves current behavior. */
   forceAuthn?: boolean;
   /** Required SAML AuthnContext class reference (#9317); blank/absent requires no context. */

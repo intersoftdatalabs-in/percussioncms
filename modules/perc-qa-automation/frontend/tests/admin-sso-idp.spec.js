@@ -38,6 +38,7 @@ const PREVIEW_PROVIDER_ID = `qa-sso-preview-${Date.now() + 3}`;
 const POLICY_PROVIDER_ID = `qa-sso-policy-${Date.now() + 4}`;
 const PROTO_PROVIDER_ID = `qa-sso-proto-${Date.now() + 5}`;
 const METADATA_PROVIDER_ID = `qa-sso-metadata-${Date.now() + 6}`;
+const TRANSIENT_PROVIDER_ID = `qa-sso-transient-${Date.now() + 7}`;
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -464,12 +465,21 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(page.getByTestId("sso-idp-max-age")).toHaveCount(0);
     // SAML protocol options and staged rollover fields (#9317) render with SAML.
     await expect(page.getByTestId("sso-idp-nameid-format")).toBeVisible();
-    // Transient is not offered (#9354): ephemeral per-login IDs cannot identify a
-    // returning user (NameID is the CMS username/link key). Options are blank
-    // (unspecified default), persistent, and emailAddress only.
+    // Transient is offered gated on a Stable Attribute (#9416): ephemeral per-login IDs
+    // cannot identify a returning user, so the option stays disabled while the Stable
+    // Attribute field is blank and enables once one is entered. Options are blank
+    // (unspecified default), persistent, transient, and emailAddress.
     await expect(
       page.getByTestId("sso-idp-nameid-format").locator("option"),
-    ).toHaveCount(3);
+    ).toHaveCount(4);
+    await expect(page.getByTestId("sso-idp-stable-attribute")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-transient-stable-help")).toBeVisible();
+    const transientOption = page
+      .getByTestId("sso-idp-nameid-format")
+      .locator('option[value="urn:oasis:names:tc:SAML:2.0:nameid-format:transient"]');
+    await expect(transientOption).toBeDisabled();
+    await page.getByTestId("sso-idp-stable-attribute").fill("uid");
+    await expect(transientOption).toBeEnabled();
     await expect(page.getByTestId("sso-idp-force-authn")).toBeVisible();
     await expect(page.getByTestId("sso-idp-authn-context")).toBeVisible();
     await expect(page.getByTestId("sso-idp-secondary-signing-cert")).toBeVisible();
@@ -641,6 +651,54 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await page.getByTestId("sso-idp-save").click();
     await expect(page.getByTestId("sso-idp-form-errors")).toBeVisible();
     await expect(page.getByTestId("sso-idp-form-errors")).toContainText(/interval/i);
+    await page.getByTestId("sso-idp-cancel").click();
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
+  });
+
+  test("saves transient NameID with a Stable Attribute and prefills both on edit (#9416)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await page.getByTestId("sso-idp-id").fill(TRANSIENT_PROVIDER_ID);
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    // The stable attribute gates the transient option: enter it first, then select.
+    await page.getByTestId("sso-idp-stable-attribute").fill("uid");
+    await page
+      .getByTestId("sso-idp-nameid-format")
+      .selectOption("urn:oasis:names:tc:SAML:2.0:nameid-format:transient");
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${TRANSIENT_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText("SAML");
+
+    // Edit: transient format and stable attribute round-trip through the server.
+    await page.getByTestId(`sso-idp-edit-${TRANSIENT_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-nameid-format")).toHaveValue(
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+    );
+    await expect(page.getByTestId("sso-idp-stable-attribute")).toHaveValue("uid");
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9416-saml-transient-stable.png",
+      ),
+    });
+
+    // Clearing the Stable Attribute while transient stays selected is rejected locally.
+    await page.getByTestId("sso-idp-stable-attribute").fill("");
+    await page.getByTestId("sso-idp-save").click();
+    await expect(page.getByTestId("sso-idp-form-errors")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-form-errors")).toContainText(/Stable Attribute/);
     await page.getByTestId("sso-idp-cancel").click();
     await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
   });

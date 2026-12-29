@@ -235,6 +235,9 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
     // SAML protocol options and staged SP pairs (#9317): certificates/options are public;
     // staged private keys stay write-only and are never mapped from a read.
     nameIdFormat: asString(rec.nameIdFormat),
+    // Stable account-selection attribute (#9422/#9416): public option, mapped like the
+    // other SAML protocol options so an edit round-trips it (and the transient gate).
+    stableAttribute: asString(rec.stableAttribute),
     forceAuthn: asBoolean(rec.forceAuthn),
     authnContextClassRef: asString(rec.authnContextClassRef),
     secondarySigningCertificate: asString(rec.secondarySigningCertificate),

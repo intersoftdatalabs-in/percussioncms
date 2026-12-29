@@ -483,10 +483,10 @@ class SsoIdpConfigAdaptorTest {
           consumable[i], adaptor.saveConfig("fmt" + i, body).getNameIdFormat(), consumable[i]);
     }
 
-    // Transient must be rejected on save with a clear 400 (#9354 round 3): its identifiers
-    // are ephemeral per login, but sign-in uses the NameID itself as the CMS
-    // username/account-link key, so a returning user would be denied (JIT off) or freshly
-    // JIT-provisioned per login (JIT on).
+    // Transient without a stable attribute must be rejected on save with a clear 400
+    // (#9354 round 3, #9416): its identifiers are ephemeral per login, but sign-in uses
+    // the NameID itself as the CMS username/account-link key, so a returning user would
+    // be denied (JIT off) or freshly JIT-provisioned per login (JIT on).
     SsoIdpConfig transientBody = samlBody();
     transientBody.setNameIdFormat("urn:oasis:names:tc:SAML:2.0:nameid-format:transient");
     IllegalArgumentException transientEx =
@@ -496,7 +496,36 @@ class SsoIdpConfigAdaptorTest {
     assertTrue(transientEx.getMessage().contains("nameIdFormat"), transientEx.getMessage());
     assertTrue(transientEx.getMessage().contains("transient"), transientEx.getMessage());
     assertTrue(transientEx.getMessage().contains("ephemeral"), transientEx.getMessage());
+    assertTrue(transientEx.getMessage().contains("stableAttribute"), transientEx.getMessage());
     assertNull(adaptor.getConfig("badfmt-transient"), "rejected saves must not persist");
+
+    // Transient WITH a stable attribute saves (#9416, after #9422): account selection
+    // resolves the stable attribute before any NameID mapping, so the ephemeral NameID
+    // never becomes a CMS user name or link key.
+    SsoIdpConfig transientStableBody = samlBody();
+    transientStableBody.setNameIdFormat("urn:oasis:names:tc:SAML:2.0:nameid-format:transient");
+    transientStableBody.setStableAttribute("uid");
+    SsoIdpConfig transientSaved = adaptor.saveConfig("corp-transient", transientStableBody);
+    assertEquals(
+        "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+        transientSaved.getNameIdFormat());
+    assertEquals("uid", transientSaved.getStableAttribute());
+    assertEquals(
+        "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+        adaptor.getConfig("corp-transient").getNameIdFormat());
+
+    // An email stable attribute cannot satisfy the gate (#9422): save rejects it as an
+    // email selector before the transient combination is ever accepted.
+    SsoIdpConfig transientEmailBody = samlBody();
+    transientEmailBody.setNameIdFormat("urn:oasis:names:tc:SAML:2.0:nameid-format:transient");
+    transientEmailBody.setStableAttribute("email");
+    IllegalArgumentException emailEx =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> adaptor.saveConfig("badfmt-transient-email", transientEmailBody));
+    assertTrue(emailEx.getMessage().contains("stableAttribute"), emailEx.getMessage());
+    assertNull(
+        adaptor.getConfig("badfmt-transient-email"), "rejected saves must not persist");
 
     // Standard-but-unconsumable formats must be rejected on save (#9354 round 2): a
     // conforming IdP response for encrypted carries EncryptedID (only EncryptedAssertion
@@ -565,9 +594,10 @@ class SsoIdpConfigAdaptorTest {
 
   @Test
   void testConfigFlagsStoredTransientNameIdFormat() throws Exception {
-    // A legacy/hand-edited registry entry carrying transient (#9354 round 3) must be
-    // flagged by testConfig with the ephemeral-identity reason instead of reported
-    // complete: NameID is the username/link key, so ephemeral IDs break returning users.
+    // A legacy/hand-edited registry entry carrying transient with NO stable attribute
+    // (#9354 round 3, #9416) must be flagged by testConfig with the ephemeral-identity
+    // reason instead of reported complete: NameID is the username/link key, so ephemeral
+    // IDs break returning users until a stable attribute selects the account.
     Files.createDirectories(registryFile.get().getParent());
     Files.writeString(
         registryFile.get(),
@@ -582,7 +612,60 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(Boolean.FALSE, result.getValid());
     assertTrue(
         result.getMessages().stream()
+            .anyMatch(
+                m ->
+                    m.contains("nameIdFormat")
+                        && m.contains("transient")
+                        && m.contains("stableAttribute")),
+        String.valueOf(result.getMessages()));
+  }
+
+  @Test
+  void testConfigAcceptsStoredTransientWithStableAttribute() throws Exception {
+    // #9416: transient is a supported format when a usable stable attribute is stored —
+    // account selection resolves that attribute (#9422), so testConfig reports complete.
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(),
+        "{\"providers\":{\"corp-transient\":{\"type\":\"SAML\",\"enabled\":true,"
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"stableAttribute\":\"uid\","
+            + "\"nameIdFormat\":\"urn:oasis:names:tc:SAML:2.0:nameid-format:transient\"}}}",
+        StandardCharsets.UTF_8);
+
+    SsoIdpConfigTestResult result = adaptor.testConfig("corp-transient");
+    assertEquals(Boolean.TRUE, result.getValid(), String.valueOf(result.getMessages()));
+    assertTrue(
+        result.getMessages().stream().noneMatch(m -> m.contains("nameIdFormat")),
+        String.valueOf(result.getMessages()));
+  }
+
+  @Test
+  void testConfigFlagsStoredTransientWithEmailStableAttribute() throws Exception {
+    // #9416/#9422: an email stable attribute is not usable, so it cannot satisfy the
+    // transient gate — testConfig flags both the email selector and the transient format.
+    Files.createDirectories(registryFile.get().getParent());
+    Files.writeString(
+        registryFile.get(),
+        "{\"providers\":{\"legacy-transient-email\":{\"type\":\"SAML\",\"enabled\":true,"
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"stableAttribute\":\"email\","
+            + "\"nameIdFormat\":\"urn:oasis:names:tc:SAML:2.0:nameid-format:transient\"}}}",
+        StandardCharsets.UTF_8);
+
+    SsoIdpConfigTestResult result = adaptor.testConfig("legacy-transient-email");
+    assertEquals(Boolean.FALSE, result.getValid());
+    assertTrue(
+        result.getMessages().stream()
             .anyMatch(m -> m.contains("nameIdFormat") && m.contains("transient")),
+        String.valueOf(result.getMessages()));
+    assertTrue(
+        result.getMessages().stream()
+            .anyMatch(m -> m.contains("stableAttribute") && m.contains("email attribute")),
         String.valueOf(result.getMessages()));
   }
 
@@ -3259,6 +3342,44 @@ class SsoIdpConfigAdaptorTest {
                 Files.readString(registryFile.get(), StandardCharsets.UTF_8))
             .get("okta")
             .stableAttribute());
+  }
+
+  @Test
+  void transientNameIdFormatFollowsEffectiveStableAttributeOnUpdate() {
+    // #9416: the transient gate judges the effective post-save stable attribute, so the
+    // #9422 three-state update semantics apply to the combination: an omitted stable
+    // attribute keeps the stored selector (transient stays valid), while an explicit
+    // blank clears it and a transient save in the same update is rejected.
+    SsoIdpConfig create = samlBody();
+    create.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT);
+    create.setStableAttribute("uid");
+    assertEquals(
+        SsoIdpConfig.NAMEID_FORMAT_TRANSIENT,
+        adaptor.saveConfig("corp", create).getNameIdFormat());
+
+    SsoIdpConfig omitted = samlBody();
+    omitted.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT);
+    SsoIdpConfig kept = adaptor.saveConfig("corp", omitted);
+    assertEquals("uid", kept.getStableAttribute(), "omitted stableAttribute keeps stored");
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT, kept.getNameIdFormat());
+
+    SsoIdpConfig clearing = samlBody();
+    clearing.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT);
+    clearing.setStableAttribute("");
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("corp", clearing));
+    assertTrue(ex.getMessage().contains("stableAttribute"), ex.getMessage());
+    SsoIdpConfig untouched = adaptor.getConfig("corp");
+    assertEquals("uid", untouched.getStableAttribute(), "rejected save must not persist");
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_TRANSIENT, untouched.getNameIdFormat());
+
+    // Clearing the stable attribute together with leaving transient is fine.
+    SsoIdpConfig clearedWithPersistent = samlBody();
+    clearedWithPersistent.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
+    clearedWithPersistent.setStableAttribute("");
+    SsoIdpConfig cleared = adaptor.saveConfig("corp", clearedWithPersistent);
+    assertNull(cleared.getStableAttribute());
+    assertEquals(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT, cleared.getNameIdFormat());
   }
 
   @Test

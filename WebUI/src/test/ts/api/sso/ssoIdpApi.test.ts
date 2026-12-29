@@ -184,7 +184,10 @@ describe("fetchSsoIdpConfigs", () => {
         {
           ...SAMPLE,
           type: "SAML",
-          nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+          nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
+          // Stable account-selection attribute (#9422): must survive the read mapping so
+          // an edit round-trips it and the transient gate (#9416) stays satisfied.
+          stableAttribute: "uid",
           forceAuthn: true,
           authnContextClassRef:
             "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
@@ -200,8 +203,9 @@ describe("fetchSsoIdpConfigs", () => {
     });
     const out = await fetchSsoIdpConfigs();
     expect(out[0]?.nameIdFormat).toBe(
-      "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+      "urn:oasis:names:tc:SAML:2.0:nameid-format:transient",
     );
+    expect(out[0]?.stableAttribute).toBe("uid");
     expect(out[0]?.forceAuthn).toBe(true);
     expect(out[0]?.authnContextClassRef).toBe(
       "urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport",
