@@ -242,6 +242,23 @@ class PSTrustedLocalDtdEntityResolverTest {
   }
 
   @Test
+  void resolverBlocksUncIdentifierLexicallyBeforeProbing() throws Exception {
+    // Codex [P1] on #9518: a Windows UNC identifier must be rejected by the lexical
+    // containment pre-check, before any filesystem probe of the caller-supplied path --
+    // probing it could initiate an outbound SMB connection (and authentication) to an
+    // attacker-chosen share. On non-Windows platforms the same identifier is a relative
+    // name that resolves to a missing file below the trusted directory, so the blocked
+    // outcome asserted here is portable; the no-probe ordering is pinned by construction
+    // in allowedFile (lexical check before Files.isRegularFile on the candidate).
+    writeDtd(trustedDir, "inside.dtd", "<!-- inside -->");
+    PSTrustedLocalDtdEntityResolver resolver = new PSTrustedLocalDtdEntityResolver(trustedDir);
+
+    String unc = "\\\\attacker.invalid\\share\\evil.dtd";
+    assertEquals("", readRemaining(resolver.resolveEntity(null, unc)));
+    assertNull(resolver.resolveTrustedFile(unc));
+  }
+
+  @Test
   void resolverWithoutAllowListFailsClosed() {
     assertThrows(
         IllegalArgumentException.class,

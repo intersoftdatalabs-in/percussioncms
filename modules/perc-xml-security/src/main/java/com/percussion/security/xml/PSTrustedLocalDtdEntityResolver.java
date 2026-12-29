@@ -230,9 +230,37 @@ public class PSTrustedLocalDtdEntityResolver implements EntityResolver {
    *
    * <p>An outside path that merely <em>links into</em> a trusted directory satisfies neither
    * (it is neither logically contained nor in canonical form), so it stays blocked as before.
+   *
+   * <p>The lexical pre-check runs <em>before</em> any filesystem probe of the caller-supplied
+   * candidate: a candidate lexically below neither a configured root nor its resolved root is
+   * rejected without touching the filesystem, so a Windows UNC identifier
+   * ({@code \\attacker\share\evil.dtd}) cannot trigger an outbound SMB connection merely by
+   * being offered. Only operator-configured trusted roots are resolved during that pre-check.
    */
   private AllowedFile allowedFile(Path candidate) {
     Path normalized = candidate.toAbsolutePath().normalize();
+    List<Path> realTrustedDirs = new ArrayList<>(trustedDirectories.size());
+    boolean lexicallyContained = false;
+    for (Path trustedDir : trustedDirectories) {
+      Path realTrustedDir = null;
+      try {
+        realTrustedDir = trustedDir.toRealPath();
+      } catch (IOException e) {
+        // Root does not (yet) exist: it can contribute only its logical form below.
+      }
+      realTrustedDirs.add(realTrustedDir);
+      if (!normalized.equals(trustedDir) && normalized.startsWith(trustedDir)) {
+        lexicallyContained = true;
+      }
+      if (realTrustedDir != null
+          && !normalized.equals(realTrustedDir)
+          && normalized.startsWith(realTrustedDir)) {
+        lexicallyContained = true;
+      }
+    }
+    if (!lexicallyContained) {
+      return null;
+    }
     if (!Files.isRegularFile(normalized)) {
       return null;
     }
@@ -247,14 +275,12 @@ public class PSTrustedLocalDtdEntityResolver implements EntityResolver {
       return null;
     }
     boolean canonicalForm = normalized.equals(realCandidate);
-    for (Path trustedDir : trustedDirectories) {
-      Path realTrustedDir;
-      try {
-        realTrustedDir = trustedDir.toRealPath();
-      } catch (IOException e) {
-        continue;
-      }
-      if (realCandidate.equals(realTrustedDir) || !realCandidate.startsWith(realTrustedDir)) {
+    for (int i = 0; i < trustedDirectories.size(); i++) {
+      Path trustedDir = trustedDirectories.get(i);
+      Path realTrustedDir = realTrustedDirs.get(i);
+      if (realTrustedDir == null
+          || realCandidate.equals(realTrustedDir)
+          || !realCandidate.startsWith(realTrustedDir)) {
         continue;
       }
       boolean logicalContained =
