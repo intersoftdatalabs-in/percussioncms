@@ -68,14 +68,17 @@ class PSSiteSectionMetaDataServiceTest {
               Object[] args = inv.getArguments();
               StringBuilder sb = new StringBuilder((String) args[0]);
               for (int i = 1; i < args.length; i++) {
-                sb.append('/').append((String) args[i]);
+                // CMS logical paths always use "/"; pathSeparator() is stubbed to "/" above.
+                sb.append(folderHelper.pathSeparator()).append((String) args[i]);
               }
               return sb.toString();
             });
-    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9282, same as #6730/#5927)
-    // — CMS logical folder-path join in the concatPath stub, not an OS filesystem path.
     when(folderHelper.concatPath(anyString(), anyString()))
-        .thenAnswer(inv -> inv.getArgument(0) + "/" + inv.getArgument(1));
+        .thenAnswer(
+            inv ->
+                inv.getArgument(0, String.class)
+                    + folderHelper.pathSeparator()
+                    + inv.getArgument(1, String.class));
   }
 
   @Test
