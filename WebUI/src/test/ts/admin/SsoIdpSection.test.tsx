@@ -279,6 +279,134 @@ describe("SsoIdpSection", () => {
     expect(payload.tokenEndpointAuthMethod).toBe("client_secret_basic");
   });
 
+  it("rejects private_key_jwt without a signing keypair and does not require a client secret (#9361)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "pkjwt-missing-key" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "cms" },
+    });
+    // No client secret typed: with private_key_jwt selected the secret is not required,
+    // but the missing signing keypair must block the save.
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "private_key_jwt" },
+    });
+    // The signing fields appear only for private_key_jwt.
+    expect(screen.getByTestId("sso-idp-signing-cert")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-signing-key")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    expect(await screen.findByTestId("sso-idp-form-errors")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-form-errors").textContent).toMatch(
+      /signing certificate and private key are required for private_key_jwt/i,
+    );
+    expect(screen.getByTestId("sso-idp-form-errors").textContent).not.toMatch(
+      /Client secret is required/,
+    );
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+  });
+
+  it("submits the signing pair without a client secret for private_key_jwt (#9361)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "pkjwt-idp" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "cms" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "private_key_jwt" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-signing-cert"), {
+      target: { value: "FAKECERT-pem-placeholder" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-signing-key"), {
+      target: { value: "FAKEKEY-pem-placeholder" },
+    });
+
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.tokenEndpointAuthMethod).toBe("private_key_jwt");
+    expect(payload.tokenEndpointAuthMethodExplicit).toBe(true);
+    expect(payload.signingCertificate).toContain("FAKECERT");
+    expect(payload.signingPrivateKey).toContain("FAKEKEY");
+    // No shared secret is needed (or sent) for the asymmetric method.
+    expect(payload.clientSecret).toBeUndefined();
+  });
+
+  it("saves an Automatic keypair-only provider without requiring a client secret (#9361)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        id: "auto-pair",
+        clientSecretConfigured: false,
+        tokenEndpointAuthMethod: "auto",
+        signingCertificate: "MIICertAutoPair",
+        signingPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-auto-pair"));
+
+    // Automatic with a complete signing pair mirrors the server exemption: no secret error.
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.tokenEndpointAuthMethod).toBe("auto");
+    expect(payload.clientSecret).toBeUndefined();
+  });
+
+  it("keeps a supplied signing pair when switching private_key_jwt to Automatic (#9361)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "pkjwt-to-auto" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "cms" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "private_key_jwt" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-signing-cert"), {
+      target: { value: "FAKECERT-auto" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-signing-key"), {
+      target: { value: "FAKEKEY-auto" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "auto" },
+    });
+
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.tokenEndpointAuthMethod).toBe("auto");
+    expect(payload.signingCertificate).toContain("FAKECERT-auto");
+    expect(payload.signingPrivateKey).toContain("FAKEKEY-auto");
+    expect(payload.clientSecret).toBeUndefined();
+  });
+
   it("defaults role sync mode to ADDITIVE on create (#9316)", async () => {
     render(<SsoIdpSection />);
     fireEvent.click(await screen.findByTestId("sso-idp-add"));

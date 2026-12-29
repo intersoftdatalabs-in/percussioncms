@@ -103,7 +103,9 @@ import tools.jackson.databind.json.JsonMapper;
  *       the token endpoint with the PKCE verifier and client credentials (an explicit provider
  *       {@code tokenEndpointAuthMethod} override wins; otherwise discovery {@code
  *       token_endpoint_auth_methods_supported} selects {@code client_secret_basic} HTTP Basic when
- *       post is not advertised, and {@code client_secret_post} stays the default/fallback), verifies
+ *       post is not advertised, {@code private_key_jwt} (RFC 7523 signed client assertion, #9361)
+ *       when only that method is advertised and an SP signing keypair is configured, and {@code
+ *       client_secret_post} stays the default/fallback), verifies
  *       the ID token signature against the IdP JWKS and validates {@code iss}, {@code aud}, {@code
  *       exp}, {@code nbf}, and {@code nonce}, then maps claims to a CMS user and roles.
  * </ol>
@@ -156,6 +158,8 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC;
   private static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_POST =
       SsoIdpConfig.TOKEN_AUTH_METHOD_CLIENT_SECRET_POST;
+  private static final String TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT =
+      SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT;
 
   private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -385,9 +389,25 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       throw new PSSsoLoginException(
           ErrorCode.PROVIDER_DISABLED, "Identity provider is not enabled for sign-in");
     }
-    if (StringUtils.isBlank(cfg.getIssuer())
-        || StringUtils.isBlank(cfg.getClientId())
-        || !Boolean.TRUE.equals(cfg.getClientSecretConfigured())) {
+    if (StringUtils.isBlank(cfg.getIssuer()) || StringUtils.isBlank(cfg.getClientId())) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Identity provider configuration is incomplete");
+    }
+    // Credential completeness (#9361): an explicit private_key_jwt provider authenticates with
+    // the SP signing keypair and may have no client secret at all; every other configuration
+    // needs a stored client secret — unless a signing keypair is present, in which case an
+    // `auto` provider may still resolve to private_key_jwt from discovery (the resolved method
+    // is re-checked against the actual decrypted secrets in exchangeCode, fail closed).
+    boolean explicitPrivateKeyJwt =
+        TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT.equalsIgnoreCase(
+            StringUtils.trimToEmpty(cfg.getTokenEndpointAuthMethod()));
+    if (explicitPrivateKeyJwt && !hasSigningKeypair(cfg)) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Identity provider configuration is incomplete");
+    }
+    if (!explicitPrivateKeyJwt
+        && !Boolean.TRUE.equals(cfg.getClientSecretConfigured())
+        && !hasSigningKeypair(cfg)) {
       throw new PSSsoLoginException(
           ErrorCode.CONFIG_ERROR, "Identity provider configuration is incomplete");
     }
@@ -403,7 +423,9 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       throw new PSSsoLoginException(
           ErrorCode.CONFIG_ERROR, "Identity provider secret could not be decrypted", e);
     }
-    if (secrets == null || StringUtils.isBlank(secrets.clientSecret())) {
+    // The client secret may legitimately be absent for a private_key_jwt provider (#9361);
+    // exchangeCode fails closed per resolved method when the credential it needs is missing.
+    if (secrets == null) {
       throw new PSSsoLoginException(
           ErrorCode.CONFIG_ERROR, "Identity provider client secret is not configured");
     }
@@ -539,13 +561,15 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
 
   /**
    * Picks the token-endpoint client authentication method to send. An explicit provider {@code
-   * tokenEndpointAuthMethod} override ({@code client_secret_basic} or {@code client_secret_post},
-   * #9056) always wins — including when explicit endpoint overrides skip discovery entirely and
-   * when discovery advertises a different method. Under {@code auto} (the default), keeps {@code
-   * client_secret_post} when discovery metadata is unavailable (including explicit endpoint
-   * overrides) or advertises post; selects {@code client_secret_basic} when the provider advertises
-   * only basic (client_secret_basic-only registrations reject body credentials). Fails closed when
-   * the provider advertises none of the supported methods.
+   * tokenEndpointAuthMethod} override ({@code client_secret_basic}, {@code client_secret_post}, or
+   * {@code private_key_jwt}; #9056, #9361) always wins — including when explicit endpoint
+   * overrides skip discovery entirely and when discovery advertises a different method. Under
+   * {@code auto} (the default), keeps {@code client_secret_post} when discovery metadata is
+   * unavailable (including explicit endpoint overrides) or advertises post; selects {@code
+   * client_secret_basic} when the provider advertises only basic (client_secret_basic-only
+   * registrations reject body credentials); selects {@code private_key_jwt} when the provider
+   * advertises only that method and an SP signing keypair is configured. Fails closed when the
+   * provider advertises none of the usable supported methods.
    *
    * <p>Decision (#9056): {@code auto} with omitted discovery metadata deliberately keeps the
    * documented {@code client_secret_post} fallback rather than switching to the OIDC Discovery
@@ -557,6 +581,11 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       throws PSSsoLoginException {
     String explicit = explicitTokenEndpointAuthMethod(cfg);
     if (explicit != null) {
+      if (TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT.equals(explicit) && !hasSigningKeypair(cfg)) {
+        throw new PSSsoLoginException(
+            ErrorCode.CONFIG_ERROR,
+            "private_key_jwt requires a configured SP signing certificate and private key");
+      }
       return explicit;
     }
     if (advertised == null
@@ -567,9 +596,24 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     if (advertised.contains(TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC)) {
       return TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC;
     }
+    if (advertised.contains(TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT) && hasSigningKeypair(cfg)) {
+      return TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT;
+    }
     throw new PSSsoLoginException(
         ErrorCode.CONFIG_ERROR,
         "Identity provider does not advertise a supported token endpoint authentication method");
+  }
+
+  /**
+   * Whether the provider carries a usable SP signing keypair for {@code private_key_jwt} (#9361):
+   * a signing certificate plus a stored (encrypted) signing private key. Mirrors the save-time
+   * pair validation in {@code SsoIdpConfigAdaptor}; legacy/hand-edited configs without the pair
+   * fail closed instead of attempting an unsigned assertion.
+   */
+  private static boolean hasSigningKeypair(SsoIdpConfig cfg) {
+    return cfg != null
+        && StringUtils.isNotBlank(cfg.getSigningCertificate())
+        && Boolean.TRUE.equals(cfg.getSigningPrivateKeyConfigured());
   }
 
   /**
@@ -589,7 +633,8 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       return null;
     }
     if (TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC.equals(normalized)
-        || TOKEN_AUTH_METHOD_CLIENT_SECRET_POST.equals(normalized)) {
+        || TOKEN_AUTH_METHOD_CLIENT_SECRET_POST.equals(normalized)
+        || TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT.equals(normalized)) {
       return normalized;
     }
     throw new PSSsoLoginException(
@@ -728,8 +773,22 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     form.put("redirect_uri", state.redirectUri());
     form.put("code_verifier", state.codeVerifier());
     String authorization = null;
+    if (!TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT.equals(meta.tokenEndpointAuthMethod())
+        && StringUtils.isBlank(secrets.clientSecret())) {
+      // Secret-based methods fail closed here (#9361): a keypair-only provider whose discovery
+      // resolves to client_secret_* must never send a blank credential.
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Identity provider client secret is not configured");
+    }
     if (TOKEN_AUTH_METHOD_CLIENT_SECRET_BASIC.equals(meta.tokenEndpointAuthMethod())) {
       authorization = basicAuthorization(cfg.getClientId().trim(), secrets.clientSecret());
+    } else if (TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT.equals(meta.tokenEndpointAuthMethod())) {
+      // RFC 7523 private_key_jwt (#9361): present the signed client assertion only — no shared
+      // client_secret (body or header) is ever sent for this method.
+      form.put("client_id", cfg.getClientId().trim());
+      form.put(
+          "client_assertion_type", SsoOidcClientAssertionSigner.CLIENT_ASSERTION_TYPE);
+      form.put("client_assertion", createClientAssertion(cfg, secrets, meta.tokenEndpoint()));
     } else {
       form.put("client_id", cfg.getClientId().trim());
       form.put("client_secret", secrets.clientSecret());
@@ -771,6 +830,36 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     } catch (IOException e) {
       throw new PSSsoLoginException(
           ErrorCode.TOKEN_EXCHANGE_FAILED, "Token response could not be read", e);
+    }
+  }
+
+  /**
+   * Builds the RFC 7523 {@code private_key_jwt} client assertion (#9361) from the provider's SP
+   * signing keypair. Any defect — missing or undecryptable key, malformed key material, or a key
+   * that does not match the configured certificate — fails closed as {@link
+   * ErrorCode#CONFIG_ERROR} before the token request is sent; key material never appears in the
+   * exception.
+   */
+  private String createClientAssertion(
+      SsoIdpConfig cfg, SsoIdpConfigAdaptor.SsoSecrets secrets, String tokenEndpoint)
+      throws PSSsoLoginException {
+    if (secrets == null || StringUtils.isBlank(secrets.signingPrivateKey())) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR,
+          "private_key_jwt requires a configured SP signing certificate and private key");
+    }
+    try {
+      return SsoOidcClientAssertionSigner.createClientAssertion(
+          cfg.getClientId(),
+          tokenEndpoint,
+          cfg.getSigningCertificate(),
+          secrets.signingPrivateKey(),
+          java.time.Instant.now());
+    } catch (IllegalArgumentException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR,
+          "private_key_jwt SP signing keypair is unavailable or unusable",
+          e);
     }
   }
 

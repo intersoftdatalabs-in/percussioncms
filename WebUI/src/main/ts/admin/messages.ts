@@ -575,6 +575,9 @@ export const ADMIN_MSG = {
   SSO_TOKEN_AUTH_AUTO: "perc.ui.admin.sso@Automatic (from discovery)",
   SSO_TOKEN_AUTH_BASIC: "perc.ui.admin.sso@Client secret (HTTP Basic header)",
   SSO_TOKEN_AUTH_POST: "perc.ui.admin.sso@Client secret (form body)",
+  SSO_TOKEN_AUTH_PRIVATE_KEY_JWT: "perc.ui.admin.sso@Private key JWT (private_key_jwt)",
+  SSO_ERR_PRIVATE_KEY_JWT_KEY_REQUIRED:
+    "perc.ui.admin.sso@A signing certificate and private key are required for private_key_jwt.",
   SSO_FORM_ENTITY_ID: "perc.ui.admin.sso@IdP Entity ID",
   SSO_FORM_SSO_URL: "perc.ui.admin.sso@IdP SSO URL",
   SSO_FORM_SLO_URL: "perc.ui.admin.sso@IdP SLO URL (optional)",

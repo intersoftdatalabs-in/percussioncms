@@ -40,6 +40,12 @@ const PROTO_PROVIDER_ID = `qa-sso-proto-${Date.now() + 5}`;
 const METADATA_PROVIDER_ID = `qa-sso-metadata-${Date.now() + 6}`;
 const TRANSIENT_PROVIDER_ID = `qa-sso-transient-${Date.now() + 7}`;
 const RETRY_PROVIDER_ID = `qa-sso-retry-${Date.now() + 8}`;
+const PKJWT_PROVIDER_ID = `qa-sso-pkjwt-${Date.now() + 9}`;
+// Placeholder signing material (#9272 precedent): the Admin surface only
+// presence-checks the pair on save; real assertion signing is proven by the
+// Java mock-IdP tests (SsoOidcLoginServiceTest).
+const PKJWT_CERT = "MIICertClientSigning";
+const PKJWT_KEY = "qa-sso-signing-key-placeholder";
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -119,6 +125,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       METADATA_PROVIDER_ID,
       TRANSIENT_PROVIDER_ID,
       RETRY_PROVIDER_ID,
+      PKJWT_PROVIDER_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
@@ -454,6 +461,76 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(page.getByTestId("sso-idp-form-errors")).toContainText(/prompt/);
     await page.getByTestId("sso-idp-cancel").click();
     await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
+  });
+
+  test("requires the signing pair for OIDC private_key_jwt and never renders the key (#9361)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-id").fill(PKJWT_PROVIDER_ID);
+    await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
+    await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
+    // Signing fields are hidden until private_key_jwt is selected.
+    await expect(page.getByTestId("sso-idp-signing-cert")).toHaveCount(0);
+    await page
+      .getByTestId("sso-idp-token-auth-method")
+      .selectOption("private_key_jwt");
+    await expect(page.getByTestId("sso-idp-signing-cert")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-signing-key")).toBeVisible();
+
+    // No client secret and no signing pair: the save is blocked client-side with the
+    // private_key_jwt-specific error (and no client-secret error).
+    await page.getByTestId("sso-idp-save").click();
+    const errors = page.getByTestId("sso-idp-form-errors");
+    await expect(errors).toBeVisible();
+    await expect(errors).toContainText(/private_key_jwt/);
+    await expect(errors).not.toContainText(/Client secret is required/);
+    await expect(page.getByTestId(`sso-idp-row-${PKJWT_PROVIDER_ID}`)).toHaveCount(0);
+
+    // Supplying the pair (no secret at all) saves the provider.
+    await page.getByTestId("sso-idp-signing-cert").fill(PKJWT_CERT);
+    await page.getByTestId("sso-idp-signing-key").fill(PKJWT_KEY);
+    await page.getByTestId("sso-idp-save").click();
+    const row = page.getByTestId(`sso-idp-row-${PKJWT_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("perc-sso-idp-section")).not.toContainText(
+      PKJWT_KEY,
+    );
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9361-oidc-private-key-jwt.png",
+      ),
+    });
+
+    // Local configuration test accepts the secret-less asymmetric configuration.
+    await page.getByTestId(`sso-idp-test-${PKJWT_PROVIDER_ID}`).click();
+    const result = page.getByTestId("sso-idp-test-result");
+    await expect(result).toBeVisible({ timeout: 20_000 });
+    await expect(result).toContainText(/valid|complete/i);
+
+    // Edit: method and public certificate round-trip; the write-only key stays blank
+    // with the keep-stored hint and never renders back.
+    await page.getByTestId(`sso-idp-edit-${PKJWT_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-token-auth-method")).toHaveValue(
+      "private_key_jwt",
+    );
+    await expect(page.getByTestId("sso-idp-signing-cert")).toHaveValue(PKJWT_CERT);
+    await expect(page.getByTestId("sso-idp-signing-key")).toHaveValue("");
+    await expect(page.getByTestId("sso-idp-signing-key-keep")).toBeVisible();
+    await page.getByTestId("sso-idp-cancel").click();
+
+    // Delete with inline confirmation.
+    await page.getByTestId(`sso-idp-delete-${PKJWT_PROVIDER_ID}`).click();
+    await expect(
+      page.getByTestId(`sso-idp-delete-prompt-${PKJWT_PROVIDER_ID}`),
+    ).toBeVisible();
+    await page.getByTestId(`sso-idp-delete-confirm-${PKJWT_PROVIDER_ID}`).click();
+    await expect(row).toHaveCount(0, { timeout: 20_000 });
   });
 
   test("shows the SAML field set when SAML is selected", async ({ page }) => {

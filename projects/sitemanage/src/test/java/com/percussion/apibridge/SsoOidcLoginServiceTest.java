@@ -26,7 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
@@ -46,6 +48,8 @@ import com.percussion.services.auth.sso.PSSsoLoginResult;
 import com.percussion.services.auth.sso.PSSsoLoginStart;
 import com.percussion.services.auth.sso.PSSsoLoginState;
 import com.percussion.services.auth.sso.PSSsoProviderSummary;
+import com.percussion.services.auth.sso.SsoSamlTestSupport;
+import com.percussion.services.auth.sso.SsoSamlTestSupport.KeyMaterial;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -555,7 +559,8 @@ class SsoOidcLoginServiceTest {
   void unsupportedConfiguredTokenAuthMethodFailsClosed() throws Exception {
     // Save-time validation rejects unknown methods and registry reads normalize them
     // to auto, so exercise the fail-closed service branch with a stub adaptor that
-    // returns an unrecognized configured value directly (#9056).
+    // returns an unrecognized configured value directly (#9056). private_key_jwt is
+    // recognized since #9361, but without a signing keypair it still fails closed here.
     idp.discoveryFails = true;
     SsoIdpConfig stubCfg = oidcBody(true);
     stubCfg.setId("corp");
@@ -649,11 +654,95 @@ class SsoOidcLoginServiceTest {
 
   @Test
   void unsupportedDiscoveryTokenAuthMethodFailsClosed() throws Exception {
+    // private_key_jwt is supported since #9361, but only with a configured SP signing
+    // keypair; this provider has a client secret and no keypair, so it still fails closed.
     saveProvider("corp", oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor")));
     idp.discoveryTokenAuthMethods = List.of("private_key_jwt");
 
     PSSsoLoginException ex = assertThrows(PSSsoLoginException.class, this::start);
     assertEquals(ErrorCode.CONFIG_ERROR, ex.getErrorCode());
+  }
+
+  @Test
+  void explicitPrivateKeyJwtExchangesCodeWithSignedAssertionAndNoSecret() throws Exception {
+    KeyMaterial material = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setClientSecret(null);
+    body.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    body.setSigningCertificate(material.certificatePem());
+    body.setSigningPrivateKey(material.privateKeyPkcs8Pem());
+    saveProvider("corp", body);
+    idp.discoveryTokenAuthMethods = List.of("private_key_jwt");
+    idp.acceptedTokenAuthMethod = "private_key_jwt";
+    idp.clientAssertionPublicKey =
+        SamlSpSigner.parseX509Certificate(material.certificatePem()).getPublicKey();
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertTrue(idp.sawPkceVerifier);
+    // No shared-secret credential was sent in any form.
+    assertNull(idp.lastClientSecret);
+    assertNull(idp.lastAuthorizationHeader);
+    assertEquals(
+        "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", idp.lastClientAssertionType);
+    assertNotNull(idp.lastClientAssertion);
+    assertTrue(idp.lastClientAssertionSignatureValid);
+    JWTClaimsSet assertion = idp.lastClientAssertionClaims;
+    assertNotNull(assertion);
+    assertEquals(CLIENT_ID, assertion.getIssuer());
+    assertEquals(CLIENT_ID, assertion.getSubject());
+    assertEquals(idp.issuer + "/token", assertion.getAudience().iterator().next());
+    assertNotNull(assertion.getJWTID());
+    long lifetimeSeconds =
+        (assertion.getExpirationTime().getTime() - assertion.getIssueTime().getTime()) / 1000;
+    assertEquals(120L, lifetimeSeconds);
+  }
+
+  @Test
+  void autoSelectsPrivateKeyJwtWhenOnlyAdvertisedAndKeypairConfigured() throws Exception {
+    KeyMaterial material = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setClientSecret(null);
+    body.setSigningCertificate(material.certificatePem());
+    body.setSigningPrivateKey(material.privateKeyPkcs8Pem());
+    saveProvider("corp", body);
+    idp.discoveryTokenAuthMethods = List.of("private_key_jwt");
+    idp.acceptedTokenAuthMethod = "private_key_jwt";
+    idp.clientAssertionPublicKey =
+        SamlSpSigner.parseX509Certificate(material.certificatePem()).getPublicKey();
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginResult result = service.completeLogin("corp", "good-code-1", start.state());
+
+    assertEquals("oidc-editor", result.userName());
+    assertTrue(idp.lastClientAssertionSignatureValid);
+    assertNull(idp.lastClientSecret);
+  }
+
+  @Test
+  void privateKeyJwtWithMismatchedSigningPairFailsClosedAtExchange() throws Exception {
+    KeyMaterial material = SsoSamlTestSupport.newKeyMaterial();
+    KeyMaterial other = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body = oidcBody(true, new ClaimRoleMapping("groups", "qa-editors", "Editor"));
+    body.setClientSecret(null);
+    body.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    body.setSigningCertificate(material.certificatePem());
+    // Key does not match the certificate: save-time presence checks pass, signing must not.
+    body.setSigningPrivateKey(other.privateKeyPkcs8Pem());
+    saveProvider("corp", body);
+    idp.acceptedTokenAuthMethod = "private_key_jwt";
+    idp.clientAssertionPublicKey =
+        SamlSpSigner.parseX509Certificate(material.certificatePem()).getPublicKey();
+
+    PSSsoLoginStart start = startWithMatchingNonce();
+    PSSsoLoginException ex =
+        assertThrows(
+            PSSsoLoginException.class,
+            () -> service.completeLogin("corp", "good-code-1", start.state()));
+    assertEquals(ErrorCode.CONFIG_ERROR, ex.getErrorCode());
+    assertNull(idp.lastClientAssertion, "no assertion may be sent with an unusable keypair");
   }
 
   @Test
@@ -1919,6 +2008,13 @@ class SsoOidcLoginServiceTest {
     volatile String lastClientSecret;
     volatile String lastAuthorizationHeader;
     volatile String lastRedirectUri;
+    // private_key_jwt (#9361): the public half of the client assertion signing keypair the
+    // mock IdP trusts, plus the last assertion it received and its verified claims.
+    volatile java.security.PublicKey clientAssertionPublicKey;
+    volatile String lastClientAssertion;
+    volatile String lastClientAssertionType;
+    volatile JWTClaimsSet lastClientAssertionClaims;
+    volatile boolean lastClientAssertionSignatureValid;
 
     MockIdp() throws Exception {
       signingKey = new RSAKeyGenerator(2048).keyID("kid-1").generate();
@@ -2011,7 +2107,48 @@ class SsoOidcLoginServiceTest {
       String authorization = exchange.getRequestHeaders().getFirst("Authorization");
       lastAuthorizationHeader = authorization;
       boolean clientAuthenticated;
-      if ("client_secret_basic".equals(acceptedTokenAuthMethod)) {
+      if ("private_key_jwt".equals(acceptedTokenAuthMethod)) {
+        // Strict RFC 7523 endpoint (#9361): a signed assertion is required; any shared-secret
+        // credential (body or header) is rejected.
+        lastClientSecret = params.get("client_secret");
+        lastClientAssertion = params.get("client_assertion");
+        lastClientAssertionType = params.get("client_assertion_type");
+        lastClientAssertionClaims = null;
+        lastClientAssertionSignatureValid = false;
+        clientAuthenticated = false;
+        if (lastClientAssertion != null
+            && authorization == null
+            && lastClientSecret == null
+            && CLIENT_ID.equals(params.get("client_id"))
+            && "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                .equals(lastClientAssertionType)
+            && clientAssertionPublicKey != null) {
+          try {
+            SignedJWT assertion = SignedJWT.parse(lastClientAssertion);
+            boolean signatureValid =
+                clientAssertionPublicKey instanceof java.security.interfaces.RSAPublicKey rsa
+                    ? assertion.verify(new RSASSAVerifier(rsa))
+                    : assertion.verify(
+                        new ECDSAVerifier(
+                            (java.security.interfaces.ECPublicKey) clientAssertionPublicKey));
+            lastClientAssertionSignatureValid = signatureValid;
+            JWTClaimsSet claims = assertion.getJWTClaimsSet();
+            lastClientAssertionClaims = claims;
+            clientAuthenticated =
+                signatureValid
+                    && CLIENT_ID.equals(claims.getIssuer())
+                    && CLIENT_ID.equals(claims.getSubject())
+                    && claims.getAudience() != null
+                    && claims.getAudience().contains(issuer + "/token")
+                    && claims.getJWTID() != null
+                    && !claims.getJWTID().isBlank()
+                    && claims.getExpirationTime() != null
+                    && claims.getIssueTime() != null;
+          } catch (Exception e) {
+            clientAuthenticated = false;
+          }
+        }
+      } else if ("client_secret_basic".equals(acceptedTokenAuthMethod)) {
         // Strict basic-only endpoint: body client credentials are rejected.
         boolean hasBodyCredentials =
             params.containsKey("client_secret") || params.containsKey("client_id");

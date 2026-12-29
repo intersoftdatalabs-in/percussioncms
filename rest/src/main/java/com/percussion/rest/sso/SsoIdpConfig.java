@@ -47,6 +47,13 @@ public class SsoIdpConfig {
   /** Token-endpoint client authentication via form-body {@code client_id}/{@code client_secret}. */
   public static final String TOKEN_AUTH_METHOD_CLIENT_SECRET_POST = "client_secret_post";
 
+  /**
+   * Token-endpoint client authentication via a signed JWT client assertion (RFC 7523 {@code
+   * private_key_jwt}, #9361): the SP signing keypair signs a short-lived assertion; no shared
+   * client secret is sent.
+   */
+  public static final String TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT = "private_key_jwt";
+
   /** SAML HTTP-Redirect binding ({@code urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect}). */
   public static final String SAML_BINDING_REDIRECT = "redirect";
 
@@ -406,8 +413,10 @@ public class SsoIdpConfig {
       description =
           "OIDC token-endpoint client authentication override: auto (default; selected from discovery"
               + " metadata, client_secret_post fallback when discovery is omitted or skipped),"
-              + " client_secret_basic, or client_secret_post. An explicit basic/post value wins over"
-              + " discovery, including when explicit endpoint overrides skip discovery (#9056).")
+              + " client_secret_basic, client_secret_post, or private_key_jwt (RFC 7523 signed"
+              + " client assertion using the configured SP signing keypair; no client secret is"
+              + " sent). An explicit non-auto value wins over discovery, including when explicit"
+              + " endpoint overrides skip discovery (#9056, #9361).")
   public String getTokenEndpointAuthMethod() {
     return tokenEndpointAuthMethod;
   }
@@ -419,7 +428,7 @@ public class SsoIdpConfig {
   @Schema(
       description =
           "Provenance of tokenEndpointAuthMethod (#9332): true when an administrator explicitly"
-              + " saved a basic/post override, false when the value comes from Automatic or an"
+              + " saved a non-auto override, false when the value comes from Automatic or an"
               + " OIDC discovery refresh. Echo back unchanged on save to preserve provenance;"
               + " when omitted, a non-auto method is treated as an explicit override.")
   public Boolean getTokenEndpointAuthMethodExplicit() {
@@ -747,7 +756,11 @@ public class SsoIdpConfig {
     return out;
   }
 
-  @Schema(description = "SP signing certificate presented to the IdP (public)")
+  @Schema(
+      description =
+          "SP signing certificate presented to the IdP (public; for OIDC private_key_jwt #9361"
+              + " this certificate's public key is registered with the IdP to verify client"
+              + " assertions)")
   public String getSigningCertificate() {
     return signingCertificate;
   }
@@ -758,7 +771,9 @@ public class SsoIdpConfig {
 
   @Schema(
       description =
-          "SP signing private key. Write-only: encrypted at rest, never returned. Blank on update keeps the stored key.")
+          "SP signing private key. Write-only: encrypted at rest, never returned. Blank on update"
+              + " keeps the stored key. For OIDC providers this key signs private_key_jwt client"
+              + " assertions (#9361); for SAML providers it signs AuthnRequests.")
   public String getSigningPrivateKey() {
     return signingPrivateKey;
   }

@@ -59,7 +59,8 @@ import org.xml.sax.InputSource;
  * taking the pin to 134 TUs, plus the 14 SAML protocol-option/staged-keypair keys under
  * #9317, taking the pin to 148 TUs, plus the 5 SAML metadata-refresh schedule keys under
  * #9364, taking the pin to 153 TUs, plus the 3 SAML stable-attribute/transient-NameID keys
- * under #9416, taking the pin to 156 TUs): every TU
+ * under #9416, taking the pin to 156 TUs, plus the 2 private_key_jwt keys under #9361, taking
+ * the pin to 158 TUs): every TU
  * in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
@@ -95,9 +96,10 @@ public class PSAdminSsoMessagesTmxParityTest {
    * dry-run-preview keys at #9241, +4 role-sync-mode keys at #9316, +9 OIDC discovery auto-import
    * keys at #9273, +6 OIDC authentication-policy keys at #9318, +14 SAML protocol-option/staged-keypair
    * keys at #9317, +5 SAML metadata-refresh schedule keys at #9364, +3 SAML
-   * stable-attribute/transient-NameID keys at #9416; 156 total).
+   * stable-attribute/transient-NameID keys at #9416, +2 private_key_jwt keys at #9361;
+   * 158 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 156;
+  private static final int EXPECTED_TOTAL_COUNT = 158;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

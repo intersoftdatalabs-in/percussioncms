@@ -26,11 +26,16 @@ export type SsoRoleSyncMode = "ADDITIVE" | "AUTHORITATIVE";
 /** SAML endpoint binding recorded by metadata import (#9219 follow-up); unset defaults to redirect. */
 export type SsoSamlBinding = "redirect" | "post";
 
-/** OIDC token-endpoint client authentication override (#9056); `auto` defers to discovery. */
+/**
+ * OIDC token-endpoint client authentication override (#9056, #9361); `auto` defers to discovery.
+ * `private_key_jwt` authenticates with a signed client assertion (SP signing keypair) instead of
+ * a shared client secret.
+ */
 export type SsoTokenEndpointAuthMethod =
   | "auto"
   | "client_secret_basic"
-  | "client_secret_post";
+  | "client_secret_post"
+  | "private_key_jwt";
 
 export interface ClaimRoleMapping {
   sourceClaim: string;
