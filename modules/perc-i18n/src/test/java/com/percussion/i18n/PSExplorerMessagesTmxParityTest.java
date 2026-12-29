@@ -1132,6 +1132,65 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
+   * Semantic copy-edits for issue #8487 (Codex review round-3 P2 findings): remaining takedown-flow
+   * ja/ru/uk/zh cells used delete-sense stems in summaries ("Folders are not taken down",
+   * "Not every selected item was taken down", "Nothing ... can be taken down", the
+   * ok/skipped/failed summary); zh/hi checkout cells used view/examine senses instead of the
+   * editing-reservation (checkout) sense established by sibling keys (zh 签出, hi चेक आउट, ja
+   * チェックアウト); and principal cells used headteacher/money senses (ja 校長名, zh 校长姓名, hi
+   * मूलधन) for the security-principal label. Each corrected segment uses the faithful stem from
+   * sibling keys in this file. TMX and cache updated together.
+   */
+  private static final Map<String, Map<String, String>> SEMANTIC_COPY_EDIT_8487_ROUND3 =
+      Map.ofEntries(
+          Map.entry("Add principal", Map.ofEntries(Map.entry("hi", "प्रिंसिपल जोड़ें"), Map.entry("uk", "Додати принципала"), Map.entry("zh-cn", "添加主体"), Map.entry("zh-tw", "添加主體"))),
+          Map.entry("Check out {count} selected items? Folders in the selection are not checked out.", Map.ofEntries(Map.entry("hi", "चयनित {count} आइटम चेक आउट करें? चयन में फ़ोल्डर चेक आउट नहीं किए गए हैं।"), Map.entry("ja-jp", "選択した {count} 個のアイテムをチェックアウトしますか?選択したフォルダーはチェックアウトされていません。"), Map.entry("zh-cn", "签出 {count} 个选定的项目？所选内容中的文件夹不会签出。"), Map.entry("zh-tw", "簽出 {count} 個選定的項目？所選內容中的文件夾不會簽出。"))),
+          Map.entry("Folders are not checked out: {names}", Map.ofEntries(Map.entry("hi", "फ़ोल्डर चेक आउट नहीं किए गए: {names}"))),
+          Map.entry("Folders are not taken down: {names}", Map.ofEntries(Map.entry("ja-jp", "フォルダーは公開停止されていません: {names}"), Map.entry("ru", "Папки не сняты с публикации: {names}"), Map.entry("uk", "Папки не знято з публікації: {names}"), Map.entry("zh-cn", "文件夹未下线：{names}"), Map.entry("zh-tw", "文件夾未下線：{names}"))),
+          Map.entry("Not every selected item was checked out. {detail}", Map.ofEntries(Map.entry("hi", "प्रत्येक चयनित आइटम चेक आउट नहीं किया गया. {detail}"))),
+          Map.entry("Not every selected item was taken down. {detail}", Map.ofEntries(Map.entry("ja-jp", "選択されたすべてのアイテムが公開停止されたわけではありません。 {detail}"), Map.entry("ru", "Не все выбранные элементы были сняты с публикации. {detail}"), Map.entry("uk", "Не кожен вибраний елемент було знято з публікації. {detail}"), Map.entry("zh-cn", "并非所有选定的项目都已下线。 {detail}"), Map.entry("zh-tw", "並非所有選定的項目都已下線。 {detail}"))),
+          Map.entry("Nothing in the selection can be checked out. Folders are not checked out.", Map.ofEntries(Map.entry("hi", "चयन में कुछ भी चेक आउट नहीं किया जा सकता. फ़ोल्डर चेक आउट नहीं किए गए हैं।"), Map.entry("zh-cn", "选择中的任何内容都无法签出。文件夹未签出。"), Map.entry("zh-tw", "選擇中的任何內容都無法簽出。文件夾未簽出。"))),
+          Map.entry("Nothing in the selection can be taken down. Folders are not taken down.", Map.ofEntries(Map.entry("ja-jp", "選択内容を公開停止することはできません。フォルダーは公開停止されません。"), Map.entry("ru", "Ничего из подборки нельзя снять с публикации. Папки не снимаются с публикации."), Map.entry("uk", "Нічого з виділеного не можна зняти з публікації. Папки не знімаються з публікації."), Map.entry("zh-cn", "选择中的任何内容都不能下线。文件夹不会被下线。"), Map.entry("zh-tw", "選擇中的任何內容都不能下線。文件夾不會被下線。"))),
+          Map.entry("Principal name", Map.ofEntries(Map.entry("ja-jp", "プリンシパル名"), Map.entry("zh-cn", "主体名称"), Map.entry("zh-tw", "主體名稱"))),
+          Map.entry("You are not allowed to check out this item", Map.ofEntries(Map.entry("hi", "आपको इस आइटम को चेक आउट करने की अनुमति नहीं है"), Map.entry("zh-cn", "您无权签出该项目"), Map.entry("zh-tw", "您無權簽出該項目"))),
+          Map.entry("{ok} taken down, {skipped} skipped, {failed} failed.", Map.ofEntries(Map.entry("ja-jp", "{ok} は公開停止されました、{skipped} はスキップされました、{failed} は失敗しました。"), Map.entry("ru", "{ok} снято с публикации, {skipped} пропущено, {failed} не удалось."), Map.entry("uk", "{ok} знято з публікації, {skipped} пропущено, {failed} не вдалося."), Map.entry("zh-cn", "{ok} 已下线，{skipped} 已跳过，{failed} 失败。"), Map.entry("zh-tw", "{ok} 已下線，{skipped} 已跳過，{failed} 失敗。"))));
+
+  @Test
+  public void semanticCopyEdit8487Round3_usesCorrectSense() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND3.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "CmsUi.tmx #8487 round-3 semantic copy-edit regressed: " + offenders);
+  }
+
+  @Test
+  public void semanticCopyEdit8487Round3Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND3.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8487 round-3 semantic copy-edit: " + offenders);
+  }
+
+  /**
    * Review-driven copy-edit for issue #8514 (follow-up to #8502 batch-A nit): the machine
    * translation for {@code perc.ui.explorer@Use Rename Site to rename a site. Folder Rename does
    * not rename sites.} left the English UI action label "Folder Rename" in the {@code fr}, {@code
