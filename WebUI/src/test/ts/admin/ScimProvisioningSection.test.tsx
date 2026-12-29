@@ -45,6 +45,17 @@ function token(overrides: Partial<ScimTokenSummary> = {}): ScimTokenSummary {
   };
 }
 
+/** Creates the mocked "tok-new" token via the UI and waits for its shown-once field. */
+async function createFreshToken(): Promise<void> {
+  fireEvent.change(await screen.findByTestId("scim-token-name"), {
+    target: { value: "Entra provisioner" },
+  });
+  fireEvent.click(screen.getByTestId("scim-scope-users-read"));
+  fireEvent.click(screen.getByTestId("scim-generate-token"));
+  const value = await screen.findByTestId("scim-fresh-token-value");
+  expect((value as HTMLInputElement).value).toBe("fresh-plaintext-token");
+}
+
 function sampleConfig(overrides: Partial<ScimAdminConfig> = {}): ScimAdminConfig {
   return {
     enabled: false,
@@ -233,6 +244,68 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
 
     await waitFor(() => expect(api.revokeScimToken).toHaveBeenCalledWith("tok1"));
     expect(api.revokeScimToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the shown-once plaintext when the just-created token is revoked", async () => {
+    vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(
+      sampleConfig({
+        tokens: [
+          token({
+            id: "tok-new",
+            name: "Entra provisioner",
+            scopes: ["users:read"],
+            createdAt: "2026-01-02T00:00:00Z",
+          }),
+          token(),
+        ],
+      }),
+    );
+    render(<ScimProvisioningSection />);
+    await createFreshToken();
+
+    fireEvent.click(screen.getByTestId("scim-revoke-token-tok-new"));
+    fireEvent.click(screen.getByTestId("scim-revoke-confirm-tok-new"));
+
+    await waitFor(() => expect(api.revokeScimToken).toHaveBeenCalledWith("tok-new"));
+    // Wait for the post-revoke reload to settle (table back, loading gone) before asserting
+    // absence, so the field being hidden during loading cannot false-pass.
+    await waitFor(() => {
+      expect(screen.queryByTestId("scim-loading")).toBeNull();
+      expect(screen.getByTestId("scim-token-table")).toBeDefined();
+      expect(screen.queryByTestId("scim-fresh-token-value")).toBeNull();
+    });
+    expect(screen.queryByTestId("scim-fresh-token")).toBeNull();
+    expect(document.body.textContent).not.toContain("fresh-plaintext-token");
+  });
+
+  it("keeps the shown-once plaintext when a different token is revoked", async () => {
+    vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(
+      sampleConfig({
+        tokens: [
+          token({
+            id: "tok-new",
+            name: "Entra provisioner",
+            scopes: ["users:read"],
+            createdAt: "2026-01-02T00:00:00Z",
+          }),
+          token(),
+        ],
+      }),
+    );
+    render(<ScimProvisioningSection />);
+    await createFreshToken();
+
+    fireEvent.click(screen.getByTestId("scim-revoke-token-tok1"));
+    fireEvent.click(screen.getByTestId("scim-revoke-confirm-tok1"));
+
+    await waitFor(() => expect(api.revokeScimToken).toHaveBeenCalledWith("tok1"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("scim-loading")).toBeNull();
+      expect(screen.getByTestId("scim-token-table")).toBeDefined();
+      expect((screen.getByTestId("scim-fresh-token-value") as HTMLInputElement).value).toBe(
+        "fresh-plaintext-token",
+      );
+    });
   });
 
   it("cancels a pending revocation", async () => {

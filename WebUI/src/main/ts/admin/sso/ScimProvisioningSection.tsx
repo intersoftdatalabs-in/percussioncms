@@ -76,6 +76,9 @@ export const ScimProvisioningSection: React.FC = () => {
   const [saving, setSaving] = useState<boolean>(false);
   const [pendingRevokeId, setPendingRevokeId] = useState<string | null>(null);
   const [freshToken, setFreshToken] = useState<string | null>(null);
+  // Id of the token whose plaintext is in freshToken, so revoking that same token clears the
+  // shown-once field; revoking any other token leaves a still-valid fresh token untouched.
+  const [freshTokenId, setFreshTokenId] = useState<string | null>(null);
   const [tokenNameDraft, setTokenNameDraft] = useState<string>("");
   const [selectedScopes, setSelectedScopes] = useState<string[]>([]);
   const [expiresInDaysDraft, setExpiresInDaysDraft] = useState<string>("");
@@ -180,6 +183,7 @@ export const ScimProvisioningSection: React.FC = () => {
     try {
       const issued = await createScimToken({ name, scopes, expiresInDays });
       setFreshToken(issued.token);
+      setFreshTokenId(issued.tokenId ?? null);
       setTokenNameDraft("");
       setSelectedScopes([]);
       setExpiresInDaysDraft("");
@@ -198,6 +202,10 @@ export const ScimProvisioningSection: React.FC = () => {
     setNotice(null);
     try {
       await revokeScimToken(tokenId);
+      if (freshTokenId !== null && tokenId === freshTokenId) {
+        setFreshToken(null);
+        setFreshTokenId(null);
+      }
       setPendingRevokeId(null);
       setNotice(message(ADMIN_MSG.SCIM_TOKEN_REVOKED));
       await load();
