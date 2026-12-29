@@ -1980,6 +1980,71 @@ class ScimProvisioningAdaptorTest {
   }
 
   @Test
+  void patchManagerRefPathIsCaseInsensitive() {
+    createUserWithEnterprise("carol", fullEnterprise());
+
+    // SCIM attribute names are case-insensitive: manager.$REF must apply like manager.$ref.
+    ScimUser patched =
+        adaptor.patchUser(
+            "carol",
+            List.of(
+                patchOp("replace", "manager.$REF", "https://example.com/scim/v2/Users/alice")));
+    assertEquals(
+        "https://example.com/scim/v2/Users/alice", patched.getEnterpriseUser().getManager().getRef());
+    assertEquals("bob", patched.getEnterpriseUser().getManager().getValue());
+    assertEquals("Bob Boss", patched.getEnterpriseUser().getManager().getDisplayName());
+
+    // Schema-qualified mixed-case form resolves the same sub-attribute.
+    patched =
+        adaptor.patchUser(
+            "carol",
+            List.of(
+                patchOp(
+                    "replace",
+                    ScimEnterpriseUser.SCHEMA + ":manager.$Ref",
+                    "https://example.com/scim/v2/Users/dave")));
+    assertEquals(
+        "https://example.com/scim/v2/Users/dave", patched.getEnterpriseUser().getManager().getRef());
+    assertEquals("bob", patched.getEnterpriseUser().getManager().getValue());
+  }
+
+  @Test
+  void patchManagerNullValueClearsManager() {
+    createUserWithEnterprise("carol", fullEnterprise());
+
+    // Whole-manager replace with null clears the optional manager, keeping sibling attributes.
+    ScimUser patched =
+        adaptor.patchUser("carol", List.of(patchOp("replace", "manager", null)));
+    assertNull(patched.getEnterpriseUser().getManager());
+    assertEquals("Engineering", patched.getEnterpriseUser().getDepartment());
+
+    // Recreate, then clear via a whole-extension add body carrying manager:null.
+    patched =
+        adaptor.patchUser(
+            "carol", List.of(patchOp("replace", "manager", Map.of("value", "bob"))));
+    assertEquals("bob", patched.getEnterpriseUser().getManager().getValue());
+    Map<String, Object> extensionWithNullManager = new LinkedHashMap<>();
+    extensionWithNullManager.put("manager", null);
+    patched =
+        adaptor.patchUser(
+            "carol", List.of(patchOp("add", ScimEnterpriseUser.SCHEMA, extensionWithNullManager)));
+    assertNull(patched.getEnterpriseUser().getManager());
+    assertEquals("Engineering", patched.getEnterpriseUser().getDepartment());
+
+    // Recreate, then clear via a pathless body carrying manager:null.
+    patched =
+        adaptor.patchUser(
+            "carol", List.of(patchOp("replace", "manager", Map.of("value", "bob"))));
+    assertEquals("bob", patched.getEnterpriseUser().getManager().getValue());
+    Map<String, Object> pathlessNullManager = new LinkedHashMap<>();
+    pathlessNullManager.put("manager", null);
+    patched =
+        adaptor.patchUser("carol", List.of(patchOp("replace", null, pathlessNullManager)));
+    assertNull(patched.getEnterpriseUser().getManager());
+    assertEquals("Engineering", patched.getEnterpriseUser().getDepartment());
+  }
+
+  @Test
   void patchWholeEnterpriseExtensionByUrnPathAndPathlessKey() {
     createUserWithEnterprise("carol", fullEnterprise());
 

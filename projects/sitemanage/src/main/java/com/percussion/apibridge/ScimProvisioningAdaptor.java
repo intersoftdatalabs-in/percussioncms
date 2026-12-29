@@ -812,7 +812,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     if (!SIMPLE_ATTRIBUTE.matcher(base).matches()
         || (sub != null
             && !SIMPLE_ATTRIBUTE.matcher(sub).matches()
-            && !"$ref".equals(sub))) {
+            && !"$ref".equalsIgnoreCase(sub))) {
       throw ScimException.invalidPath("Invalid PATCH path: " + path);
     }
     return new PatchTarget(
@@ -1112,9 +1112,14 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   /**
    * Parse a whole {@code manager} PATCH value (object or bare string). When {@code base} is
    * non-null its sub-attributes seed the result (whole-extension {@code add} merge); otherwise the
-   * value replaces wholesale.
+   * value replaces wholesale. A {@code null} value clears the manager ({@code null}, matching how
+   * {@link #requireScalarString} clears scalars), so {@code replace manager} with a null value —
+   * directly or inside a whole-extension body — removes the optional manager instead of failing.
    */
   private static ScimEnterpriseManager parseManagerPatchValue(Object value, ScimEnterpriseManager base) {
+    if (value == null) {
+      return null;
+    }
     if (value instanceof String text) {
       String trimmed = ScimResourceMetadataStore.normalizeText(text);
       if (trimmed == null) {
