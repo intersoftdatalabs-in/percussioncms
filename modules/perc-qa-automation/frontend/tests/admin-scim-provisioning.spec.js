@@ -190,6 +190,9 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     await expect(reloadedRow.locator('[data-testid^="scim-revoke-prompt-"]')).toContainText(
       tokenName,
     );
+    await expect(reloadedRow.locator('[data-testid^="scim-revoke-prompt-"]')).toContainText(
+      "Identity providers still using it will fail with 401.",
+    );
     await reloadedRow.locator('[data-testid^="scim-revoke-confirm-"]').click();
     await expect(page.locator("tbody tr", { hasText: tokenName })).toHaveCount(0, {
       timeout: 15_000,

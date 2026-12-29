@@ -224,8 +224,10 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
 
     fireEvent.click(await screen.findByTestId("scim-revoke-token-tok1"));
     expect(api.revokeScimToken).not.toHaveBeenCalled();
-    expect((await screen.findByTestId("scim-revoke-prompt-tok1")).textContent).toContain(
-      "Okta connector",
+    // Exact CmsUi.tmx en-us wording: pins SCIM_REVOKE_NAMED_PROMPT to its cataloged TMX key
+    // (perc.ui.admin.scim@Revoke token {0}? Identity providers still using it will fail with 401.)
+    expect((await screen.findByTestId("scim-revoke-prompt-tok1")).textContent).toBe(
+      "Revoke token Okta connector? Identity providers still using it will fail with 401.",
     );
     fireEvent.click(screen.getByTestId("scim-revoke-confirm-tok1"));
 

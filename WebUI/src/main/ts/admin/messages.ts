@@ -772,7 +772,7 @@ export const ADMIN_MSG = {
   SCIM_NAME_REQUIRED: "perc.ui.admin.scim@Token name is required.",
   SCIM_SCOPE_REQUIRED: "perc.ui.admin.scim@Select at least one scope.",
   SCIM_REVOKE_NAMED_PROMPT:
-    "perc.ui.admin.scim@Revoke token {0}? Provisioning clients using it will fail with 401.",
+    "perc.ui.admin.scim@Revoke token {0}? Identity providers still using it will fail with 401.",
 
   /** Configuration catalog tab & browser (#9029 Slice 1, read-only Server/JVM domain) */
   TAB_CONFIGURATION: "perc.ui.admin.configcatalog@Configuration",

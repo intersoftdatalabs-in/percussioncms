@@ -1174,7 +1174,9 @@ endpoint URLs into the IdP, and enable provisioning.
 named tokens (a single `tokenHash`, optional expiry, and the #9239 `previousTokenHash` overlap
 slot) are migrated on load into named full-scope entries (`Legacy token` and, when present,
 `Legacy previous token` whose expiry is the overlap deadline), so existing integrations keep
-working until the administrator revokes or replaces them. The next configuration write persists
+working until the administrator revokes or replaces them. A `previousTokenHash` without an
+overlap deadline is not migrated: under the legacy format it never authenticated, so it is
+dropped rather than upgraded to a permanent token. The next configuration write persists
 the named `tokens` format.
 
 **Deprovisioning.** Setting `active=false` (PUT/PATCH) records the user as deactivated in

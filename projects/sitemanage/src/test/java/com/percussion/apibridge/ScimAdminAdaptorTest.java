@@ -296,6 +296,41 @@ class ScimAdminAdaptorTest {
   }
 
   @Test
+  void legacyOverlapTokenWithoutExpiryIsNotMigrated() throws Exception {
+    // Pre-#9366 authentication rejected a previous token without an explicit
+    // previousTokenExpiresAt; migration must not upgrade it to a permanent full-scope token.
+    String legacy =
+        "{\"enabled\":true,\"tokenHash\":\""
+            + ScimConfigStore.sha256Hex("new-token")
+            + "\",\"tokenCreatedAt\":\"2025-01-01T00:00:00Z\","
+            + "\"previousTokenHash\":\""
+            + ScimConfigStore.sha256Hex("old-token")
+            + "\"}";
+    Files.writeString(registryFile.get(), legacy, StandardCharsets.UTF_8);
+
+    ScimConfigStore.Config loaded = store.load();
+    assertEquals(1, loaded.tokens().size());
+    assertEquals(ScimConfigStore.LEGACY_TOKEN_ID, loaded.tokens().get(0).id());
+    assertFalse(store.tokenMatches("old-token", T0));
+    assertFalse(store.tokenMatches("old-token", T0.plus(Duration.ofDays(3650))));
+    // The primary slot keeps its legacy no-expiry semantics.
+    assertTrue(store.tokenMatches("new-token", T0.plus(Duration.ofDays(3650))));
+    assertEquals(1, adaptor.getConfig().getTokens().size());
+
+    // A blank previous expiry is rejected the same way via the legacy Config shape.
+    ScimConfigStore.Config blankExpiry =
+        new ScimConfigStore.Config(
+            true,
+            ScimConfigStore.sha256Hex("new-token"),
+            "2025-01-01T00:00:00Z",
+            null,
+            ScimConfigStore.sha256Hex("old-token"),
+            " ");
+    assertEquals(1, blankExpiry.tokens().size());
+    assertEquals(ScimConfigStore.LEGACY_TOKEN_ID, blankExpiry.tokens().get(0).id());
+  }
+
+  @Test
   void tokenWithExpiryIsRejectedAtAndAfterExpiryBoundary() {
     AtomicReference<Instant> clock = new AtomicReference<>(T0);
     ScimAdminAdaptor timed = clockedAdaptor(clock);

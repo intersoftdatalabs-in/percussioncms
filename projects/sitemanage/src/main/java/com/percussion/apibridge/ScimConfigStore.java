@@ -55,7 +55,10 @@ import tools.jackson.databind.node.ObjectNode;
  * previousTokenHash}/{@code previousTokenExpiresAt} overlap slot) loads as one or two named
  * tokens using the full scope set, so existing single-token deployments keep authenticating
  * until an administrator creates named tokens or revokes the migrated entry. The next save
- * writes the new {@code tokens} array format.
+ * writes the new {@code tokens} array format. The previous overlap slot migrates only when it
+ * carries an explicit {@code previousTokenExpiresAt}: pre-#9366 authentication rejected an
+ * expiry-less previous token outright, so migrating one would silently upgrade a dead grace
+ * credential into a permanent full-scope token (fail-open).
  */
 final class ScimConfigStore {
 
@@ -132,7 +135,8 @@ final class ScimConfigStore {
 
     /**
      * Legacy expiry/overlap shape (#9239 file/fixtures): maps the primary and previous overlap
-     * slot into two expiring full-scope tokens for backward-compatible authentication tests.
+     * slot into two expiring full-scope tokens for backward-compatible authentication tests. A
+     * previous token without an explicit expiry is not migrated (see {@link #legacyTokens}).
      */
     Config(
         boolean enabled,
@@ -169,7 +173,14 @@ final class ScimConfigStore {
                 tokenExpiresAt,
                 null));
       }
-      if (previousTokenHashHex != null && !previousTokenHashHex.isBlank()) {
+      // The previous overlap slot required an explicit grace deadline before #9366
+      // (previousTokenExpiresAt != null); an expiry-less or blank-expiry previous token never
+      // authenticated. Skip it instead of migrating it into a permanent full-scope token.
+      // The primary slot keeps the legacy semantics above: a null expiry never expires.
+      if (previousTokenHashHex != null
+          && !previousTokenHashHex.isBlank()
+          && previousTokenExpiresAt != null
+          && !previousTokenExpiresAt.isBlank()) {
         migrated.add(
             new Token(
                 LEGACY_PREVIOUS_TOKEN_ID,
