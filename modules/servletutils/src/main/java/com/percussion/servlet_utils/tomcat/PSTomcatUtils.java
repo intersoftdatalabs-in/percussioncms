@@ -142,11 +142,9 @@ public class PSTomcatUtils {
       // document; copy its root element into newDoc before appending
       // (appending the foreign Document/Element throws DOMException
       // WRONG_DOCUMENT_ERR). Same fix as PSAbstractXmlConnectors (#9247).
-      // Pass the connector's own (field-updated) properties: the no-arg
-      // toXml() serializes a static map holding only the bind address, so
-      // port/protocol/etc. would be lost on save (utils root cause tracked
-      // as a residual of #9249).
-      Document connectorDoc = ((PSTomcatConnector) connector).toXml(connector.getProperties());
+      // The no-arg toXml() serializes the connector's own field-updated
+      // properties (#9305 root-cause fix in modules/utils).
+      Document connectorDoc = ((PSTomcatConnector) connector).toXml();
       PSXmlDocumentBuilder.copyTree(newDoc, newServiceEl, connectorDoc.getDocumentElement(), true);
     }
 
