@@ -47,3 +47,35 @@ No actionable defects were found. Added translations preserve placeholders and m
 - `PSExplorerMessagesTmxParityTest` pin extended 180 -> 240 keys.
 - Full module suite (`cd modules/perc-i18n && ../../mvnw package`, JDK 25): Tests run: 349, Failures: 2, Errors: 0. Both failures proven baseline-on-main and deduped to open sibling PRs, not fixed here: `PSDesignArchitectureMessagesTmxParityTest` (read-only hint key absent at base; PR #9183) and `PSZhTwTraditionalTmxTest` (DeveloperUi.tmx `perc.ui.developer@Catalog...` identical zh-cn/zh-tw seg at origin/main; PR #9180). All other 347 tests pass, including `PSExplorerMessagesTmxParityTest` batch-B pin, `PSTmxCatalogIntegrityTest`, `PSCrossNamespaceVariantTmxParityTest`, and cache-agreement tests.
 - Remaining explorer missing after slice 4: ar 812, bn 859, he 812, hi 845, ja-jp 812, ru 811, te 857, uk 812, zh-cn 812, zh-tw 816. Issue stays open with these counts.
+# Issue #8487 final batch-B slice — Erlang pre-push review
+
+Branch `fix/issue-8487-explorer-batch-b-i18n` vs `origin/main`. Work seat model `muse-ember-1.1` ran the review itself via the skill CLI (no nested subagent, no Ollama), per night-issue-prs Work contract.
+
+## mkd-code-review (machine-only, gate advisory)
+
+## Summary
+
+Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
+
+## Scope
+
+- Base: origin/main
+- Head: HEAD
+- Files: 3 analyzed
+- Persona: erlang 0.1.1
+- Persona source: ~/.local/share/mkd/agents/erlang
+
+## Recommendation
+
+approve
+
+## Gate
+
+- Blocking bugs: 0
+- May commit/push: yes
+
+## Issues
+
+_No issues._
+
+LLM stage skipped by `--machine-only` per operator direction (no local Ollama); the independent LLM review follows after Codex/agy runs.

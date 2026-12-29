@@ -1007,6 +1007,70 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
+   * Copy-edits for issue #8487 (Codex review P2 findings on the final batch-B slice): the bulk
+   * take-down ja/ru/uk/zh cells shipped delete-sense stems instead of the product sense
+   * (unpublish / remove from the live site, cf. the i18n_glossary.py takedown terms); each
+   * corrected segment uses the stem established by sibling takedown keys in this file (ja-jp
+   * 公開停止, ru снять с публикации, uk зняти з публікації, zh-cn 下线 with zh-tw 下線 derived via
+   * OpenCC s2tw). The six zh-tw-only entries align the explorer segments to the shared-cache
+   * Taiwan lexemes already serving the other namespaces that share these English strings, so
+   * TMX and cache agree for every pinned cell.
+   */
+  private static final Map<String, Map<String, String>> TAKEDOWN_COPY_EDIT_8487 =
+      Map.ofEntries(
+          Map.entry("Cannot take down {name}: checked out to {user}", Map.ofEntries(Map.entry("ja-jp", "{name} を公開停止できません: {user} にチェックアウトしました"), Map.entry("ru", "Невозможно снять {name} с публикации: выдано пользователю {user}"), Map.entry("uk", "Неможливо зняти {name} з публікації: оформлено на {user}"), Map.entry("zh-cn", "无法下线 {name}：已签出至 {user}"), Map.entry("zh-tw", "無法下線 {name}：已簽出至 {user}"))),
+          Map.entry("Create site", Map.ofEntries(Map.entry("zh-tw", "建立站點"))),
+          Map.entry("Created", Map.ofEntries(Map.entry("zh-tw", "已建立"))),
+          Map.entry("Inbox", Map.ofEntries(Map.entry("zh-tw", "收件匣"))),
+          Map.entry("Item type", Map.ofEntries(Map.entry("zh-tw", "項目型別"))),
+          Map.entry("Items to take down:", Map.ofEntries(Map.entry("ja-jp", "公開停止するアイテム:"), Map.entry("ru", "Элементы, которые нужно снять с публикации:"), Map.entry("uk", "Елементи для зняття з публікації:"), Map.entry("zh-cn", "需要下线的物品："), Map.entry("zh-tw", "需要下線的物品："))),
+          Map.entry("Search name", Map.ofEntries(Map.entry("zh-tw", "搜尋名稱"))),
+          Map.entry("Server", Map.ofEntries(Map.entry("zh-tw", "伺服器"))),
+          Map.entry("Take down cancelled — nothing was taken down.", Map.ofEntries(Map.entry("ja-jp", "公開停止はキャンセルされました — 何も公開停止されませんでした。"), Map.entry("ru", "Снятие с публикации отменено — ничего не было снято с публикации."), Map.entry("zh-cn", "下线已取消——没有任何内容被下线。"), Map.entry("zh-tw", "下線已取消——沒有任何內容被下線。"))),
+          Map.entry("Take down failed: {detail}", Map.ofEntries(Map.entry("ja-jp", "公開停止に失敗しました: {detail}"), Map.entry("ru", "Не удалось снять с публикации: {detail}"), Map.entry("uk", "Не вдалося зняти з публікації: {detail}"), Map.entry("zh-cn", "下线失败：{detail}"), Map.entry("zh-tw", "下線失敗：{detail}"))),
+          Map.entry("Take down results", Map.ofEntries(Map.entry("ja-jp", "公開停止の結果"), Map.entry("ru", "Результаты снятия с публикации"), Map.entry("uk", "Результати зняття з публікації"), Map.entry("zh-cn", "下线结果"), Map.entry("zh-tw", "下線結果"))),
+          Map.entry("Take down selected items", Map.ofEntries(Map.entry("ja-jp", "選択したアイテムを公開停止する"), Map.entry("ru", "Снять выбранные элементы с публикации"), Map.entry("zh-cn", "下线选定的项目"), Map.entry("zh-tw", "下線選定的項目"))),
+          Map.entry("Take down {count} items", Map.ofEntries(Map.entry("ja-jp", "{count} 個のアイテムを公開停止する"), Map.entry("ru", "Снять {count} элементов с публикации"), Map.entry("zh-cn", "下线 {count} 件物品"), Map.entry("zh-tw", "下線 {count} 件物品"))),
+          Map.entry("Take down {count} selected items from their sites? Folders in the selection are not taken down.", Map.ofEntries(Map.entry("ja-jp", "選択した {count} 個のアイテムをサイトから公開停止しますか?選択したフォルダーは公開停止されません。"), Map.entry("ru", "Снять выбранные элементы ({count}) с их сайтов? Папки в подборке не снимаются с публикации."), Map.entry("uk", "Зняти {count} вибраних елементів із їхніх сайтів? Папки у виділенні не знімаються."), Map.entry("zh-cn", "从其网站上下线 {count} 个选定的项目？所选文件夹不会被下线。"), Map.entry("zh-tw", "從其網站上下線 {count} 個選定的項目？所選文件夾不會被下線。"))),
+          Map.entry("Takedown failed", Map.ofEntries(Map.entry("ja-jp", "公開停止に失敗しました"), Map.entry("ru", "Не удалось снять с публикации"), Map.entry("uk", "Не вдалося зняти з публікації"), Map.entry("zh-cn", "下线失败"), Map.entry("zh-tw", "下線失敗"))));
+
+  @Test
+  public void takedownCopyEdit8487_usesUnpublishSense() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : TAKEDOWN_COPY_EDIT_8487.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(), offenders, "CmsUi.tmx #8487 takedown copy-edit wording regressed: " + offenders);
+  }
+
+  /**
+   * Guards the #7116 invariant for the #8487 takedown copy-edits: each corrected segment's
+   * shared-cache entry (sha256(target + "\0" + source)) must match the shipped TMX, otherwise
+   * a pipeline re-run would write the delete-sense rendering back over the copy-edit.
+   */
+  @Test
+  public void takedownCopyEdit8487Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : TAKEDOWN_COPY_EDIT_8487.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8487 takedown copy-edit: " + offenders);
+  }
+
+  /**
    * Review-driven copy-edit for issue #8514 (follow-up to #8502 batch-A nit): the machine
    * translation for {@code perc.ui.explorer@Use Rename Site to rename a site. Folder Rename does
    * not rename sites.} left the English UI action label "Folder Rename" in the {@code fr}, {@code
