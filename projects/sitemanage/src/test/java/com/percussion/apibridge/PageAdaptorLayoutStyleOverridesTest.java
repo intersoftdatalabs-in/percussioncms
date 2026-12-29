@@ -109,6 +109,7 @@ class PageAdaptorLayoutStyleOverridesTest {
   private IPSWidgetService widgetService;
   private IPSItemWorkflowService itemWorkflowService;
   private IPSAssetService assetService;
+  private com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService widgetAssetService;
   private IPSIdMapper idMapper;
   private IPSSiteDataService siteDataService;
   private PageAdaptor adaptor;
@@ -124,8 +125,7 @@ class PageAdaptorLayoutStyleOverridesTest {
     wfHelper = mock(IPSWorkflowHelper.class);
     IPSContentItemDao contentItemDao = mock(IPSContentItemDao.class);
     widgetService = mock(IPSWidgetService.class);
-    IPSWidgetAssetRelationshipService widgetAssetService =
-        mock(IPSWidgetAssetRelationshipService.class);
+    widgetAssetService = mock(IPSWidgetAssetRelationshipService.class);
     IPSNameGenerator nameGenerator = mock(IPSNameGenerator.class);
     itemWorkflowService = mock(IPSItemWorkflowService.class);
     assetService = mock(IPSAssetService.class);
@@ -827,6 +827,54 @@ class PageAdaptorLayoutStyleOverridesTest {
     verify(assetService, times(1)).createAssetWidgetRelationship(rel.capture());
     assertEquals(999L, rel.getValue().getWidgetId());
     assertEquals("66-101-3", rel.getValue().getAssetId());
+  }
+
+  @Test
+  void updatePageLayoutStyleOverrides_relocationRenameSyncsAssetRelationshipName()
+      throws Exception {
+    // #9370 Codex r6: renaming a relocated widget must sync its named
+    // asset relationship (PDU_WIDGET_NAME) or the by-name content
+    // finder loses the moved widget's content.
+    PSPage page = newPage(null, twoRegionBranches());
+    page.getRegionBranches().getRegion("sidebar").getWidgetItems().get(0).setName("Hero");
+    stubAssigneeEditablePage(page);
+    stubSaveEcho();
+
+    PSRelationship rel = mock(PSRelationship.class);
+    PSRelationshipConfig relConfig = mock(PSRelationshipConfig.class);
+    when(relConfig.getName()).thenReturn("LocalContent");
+    when(rel.getConfig()).thenReturn(relConfig);
+    when(rel.getId()).thenReturn(77);
+    when(rel.getDependent())
+        .thenReturn(mock(com.percussion.design.objectstore.PSLocator.class));
+    when(idMapper.getString(any(com.percussion.design.objectstore.PSLocator.class)))
+        .thenReturn("55-101-3");
+
+    PageLayoutStyleOverrides request =
+        overridesWithBody(
+            namedRegion("main"),
+            namedRegion(
+                "sidebar",
+                overrideWidget("200", "Hero", WIDGET_DEF),
+                overrideWidget("100", "Hero 2", WIDGET_DEF)));
+
+    MockedStatic<PSPreviewPageUtils> preview = mockStatic(PSPreviewPageUtils.class);
+    preview
+        .when(() -> PSPreviewPageUtils.getUsedPageAssets(any(PSPage.class), any(PSTemplate.class)))
+        .thenReturn(Map.of("100", rel));
+    preview
+        .when(() -> PSPreviewPageUtils.getEmptyTemplateWidgets(any(PSTemplate.class)))
+        .thenReturn(Set.of());
+    try (preview) {
+      adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request);
+    }
+
+    ArgumentCaptor<PSAssetWidgetRelationship> captor =
+        ArgumentCaptor.forClass(PSAssetWidgetRelationship.class);
+    verify(widgetAssetService, times(1)).updateAssetWidgetRelationship(captor.capture());
+    assertEquals(77, captor.getValue().getRelationshipId());
+    assertEquals("Hero 2", captor.getValue().getWidgetInstanceName().orElse(null));
+    assertEquals("55-101-3", captor.getValue().getAssetId());
   }
 
   @Test

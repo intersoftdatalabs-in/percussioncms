@@ -327,8 +327,17 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     return page;
   }
 
-  private boolean updateRegionInfo(Page page, PSPage psPage, PSTemplate template)
+  /** Outcome of {@link #updateRegionInfo}: whether the page changed, plus relocated-widget
+   * renames ({@code [widgetId, newName]} entries) whose asset relationships must be synced
+   * after the page save (#9370). */
+  private static final class RegionUpdateOutcome {
+    boolean changed;
+    final List<String[]> renames = new ArrayList<>();
+  }
+
+  private RegionUpdateOutcome updateRegionInfo(Page page, PSPage psPage, PSTemplate template)
       throws PSDataServiceException {
+    RegionUpdateOutcome outcome = new RegionUpdateOutcome();
     boolean savePage = false;
 
     PSAbstractMergedRegionTree tree =
@@ -336,7 +345,7 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
     Collection<Region> updateRegions = ApiUtils.orEmpty(page.getBody());
     if (CollectionUtils.isEmpty(updateRegions)) {
-      return false;
+      return outcome;
     }
 
     Map<String, PSMergedRegion> regionMap = tree.getMergedRegionMap();
@@ -427,6 +436,11 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
                 // (#9370): reusing the instance without its submitted
                 // name would leave a duplicate name in the destination.
                 if (StringUtils.isNotBlank(updateWidget.getName())) {
+                  String oldName = relocated.getName().orElse("");
+                  if (!oldName.equals(updateWidget.getName())) {
+                    outcome.renames.add(
+                        new String[] {updateWidget.getId(), updateWidget.getName()});
+                  }
                   relocated.setName(updateWidget.getName());
                 }
                 relocations.add(
@@ -525,7 +539,8 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       }
     }
 
-    return savePage;
+    outcome.changed = savePage;
+    return outcome;
   }
 
   private void getRegionInfo(URI baseUri, Page page, PSPage psPage, PSTemplate template)
@@ -1110,13 +1125,55 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
    * @param page
    * @param template
    */
+  /**
+   * Keeps named asset relationships in sync when a relocated widget was renamed (#9370):
+   * the content finder matches relationships by widget name, so a stale {@code
+   * PDU_WIDGET_NAME} would orphan the moved widget's content.
+   */
+  private void syncRelocatedWidgetRelationshipNames(
+      PSPage page, Map<String, PSRelationship> assetWidgets, List<String[]> renames)
+      throws BackendException {
+    if (assetWidgets == null || renames == null || renames.isEmpty()) {
+      return;
+    }
+    for (String[] rename : renames) {
+      PSRelationship rel = assetWidgets.get(rename[0]);
+      if (rel == null) {
+        continue;
+      }
+      try {
+        PSAssetWidgetRelationship awRel =
+            new PSAssetWidgetRelationship(
+                page.getId(),
+                Long.parseLong(rename[0]),
+                rename[1],
+                idMapper.getString(rel.getDependent()),
+                0);
+        awRel.setRelationshipId(rel.getId());
+        awRel.setWidgetInstanceName(rename[1]);
+        widgetAssetService.updateAssetWidgetRelationship(awRel);
+      } catch (PSDataServiceException e) {
+        throw new BackendException(e.getMessage(), e);
+      }
+    }
+  }
+
   private void updateAssetInfo(URI baseUri, Page toPage, PSPage page, PSTemplate template)
+      throws BackendException, PSDataServiceException {
+    updateAssetInfo(baseUri, toPage, page, template, getUsedPageAssets(page, template));
+  }
+
+  private void updateAssetInfo(
+      URI baseUri,
+      Page toPage,
+      PSPage page,
+      PSTemplate template,
+      Map<String, PSRelationship> assetWidgets)
       throws BackendException, PSDataServiceException {
     if (toPage.getBody() == null) {
       return;
     }
 
-    Map<String, PSRelationship> assetWidgets = getUsedPageAssets(page, template);
 
     PSAbstractMergedRegionTree tree =
         new PSMergedRegionTree(widgetService, template.getRegionTree(), page.getRegionBranches());
@@ -1157,6 +1214,9 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
               // from the persisted instance matched above (#9370).
               if (StringUtils.isBlank(widget.getId())) {
                 widget.setId(widgetItem.getId());
+              }
+              if (StringUtils.isBlank(widget.getType())) {
+                widget.setType(widgetItem.getDefinitionId());
               }
 
               String id = widgetItem.getId();
@@ -1592,11 +1652,19 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
 
     boolean changed = false;
     Page regionDocument = null;
+    List<String[]> relocationRenames = List.of();
+    Map<String, PSRelationship> preChangeAssetWidgets = null;
     if (overrides.getBody() != null) {
       regionDocument = new Page();
       regionDocument.setBody(overrides.getBody());
       try {
-        changed = updateRegionInfo(regionDocument, psPage, template);
+        // Snapshot asset relationships BEFORE the layout change (#9370):
+        // a source widget removed in the same payload must still resolve
+        // for typed duplicate cloning.
+        preChangeAssetWidgets = getUsedPageAssets(psPage, template);
+        RegionUpdateOutcome outcome = updateRegionInfo(regionDocument, psPage, template);
+        changed = outcome.changed;
+        relocationRenames = outcome.renames;
       } catch (PSDataServiceException e) {
         throw new BackendException(e.getMessage(), e);
       }
@@ -1625,6 +1693,7 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       // pass on them would rewrite local asset fields from their
       // string-serialized wire form and corrupt multi-valued content
       // during ordinary layout-only saves.
+      syncRelocatedWidgetRelationshipNames(effective, preChangeAssetWidgets, relocationRenames);
       if (regionDocument != null && regionDocument.getBody() != null) {
         Page assetDocument = new Page();
         List<Region> assetRegions = new ArrayList<>();
@@ -1644,7 +1713,7 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
         }
         if (!assetRegions.isEmpty()) {
           assetDocument.setBody(assetRegions);
-          updateAssetInfo(baseUri, assetDocument, effective, template);
+          updateAssetInfo(baseUri, assetDocument, effective, template, preChangeAssetWidgets);
         }
       }
       if (checkedOutHere) {

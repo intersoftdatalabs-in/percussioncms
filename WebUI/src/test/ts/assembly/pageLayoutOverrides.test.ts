@@ -263,6 +263,24 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     expect(base[1]!.widgets.map((w) => w.name)).toEqual(["Hero", "Text", "Promo"]);
   });
 
+  it("allocates duplicate names page-wide, case-insensitively (#9370)", () => {
+    const base: PageRegionWire[] = [
+      ...regions(),
+      {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w5", name: "hero 2", type: "hero", editable: true }],
+      },
+    ];
+    // Sidebar already owns "hero 2" (different case): duplicating Main's
+    // Hero must skip to "Hero 3" because server asset lookup is
+    // page-wide and case-insensitive.
+    const duplicated = duplicatePageRegionWidget(base, "Main", 0);
+    expect(duplicated[1]!.widgets[1]?.name).toBe("Hero 3");
+    expect(duplicated[1]!.widgets[1]?.duplicateOfId).toBe("w2");
+  });
+
   it("refuses duplicate in locked regions and for locked widgets (#9370)", () => {
     const base = regions();
     expect(duplicatePageRegionWidget(base, "Header", 0)).toBe(base);

@@ -231,7 +231,10 @@ export function movePageRegionWidgetToRegion(
     ...widget,
     asset: clonePageWidgetAsset(widget.asset),
     name: (widget.name ?? "").trim()
-      ? uniquePageWidgetName(target, (widget.name ?? "").trim())
+      ? uniquePageWidgetNamePageWide(regions, (widget.name ?? "").trim(), {
+          regionName: fromRegionName,
+          widgetIndex: fromIndex,
+        })
       : widget.name,
   };
   const sourceWidgets = source.widgets.filter(
@@ -278,7 +281,9 @@ export function duplicatePageRegionWidget(
   const copy: PageWidgetWire = {
     ...widget,
     asset: clonePageWidgetAsset(widget.asset),
-    name: uniquePageWidgetName(region, baseName),
+    // Page-wide allocation (#9370): asset lookup is page-wide by name,
+    // so a same-name widget in another region must also be avoided.
+    name: uniquePageWidgetNamePageWide(regions, baseName),
     editable: true,
   };
   delete copy.id;
@@ -389,6 +394,44 @@ export function uniquePageWidgetName(
   }
   let suffix = 2;
   while (taken.has(`${base} ${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base} ${suffix}`;
+}
+
+/**
+ * First name unused across the whole page (case-insensitive, matching
+ * the server's page-wide asset lookup by widget name, #9370):
+ * {@code base}, {@code base 2}, {@code base 3}, ... Optionally skips
+ * one widget instance (the widget being moved) by reference identity
+ * of region+index via {@code exclude}.
+ */
+export function uniquePageWidgetNamePageWide(
+  regions: readonly PageRegionWire[],
+  base: string,
+  exclude?: { regionName: string; widgetIndex: number },
+): string {
+  const taken = new Set<string>();
+  for (const region of regions) {
+    region.widgets.forEach((widget, index) => {
+      if (
+        exclude &&
+        region.name === exclude.regionName &&
+        index === exclude.widgetIndex
+      ) {
+        return;
+      }
+      const name = (widget.name ?? "").trim().toLowerCase();
+      if (name) {
+        taken.add(name);
+      }
+    });
+  }
+  if (!taken.has(base.toLowerCase())) {
+    return base;
+  }
+  let suffix = 2;
+  while (taken.has(`${base} ${suffix}`.toLowerCase())) {
     suffix += 1;
   }
   return `${base} ${suffix}`;
@@ -589,6 +632,7 @@ export function mergeWorkingPageRegions(
       }
     }
   }
+  const allocatedNames = new Set<string>();
   const merged = freshRegions.map((fresh) => {
     if (isPageRegionLocked(fresh)) {
       return fresh;
@@ -604,19 +648,23 @@ export function mergeWorkingPageRegions(
     // (Codex P1). Identity matching mirrors the server: id when the
     // working widget carries one, else name.
     // Names a renamed id-less widget must avoid: every persisted name
-    // plus every working name in this region (so two renames in one
-    // merge cannot collide with each other or with untouched rows).
+    // plus every working name on the page (case-insensitive, matching
+    // the server's page-wide by-name asset lookup, #9370), so two
+    // renames in one merge cannot collide with each other or any row.
     const freshNames = new Set<string>();
-    for (const row of fresh.widgets) {
-      const n = (row.name ?? "").trim();
-      if (n) freshNames.add(n);
+    for (const freshRegion of freshRegions) {
+      for (const row of freshRegion.widgets) {
+        const n = (row.name ?? "").trim().toLowerCase();
+        if (n) freshNames.add(n);
+      }
     }
     const reservedNames = new Set<string>(freshNames);
-    for (const row of working.widgets) {
-      const n = (row.name ?? "").trim();
-      if (n) reservedNames.add(n);
+    for (const workingRegion of workingRegions) {
+      for (const row of workingRegion.widgets) {
+        const n = (row.name ?? "").trim().toLowerCase();
+        if (n) reservedNames.add(n);
+      }
     }
-    const allocatedNames = new Set<string>();
     const widgets = working.widgets.map((widget) => {
       if (!widget.id) {
         // Id-less working widgets are always newly added/duplicated:
@@ -625,17 +673,20 @@ export function mergeWorkingPageRegions(
         // the persisted region so the server creates a fresh instance
         // instead of reusing the namesake (#9370).
         const name = (widget.name ?? "").trim();
-        if (name && freshNames.has(name)) {
+        if (name && freshNames.has(name.toLowerCase())) {
           // Allocate against persisted + working names (stem-based so a
           // colliding "Hero 2" becomes "Hero 3", not "Hero 2 2").
           const stem = name.replace(/ \d+$/, "");
           let candidate = stem;
           let suffix = 2;
-          while (reservedNames.has(candidate) || allocatedNames.has(candidate)) {
+          while (
+            reservedNames.has(candidate.toLowerCase()) ||
+            allocatedNames.has(candidate.toLowerCase())
+          ) {
             candidate = `${stem} ${suffix}`;
             suffix += 1;
           }
-          allocatedNames.add(candidate);
+          allocatedNames.add(candidate.toLowerCase());
           return { ...widget, name: candidate };
         }
         return widget;
