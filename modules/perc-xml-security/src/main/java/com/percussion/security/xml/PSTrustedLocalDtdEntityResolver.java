@@ -19,7 +19,9 @@ package com.percussion.security.xml;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -39,7 +41,12 @@ import org.xml.sax.InputSource;
  *   <li>only regular files <em>below</em> an allow-listed trusted directory are served;
  *   <li>{@code file:} URLs and plain/relative paths are converted with portable {@link Path} APIs
  *       (never string-joined with {@code /} or {@code \}), normalized, checked for containment —
- *       including a real-path (symlink) check — and only then opened;
+ *       including a real-path (symlink) check — and only then opened. The path that is opened is
+ *       the symlink-resolved (real) target (#9518), so no link is re-resolved at open time, while
+ *       the {@link InputSource} system id keeps the logical (caller-supplied) URI: the parser
+ *       therefore resolves relative sibling includes against the logical base and this resolver
+ *       re-checks them in both logical and real space. Returning the real path as the system id
+ *       instead would break sibling includes under a symlinked trusted root;
  *   <li>anything else — {@code http:}/{@code https:} and every other scheme, a path outside the
  *       allow-list (including {@code ..} escapes), a missing file, or a directory — resolves to an
  *       empty source.
@@ -109,14 +116,22 @@ public class PSTrustedLocalDtdEntityResolver implements EntityResolver {
    */
   @Override
   public InputSource resolveEntity(String publicId, String systemId) {
-    Path trustedFile = resolveTrustedFile(systemId);
-    if (trustedFile == null) {
+    AllowedFile allowed = resolveAllowedFile(systemId);
+    if (allowed == null) {
       return PSSecureXMLUtils.getNoOpSource();
     }
     try {
-      InputSource source = new InputSource(Files.newInputStream(trustedFile));
+      // Open the resolved (real) target with NOFOLLOW_LINKS (#9518): the final component was
+      // verified to be the real file inside a trusted directory, so a symlink swapped in
+      // between the containment check and this open fails closed instead of being followed.
+      // The system id stays logical (below), decoupling the parser's relative-include base
+      // from the safe open path.
+      InputSource source =
+          new InputSource(
+              Files.newInputStream(
+                  allowed.realPath(), StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS));
       source.setPublicId(publicId);
-      source.setSystemId(trustedFile.toUri().toString());
+      source.setSystemId(allowed.logicalPath().toUri().toString());
       return source;
     } catch (IOException e) {
       log.warn(
@@ -126,10 +141,28 @@ public class PSTrustedLocalDtdEntityResolver implements EntityResolver {
   }
 
   /**
-   * Maps a parser-supplied system identifier to an existing regular file below a trusted
-   * directory, or returns {@code null} when the identifier must be blocked.
+   * A validated candidate split into the two roles #9518 decouples: {@code logicalPath} is the
+   * normalized caller-supplied path kept as the {@link InputSource} system id (the parser's
+   * base for relative sibling includes); {@code realPath} is the symlink-resolved target that
+   * containment was checked against and that is actually opened.
+   */
+  private record AllowedFile(Path logicalPath, Path realPath) {}
+
+  /**
+   * Maps a parser-supplied system identifier to the symlink-resolved (real) path of an existing
+   * regular file below a trusted directory — the path {@link #resolveEntity} opens — or returns
+   * {@code null} when the identifier must be blocked.
    */
   Path resolveTrustedFile(String systemId) {
+    AllowedFile allowed = resolveAllowedFile(systemId);
+    return allowed == null ? null : allowed.realPath();
+  }
+
+  /**
+   * Maps a parser-supplied system identifier to its validated {@link AllowedFile} (logical +
+   * real paths), or returns {@code null} when the identifier must be blocked.
+   */
+  private AllowedFile resolveAllowedFile(String systemId) {
     if (systemId == null || systemId.isBlank()) {
       return null;
     }
@@ -165,7 +198,7 @@ public class PSTrustedLocalDtdEntityResolver implements EntityResolver {
       }
     }
     for (Path candidate : candidates) {
-      Path allowed = allowedFile(candidate);
+      AllowedFile allowed = allowedFile(candidate);
       if (allowed != null) {
         return allowed;
       }
@@ -175,27 +208,59 @@ public class PSTrustedLocalDtdEntityResolver implements EntityResolver {
   }
 
   /**
-   * Returns {@code candidate} when it is an existing regular file strictly below a trusted
-   * directory — by normalized path and, when both sides exist, by real (symlink-resolved) path —
-   * otherwise {@code null}.
+   * Returns the {@link AllowedFile} for {@code candidate} when it is an existing regular file
+   * strictly below a trusted directory, otherwise {@code null}.
+   *
+   * <p>Containment is required in <em>real</em> space: the symlink-resolved candidate must lie
+   * below a symlink-resolved trusted directory (so a link inside the trusted tree pointing
+   * outside is blocked, #9499). The candidate is then accepted when it is contained in either
+   * space that a parser/caller legitimately uses:
+   *
+   * <ul>
+   *   <li><em>logical space</em> — the normalized candidate lies below the configured (logical)
+   *       trusted directory. This covers the normal case, including a trusted root reached
+   *       through a symlink component (for example {@code /var} → {@code /private/var}) where
+   *       the parser resolves siblings against the logical base kept as the system id.
+   *   <li><em>canonical space</em> — the normalized candidate already is its real path and lies
+   *       below the real trusted directory. This covers identifiers supplied in canonical form
+   *       (for example a {@code DOCTYPE} written with the resolved path of a symlinked trusted
+   *       root): such a candidate is not below the logical trusted directory, yet its real
+   *       containment was just verified.
+   * </ul>
+   *
+   * <p>An outside path that merely <em>links into</em> a trusted directory satisfies neither
+   * (it is neither logically contained nor in canonical form), so it stays blocked as before.
    */
-  private Path allowedFile(Path candidate) {
+  private AllowedFile allowedFile(Path candidate) {
     Path normalized = candidate.toAbsolutePath().normalize();
+    if (!Files.isRegularFile(normalized)) {
+      return null;
+    }
+    Path realCandidate;
+    try {
+      realCandidate = normalized.toRealPath();
+    } catch (IOException e) {
+      log.warn("Could not resolve real path for candidate DTD; blocking: {}", normalized);
+      return null;
+    }
+    if (!Files.isRegularFile(realCandidate, LinkOption.NOFOLLOW_LINKS)) {
+      return null;
+    }
+    boolean canonicalForm = normalized.equals(realCandidate);
     for (Path trustedDir : trustedDirectories) {
-      if (!normalized.startsWith(trustedDir) || normalized.equals(trustedDir)) {
-        continue;
-      }
-      if (!Files.isRegularFile(normalized)) {
-        continue;
-      }
+      Path realTrustedDir;
       try {
-        Path realTrustedDir = trustedDir.toRealPath();
-        Path realCandidate = normalized.toRealPath();
-        if (realCandidate.startsWith(realTrustedDir) && !realCandidate.equals(realTrustedDir)) {
-          return normalized;
-        }
+        realTrustedDir = trustedDir.toRealPath();
       } catch (IOException e) {
-        log.warn("Could not resolve real path for candidate DTD; blocking: {}", normalized);
+        continue;
+      }
+      if (realCandidate.equals(realTrustedDir) || !realCandidate.startsWith(realTrustedDir)) {
+        continue;
+      }
+      boolean logicalContained =
+          !normalized.equals(trustedDir) && normalized.startsWith(trustedDir);
+      if (logicalContained || canonicalForm) {
+        return new AllowedFile(normalized, realCandidate);
       }
     }
     return null;
