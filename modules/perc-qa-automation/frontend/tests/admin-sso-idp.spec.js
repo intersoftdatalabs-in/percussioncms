@@ -39,6 +39,7 @@ const POLICY_PROVIDER_ID = `qa-sso-policy-${Date.now() + 4}`;
 const PROTO_PROVIDER_ID = `qa-sso-proto-${Date.now() + 5}`;
 const METADATA_PROVIDER_ID = `qa-sso-metadata-${Date.now() + 6}`;
 const TRANSIENT_PROVIDER_ID = `qa-sso-transient-${Date.now() + 7}`;
+const RETRY_PROVIDER_ID = `qa-sso-retry-${Date.now() + 8}`;
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -117,6 +118,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       PROTO_PROVIDER_ID,
       METADATA_PROVIDER_ID,
       TRANSIENT_PROVIDER_ID,
+      RETRY_PROVIDER_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
@@ -652,6 +654,82 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await page.getByTestId("sso-idp-save").click();
     await expect(page.getByTestId("sso-idp-form-errors")).toBeVisible();
     await expect(page.getByTestId("sso-idp-form-errors")).toContainText(/interval/i);
+    await page.getByTestId("sso-idp-cancel").click();
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
+  });
+
+  test("failed SAML metadata refresh reconciles the persisted retry target into the editor (#9449)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await page.getByTestId("sso-idp-id").fill(RETRY_PROVIDER_ID);
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    // Persisted form field only: save validates the URL shape, it never fetches on save.
+    await page
+      .getByTestId("sso-idp-config-metadata-url")
+      .fill("https://idp.example.com/saved-metadata.xml");
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${RETRY_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId(`sso-idp-edit-${RETRY_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
+      "https://idp.example.com/saved-metadata.xml",
+    );
+    await expect(page.getByTestId("sso-idp-metadata-last-error")).toHaveCount(0);
+
+    // An unrelated unsaved edit must survive the failed-refresh reconciliation.
+    await page.getByTestId("sso-idp-display-name").fill("QA 9449 Retry");
+    // Ad-hoc refresh URL differs from the persisted form field. The host does not
+    // resolve, so the server-side fetch fails: the server persists this ad-hoc URL
+    // as the retry target plus a sanitized error, then returns an error (#9364).
+    await page
+      .getByTestId("sso-idp-metadata-url")
+      .fill("https://idp.example.com/retry-metadata.xml");
+    await page.getByTestId("sso-idp-metadata-refresh-btn").click();
+
+    // Without reload, the editor reconciles the server-persisted retry target and
+    // last-refresh result fields into the open form (#9449).
+    await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
+      "https://idp.example.com/retry-metadata.xml",
+      { timeout: 30_000 },
+    );
+    await expect(page.getByTestId("sso-idp-metadata-last-error")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("sso-idp-metadata-last-error")).toContainText(
+      /Metadata fetch failed/i,
+    );
+    // A failed refresh records the error but does not stamp a new last-success
+    // time, and this provider never refreshed successfully: still absent.
+    await expect(page.getByTestId("sso-idp-metadata-last-refreshed")).toHaveCount(0);
+    await expect(page.getByTestId("sso-idp-display-name")).toHaveValue(
+      "QA 9449 Retry",
+    );
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9449-saml-refresh-reconcile.png",
+      ),
+    });
+
+    // A subsequent save keeps the retry target instead of silently reverting it.
+    await page.getByTestId("sso-idp-save").click();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId(`sso-idp-edit-${RETRY_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
+      "https://idp.example.com/retry-metadata.xml",
+    );
     await page.getByTestId("sso-idp-cancel").click();
     await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
   });
