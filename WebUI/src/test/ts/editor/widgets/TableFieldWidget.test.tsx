@@ -42,6 +42,48 @@ describe("TableFieldWidget", () => {
     );
   });
 
+  it("names the editable grid from its label id and column scopes (#9374)", () => {
+    render(
+      <>
+        <span id="hours-label">Hours</span>
+        <TableFieldWidget
+          name="hours"
+          value='{"columns":["day","hours"],"rows":[["Mon","8"]]}'
+          readOnly={false}
+          labelledById="hours-label"
+          onChange={vi.fn()}
+        />
+      </>,
+    );
+    const table = screen
+      .getByTestId("editor-field-hours")
+      .querySelector("table") as HTMLTableElement;
+    expect(table.getAttribute("aria-labelledby")).toBe("hours-label");
+    expect(table.getAttribute("aria-label")).toBeNull();
+    expect(table.querySelectorAll('th[scope="col"]')).toHaveLength(3);
+    expect(
+      screen
+        .getByTestId("editor-table-cell-hours-0-1")
+        .getAttribute("aria-label"),
+    ).toBe("hours 1");
+  });
+
+  it("falls back to the field name when no label id is supplied (#9374)", () => {
+    render(
+      <TableFieldWidget
+        name="hours"
+        value='{"columns":["day"],"rows":[["Mon"]]}'
+        readOnly={false}
+        onChange={vi.fn()}
+      />,
+    );
+    const table = screen
+      .getByTestId("editor-field-hours")
+      .querySelector("table") as HTMLTableElement;
+    expect(table.getAttribute("aria-label")).toBe("hours");
+    expect(table.getAttribute("aria-labelledby")).toBeNull();
+  });
+
   it("hides add and remove in read-only mode", () => {
     render(
       <TableFieldWidget

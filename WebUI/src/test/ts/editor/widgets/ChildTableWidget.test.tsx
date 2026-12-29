@@ -85,6 +85,19 @@ describe("ChildTableWidget date cells (#8202)", () => {
     expect(onCell).toHaveBeenCalledWith("row:7", "day", "2026-09-18");
   });
 
+  it("names the grid and disambiguates cell labels (#9374)", () => {
+    renderWidget(dateTable(), vi.fn());
+    const table = screen
+      .getByTestId("editor-child-table-sessions")
+      .querySelector("table") as HTMLTableElement;
+    expect(table.getAttribute("aria-label")).toBe("Sessions");
+    expect(table.querySelectorAll('th[scope="col"]')).toHaveLength(3);
+    const day = screen.getByTestId(
+      "editor-field-child:sessions:0:day",
+    ) as HTMLInputElement;
+    expect(day.getAttribute("aria-label")).toBe("Day 1");
+  });
+
   it("round-trips datetime edits back to CMS text with seconds", () => {
     const onCell = vi.fn();
     renderWidget(dateTable(), onCell);

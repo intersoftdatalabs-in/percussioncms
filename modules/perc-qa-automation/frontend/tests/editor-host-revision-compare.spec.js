@@ -365,8 +365,12 @@ test.describe("React Content Editor compare two revisions", () => {
       await expect(page.getByTestId("editor-compare-left")).toBeVisible();
       await page.getByTestId("editor-compare-run").click();
       await expect(page.getByTestId("editor-compare-loading")).toBeVisible();
-      await expect(page.getByTestId("editor-compare-table")).toBeVisible();
+      const compareTable = page.getByTestId("editor-compare-table");
+      await expect(compareTable).toBeVisible();
       await expect(page.getByTestId("editor-compare-loading")).toHaveCount(0);
+      // Migrated to SimpleCatalogTable (#9374): named table + scoped columns.
+      await expect(compareTable).toHaveAttribute("aria-label", /Compare/i);
+      expect(await compareTable.locator('thead th[scope="col"]').count()).toBe(4);
       await expect(
         page.getByTestId("editor-compare-row-displaytitle"),
       ).toBeVisible();

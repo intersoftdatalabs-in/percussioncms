@@ -198,6 +198,9 @@ describe("EditorHost revision compare view polish", () => {
       },
       { timeout: COMPARE_WAIT_MS },
     );
+    const compareTable = screen.getByTestId("editor-compare-table");
+    expect(compareTable.getAttribute("aria-label")).toBe("Compare revisions");
+    expect(compareTable.querySelectorAll('th[scope="col"]')).toHaveLength(4);
     expect(
       screen.getByTestId("editor-compare-row-displaytitle"),
     ).toBeTruthy();

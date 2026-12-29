@@ -31,6 +31,7 @@ export function TableFieldWidget({
   readOnly,
   invalid,
   describedById,
+  labelledById,
   required,
   onChange,
 }: {
@@ -38,6 +39,11 @@ export function TableFieldWidget({
   value: string;
   readOnly: boolean;
   invalid?: boolean;
+  /**
+   * DOM id of the field's visible label span (#9374). Names the editable
+   * grid table via {@code aria-labelledby} when the host provides it.
+   */
+  labelledById?: string;
   /**
    * DOM id of the row's inline error text (#6933). Set only while the row
    * carries an error so {@code aria-describedby} never dangles.
@@ -84,7 +90,11 @@ export function TableFieldWidget({
       data-testid={`editor-field-${name}`}
       data-editor-kind="table"
     >
-      <table className={styles.tableGrid}>
+      <table
+        className={styles.tableGrid}
+        aria-label={labelledById ? undefined : name}
+        aria-labelledby={labelledById}
+      >
         <thead>
           <tr>
             {model.columns.map((column) => (

@@ -454,6 +454,49 @@ describe("CatalogTable helpers", () => {
     expect(screen.getByRole("rowheader", { name: "Title" })).toBeTruthy();
   });
 
+  it("SimpleCatalogTable forwards rowRef callbacks and accessible table names (#9374)", () => {
+    const seen: Array<HTMLTableRowElement | null> = [];
+    render(
+      <SimpleCatalogTable
+        tableTestId="ref-table"
+        tableAriaLabel="Compare fields"
+        rowTestId="ref-row"
+        columns={["Name"]}
+        rows={[
+          {
+            key: "r1",
+            rowRef: (row) => {
+              seen.push(row);
+            },
+            cells: ["Row"],
+          },
+        ]}
+      />,
+    );
+    const table = screen.getByTestId("ref-table");
+    expect(table.getAttribute("aria-label")).toBe("Compare fields");
+    const row = screen.getByTestId("ref-row-0");
+    expect(seen).toContain(row);
+  });
+
+  it("SimpleCatalogTable accepts an aria-labelledby table name (#9374)", () => {
+    render(
+      <>
+        <h4 id="ref-table-heading">History</h4>
+        <SimpleCatalogTable
+          tableTestId="labelled-table"
+          tableAriaLabelledBy="ref-table-heading"
+          rowTestId="labelled-row"
+          columns={["Name"]}
+          rows={[{ key: "r1", cells: ["Row"] }]}
+        />
+      </>,
+    );
+    expect(
+      screen.getByTestId("labelled-table").getAttribute("aria-labelledby"),
+    ).toBe("ref-table-heading");
+  });
+
   it("custom onKeyDown replaces the default Enter/Space activation (#8730)", () => {
     const onRow = vi.fn();
     const onKey = vi.fn();
