@@ -1501,6 +1501,59 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
+   * Semantic copy-edits for issue #8487 (Codex review round-7 P2 findings plus a hi checkout
+   * examine-sense sweep): the per-item takedown outcome label ru/zh used demolished/captured
+   * senses (Снесен / 被拿下) instead of the adjacent summary unpublish wording; the detailed
+   * staging-failure variant zh/ru/uk/he/hi used phase senses (阶段失败 / Этап не пройден / השלב /
+   * चरण) instead of the deployment sense used by the corrected Stage failed label; and hi
+   * checkout/check-in status cells used the examine sense (जाँच) instead of the checkout/check-in
+   * stems established by sibling hi keys. TMX and cache updated together.
+   */
+  private static final Map<String, Map<String, String>> SEMANTIC_COPY_EDIT_8487_ROUND7 =
+      Map.ofEntries(
+          Map.entry("Check in {count} selected items? Folders in the selection are not checked in.", Map.ofEntries(Map.entry("hi", "चयनित {count} आइटम चेक-इन करें? चयन में फ़ोल्डरों को चेक-इन नहीं किया गया है।"))),
+          Map.entry("Checked out by", Map.ofEntries(Map.entry("hi", "द्वारा चेक आउट की गई"))),
+          Map.entry("Item is not checked out", Map.ofEntries(Map.entry("hi", "आइटम चेक आउट नहीं किया गया है"))),
+          Map.entry("Not every selected item was checked in. {detail}", Map.ofEntries(Map.entry("hi", "प्रत्येक चयनित आइटम को चेक-इन नहीं किया गया था। {detail}"))),
+          Map.entry("Stage failed: {detail}", Map.ofEntries(Map.entry("he", "הסטייג'ינג נכשל: {detail}"), Map.entry("hi", "स्टेज विफल: {detail}"), Map.entry("ru", "Не удалось разместить в staging: {detail}"), Map.entry("uk", "Помилка розміщення в staging: {detail}"), Map.entry("zh-cn", "暂存失败：{detail}"), Map.entry("zh-tw", "暫存失敗：{detail}"))),
+          Map.entry("Taken down", Map.ofEntries(Map.entry("ru", "Снято с публикации"), Map.entry("zh-cn", "已下线"), Map.entry("zh-tw", "已下線"))));
+
+  @Test
+  public void semanticCopyEdit8487Round7_usesCorrectSense() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND7.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "CmsUi.tmx #8487 round-7 semantic copy-edit regressed: " + offenders);
+  }
+
+  @Test
+  public void semanticCopyEdit8487Round7Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND7.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8487 round-7 semantic copy-edit: " + offenders);
+  }
+
+  /**
    * Review-driven copy-edit for issue #8514 (follow-up to #8502 batch-A nit): the machine
    * translation for {@code perc.ui.explorer@Use Rename Site to rename a site. Folder Rename does
    * not rename sites.} left the English UI action label "Folder Rename" in the {@code fr}, {@code
