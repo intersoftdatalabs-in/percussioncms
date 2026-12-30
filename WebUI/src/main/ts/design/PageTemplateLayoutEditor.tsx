@@ -889,7 +889,10 @@ export function PageTemplateLayoutEditor({
   ]);
 
   function handleAddWidget(regionId: string): void {
-    const definitionId = selectedWidgetByRegion[regionId] || "";
+    // Own-property lookup (#9585): a prototype-named region id such as
+    // "constructor" must not read the inherited Object constructor as the
+    // chosen widget definition.
+    const definitionId = ownRecordValue(selectedWidgetByRegion, regionId) || "";
     if (!definitionId) return;
     patchLayout((current) => addWidget(current, regionId, definitionId));
     setSelectedWidgetByRegion((prev) => ({ ...prev, [regionId]: "" }));
@@ -1915,8 +1918,13 @@ export function PageTemplateLayoutEditor({
               const region = row.region;
               const widgets = widgetsForRegion(layout, region.regionId);
               const regionErrors = issuesForRegionPath(issues, row.path);
+              // Own-property lookup (#9585): renaming a region to a
+              // prototype-named id ("constructor", "toString", ...) with no
+              // widget chosen yet must not surface the inherited
+              // Object.prototype member as the selected widget (which would
+              // wrongly enable Add-widget and crash handleAddWidget).
               const selectedWidget =
-                selectedWidgetByRegion[region.regionId] || "";
+                ownRecordValue(selectedWidgetByRegion, region.regionId) || "";
               const regionSel = regionCanvasSelection(region.regionId);
               const regionSelected =
                 canvasSelectionsEqual(selectedCanvas, regionSel) ||
@@ -2012,10 +2020,19 @@ export function PageTemplateLayoutEditor({
                     </button>
                   </div>
 
-                  <div style={{ marginTop: 8, maxWidth: 420 }}>
+                  {/* Stop rename clicks bubbling to the treeitem (#9585):
+                      its onClick calls selectRegion, which clears the
+                      widget selection/drawer before the rename can commit.
+                      The container, label, and input all stop propagation,
+                      matching the Rename button's existing stopPropagation. */}
+                  <div
+                    style={{ marginTop: 8, maxWidth: 420 }}
+                    onClick={(event) => event.stopPropagation()}
+                  >
                     <label
                       htmlFor={`design-layout-region-rename-input-${regionIndex}`}
                       style={{ display: "block", marginBottom: 4 }}
+                      onClick={(event) => event.stopPropagation()}
                     >
                       {DESIGN_MSG.LAYOUT_REGION_ID}
                     </label>
@@ -2026,6 +2043,7 @@ export function PageTemplateLayoutEditor({
                         style={inputStyle}
                         value={renameDraft}
                         disabled={disabled}
+                        onClick={(event) => event.stopPropagation()}
                         aria-describedby={
                           renameError
                             ? `design-layout-region-rename-error-${regionIndex}`

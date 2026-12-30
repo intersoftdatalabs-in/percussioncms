@@ -449,6 +449,18 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       (screen.getByTestId("design-layout-region-rename-input-1") as HTMLInputElement)
         .value,
     ).toBe("constructor");
+    // No widget was ever chosen for this region, so the own-property-safe
+    // widget-choice lookup must stay empty: Add-widget stays disabled and
+    // the select does not receive the inherited Object constructor
+    // function as its value (#9585 Erlang BLOCK).
+    expect(
+      (screen.getByTestId("design-layout-add-widget-select-1") as HTMLSelectElement)
+        .value,
+    ).toBe("");
+    expect(
+      (screen.getByTestId("design-layout-add-widget-1") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
 
     fireEvent.click(screen.getByTestId("design-layout-undo"));
     await waitFor(() => {
@@ -456,6 +468,73 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
         "content",
       );
     });
+    expect(
+      (screen.getByTestId("design-layout-add-widget-1") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    // Redo re-applies the rename; the widget-choice lookup must remain
+    // own-property-safe in that direction too.
+    fireEvent.click(screen.getByTestId("design-layout-redo"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "constructor",
+      );
+    });
+    expect(
+      (screen.getByTestId("design-layout-add-widget-select-1") as HTMLSelectElement)
+        .value,
+    ).toBe("");
+    expect(
+      (screen.getByTestId("design-layout-add-widget-1") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  it("keeps the widget selection when clicking the rename input (#9585 Erlang BLOCK)", async () => {
+    await openEditor();
+
+    // Select Hero (content widget 0): its properties drawer opens.
+    fireEvent.click(screen.getByTestId("design-layout-widget-select-1-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-drawer")).toBeTruthy();
+    });
+    expect(screen.getByTestId("design-layout-drawer-region").textContent).toBe(
+      "content",
+    );
+    expect(
+      (screen.getByTestId("design-layout-drawer-name") as HTMLInputElement)
+        .value,
+    ).toBe("Hero");
+
+    // Clicking into the rename field must not bubble to the region
+    // treeitem's onClick -> selectRegion, which clears the widget
+    // selection and closes the drawer before the rename can commit.
+    fireEvent.click(screen.getByTestId("design-layout-region-rename-input-1"));
+    expect(screen.getByTestId("design-layout-drawer")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-drawer-region").textContent).toBe(
+      "content",
+    );
+
+    // The preserved selection also survives the rename commit itself and
+    // follows the region to its new id.
+    fireEvent.change(screen.getByTestId("design-layout-region-rename-input-1"), {
+      target: { value: "mainContent" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-rename-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "mainContent",
+      );
+    });
+    expect(screen.getByTestId("design-layout-drawer")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-drawer-region").textContent).toBe(
+      "mainContent",
+    );
+    expect(
+      (screen.getByTestId("design-layout-drawer-name") as HTMLInputElement)
+        .value,
+    ).toBe("Hero");
   });
 
   it("pastes a copied widget after rename + undo restores its region (#9570 round 2)", async () => {
