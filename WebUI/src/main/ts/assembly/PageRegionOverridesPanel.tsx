@@ -50,10 +50,13 @@ import {
   isPageWidgetLocked,
   PAGE_REGION_WIDGET_DRAG_MIME,
   pageWidgetInspectorIssues,
+  pageWidgetShortcutAction,
   pageWidgetsHavePropertyIssues,
   parsePageRegionWidgetDrag,
+  resolvePageWidgetPasteRegionName,
   serializePageRegionWidgetDrag,
   widgetAssetScope,
+  type PageWidgetClipboard,
   type PageWidgetInspectorIssueCode,
   type PageWidgetPropertyListName,
 } from "./pageLayoutOverrides";
@@ -103,6 +106,23 @@ export interface PageRegionOverridesPanelProps {
    * wires it to {@code duplicatePageRegionWidget} (undo/redo + notice).
    */
   onDuplicate?: (regionName: string, widgetIndex: number) => void;
+  /**
+   * Widget clipboard copy/paste (#9573, mirroring the template editor's
+   * #9489 clipboard). Optional so panel-only callers/tests render no
+   * Copy/Paste controls or shortcuts; AssemblyHost owns the internal
+   * clipboard snapshot, applies pastes through
+   * {@code pastePageRegionWidget} into the bounded layout undo/redo
+   * history, and announces copy/paste/locked-blocked outcomes through
+   * the panel notice ({@code role=status}/{@code alert}). The panel
+   * tracks the focused widget/region so {@code Ctrl/Cmd+C} copies it
+   * and {@code Ctrl/Cmd+V} pastes into its region — never from inside
+   * a text-entry field (the pure {@code pageWidgetShortcutAction}
+   * guard), and only {@code preventDefault}ing when actionable.
+   */
+  onCopyWidget?: (regionName: string, widgetIndex: number) => void;
+  onPasteWidget?: (regionName?: string) => void;
+  /** Current internal clipboard snapshot, or {@code null} when empty (#9573). */
+  widgetClipboard?: PageWidgetClipboard | null;
   /**
    * Widget inspector edits (#9488): name/description fields and
    * key/value property rows for widgets inside unlocked regions,
@@ -266,6 +286,9 @@ export function PageRegionOverridesPanel({
   onReorder,
   onMoveToRegion,
   onDuplicate,
+  onCopyWidget,
+  onPasteWidget,
+  widgetClipboard = null,
   onUpdateWidgetField,
   onAddWidgetProperty,
   onUpdateWidgetProperty,
@@ -305,6 +328,17 @@ export function PageRegionOverridesPanel({
   const [dropTargetRegion, setDropTargetRegion] = useState<string | null>(null);
   /** Keyboard move-to-region destination per widget row (#9370). */
   const [moveDestinationByKey, setMoveDestinationByKey] = useState<Record<string, string>>({});
+  /**
+   * Last focused widget row + region for the clipboard shortcuts
+   * (#9573): {@code Ctrl/Cmd+C} copies the focused widget,
+   * {@code Ctrl/Cmd+V} pastes into the focused widget's region (else
+   * the focused region, else the clipboard source fallback in the
+   * host). Re-validated against the current regions at shortcut time,
+   * so structural edits that shift indices fail closed instead of
+   * copying/pasting the wrong widget.
+   */
+  const [focusedWidget, setFocusedWidget] = useState<WidgetDragPosition | null>(null);
+  const [focusedRegionName, setFocusedRegionName] = useState<string | null>(null);
   /** Open widget-inspector row key ({@code region:index}, #9488). */
   const [inspectorKey, setInspectorKey] = useState<string | null>(null);
   /**
@@ -487,11 +521,77 @@ export function PageRegionOverridesPanel({
       .catch(() => setUsageByKey((prev) => ({ ...prev, [key]: "error" })));
   };
 
+  /**
+   * Widget clipboard shortcuts (#9573): {@code Ctrl/Cmd+C} copies the
+   * focused widget, {@code Ctrl/Cmd+V} pastes into the focused
+   * widget's region (else the focused region). Classification and the
+   * editable-target guard live in {@code pageWidgetShortcutAction} —
+   * native copy/paste inside text inputs is never intercepted — and
+   * the browser default is only prevented when the action can act
+   * (an editable widget is focused / the clipboard resolves to a
+   * region), so bare browser copy chords are never hijacked with
+   * nothing to act on. An explicitly focused <em>locked</em> region
+   * still routes to the host paste handler (which announces the lock)
+   * instead of leaving the chord silently dead. Undo/redo chords stay
+   * with the host's override-history dispatcher (#9244).
+   */
+  const handleWidgetClipboardKeyDown = (event: React.KeyboardEvent): void => {
+    if (saving || regions == null) {
+      return;
+    }
+    const action = pageWidgetShortcutAction(
+      event,
+      event.target as unknown as Parameters<typeof pageWidgetShortcutAction>[1],
+    );
+    if (!action) {
+      return;
+    }
+    if (action === "copy") {
+      if (!onCopyWidget || focusedWidget == null) {
+        return;
+      }
+      const region = regions.find(
+        (row) => row.name === focusedWidget.regionName,
+      );
+      const widget = region?.widgets[focusedWidget.index];
+      if (region == null || widget == null || isPageWidgetLocked(region, widget)) {
+        return;
+      }
+      event.preventDefault();
+      onCopyWidget(region.name, focusedWidget.index);
+      return;
+    }
+    if (!onPasteWidget || widgetClipboard == null) {
+      return;
+    }
+    const requestedRegionName =
+      focusedWidget?.regionName ?? focusedRegionName ?? undefined;
+    const resolved = resolvePageWidgetPasteRegionName(
+      regions,
+      widgetClipboard,
+      requestedRegionName,
+    );
+    if (resolved != null) {
+      event.preventDefault();
+      onPasteWidget(resolved);
+      return;
+    }
+    // Explicit locked target: let the host announce the block.
+    const requestedRegion = requestedRegionName
+      ? regions.find((row) => row.name === requestedRegionName)
+      : undefined;
+    if (requestedRegion != null && isPageRegionLocked(requestedRegion)) {
+      event.preventDefault();
+      onPasteWidget(requestedRegion.name);
+    }
+  };
+
   return (
     <section
       className={styles.overridePanel}
       data-testid="assembly-page-regions"
       aria-label={message(ASSEMBLY_MSG.PAGE_REGIONS_TITLE)}
+      onKeyDown={handleWidgetClipboardKeyDown}
     >
       <h3 className={styles.overrideTitle}>
         {message(ASSEMBLY_MSG.PAGE_REGIONS_TITLE)}
@@ -535,6 +635,19 @@ export function PageRegionOverridesPanel({
                 data-widget-drop-target={
                   !locked && dropTargetRegion === region.name ? "true" : undefined
                 }
+                onFocusCapture={() => {
+                  setFocusedRegionName(region.name);
+                  // Focus entering this region from a widget row in a
+                  // different region clears the stale widget focus
+                  // (#9573 codex round): the region capture runs before
+                  // the row's own capture, so focusing a row here still
+                  // re-sets focusedWidget below, while focusing region
+                  // controls (e.g. Paste) targets this region instead
+                  // of a previously focused widget's region.
+                  if (focusedWidget?.regionName !== region.name) {
+                    setFocusedWidget(null);
+                  }
+                }}
                 onDragOver={
                   locked
                     ? undefined
@@ -651,6 +764,20 @@ export function PageRegionOverridesPanel({
                     >
                       {dragHint}
                     </span>
+                  ) : null}
+                  {onPasteWidget ? (
+                    <button
+                      type="button"
+                      className={styles.slotBtn}
+                      data-testid={`assembly-region-widget-paste-${region.name}`}
+                      aria-label={message(DESIGN_MSG.LAYOUT_WIDGET_PASTE_ARIA, [
+                        region.name,
+                      ])}
+                      disabled={saving || widgetClipboard == null}
+                      onClick={() => onPasteWidget(region.name)}
+                    >
+                      {message(DESIGN_MSG.LAYOUT_WIDGET_PASTE)}
+                    </button>
                   ) : null}
                 </div>
                 {!locked && onUpdateRegionCssClass ? (
@@ -823,6 +950,24 @@ export function PageRegionOverridesPanel({
                           draggable={canReorderRow ? true : undefined}
                           title={canReorderRow ? dragHint : undefined}
                           aria-describedby={canReorderRow ? dragHintId : undefined}
+                          onFocusCapture={() =>
+                            setFocusedWidget({
+                              regionName: region.name,
+                              index,
+                            })
+                          }
+                          onBlurCapture={(event) => {
+                            // Focus leaving this row entirely clears the
+                            // shortcut widget focus (#9573 codex round 2):
+                            // a remembered index must never copy/paste
+                            // after structural edits (e.g. Undo) shift a
+                            // different widget into it. Moving between
+                            // controls inside the row keeps the focus.
+                            const next = event.relatedTarget as Node | null;
+                            if (next == null || !event.currentTarget.contains(next)) {
+                              setFocusedWidget(null);
+                            }
+                          }}
                           onDragStart={
                             canReorderRow
                               ? (event) =>
@@ -993,6 +1138,23 @@ export function PageRegionOverridesPanel({
                                   onClick={() => onDuplicate(region.name, index)}
                                 >
                                   {message(ASSEMBLY_MSG.REGION_WIDGET_DUPLICATE)}
+                                  {" "}
+                                  <span className={styles.srOnly}>{label}</span>
+                                </button>
+                              ) : null}
+                              {onCopyWidget ? (
+                                <button
+                                  type="button"
+                                  className={styles.slotBtn}
+                                  data-testid={`assembly-region-widget-copy-${region.name}-${index}`}
+                                  aria-label={message(
+                                    DESIGN_MSG.LAYOUT_WIDGET_COPY_ARIA,
+                                    [label],
+                                  )}
+                                  disabled={saving}
+                                  onClick={() => onCopyWidget(region.name, index)}
+                                >
+                                  {message(DESIGN_MSG.LAYOUT_WIDGET_COPY)}
                                   {" "}
                                   <span className={styles.srOnly}>{label}</span>
                                 </button>

@@ -3186,6 +3186,143 @@ test.describe("assembly host editor modes and unified session", () => {
       assertQuietConsole(consoleErrors);
     },
   );
+
+  test(
+    "Layout mode copies widgets across unlocked regions with Ctrl+C/Ctrl+V, blocks locked paste, and pastes into undo history (#9573)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { pagePuts } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-page-regions"]'),
+      ).toBeVisible();
+
+      // Fixture shape: Main [Hero, Text], Sidebar [Side], Header locked [Nav].
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Sidebar-0"]'),
+      ).toContainText("Side");
+      // No copy control on the locked widget; paste buttons start
+      // disabled while the internal clipboard is empty.
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-copy-Header-0"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-paste-Sidebar"]'),
+      ).toBeDisabled();
+
+      // Copy Hero (Main-0) by button: announced, nothing mutated/saved.
+      await page
+        .locator('[data-testid="assembly-region-widget-copy-Main-0"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Widget Hero copied.");
+      expect(pagePuts).toHaveLength(0);
+
+      // Paste into another unlocked region: fresh instance "Hero 2"
+      // appended to Sidebar and announced.
+      await page
+        .locator('[data-testid="assembly-region-widget-paste-Sidebar"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Sidebar-1"]'),
+      ).toContainText("Hero 2");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Widget Hero pasted into region Sidebar.");
+
+      // Keyboard parity: focus Hero's copy button (inside Main), then
+      // Ctrl+C / Ctrl+V copy and paste back into Main as "Hero 3".
+      await page
+        .locator('[data-testid="assembly-region-widget-copy-Main-0"]')
+        .focus();
+      await page.keyboard.press("Control+c");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Widget Hero copied.");
+      await page.keyboard.press("Control+v");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-2"]'),
+      ).toContainText("Hero 3");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Widget Hero pasted into region Main.");
+
+      // Locked-region paste is blocked with feedback and changes
+      // nothing: Header keeps only Nav, no Header-1 row appears.
+      await page
+        .locator('[data-testid="assembly-region-widget-paste-Header"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Locked by the page template");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Header-0"]'),
+      ).toContainText("Nav");
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Header-1"]'),
+      ).toHaveCount(0);
+      expect(pagePuts).toHaveLength(0);
+
+      // Pastes join layout history: Undo removes the Main paste, Redo
+      // reapplies it.
+      const undo = page.locator('[data-testid="assembly-layout-override-undo"]');
+      const redo = page.locator('[data-testid="assembly-layout-override-redo"]');
+      await expect(undo).toBeEnabled();
+      await undo.click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-2"]'),
+      ).toHaveCount(0);
+      await redo.click();
+      await expect(
+        page.locator('[data-testid="assembly-region-widget-Main-2"]'),
+      ).toContainText("Hero 3");
+
+      // Save persists both pastes; locked Header untouched.
+      await page.locator('[data-testid="assembly-layout-override-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      const saved = unwrapOverridesPut(pagePuts[pagePuts.length - 1]);
+      const mainRegion = saved.body.find((r) => r.name === "Main");
+      const sidebarRegion = saved.body.find((r) => r.name === "Sidebar");
+      const headerRegion = saved.body.find((r) => r.name === "Header");
+      expect(mainRegion.widgets.map((w) => w.name)).toEqual([
+        "Hero",
+        "Text",
+        "Hero 3",
+      ]);
+      expect(sidebarRegion.widgets.map((w) => w.name)).toEqual([
+        "Side",
+        "Hero 2",
+      ]);
+      expect(headerRegion.widgets.map((w) => w.name)).toEqual(["Nav"]);
+      // Pasted copies carry no server id (the server creates fresh
+      // widgets on save) and keep the source identity for config cloning.
+      const pastedMain = mainRegion.widgets[2];
+      expect(pastedMain.id).toBeFalsy();
+      expect(pastedMain.duplicateOfId).toBeTruthy();
+
+      await page.screenshot({
+        path: "test-results/live-proof-9573-widget-copy-paste.png",
+        fullPage: true,
+      });
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
 });
 
 test.describe("assembly host author layout/style overrides (non-admin)", () => {

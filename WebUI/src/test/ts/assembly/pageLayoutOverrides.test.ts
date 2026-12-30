@@ -18,6 +18,13 @@
 import { describe, expect, it } from "vitest";
 import type { PageRegionWire } from "../../../main/ts/api/pages/pagesApi";
 import {
+  createPageLayoutHistory,
+  pageRegionsEqual,
+  pushPageLayoutHistory,
+  redoOverrideHistory,
+  undoOverrideHistory,
+} from "../../../main/ts/assembly/pageOverrideHistory";
+import {
   addPageRegionWidget,
   addPageRegionWidgetProperty,
   applyPageCssOverrideToHead,
@@ -25,9 +32,14 @@ import {
   extractPageCssOverride,
   isPageRegionLocked,
   isPageWidgetLocked,
+  copyPageRegionWidgetToClipboard,
   mergeWorkingPageRegions,
   duplicatePageRegionWidget,
+  isPageWidgetShortcutEditableTarget,
   movePageRegionWidget,
+  pageWidgetShortcutAction,
+  pastePageRegionWidget,
+  resolvePageWidgetPasteRegionName,
   movePageRegionWidgetToRegion,
   pageRegionsDirty,
   pageRegionsForStylePreview,
@@ -294,6 +306,250 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     expect(duplicatePageRegionWidget(base, "Main", 2)).toBe(base);
     expect(duplicatePageRegionWidget(base, "Missing", 0)).toBe(base);
     expect(duplicatePageRegionWidget(base, "Main", 9)).toBe(base);
+  });
+
+  it("copy snapshots a deep clone that later source edits cannot mutate (#9573)", () => {
+    const base = regions();
+    base[1]!.widgets[0] = {
+      ...base[1]!.widgets[0]!,
+      description: "Hero blurb",
+      properties: [{ name: "level", valueJson: "2" }],
+      cssProperties: [{ name: "class", valueJson: '"hero"' }],
+      asset: { id: "a1", fields: [{ name: "title", value: "Hi" }] },
+    };
+    const clipboard = copyPageRegionWidgetToClipboard(base, "Main", 0);
+    expect(clipboard?.sourceRegionName).toBe("Main");
+    // Mutating the source afterwards (rows, asset fields) must not leak
+    // into the snapshot taken at copy time.
+    base[1]!.widgets[0]!.properties![0]!.valueJson = "99";
+    (base[1]!.widgets[0]!.asset as { fields: { value: string }[] }).fields[0]!.value =
+      "Changed";
+    expect(clipboard?.widget.properties).toEqual([
+      { name: "level", valueJson: "2" },
+    ]);
+    expect(clipboard?.widget.cssProperties).toEqual([
+      { name: "class", valueJson: '"hero"' },
+    ]);
+    expect(clipboard?.widget.asset).toEqual({
+      id: "a1",
+      fields: [{ name: "title", value: "Hi" }],
+    });
+    expect(clipboard?.widget.asset).not.toBe(base[1]!.widgets[0]!.asset);
+    expect(clipboard?.widget).not.toBe(base[1]!.widgets[0]);
+  });
+
+  it("copy captures explicit empty configuration so post-copy source edits cannot leak into a paste (#9573 codex)", () => {
+    const base = regions();
+    // Hero as persisted: no properties/cssProperties/description keys.
+    const clipboard = copyPageRegionWidgetToClipboard(base, "Main", 0)!;
+    expect(clipboard.widget.properties).toEqual([]);
+    expect(clipboard.widget.cssProperties).toEqual([]);
+    expect(clipboard.widget.description).toBe("");
+
+    // The author then edits the source widget (inspector-style row add
+    // + description) before pasting: the paste must still carry the
+    // copy-time snapshot explicitly, not the edited configuration the
+    // server would clone via duplicateOfId.
+    let edited = addPageRegionWidgetProperty(base, "Main", 0, "properties");
+    edited = updatePageRegionWidgetField(
+      edited,
+      "Main",
+      0,
+      "description",
+      "Edited after copy",
+    );
+    expect(edited[1]!.widgets[0]!.properties).toHaveLength(1);
+    const pasted = pastePageRegionWidget(edited, clipboard, "Main");
+    const copy = pasted[1]!.widgets[pasted[1]!.widgets.length - 1]!;
+    expect(copy.name).toBe("Hero 2");
+    expect(copy.properties).toEqual([]);
+    expect(copy.cssProperties).toEqual([]);
+    expect(copy.description).toBe("");
+    expect(copy.duplicateOfId).toBe("w2");
+  });
+
+  it("copy refuses locked regions, locked widgets, and unknown targets (#9573)", () => {
+    const base = regions();
+    expect(copyPageRegionWidgetToClipboard(base, "Header", 0)).toBeNull();
+    expect(copyPageRegionWidgetToClipboard(base, "Main", 2)).toBeNull();
+    expect(copyPageRegionWidgetToClipboard(base, "Missing", 0)).toBeNull();
+    expect(copyPageRegionWidgetToClipboard(base, "Main", 9)).toBeNull();
+    expect(copyPageRegionWidgetToClipboard(base, "Main", -1)).toBeNull();
+  });
+
+  it("pastes into the same region with fresh identity and preserved configuration (#9573)", () => {
+    const base = regions();
+    base[1]!.widgets[0] = {
+      ...base[1]!.widgets[0]!,
+      description: "Hero blurb",
+      properties: [{ name: "level", valueJson: "2" }],
+      cssProperties: [{ name: "class", valueJson: '"hero"' }],
+      asset: { id: "a1" },
+    };
+    const clipboard = copyPageRegionWidgetToClipboard(base, "Main", 0)!;
+    const pasted = pastePageRegionWidget(base, clipboard, "Main");
+    const widgets = pasted[1]!.widgets;
+    expect(widgets.map((w) => w.name)).toEqual([
+      "Hero",
+      "Text",
+      "Promo",
+      "Hero 2",
+    ]);
+    const copy = widgets[3]!;
+    // Fresh widget identity: no server id (server creates it on save),
+    // duplicateOfId carries the source for config cloning (#9370/#9573).
+    expect(copy).not.toHaveProperty("id");
+    expect(copy.duplicateOfId).toBe("w2");
+    expect(copy.editable).toBe(true);
+    expect(copy.type).toBe("hero");
+    expect(copy.description).toBe("Hero blurb");
+    expect(copy.properties).toEqual([{ name: "level", valueJson: "2" }]);
+    expect(copy.properties).not.toBe(clipboard.widget.properties);
+    expect(copy.cssProperties).toEqual([{ name: "class", valueJson: '"hero"' }]);
+    expect(copy.asset).toEqual({ id: "a1" });
+    expect(copy.asset).not.toBe(clipboard.widget.asset);
+    // Source regions untouched.
+    expect(base[1]!.widgets.map((w) => w.name)).toEqual([
+      "Hero",
+      "Text",
+      "Promo",
+    ]);
+  });
+
+  it("pastes across unlocked regions and repeated pastes never collide (#9573)", () => {
+    const base: PageRegionWire[] = [
+      ...regions(),
+      {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w5", name: "Side", type: "side", editable: true }],
+      },
+    ];
+    const clipboard = copyPageRegionWidgetToClipboard(base, "Main", 0)!;
+    const once = pastePageRegionWidget(base, clipboard, "Sidebar");
+    expect(once[2]!.widgets.map((w) => w.name)).toEqual(["Side", "Hero 2"]);
+    expect(once[2]!.widgets[1]?.duplicateOfId).toBe("w2");
+    const twice = pastePageRegionWidget(once, clipboard, "Sidebar");
+    expect(twice[2]!.widgets.map((w) => w.name)).toEqual([
+      "Side",
+      "Hero 2",
+      "Hero 3",
+    ]);
+    // Explicit insert index lands where asked.
+    const inserted = pastePageRegionWidget(base, clipboard, "Sidebar", 0);
+    expect(inserted[2]!.widgets.map((w) => w.name)).toEqual([
+      "Hero 2",
+      "Side",
+    ]);
+    // Out-of-range insert indices clamp instead of throwing.
+    const clamped = pastePageRegionWidget(base, clipboard, "Sidebar", 99);
+    expect(clamped[2]!.widgets.map((w) => w.name)).toEqual(["Side", "Hero 2"]);
+    expect(pastePageRegionWidget(base, clipboard, "Sidebar", 0.5)).toBe(base);
+  });
+
+  it("blocks paste on locked regions but falls back to the source for unknown targets (#9573)", () => {
+    const base = regions();
+    const clipboard = copyPageRegionWidgetToClipboard(base, "Main", 0)!;
+    // Explicit locked target: refused by reference, resolution null —
+    // no silent fallback into another region.
+    expect(resolvePageWidgetPasteRegionName(base, clipboard, "Header")).toBeNull();
+    expect(pastePageRegionWidget(base, clipboard, "Header")).toBe(base);
+    // Unknown target falls back to the (unlocked) source region.
+    expect(resolvePageWidgetPasteRegionName(base, clipboard, "Missing")).toBe(
+      "Main",
+    );
+    const fallback = pastePageRegionWidget(base, clipboard, "Missing");
+    expect(fallback[1]!.widgets.map((w) => w.name)).toContain("Hero 2");
+    // No requested target also resolves to the source region.
+    expect(resolvePageWidgetPasteRegionName(base, clipboard)).toBe("Main");
+    expect(resolvePageWidgetPasteRegionName(base, clipboard, null)).toBe("Main");
+    // Null clipboard never resolves or pastes.
+    expect(resolvePageWidgetPasteRegionName(base, null, "Main")).toBeNull();
+    expect(pastePageRegionWidget(base, null, "Main")).toBe(base);
+    expect(pastePageRegionWidget(base, undefined, "Main")).toBe(base);
+    // Source region locked after copy: no fallback anywhere.
+    const lockedSource: PageRegionWire[] = [
+      base[0]!,
+      { ...base[1]!, editable: false },
+    ];
+    expect(resolvePageWidgetPasteRegionName(lockedSource, clipboard)).toBeNull();
+    expect(pastePageRegionWidget(lockedSource, clipboard)).toBe(lockedSource);
+  });
+
+  it("paste joins the bounded layout history: undo reverts, redo reapplies (#9573)", () => {
+    const base = regions();
+    const clipboard = copyPageRegionWidgetToClipboard(base, "Main", 0)!;
+    const pasted = pastePageRegionWidget(base, clipboard, "Main");
+    let history = createPageLayoutHistory(base);
+    history = pushPageLayoutHistory(history, pasted);
+    expect(pageRegionsEqual(history.present, pasted)).toBe(true);
+    const undone = undoOverrideHistory(history);
+    expect(pageRegionsEqual(undone.present, base)).toBe(true);
+    const redone = redoOverrideHistory(undone);
+    expect(pageRegionsEqual(redone.present, pasted)).toBe(true);
+    expect(redone.present[1]!.widgets.map((w) => w.name)).toEqual([
+      "Hero",
+      "Text",
+      "Promo",
+      "Hero 2",
+    ]);
+  });
+
+  it("classifies only unmodified Ctrl/Cmd+C and Ctrl/Cmd+V outside editable targets (#9573)", () => {
+    const plainTarget = { tagName: "BUTTON" };
+    expect(pageWidgetShortcutAction({ key: "c", ctrlKey: true }, plainTarget)).toBe(
+      "copy",
+    );
+    expect(pageWidgetShortcutAction({ key: "V", metaKey: true }, plainTarget)).toBe(
+      "paste",
+    );
+    // Shift-modified and Alt chords are browser/OS chords — never hijack.
+    expect(
+      pageWidgetShortcutAction({ key: "C", ctrlKey: true, shiftKey: true }, plainTarget),
+    ).toBeNull();
+    expect(
+      pageWidgetShortcutAction({ key: "v", ctrlKey: true, shiftKey: true }, plainTarget),
+    ).toBeNull();
+    expect(
+      pageWidgetShortcutAction({ key: "c", ctrlKey: true, altKey: true }, plainTarget),
+    ).toBeNull();
+    // No modifier, other keys, and undo/redo chords stay untouched here.
+    expect(pageWidgetShortcutAction({ key: "c" }, plainTarget)).toBeNull();
+    expect(pageWidgetShortcutAction({ key: "z", ctrlKey: true }, plainTarget)).toBeNull();
+    expect(pageWidgetShortcutAction({ key: "d", ctrlKey: true }, plainTarget)).toBeNull();
+    // Inside text-entry surfaces the native copy/paste must win.
+    for (const tagName of ["INPUT", "TEXTAREA", "SELECT"]) {
+      expect(
+        pageWidgetShortcutAction({ key: "c", ctrlKey: true }, { tagName }),
+      ).toBeNull();
+    }
+    expect(
+      pageWidgetShortcutAction(
+        { key: "v", ctrlKey: true },
+        { tagName: "SPAN", isContentEditable: true },
+      ),
+    ).toBeNull();
+    expect(
+      pageWidgetShortcutAction(
+        { key: "v", ctrlKey: true },
+        {
+          tagName: "SPAN",
+          closest: (selector: string) =>
+            selector.includes("contenteditable") ? {} : null,
+        },
+      ),
+    ).toBeNull();
+    expect(isPageWidgetShortcutEditableTarget(null)).toBe(false);
+    expect(isPageWidgetShortcutEditableTarget(undefined)).toBe(false);
+    expect(
+      isPageWidgetShortcutEditableTarget({
+        tagName: "SPAN",
+        closest: () => {
+          throw new Error("detached");
+        },
+      }),
+    ).toBe(false);
   });
 
   it("refuses move/remove/add in locked regions and for locked widgets", () => {

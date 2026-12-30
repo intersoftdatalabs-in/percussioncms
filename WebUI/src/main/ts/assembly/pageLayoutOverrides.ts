@@ -255,6 +255,48 @@ export function movePageRegionWidgetToRegion(
 }
 
 /**
+ * Build a fresh copy of {@code source} ready to insert into {@code regions}
+ * (#9370 duplicate, #9573 copy/paste): name/type/description, property and
+ * CSS-property rows, and the asset wire are deep-cloned so the copy never
+ * shares mutable state with the source; the server id is dropped (the
+ * server creates a fresh widget from name/type on save) while
+ * {@code duplicateOfId} keeps the source identity so the server clones its
+ * persisted configuration (properties/CSS/description), which the wire
+ * never exposes. The instance name is uniquified page-wide
+ * (#9370: asset lookup is page-wide by name, so a same-name widget in
+ * another region must also be avoided). Callers guarantee a non-blank
+ * name-or-type base.
+ */
+function preparePageWidgetCopy(
+  regions: readonly PageRegionWire[],
+  source: PageWidgetWire,
+): PageWidgetWire {
+  const baseName = (source.name ?? "").trim() || (source.type ?? "").trim();
+  const copy: PageWidgetWire = {
+    ...source,
+    asset: clonePageWidgetAsset(source.asset),
+    properties: (source.properties ?? []).map((row) => ({ ...row })),
+    cssProperties: (source.cssProperties ?? []).map((row) => ({ ...row })),
+    name: uniquePageWidgetNamePageWide(regions, baseName),
+    editable: true,
+  };
+  if (source.properties === undefined) {
+    delete copy.properties;
+  }
+  if (source.cssProperties === undefined) {
+    delete copy.cssProperties;
+  }
+  delete copy.id;
+  if (source.id) {
+    copy.duplicateOfId = source.id;
+  }
+  // An id-less source that is itself an unsaved copy keeps its carried
+  // duplicateOfId (via the spread above) so the server still clones the
+  // original persisted configuration.
+  return copy;
+}
+
+/**
  * Duplicate one widget inside its unlocked region (#9370), inserted
  * immediately after the source. The copy drops the server id (the server
  * creates a fresh widget from name/type on save), deep-clones the asset
@@ -279,24 +321,233 @@ export function duplicatePageRegionWidget(
   if (!baseName) {
     return regions as PageRegionWire[];
   }
-  const copy: PageWidgetWire = {
-    ...widget,
-    asset: clonePageWidgetAsset(widget.asset),
-    // Page-wide allocation (#9370): asset lookup is page-wide by name,
-    // so a same-name widget in another region must also be avoided.
-    name: uniquePageWidgetNamePageWide(regions, baseName),
-    editable: true,
-  };
-  delete copy.id;
-  // Carry the source identity so the server clones its persisted
-  // configuration (properties/CSS/description), which the wire never
-  // exposes (#9370).
-  if (widget.id) {
-    copy.duplicateOfId = widget.id;
-  }
+  const copy = preparePageWidgetCopy(regions, widget);
   const widgets = region.widgets.slice();
   widgets.splice(widgetIndex + 1, 0, copy);
   return withRegionWidgets(regions, regionName, widgets);
+}
+
+/**
+ * Internal widget clipboard snapshot (#9573, mirroring the template
+ * editor's {@code WidgetClipboard} from #9489).
+ *
+ * <p>{@code widget} is a deep clone captured at copy time (asset wire,
+ * property/CSS rows), so later edits to — or removal of — the source
+ * widget never mutate the clipboard; {@code sourceRegionName} remembers
+ * where the widget was copied from so a paste with no (or a stale)
+ * requested target can fall back to the source region.</p>
+ */
+export interface PageWidgetClipboard {
+  readonly widget: PageWidgetWire;
+  readonly sourceRegionName: string;
+}
+
+function clonePageWidgetForClipboard(widget: PageWidgetWire): PageWidgetWire {
+  // Explicit empty configuration (#9573 codex round 2): a persisted
+  // widget omits properties/cssProperties/description when empty, but
+  // the paste wire must carry the copy-time snapshot explicitly —
+  // otherwise the server's duplicateOfId config cloning fills the gaps
+  // from the source widget as it stands at save time, leaking edits
+  // made after Copy (e.g. inspector property adds) into the paste.
+  return {
+    ...widget,
+    asset: clonePageWidgetAsset(widget.asset),
+    description: widget.description ?? "",
+    properties: (widget.properties ?? []).map((row) => ({ ...row })),
+    cssProperties: (widget.cssProperties ?? []).map((row) => ({ ...row })),
+  };
+}
+
+/**
+ * Copy the widget at {@code regionName}/{@code widgetIndex} onto the
+ * internal clipboard (#9573), or {@code null} for unknown regions, bad
+ * indices, locked regions, and locked widgets (fail-closed, mirroring
+ * {@link duplicatePageRegionWidget}).
+ */
+export function copyPageRegionWidgetToClipboard(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  widgetIndex: number,
+): PageWidgetClipboard | null {
+  const target = editablePageWidget(regions, regionName, widgetIndex);
+  if (target == null) {
+    return null;
+  }
+  const baseName =
+    (target.widget.name ?? "").trim() || (target.widget.type ?? "").trim();
+  if (!baseName) {
+    return null;
+  }
+  return {
+    widget: clonePageWidgetForClipboard(target.widget),
+    sourceRegionName: regionName,
+  };
+}
+
+/**
+ * Resolve the region a paste should land in (#9573): an explicitly
+ * requested target wins when it exists <em>and is unlocked</em> — a
+ * locked requested target blocks the paste ({@code null}, no silent
+ * fallback) so the caller can announce the lock instead of quietly
+ * writing elsewhere. A missing/unknown requested target, or no
+ * requested target at all, falls back to the clipboard's source region
+ * when it still exists and is unlocked; otherwise {@code null}.
+ */
+export function resolvePageWidgetPasteRegionName(
+  regions: readonly PageRegionWire[],
+  clipboard: PageWidgetClipboard | null | undefined,
+  requestedRegionName?: string | null,
+): string | null {
+  if (!clipboard) {
+    return null;
+  }
+  const requested = requestedRegionName
+    ? regions.find((row) => row.name === requestedRegionName)
+    : undefined;
+  if (requestedRegionName && requested != null) {
+    return isPageRegionLocked(requested) ? null : requested.name;
+  }
+  if (clipboard.sourceRegionName) {
+    const source = regions.find(
+      (row) => row.name === clipboard.sourceRegionName,
+    );
+    if (source != null && !isPageRegionLocked(source)) {
+      return source.name;
+    }
+  }
+  return null;
+}
+
+/**
+ * Paste the clipboard widget into {@code requestedRegionName} (#9573),
+ * falling back to the clipboard's source region when the requested
+ * target is missing/unknown (see
+ * {@link resolvePageWidgetPasteRegionName}); an explicitly requested
+ * <em>locked</em> target refuses the paste. Every paste prepares a
+ * fresh copy against the current regions — no server id,
+ * {@code duplicateOfId} set, page-unique instance name, preserved
+ * type/description/properties/CSS properties/asset — so repeated
+ * pastes never collide. {@code insertIndex} (when a valid integer)
+ * overrides the default append-at-end position and is clamped to the
+ * target region's widget list. A null clipboard, an unresolvable or
+ * locked target, or a blank-named clipboard widget returns the input
+ * unchanged (same reference). The result is an ordinary immutable
+ * regions edit, so it flows through the bounded Layout override
+ * undo/redo history like duplicate/move.
+ */
+export function pastePageRegionWidget(
+  regions: readonly PageRegionWire[],
+  clipboard: PageWidgetClipboard | null | undefined,
+  requestedRegionName?: string | null,
+  insertIndex?: number,
+): PageRegionWire[] {
+  const regionName = resolvePageWidgetPasteRegionName(
+    regions,
+    clipboard,
+    requestedRegionName,
+  );
+  if (!regionName || !clipboard) {
+    return regions as PageRegionWire[];
+  }
+  const baseName =
+    (clipboard.widget.name ?? "").trim() ||
+    (clipboard.widget.type ?? "").trim();
+  if (!baseName) {
+    return regions as PageRegionWire[];
+  }
+  if (insertIndex !== undefined && !Number.isInteger(insertIndex)) {
+    return regions as PageRegionWire[];
+  }
+  const target = regions.find((row) => row.name === regionName)!;
+  const copy = preparePageWidgetCopy(regions, clipboard.widget);
+  const widgets = target.widgets.slice();
+  const at =
+    insertIndex === undefined
+      ? widgets.length
+      : Math.max(0, Math.min(insertIndex, widgets.length));
+  widgets.splice(at, 0, copy);
+  return withRegionWidgets(regions, regionName, widgets);
+}
+
+/** Page-region widget clipboard shortcuts (#9573). */
+export type PageWidgetShortcutAction = "copy" | "paste";
+
+/** Structural view of a keyboard event (#9573); a real {@code KeyboardEvent} satisfies it. */
+export interface PageWidgetShortcutKeyboardEvent {
+  readonly key: string;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly altKey?: boolean;
+  readonly shiftKey?: boolean;
+}
+
+/**
+ * Structural view of a DOM event target for editable-field detection
+ * (#9573, mirroring the template editor's {@code EditableKeyboardTargetLike}
+ * from #9489). A real {@code HTMLElement} satisfies it; tests can pass
+ * plain objects with {@code tagName}/{@code isContentEditable}/{@code closest}.
+ */
+export interface PageWidgetShortcutTargetLike {
+  readonly tagName?: string;
+  readonly isContentEditable?: boolean;
+  readonly closest?: (selector: string) => unknown;
+}
+
+/**
+ * True when {@code target} is (or sits inside) a text-entry surface —
+ * {@code <input>}, {@code <textarea>}, {@code <select>}, or any
+ * {@code contentEditable} element — so widget clipboard shortcuts must
+ * never intercept typing there (#9573). The {@code closest} probe also
+ * catches descendants of a contentEditable host, whose own
+ * {@code isContentEditable} is true but whose tag is a plain inline element.
+ */
+export function isPageWidgetShortcutEditableTarget(
+  target: PageWidgetShortcutTargetLike | null | undefined,
+): boolean {
+  if (!target) return false;
+  if (target.isContentEditable === true) return true;
+  const tag = (target.tagName ?? "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    return true;
+  }
+  if (typeof target.closest === "function") {
+    try {
+      return Boolean(
+        target.closest(
+          'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]',
+        ),
+      );
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Classify a keyboard event as a page-widget clipboard shortcut (#9573):
+ * {@code Ctrl/Cmd+C} copies and {@code Ctrl/Cmd+V} pastes the focused
+ * widget. Requires Ctrl or Cmd, never fires with Alt held, never fires
+ * from an editable target (native text copy/paste keeps working in
+ * fields), and Shift-modified {@code c}/{@code v} chords are browser/OS
+ * chords that are never hijacked. Callers must still only
+ * {@code preventDefault} when the action is currently doable (a widget
+ * is focused / the clipboard resolves to a region), so bare browser
+ * copy chords are never hijacked with nothing to act on. Undo/redo
+ * stay with {@code overrideHistoryShortcutAction} (#9244).
+ */
+export function pageWidgetShortcutAction(
+  event: PageWidgetShortcutKeyboardEvent,
+  target?: PageWidgetShortcutTargetLike | null,
+): PageWidgetShortcutAction | null {
+  if (!event.ctrlKey && !event.metaKey) return null;
+  if (event.altKey) return null;
+  if (event.shiftKey) return null;
+  if (isPageWidgetShortcutEditableTarget(target)) return null;
+  const key = (event.key ?? "").toLowerCase();
+  if (key === "c") return "copy";
+  if (key === "v") return "paste";
+  return null;
 }
 
 

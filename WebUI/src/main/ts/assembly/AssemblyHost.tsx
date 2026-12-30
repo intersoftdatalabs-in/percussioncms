@@ -404,8 +404,12 @@ import {
   extractPageCssOverride,
   isPageRegionLocked,
   mergeWorkingPageRegions,
+  copyPageRegionWidgetToClipboard,
   duplicatePageRegionWidget,
   movePageRegionWidget,
+  pastePageRegionWidget,
+  resolvePageWidgetPasteRegionName,
+  type PageWidgetClipboard,
   movePageRegionWidgetToRegion,
   pageRegionsDirty,
   placeSharedAssetWidget,
@@ -1622,6 +1626,16 @@ export function AssemblyHost({
   const [styleOverrideHistory, setStyleOverrideHistory] =
     useState<PageStyleOverrideHistory>(() => createPageStyleHistory(""));
   /**
+   * Internal page-widget clipboard (#9573): a deep-copied snapshot plus
+   * its source region as the paste fallback, mirroring the template
+   * editor's clipboard (#9489). Cleared whenever the override document
+   * starts a fresh epoch (load/save/discard/reload via
+   * {@code resetLayoutOverrideHistory}) so a snapshot can never paste
+   * into a superseded document.
+   */
+  const [pageWidgetClipboard, setPageWidgetClipboard] =
+    useState<PageWidgetClipboard | null>(null);
+  /**
    * Live-preview responsive viewport (#9244): preset widths from the
    * shared {@code visualCanvas/viewportPresets} catalog (Desktop by
    * default). Custom widths resolve through the same catalog bounds;
@@ -1662,6 +1676,84 @@ export function AssemblyHost({
     regions: readonly PageRegionWire[],
   ): void {
     setLayoutOverrideHistory(createPageLayoutHistory(regions));
+    setPageWidgetClipboard(null);
+  }
+
+  /**
+   * Copy a widget to the internal clipboard (#9573): a deep-copied
+   * snapshot (later source edits do not leak into it) plus its source
+   * region as the paste fallback. Announced via the role=status
+   * notice; the working regions themselves are untouched, so copy
+   * never joins undo history.
+   */
+  function handleCopyPageWidget(regionName: string, widgetIndex: number): void {
+    const clipboard = copyPageRegionWidgetToClipboard(
+      pageRegions,
+      regionName,
+      widgetIndex,
+    );
+    if (!clipboard) {
+      return;
+    }
+    setPageWidgetClipboard(clipboard);
+    setLayoutOverrideNoticeRole("status");
+    setLayoutOverrideNotice(
+      message(DESIGN_MSG.LAYOUT_WIDGET_COPIED, [
+        clipboard.widget.name?.trim() ||
+          clipboard.widget.type?.trim() ||
+          "widget",
+      ]),
+    );
+  }
+
+  /**
+   * Paste the clipboard widget (#9573) through
+   * {@code applyLayoutOverrideRegions}, so the paste is one undoable
+   * Layout-history step exactly like duplicate. Target resolution is
+   * the pure {@code resolvePageWidgetPasteRegionName}: an explicit
+   * region wins when unlocked, a missing target falls back to the
+   * clipboard source region, and an explicitly <em>locked</em> target
+   * blocks with the locked-hint alert instead of writing anywhere.
+   */
+  function handlePastePageWidget(requestedRegionName?: string): void {
+    if (!pageWidgetClipboard) {
+      return;
+    }
+    const targetRegionName = resolvePageWidgetPasteRegionName(
+      pageRegions,
+      pageWidgetClipboard,
+      requestedRegionName,
+    );
+    if (!targetRegionName) {
+      const requested = requestedRegionName
+        ? pageRegions.find((row) => row.name === requestedRegionName)
+        : undefined;
+      if (requested && isPageRegionLocked(requested)) {
+        setLayoutOverrideNoticeRole("alert");
+        setLayoutOverrideNotice(message(ASSEMBLY_MSG.REGION_LOCKED_HINT));
+      }
+      return;
+    }
+    const next = pastePageRegionWidget(
+      pageRegions,
+      pageWidgetClipboard,
+      targetRegionName,
+    );
+    if (next === pageRegions) {
+      setLayoutOverrideNoticeRole("alert");
+      setLayoutOverrideNotice(message(ASSEMBLY_MSG.REGION_LOCKED_HINT));
+      return;
+    }
+    applyLayoutOverrideRegions(next);
+    setLayoutOverrideNoticeRole("status");
+    setLayoutOverrideNotice(
+      message(DESIGN_MSG.LAYOUT_WIDGET_PASTED, [
+        pageWidgetClipboard.widget.name?.trim() ||
+          pageWidgetClipboard.widget.type?.trim() ||
+          "widget",
+        targetRegionName,
+      ]),
+    );
   }
 
   function resetStyleOverrideHistory(css: string): void {
@@ -10342,6 +10434,9 @@ export function AssemblyHost({
             ]),
           );
         }}
+        onCopyWidget={handleCopyPageWidget}
+        onPasteWidget={handlePastePageWidget}
+        widgetClipboard={pageWidgetClipboard}
         onUpdateWidgetField={(regionName, widgetIndex, field, value) =>
           applyLayoutOverrideRegions(
             updatePageRegionWidgetField(
