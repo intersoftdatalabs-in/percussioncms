@@ -482,45 +482,82 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     }
     for (String[] rename : outcome.renames) {
       String proposed = rename[1].trim().toLowerCase();
-      int matches = 0;
       Set<String> branchWidgetIds = new HashSet<>();
-      for (PSRegionWidgets assoc : psPage.getRegionBranches().getRegionWidgetAssociations()) {
-        if (assoc.getWidgetItems() == null) {
-          continue;
-        }
-        for (PSWidgetItem item : assoc.getWidgetItems()) {
-          if (item == null) {
-            continue;
-          }
-          if (StringUtils.isNotBlank(item.getId())) {
-            branchWidgetIds.add(item.getId());
-          }
-          if (proposed.equals(
-              StringUtils.defaultString(item.getName().orElse("")).trim().toLowerCase())) {
-            matches++;
-          }
-        }
-      }
-      for (PSMergedRegion mergedRegion : regionMap.values()) {
-        if (mergedRegion.getOwner() != PSMergedRegionOwner.TEMPLATE
-            || mergedRegion.getWidgetInstances() == null) {
-          continue;
-        }
-        for (PSWidgetInstance instance : mergedRegion.getWidgetInstances()) {
-          PSWidgetItem item = instance == null ? null : instance.getItem();
-          if (item == null || branchWidgetIds.contains(item.getId())) {
-            continue;
-          }
-          if (proposed.equals(
-              StringUtils.defaultString(item.getName().orElse("")).trim().toLowerCase())) {
-            matches++;
-          }
-        }
-      }
+      int matches =
+          countBranchWidgetNameMatches(psPage, proposed, branchWidgetIds)
+              + countTemplateWidgetNameMatches(regionMap, proposed, branchWidgetIds);
       if (matches > 1) {
         throw new RuntimeException("Widget name '" + rename[1] + "' is already in use");
       }
     }
+  }
+
+  /**
+   * Whether a widget item's name equals the proposed name, case-insensitively after trimming
+   * (#9167; the shared comparison for branch and template-merged instances).
+   */
+  private static boolean widgetNameMatches(PSWidgetItem item, String proposed) {
+    return proposed.equals(
+        StringUtils.defaultString(item.getName().orElse("")).trim().toLowerCase());
+  }
+
+  /**
+   * Count proposed-name matches among the page-branch widget items (#9167), collecting every
+   * non-blank branch widget id into {@code branchWidgetIds} for the template pass.
+   */
+  private static int countBranchWidgetNameMatches(
+      PSPage psPage, String proposed, Set<String> branchWidgetIds) {
+    int matches = 0;
+    for (PSRegionWidgets assoc : psPage.getRegionBranches().getRegionWidgetAssociations()) {
+      matches += countAssocWidgetNameMatches(assoc, proposed, branchWidgetIds);
+    }
+    return matches;
+  }
+
+  /** Count proposed-name matches within one region association, recording its widget ids. */
+  private static int countAssocWidgetNameMatches(
+      PSRegionWidgets assoc, String proposed, Set<String> branchWidgetIds) {
+    int matches = 0;
+    if (assoc.getWidgetItems() == null) {
+      return matches;
+    }
+    for (PSWidgetItem item : assoc.getWidgetItems()) {
+      if (item == null) {
+        continue;
+      }
+      if (StringUtils.isNotBlank(item.getId())) {
+        branchWidgetIds.add(item.getId());
+      }
+      if (widgetNameMatches(item, proposed)) {
+        matches++;
+      }
+    }
+    return matches;
+  }
+
+  /**
+   * Count proposed-name matches among template-owned merged instances that the page branches
+   * do not already represent by widget id (#9167).
+   */
+  private static int countTemplateWidgetNameMatches(
+      Map<String, PSMergedRegion> regionMap, String proposed, Set<String> branchWidgetIds) {
+    int matches = 0;
+    for (PSMergedRegion mergedRegion : regionMap.values()) {
+      if (mergedRegion.getOwner() != PSMergedRegionOwner.TEMPLATE
+          || mergedRegion.getWidgetInstances() == null) {
+        continue;
+      }
+      for (PSWidgetInstance instance : mergedRegion.getWidgetInstances()) {
+        PSWidgetItem item = instance == null ? null : instance.getItem();
+        if (item == null || branchWidgetIds.contains(item.getId())) {
+          continue;
+        }
+        if (widgetNameMatches(item, proposed)) {
+          matches++;
+        }
+      }
+    }
+    return matches;
   }
 
   private RegionUpdateOutcome updateRegionInfo(Page page, PSPage psPage, PSTemplate template)
