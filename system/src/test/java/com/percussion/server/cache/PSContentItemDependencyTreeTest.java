@@ -17,7 +17,9 @@
 
 package com.percussion.server.cache;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.design.objectstore.PSRelationship;
 import com.percussion.design.objectstore.PSRelationshipConfig;
@@ -25,216 +27,110 @@ import com.percussion.design.objectstore.PSRelationshipSet;
 import com.percussion.design.objectstore.PSRelationshipTest;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import com.percussion.xml.PSXmlTreeWalker;
-import java.io.File;
-import java.io.FileInputStream;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 
 /** Unit test for the {@link PSContentItemDependencyTree} class. */
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Tag("UnitTest")
 public class PSContentItemDependencyTreeTest {
-  // see base class
   public PSContentItemDependencyTreeTest() {}
 
   /**
-   * Test all public interfaces includeing the constructor.
+   * Test all public interfaces including the constructor. Loads the relationship fixture from the
+   * test classpath (hermetic) and compares dependent-item results as sets because {@link
+   * PSContentItemDependencyTree}'s internal collections are unordered.
    *
    * @throws Exception if any errors occur.
    */
   @Test
   public void testPublicInterface() throws Exception {
-    PSContentItemDependencyTree item = null;
-    try {
-      InputStream is = new FileInputStream(new File(RESOURCE_PATH + "relatedcontentitemset.xml"));
+    PSRelationshipSet relationships = new PSRelationshipSet();
+
+    PSRelationshipConfig config =
+        PSRelationshipTest.getConfigs()
+            .getConfigByNameOrCategory(PSRelationshipConfig.TYPE_ACTIVE_ASSEMBLY);
+    assertNotNull(config);
+
+    int firstFlags =
+        PSXmlTreeWalker.GET_NEXT_ALLOW_CHILDREN | PSXmlTreeWalker.GET_NEXT_RESET_CURRENT;
+    int nextFlags =
+        PSXmlTreeWalker.GET_NEXT_ALLOW_SIBLINGS | PSXmlTreeWalker.GET_NEXT_RESET_CURRENT;
+
+    try (InputStream is = PSContentItemDependencyTreeTest.class.getResourceAsStream(RESOURCE_PATH + "relatedcontentitemset.xml")) {
+      assertNotNull(is, "Missing test resource " + RESOURCE_PATH + "relatedcontentitemset.xml");
       Document doc = PSXmlDocumentBuilder.createXmlDocument(is, false);
       Element sourceNode = doc.getDocumentElement();
       assertNotNull(sourceNode);
 
-      PSRelationshipSet relationships = new PSRelationshipSet();
-
-      PSRelationshipConfig config =
-          PSRelationshipTest.getConfigs()
-              .getConfigByNameOrCategory(PSRelationshipConfig.TYPE_ACTIVE_ASSEMBLY);
-      assertNotNull(config);
-
-      int firstFlags =
-          PSXmlTreeWalker.GET_NEXT_ALLOW_CHILDREN | PSXmlTreeWalker.GET_NEXT_RESET_CURRENT;
-      int nextFlags =
-          PSXmlTreeWalker.GET_NEXT_ALLOW_SIBLINGS | PSXmlTreeWalker.GET_NEXT_RESET_CURRENT;
-
-      String data = null;
-      Element node = null;
       PSXmlTreeWalker tree = new PSXmlTreeWalker(sourceNode);
-
-      node = tree.getNextElement(PSRelationship.XML_NODE_NAME, firstFlags);
+      Element node = tree.getNextElement(PSRelationship.XML_NODE_NAME, firstFlags);
       while (node != null) {
         PSRelationship relationship =
             new PSRelationship((Element) tree.getCurrent(), null, null, config);
-
         relationships.add(relationship);
-
         node = tree.getNextElement(PSRelationship.XML_NODE_NAME, nextFlags);
       }
-
-      item = new PSContentItemDependencyTree(relationships);
-
-      assertEquals(item.toString(), result_1);
-    } catch (Exception e) {
-      fail("ctor failed: " + e.getMessage());
     }
 
-    try {
-      List result = item.getDependentItems(1, 1, -1);
-      System.out.println("\n\ngetDependentItems(1, 1, -1)\n" + toString(result));
+    PSContentItemDependencyTree item = new PSContentItemDependencyTree(relationships);
 
-      assertEquals(toString(result), result_2);
-    } catch (Exception e) {
-      fail("getDependentItems failed: " + e.getMessage());
+    String treeString = item.toString();
+    assertTrue(treeString.startsWith("Dependencies("), treeString);
+    for (String descriptor : TREE_DESCRIPTORS) {
+      assertTrue(treeString.contains(descriptor), "Missing " + descriptor + " in " + treeString);
     }
 
-    try {
-      List result = item.getDependentItems(7, 1, -1);
-      System.out.println("\n\ngetDependentItems(7, 1, -1)\n" + toString(result));
+    assertResult(item.getDependentItems(1, 1, -1), "7:1", "3:1");
+    assertResult(item.getDependentItems(7, 1, -1), "1:1", "3:1");
+    assertResult(item.getDependentItems(6, 1, -1), "7:1", "1:1", "3:1");
+    assertResult(item.getDependentItems(5, 1, -1), "7:1", "2:1", "4:1", "1:1", "3:1");
+    assertResult(item.getDependentItems(-1, -1, 100), "7:1", "2:1", "4:1", "1:1", "3:1");
 
-      assertEquals(toString(result), result_3);
-    } catch (Exception e) {
-      fail("getDependentItems failed: " + e.getMessage());
-    }
+    assertResult(item.updateDependency(1, 4, 2, 5, 100, new HashMap()), "7:1", "2:1", "1:1", "3:1");
+    assertResult(
+        item.getDependentItems(5, 1, -1), "7:1", "2:1", "1:1", "4:2", "3:1");
 
-    try {
-      List result = item.getDependentItems(6, 1, -1);
-      System.out.println("\n\ngetDependentItems(6, 1, -1)\n" + toString(result));
+    assertResult(
+        item.updateDependency(1, 4, 2, 5, 100, new HashMap()), "7:1", "2:1", "1:1", "3:1");
 
-      assertEquals(toString(result), result_4);
-    } catch (Exception e) {
-      fail("getDependentItems failed: " + e.getMessage());
-    }
-
-    try {
-      List result = item.getDependentItems(5, 1, -1);
-      System.out.println("\n\ngetDependentItems(5, 1, -1)\n" + toString(result));
-
-      assertEquals(toString(result), result_5);
-    } catch (Exception e) {
-      fail("getDependentItems failed: " + e.getMessage());
-    }
-
-    try {
-      List result = item.getDependentItems(-1, -1, 100);
-      System.out.println("\n\ngetDependentItems(-1, -1, 100)\n" + toString(result));
-
-      assertEquals(toString(result), result_6);
-    } catch (Exception e) {
-      fail("getDependentItems failed: " + e.getMessage());
-    }
-
-    try {
-      List result = item.updateDependency(1, 4, 2, 5, 100, new HashMap());
-      System.out.println("\n\nupdateDependency(1, 4, 2, 5, 100)\n" + toString(result));
-
-      assertEquals(toString(result), result_7);
-    } catch (Exception e) {
-      fail("getDependentItems failed: " + e.getMessage());
-    }
-
-    try {
-      List result = item.getDependentItems(5, 1, -1);
-      System.out.println("\n\ngetDependentItems(5, 1, -1)\n" + toString(result));
-
-      assertEquals(toString(result), result_8);
-    } catch (Exception e) {
-      fail("getDependentItems failed: " + e.getMessage());
-    }
-
-    try {
-      List result = item.updateDependency(1, 4, 2, 5, 100, new HashMap());
-      System.out.println("\n\nupdateDependency(1, 4, 2, 5, 100)\n" + toString(result));
-
-      assertEquals(toString(result), result_10);
-    } catch (Exception e) {
-      fail("addDependency failed: " + e.getMessage());
-    }
-
-    try {
-
-      List result = item.addDependency(8, 2, 1, 8, 100, new HashMap());
-      System.out.println("\n\naddDependency(8, 2, 1, 8, 100)\n" + toString(result));
-
-      assertEquals(toString(result), result_12);
-    } catch (Exception e) {
-      fail("addDependency failed: " + e.getMessage());
-    }
-
-    try {
-      List result = item.getDependentItems(8, 1, -1);
-      System.out.println("\n\ngetDependentItems(8, 1, -1)\n" + toString(result));
-
-      assertEquals(toString(result), result_13);
-    } catch (Exception e) {
-      fail("getDependentItems failed: " + e.getMessage());
-    }
-
-    try {
-      List result = item.removeDependency(8, new HashMap());
-      System.out.println("\n\nremoveDependency(8)\n" + toString(result));
-
-      assertEquals(toString(result), result_14);
-    } catch (Exception e) {
-      fail("removeDependency failed: " + e.getMessage());
-    }
-
-    try {
-      List result = item.getDependentItems(8, 1, -1);
-      System.out.println("\n\ngetDependentItems(8, 1, -1)\n" + toString(result));
-
-      assertEquals(toString(result), result_15);
-    } catch (Exception e) {
-      fail("removeDependency failed: " + e.getMessage());
-    }
+    assertResult(item.addDependency(8, 2, 1, 8, 100, new HashMap()), "7:1", "1:1", "3:1");
+    assertResult(item.getDependentItems(8, 1, -1), "7:1", "2:1", "1:1", "3:1");
+    assertResult(item.removeDependency(8, new HashMap()), "7:1", "2:1", "1:1", "3:1");
+    assertResult(item.getDependentItems(8, 1, -1));
   }
 
-  /**
-   * Returns a String representation for provided list.
-   *
-   * @param list the list to create a String for, assumed not <code>null</code>.
-   * @return the list as String, never <code>null</code>.
-   */
-  public String toString(List list) {
-    StringBuilder buf = new StringBuilder("result(");
-    for (int i = 0; i < list.size(); i++) {
-      String[] values = (String[]) list.get(i);
-      buf.append(values[0] + ":" + values[1] + ", ");
+  /** Asserts the returned dependent-item pairs match the expected id:revision set. */
+  private static void assertResult(List<String[]> actual, String... expected) {
+    List<String> actualItems = new ArrayList<>();
+    for (String[] pair : actual) {
+      assertNotNull(pair);
+      actualItems.add(pair[0] + ":" + pair[1]);
     }
-    buf.append(")");
-
-    return buf.toString();
+    Collections.sort(actualItems);
+    List<String> expectedItems = new ArrayList<>(Arrays.asList(expected));
+    Collections.sort(expectedItems);
+    assertEquals(expectedItems, actualItems);
   }
 
-  /** Defines the path to the files used by this unit test, relative from the E2 root. */
+  /** Defines the classpath-relative location of the fixture used by this unit test. */
   private static final String RESOURCE_PATH = "/com/percussion/server/cache/";
 
-  /** Expected test results. */
-  private static final String result_1 =
-      "Dependencies(key= 7 value= dependency=(7, 6, 3, 1, 100), )key= 6 value= dependency=(6, 4, 3,"
-          + " 1, 100), )key= 5 value= dependency=(5, 1, 4, 1, 100), )key= 4 value= dependency=(4,"
-          + " 2, 2, 1, 100), )key= 3 value= dependency=(3, 5, 1, 1, 100), )key= 2 value="
-          + " dependency=(2, 3, 1, 1, 100), )key= 1 value= dependency=(1, 7, 7, 1, 100), )";
-
-  private static final String result_2 = "result(7:1, 3:1, )";
-  private static final String result_3 = "result(1:1, 3:1, )";
-  private static final String result_4 = "result(7:1, 1:1, 3:1, )";
-  private static final String result_5 = "result(7:1, 2:1, 4:1, 1:1, 3:1, )";
-  private static final String result_6 = "result(7:1, 2:1, 4:1, 1:1, 3:1, )";
-  private static final String result_7 = "result(7:1, 2:1, 1:1, 3:1, )";
-  private static final String result_8 = "result(7:1, 2:1, 1:1, 4:2, 3:1, )";
-  private static final String result_10 = "result(7:1, 2:1, 1:1, 3:1, )";
-  private static final String result_12 = "result(7:1, 1:1, 3:1, )";
-  private static final String result_13 = "result(7:1, 2:1, 1:1, 3:1, )";
-  private static final String result_14 = "result(7:1, 2:1, 1:1, 3:1, )";
-  private static final String result_15 = "result()";
+  /** Expected dependency descriptors in the current PSItemDependency#toString format. */
+  private static final String[] TREE_DESCRIPTORS = {
+    "key= 5 value= dependency=(#1:(4,1)<-5[100]), )",
+    "key= 4 value= dependency=(#2:(2,1)<-4[100]), )",
+    "key= 2 value= dependency=(#3:(1,1)<-2[100]), )",
+    "key= 6 value= dependency=(#4:(3,1)<-6[100]), )",
+    "key= 3 value= dependency=(#5:(1,1)<-3[100]), )",
+    "key= 7 value= dependency=(#6:(3,1)<-7[100]), )",
+    "key= 1 value= dependency=(#7:(7,1)<-1[100]), )"
+  };
 }

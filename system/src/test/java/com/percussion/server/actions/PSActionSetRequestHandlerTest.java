@@ -11,60 +11,44 @@
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  *
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * See the License for the specific language governing permissions and limitations
+ * under the License.
  */
 
 package com.percussion.server.actions;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
 
 import com.percussion.design.objectstore.server.IPSObjectStoreHandler;
-import com.percussion.design.objectstore.server.PSXmlObjectStoreHandler;
 import com.percussion.extension.IPSExtensionManager;
-import com.percussion.extension.PSExtensionManager;
-import com.percussion.server.PSRequestTest;
-import java.util.Properties;
-import org.junit.jupiter.api.Disabled;
+import com.percussion.server.PSRequest;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /** Tests the functionality of <code>PSActionSetRequestHandler</code>. */
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Tag("UnitTest")
 public class PSActionSetRequestHandlerTest {
-  /**
-   * Constructs an instance of this class to run the test implemented by the named method.
-   *
-   * @param methodName name of the method that implements a test
-   */
-  public PSActionSetRequestHandlerTest() {}
 
-  /**
-   * Tests that <code>PSActionSetRequestHandler</code> can be constructed and that it will not
-   * process requests until inited.
-   *
-   * <p>Unfortunately, init'ing the handler and processing requests require a running server, and
-   * are therefore tested as an AutoTest instead of a UnitTest.
-   */
+  /** Tests that the constructor validates its extension manager argument. */
   @Test
-  public void testCtor() throws Exception {
-    Properties osProps = new Properties();
-    osProps.setProperty("driverType", "XML");
-    osProps.setProperty("objectDirectory", RESOURCE_PATH);
-    IPSObjectStoreHandler osh = new PSXmlObjectStoreHandler(osProps);
-    IPSExtensionManager extMgr = new PSExtensionManager();
-
-    PSActionSetRequestHandler rh = new PSActionSetRequestHandler(osh, extMgr);
-
-    // makes sure the requests cannot be proceed when handler not init
-    boolean didThrow = false;
-    try {
-      rh.processRequest(PSRequestTest.makeRequest(null, null, null, null, null, null, null));
-    } catch (IllegalStateException e) {
-      didThrow = true;
-    }
-    assertTrue(didThrow);
+  public void testCtorRejectsNullExtensionManager() {
+    IPSObjectStoreHandler osh = mock(IPSObjectStoreHandler.class);
+    assertThrows(
+        IllegalArgumentException.class, () -> new PSActionSetRequestHandler(osh, null));
   }
 
-  /** Defines the path to the files used by this unit test, relative from the E2 root. */
-  private static final String RESOURCE_PATH = "/com/percussion/server/actions/";
+  /**
+   * Tests that <code>PSActionSetRequestHandler</code> can be constructed (the object store is
+   * currently unused) and that it will not process requests until initialized.
+   */
+  @Test
+  public void testCtor() {
+    IPSExtensionManager extMgr = mock(IPSExtensionManager.class);
+    PSActionSetRequestHandler rh = new PSActionSetRequestHandler(null, extMgr);
+
+    // makes sure requests cannot proceed when the handler is not initialized
+    PSRequest request = mock(PSRequest.class);
+    assertThrows(IllegalStateException.class, () -> rh.processRequest(request));
+  }
 }

@@ -410,6 +410,11 @@
 			<artifactId>tika-core</artifactId>
 		</dependency>
 		<dependency>
+			<groupId>org.apache.tika</groupId>
+			<artifactId>tika-parsers-standard-package</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
 			<groupId>org.apache.geronimo.specs</groupId>
 			<artifactId>geronimo-stax-api_1.0_spec</artifactId>
 		</dependency>
@@ -943,6 +948,24 @@
 				</configuration>
 			</plugin>
 
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<!--
+					  Headless test JVM for this module only: PSTextConverterRtf uses
+					  javax.swing.text.DefaultStyledDocument/RTFEditorKit, whose class
+					  initialization touches AWT and throws AWTError ("Can't connect to
+					  X11 window server") when DISPLAY is set but inaccessible on Linux.
+					  A JVM argLine (not a test-class System.setProperty) is set before
+					  any test class loads, so it is reliable regardless of test order
+					  in the shared Surefire fork (forkCount=1, reuseForks=true from
+					  the parent POM). Keep the parent -XX:+EnableDynamicAgentLoading
+					  arg, which this module-level argLine replaces.
+					-->
+					<argLine>-XX:+EnableDynamicAgentLoading -Djava.awt.headless=true</argLine>
+				</configuration>
+			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-dependency-plugin</artifactId>
