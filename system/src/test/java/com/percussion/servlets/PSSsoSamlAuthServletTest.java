@@ -396,6 +396,28 @@ class PSSsoSamlAuthServletTest {
   }
 
   @Test
+  void acsResultRejectionMessagePinsUnsolicitedAndMissingResultRules() {
+    // #9535 extraction pin: guard-clause extraction must keep the exact rejection mapping —
+    // unsolicited completions not marked IdP-initiated are invalid state, a missing result
+    // with a matched pending login is the generic login failure, everything else proceeds.
+    PSSsoSamlLoginResult spInitiated = new PSSsoSamlLoginResult("alice", List.of("Editor"));
+    PSSsoSamlLoginResult idpInitiated =
+        new PSSsoSamlLoginResult("alice", List.of("Editor"), "alice@idp", null, null, null, true);
+    assertEquals(
+        PSSsoSamlAuthServlet.messageFor(ErrorCode.INVALID_STATE),
+        PSSsoSamlAuthServlet.acsResultRejectionMessage(null, spInitiated));
+    assertEquals(
+        PSSsoSamlAuthServlet.messageFor(ErrorCode.INVALID_STATE),
+        PSSsoSamlAuthServlet.acsResultRejectionMessage(null, null));
+    assertNull(PSSsoSamlAuthServlet.acsResultRejectionMessage(null, idpInitiated));
+    assertEquals(
+        PSSsoSamlAuthServlet.messageFor(ErrorCode.CONFIG_ERROR),
+        PSSsoSamlAuthServlet.acsResultRejectionMessage(state(), null));
+    assertNull(PSSsoSamlAuthServlet.acsResultRejectionMessage(state(), spInitiated));
+    assertNull(PSSsoSamlAuthServlet.acsResultRejectionMessage(state(), idpInitiated));
+  }
+
+  @Test
   void idpInitiatedRelayStateAcceptsOnlySameOriginRelativePaths() {
     MockHttpServletRequest req = request("POST", "/saml/corp/acs");
     String fallback = PSLoginServlet.resolveSafePostLoginRedirect(req, null);

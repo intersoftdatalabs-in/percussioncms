@@ -439,75 +439,15 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     }
     try {
       PSSsoSamlLoginResult result = svc.completeLogin(providerId, samlResponse, pending, baseUrl);
-      if (pending == null && (result == null || !result.idpInitiated())) {
-        // Defense in depth: an unsolicited completion must be reported as IdP-initiated by
-        // the service; anything else is a contract violation and issues no session.
-        log.debug("SAML ACS callback rejected: unsolicited completion not marked IdP-initiated");
-        redirectLoginError(request, response, MSG_INVALID_STATE);
+      String rejectionMessage = acsResultRejectionMessage(pending, result);
+      if (rejectionMessage != null) {
+        redirectLoginError(request, response, rejectionMessage);
         return;
       }
-      if (result == null) {
-        redirectLoginError(request, response, MSG_LOGIN_FAILED);
-        return;
-      }
-      if (pending != null && StringUtils.isNotBlank(pending.linkingUserName())) {
-        handleLinkingCallback(request, response, providerId, result, pending.linkingUserName());
-        return;
-      }
-      PSSsoSessionAttributes.stamp(
-          request,
-          new PSSsoSessionIdentity(
-              providerId,
-              "SAML",
-              StringUtils.defaultIfBlank(result.subject(), result.userName()),
-              result.sessionIndex(),
-              null,
-              result.nameIdFormat(),
-              result.idpInitiated()));
-      Subject subject = buildSubject(result);
-      PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
-      String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
-      PSLoginPolicyDecision decision =
-          policyEvaluator.evaluate(request, response, subject, userName);
-      String safeRedirect =
-          contextPrefixedPath(request, resolvePostLoginTarget(request, pending, relayState));
-      String loginLocale = pending == null ? null : pending.locale();
-      if (decision != PSLoginPolicyDecision.ALLOW_DIRECT_SESSION) {
-        // #9363: the IdP-initiated marker is passed explicitly for THIS attempt (never
-        // via shared session state, which races across concurrent requests).
-        mfaChallengeStarter.start(
-            request,
-            response,
-            subject,
-            decision,
-            safeRedirect,
-            loginLocale,
-            result.idpInitiated() ? providerId : null,
-            false);
-        return;
-      }
-      HttpServletRequest authReq =
-          sessionFinalizer.finalizeSession(request, response, subject, loginLocale);
-      try {
-        PSSystemAuditLogger.loginSuccess(authReq, userName);
-      } catch (RuntimeException auditEx) {
-        log.debug("SAML login success audit skipped: {}", auditEx.getMessage());
-      }
-      // SSO-2011 (#9363): emitted only here, after direct session finalization — the MFA
-      // branch above returns earlier and its completion audits from the tx-bound marker
-      // in PSAuthServlet.finalizeMfaSession, so an abandoned MFA challenge never records
-      // a successful IdP-initiated login (nor taints a later local login).
-      if (result.idpInitiated()) {
-        auditIdpInitiatedLogin(authReq, userName, providerId);
-      }
-      response.sendRedirect(safeRedirect);
+      completeAcsSession(request, response, providerId, result, pending, relayState);
     } catch (PSSsoSamlException e) {
       log.debug("SAML ACS callback rejected for provider {}: {}", providerId, e.getErrorCode());
-      try {
-        PSSystemAuditLogger.loginFailure(request, null, e.getErrorCode().name());
-      } catch (RuntimeException auditEx) {
-        log.debug("SAML login failure audit skipped: {}", auditEx.getMessage());
-      }
+      auditAcsLoginFailureQuietly(request, e);
       redirectLoginError(request, response, messageFor(e.getErrorCode()));
     } catch (LoginException e) {
       log.error("Failed to finalize SAML session for provider {}", providerId);
@@ -515,6 +455,109 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     } catch (RuntimeException e) {
       log.error("SAML ACS callback failed for provider {}", providerId);
       redirectLoginError(request, response, MSG_LOGIN_FAILED);
+    }
+  }
+
+  /**
+   * Session-issuing tail of a validated ACS callback (#9535 extraction, behavior-preserving):
+   * linking callbacks delegate to {@link #handleLinkingCallback}; ordinary completions stamp the
+   * SSO identity, evaluate the interactive login policy (MFA branch when not direct-allow),
+   * finalize the CMS session, audit success (and the IdP-initiated mode), and redirect to the
+   * validated post-login target. A {@link LoginException} from session finalization propagates
+   * to {@link #handleAcs}'s catch exactly as before the extraction.
+   */
+  private void completeAcsSession(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      String providerId,
+      PSSsoSamlLoginResult result,
+      PSSsoSamlLoginState pending,
+      String relayState)
+      throws IOException, LoginException {
+    if (pending != null && StringUtils.isNotBlank(pending.linkingUserName())) {
+      handleLinkingCallback(request, response, providerId, result, pending.linkingUserName());
+      return;
+    }
+    PSSsoSessionAttributes.stamp(
+        request,
+        new PSSsoSessionIdentity(
+            providerId,
+            "SAML",
+            StringUtils.defaultIfBlank(result.subject(), result.userName()),
+            result.sessionIndex(),
+            null,
+            result.nameIdFormat(),
+            result.idpInitiated()));
+    Subject subject = buildSubject(result);
+    PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
+    String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
+    PSLoginPolicyDecision decision =
+        policyEvaluator.evaluate(request, response, subject, userName);
+    String safeRedirect =
+        contextPrefixedPath(request, resolvePostLoginTarget(request, pending, relayState));
+    String loginLocale = pending == null ? null : pending.locale();
+    if (decision != PSLoginPolicyDecision.ALLOW_DIRECT_SESSION) {
+      // #9363: the IdP-initiated marker is passed explicitly for THIS attempt (never
+      // via shared session state, which races across concurrent requests).
+      mfaChallengeStarter.start(
+          request,
+          response,
+          subject,
+          decision,
+          safeRedirect,
+          loginLocale,
+          result.idpInitiated() ? providerId : null,
+          false);
+      return;
+    }
+    HttpServletRequest authReq =
+        sessionFinalizer.finalizeSession(request, response, subject, loginLocale);
+    auditAcsLoginSuccessQuietly(authReq, userName);
+    // SSO-2011 (#9363): emitted only here, after direct session finalization — the MFA
+    // branch above returns earlier and its completion audits from the tx-bound marker
+    // in PSAuthServlet.finalizeMfaSession, so an abandoned MFA challenge never records
+    // a successful IdP-initiated login (nor taints a later local login).
+    if (result.idpInitiated()) {
+      auditIdpInitiatedLogin(authReq, userName, providerId);
+    }
+    response.sendRedirect(safeRedirect);
+  }
+
+  /**
+   * Rejection message for a completed ACS result, or {@code null} when the result may proceed
+   * (#9535 extraction): an unsolicited completion not marked IdP-initiated is an invalid state
+   * (defense in depth — the service must report the mode, anything else is a contract violation
+   * and issues no session), and a missing result with a matched pending login is a generic
+   * login failure. Package-visible for isolated tests.
+   */
+  static String acsResultRejectionMessage(
+      PSSsoSamlLoginState pending, PSSsoSamlLoginResult result) {
+    if (pending == null && (result == null || !result.idpInitiated())) {
+      log.debug("SAML ACS callback rejected: unsolicited completion not marked IdP-initiated");
+      return MSG_INVALID_STATE;
+    }
+    if (result == null) {
+      return MSG_LOGIN_FAILED;
+    }
+    return null;
+  }
+
+  /** Success audit that never fails a completed sign-in (#9535 extraction, behavior-preserving). */
+  private static void auditAcsLoginSuccessQuietly(HttpServletRequest authReq, String userName) {
+    try {
+      PSSystemAuditLogger.loginSuccess(authReq, userName);
+    } catch (RuntimeException auditEx) {
+      log.debug("SAML login success audit skipped: {}", auditEx.getMessage());
+    }
+  }
+
+  /** Failure audit that never masks the user-facing rejection redirect (#9535 extraction). */
+  private static void auditAcsLoginFailureQuietly(
+      HttpServletRequest request, PSSsoSamlException e) {
+    try {
+      PSSystemAuditLogger.loginFailure(request, null, e.getErrorCode().name());
+    } catch (RuntimeException auditEx) {
+      log.debug("SAML login failure audit skipped: {}", auditEx.getMessage());
     }
   }
 
