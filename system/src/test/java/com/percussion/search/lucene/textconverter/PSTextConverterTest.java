@@ -18,14 +18,12 @@ package com.percussion.search.lucene.textconverter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.search.lucene.IPSLuceneConstants;
 import com.percussion.security.xml.PSSecureXMLUtils;
 import java.io.InputStream;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.poi.openxml4j.exceptions.OLE2NotOfficeXmlFileException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
@@ -198,20 +196,22 @@ public class PSTextConverterTest {
     }
   }
 
-  /**
-   * Power Point file text conversion test. Legacy binary .ppt (OLE2) is not currently supported
-   * by {@link PSTextConverterMsPowerPoint} (it unconditionally builds an OOXML slide show);
-   * pin that known failure until the production fix in #9555 lands.
-   */
+  /** Power Point file text conversion test (legacy OLE2 .ppt via HSLF and OOXML .pptx). */
   @Test
   public void testPowerPointConvertion() throws Exception {
     try (InputStream is = loadFile("ppt.ppt")) {
-      assertThrows(
-          OLE2NotOfficeXmlFileException.class,
-          () ->
-              new PSTextConverterMsPowerPoint()
-                  .getConvertedText(is, IPSLuceneConstants.MIME_TYPE_APPLICATION_BY_MSPOWERPOINT),
-          "Legacy OLE2 .ppt should fail until PSTextConverterMsPowerPoint uses HSLFSlideShow (#9555)");
+      String text =
+          new PSTextConverterMsPowerPoint()
+              .getConvertedText(is, IPSLuceneConstants.MIME_TYPE_APPLICATION_BY_MSPOWERPOINT);
+      assertTrue(text.contains("text from power point"), "Missing expected text in: " + text);
+    }
+
+    try (InputStream is = loadFile("ppt.ppt")) {
+      String text =
+          new PSTextConverterMsPowerPoint()
+              .getConvertedText(
+                  is, IPSLuceneConstants.MIME_TYPE_APPLICATION_BY_VNDMSPOWERPOINT);
+      assertTrue(text.contains("text from power point"), "Missing expected text in: " + text);
     }
 
     try (InputStream is = loadFile("ppt.pptx")) {
