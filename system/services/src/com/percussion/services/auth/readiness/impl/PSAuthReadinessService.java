@@ -34,7 +34,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -63,7 +65,15 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
   /** SCIM bearer tokens expiring within this window are reported as WARN (#9433). */
   public static final int SCIM_TOKEN_EXPIRY_WARN_DAYS = 30;
 
+  /**
+   * Grace beyond a scheduled SAML metadata refresh interval before the schedule is reported stale
+   * (#9484): the background refresher ticks hourly, so one extra hour covers the tick cadence.
+   */
+  public static final int SAML_METADATA_REFRESH_STALE_GRACE_HOURS = 1;
+
   public static final String CHECK_SSO_SAML_CERTIFICATE = "SSO_SAML_CERTIFICATE";
+  public static final String CHECK_SSO_SAML_SP_CERTIFICATE = "SSO_SAML_SP_CERTIFICATE";
+  public static final String CHECK_SSO_SAML_METADATA_REFRESH = "SSO_SAML_METADATA_REFRESH";
   public static final String CHECK_SSO_OIDC_CONFIGURATION = "SSO_OIDC_CONFIGURATION";
   public static final String CHECK_SSO_SCIM_TOKEN = "SSO_SCIM_TOKEN";
 
@@ -148,15 +158,22 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
   }
 
   /**
-   * SSO health checks (#9276). SAML: an enabled provider with no currently valid trusted
-   * certificate (none configured, all expired, or all unparseable) is FAIL; a provider that still
-   * has a valid certificate but carries an expired/unparseable entry, a certificate expiring
-   * within {@link #SAML_CERT_EXPIRY_WARN_DAYS} days, or — during multi-certificate rollover —
-   * only one valid certificate left is WARN. OIDC: a missing {@code issuer} is FAIL (sign-in
-   * cannot even discover endpoints); missing authorization/token/JWKS endpoints with an issuer
-   * present is WARN because sign-in discovers them from the issuer at runtime, so the finding
-   * prompts a discovery refresh rather than claiming sign-in is broken. Disabled providers and
-   * unknown types are ignored. Always returns exactly the SAML and OIDC aggregated checks.
+   * SSO health checks (#9276, #9484). SAML IdP: an enabled provider with no currently valid
+   * trusted certificate (none configured, all expired, or all unparseable) is FAIL; a provider
+   * that still has a valid certificate but carries an expired/unparseable entry, a certificate
+   * expiring within {@link #SAML_CERT_EXPIRY_WARN_DAYS} days, or — during multi-certificate
+   * rollover — only one valid certificate left is WARN. SAML SP: configured SP signing/encryption
+   * certificates (primary and staged secondary, clearly distinguished) are optional; an expired
+   * certificate is FAIL, an unparseable or soon-expiring certificate (same 30-day window) is WARN.
+   * SAML metadata refresh: an enabled provider with a metadata URL surfaces a WARN when the last
+   * refresh recorded an error or a scheduled refresh (positive interval) has not succeeded yet, is
+   * unreadable, or is overdue beyond the interval plus the hourly tick grace. OIDC: a missing
+   * {@code issuer} is FAIL (sign-in cannot even discover endpoints); missing
+   * authorization/token/JWKS endpoints with an issuer present is WARN because sign-in discovers
+   * them from the issuer at runtime, so the finding prompts a discovery refresh rather than
+   * claiming sign-in is broken. Disabled providers and unknown types are ignored. Always returns
+   * exactly the SAML IdP certificate, SAML SP certificate, SAML metadata refresh, and OIDC
+   * aggregated checks.
    */
   @Override
   public List<PSAuthInfraCheck> evaluateSsoHealth(
@@ -170,8 +187,10 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
         }
       }
     }
-    List<PSAuthInfraCheck> checks = new ArrayList<>(2);
+    List<PSAuthInfraCheck> checks = new ArrayList<>(4);
     checks.add(checkSamlCertificates(enabled, effectiveNow));
+    checks.add(checkSamlSpCertificates(enabled, effectiveNow));
+    checks.add(checkSamlMetadataRefresh(enabled, effectiveNow));
     checks.add(checkOidcConfiguration(enabled));
     return List.copyOf(checks);
   }
@@ -463,6 +482,185 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
       return new SamlCertOutcome(PSAuthCheckStatus.PASS, List.of());
     }
     return new SamlCertOutcome(PSAuthCheckStatus.WARN, problems);
+  }
+
+  /**
+   * SAML SP certificate expiry health (#9484). SP signing/encryption keypairs are optional, so an
+   * enabled SAML provider with no configured SP certificate contributes nothing. Each configured
+   * certificate is checked against {@link #SAML_CERT_EXPIRY_WARN_DAYS}: an expired certificate is
+   * FAIL (regardless of any other certificate), while an unparseable or soon-expiring certificate
+   * is WARN. Summaries name the role ({@code primary signing}, {@code secondary signing},
+   * {@code primary encryption}, {@code secondary encryption}) so staged rollover certificates are
+   * clearly distinguished from primary ones; expiry instants and counts only, never material.
+   */
+  private PSAuthInfraCheck checkSamlSpCertificates(
+      List<PSSsoProviderReadinessInput> enabledProviders, Instant now) {
+    int samlProviderCount = 0;
+    int providersWithSpCertificates = 0;
+    List<String> problems = new ArrayList<>();
+    PSAuthCheckStatus worst = PSAuthCheckStatus.PASS;
+    Instant warnThreshold = now.plusSeconds(SAML_CERT_EXPIRY_WARN_DAYS * 86_400L);
+    for (PSSsoProviderReadinessInput provider : enabledProviders) {
+      if (!"SAML".equalsIgnoreCase(StringUtils.trimToEmpty(provider.getProviderType()))) {
+        continue;
+      }
+      samlProviderCount++;
+      List<PSSsoProviderReadinessInput.SpCertificate> spCertificates =
+          provider.getSpCertificates();
+      if (spCertificates == null || spCertificates.isEmpty()) {
+        continue;
+      }
+      providersWithSpCertificates++;
+      boolean expired = false;
+      List<String> providerProblems = new ArrayList<>();
+      for (PSSsoProviderReadinessInput.SpCertificate certificate : spCertificates) {
+        if (certificate == null) {
+          continue;
+        }
+        String role = certificate.kind().label() + " certificate";
+        Instant expiry = certificate.notAfter();
+        if (expiry == null) {
+          providerProblems.add(role + " is unparseable");
+        } else if (!expiry.isAfter(now)) {
+          expired = true;
+          providerProblems.add(role + " expired " + expiry);
+        } else if (!expiry.isAfter(warnThreshold)) {
+          providerProblems.add(
+              role
+                  + " expiring "
+                  + expiry
+                  + " (within "
+                  + SAML_CERT_EXPIRY_WARN_DAYS
+                  + " days)");
+        }
+      }
+      if (providerProblems.isEmpty()) {
+        continue;
+      }
+      worst = worstOf(worst, expired ? PSAuthCheckStatus.FAIL : PSAuthCheckStatus.WARN);
+      problems.add(providerLabel(provider) + ": " + String.join("; ", providerProblems));
+    }
+    if (samlProviderCount == 0) {
+      return new PSAuthInfraCheck(
+          CHECK_SSO_SAML_SP_CERTIFICATE,
+          "SAML SP Certificate Expiry",
+          PSAuthCheckStatus.PASS,
+          "No enabled SAML providers are configured.",
+          "");
+    }
+    if (problems.isEmpty()) {
+      String summary =
+          providersWithSpCertificates == 0
+              ? "No SP signing or encryption certificates are configured."
+              : "SP signing/encryption certificates for "
+                  + providersWithSpCertificates
+                  + " enabled SAML provider(s) are valid beyond "
+                  + SAML_CERT_EXPIRY_WARN_DAYS
+                  + " days.";
+      return new PSAuthInfraCheck(
+          CHECK_SSO_SAML_SP_CERTIFICATE,
+          "SAML SP Certificate Expiry",
+          PSAuthCheckStatus.PASS,
+          summary,
+          "");
+    }
+    return new PSAuthInfraCheck(
+        CHECK_SSO_SAML_SP_CERTIFICATE,
+        "SAML SP Certificate Expiry",
+        worst,
+        String.join("; ", problems),
+        "Open SSO Providers and replace or promote the expiring/expired SP signing/encryption"
+            + " keypair(s); keep staged secondary keypairs valid during rollover.");
+  }
+
+  /**
+   * SAML scheduled metadata-refresh health (#9484). Only enabled SAML providers with a configured
+   * {@code metadataUrl} are evaluated: a non-blank last-refresh error is WARN, and — when a
+   * positive refresh interval is scheduled — a missing successful refresh, an unreadable
+   * last-refresh timestamp, or an overdue schedule (older than the interval plus
+   * {@link #SAML_METADATA_REFRESH_STALE_GRACE_HOURS}) is WARN. Manual-only providers with a clean
+   * last refresh (or no refresh yet) pass. Summaries carry the sanitized stored error and
+   * timestamps only; no metadata documents, URLs, or credentials.
+   */
+  private PSAuthInfraCheck checkSamlMetadataRefresh(
+      List<PSSsoProviderReadinessInput> enabledProviders, Instant now) {
+    int providersWithMetadataUrl = 0;
+    List<String> problems = new ArrayList<>();
+    for (PSSsoProviderReadinessInput provider : enabledProviders) {
+      if (!"SAML".equalsIgnoreCase(StringUtils.trimToEmpty(provider.getProviderType()))) {
+        continue;
+      }
+      if (StringUtils.isBlank(provider.getMetadataUrl())) {
+        continue;
+      }
+      providersWithMetadataUrl++;
+      List<String> providerProblems = new ArrayList<>();
+      String error = StringUtils.trimToNull(provider.getMetadataLastRefreshError());
+      if (error != null) {
+        providerProblems.add("last metadata refresh failed: " + error);
+      }
+      int intervalHours = provider.getMetadataRefreshIntervalHours();
+      if (intervalHours > 0) {
+        String lastRaw = StringUtils.trimToNull(provider.getMetadataLastRefreshedAt());
+        if (lastRaw == null) {
+          providerProblems.add(
+              "scheduled metadata refresh (every "
+                  + intervalHours
+                  + " h) has no successful refresh yet");
+        } else {
+          Instant last = parseInstant(lastRaw);
+          if (last == null) {
+            providerProblems.add("last metadata refresh timestamp is unreadable");
+          } else if (!now.isBefore(
+              last.plus(
+                  Duration.ofHours(
+                      (long) intervalHours + SAML_METADATA_REFRESH_STALE_GRACE_HOURS)))) {
+            providerProblems.add(
+                "scheduled metadata refresh is stale (last successful refresh "
+                    + last
+                    + ", interval "
+                    + intervalHours
+                    + " h)");
+          }
+        }
+      }
+      if (!providerProblems.isEmpty()) {
+        problems.add(providerLabel(provider) + ": " + String.join("; ", providerProblems));
+      }
+    }
+    if (providersWithMetadataUrl == 0) {
+      return new PSAuthInfraCheck(
+          CHECK_SSO_SAML_METADATA_REFRESH,
+          "SAML Metadata Refresh",
+          PSAuthCheckStatus.PASS,
+          "No enabled SAML providers configure a metadata URL.",
+          "");
+    }
+    if (problems.isEmpty()) {
+      return new PSAuthInfraCheck(
+          CHECK_SSO_SAML_METADATA_REFRESH,
+          "SAML Metadata Refresh",
+          PSAuthCheckStatus.PASS,
+          "Metadata refresh is healthy for "
+              + providersWithMetadataUrl
+              + " enabled SAML provider(s) with a metadata URL.",
+          "");
+    }
+    return new PSAuthInfraCheck(
+        CHECK_SSO_SAML_METADATA_REFRESH,
+        "SAML Metadata Refresh",
+        PSAuthCheckStatus.WARN,
+        String.join("; ", problems),
+        "Open SSO Providers, refresh the SAML metadata, verify the persisted metadata URL and"
+            + " that the server can reach it, then re-check readiness.");
+  }
+
+  private static Instant parseInstant(String raw) {
+    try {
+      return Instant.parse(raw);
+    } catch (DateTimeParseException ex) {
+      return null;
+    }
   }
 
   private PSAuthInfraCheck checkOidcConfiguration(List<PSSsoProviderReadinessInput> enabled) {

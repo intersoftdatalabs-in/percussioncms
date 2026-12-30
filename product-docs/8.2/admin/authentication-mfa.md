@@ -335,18 +335,29 @@ total accounts, ready accounts, MFA-enrolled accounts, and accounts with at leas
 The **Infrastructure prerequisites** table lists one row per check with a status badge, a short
 summary, and a remediation hint when the check is not passing. The checks are `AUTH_MAIL`,
 `PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`, `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`,
-`AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`, `SSO_OIDC_CONFIGURATION`, and `SSO_SCIM_TOKEN` (see
+`AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`, `SSO_SAML_SP_CERTIFICATE`,
+`SSO_SAML_METADATA_REFRESH`, `SSO_OIDC_CONFIGURATION`, and `SSO_SCIM_TOKEN` (see
 **Rollout policy** and **Dedicated synchronous auth mail** above for the underlying
 `server.properties` keys).
 
-**SSO provider health (#9276).** The two SSO checks summarize every *enabled* identity provider;
+**SSO provider health (#9276).** The SAML and OIDC SSO checks summarize every *enabled* identity provider;
 disabled providers are ignored, and with no enabled providers of a type the check passes with a
 "no enabled providers" summary. `SSO_SAML_CERTIFICATE` evaluates the trusted IdP signing
 certificates (the primary certificate plus any additional rollover certificates) of each enabled
 SAML provider: `FAIL` when a provider has no currently valid certificate (none configured, all
 expired, or all unparseable as X.509), and `WARN` when a still-valid provider carries an expired
 or unparseable certificate, a certificate expiring within 30 days, or — during multi-certificate
-rollover — only one valid certificate remaining. `SSO_OIDC_CONFIGURATION` reports enabled OIDC
+rollover — only one valid certificate remaining. `SSO_SAML_SP_CERTIFICATE` evaluates the optional
+SAML **SP** signing and encryption keypairs configured on each enabled SAML provider — primary and
+staged secondary certificates are checked separately and named by role (`primary signing`,
+`secondary signing`, `primary encryption`, `secondary encryption`) — using the same 30-day window:
+an expired SP certificate is `FAIL`, while an expiring or unparseable SP certificate is `WARN`.
+`SSO_SAML_METADATA_REFRESH` evaluates the persisted SAML metadata refresh state for enabled
+providers that configure a metadata URL: a recorded refresh error is `WARN`, and when a positive
+refresh interval is scheduled a schedule that has never succeeded, carries an unreadable
+last-refresh timestamp, or is overdue beyond its interval plus the hourly refresher tick grace is
+`WARN`. Manual-only providers with no recorded refresh error pass.
+`SSO_OIDC_CONFIGURATION` reports enabled OIDC
 providers missing `issuer`, `authorizationEndpoint`, `tokenEndpoint`, or `jwksUri`: a missing
 issuer is `FAIL` (sign-in cannot discover anything without it), while missing endpoints with an
 issuer present is `WARN` because sign-in discovers those endpoints from the issuer at runtime —
@@ -407,12 +418,14 @@ The panel reads and writes through the Admin-only auth REST API: `GET
 1. Sign in as an **Admin** user and open **Admin → System Tools → Auth & MFA Readiness**.
 2. Review **Infrastructure prerequisites** (`AUTH_MAIL`, `PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`,
    `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`, `AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`,
-   `SSO_OIDC_CONFIGURATION`, and `SSO_SCIM_TOKEN`). For any SAML/OIDC finding, use the **SSO
-   provider health** section's **Open SSO Providers** action to refresh IdP metadata, replace
-   expiring certificates (keeping at least two valid during rollover), or run OIDC discovery
-   refresh, then re-check readiness. For a SCIM token finding, open **SSO Providers → SCIM
-   Provisioning**, create a replacement token to hand to the identity provider, then revoke the
-   expiring or expired token and re-check readiness.
+   `SSO_SAML_SP_CERTIFICATE`, `SSO_SAML_METADATA_REFRESH`, `SSO_OIDC_CONFIGURATION`, and
+   `SSO_SCIM_TOKEN`). For any SAML/OIDC finding, use the **SSO provider health** section's
+   **Open SSO Providers** action to refresh IdP metadata, replace expiring certificates (keeping
+   at least two valid during rollover), replace or promote SP signing/encryption keypairs,
+   refresh stale or failed SAML metadata, or run OIDC discovery refresh, then re-check readiness.
+   For a SCIM token finding, open **SSO Providers → SCIM Provisioning**, create a replacement
+   token to hand to the identity provider, then revoke the expiring or expired token and
+   re-check readiness.
 3. Use **Send test auth email** to verify synchronous SMTP delivery to an administrator inbox.
 4. Filter **Accounts requiring remediation** (`MISSING_EMAIL`, `MALFORMED_EMAIL`,
    `DUPLICATE_EMAIL`, `UNVERIFIED_EMAIL`, `NO_MFA_ENROLLED`) and resolve email hygiene before
@@ -570,6 +583,9 @@ failure keeps the currently active certificates and records the sanitized error 
 tick to retry; a provider whose stored URL no longer passes the SSRF rules is skipped, never
 fetched. To stop scheduled refreshes, set the interval back to `0` (manual only) or clear the
 metadata URL; existing providers without these fields keep the historical manual-only behavior.
+The Auth & MFA Readiness report surfaces a failed last refresh or an overdue/never-succeeded
+scheduled refresh on the enabled provider as `SSO_SAML_METADATA_REFRESH` (`WARN`), so a
+broken schedule is visible without checking the provider editor.
 
 **OIDC discovery auto-import / refresh.** For a saved OIDC provider, the editor offers
 **Fetch from discovery** (when no endpoint overrides are stored yet) or **Refresh discovery**,

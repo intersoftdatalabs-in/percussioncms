@@ -19,17 +19,63 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 /**
- * Secret-free snapshot of one stored SSO identity provider for readiness evaluation (#9276).
+ * Secret-free snapshot of one stored SSO identity provider for readiness evaluation (#9276,
+ * #9484).
  *
  * <p>The system layer cannot depend on the REST SSO wire DTOs, so the sitemanage adaptor projects
- * each enabled provider onto this input: identity fields, the OIDC endpoint-presence fields, and
- * the parsed {@code notAfter} instants of the trusted SAML IdP certificates. A {@code null} entry
- * in {@link #getCertificateNotAfter()} marks a configured certificate that could not be parsed as
- * X.509. No certificate material, client secrets, or private keys ever cross this boundary.
+ * each enabled provider onto this input: identity fields, the OIDC endpoint-presence fields, the
+ * parsed {@code notAfter} instants of the trusted SAML IdP certificates, the parsed {@code
+ * notAfter} instants of the configured SAML SP signing/encryption certificates (primary and
+ * staged secondary, distinguished by {@link SpCertificateKind}), and the persisted SAML metadata
+ * refresh state (URL, interval, last successful refresh timestamp, last sanitized error). A
+ * {@code null} entry in {@link #getCertificateNotAfter()} or {@link SpCertificate#notAfter()}
+ * marks a configured certificate that could not be parsed as X.509. No certificate material,
+ * client secrets, or private keys ever cross this boundary.
  */
 public final class PSSsoProviderReadinessInput {
+
+  /**
+   * Role of a configured SAML SP certificate (#9484): primary vs staged secondary, and signing vs
+   * encryption, so readiness summaries can name exactly which certificate is expiring/expired.
+   */
+  public enum SpCertificateKind {
+    PRIMARY_SIGNING("primary signing"),
+    SECONDARY_SIGNING("secondary signing"),
+    PRIMARY_ENCRYPTION("primary encryption"),
+    SECONDARY_ENCRYPTION("secondary encryption");
+
+    private final String label;
+
+    SpCertificateKind(String label) {
+      this.label = label;
+    }
+
+    /** Human-readable role used in readiness summaries, e.g. {@code secondary signing}. */
+    public String label() {
+      return label;
+    }
+
+    /** {@code true} for a staged rollover (secondary) certificate. */
+    public boolean isSecondary() {
+      return this == SECONDARY_SIGNING || this == SECONDARY_ENCRYPTION;
+    }
+  }
+
+  /**
+   * One configured SAML SP certificate reduced to its role and parsed expiry instant.
+   *
+   * @param kind role of the certificate (primary/secondary, signing/encryption)
+   * @param notAfter parsed {@code notAfter} instant, or {@code null} when the stored certificate
+   *     could not be parsed as X.509
+   */
+  public record SpCertificate(SpCertificateKind kind, Instant notAfter) {
+    public SpCertificate {
+      Objects.requireNonNull(kind, "kind");
+    }
+  }
 
   private final String providerId;
   private final String displayName;
@@ -40,6 +86,11 @@ public final class PSSsoProviderReadinessInput {
   private final String authorizationEndpoint;
   private final String tokenEndpoint;
   private final String jwksUri;
+  private final List<SpCertificate> spCertificates;
+  private final String metadataUrl;
+  private final int metadataRefreshIntervalHours;
+  private final String metadataLastRefreshedAt;
+  private final String metadataLastRefreshError;
 
   public PSSsoProviderReadinessInput(
       String providerId,
@@ -51,6 +102,38 @@ public final class PSSsoProviderReadinessInput {
       String authorizationEndpoint,
       String tokenEndpoint,
       String jwksUri) {
+    this(
+        providerId,
+        displayName,
+        providerType,
+        enabled,
+        certificateNotAfter,
+        issuer,
+        authorizationEndpoint,
+        tokenEndpoint,
+        jwksUri,
+        List.of(),
+        null,
+        0,
+        null,
+        null);
+  }
+
+  public PSSsoProviderReadinessInput(
+      String providerId,
+      String displayName,
+      String providerType,
+      boolean enabled,
+      List<Instant> certificateNotAfter,
+      String issuer,
+      String authorizationEndpoint,
+      String tokenEndpoint,
+      String jwksUri,
+      List<SpCertificate> spCertificates,
+      String metadataUrl,
+      int metadataRefreshIntervalHours,
+      String metadataLastRefreshedAt,
+      String metadataLastRefreshError) {
     this.providerId = providerId;
     this.displayName = displayName;
     this.providerType = providerType;
@@ -64,6 +147,14 @@ public final class PSSsoProviderReadinessInput {
     this.authorizationEndpoint = authorizationEndpoint;
     this.tokenEndpoint = tokenEndpoint;
     this.jwksUri = jwksUri;
+    this.spCertificates =
+        spCertificates == null
+            ? List.of()
+            : Collections.unmodifiableList(new ArrayList<>(spCertificates));
+    this.metadataUrl = metadataUrl;
+    this.metadataRefreshIntervalHours = Math.max(metadataRefreshIntervalHours, 0);
+    this.metadataLastRefreshedAt = metadataLastRefreshedAt;
+    this.metadataLastRefreshError = metadataLastRefreshError;
   }
 
   public String getProviderId() {
@@ -102,5 +193,39 @@ public final class PSSsoProviderReadinessInput {
 
   public String getJwksUri() {
     return jwksUri;
+  }
+
+  /**
+   * Configured SAML SP signing/encryption certificates (primary and staged secondary) reduced to
+   * role + parsed expiry (#9484). Empty when no SP keypairs are configured.
+   */
+  public List<SpCertificate> getSpCertificates() {
+    return spCertificates;
+  }
+
+  /** Persisted SAML metadata URL, or {@code null}/blank when no URL is configured (#9484). */
+  public String getMetadataUrl() {
+    return metadataUrl;
+  }
+
+  /**
+   * Persisted scheduled metadata refresh interval in hours (#9484): {@code 0} means manual-only.
+   */
+  public int getMetadataRefreshIntervalHours() {
+    return metadataRefreshIntervalHours;
+  }
+
+  /**
+   * Persisted ISO instant of the last successful SAML metadata refresh (#9484), as stored, or
+   * {@code null} when no refresh has succeeded yet. Kept as text so the evaluator can flag an
+   * unreadable stored timestamp.
+   */
+  public String getMetadataLastRefreshedAt() {
+    return metadataLastRefreshedAt;
+  }
+
+  /** Last sanitized metadata refresh error message, or {@code null}/blank when none (#9484). */
+  public String getMetadataLastRefreshError() {
+    return metadataLastRefreshError;
   }
 }
