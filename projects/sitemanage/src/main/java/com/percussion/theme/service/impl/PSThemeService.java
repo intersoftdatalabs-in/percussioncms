@@ -703,6 +703,14 @@ public class PSThemeService implements IPSThemeService {
     return outer + "\u0000" + region;
   }
 
+  private void removePendingRenameIfMatches(String theme, PSRegionCSSMigration migration) {
+    var key = renameSessionThemeKey(theme);
+    var pending = pendingRegionRenames.get(key);
+    if (pending != null && pending.renames().equals(migration.getRenames())) {
+      pendingRegionRenames.remove(key);
+    }
+  }
+
   private String renameSessionThemeKey(String theme) {
     return safeSessionSegment(getCurrentSessionId()) + "\u0000" + theme;
   }
@@ -975,6 +983,7 @@ public class PSThemeService implements IPSThemeService {
   private void restoreRegionCSSLocked(PSRegionCSSMigration migration)
       throws PSDataServiceException {
     var theme = migration.getTheme();
+    removePendingRenameIfMatches(theme, migration);
     DataServiceSaveException failure = null;
     if (migration.isPersistedChanged()) {
       try {

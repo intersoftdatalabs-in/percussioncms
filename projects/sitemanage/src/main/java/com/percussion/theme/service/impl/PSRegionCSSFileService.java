@@ -418,7 +418,7 @@ public class PSRegionCSSFileService {
     return outer + "\u0000" + region;
   }
 
-  private record PreviousRule(String oldKey, String region) {}
+  private record PreviousRule(String oldKey, int matchingComponents) {}
 
   private static Set<String> reconcileRenameCollisions(
       List<PSRegionCSS> rules,
@@ -437,7 +437,7 @@ public class PSRegionCSSFileService {
       var newOuter = inScope ? renames.getOrDefault(oldOuter, oldOuter) : oldOuter;
       var newRegion = inScope ? renames.getOrDefault(oldRegion, oldRegion) : oldRegion;
       var finalKey = ruleKey(newOuter, newRegion);
-      var current = new PreviousRule(oldKey, oldRegion);
+      var current = new PreviousRule(oldKey, matchingComponents(oldOuter, oldRegion, newOuter, newRegion));
       var previous = previousByFinalKey.get(finalKey);
       if (previous == null) {
         previousByFinalKey.put(finalKey, current);
@@ -447,16 +447,17 @@ public class PSRegionCSSFileService {
         continue;
       }
       if (reconcileExistingTarget) {
-        // The explicit pending target (either already at the final key, or written under the old
-        // outer id before the outer rename rendered) wins over a migrated source rule.
-        var currentIsTarget = oldRegion.equals(newRegion);
-        var previousIsTarget = previous.region().equals(newRegion);
-        if (currentIsTarget && !previousIsTarget && expectedRuleKeys.contains(previous.oldKey())) {
+        // The explicit pending target matches more components of the final key (already at the
+        // final key, or written under the old outer id before the outer rename rendered) than the
+        // migrated source rule, so it wins and the stale source rule is dropped.
+        if (current.matchingComponents() > previous.matchingComponents()
+            && expectedRuleKeys.contains(previous.oldKey())) {
           droppedRuleKeys.add(previous.oldKey());
           previousByFinalKey.put(finalKey, current);
           continue;
         }
-        if (!currentIsTarget && previousIsTarget && expectedRuleKeys.contains(oldKey)) {
+        if (previous.matchingComponents() > current.matchingComponents()
+            && expectedRuleKeys.contains(oldKey)) {
           droppedRuleKeys.add(oldKey);
           continue;
         }
@@ -473,6 +474,18 @@ public class PSRegionCSSFileService {
               + "' after the rename");
     }
     return droppedRuleKeys;
+  }
+
+  private static int matchingComponents(
+      String oldOuter, String oldRegion, String newOuter, String newRegion) {
+    var matches = 0;
+    if (oldOuter.equals(newOuter)) {
+      matches++;
+    }
+    if (oldRegion.equals(newRegion)) {
+      matches++;
+    }
+    return matches;
   }
 
   private static boolean isSafeRegionId(String regionId) {
