@@ -4317,6 +4317,13 @@ final class ReadOnlyConfigDomains {
    * True for a Jetty {@code <Call name="setInitParameter">} whose first {@code <Arg>} is a
    * credential-named parameter (#9559 Codex P1): the following value arg(s) must inherit secret
    * context even though their generic parsed key is only an indexed {@code Arg}.
+   *
+   * <p>The parameter name is resolved from every form Jetty XML accepts for the first argument —
+   * element text, the {@code name}/{@code value} attributes, or a single nested {@code Property}/
+   * {@code SystemProperty} reference (whose {@code getTextContent()} is empty, the #9611
+   * fail-open). If any resolved candidate looks credential-bearing the value args mask. If no
+   * candidate can be resolved at all (empty arg, {@code Ref}, nested bean/call, …) the call fails
+   * closed and the value args mask rather than leak a possibly-credential value.
    */
   private static boolean masksInitParameterValueArgs(Element call) {
     if (call == null || !"Call".equals(localTag(call))) {
@@ -4326,13 +4333,41 @@ final class ReadOnlyConfigDomains {
     if (callName == null || !"setInitParameter".equalsIgnoreCase(callName)) {
       return false;
     }
+    Element firstArg = null;
     for (Element child : childElements(call)) {
       if ("Arg".equals(localTag(child))) {
-        String paramName = StringUtils.trimToNull(child.getTextContent());
-        return paramName != null && declaredNameLooksSecret(paramName);
+        firstArg = child;
+        break;
       }
     }
-    return false;
+    if (firstArg == null) {
+      return false;
+    }
+    List<String> candidates = new ArrayList<>();
+    addInitParameterNameCandidate(candidates, firstArg.getAttribute("name"));
+    addInitParameterNameCandidate(candidates, firstArg.getAttribute("value"));
+    List<Element> nested = childElements(firstArg);
+    if (nested.isEmpty()) {
+      addInitParameterNameCandidate(candidates, firstArg.getTextContent());
+    } else if (nested.size() == 1) {
+      Element only = nested.get(0);
+      String nestedTag = localTag(only);
+      if ("Property".equals(nestedTag) || "SystemProperty".equals(nestedTag)) {
+        addInitParameterNameCandidate(candidates, only.getAttribute("name"));
+        addInitParameterNameCandidate(candidates, only.getAttribute("value"));
+      }
+    }
+    if (candidates.isEmpty()) {
+      return true;
+    }
+    return candidates.stream().anyMatch(ReadOnlyConfigDomains::declaredNameLooksSecret);
+  }
+
+  private static void addInitParameterNameCandidate(List<String> candidates, String raw) {
+    String candidate = StringUtils.trimToNull(raw);
+    if (candidate != null) {
+      candidates.add(candidate);
+    }
   }
 
   private static void addJettyArg(

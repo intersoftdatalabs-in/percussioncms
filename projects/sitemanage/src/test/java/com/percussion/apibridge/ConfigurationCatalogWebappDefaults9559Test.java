@@ -54,6 +54,13 @@ class ConfigurationCatalogWebappDefaults9559Test {
 
   private static final String RAW_JSP_PARAM_SECRET = "webdefault-jsp-synthetic-secret";
   private static final String RAW_JETTY_INIT_SECRET = "rhythmyx-init-param-synthetic-secret";
+  private static final String RAW_PROPERTY_INIT_SECRET = "property-init-param-synthetic-secret";
+  private static final String RAW_SYSPROP_INIT_SECRET =
+      "systemproperty-init-param-synthetic-secret";
+  private static final String RAW_ARGNAME_INIT_SECRET = "argname-init-param-synthetic-secret";
+  private static final String RAW_ARGVALUE_INIT_SECRET = "argvalue-init-param-synthetic-secret";
+  private static final String RAW_REF_INIT_SECRET = "ref-init-param-synthetic-secret";
+  private static final String RAW_GET_INIT_SECRET = "get-init-param-synthetic-secret";
   private static final String RAW_WORKER_PWD = "iis-worker-synthetic-secret";
 
   private static final String WEB_DEFAULT_XML =
@@ -181,6 +188,63 @@ class ConfigurationCatalogWebappDefaults9559Test {
             <Arg type="int">400</Arg>
             <Arg type="int">599</Arg>
             <Arg type="String">/ui/default-error.html</Arg>
+          </Call>
+        </Get>
+      </Configure>
+      """;
+
+  // #9611: every non-text first-Arg form of setInitParameter. Indexes 0..5 are top-level Calls
+  // (Call, Call-1, ...); index 6 nests a Property-backed Call under <Get> (addJettyCall path).
+  private static final String RHYTHMYX_INIT_PARAM_FORMS_XML =
+      """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <Configure class="org.eclipse.jetty.ee11.webapp.WebAppContext">
+        <Call name="setInitParameter">
+          <Arg><Property name="org.example.apiPassword" /></Arg>
+          <Arg>"""
+          + RAW_PROPERTY_INIT_SECRET
+          + """
+          </Arg>
+        </Call>
+        <Call name="setInitParameter">
+          <Arg><SystemProperty name="org.example.dbPassword" default="unused-default" /></Arg>
+          <Arg>"""
+          + RAW_SYSPROP_INIT_SECRET
+          + """
+          </Arg>
+        </Call>
+        <Call name="setInitParameter">
+          <Arg><Property name="org.example.dirAllowed" /></Arg>
+          <Arg>false</Arg>
+        </Call>
+        <Call name="setInitParameter">
+          <Arg name="org.example.apiToken" />
+          <Arg>"""
+          + RAW_ARGNAME_INIT_SECRET
+          + """
+          </Arg>
+        </Call>
+        <Call name="setInitParameter">
+          <Arg value="org.example.apiSecret" />
+          <Arg>"""
+          + RAW_ARGVALUE_INIT_SECRET
+          + """
+          </Arg>
+        </Call>
+        <Call name="setInitParameter">
+          <Arg><Ref refid="someParamNameBean" /></Arg>
+          <Arg>"""
+          + RAW_REF_INIT_SECRET
+          + """
+          </Arg>
+        </Call>
+        <Get name="handler">
+          <Call name="setInitParameter">
+            <Arg><Property name="org.example.sessionPassword" /></Arg>
+            <Arg>"""
+          + RAW_GET_INIT_SECRET
+          + """
+          </Arg>
           </Call>
         </Get>
       </Configure>
@@ -565,6 +629,63 @@ class ConfigurationCatalogWebappDefaults9559Test {
             "jetty.webapp.CI_Home.set.contextPath",
             "jetty.webapp.Rhythmyx.set.contextPath",
             "jetty.webapp.CI_Home.webXml.version"));
+  }
+
+  /**
+   * #9611 regression: {@code setInitParameter} value args must mask by resolved parameter name for
+   * every first-{@code Arg} form (nested {@code Property}/{@code SystemProperty} refs whose text
+   * content is empty, {@code name}/{@code value} attributes), and must fail closed when the name
+   * cannot be resolved (a {@code Ref}-backed first arg). A non-secret Property-backed name leaves
+   * its value visible. List, detail ({@code findEntryByKey}), and export payloads are all scanned.
+   */
+  @Test
+  void initParameterValueArgsMaskForPropertyAndSystemPropertyBackedNames() throws Exception {
+    ReadOnlyConfigDomains.Discovery discovery =
+        ReadOnlyConfigDomains.discoverJettyWebapp(
+            ReadOnlyConfigDomains.JettyWebappConfigFiles.of(
+                null,
+                null,
+                null,
+                write("initparam-forms/Rhythmyx.xml", RHYTHMYX_INIT_PARAM_FORMS_XML),
+                null,
+                null));
+    ConfigurationCatalogAdaptor adaptor = adaptor(true, discovery);
+    ConfigurationCatalogAdaptor designer = adaptor(false, discovery);
+
+    assertMasked(
+        entry(adaptor, "jetty.webapp.Rhythmyx.Call.Arg-1"), RAW_PROPERTY_INIT_SECRET);
+    assertMasked(
+        entry(adaptor, "jetty.webapp.Rhythmyx.Call-1.Arg-1"), RAW_SYSPROP_INIT_SECRET);
+    ConfigurationCatalogEntry nonSecret =
+        entry(adaptor, "jetty.webapp.Rhythmyx.Call-2.Arg-1");
+    assertFalse(nonSecret.getSecret(), nonSecret.getKey());
+    assertEquals("false", nonSecret.getCurrentValue(), nonSecret.getKey());
+    assertMasked(
+        entry(adaptor, "jetty.webapp.Rhythmyx.Call-3.Arg-1"), RAW_ARGNAME_INIT_SECRET);
+    assertMasked(
+        entry(adaptor, "jetty.webapp.Rhythmyx.Call-4.Arg-1"), RAW_ARGVALUE_INIT_SECRET);
+    assertMasked(entry(adaptor, "jetty.webapp.Rhythmyx.Call-5.Arg-1"), RAW_REF_INIT_SECRET);
+
+    List<String> secrets =
+        List.of(
+            RAW_PROPERTY_INIT_SECRET,
+            RAW_SYSPROP_INIT_SECRET,
+            RAW_ARGNAME_INIT_SECRET,
+            RAW_ARGVALUE_INIT_SECRET,
+            RAW_REF_INIT_SECRET,
+            RAW_GET_INIT_SECRET);
+    // List + export scan (source-filtered), plus a detail-payload scan of every listed key
+    // (covers the <Get>-nested addJettyCall path, whose key shape differs from the generic walk).
+    assertAllReadOnlyAdminMasked(adaptor, List.of("Rhythmyx.xml"), secrets);
+    for (ConfigurationCatalogEntry listed : adaptor.listEntries(null, null, null)) {
+      ConfigurationCatalogEntry detail = entry(adaptor, listed.getKey());
+      for (String secret : secrets) {
+        assertNoFieldContains(detail, secret);
+      }
+      if ("Rhythmyx.xml".equals(listed.getSourceFile())) {
+        assertNull(designer.findEntryByKey(listed.getKey()), listed.getKey());
+      }
+    }
   }
 
   @Test
