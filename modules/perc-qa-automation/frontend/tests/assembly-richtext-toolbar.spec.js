@@ -229,7 +229,7 @@ const MANAGED_IMAGE_REF = {
 
 /**
  * Drive the live picker tree into /Assets and down to the first item row
- * (the image picker only confirms asset/image rows, #9571 Codex P2).
+ * (the image confirm guard only accepts image-kind rows, #9571).
  */
 async function pickFirstAssetItem(page) {
   const dialog = page.locator('[data-testid="content-browser"]');

@@ -11129,11 +11129,10 @@ export function AssemblyHost({
               allowItemSelect
               allowFolderSelect={false}
               enableSearch
-              allowedTypes={
-                richBrowse.kind === "image"
-                  ? ["image", "percimage", "rffimage", "rffnavimage"]
-                  : null
-              }
+              // No allowedTypes token list for images: it cannot express
+              // the custom-type-aware isRichImagePick predicate, so the
+              // confirm-side guard is the single eligibility rule (#9571).
+              allowedTypes={null}
               title={message(
                 richBrowse.kind === "link"
                   ? ASSEMBLY_MSG.RICH_LINK_BROWSE_TITLE

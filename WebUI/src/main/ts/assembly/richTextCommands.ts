@@ -692,6 +692,12 @@ const MANAGED_ATTRS = [
   "inlinetype",
   "sys_relationshipid",
   "rxselectedtext",
+  // Publishing context of a previous target: PSSingleValueBuilder renders
+  // these into markup and processInlineLink copies them into the new
+  // relationship, so a cross-site/folder re-link must drop the stale
+  // values and let the server re-derive them (Codex round-3 P2, #9571).
+  "sys_siteid",
+  "sys_folderid",
 ] as const;
 
 /**

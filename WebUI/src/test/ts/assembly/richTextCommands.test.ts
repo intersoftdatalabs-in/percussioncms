@@ -520,6 +520,9 @@ describe("richTextCommands", () => {
         }),
       ).toBe(true);
       const anchor = el.querySelector("a") as Element;
+      // Stale publishing context from the previous target (Codex round-3).
+      anchor.setAttribute("sys_siteid", "99");
+      anchor.setAttribute("sys_folderid", "/Sites/Old");
       selectContents(anchor);
       expect(
         applyRichManagedLink(el, { href: "https://example.com/new" }),
@@ -531,6 +534,9 @@ describe("richTextCommands", () => {
       // Markers are re-stamped on every managed application.
       expect(relinked.getAttribute("rxinlineslot")).toBe("103");
       expect(relinked.getAttribute("inlinetype")).toBe("rxhyperlink");
+      // Stale publishing context is cleared, not inherited by the new pick.
+      expect(relinked.hasAttribute("sys_siteid")).toBe(false);
+      expect(relinked.hasAttribute("sys_folderid")).toBe(false);
       el.remove();
     });
   });
