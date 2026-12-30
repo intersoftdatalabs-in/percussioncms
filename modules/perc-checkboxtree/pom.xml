@@ -30,5 +30,19 @@
             <groupId>com.percussion</groupId>
             <artifactId>perc-xml-security</artifactId>
         </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- PSSecureXMLUtils installs an Xerces XMLEntityResolver wrapper on
+             secured factories; perc-xml-security declares xercesImpl as
+             provided (supplied by the webapp at runtime), so the test
+             classpath needs it explicitly. -->
+        <dependency>
+            <groupId>xerces</groupId>
+            <artifactId>xercesImpl</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>
