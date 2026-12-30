@@ -24,11 +24,14 @@ public interface IPSAuthReadinessService {
   PSAuthInfraReport evaluateInfrastructure();
 
   /**
-   * Evaluates SSO provider health (#9276): SAML IdP certificate expiry (expired, expiring within
-   * 30 days, unparseable, and rollover single-valid-certificate states) and OIDC configuration
-   * completeness for the supplied secret-free provider snapshots. Disabled providers are ignored.
-   * The default implementation returns no checks so existing stubs keep compiling; the production
-   * service overrides it and the sitemanage adaptor appends the checks to the readiness report.
+   * Evaluates SSO provider health (#9276, #9484) for the supplied secret-free provider snapshots:
+   * SAML IdP certificate expiry (expired, expiring within 30 days, unparseable, and rollover
+   * single-valid-certificate states), SAML SP signing/encryption certificate expiry (primary and
+   * staged secondary keypairs distinguished; expired FAIL, soon-expiring/unparseable WARN), SAML
+   * scheduled metadata-refresh health (failed or stale refresh relative to the configured
+   * interval), and OIDC configuration completeness. Disabled providers are ignored. The default
+   * implementation returns no checks so existing stubs keep compiling; the production service
+   * overrides it and the sitemanage adaptor appends the checks to the readiness report.
    */
   default List<PSAuthInfraCheck> evaluateSsoHealth(
       List<PSSsoProviderReadinessInput> providers, Instant now) {

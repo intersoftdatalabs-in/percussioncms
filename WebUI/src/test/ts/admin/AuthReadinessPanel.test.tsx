@@ -173,6 +173,23 @@ describe("AuthReadinessPanel", () => {
         remediation:
           "Open SSO Providers and use SCIM Provisioning to rotate the expiring token(s).",
       },
+      {
+        code: "SSO_SAML_SP_CERTIFICATE",
+        label: "SAML SP Certificate Expiry",
+        status: "FAIL",
+        summary:
+          "SAML IdP (saml-idp): primary signing certificate expired 2026-12-20T12:00:00Z",
+        remediation:
+          "Open SSO Providers and replace or promote the expiring/expired SP keypair(s).",
+      },
+      {
+        code: "SSO_SAML_METADATA_REFRESH",
+        label: "SAML Metadata Refresh",
+        status: "WARN",
+        summary:
+          "SAML IdP (saml-idp): scheduled metadata refresh is stale (last successful refresh 2026-12-01T00:00:00Z, interval 24 h)",
+        remediation: "Open SSO Providers and refresh the SAML metadata.",
+      },
     ];
     vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(report);
     const onOpenSsoConfig = vi.fn();
@@ -184,6 +201,8 @@ describe("AuthReadinessPanel", () => {
     });
     expect(screen.getByTestId("auth-infra-row-SSO_OIDC_CONFIGURATION")).toBeDefined();
     expect(screen.getByTestId("auth-infra-row-SSO_SCIM_TOKEN")).toBeDefined();
+    expect(screen.getByTestId("auth-infra-row-SSO_SAML_SP_CERTIFICATE")).toBeDefined();
+    expect(screen.getByTestId("auth-infra-row-SSO_SAML_METADATA_REFRESH")).toBeDefined();
     expect(screen.getByTestId("auth-readiness-sso-health")).toBeDefined();
     // Fallback label from the catalog key split renders the localized hint text.
     expect(screen.getByTestId("auth-readiness-sso-hint").textContent).toContain(
@@ -221,6 +240,47 @@ describe("AuthReadinessPanel", () => {
     );
     // Without shell wiring the Open SSO Providers action is omitted.
     expect(screen.queryByTestId("auth-readiness-sso-open")).toBeNull();
+  });
+
+  it("renders SAML SP certificate and metadata refresh rows in the SSO health section (#9484)", async () => {
+    const report = sampleReport();
+    report.infraChecks = [
+      {
+        code: "SSO_SAML_SP_CERTIFICATE",
+        label: "SAML SP Certificate Expiry",
+        status: "WARN",
+        summary:
+          "SAML IdP (saml-idp): secondary signing certificate expiring 2027-01-05T12:00:00Z (within 30 days)",
+        remediation:
+          "Open SSO Providers and replace or promote the expiring/expired SP keypair(s).",
+      },
+      {
+        code: "SSO_SAML_METADATA_REFRESH",
+        label: "SAML Metadata Refresh",
+        status: "WARN",
+        summary:
+          "SAML IdP (saml-idp): last metadata refresh failed: HTTP 503 from idp.example.com",
+        remediation: "Open SSO Providers and refresh the SAML metadata.",
+      },
+    ];
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(report);
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-infra-row-SSO_SAML_SP_CERTIFICATE")).toBeDefined();
+    });
+    expect(screen.getByTestId("auth-infra-row-SSO_SAML_METADATA_REFRESH")).toBeDefined();
+    expect(screen.getByTestId("auth-infra-row-SSO_SAML_SP_CERTIFICATE").textContent).toContain(
+      "secondary signing",
+    );
+    expect(screen.getByTestId("auth-infra-row-SSO_SAML_METADATA_REFRESH").textContent).toContain(
+      "last metadata refresh failed",
+    );
+    expect(screen.getByTestId("auth-readiness-sso-health")).toBeDefined();
+    expect(screen.getByTestId("auth-readiness-sso-hint").textContent).toContain(
+      "SSO Providers",
+    );
   });
 
   it("sends test auth email and displays status feedback", async () => {

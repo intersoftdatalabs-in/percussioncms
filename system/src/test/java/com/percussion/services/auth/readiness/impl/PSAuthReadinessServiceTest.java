@@ -31,6 +31,8 @@ import com.percussion.services.auth.readiness.PSAuthInfraReport;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput.TokenExpiry;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
+import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput.SpCertificate;
+import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput.SpCertificateKind;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.nio.charset.StandardCharsets;
@@ -215,10 +217,16 @@ class PSAuthReadinessServiceTest {
                         "https://idp.example.com/token",
                         "https://idp.example.com/jwks")),
                 SSO_NOW);
-    assertEquals(2, checks.size());
+    assertEquals(4, checks.size());
     assertEquals(
         PSAuthCheckStatus.PASS,
         findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE).getStatus());
+    assertEquals(
+        PSAuthCheckStatus.PASS,
+        findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE).getStatus());
+    assertEquals(
+        PSAuthCheckStatus.PASS,
+        findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_SAML_METADATA_REFRESH).getStatus());
     assertEquals(
         PSAuthCheckStatus.PASS,
         findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_OIDC_CONFIGURATION).getStatus());
@@ -247,7 +255,13 @@ class PSAuthReadinessServiceTest {
             .getSummary()
             .contains("No enabled SAML"));
     List<PSAuthInfraCheck> empty = ssoService().evaluateSsoHealth(null, SSO_NOW);
-    assertEquals(2, empty.size());
+    assertEquals(4, empty.size());
+    assertEquals(
+        PSAuthCheckStatus.PASS,
+        findSsoCheck(empty, PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE).getStatus());
+    assertEquals(
+        PSAuthCheckStatus.PASS,
+        findSsoCheck(empty, PSAuthReadinessService.CHECK_SSO_SAML_METADATA_REFRESH).getStatus());
     assertEquals(
         PSAuthCheckStatus.PASS,
         findSsoCheck(empty, PSAuthReadinessService.CHECK_SSO_OIDC_CONFIGURATION).getStatus());
@@ -344,6 +358,265 @@ class PSAuthReadinessServiceTest {
     assertEquals(PSAuthCheckStatus.WARN, discoverable.getStatus());
     assertTrue(discoverable.getSummary().contains("missing authorizationEndpoint, jwksUri"));
     assertFalse(discoverable.getSummary().contains("tokenEndpoint"));
+  }
+
+  private static PSSsoProviderReadinessInput samlSpAndMetadataProvider(
+      boolean enabled,
+      List<SpCertificate> spCertificates,
+      String metadataUrl,
+      int metadataRefreshIntervalHours,
+      String metadataLastRefreshedAt,
+      String metadataLastRefreshError) {
+    return new PSSsoProviderReadinessInput(
+        "saml-idp",
+        "SAML IdP",
+        "SAML",
+        enabled,
+        List.of(SSO_NOW.plusSeconds(365 * 86_400L)),
+        null,
+        null,
+        null,
+        null,
+        spCertificates,
+        metadataUrl,
+        metadataRefreshIntervalHours,
+        metadataLastRefreshedAt,
+        metadataLastRefreshError);
+  }
+
+  private static PSSsoProviderReadinessInput samlSpProvider(SpCertificate... spCertificates) {
+    return samlSpAndMetadataProvider(true, List.of(spCertificates), null, 0, null, null);
+  }
+
+  @Test
+  void ssoHealthPassesHealthySpCertificatesAndMetadataRefresh() {
+    List<PSAuthInfraCheck> checks =
+        ssoService()
+            .evaluateSsoHealth(
+                List.of(
+                    samlSpAndMetadataProvider(
+                        true,
+                        List.of(
+                            new SpCertificate(
+                                SpCertificateKind.PRIMARY_SIGNING,
+                                SSO_NOW.plusSeconds(365 * 86_400L)),
+                            new SpCertificate(
+                                SpCertificateKind.SECONDARY_SIGNING,
+                                SSO_NOW.plusSeconds(300 * 86_400L)),
+                            new SpCertificate(
+                                SpCertificateKind.PRIMARY_ENCRYPTION,
+                                SSO_NOW.plusSeconds(365 * 86_400L)),
+                            new SpCertificate(
+                                SpCertificateKind.SECONDARY_ENCRYPTION,
+                                SSO_NOW.plusSeconds(300 * 86_400L))),
+                        "https://idp.example.com/metadata",
+                        24,
+                        SSO_NOW.minusSeconds(3_600L).toString(),
+                        null)),
+                SSO_NOW);
+    PSAuthInfraCheck sp =
+        findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.PASS, sp.getStatus());
+    assertTrue(sp.getSummary().contains("valid beyond 30 days"));
+    PSAuthInfraCheck metadata =
+        findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_SAML_METADATA_REFRESH);
+    assertEquals(PSAuthCheckStatus.PASS, metadata.getStatus());
+    assertTrue(metadata.getSummary().contains("healthy for 1 enabled SAML provider"));
+
+    // No configured SP keypairs and no metadata URL both pass with descriptive summaries.
+    PSAuthInfraCheck bare =
+        findSsoCheck(
+            ssoService().evaluateSsoHealth(List.of(samlProvider(SSO_NOW.plusSeconds(86_400_000L))), SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.PASS, bare.getStatus());
+    assertTrue(bare.getSummary().contains("No SP signing or encryption certificates"));
+    PSAuthInfraCheck noUrl =
+        findSsoCheck(
+            ssoService().evaluateSsoHealth(List.of(samlProvider(SSO_NOW.plusSeconds(86_400_000L))), SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_METADATA_REFRESH);
+    assertEquals(PSAuthCheckStatus.PASS, noUrl.getStatus());
+    assertTrue(noUrl.getSummary().contains("No enabled SAML providers configure a metadata URL"));
+  }
+
+  @Test
+  void ssoHealthFailsExpiredSpCertificateAndWarnsSoonExpiringOrUnparseable() {
+    Instant expiredAt = SSO_NOW.minusSeconds(3_600L);
+    PSAuthInfraCheck expired =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlSpProvider(
+                            new SpCertificate(
+                                SpCertificateKind.PRIMARY_SIGNING,
+                                SSO_NOW.plusSeconds(365 * 86_400L)),
+                            new SpCertificate(SpCertificateKind.PRIMARY_ENCRYPTION, expiredAt))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.FAIL, expired.getStatus());
+    assertTrue(expired.getSummary().contains("SAML IdP (saml-idp)"));
+    assertTrue(expired.getSummary().contains("primary encryption certificate expired"));
+    assertTrue(expired.getSummary().contains(expiredAt.toString()));
+
+    // Secondary (staged) certificate expiring soon is distinguished from the primary one.
+    Instant expiring = SSO_NOW.plusSeconds(10 * 86_400L);
+    PSAuthInfraCheck expiringSoon =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlSpProvider(
+                            new SpCertificate(
+                                SpCertificateKind.PRIMARY_SIGNING,
+                                SSO_NOW.plusSeconds(365 * 86_400L)),
+                            new SpCertificate(SpCertificateKind.SECONDARY_SIGNING, expiring))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.WARN, expiringSoon.getStatus());
+    assertTrue(
+        expiringSoon.getSummary().contains("secondary signing certificate expiring"));
+    assertTrue(expiringSoon.getSummary().contains("within 30 days"));
+    assertFalse(expiringSoon.getSummary().contains("primary signing certificate"));
+    assertTrue(expiringSoon.getRemediation().contains("secondary keypairs"));
+
+    // 30 days out is inside the inclusive warning window; one second beyond passes.
+    PSAuthInfraCheck boundary =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlSpProvider(
+                            new SpCertificate(
+                                SpCertificateKind.PRIMARY_SIGNING,
+                                SSO_NOW.plusSeconds(30 * 86_400L)))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.WARN, boundary.getStatus());
+    PSAuthInfraCheck justOutside =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlSpProvider(
+                            new SpCertificate(
+                                SpCertificateKind.PRIMARY_SIGNING,
+                                SSO_NOW.plusSeconds(30 * 86_400L + 1)))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.PASS, justOutside.getStatus());
+
+    // Unparseable configured SP certificate material is WARN, not silently ignored.
+    PSAuthInfraCheck unparseable =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlSpProvider(
+                            new SpCertificate(
+                                SpCertificateKind.SECONDARY_ENCRYPTION, null))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.WARN, unparseable.getStatus());
+    assertTrue(
+        unparseable.getSummary().contains("secondary encryption certificate is unparseable"));
+
+    // Disabled providers do not contribute findings.
+    PSAuthInfraCheck disabled =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlSpAndMetadataProvider(
+                            false,
+                            List.of(
+                                new SpCertificate(
+                                    SpCertificateKind.PRIMARY_SIGNING, expiredAt)),
+                            "https://idp.example.com/metadata",
+                            24,
+                            null,
+                            "HTTP 503")),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.PASS, disabled.getStatus());
+    assertTrue(disabled.getSummary().contains("No enabled SAML providers"));
+  }
+
+  @Test
+  void ssoHealthWarnsWhenMetadataRefreshFailedOrStale() {
+    String url = "https://idp.example.com/metadata";
+
+    // Last refresh recorded an error (manual-only provider) is a WARN finding.
+    PSAuthInfraCheck failed =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlSpAndMetadataProvider(
+                            true, List.of(), url, 0, null, "HTTP 503 from idp.example.com")),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_METADATA_REFRESH);
+    assertEquals(PSAuthCheckStatus.WARN, failed.getStatus());
+    assertTrue(failed.getSummary().contains("last metadata refresh failed: HTTP 503"));
+    assertTrue(failed.getRemediation().contains("Open SSO Providers"));
+
+    // Scheduled refresh overdue beyond the interval plus the hourly tick grace is stale.
+    Instant staleLast = SSO_NOW.minusSeconds(26 * 3_600L);
+    PSAuthInfraCheck stale =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlSpAndMetadataProvider(
+                            true, List.of(), url, 24, staleLast.toString(), null)),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_METADATA_REFRESH);
+    assertEquals(PSAuthCheckStatus.WARN, stale.getStatus());
+    assertTrue(stale.getSummary().contains("scheduled metadata refresh is stale"));
+    assertTrue(stale.getSummary().contains(staleLast.toString()));
+
+    // Inside interval + grace (25h for a 24h interval) is still healthy.
+    PSAuthInfraCheck withinGrace =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlSpAndMetadataProvider(
+                            true, List.of(), url, 24, SSO_NOW.minusSeconds(24 * 3_600L).toString(), null)),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_METADATA_REFRESH);
+    assertEquals(PSAuthCheckStatus.PASS, withinGrace.getStatus());
+
+    // Scheduled refresh that never succeeded and an unreadable timestamp are both WARN.
+    PSAuthInfraCheck never =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(samlSpAndMetadataProvider(true, List.of(), url, 24, null, null)),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_METADATA_REFRESH);
+    assertEquals(PSAuthCheckStatus.WARN, never.getStatus());
+    assertTrue(never.getSummary().contains("has no successful refresh yet"));
+    PSAuthInfraCheck unreadable =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        samlSpAndMetadataProvider(
+                            true, List.of(), url, 24, "not-a-timestamp", null)),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_METADATA_REFRESH);
+    assertEquals(PSAuthCheckStatus.WARN, unreadable.getStatus());
+    assertTrue(unreadable.getSummary().contains("timestamp is unreadable"));
+
+    // Manual-only provider with no successful refresh yet and no error passes.
+    PSAuthInfraCheck manualOnly =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(samlSpAndMetadataProvider(true, List.of(), url, 0, null, null)),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_METADATA_REFRESH);
+    assertEquals(PSAuthCheckStatus.PASS, manualOnly.getStatus());
   }
 
   private static TokenExpiry scimToken(Instant expiresAt) {

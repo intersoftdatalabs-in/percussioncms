@@ -910,17 +910,47 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   }
 
   /**
-   * Projects one wire provider onto the secret-free system snapshot (#9276). For SAML providers
-   * the trusted certificate set is {@link SsoIdpConfig#effectiveIdpCertificates()} (primary plus
-   * rollover additions, deduplicated) with each certificate parsed for its {@code notAfter};
-   * unparseable certificates map to a {@code null} expiry. Secrets are never read here.
+   * Projects one wire provider onto the secret-free system snapshot (#9276, #9484). For SAML
+   * providers the trusted certificate set is {@link SsoIdpConfig#effectiveIdpCertificates()}
+   * (primary plus rollover additions, deduplicated) with each certificate parsed for its {@code
+   * notAfter}; unparseable certificates map to a {@code null} expiry. The configured SP
+   * signing/encryption certificates (primary plus staged secondary, each distinguished by role)
+   * are parsed the same way, and the persisted metadata URL, scheduled refresh interval,
+   * last-refresh timestamp, and sanitized last-refresh error are carried verbatim. Only public
+   * certificate material is parsed — private keys and secrets are never read here.
    */
   static PSSsoProviderReadinessInput toSsoReadinessInput(SsoIdpConfig config) {
     List<Instant> certificateNotAfter = new ArrayList<>();
+    List<PSSsoProviderReadinessInput.SpCertificate> spCertificates = new ArrayList<>();
+    String metadataUrl = null;
+    int metadataRefreshIntervalHours = 0;
+    String metadataLastRefreshedAt = null;
+    String metadataLastRefreshError = null;
     if (config.getType() == SsoProviderType.SAML) {
       for (String certificate : config.effectiveIdpCertificates()) {
         certificateNotAfter.add(certNotAfterOrNull(certificate));
       }
+      addSpCertificate(
+          spCertificates,
+          PSSsoProviderReadinessInput.SpCertificateKind.PRIMARY_SIGNING,
+          config.getSigningCertificate());
+      addSpCertificate(
+          spCertificates,
+          PSSsoProviderReadinessInput.SpCertificateKind.SECONDARY_SIGNING,
+          config.getSecondarySigningCertificate());
+      addSpCertificate(
+          spCertificates,
+          PSSsoProviderReadinessInput.SpCertificateKind.PRIMARY_ENCRYPTION,
+          config.getEncryptionCertificate());
+      addSpCertificate(
+          spCertificates,
+          PSSsoProviderReadinessInput.SpCertificateKind.SECONDARY_ENCRYPTION,
+          config.getSecondaryEncryptionCertificate());
+      metadataUrl = config.getMetadataUrl();
+      Integer interval = config.getMetadataRefreshIntervalHours();
+      metadataRefreshIntervalHours = interval != null && interval > 0 ? interval : 0;
+      metadataLastRefreshedAt = config.getMetadataLastRefreshedAt();
+      metadataLastRefreshError = config.getMetadataLastRefreshError();
     }
     return new PSSsoProviderReadinessInput(
         config.getId(),
@@ -931,7 +961,23 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
         config.getIssuer(),
         config.getAuthorizationEndpoint(),
         config.getTokenEndpoint(),
-        config.getJwksUri());
+        config.getJwksUri(),
+        spCertificates,
+        metadataUrl,
+        metadataRefreshIntervalHours,
+        metadataLastRefreshedAt,
+        metadataLastRefreshError);
+  }
+
+  private static void addSpCertificate(
+      List<PSSsoProviderReadinessInput.SpCertificate> target,
+      PSSsoProviderReadinessInput.SpCertificateKind kind,
+      String certificate) {
+    if (StringUtils.isBlank(certificate)) {
+      return;
+    }
+    target.add(
+        new PSSsoProviderReadinessInput.SpCertificate(kind, certNotAfterOrNull(certificate)));
   }
 
   private static Instant certNotAfterOrNull(String certificate) {

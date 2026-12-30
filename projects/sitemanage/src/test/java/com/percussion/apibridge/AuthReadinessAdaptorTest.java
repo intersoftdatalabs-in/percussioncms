@@ -56,6 +56,7 @@ import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
+import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput.SpCertificateKind;
 import com.percussion.services.auth.readiness.impl.PSAuthReadinessService;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryIssueResult;
@@ -549,6 +550,99 @@ class AuthReadinessAdaptorTest {
     assertTrue(oidcInput.getAuthorizationEndpoint() == null);
     assertTrue(oidcInput.getJwksUri() == null);
     assertTrue(oidcInput.getCertificateNotAfter().isEmpty());
+  }
+
+  @Test
+  void ssoSnapshotParsesSpCertificatesAndCarriesMetadataRefreshState() throws Exception {
+    // SsoSamlTestSupport certificates expire one day after creation (inside the 30-day window).
+    var primarySigning = SsoSamlTestSupport.newKeyMaterial();
+    var secondarySigning = SsoSamlTestSupport.newKeyMaterial();
+    var primaryEncryption = SsoSamlTestSupport.newKeyMaterial();
+    var secondaryEncryption = SsoSamlTestSupport.newKeyMaterial();
+
+    SsoIdpConfig saml = new SsoIdpConfig();
+    saml.setId("saml-idp");
+    saml.setDisplayName("SAML IdP");
+    saml.setType(SsoProviderType.SAML);
+    saml.setEnabled(true);
+    saml.setSigningCertificate(primarySigning.certificateBase64());
+    saml.setSigningPrivateKey(primarySigning.privateKeyPkcs8Base64());
+    saml.setSecondarySigningCertificate(secondarySigning.certificateBase64());
+    saml.setSecondarySigningPrivateKey(secondarySigning.privateKeyPkcs8Base64());
+    saml.setEncryptionCertificate(primaryEncryption.certificateBase64());
+    saml.setEncryptionPrivateKey(primaryEncryption.privateKeyPkcs8Base64());
+    saml.setSecondaryEncryptionCertificate(secondaryEncryption.certificateBase64());
+    saml.setSecondaryEncryptionPrivateKey(secondaryEncryption.privateKeyPkcs8Base64());
+    saml.setMetadataUrl("https://idp.example.com/metadata");
+    saml.setMetadataRefreshIntervalHours(24);
+    saml.setMetadataLastRefreshedAt("2026-12-28T00:00:00Z");
+    saml.setMetadataLastRefreshError("HTTP 503 from idp.example.com");
+
+    PSSsoProviderReadinessInput input = AuthReadinessAdaptor.toSsoReadinessInput(saml);
+    assertEquals(4, input.getSpCertificates().size());
+    assertEquals(
+        List.of(
+            SpCertificateKind.PRIMARY_SIGNING,
+            SpCertificateKind.SECONDARY_SIGNING,
+            SpCertificateKind.PRIMARY_ENCRYPTION,
+            SpCertificateKind.SECONDARY_ENCRYPTION),
+        input.getSpCertificates().stream()
+            .map(PSSsoProviderReadinessInput.SpCertificate::kind)
+            .toList());
+    Instant now = Instant.now();
+    for (PSSsoProviderReadinessInput.SpCertificate cert : input.getSpCertificates()) {
+      assertTrue(cert.notAfter() != null, "SP certificate must parse to an expiry instant");
+      assertTrue(cert.notAfter().isAfter(now), "test SP certificate starts valid");
+      assertTrue(
+          cert.notAfter().isBefore(now.plusSeconds(30 * 86_400L)),
+          "test SP certificate expires within the 30-day readiness window");
+    }
+    assertEquals("https://idp.example.com/metadata", input.getMetadataUrl());
+    assertEquals(24, input.getMetadataRefreshIntervalHours());
+    assertEquals("2026-12-28T00:00:00Z", input.getMetadataLastRefreshedAt());
+    assertEquals("HTTP 503 from idp.example.com", input.getMetadataLastRefreshError());
+
+    // Zero private-key material crosses the snapshot boundary.
+    for (String secret :
+        List.of(
+            primarySigning.privateKeyPkcs8Base64(),
+            secondarySigning.privateKeyPkcs8Base64(),
+            primaryEncryption.privateKeyPkcs8Base64(),
+            secondaryEncryption.privateKeyPkcs8Base64())) {
+      assertFalse(input.getMetadataUrl().contains(secret));
+      assertFalse(input.getMetadataLastRefreshedAt().contains(secret));
+      assertFalse(input.getMetadataLastRefreshError().contains(secret));
+      assertFalse(input.getDisplayName().contains(secret));
+      assertFalse(input.getIssuer() == null ? false : input.getIssuer().contains(secret));
+    }
+
+    // Unparseable SP certificate material maps to a null expiry; blank entries are omitted;
+    // a null/negative interval normalizes to manual-only (0).
+    saml.setSigningCertificate("not-a-certificate");
+    saml.setSecondarySigningCertificate("");
+    saml.setEncryptionCertificate(null);
+    saml.setSecondaryEncryptionCertificate("not-a-certificate");
+    saml.setMetadataRefreshIntervalHours(null);
+    PSSsoProviderReadinessInput partial = AuthReadinessAdaptor.toSsoReadinessInput(saml);
+    assertEquals(2, partial.getSpCertificates().size());
+    assertTrue(partial.getSpCertificates().get(0).notAfter() == null);
+    assertEquals(SpCertificateKind.PRIMARY_SIGNING, partial.getSpCertificates().get(0).kind());
+    assertTrue(partial.getSpCertificates().get(1).notAfter() == null);
+    assertEquals(
+        SpCertificateKind.SECONDARY_ENCRYPTION, partial.getSpCertificates().get(1).kind());
+    assertEquals(0, partial.getMetadataRefreshIntervalHours());
+
+    // OIDC providers never carry SAML SP certificate or metadata refresh state.
+    SsoIdpConfig oidc = new SsoIdpConfig();
+    oidc.setId("oidc-idp");
+    oidc.setType(SsoProviderType.OIDC);
+    oidc.setEnabled(true);
+    oidc.setSigningCertificate(primarySigning.certificateBase64());
+    oidc.setMetadataUrl("https://idp.example.com/metadata");
+    PSSsoProviderReadinessInput oidcInput = AuthReadinessAdaptor.toSsoReadinessInput(oidc);
+    assertTrue(oidcInput.getSpCertificates().isEmpty());
+    assertTrue(oidcInput.getMetadataUrl() == null);
+    assertEquals(0, oidcInput.getMetadataRefreshIntervalHours());
   }
 
   @Test

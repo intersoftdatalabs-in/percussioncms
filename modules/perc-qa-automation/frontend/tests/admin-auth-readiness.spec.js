@@ -165,6 +165,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(
       page.getByTestId("auth-infra-row-SSO_SCIM_TOKEN"),
     ).toBeVisible();
+    // #9484: SAML SP certificate expiry and metadata-refresh health are reported alongside.
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SAML_SP_CERTIFICATE"),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SAML_METADATA_REFRESH"),
+    ).toBeVisible();
     await expect(page.getByTestId("auth-readiness-sso-health")).toBeVisible();
     await expect(page.getByTestId("auth-readiness-scim-hint")).toBeVisible();
     await expect(page.getByTestId("auth-readiness-error")).toHaveCount(0);
@@ -242,6 +249,91 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       timeout: 20_000,
     });
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+  });
+
+  test("SAML SP certificate expiry and metadata refresh rows render (#9484)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err && err.message ? err.message : err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    const samlSpReport = {
+      ...MOCK_REPORT,
+      overallStatus: "FAIL",
+      infraChecks: [
+        {
+          code: "SSO_SAML_SP_CERTIFICATE",
+          label: "SAML SP Certificate Expiry",
+          status: "FAIL",
+          summary:
+            "SAML IdP (saml-idp): primary encryption certificate expired 2026-12-20T12:00:00Z; secondary signing certificate expiring 2027-01-05T12:00:00Z (within 30 days)",
+          remediation:
+            "Open SSO Providers and replace or promote the expiring/expired SP signing/encryption keypair(s); keep staged secondary keypairs valid during rollover.",
+        },
+        {
+          code: "SSO_SAML_METADATA_REFRESH",
+          label: "SAML Metadata Refresh",
+          status: "WARN",
+          summary:
+            "SAML IdP (saml-idp): last metadata refresh failed: HTTP 503 from idp.example.com",
+          remediation:
+            "Open SSO Providers, refresh the SAML metadata, verify the persisted metadata URL and that the server can reach it, then re-check readiness.",
+        },
+      ],
+    };
+    await page.route("**/auth/admin/readiness", async (route) => {
+      if (route.request().method() === "GET" || route.request().method() === "POST") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(samlSpReport),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SAML_SP_CERTIFICATE"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SAML_SP_CERTIFICATE"),
+    ).toContainText("primary encryption certificate expired");
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SAML_SP_CERTIFICATE"),
+    ).toContainText("secondary signing certificate expiring");
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SAML_METADATA_REFRESH"),
+    ).toContainText("last metadata refresh failed");
+    await expect(page.getByTestId("auth-readiness-sso-health")).toBeVisible();
+
+    // Proof capture: readiness panel with the SAML SP certificate + metadata refresh rows.
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9484-saml-sp-metadata.png",
+      ),
+    });
+
+    await page.getByTestId("auth-readiness-sso-open").click();
+    await expect(page.getByTestId("tab-sso")).toHaveAttribute(
+      "aria-selected",
+      "true",
+      { timeout: 15_000 },
+    );
+    await expect(page.getByTestId("perc-sso-idp-section")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
   });
 
   test("SCIM bearer token expiry row renders and links to SCIM provisioning (#9433)", async ({
