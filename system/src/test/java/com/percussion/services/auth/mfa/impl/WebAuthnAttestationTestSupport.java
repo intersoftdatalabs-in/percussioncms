@@ -165,6 +165,18 @@ final class WebAuthnAttestationTestSupport {
       String nextUpdate,
       Map<String, List<Map<String, Object>>> statusReportsByAaguid)
       throws Exception {
+    return mdsBlob(
+        jwsSigner, rootsByAaguid, corruptSignature, nextUpdate, statusReportsByAaguid, 1L);
+  }
+
+  static byte[] mdsBlob(
+      CertificateMaterial jwsSigner,
+      Map<String, List<X509Certificate>> rootsByAaguid,
+      boolean corruptSignature,
+      String nextUpdate,
+      Map<String, List<Map<String, Object>>> statusReportsByAaguid,
+      long sequenceNumber)
+      throws Exception {
     String x5c = certificateBase64Der(jwsSigner.certificate());
     String headerJson =
         JSON.writeValueAsString(Map.of("alg", "ES256", "x5c", List.of(x5c)));
@@ -185,7 +197,7 @@ final class WebAuthnAttestationTestSupport {
       entries.put(entry.getKey(), entryMap);
     }
     Map<String, Object> payload = new java.util.LinkedHashMap<>();
-    payload.put("no", 1);
+    payload.put("no", sequenceNumber);
     payload.put("nextUpdate", nextUpdate);
     payload.put("entries", entries);
     String payloadJson = JSON.writeValueAsString(payload);

@@ -86,7 +86,10 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <p>MDS metadata is fetched lazily only when {@code auth.webauthn.trustAnchors.mdsMetadataUrl}
  * is configured, verified against {@code auth.webauthn.trustAnchors.mdsRootCertificatePath}, and
- * cached in memory for {@code auth.webauthn.trustAnchors.mdsCacheMinutes}. No external network
+ * cached in memory for {@code auth.webauthn.trustAnchors.mdsCacheMinutes}. The FIDO MDS {@code no}
+ * BLOB sequence is retained per cache key: a verified BLOB with a strictly lower sequence than the
+ * last accepted BLOB is rejected fail-closed, so a stale re-served BLOB cannot restore revoked
+ * anchors after cache expiry (an equal re-fetch of the same BLOB is accepted). No external network
  * access happens unless an operator configures an MDS URL; tests inject an MDS fetcher.
  */
 public class PSWebAuthnTrustAnchorResolver {
@@ -172,11 +175,13 @@ public class PSWebAuthnTrustAnchorResolver {
   private record ParsedMdsBlob(
       Map<String, Set<TrustAnchor>> anchorsByAaguid,
       Instant nextUpdate,
-      Instant earliestPendingDistrust) {}
+      Instant earliestPendingDistrust,
+      long sequenceNumber) {}
 
   private final Clock clock;
   private final MdsBlobFetcher mdsBlobFetcher;
   private final Map<String, CachedMds> mdsCache = new ConcurrentHashMap<>();
+  private final Map<String, Long> mdsHighestSequenceByCacheKey = new ConcurrentHashMap<>();
   private final Object mdsLock = new Object();
 
   public PSWebAuthnTrustAnchorResolver(Clock clock) {
@@ -336,6 +341,20 @@ public class PSWebAuthnTrustAnchorResolver {
       Instant validationTime = clock.instant();
       X509Certificate root = loadMdsRootCertificate(cfg.mdsRootCertificatePath());
       ParsedMdsBlob parsed = parseAndVerifyMdsBlob(blob, root, validationTime);
+      // FIDO MDS §3.2: `no` is strictly monotonic. Reject a lower sequence fail-closed so a
+      // stale (but still correctly signed and unexpired) BLOB re-served after cache expiry
+      // cannot restore anchors revoked by a newer BLOB. An equal sequence is a re-fetch of
+      // the same BLOB and stays accepted.
+      Long highestAcceptedSequence = mdsHighestSequenceByCacheKey.get(cacheKey);
+      if (highestAcceptedSequence != null && parsed.sequenceNumber() < highestAcceptedSequence) {
+        throw new IllegalStateException(
+            "WebAuthn MDS metadata BLOB sequence "
+                + parsed.sequenceNumber()
+                + " is lower than the last accepted sequence "
+                + highestAcceptedSequence
+                + " (possible rollback); refusing stale MDS metadata.");
+      }
+      mdsHighestSequenceByCacheKey.put(cacheKey, parsed.sequenceNumber());
       Instant cacheExpiry = validationTime.plus(Duration.ofMinutes(cfg.mdsCacheMinutes()));
       cacheExpiry = earlierOf(cacheExpiry, parsed.nextUpdate());
       cacheExpiry = earlierOf(cacheExpiry, parsed.earliestPendingDistrust());
@@ -391,7 +410,8 @@ public class PSWebAuthnTrustAnchorResolver {
       return new ParsedMdsBlob(
           extractAaguidAnchors(payload, validationTime),
           nextUpdate,
-          earliestPendingDistrust(payload, validationTime));
+          earliestPendingDistrust(payload, validationTime),
+          requireSequenceNumber(payload));
     } catch (IllegalStateException ex) {
       throw ex;
     } catch (Exception ex) {
@@ -418,6 +438,38 @@ public class PSWebAuthnTrustAnchorResolver {
           "WebAuthn MDS metadata BLOB is expired (nextUpdate " + text + ").");
     }
     return deadline;
+  }
+
+  /**
+   * Requires the FIDO MDS BLOB sequence number ({@code no}) as a non-negative integer so a
+   * rollback to an older BLOB can be detected and rejected by the caller. The BLOB signature has
+   * already been verified when this runs, so the value is trustworthy.
+   */
+  private static long requireSequenceNumber(Map<String, Object> payload) {
+    Object raw = payload.get("no");
+    if (!(raw instanceof Number number)
+        || raw instanceof Double
+        || raw instanceof Float
+        || raw instanceof java.math.BigDecimal) {
+      throw new IllegalStateException(
+          "WebAuthn MDS metadata BLOB is missing a valid no sequence number.");
+    }
+    final long sequence;
+    if (number instanceof java.math.BigInteger bigInteger) {
+      try {
+        sequence = bigInteger.longValueExact();
+      } catch (ArithmeticException ex) {
+        throw new IllegalStateException(
+            "WebAuthn MDS metadata BLOB no sequence number is out of range.", ex);
+      }
+    } else {
+      sequence = number.longValue();
+    }
+    if (sequence < 0) {
+      throw new IllegalStateException(
+          "WebAuthn MDS metadata BLOB no sequence number is negative: " + sequence + ".");
+    }
+    return sequence;
   }
 
   /** Parses an MDS ISO-8601 instant, offset timestamp, or date-only value (UTC midnight). */

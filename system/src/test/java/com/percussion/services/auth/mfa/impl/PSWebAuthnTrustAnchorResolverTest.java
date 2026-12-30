@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -384,6 +385,77 @@ class PSWebAuthnTrustAnchorResolverTest {
   }
 
   @Test
+  void mdsRollbackToOlderSequenceDoesNotRestoreRevokedAnchors() throws Exception {
+    CertificateMaterial mdsRoot = WebAuthnAttestationTestSupport.selfSignedCa("MDS Root");
+    CertificateMaterial mdsSigner =
+        WebAuthnAttestationTestSupport.signedSignerCertificate(mdsRoot, "MDS Signer");
+    CertificateMaterial attestationRoot =
+        WebAuthnAttestationTestSupport.selfSignedCa("Authenticator Root");
+    Path mdsRootPath = tempDir.resolve("mds-root.pem");
+    WebAuthnAttestationTestSupport.writeCertificatePem(mdsRootPath, mdsRoot.certificate());
+    MutableClock clock = new MutableClock();
+    String nextUpdate = clock.instant().plus(Duration.ofHours(1)).toString();
+    // Newer BLOB (no=2) revokes the authenticator; older BLOB (no=1) still trusts it.
+    byte[] newerRevokingBlob =
+        WebAuthnAttestationTestSupport.mdsBlob(
+            mdsSigner,
+            Map.of(AAGUID_ONE, List.of(attestationRoot.certificate())),
+            false,
+            nextUpdate,
+            Map.of(
+                AAGUID_ONE,
+                List.of(
+                    Map.of(
+                        "status",
+                        "REVOKED",
+                        "effectiveDate",
+                        clock.instant().minus(Duration.ofMinutes(1)).toString()))),
+            2L);
+    byte[] olderTrustingBlob =
+        WebAuthnAttestationTestSupport.mdsBlob(
+            mdsSigner,
+            Map.of(AAGUID_ONE, List.of(attestationRoot.certificate())),
+            false,
+            nextUpdate,
+            Map.of(),
+            1L);
+    AtomicReference<byte[]> servedBlob = new AtomicReference<>(newerRevokingBlob);
+    AtomicInteger fetches = new AtomicInteger();
+    PSWebAuthnTrustAnchorResolver resolver =
+        new PSWebAuthnTrustAnchorResolver(
+            clock,
+            uri -> {
+              fetches.incrementAndGet();
+              return servedBlob.get();
+            });
+    Properties props = new Properties();
+    props.setProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL, MDS_URL);
+    props.setProperty(
+        PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH, mdsRootPath.toString());
+    props.setProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_CACHE_MINUTES, "5");
+
+    // The newer revoking BLOB is accepted first and suppresses the anchors.
+    assertTrue(resolver.resolveRepository(props).find(new AAGUID(AAGUID_ONE)).isEmpty());
+    assertEquals(1, fetches.get());
+
+    // After cache expiry a stale, correctly signed older BLOB must not restore the anchors:
+    // resolution fails closed on the rolled-back `no` sequence instead of trusting it.
+    servedBlob.set(olderTrustingBlob);
+    clock.advance(Duration.ofMinutes(6));
+    IllegalStateException rollbackEx =
+        assertThrows(IllegalStateException.class, () -> resolver.resolveRepository(props));
+    assertTrue(rollbackEx.getMessage().contains("sequence"), rollbackEx.getMessage());
+    assertTrue(rollbackEx.getMessage().contains("rollback"), rollbackEx.getMessage());
+    assertEquals(2, fetches.get());
+
+    // The rollback attempt did not poison the cache: re-serving the newer BLOB (equal
+    // sequence re-fetch) is accepted again and the authenticator stays revoked.
+    servedBlob.set(newerRevokingBlob);
+    assertTrue(resolver.resolveRepository(props).find(new AAGUID(AAGUID_ONE)).isEmpty());
+    assertEquals(3, fetches.get());
+  }
+
+  @Test
   void mdsValidationTimeIsRefreshedAfterFetch() throws Exception {
     CertificateMaterial mdsRoot = WebAuthnAttestationTestSupport.selfSignedCa("MDS Root");
     CertificateMaterial mdsSigner =
@@ -549,6 +621,8 @@ class PSWebAuthnTrustAnchorResolverTest {
             .build()
             .writeValueAsString(
                 Map.of(
+                    "no",
+                    1,
                     "nextUpdate",
                     Instant.now().plus(Duration.ofDays(1)).toString(),
                     "entries",
