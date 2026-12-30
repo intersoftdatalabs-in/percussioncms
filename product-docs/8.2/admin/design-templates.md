@@ -485,10 +485,14 @@ Choose **Edit layout** to open the editor:
   region's id; invalid or duplicate ids are rejected with an inline error
   and the layout is left unchanged. A rename is a normal undoable edit: use
   **Undo** / **Redo** to restore the previous id (and every reference to it)
-  or re-apply the new one, then **Save** as usual. Renaming a region does
-  not rename pages or content that merely contain widgets placed in it —
-  only the template's region identity changes, so republish pages after
-  saving if the published output must pick up the new region id.
+  or re-apply the new one, then **Save** as usual. One caution: pages store
+  their own page-placed widgets against the region id at assembly time.
+  Renaming a region that existing pages already use for page-placed widgets
+  does not migrate those pages yet (server-side migration is tracked in
+  #9582), so after saving and republishing, such page placements can drop
+  out of the assembled output until the pages are reworked. Rename is
+  safest for regions that do not yet carry page-owned content; coordinate
+  template renames with a review of pages using the template.
 - **Region column spans** — every region has a width span of 1 to 12 columns,
   stored in the template markup as an `hspan_1` … `hspan_12` class on the
   region (for example, sidebar regions commonly use `hspan_2` next to a

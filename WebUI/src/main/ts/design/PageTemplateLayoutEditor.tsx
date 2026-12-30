@@ -71,8 +71,7 @@ import {
   redoLayoutHistory,
   regionCanvasSelection,
   regionColumnSpan,
-  regionPathKey,
-  regionRenameIssue,
+  regionRenameIssueCode,
   renameRegion,
   renameRegionInSelection,
   removeRegionColumnSpan,
@@ -105,6 +104,7 @@ import {
   widgetsForRegion,
   type LayoutCanvasSelection,
   type LayoutHistory,
+  type RegionRenameIssueCode,
   type WidgetClipboard,
   type RegionDropPosition,
   type RegionSplitDirection,
@@ -127,6 +127,69 @@ function editorErrMsg(err: unknown, fallback: string): string {
   }
   if (err instanceof Error && err.message) return `${fallback} ${err.message}`;
   return fallback;
+}
+
+/** Record without {@code key} (same reference when the key is absent). */
+function withoutRecordKey<T>(
+  record: Record<string, T>,
+  key: string,
+): Record<string, T> {
+  if (!(key in record)) return record;
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+/**
+ * Remap pending widget-move destinations after a region rename (#9570):
+ * both the {@code `${regionId}:${index}`} keys and the destination values
+ * follow the renamed region. Same reference when nothing referenced it.
+ */
+function remappedWidgetMoveDestinations(
+  prev: Record<string, string>,
+  oldId: string,
+  newId: string,
+): Record<string, string> {
+  let touched = false;
+  const next: Record<string, string> = {};
+  for (const [key, destination] of Object.entries(prev)) {
+    const separator = key.lastIndexOf(":");
+    const keyRegionId = separator > 0 ? key.slice(0, separator) : key;
+    const nextKey =
+      keyRegionId === oldId
+        ? `${newId}${separator > 0 ? key.slice(separator) : ""}`
+        : key;
+    if (nextKey !== key || destination === oldId) touched = true;
+    next[nextKey] = destination === oldId ? newId : destination;
+  }
+  return touched ? next : prev;
+}
+
+/** Localized inline message for a structured rename issue code (#9570). */
+function regionRenameErrorMessage(
+  code: RegionRenameIssueCode,
+  oldId: string,
+  newId: string,
+): string {
+  switch (code) {
+    case "required":
+      return DESIGN_MSG.LAYOUT_REGION_RENAME_ERROR_REQUIRED;
+    case "invalid":
+      return DESIGN_MSG.LAYOUT_REGION_RENAME_ERROR_INVALID.replace(
+        "{0}",
+        newId,
+      );
+    case "duplicate":
+      return DESIGN_MSG.LAYOUT_REGION_RENAME_ERROR_DUPLICATE.replace(
+        "{0}",
+        newId,
+      );
+    case "not_found":
+      return DESIGN_MSG.LAYOUT_REGION_RENAME_ERROR_NOT_FOUND.replace(
+        "{0}",
+        oldId,
+      );
+  }
 }
 
 const inputStyle: React.CSSProperties = {
@@ -335,7 +398,7 @@ export function PageTemplateLayoutEditor({
     useState<TemplatePreviewViewportId>("desktop");
   const [previewCustomWidth, setPreviewCustomWidth] = useState("1024");
   const [themePreviewEnabled, setThemePreviewEnabled] = useState(true);
-  // Region-rename drafts and per-region (by tree path) validation errors
+  // Region-rename drafts and per-region (by region id) validation errors
   // (#9570): typing in a rename input only edits the draft; the layout —
   // and undo history — change solely on an explicit commit (Rename button
   // or Enter), so intermediate/invalid text can never half-rename a region.
@@ -523,20 +586,21 @@ export function PageTemplateLayoutEditor({
   function handleRenameRegion(row: FlatRegionRow): void {
     if (!layout) return;
     const oldId = row.region.regionId;
-    const pathKey = regionPathKey(row.path);
-    const newId = (regionIdDrafts[pathKey] ?? oldId).trim();
+    // Drafts/errors are keyed by REGION ID, not tree path (#9570 review):
+    // a path shifts when siblings are reordered/nested/removed, and a
+    // path-keyed draft would be inherited by whichever region lands on
+    // that path next. The id is stable across structural edits.
+    const newId = (regionIdDrafts[oldId] ?? oldId).trim();
     if (newId === oldId) {
-      setRegionRenameErrors((prev) => {
-        if (!(pathKey in prev)) return prev;
-        const next = { ...prev };
-        delete next[pathKey];
-        return next;
-      });
+      setRegionRenameErrors((prev) => withoutRecordKey(prev, oldId));
       return;
     }
-    const issue = regionRenameIssue(layout, oldId, newId);
-    if (issue) {
-      setRegionRenameErrors((prev) => ({ ...prev, [pathKey]: issue }));
+    const code = regionRenameIssueCode(layout, oldId, newId);
+    if (code) {
+      setRegionRenameErrors((prev) => ({
+        ...prev,
+        [oldId]: regionRenameErrorMessage(code, oldId, newId),
+      }));
       return;
     }
     patchLayout((current) => renameRegion(current, oldId, newId));
@@ -545,27 +609,11 @@ export function PageTemplateLayoutEditor({
     setHoveredCanvas((prev) => renameRegionInSelection(prev, oldId, newId));
     setSelectedWidgetByRegion((prev) => {
       if (!(oldId in prev)) return prev;
-      const next = { ...prev, [newId]: prev[oldId] as string };
-      delete next[oldId];
-      return next;
+      return { ...withoutRecordKey(prev, oldId), [newId]: prev[oldId] as string };
     });
-    setWidgetMoveDestinationByWidget((prev) => {
-      let touched = false;
-      const next: Record<string, string> = {};
-      for (const [key, destination] of Object.entries(prev)) {
-        const separator = key.lastIndexOf(":");
-        const keyRegionId =
-          separator > 0 ? key.slice(0, separator) : key;
-        const nextKey =
-          keyRegionId === oldId
-            ? `${newId}${separator > 0 ? key.slice(separator) : ""}`
-            : key;
-        if (nextKey !== key) touched = true;
-        if (destination === oldId) touched = true;
-        next[nextKey] = destination === oldId ? newId : destination;
-      }
-      return touched ? next : prev;
-    });
+    setWidgetMoveDestinationByWidget((prev) =>
+      remappedWidgetMoveDestinations(prev, oldId, newId),
+    );
     setWidgetClipboard((prev) =>
       prev && prev.sourceRegionId === oldId
         ? { ...prev, sourceRegionId: newId }
@@ -577,18 +625,8 @@ export function PageTemplateLayoutEditor({
         regionId: newId,
       };
     }
-    setRegionIdDrafts((prev) => {
-      if (!(pathKey in prev)) return prev;
-      const next = { ...prev };
-      delete next[pathKey];
-      return next;
-    });
-    setRegionRenameErrors((prev) => {
-      if (!(pathKey in prev)) return prev;
-      const next = { ...prev };
-      delete next[pathKey];
-      return next;
-    });
+    setRegionIdDrafts((prev) => withoutRecordKey(prev, oldId));
+    setRegionRenameErrors((prev) => withoutRecordKey(prev, oldId));
     setNotice(
       DESIGN_MSG.LAYOUT_REGION_RENAMED.replace("{0}", oldId).replace(
         "{1}",
@@ -1784,11 +1822,11 @@ export function PageTemplateLayoutEditor({
                 hoveredCanvas,
                 regionSel,
               );
-              const renamePathKey = regionPathKey(row.path);
+              // Drafts/errors key by region id (see handleRenameRegion).
               const renameDraft =
-                regionIdDrafts[renamePathKey] ?? region.regionId;
+                regionIdDrafts[region.regionId] ?? region.regionId;
               const renameError =
-                regionRenameErrors[renamePathKey] ?? null;
+                regionRenameErrors[region.regionId] ?? null;
               const previousSibling = previousSiblingRegionPath(
                 layout,
                 row.path,
@@ -1891,14 +1929,11 @@ export function PageTemplateLayoutEditor({
                         onChange={(e) => {
                           setRegionIdDrafts((prev) => ({
                             ...prev,
-                            [renamePathKey]: e.target.value,
+                            [region.regionId]: e.target.value,
                           }));
-                          setRegionRenameErrors((prev) => {
-                            if (!(renamePathKey in prev)) return prev;
-                            const next = { ...prev };
-                            delete next[renamePathKey];
-                            return next;
-                          });
+                          setRegionRenameErrors((prev) =>
+                            withoutRecordKey(prev, region.regionId),
+                          );
                         }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") {

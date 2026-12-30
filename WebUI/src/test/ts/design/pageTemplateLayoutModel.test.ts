@@ -61,6 +61,7 @@ import {
   regionCanvasSelection,
   regionColumnSpan,
   regionRenameIssue,
+  regionRenameIssueCode,
   renameRegion,
   renameRegionInSelection,
   removeRegion,
@@ -1965,6 +1966,54 @@ describe("pageTemplateLayoutModel region rename (#9570)", () => {
     expect(
       history.present.regionWidgets.some((a) => a.regionId === "mainContent"),
     ).toBe(true);
+  });
+
+  it("rewrites the id on a non-div region opening tag (#9570 review)", () => {
+    const base = sample();
+    const withSection = {
+      ...base,
+      rootRegion: {
+        ...base.rootRegion,
+        children: base.rootRegion.children.map((child) =>
+          child.kind !== "region"
+            ? child
+            : {
+                kind: "region" as const,
+                region: {
+                  ...child.region,
+                  children: child.region.children.map((grandchild) =>
+                    grandchild.kind !== "region"
+                      ? grandchild
+                      : {
+                          kind: "region" as const,
+                          region: {
+                            ...grandchild.region,
+                            startTag:
+                              '<section id="content" class="perc-region">',
+                          },
+                        },
+                  ),
+                },
+              },
+        ),
+      },
+    };
+    const next = renameRegion(withSection, "content", "mainContent");
+    expect(regionById(next, "mainContent")?.startTag).toBe(
+      '<section id="mainContent" class="perc-region">',
+    );
+  });
+
+  it("reports structured issue codes for localized UI messages", () => {
+    const layout = sample();
+    expect(regionRenameIssueCode(layout, "content", "  ")).toBe("required");
+    expect(regionRenameIssueCode(layout, "content", "bad id")).toBe("invalid");
+    expect(regionRenameIssueCode(layout, "content", "container")).toBe(
+      "duplicate",
+    );
+    expect(regionRenameIssueCode(layout, "missing", "other")).toBe("not_found");
+    expect(regionRenameIssueCode(layout, "content", "mainContent")).toBeNull();
+    expect(regionRenameIssueCode(layout, "content", "content")).toBeNull();
   });
 
   it("survives the XML save round-trip with the new id everywhere", () => {

@@ -390,6 +390,46 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     });
   });
 
+  it("keeps a rename draft attached to its region across structural edits (#9570 review)", async () => {
+    await openEditor();
+
+    // Generated region under "container" (flat index 2, id region1, sibling
+    // of "content") — removing "content" next must not take it along.
+    fireEvent.click(screen.getByTestId("design-layout-region-add-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+
+    // Type (but do not commit) a rename draft for region1...
+    fireEvent.change(screen.getByTestId("design-layout-region-rename-input-2"), {
+      target: { value: "followedRegion" },
+    });
+    // ...then structurally remove "content" (flat 1): region1 shifts from
+    // flat index 2 / its old tree path to flat index 1. A path-keyed draft
+    // would be stranded; the region-id-keyed draft must follow region1.
+    fireEvent.click(screen.getByTestId("design-layout-region-remove-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "region1",
+      );
+    });
+    expect(
+      (screen.getByTestId("design-layout-region-rename-input-1") as HTMLInputElement)
+        .value,
+    ).toBe("followedRegion");
+
+    // Committing now renames region1 — not whichever region inherited its
+    // old path (that would have been "content"'s slot, now gone).
+    fireEvent.click(screen.getByTestId("design-layout-region-rename-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "followedRegion",
+      );
+    });
+  });
+
   it("moves a widget to another region via the keyboard destination control (#8964 round 3)", async () => {
     await openEditor();
 

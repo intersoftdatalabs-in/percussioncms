@@ -794,15 +794,43 @@ function escapeRegExpLiteral(value: string): string {
 }
 
 /**
- * Rewrite the id carried by a region's own first {@code <div>} start tag
- * when it equals {@code oldId}. The server derives a region's id from that
- * {@code id} attribute when it re-parses template markup
- * ({@code PSRegionParser}), and created regions embed it there
- * ({@link createDefaultRegion}), so a rename that only changed the
- * {@code regionId} element would silently revert on the next parse. An
- * absent or different id value is left untouched — the tag is not this
- * region's identity carrier then, and inventing attributes would corrupt
- * hand-written markup.
+ * The region's own opening tag slice: the FIRST start tag in its startTag
+ * (parser-produced regions store only their own tag there; created regions
+ * append an inner docker div after it). Any element name qualifies — the
+ * server accepts every tag carrying the region class as a region
+ * ({@code PSRegionParser.isRegionStart}), so a {@code <section>} region's
+ * id lives on its section tag, not on a div. The closing {@code >} is
+ * located outside quoted attribute values, mirroring {@link firstDivTag}.
+ */
+function firstStartTag(
+  startTag: string,
+): { readonly start: number; readonly end: number; readonly tag: string } | null {
+  const match = /<[A-Za-z][A-Za-z0-9:-]*/.exec(startTag);
+  if (!match) return null;
+  const start = match.index;
+  let quote: string | null = null;
+  for (let i = start + match[0].length; i < startTag.length; i += 1) {
+    const ch = startTag[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return { start, end: i, tag: startTag.slice(start, i + 1) };
+    }
+  }
+  return null;
+}
+
+/**
+ * Rewrite the id carried by a region's own opening tag when it equals
+ * {@code oldId}. The server derives a region's id from that {@code id}
+ * attribute when it re-parses template markup ({@code PSRegionParser}),
+ * and created regions embed it there ({@link createDefaultRegion}), so a
+ * rename that only changed the {@code regionId} element would silently
+ * revert on the next parse. An absent or different id value is left
+ * untouched — the tag is not this region's identity carrier then, and
+ * inventing attributes would corrupt hand-written markup.
  */
 function withRegionStartTagId(
   region: LayoutRegion,
@@ -810,12 +838,16 @@ function withRegionStartTagId(
   newId: string,
 ): string {
   const startTag = region.startTag ?? "";
-  const div = firstDivTag(startTag);
-  if (!div) return startTag;
-  const idAttr = attributeValue(div.tag, "id");
+  const openingTag = firstStartTag(startTag);
+  if (!openingTag) return startTag;
+  const idAttr = attributeValue(openingTag.tag, "id");
   if (!idAttr || idAttr.value !== oldId) return startTag;
-  const nextTag = withAttributeValue(div.tag, idAttr, newId);
-  return startTag.slice(0, div.start) + nextTag + startTag.slice(div.end + 1);
+  const nextTag = withAttributeValue(openingTag.tag, idAttr, newId);
+  return (
+    startTag.slice(0, openingTag.start) +
+    nextTag +
+    startTag.slice(openingTag.end + 1)
+  );
 }
 
 /**
@@ -872,8 +904,15 @@ function renamedRegion(
   };
 }
 
+/** Machine-readable reason a region rename is blocked (#9570). */
+export type RegionRenameIssueCode =
+  | "required"
+  | "invalid"
+  | "duplicate"
+  | "not_found";
+
 /**
- * Validation issue that blocks renaming region {@code oldId} to
+ * Structured validation outcome for renaming region {@code oldId} to
  * {@code newId}, or {@code null} when the rename may proceed. Uses the same
  * identifier rules as {@link validatePageTemplateLayout} (trimmed,
  * non-empty, starts with a letter, then letters/digits/{@code .}/{@code _}/
@@ -881,34 +920,54 @@ function renamedRegion(
  * any other region id in the tree (including the root region) —
  * case-insensitively, matching validation's duplicate rule. Renaming to
  * the region's own current id (after trimming) is a no-op, not an issue.
+ * UI layers map the code to a localized message; {@link regionRenameIssue}
+ * renders the unsuffixed English sentence for model-level callers/tests.
  */
-export function regionRenameIssue(
+export function regionRenameIssueCode(
   layout: PageTemplateLayout,
   oldId: string,
   newId: string,
-): string | null {
+): RegionRenameIssueCode | null {
   const from = (oldId ?? "").trim();
   const to = (newId ?? "").trim();
-  if (!to) return "Region id is required.";
-  if (!REGION_ID_RE.test(to)) {
-    return `Region id '${to}' must start with a letter and use only letters, digits, '.', '_' or '-'.`;
-  }
+  if (!to) return "required";
+  if (!REGION_ID_RE.test(to)) return "invalid";
   if (to === from) return null;
   const knownIds = [
     layout.rootRegion.regionId,
     ...flattenRegions(layout.rootRegion).map((row) => row.region.regionId),
   ];
-  if (!knownIds.some((id) => id.trim() === from)) {
-    return `Region '${from}' was not found.`;
-  }
+  if (!knownIds.some((id) => id.trim() === from)) return "not_found";
   if (
     knownIds.some(
       (id) => id.trim() !== from && id.trim().toLowerCase() === to.toLowerCase(),
     )
   ) {
-    return `Duplicate region id '${to}'.`;
+    return "duplicate";
   }
   return null;
+}
+
+/** English sentence for a {@link RegionRenameIssueCode}, or {@code null}. */
+export function regionRenameIssue(
+  layout: PageTemplateLayout,
+  oldId: string,
+  newId: string,
+): string | null {
+  const code = regionRenameIssueCode(layout, oldId, newId);
+  if (!code) return null;
+  const from = (oldId ?? "").trim();
+  const to = (newId ?? "").trim();
+  switch (code) {
+    case "required":
+      return "Region id is required.";
+    case "invalid":
+      return `Region id '${to}' must start with a letter and use only letters, digits, '.', '_' or '-'.`;
+    case "duplicate":
+      return `Duplicate region id '${to}'.`;
+    case "not_found":
+      return `Region '${from}' was not found.`;
+  }
 }
 
 /**

@@ -289,6 +289,14 @@ const KEYS = {
   LAYOUT_REGION_RENAME: "perc.ui.design.modern@Rename region",
   LAYOUT_REGION_RENAME_ARIA: "perc.ui.design.modern@Rename region {0}",
   LAYOUT_REGION_RENAMED: "perc.ui.design.modern@Region {0} renamed to {1}.",
+  LAYOUT_REGION_RENAME_ERROR_REQUIRED:
+    "perc.ui.design.modern@Region id is required.",
+  LAYOUT_REGION_RENAME_ERROR_INVALID:
+    "perc.ui.design.modern@Region id '{0}' must start with a letter and use only letters, digits, '.', '_' or '-'.",
+  LAYOUT_REGION_RENAME_ERROR_DUPLICATE:
+    "perc.ui.design.modern@Duplicate region id '{0}'.",
+  LAYOUT_REGION_RENAME_ERROR_NOT_FOUND:
+    "perc.ui.design.modern@Region '{0}' was not found.",
   LAYOUT_REGION_CSS_CLASS: "perc.ui.design.modern@CSS class",
   LAYOUT_REGION_ADD: "perc.ui.design.modern@Add child region",
   LAYOUT_REGION_ADD_ARIA:

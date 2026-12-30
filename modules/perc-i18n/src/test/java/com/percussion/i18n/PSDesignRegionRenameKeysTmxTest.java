@@ -44,7 +44,8 @@ import org.xml.sax.InputSource;
  * Design SPA template-layout region rename keys for issue #9570 (parent #8960).
  *
  * <p>{@code design/messages.ts} adds the {@code perc.ui.design.modern@} rename
- * action, its aria-label, and the success announcement. This test pins the
+ * action, its aria-label, the success announcement, and the four localized
+ * validation messages. This test pins the
  * catalog side: each key has exactly one {@code <tu>} whose {@code en-us}
  * segment matches the TypeScript fallback text, a non-blank segment for every
  * one of the 21 ship-matrix non-en locales, and preserved {@code {0}/{1}}
@@ -52,12 +53,17 @@ import org.xml.sax.InputSource;
  */
 public class PSDesignRegionRenameKeysTmxTest {
 
-  /** The three #9570 tuids (English suffix matching the TypeScript fallback text). */
+  /** The seven #9570 tuids (English suffix matching the TypeScript fallback text). */
   private static final List<String> EXPECTED_TUIDS =
       List.of(
           "perc.ui.design.modern@Rename region",
           "perc.ui.design.modern@Rename region {0}",
-          "perc.ui.design.modern@Region {0} renamed to {1}.");
+          "perc.ui.design.modern@Region {0} renamed to {1}.",
+          "perc.ui.design.modern@Region id is required.",
+          "perc.ui.design.modern@Region id '{0}' must start with a letter and use only"
+              + " letters, digits, '.', '_' or '-'.",
+          "perc.ui.design.modern@Duplicate region id '{0}'.",
+          "perc.ui.design.modern@Region '{0}' was not found.");
 
   /** en-us source plus the 21 ship-matrix translated locales. */
   private static final Set<String> EXPECTED_LANGS =
