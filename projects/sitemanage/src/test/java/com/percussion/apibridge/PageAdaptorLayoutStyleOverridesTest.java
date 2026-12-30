@@ -747,6 +747,36 @@ class PageAdaptorLayoutStyleOverridesTest {
   }
 
   @Test
+  void updatePageLayoutStyleOverrides_rejectsTrailingTokensInPropertyJson() throws Exception {
+    // #9536: trailing tokens must fail closed via explicit FAIL_ON_TRAILING_TOKENS
+    // on WIDGET_PROPERTY_MAPPER, not a Jackson major-version default.
+    for (String valueJson : List.of("42 43", "{} trailing")) {
+      PSPage page = newPage(null, pageBranches("w1"));
+      PSTemplate template = newTemplate(false);
+      when(pageService.load(PAGE_ID)).thenReturn(page);
+      when(itemWorkflowService.isModifiableByUser(PAGE_ID)).thenReturn(true);
+      stubSummaryCheckout("author1");
+      when(wfHelper.isCheckedOutToCurrentUser(PAGE_ID)).thenReturn(true);
+      when(templateService.load(TEMPLATE_ID)).thenReturn(template);
+      when(widgetService.load(anyString())).thenReturn(new PSWidgetDefinition());
+
+      Widget submitted = overrideWidget("100", "w1", WIDGET_DEF);
+      submitted.setProperties(List.of(new WidgetProperty("variant", valueJson)));
+      PageLayoutStyleOverrides request = overridesWithBody(overrideRegion(submitted));
+
+      try (MockedStatic<PSPreviewPageUtils> ignored = stubPreviewUtils()) {
+        RuntimeException thrown =
+            assertThrows(
+                RuntimeException.class,
+                () -> adaptor.updatePageLayoutStyleOverrides(BASE, PAGE_ID, request),
+                valueJson);
+        assertTrue(thrown.getMessage().contains("must be valid JSON"), valueJson);
+      }
+      verify(pageService, never()).save(any(PSPage.class));
+    }
+  }
+
+  @Test
   void updatePageLayoutStyleOverrides_rejectsBlankPropertyName() throws Exception {
     PSPage page = newPage(null, pageBranches("w1"));
     PSTemplate template = newTemplate(false);
