@@ -371,6 +371,36 @@ class PSRegionCSSFileServiceTest {
   }
 
   @Test
+  void rewriteContentForRenameAllowsOutOfScopeRuleSharingProjectedNames() throws Exception {
+    String original =
+        region("outerA", "x", prop("color", "red")).getAsCSSString()
+            + region("outerB", "x", prop("color", "blue")).getAsCSSString();
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of("outerA", "outerB", "x", "y"), Set.of(), Set.of("outerA"));
+
+    assertTrue(migrated.contains("#outerB.perc-region #y.perc-region {"), migrated);
+    assertTrue(migrated.contains("#outerB.perc-region #x.perc-region {"), migrated);
+    assertTrue(migrated.contains("   color: red;\n"), migrated);
+    assertTrue(migrated.contains("   color: blue;\n"), migrated);
+  }
+
+  @Test
+  void normalReadAndWritePreserveEscapedDottedRegionIds() throws Exception {
+    Path file = regionCssFile(Path.of("theme", "perc_region.css").toString());
+    service.write(
+        file.toString(),
+        new ArrayList<>(List.of(region("outer.one", "inner.two", prop("color", "red")))));
+
+    String content = Files.readString(file);
+    assertTrue(content.contains("#outer\\.one.perc-region #inner\\.two.perc-region {"), content);
+    PSRegionCSS found = service.findRegionCSS("outer.one", "inner.two", file.toString());
+    assertNotNull(found);
+    assertEquals("red", found.getProperties().get(0).getValue());
+  }
+
+  @Test
   void rewriteContentForRenamePreservesCommentsOtherRulesMediaAndImportantFlags()
       throws Exception {
     String original =

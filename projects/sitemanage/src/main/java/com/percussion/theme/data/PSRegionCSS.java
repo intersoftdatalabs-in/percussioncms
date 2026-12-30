@@ -176,7 +176,16 @@ public class PSRegionCSS extends PSAbstractDataObject
   }
 
   private void addAsCSSStringRegionName(StringBuilder buffer, String name) {
-    buffer.append("#").append(name).append(REGION_CLASS).append(" ");
+    buffer.append("#").append(escapeRegionId(name)).append(REGION_CLASS).append(" ");
+  }
+
+  /**
+   * Escapes dots in a region id for a CSS id selector. Region ids allow dots (for example {@code
+   * new.name}); an unescaped dot in {@code #new.name.perc-region} would select id {@code new} with
+   * class {@code name} instead of id {@code new.name}.
+   */
+  private static String escapeRegionId(String name) {
+    return name == null ? null : name.replace(".", "\\.");
   }
 
   private void addAsCSSStringProperties(StringBuilder buffer) {

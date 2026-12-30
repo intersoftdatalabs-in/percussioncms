@@ -204,21 +204,28 @@ public class PSRegionCSSFileService {
   }
 
   private List<PSRegionCSS> readFromString(String contents) {
-    List<PSRegionCSS> regions = new ArrayList<>();
-
-    CascadingStyleSheet aCSS =
-        CSSReader.readFromString(contents, RX_STANDARD_ENC, ECSSVersion.CSS30);
-
+    var regions = new ArrayList<PSRegionCSS>();
+    var aCSS = CSSReader.readFromString(contents, RX_STANDARD_ENC, ECSSVersion.CSS30);
     if (aCSS != null) {
-      List<CSSStyleRule> rules = aCSS.getAllStyleRules();
-      for (CSSStyleRule rule : rules) {
-        PSRegionCSS r = getRegionCSS(rule);
-        if (r != null) {
-          regions.add(r);
+      for (var rule : aCSS.getAllStyleRules()) {
+        var region = getRegionCSS(rule);
+        if (region != null) {
+          normalizeRegionNames(region);
+          regions.add(region);
         }
       }
     }
     return regions;
+  }
+
+  /**
+   * Decodes CSS identifier escapes in a parsed rule's ids (for example {@code new\.name} becomes
+   * {@code new.name}) so normal {@code read}/{@code findRegionCSS} lookups and merge matching use
+   * the raw region ids the rest of the product stores.
+   */
+  private static void normalizeRegionNames(PSRegionCSS region) {
+    region.setOuterRegionName(unescapeCssIdentifier(region.getOuterRegionName()));
+    region.setRegionName(unescapeCssIdentifier(region.getRegionName()));
   }
 
   /**
@@ -392,21 +399,16 @@ public class PSRegionCSSFileService {
   private static void rejectRenameCollisions(
       List<PSRegionCSS> rules, Map<String, String> renames, Set<String> outerRegionScope)
       throws RegionRenameException {
-    var collisionScope = collisionScope(outerRegionScope, renames);
-    var oldKeyByNewKey = new LinkedHashMap<String, String>();
+    var oldKeyByFinalKey = new LinkedHashMap<String, String>();
     for (var rule : rules) {
       var oldOuter = rule.getOuterRegionName();
       var oldRegion = rule.getRegionName();
-      var newOuter = renames.getOrDefault(oldOuter, oldOuter);
-      var newRegion = renames.getOrDefault(oldRegion, oldRegion);
-      if (collisionScope != null
-          && !collisionScope.contains(oldOuter)
-          && !collisionScope.contains(newOuter)) {
-        continue;
-      }
       var oldKey = ruleKey(oldOuter, oldRegion);
-      var newKey = ruleKey(newOuter, newRegion);
-      var previousOldKey = oldKeyByNewKey.putIfAbsent(newKey, oldKey);
+      var inScope = outerRegionScope == null || outerRegionScope.contains(oldOuter);
+      var newOuter = inScope ? renames.getOrDefault(oldOuter, oldOuter) : oldOuter;
+      var newRegion = inScope ? renames.getOrDefault(oldRegion, oldRegion) : oldRegion;
+      var finalKey = ruleKey(newOuter, newRegion);
+      var previousOldKey = oldKeyByFinalKey.putIfAbsent(finalKey, oldKey);
       if (previousOldKey != null && !previousOldKey.equals(oldKey)) {
         throw new RegionRenameException(
             "region CSS rule for '"
@@ -420,18 +422,6 @@ public class PSRegionCSSFileService {
                 + "' after the rename");
       }
     }
-  }
-
-  private static Set<String> collisionScope(
-      Set<String> outerRegionScope, Map<String, String> renames) {
-    if (outerRegionScope == null) {
-      return null;
-    }
-    var scope = new LinkedHashSet<>(outerRegionScope);
-    for (var outer : outerRegionScope) {
-      scope.add(renames.getOrDefault(outer, outer));
-    }
-    return scope;
   }
 
   private static boolean isSafeRegionId(String regionId) {
@@ -456,7 +446,7 @@ public class PSRegionCSSFileService {
     int i = 0;
     while (i < n) {
       char c = css.charAt(i);
-      if (c == '/' && i + 1 < n && css.charAt(i + 1) == '*') {
+      if (isCommentStart(css, i)) {
         i = skipComment(css, i);
         continue;
       }
@@ -595,13 +585,19 @@ public class PSRegionCSSFileService {
     return css.length();
   }
 
+  private static boolean isCommentStart(String css, int index) {
+    return css.charAt(index) == '/'
+        && index + 1 < css.length()
+        && css.charAt(index + 1) == '*';
+  }
+
   private static int findMatchingBrace(String css, int open) {
     int depth = 0;
     int i = open;
     int n = css.length();
     while (i < n) {
       char c = css.charAt(i);
-      if (c == '/' && i + 1 < n && css.charAt(i + 1) == '*') {
+      if (isCommentStart(css, i)) {
         i = skipComment(css, i);
       } else if (c == '"' || c == '\'') {
         i = skipString(css, i);
@@ -637,8 +633,7 @@ public class PSRegionCSSFileService {
     for (var rule : aCSS.getAllStyleRules()) {
       var region = getRegionCSS(rule);
       if (region != null) {
-        region.setOuterRegionName(unescapeCssIdentifier(region.getOuterRegionName()));
-        region.setRegionName(unescapeCssIdentifier(region.getRegionName()));
+        normalizeRegionNames(region);
         regions.add(region);
       }
     }
