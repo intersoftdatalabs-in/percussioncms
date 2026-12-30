@@ -24,6 +24,7 @@ import com.percussion.services.auth.readiness.IPSAuthReadinessService;
 import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
+import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.system.utils.PSBaseBean;
 import java.io.IOException;
@@ -59,8 +60,16 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
   /** SAML IdP certificates expiring within this window are reported as WARN (#9276). */
   public static final int SAML_CERT_EXPIRY_WARN_DAYS = 30;
 
+  /** SCIM bearer tokens expiring within this window are reported as WARN (#9433). */
+  public static final int SCIM_TOKEN_EXPIRY_WARN_DAYS = 30;
+
   public static final String CHECK_SSO_SAML_CERTIFICATE = "SSO_SAML_CERTIFICATE";
   public static final String CHECK_SSO_OIDC_CONFIGURATION = "SSO_OIDC_CONFIGURATION";
+  public static final String CHECK_SSO_SCIM_TOKEN = "SSO_SCIM_TOKEN";
+
+  private static final String SCIM_REMEDIATION =
+      "Open SSO Providers and use SCIM Provisioning to rotate the expiring or expired SCIM bearer"
+          + " token(s), or revoke tokens that are no longer used.";
 
   public static final int DEFAULT_PASSWORD_MIN_LENGTH = 12;
   public static final int MIN_ALLOWED_PASSWORD_LENGTH = 8;
@@ -165,6 +174,173 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
     checks.add(checkSamlCertificates(enabled, effectiveNow));
     checks.add(checkOidcConfiguration(enabled));
     return List.copyOf(checks);
+  }
+
+  /**
+   * SCIM bearer token expiry health check (#9433). Always returns exactly the SSO_SCIM_TOKEN
+   * check: disabled provisioning or no configured tokens is PASS; an enabled configuration with an
+   * expired token (or one whose persisted expiry is unparseable, which fails closed at
+   * authentication) is FAIL; a token expiring within {@link #SCIM_TOKEN_EXPIRY_WARN_DAYS} days —
+   * including a migrated legacy previous-overlap grace token whose deadline is closing — is WARN.
+   * Summaries carry counts and expiry instants only, never token material, hashes, or names.
+   */
+  @Override
+  public List<PSAuthInfraCheck> evaluateScimHealth(
+      PSScimProvisioningReadinessInput input, Instant now) {
+    Instant effectiveNow = now != null ? now : Instant.now();
+    return List.of(evaluateScimTokenExpiry(input, effectiveNow));
+  }
+
+  private PSAuthInfraCheck evaluateScimTokenExpiry(
+      PSScimProvisioningReadinessInput scim, Instant now) {
+    if (scim == null || !scim.isEnabled()) {
+      return scimCheck(PSAuthCheckStatus.PASS, "SCIM provisioning is disabled.", "");
+    }
+    int total = scim.getTokens().size();
+    if (!scim.isTokenConfigured() || total == 0) {
+      return scimCheck(
+          PSAuthCheckStatus.PASS,
+          "SCIM provisioning is enabled with no bearer tokens configured.",
+          "Create a scoped SCIM bearer token in Admin → SSO Providers → SCIM Provisioning when"
+              + " ready to connect an identity provider.");
+    }
+    ScimTokenTally tally = tallyScimTokens(scim.getTokens(), now);
+    if (!tally.hasFindings()) {
+      return scimCheck(
+          PSAuthCheckStatus.PASS,
+          "All "
+              + total
+              + " configured SCIM bearer token(s) are valid beyond "
+              + SCIM_TOKEN_EXPIRY_WARN_DAYS
+              + " days.",
+          "");
+    }
+    PSAuthCheckStatus status = tally.failed() ? PSAuthCheckStatus.FAIL : PSAuthCheckStatus.WARN;
+    return scimCheck(status, String.join("; ", scimProblems(tally, total)), SCIM_REMEDIATION);
+  }
+
+  private static PSAuthInfraCheck scimCheck(
+      PSAuthCheckStatus status, String summary, String remediation) {
+    return new PSAuthInfraCheck(
+        CHECK_SSO_SCIM_TOKEN, "SCIM Bearer Token Expiry", status, summary, remediation);
+  }
+
+  /**
+   * Classification of configured SCIM token expiries: expired (or unparseable, which fails closed
+   * at authentication), expiring soon, and the overlap-grace subset of each.
+   */
+  private record ScimTokenTally(
+      int expiredCount,
+      int unparseableCount,
+      int expiringSoonCount,
+      Instant latestExpired,
+      Instant earliestExpiring,
+      boolean overlapExpired,
+      boolean overlapExpiringSoon,
+      Instant overlapExpiringAt) {
+
+    boolean failed() {
+      return expiredCount > 0 || unparseableCount > 0;
+    }
+
+    boolean hasFindings() {
+      return failed() || expiringSoonCount > 0;
+    }
+  }
+
+  private static ScimTokenTally tallyScimTokens(
+      List<PSScimProvisioningReadinessInput.TokenExpiry> tokens, Instant now) {
+    Instant warnThreshold = now.plusSeconds(SCIM_TOKEN_EXPIRY_WARN_DAYS * 86_400L);
+    int expiredCount = 0;
+    int unparseableCount = 0;
+    int expiringSoonCount = 0;
+    Instant latestExpired = null;
+    Instant earliestExpiring = null;
+    boolean overlapExpired = false;
+    boolean overlapExpiringSoon = false;
+    Instant overlapExpiringAt = null;
+    for (PSScimProvisioningReadinessInput.TokenExpiry token : tokens) {
+      if (token == null) {
+        continue;
+      }
+      if (token.unparseableExpiry()) {
+        unparseableCount++;
+        overlapExpired |= token.overlapGrace();
+        continue;
+      }
+      Instant expiry = token.expiresAt();
+      if (expiry == null) {
+        continue;
+      }
+      if (!expiry.isAfter(now)) {
+        expiredCount++;
+        latestExpired = laterOf(latestExpired, expiry);
+        overlapExpired |= token.overlapGrace();
+      } else if (!expiry.isAfter(warnThreshold)) {
+        expiringSoonCount++;
+        earliestExpiring = earlierOf(earliestExpiring, expiry);
+        if (token.overlapGrace()) {
+          overlapExpiringSoon = true;
+          overlapExpiringAt = earlierOf(overlapExpiringAt, expiry);
+        }
+      }
+    }
+    return new ScimTokenTally(
+        expiredCount,
+        unparseableCount,
+        expiringSoonCount,
+        latestExpired,
+        earliestExpiring,
+        overlapExpired,
+        overlapExpiringSoon,
+        overlapExpiringAt);
+  }
+
+  private static List<String> scimProblems(ScimTokenTally tally, int total) {
+    List<String> problems = new ArrayList<>();
+    if (tally.expiredCount() > 0) {
+      problems.add(
+          tally.expiredCount()
+              + " of "
+              + total
+              + " configured SCIM bearer token(s) expired (latest expiry "
+              + tally.latestExpired()
+              + ")");
+    }
+    if (tally.unparseableCount() > 0) {
+      problems.add(
+          tally.unparseableCount()
+              + " configured SCIM bearer token(s) have an unparseable expiry");
+    }
+    if (tally.overlapExpired()) {
+      problems.add("previous overlap token grace window has ended");
+    }
+    if (tally.expiringSoonCount() > 0) {
+      problems.add(
+          tally.expiringSoonCount()
+              + " configured SCIM bearer token(s) expiring within "
+              + SCIM_TOKEN_EXPIRY_WARN_DAYS
+              + " days (earliest expiry "
+              + tally.earliestExpiring()
+              + ")");
+    }
+    if (tally.overlapExpiringSoon()) {
+      problems.add(
+          "previous overlap token grace deadline closes "
+              + tally.overlapExpiringAt()
+              + " (within "
+              + SCIM_TOKEN_EXPIRY_WARN_DAYS
+              + " days)");
+    }
+    return problems;
+  }
+
+  private static Instant laterOf(Instant current, Instant candidate) {
+    return current == null || candidate.isAfter(current) ? candidate : current;
+  }
+
+  private static Instant earlierOf(Instant current, Instant candidate) {
+    return current == null || candidate.isBefore(current) ? candidate : current;
   }
 
   private PSAuthInfraCheck checkSamlCertificates(

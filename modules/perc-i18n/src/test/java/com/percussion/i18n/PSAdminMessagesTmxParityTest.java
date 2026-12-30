@@ -115,9 +115,11 @@ public class PSAdminMessagesTmxParityTest {
    * keys, full 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 7
    * added by #9483 ({@code perc.ui.admin.configcatalog@*} list chip-editor keys, full 21-locale
    * parity pinned by PSAdminConfigCatalogMessagesTmxParityTest; pin updated by the #9483
-   * Erlang-fix follow-up, which also adds 1 wildcard-free WebAuthn origin hint key).
+   * Erlang-fix follow-up, which also adds 1 wildcard-free WebAuthn origin hint key), plus 1
+   * added by #9433 ({@code perc.ui.admin.authreadiness@*} SCIM bearer token expiry hint, full
+   * 21-locale parity).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 527;
+  private static final int EXPECTED_TOTAL_COUNT = 528;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
@@ -132,9 +134,10 @@ public class PSAdminMessagesTmxParityTest {
    * {@code perc.ui.admin.scim@*} expiry/overlap TUs (316), plus the 19 #9240
    * {@code perc.ui.admin.authreadiness@*} factor-inspector TUs (335), plus the 3 #9276
    * {@code perc.ui.admin.authreadiness@*} SSO provider health TUs (338), plus the 3 #9402
-   * {@code perc.ui.admin.authreadiness@*} admin trusted-device revocation TUs (341).
+   * {@code perc.ui.admin.authreadiness@*} admin trusted-device revocation TUs (341), plus the 1
+   * #9433 {@code perc.ui.admin.authreadiness@*} SCIM bearer token expiry hint TU (342).
    */
-  private static final int EXPECTED_BACKFILLED_COUNT = 341;
+  private static final int EXPECTED_BACKFILLED_COUNT = 342;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -222,6 +225,7 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.authreadiness@SSO provider health",
           "perc.ui.admin.authreadiness@Enabled SAML certificates expiring within 30 days and incomplete OIDC settings are reported above. Open SSO Providers to refresh metadata or replace certificates.",
           "perc.ui.admin.authreadiness@Open SSO Providers",
+          "perc.ui.admin.authreadiness@Enabled SCIM provisioning bearer tokens expiring within 30 days or already expired are reported above. Open SSO Providers and use SCIM Provisioning to rotate or revoke tokens.",
           "perc.ui.admin.authreadiness@No trusted devices registered for this user.",
           "perc.ui.admin.authreadiness@Confirm revoke all",
           "perc.ui.admin.authreadiness@Remembered devices can skip two-step verification for this user. Revoking a device requires recent step-up verification and is written to the security audit log.",

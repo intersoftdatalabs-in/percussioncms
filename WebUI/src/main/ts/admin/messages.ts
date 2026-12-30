@@ -260,6 +260,9 @@ export const ADMIN_MSG = {
   AUTH_READINESS_SSO_HINT:
     "perc.ui.admin.authreadiness@Enabled SAML certificates expiring within 30 days and incomplete OIDC settings are reported above. Open SSO Providers to refresh metadata or replace certificates.",
   AUTH_READINESS_SSO_OPEN_BTN: "perc.ui.admin.authreadiness@Open SSO Providers",
+  /** SCIM bearer token expiry hint (#9433) shown alongside the SSO provider health section. */
+  AUTH_READINESS_SCIM_HINT:
+    "perc.ui.admin.authreadiness@Enabled SCIM provisioning bearer tokens expiring within 30 days or already expired are reported above. Open SSO Providers and use SCIM Provisioning to rotate or revoke tokens.",
   AUTH_RECOVERY_TITLE: "perc.ui.admin.authreadiness@Break-glass MFA recovery",
   AUTH_RECOVERY_DESC:
     "perc.ui.admin.authreadiness@Assist a user who lost all authenticators and recovery codes after confirming their identity out-of-band. Every action is written to the security audit log and invalidates active sessions upon reset.",

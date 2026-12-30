@@ -335,8 +335,9 @@ total accounts, ready accounts, MFA-enrolled accounts, and accounts with at leas
 The **Infrastructure prerequisites** table lists one row per check with a status badge, a short
 summary, and a remediation hint when the check is not passing. The checks are `AUTH_MAIL`,
 `PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`, `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`,
-`AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`, and `SSO_OIDC_CONFIGURATION` (see **Rollout policy** and
-**Dedicated synchronous auth mail** above for the underlying `server.properties` keys).
+`AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`, `SSO_OIDC_CONFIGURATION`, and `SSO_SCIM_TOKEN` (see
+**Rollout policy** and **Dedicated synchronous auth mail** above for the underlying
+`server.properties` keys).
 
 **SSO provider health (#9276).** The two SSO checks summarize every *enabled* identity provider;
 disabled providers are ignored, and with no enabled providers of a type the check passes with a
@@ -355,6 +356,19 @@ offers an **Open SSO Providers** action that switches to the SSO Providers tab, 
 refresh, certificate replacement, discovery refresh, and provider retest actions live. Health
 evaluation is read-only: it never contacts the IdP and never surfaces secrets or certificate
 material — summaries name providers and expiry instants only.
+
+**SCIM bearer token expiry (#9433).** `SSO_SCIM_TOKEN` summarizes the configured SCIM
+provisioning bearer tokens (see **SCIM 2.0 provisioning** below). Disabled provisioning, no
+configured tokens, and tokens that never expire (blank expiry) are `PASS`. When provisioning is
+enabled, an expired token — or one whose persisted expiry cannot be parsed (authentication fails
+closed on it) — is `FAIL`, and a token expiring within 30 days is `WARN`. A legacy
+`previousTokenHash` overlap token migrated from a pre-named-token config keeps its overlap
+deadline as its expiry, so a closing overlap grace window is reported in the same 30-day `WARN`
+window (and as `FAIL` once the grace deadline passes). Below the table, the **SSO provider health**
+section shows the localized SCIM hint and the **Open SSO Providers** action switches to the SSO
+Providers tab, where **SCIM Provisioning** lets you create a replacement token, revoke tokens that
+are no longer used, or delete the old one. The check is secret-free: summaries carry token counts
+and expiry instants only — never token values, hashes, names, or scopes.
 
 ### Send test auth email
 
@@ -392,10 +406,13 @@ The panel reads and writes through the Admin-only auth REST API: `GET
 
 1. Sign in as an **Admin** user and open **Admin → System Tools → Auth & MFA Readiness**.
 2. Review **Infrastructure prerequisites** (`AUTH_MAIL`, `PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`,
-   `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`, `AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`, and
-   `SSO_OIDC_CONFIGURATION`). For any SAML/OIDC finding, use the **SSO provider health** section's
-   **Open SSO Providers** action to refresh IdP metadata, replace expiring certificates (keeping
-   at least two valid during rollover), or run OIDC discovery refresh, then re-check readiness.
+   `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`, `AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`,
+   `SSO_OIDC_CONFIGURATION`, and `SSO_SCIM_TOKEN`). For any SAML/OIDC finding, use the **SSO
+   provider health** section's **Open SSO Providers** action to refresh IdP metadata, replace
+   expiring certificates (keeping at least two valid during rollover), or run OIDC discovery
+   refresh, then re-check readiness. For a SCIM token finding, open **SSO Providers → SCIM
+   Provisioning**, create a replacement token to hand to the identity provider, then revoke the
+   expiring or expired token and re-check readiness.
 3. Use **Send test auth email** to verify synchronous SMTP delivery to an administrator inbox.
 4. Filter **Accounts requiring remediation** (`MISSING_EMAIL`, `MALFORMED_EMAIL`,
    `DUPLICATE_EMAIL`, `UNVERIFIED_EMAIL`, `NO_MFA_ENROLLED`) and resolve email hygiene before
@@ -1252,7 +1269,10 @@ slot) are migrated on load into named full-scope entries (`Legacy token` and, wh
 working until the administrator revokes or replaces them. A `previousTokenHash` without an
 overlap deadline is not migrated: under the legacy format it never authenticated, so it is
 dropped rather than upgraded to a permanent token. The next configuration write persists
-the named `tokens` format.
+the named `tokens` format. Auth & MFA Readiness reports enabled SCIM tokens that are expired or
+expiring within 30 days (including a legacy previous-overlap grace token whose deadline is
+closing) as `SSO_SCIM_TOKEN`; rotate by creating a replacement token, updating the identity
+provider, then revoking the old token.
 
 **Deprovisioning.** Setting `active=false` (PUT/PATCH) records the user as deactivated in
 `rxconfig/Scim/scim-deactivated-users.json` and revokes the user's active CMS sessions

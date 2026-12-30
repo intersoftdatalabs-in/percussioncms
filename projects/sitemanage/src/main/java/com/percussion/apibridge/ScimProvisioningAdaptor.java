@@ -464,69 +464,9 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       String newPassword = null;
       for (ScimPatchOp op : ops) {
         PatchOperation patch = validatedPatchOperation(op);
-        if (patch.path().isEmpty()) {
-          // Pathless add/replace (RFC 7644 section 3.5.2, #9315): Entra/Okta send these for
-          // deprovisioning (`{"op":"replace","value":{"active":false}}`) and membership adds.
-          String pathlessPassword =
-              applyPathlessUserPatch(working, patch.kind(), op, existing.getName());
-          if (pathlessPassword != null) {
-            newPassword = pathlessPassword;
-          }
-          continue;
-        }
-        if (patch.path().equalsIgnoreCase(ScimEnterpriseUser.SCHEMA)) {
-          // Whole-extension PATCH addressed by the enterprise URN itself (#9365).
-          applyWholeEnterprisePatch(working, patch.kind(), op.getValue(), false);
-          continue;
-        }
-        PatchTarget target = parsePatchTarget(patch.path());
-        switch (target.base()) {
-          case "active" -> {
-            requirePlainTarget(target);
-            if (patch.kind().equals("remove")) {
-              throw ScimException.invalidValue("active cannot be removed via PATCH");
-            }
-            working.setActive(activePatchValue(op.getValue()));
-          }
-          case "displayname" -> {
-            requirePlainTarget(target);
-            working.setDisplayName(displayNamePatchValue(patch.kind(), op.getValue()));
-          }
-          case "name" -> {
-            // `name.formatted` is the dotted spelling Entra/Okta use for the display name.
-            if (target.hasFilter() || !"formatted".equals(target.subAttribute())) {
-              throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
-            }
-            working.setDisplayName(displayNamePatchValue(patch.kind(), op.getValue()));
-          }
-          case "externalid" -> {
-            requirePlainTarget(target);
-            working.setExternalId(
-                patch.kind().equals("remove") ? null : requireScalarString(op.getValue(), "externalId"));
-          }
-          case "username" -> {
-            requirePlainTarget(target);
-            if (patch.kind().equals("remove")) {
-              throw ScimException.invalidValue("userName cannot be removed via PATCH");
-            }
-            String value = requireScalarString(op.getValue(), "userName");
-            if (value != null && !existing.getName().equalsIgnoreCase(value.trim())) {
-              throw ScimException.invalidValue("userName in body must match the path id");
-            }
-          }
-          case "employeenumber", "costcenter", "organization", "division", "department" ->
-              applyEnterpriseScalarPatch(working, target.base(), patch.kind(), target, op.getValue());
-          case "manager" -> applyManagerPatch(working, patch.kind(), target, op.getValue());
-          case "emails" -> applyEmailsPatch(working, patch.kind(), target, op.getValue());
-          case "groups" -> applyUserGroupsPatch(working, patch.kind(), target, op.getValue());
-          case "password" -> {
-            requirePlainTarget(target);
-            if (patch.kind().equals("remove")) {
-              throw ScimException.invalidValue("password cannot be removed via PATCH");
-            }
-            newPassword = requirePasswordValue(op.getValue());
-          }
-          default -> throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
+        PatchOutcome outcome = applyUserPatchOp(existing, working, op, patch);
+        if (outcome.passwordTouched()) {
+          newPassword = outcome.newPassword();
         }
       }
       // replaceUser applies the working state (including the active=false session bump);
@@ -539,6 +479,92 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
       }
       return replaced;
     }
+  }
+
+  /**
+   * Password side effect of one PATCH operation (#9167): {@code passwordTouched} distinguishes
+   * "leave the accumulated password unchanged" (pathless ops returning no password, and every
+   * non-password op) from the {@code password} op, which assigns its validated value.
+   */
+  private record PatchOutcome(String newPassword, boolean passwordTouched) {
+    static PatchOutcome none() {
+      return new PatchOutcome(null, false);
+    }
+
+    static PatchOutcome password(String newPassword) {
+      return new PatchOutcome(newPassword, true);
+    }
+  }
+
+  /**
+   * Apply one validated user PATCH operation to the working copy (#9167; formerly the inline
+   * dispatch in {@link #patchUser}, cognitive 29). Pathless ops and the whole-enterprise URN op
+   * are handled before the target switch; every guard, message, and mutation is unchanged.
+   */
+  private PatchOutcome applyUserPatchOp(
+      PSUser existing, ScimUser working, ScimPatchOp op, PatchOperation patch) {
+    if (patch.path().isEmpty()) {
+      // Pathless add/replace (RFC 7644 section 3.5.2, #9315): Entra/Okta send these for
+      // deprovisioning (`{"op":"replace","value":{"active":false}}`) and membership adds.
+      String pathlessPassword =
+          applyPathlessUserPatch(working, patch.kind(), op, existing.getName());
+      return pathlessPassword != null ? PatchOutcome.password(pathlessPassword) : PatchOutcome.none();
+    }
+    if (patch.path().equalsIgnoreCase(ScimEnterpriseUser.SCHEMA)) {
+      // Whole-extension PATCH addressed by the enterprise URN itself (#9365).
+      applyWholeEnterprisePatch(working, patch.kind(), op.getValue(), false);
+      return PatchOutcome.none();
+    }
+    PatchTarget target = parsePatchTarget(patch.path());
+    switch (target.base()) {
+      case "active" -> {
+        requirePlainTarget(target);
+        if (patch.kind().equals("remove")) {
+          throw ScimException.invalidValue("active cannot be removed via PATCH");
+        }
+        working.setActive(activePatchValue(op.getValue()));
+      }
+      case "displayname" -> {
+        requirePlainTarget(target);
+        working.setDisplayName(displayNamePatchValue(patch.kind(), op.getValue()));
+      }
+      case "name" -> {
+        // `name.formatted` is the dotted spelling Entra/Okta use for the display name.
+        if (target.hasFilter() || !"formatted".equals(target.subAttribute())) {
+          throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
+        }
+        working.setDisplayName(displayNamePatchValue(patch.kind(), op.getValue()));
+      }
+      case "externalid" -> {
+        requirePlainTarget(target);
+        working.setExternalId(
+            patch.kind().equals("remove") ? null : requireScalarString(op.getValue(), "externalId"));
+      }
+      case "username" -> {
+        requirePlainTarget(target);
+        if (patch.kind().equals("remove")) {
+          throw ScimException.invalidValue("userName cannot be removed via PATCH");
+        }
+        String value = requireScalarString(op.getValue(), "userName");
+        if (value != null && !existing.getName().equalsIgnoreCase(value.trim())) {
+          throw ScimException.invalidValue("userName in body must match the path id");
+        }
+      }
+      case "employeenumber", "costcenter", "organization", "division", "department" ->
+          applyEnterpriseScalarPatch(working, target.base(), patch.kind(), target, op.getValue());
+      case "manager" -> applyManagerPatch(working, patch.kind(), target, op.getValue());
+      case "emails" -> applyEmailsPatch(working, patch.kind(), target, op.getValue());
+      case "groups" -> applyUserGroupsPatch(working, patch.kind(), target, op.getValue());
+      case "password" -> {
+        requirePlainTarget(target);
+        if (patch.kind().equals("remove")) {
+          throw ScimException.invalidValue("password cannot be removed via PATCH");
+        }
+        return PatchOutcome.password(requirePasswordValue(op.getValue()));
+      }
+      default -> throw ScimException.invalidPath("Unsupported user PATCH path: " + patch.path());
+    }
+    return PatchOutcome.none();
   }
 
   @Override
@@ -1515,38 +1541,61 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     return first;
   }
 
-  /** Merge incoming emails into existing ones by address, per RFC 7644 add semantics. */
+  /**
+   * Merge incoming emails into existing ones by address, per RFC 7644 add semantics (#9167;
+   * formerly cognitive 22). Existing entries are seeded first (null/blank addresses dropped);
+   * each candidate then either merges into the first case-insensitive address match or is
+   * appended, with {@code primary: true} demoting any other primary in both paths.
+   */
   private static List<ScimEmail> mergeEmails(List<ScimEmail> existing, List<ScimEmail> incoming) {
+    List<ScimEmail> merged = seedKeptEmails(existing);
+    for (ScimEmail candidate : incoming) {
+      addOrMergeEmailCandidate(merged, candidate);
+    }
+    return merged;
+  }
+
+  /** Seed the merge result with the existing emails that carry a non-blank address. */
+  private static List<ScimEmail> seedKeptEmails(List<ScimEmail> existing) {
     List<ScimEmail> merged = new ArrayList<>();
     for (ScimEmail email : existing) {
       if (email != null && StringUtils.isNotBlank(email.getValue())) {
         merged.add(email);
       }
     }
-    for (ScimEmail candidate : incoming) {
-      ScimEmail match = null;
-      for (ScimEmail kept : merged) {
-        if (kept.getValue().equalsIgnoreCase(candidate.getValue())) {
-          match = kept;
-          break;
-        }
-      }
-      if (match == null) {
-        if (Boolean.TRUE.equals(candidate.getPrimary())) {
-          demoteOtherPrimaries(merged, null);
-        }
-        merged.add(candidate);
-      } else {
-        if (StringUtils.isNotBlank(candidate.getType())) {
-          match.setType(candidate.getType());
-        }
-        if (Boolean.TRUE.equals(candidate.getPrimary())) {
-          demoteOtherPrimaries(merged, match);
-          match.setPrimary(Boolean.TRUE);
-        }
+    return merged;
+  }
+
+  /** First kept email whose address equals {@code value} ignoring case, or {@code null}. */
+  private static ScimEmail findKeptEmailByValue(List<ScimEmail> merged, String value) {
+    for (ScimEmail kept : merged) {
+      if (kept.getValue().equalsIgnoreCase(value)) {
+        return kept;
       }
     }
-    return merged;
+    return null;
+  }
+
+  /**
+   * Add one incoming candidate: merge type/primary into the address match when present, else
+   * append it (demoting other primaries first when the candidate is primary).
+   */
+  private static void addOrMergeEmailCandidate(List<ScimEmail> merged, ScimEmail candidate) {
+    ScimEmail match = findKeptEmailByValue(merged, candidate.getValue());
+    if (match == null) {
+      if (Boolean.TRUE.equals(candidate.getPrimary())) {
+        demoteOtherPrimaries(merged, null);
+      }
+      merged.add(candidate);
+      return;
+    }
+    if (StringUtils.isNotBlank(candidate.getType())) {
+      match.setType(candidate.getType());
+    }
+    if (Boolean.TRUE.equals(candidate.getPrimary())) {
+      demoteOtherPrimaries(merged, match);
+      match.setPrimary(Boolean.TRUE);
+    }
   }
 
   /**

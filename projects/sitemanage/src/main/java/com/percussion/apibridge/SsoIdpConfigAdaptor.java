@@ -1552,6 +1552,28 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   @Override
   public SsoOidcDiscoveryRefreshResult refreshOidcDiscovery(String id) {
     requireAdmin(ADMIN_REQUIRED_DISCOVERY);
+    DiscoveryTarget target = resolveDiscoveryTarget(id);
+    if (target == null) {
+      return null;
+    }
+    OidcDiscoveryResolved discovered =
+        fetchOidcDiscovery(target.discoveryUrl(), target.normalizedIssuer());
+
+    synchronized (registryLock) {
+      return applyOidcDiscovery(target, discovered);
+    }
+  }
+
+  /** Validated refresh target derived from the stored provider (#9167). */
+  private record DiscoveryTarget(String key, String normalizedIssuer, String discoveryUrl) {}
+
+  /**
+   * Resolve and validate the discovery target from the stored provider (#9167; formerly inline
+   * in {@link #refreshOidcDiscovery}, cognitive 35): {@code null} when the provider is absent;
+   * type/issuer/URL-safety failures throw exactly as before. The fetch itself stays outside the
+   * registry lock in the caller.
+   */
+  private DiscoveryTarget resolveDiscoveryTarget(String id) {
     String key = normalizeId(id);
     StoredIdp existing = readRegistry().get(key);
     if (existing == null) {
@@ -1574,128 +1596,156 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     } catch (IOException e) {
       throw new IllegalArgumentException("OIDC discovery URL is not allowed");
     }
-    OidcDiscoveryResolved discovered = fetchOidcDiscovery(discoveryUrl, normalizedIssuer);
+    return new DiscoveryTarget(key, normalizedIssuer, discoveryUrl);
+  }
 
-    synchronized (registryLock) {
-      Map<String, StoredIdp> registry = readRegistryStrict();
-      StoredIdp latest = registry.get(key);
-      if (latest == null) {
-        return null;
-      }
-      if (latest.type() != SsoProviderType.OIDC) {
-        throw new IllegalArgumentException(
-            "OIDC discovery refresh is only available for OIDC providers");
-      }
-      // The endpoints were validated against the issuer fetched above; if another save changed
-      // the stored issuer while the fetch was in flight, applying them would leave a provider
-      // whose endpoints are outside the current issuer origin (rejected by login). Fail closed.
-      String latestIssuer = StringUtils.trimToNull(latest.issuer());
-      if (latestIssuer == null || !issuersMatch(latestIssuer, normalizedIssuer)) {
-        throw new WebApplicationException(
-            "Identity provider issuer changed during the discovery refresh; refresh again",
-            Response.Status.CONFLICT);
-      }
-      String newAuthorization =
-          discovered.authorizationEndpoint() != null
-              ? discovered.authorizationEndpoint()
-              : latest.authorizationEndpoint();
-      String newToken =
-          discovered.tokenEndpoint() != null
-              ? discovered.tokenEndpoint()
-              : latest.tokenEndpoint();
-      String newJwks =
-          discovered.jwksUri() != null ? discovered.jwksUri() : latest.jwksUri();
-      String newUserInfo =
-          discovered.userInfoEndpoint() != null
-              ? discovered.userInfoEndpoint()
-              : latest.userInfoEndpoint();
-      String newEndSession =
-          discovered.endSessionEndpoint() != null
-              ? discovered.endSessionEndpoint()
-              : latest.endSessionEndpoint();
-      String currentAuth =
-          latest.tokenEndpointAuthMethod() == null
-              ? SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO
-              : latest.tokenEndpointAuthMethod();
-      // Provenance (#9273): only an administrator-explicit basic/post override is preserved
-      // across refreshes. A method persisted by an earlier discovery refresh
-      // (explicit=false) is re-derived from the current discovery document, so an IdP that
-      // drops client_secret_post adapts to client_secret_basic instead of failing token
-      // exchange with a frozen, discovery-derived value masquerading as explicit.
-      boolean explicitAuth =
-          latest.tokenEndpointAuthMethodExplicit()
-              && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(currentAuth);
-      boolean hasSigningKeypair =
-          StringUtils.isNotBlank(latest.signingCertificate())
-              && StringUtils.isNotBlank(latest.encryptedSigningPrivateKey());
-      String chosenAuth =
-          supportedDiscoveryAuthMethod(
-              discovered.tokenEndpointAuthMethods(), hasSigningKeypair);
-      String newAuth = !explicitAuth && chosenAuth != null ? chosenAuth : currentAuth;
+  /** Token-endpoint auth-method resolution for one refresh (#9167). */
+  private record AuthRefresh(String currentAuth, boolean explicitAuth, String chosenAuth, String newAuth) {}
 
-      List<SsoOidcDiscoveryChange> changes = new ArrayList<>();
-      addDiscoveryChange(
-          changes, "authorizationEndpoint", latest.authorizationEndpoint(), newAuthorization);
-      addDiscoveryChange(changes, "tokenEndpoint", latest.tokenEndpoint(), newToken);
-      addDiscoveryChange(changes, "jwksUri", latest.jwksUri(), newJwks);
-      addDiscoveryChange(changes, "userInfoEndpoint", latest.userInfoEndpoint(), newUserInfo);
-      addDiscoveryChange(
-          changes, "endSessionEndpoint", latest.endSessionEndpoint(), newEndSession);
-      addDiscoveryChange(
-          changes, "tokenEndpointAuthMethod", latest.tokenEndpointAuthMethod(), newAuth);
+  /**
+   * Resolve the refreshed token-endpoint auth method (#9167). Provenance (#9273): only an
+   * administrator-explicit basic/post override is preserved across refreshes. A method persisted
+   * by an earlier discovery refresh (explicit=false) is re-derived from the current discovery
+   * document, so an IdP that drops {@code client_secret_post} adapts to
+   * {@code client_secret_basic} instead of failing token exchange with a frozen,
+   * discovery-derived value masquerading as explicit.
+   */
+  private static AuthRefresh resolveRefreshedAuthMethod(
+      StoredIdp latest, OidcDiscoveryResolved discovered) {
+    String currentAuth =
+        latest.tokenEndpointAuthMethod() == null
+            ? SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO
+            : latest.tokenEndpointAuthMethod();
+    boolean explicitAuth =
+        latest.tokenEndpointAuthMethodExplicit()
+            && !SsoIdpConfig.TOKEN_AUTH_METHOD_AUTO.equals(currentAuth);
+    boolean hasSigningKeypair =
+        StringUtils.isNotBlank(latest.signingCertificate())
+            && StringUtils.isNotBlank(latest.encryptedSigningPrivateKey());
+    String chosenAuth =
+        supportedDiscoveryAuthMethod(discovered.tokenEndpointAuthMethods(), hasSigningKeypair);
+    String newAuth = !explicitAuth && chosenAuth != null ? chosenAuth : currentAuth;
+    return new AuthRefresh(currentAuth, explicitAuth, chosenAuth, newAuth);
+  }
 
-      List<String> messages = new ArrayList<>();
-      messages.add(
-          "OIDC discovery document fetched from "
-              + SsoLiveIdpProbe.hostLabel(discoveryUrl)
-              + ".");
-      if (explicitAuth && !discovered.tokenEndpointAuthMethods().isEmpty()) {
-        messages.add(
-            "Explicit token endpoint auth method preserved: " + currentAuth + ".");
-      } else if (!explicitAuth && chosenAuth != null) {
-        messages.add(
-            "Token endpoint auth method selected from discovery: " + chosenAuth + ".");
-      } else if (!explicitAuth) {
-        messages.add(
-            "Discovery did not advertise a supported token endpoint auth method; keeping "
-                + currentAuth
-                + ".");
-      }
+  /** Discovered endpoint when present, otherwise the currently stored one (#9167). */
+  private static String preferDiscovered(String discoveredValue, String latestValue) {
+    return discoveredValue != null ? discoveredValue : latestValue;
+  }
 
-      StoredIdp updated = latest;
-      if (!changes.isEmpty()) {
-        updated =
-            latest.withOidcDiscovery(
-                newAuthorization, newToken, newJwks, newUserInfo, newEndSession, newAuth,
-                explicitAuth);
-        registry.put(key, updated);
-        writeRegistry(registry);
-        StringBuilder changedFields = new StringBuilder();
-        for (SsoOidcDiscoveryChange change : changes) {
-          if (changedFields.length() > 0) {
-            changedFields.append(',');
-          }
-          changedFields.append(change.getField());
-        }
-        auditSso(
-            SsoAuditErrorCodes.CONFIG_UPDATED,
-            key,
-            "source=oidc-discovery changed=" + changedFields);
-        messages.add("Discovery updated " + changes.size() + " field(s).");
-      } else {
-        messages.add("Discovery returned no endpoint changes.");
-      }
-
-      SsoOidcDiscoveryRefreshResult out = new SsoOidcDiscoveryRefreshResult();
-      out.setId(key);
-      out.setType(SsoProviderType.OIDC);
-      out.setIssuer(normalizedIssuer);
-      out.setChanged(!changes.isEmpty());
-      out.setChanges(changes);
-      out.setConfig(toWire(key, updated));
-      out.setMessages(messages);
-      return out;
+  /**
+   * Apply fetched discovery to the stored provider; caller must hold {@code registryLock}
+   * (#9167). Re-reads the registry inside the lock, fails closed when the stored issuer changed
+   * during the fetch, persists + audits only on actual changes, and assembles the result.
+   */
+  private SsoOidcDiscoveryRefreshResult applyOidcDiscovery(
+      DiscoveryTarget target, OidcDiscoveryResolved discovered) {
+    String key = target.key();
+    Map<String, StoredIdp> registry = readRegistryStrict();
+    StoredIdp latest = registry.get(key);
+    if (latest == null) {
+      return null;
     }
+    if (latest.type() != SsoProviderType.OIDC) {
+      throw new IllegalArgumentException(
+          "OIDC discovery refresh is only available for OIDC providers");
+    }
+    // The endpoints were validated against the issuer fetched above; if another save changed
+    // the stored issuer while the fetch was in flight, applying them would leave a provider
+    // whose endpoints are outside the current issuer origin (rejected by login). Fail closed.
+    String latestIssuer = StringUtils.trimToNull(latest.issuer());
+    if (latestIssuer == null || !issuersMatch(latestIssuer, target.normalizedIssuer())) {
+      throw new WebApplicationException(
+          "Identity provider issuer changed during the discovery refresh; refresh again",
+          Response.Status.CONFLICT);
+    }
+    String newAuthorization =
+        preferDiscovered(discovered.authorizationEndpoint(), latest.authorizationEndpoint());
+    String newToken = preferDiscovered(discovered.tokenEndpoint(), latest.tokenEndpoint());
+    String newJwks = preferDiscovered(discovered.jwksUri(), latest.jwksUri());
+    String newUserInfo =
+        preferDiscovered(discovered.userInfoEndpoint(), latest.userInfoEndpoint());
+    String newEndSession =
+        preferDiscovered(discovered.endSessionEndpoint(), latest.endSessionEndpoint());
+    AuthRefresh auth = resolveRefreshedAuthMethod(latest, discovered);
+
+    List<SsoOidcDiscoveryChange> changes = new ArrayList<>();
+    addDiscoveryChange(
+        changes, "authorizationEndpoint", latest.authorizationEndpoint(), newAuthorization);
+    addDiscoveryChange(changes, "tokenEndpoint", latest.tokenEndpoint(), newToken);
+    addDiscoveryChange(changes, "jwksUri", latest.jwksUri(), newJwks);
+    addDiscoveryChange(changes, "userInfoEndpoint", latest.userInfoEndpoint(), newUserInfo);
+    addDiscoveryChange(
+        changes, "endSessionEndpoint", latest.endSessionEndpoint(), newEndSession);
+    addDiscoveryChange(
+        changes, "tokenEndpointAuthMethod", latest.tokenEndpointAuthMethod(), auth.newAuth());
+
+    List<String> messages = discoveryRefreshMessages(target.discoveryUrl(), discovered, auth);
+
+    StoredIdp updated = latest;
+    if (!changes.isEmpty()) {
+      updated =
+          latest.withOidcDiscovery(
+              newAuthorization,
+              newToken,
+              newJwks,
+              newUserInfo,
+              newEndSession,
+              auth.newAuth(),
+              auth.explicitAuth());
+      registry.put(key, updated);
+      writeRegistry(registry);
+      auditSso(
+          SsoAuditErrorCodes.CONFIG_UPDATED,
+          key,
+          "source=oidc-discovery changed=" + changedDiscoveryFields(changes));
+      messages.add("Discovery updated " + changes.size() + " field(s).");
+    } else {
+      messages.add("Discovery returned no endpoint changes.");
+    }
+
+    SsoOidcDiscoveryRefreshResult out = new SsoOidcDiscoveryRefreshResult();
+    out.setId(key);
+    out.setType(SsoProviderType.OIDC);
+    out.setIssuer(target.normalizedIssuer());
+    out.setChanged(!changes.isEmpty());
+    out.setChanges(changes);
+    out.setConfig(toWire(key, updated));
+    out.setMessages(messages);
+    return out;
+  }
+
+  /** Fetched-document + auth-method-selection messages for one refresh (#9167). */
+  private static List<String> discoveryRefreshMessages(
+      String discoveryUrl, OidcDiscoveryResolved discovered, AuthRefresh auth) {
+    List<String> messages = new ArrayList<>();
+    messages.add(
+        "OIDC discovery document fetched from " + SsoLiveIdpProbe.hostLabel(discoveryUrl) + ".");
+    if (auth.explicitAuth() && !discovered.tokenEndpointAuthMethods().isEmpty()) {
+      messages.add(
+          "Explicit token endpoint auth method preserved: " + auth.currentAuth() + ".");
+    } else if (!auth.explicitAuth() && auth.chosenAuth() != null) {
+      messages.add(
+          "Token endpoint auth method selected from discovery: " + auth.chosenAuth() + ".");
+    } else if (!auth.explicitAuth()) {
+      messages.add(
+          "Discovery did not advertise a supported token endpoint auth method; keeping "
+              + auth.currentAuth()
+              + ".");
+    }
+    return messages;
+  }
+
+  /** Comma-joined changed field names for the audit detail (#9167). */
+  private static String changedDiscoveryFields(List<SsoOidcDiscoveryChange> changes) {
+    StringBuilder changedFields = new StringBuilder();
+    for (SsoOidcDiscoveryChange change : changes) {
+      if (changedFields.length() > 0) {
+        changedFields.append(',');
+      }
+      changedFields.append(change.getField());
+    }
+    return changedFields.toString();
   }
 
   private OidcDiscoveryResolved fetchOidcDiscovery(
@@ -3440,109 +3490,127 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       ObjectNode root = MAPPER.createObjectNode();
       ObjectNode providers = root.putObject("providers");
       for (Map.Entry<String, StoredIdp> e : registry.entrySet()) {
-        StoredIdp s = e.getValue();
-        ObjectNode node = providers.putObject(e.getKey());
-        putText(node, "displayName", s.displayName());
-        node.put("type", s.type().name());
-        node.put("enabled", s.enabled());
-        node.put("policy", s.policy().name());
-        node.put("breakGlassLocalAdminEnabled", s.breakGlassLocalAdminEnabled());
-        node.put("jitProvisioningEnabled", s.jitProvisioningEnabled());
-        node.put("roleSyncMode", s.roleSyncMode().name());
-        putText(node, "issuer", s.issuer());
-        putText(node, "clientId", s.clientId());
-        putText(node, "encryptedClientSecret", s.encryptedClientSecret());
-        putText(node, "authorizationEndpoint", s.authorizationEndpoint());
-        putText(node, "tokenEndpoint", s.tokenEndpoint());
-        putText(node, "tokenEndpointAuthMethod", s.tokenEndpointAuthMethod());
-        if (s.tokenEndpointAuthMethod() != null) {
-          node.put("tokenEndpointAuthMethodExplicit", s.tokenEndpointAuthMethodExplicit());
-        }
-        putText(node, "jwksUri", s.jwksUri());
-        putText(node, "userInfoEndpoint", s.userInfoEndpoint());
-        putText(node, "endSessionEndpoint", s.endSessionEndpoint());
-        putText(node, "redirectUri", s.redirectUri());
-        for (String scope : s.scopes()) {
-          node.withArrayProperty("scopes").add(scope);
-        }
-        putText(node, "usernameClaim", s.usernameClaim());
-        putText(node, "emailClaim", s.emailClaim());
-        putText(node, "groupsClaim", s.groupsClaim());
-        putText(node, "prompt", s.prompt());
-        for (String acrValue : s.acrValues()) {
-          node.withArrayProperty("acrValues").add(acrValue);
-        }
-        if (s.maxAge() != null) {
-          node.put("maxAge", s.maxAge().intValue());
-        }
-        for (String requiredAcrValue : s.requiredAcrValues()) {
-          node.withArrayProperty("requiredAcrValues").add(requiredAcrValue);
-        }
-        putText(node, "entityId", s.entityId());
-        putText(node, "ssoServiceUrl", s.ssoServiceUrl());
-        putText(node, "ssoServiceBinding", s.ssoServiceBinding());
-        putText(node, "sloServiceUrl", s.sloServiceUrl());
-        putText(node, "sloServiceBinding", s.sloServiceBinding());
-        putText(node, "idpCertificate", s.idpCertificate());
-        for (String certificate : s.idpCertificates()) {
-          node.withArrayProperty("idpCertificates").add(certificate);
-        }
-        putText(node, "signingCertificate", s.signingCertificate());
-        putText(node, "encryptedSigningPrivateKey", s.encryptedSigningPrivateKey());
-        putText(node, "encryptionCertificate", s.encryptionCertificate());
-        putText(node, "encryptedEncryptionPrivateKey", s.encryptedEncryptionPrivateKey());
-        putText(node, "stableAttribute", s.stableAttribute());
-        putText(node, "nameIdFormat", s.nameIdFormat());
-        if (s.forceAuthn()) {
-          node.put("forceAuthn", true);
-        }
-        putText(node, "authnContextClassRef", s.authnContextClassRef());
-        putText(node, "secondarySigningCertificate", s.secondarySigningCertificate());
-        putText(
-            node,
-            "encryptedSecondarySigningPrivateKey",
-            s.encryptedSecondarySigningPrivateKey());
-        putText(node, "secondaryEncryptionCertificate", s.secondaryEncryptionCertificate());
-        putText(
-            node,
-            "encryptedSecondaryEncryptionPrivateKey",
-            s.encryptedSecondaryEncryptionPrivateKey());
-        putText(node, "metadataUrl", s.metadataUrl());
-        if (s.metadataRefreshIntervalHours() != null) {
-          node.put("metadataRefreshIntervalHours", s.metadataRefreshIntervalHours().intValue());
-        }
-        putText(node, "metadataLastRefreshedAt", s.metadataLastRefreshedAt());
-        putText(node, "metadataLastRefreshError", s.metadataLastRefreshError());
-        if (s.allowIdpInitiated()) {
-          node.put("allowIdpInitiated", true);
-        }
-        for (ClaimRoleMapping m : s.claimRoleMappings()) {
-          ObjectNode mapping = node.withArrayProperty("claimRoleMappings").addObject();
-          putText(mapping, "sourceClaim", m.getSourceClaim());
-          putText(mapping, "externalValue", m.getExternalValue());
-          putText(mapping, "roleName", m.getRoleName());
-        }
+        putStoredIdp(providers, e.getKey(), e.getValue());
       }
-      Path tmp =
-          Files.createTempFile(
-              parent != null ? parent : Path.of(System.getProperty("java.io.tmpdir")),
-              "idp-configs",
-              ".tmp");
-      try {
-        Files.writeString(
-            tmp, MAPPER.writeValueAsString(root), StandardCharsets.UTF_8,
-            StandardOpenOption.TRUNCATE_EXISTING);
-        try {
-          Files.move(
-              tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException amnse) {
-          Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-        }
-      } finally {
-        Files.deleteIfExists(tmp);
-      }
+      writeRegistryAtomically(file, parent, root);
     } catch (IOException e) {
       throw new IllegalStateException("Unable to persist SSO identity providers", e);
+    }
+  }
+
+  /**
+   * Serialize one stored provider into the registry document (#9167; formerly inline in {@link
+   * #writeRegistry}, cognitive 22). Field insertion order is the on-disk contract and is
+   * unchanged; conditional fields keep their former presence rules.
+   */
+  private static void putStoredIdp(ObjectNode providers, String key, StoredIdp s) {
+    ObjectNode node = providers.putObject(key);
+    putText(node, "displayName", s.displayName());
+    node.put("type", s.type().name());
+    node.put("enabled", s.enabled());
+    node.put("policy", s.policy().name());
+    node.put("breakGlassLocalAdminEnabled", s.breakGlassLocalAdminEnabled());
+    node.put("jitProvisioningEnabled", s.jitProvisioningEnabled());
+    node.put("roleSyncMode", s.roleSyncMode().name());
+    putText(node, "issuer", s.issuer());
+    putText(node, "clientId", s.clientId());
+    putText(node, "encryptedClientSecret", s.encryptedClientSecret());
+    putText(node, "authorizationEndpoint", s.authorizationEndpoint());
+    putText(node, "tokenEndpoint", s.tokenEndpoint());
+    putText(node, "tokenEndpointAuthMethod", s.tokenEndpointAuthMethod());
+    if (s.tokenEndpointAuthMethod() != null) {
+      node.put("tokenEndpointAuthMethodExplicit", s.tokenEndpointAuthMethodExplicit());
+    }
+    putText(node, "jwksUri", s.jwksUri());
+    putText(node, "userInfoEndpoint", s.userInfoEndpoint());
+    putText(node, "endSessionEndpoint", s.endSessionEndpoint());
+    putText(node, "redirectUri", s.redirectUri());
+    for (String scope : s.scopes()) {
+      node.withArrayProperty("scopes").add(scope);
+    }
+    putText(node, "usernameClaim", s.usernameClaim());
+    putText(node, "emailClaim", s.emailClaim());
+    putText(node, "groupsClaim", s.groupsClaim());
+    putText(node, "prompt", s.prompt());
+    for (String acrValue : s.acrValues()) {
+      node.withArrayProperty("acrValues").add(acrValue);
+    }
+    if (s.maxAge() != null) {
+      node.put("maxAge", s.maxAge().intValue());
+    }
+    for (String requiredAcrValue : s.requiredAcrValues()) {
+      node.withArrayProperty("requiredAcrValues").add(requiredAcrValue);
+    }
+    putText(node, "entityId", s.entityId());
+    putText(node, "ssoServiceUrl", s.ssoServiceUrl());
+    putText(node, "ssoServiceBinding", s.ssoServiceBinding());
+    putText(node, "sloServiceUrl", s.sloServiceUrl());
+    putText(node, "sloServiceBinding", s.sloServiceBinding());
+    putText(node, "idpCertificate", s.idpCertificate());
+    for (String certificate : s.idpCertificates()) {
+      node.withArrayProperty("idpCertificates").add(certificate);
+    }
+    putText(node, "signingCertificate", s.signingCertificate());
+    putText(node, "encryptedSigningPrivateKey", s.encryptedSigningPrivateKey());
+    putText(node, "encryptionCertificate", s.encryptionCertificate());
+    putText(node, "encryptedEncryptionPrivateKey", s.encryptedEncryptionPrivateKey());
+    putText(node, "stableAttribute", s.stableAttribute());
+    putText(node, "nameIdFormat", s.nameIdFormat());
+    if (s.forceAuthn()) {
+      node.put("forceAuthn", true);
+    }
+    putText(node, "authnContextClassRef", s.authnContextClassRef());
+    putText(node, "secondarySigningCertificate", s.secondarySigningCertificate());
+    putText(
+        node,
+        "encryptedSecondarySigningPrivateKey",
+        s.encryptedSecondarySigningPrivateKey());
+    putText(node, "secondaryEncryptionCertificate", s.secondaryEncryptionCertificate());
+    putText(
+        node,
+        "encryptedSecondaryEncryptionPrivateKey",
+        s.encryptedSecondaryEncryptionPrivateKey());
+    putText(node, "metadataUrl", s.metadataUrl());
+    if (s.metadataRefreshIntervalHours() != null) {
+      node.put("metadataRefreshIntervalHours", s.metadataRefreshIntervalHours().intValue());
+    }
+    putText(node, "metadataLastRefreshedAt", s.metadataLastRefreshedAt());
+    putText(node, "metadataLastRefreshError", s.metadataLastRefreshError());
+    if (s.allowIdpInitiated()) {
+      node.put("allowIdpInitiated", true);
+    }
+    for (ClaimRoleMapping m : s.claimRoleMappings()) {
+      ObjectNode mapping = node.withArrayProperty("claimRoleMappings").addObject();
+      putText(mapping, "sourceClaim", m.getSourceClaim());
+      putText(mapping, "externalValue", m.getExternalValue());
+      putText(mapping, "roleName", m.getRoleName());
+    }
+  }
+
+  /**
+   * Atomically replace the registry file with {@code root} (#9167): temp file in the target
+   * directory (system temp when no parent), UTF-8 write, atomic move with plain-move fallback,
+   * temp cleanup in {@code finally} — exactly the former inline sequence.
+   */
+  private static void writeRegistryAtomically(Path file, Path parent, ObjectNode root)
+      throws IOException {
+    Path tmp =
+        Files.createTempFile(
+            parent != null ? parent : Path.of(System.getProperty("java.io.tmpdir")),
+            "idp-configs",
+            ".tmp");
+    try {
+      Files.writeString(
+          tmp, MAPPER.writeValueAsString(root), StandardCharsets.UTF_8,
+          StandardOpenOption.TRUNCATE_EXISTING);
+      try {
+        Files.move(
+            tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } catch (AtomicMoveNotSupportedException amnse) {
+        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+      }
+    } finally {
+      Files.deleteIfExists(tmp);
     }
   }
 

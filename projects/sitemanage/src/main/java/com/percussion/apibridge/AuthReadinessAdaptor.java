@@ -52,6 +52,7 @@ import com.percussion.services.auth.readiness.IPSAuthReadinessService;
 import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
+import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryIssueResult;
@@ -63,6 +64,7 @@ import com.percussion.user.data.PSUserProviderType;
 import com.percussion.user.service.IPSUserService;
 import jakarta.servlet.http.HttpSession;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -132,6 +134,21 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   /** Package-visible seam for isolated unit tests. */
   void setSsoProvidersSupplier(Supplier<List<SsoIdpConfig>> supplier) {
     this.ssoProvidersSupplier = supplier != null ? supplier : List::of;
+  }
+
+  /**
+   * SCIM provisioning registry snapshot for token-expiry health checks (#9433). Defaults to
+   * reading the production {@code rxconfig/Scim/scim-config.json} registry; tests install a
+   * supplier. Only the enabled/token-configured flags and token expiry instants cross into the
+   * system snapshot — token material and hashes are never read.
+   */
+  private Supplier<ScimConfigStore.Config> scimConfigSupplier =
+      () -> ScimConfigStore.production().load();
+
+  /** Package-visible seam for isolated unit tests. */
+  void setScimConfigSupplier(Supplier<ScimConfigStore.Config> supplier) {
+    this.scimConfigSupplier =
+        supplier != null ? supplier : () -> ScimConfigStore.production().load();
   }
 
   @Autowired
@@ -254,23 +271,26 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
               c.getSummary(),
               c.getRemediation()));
     }
-    // SSO provider health (#9276): SAML certificate expiry + OIDC configuration completeness,
-    // evaluated by the system readiness service over secret-free snapshots of the enabled
-    // providers. A snapshot failure degrades to no SSO checks (logged) instead of failing the
-    // whole readiness report, matching the safe-load pattern used for account data below.
-    for (PSAuthInfraCheck ssoCheck : evaluateSsoChecksSafely()) {
-      if (ssoCheck.getStatus() == PSAuthCheckStatus.FAIL) {
+    // SSO provider health (#9276) and SCIM token expiry (#9433), evaluated by the system
+    // readiness service over secret-free snapshots. Each snapshot failure degrades to no checks
+    // for that surface (logged) instead of failing the whole readiness report, matching the
+    // safe-load pattern used for account data below.
+    List<PSAuthInfraCheck> snapshotChecks = new ArrayList<>();
+    snapshotChecks.addAll(evaluateSsoChecksSafely());
+    snapshotChecks.addAll(evaluateScimChecksSafely());
+    for (PSAuthInfraCheck extraCheck : snapshotChecks) {
+      if (extraCheck.getStatus() == PSAuthCheckStatus.FAIL) {
         anyInfraFail = true;
-      } else if (ssoCheck.getStatus() == PSAuthCheckStatus.WARN) {
+      } else if (extraCheck.getStatus() == PSAuthCheckStatus.WARN) {
         anyInfraWarn = true;
       }
       dtoChecks.add(
           new AuthInfraCheck(
-              ssoCheck.getCode(),
-              ssoCheck.getLabel(),
-              ssoCheck.getStatus().name(),
-              ssoCheck.getSummary(),
-              ssoCheck.getRemediation()));
+              extraCheck.getCode(),
+              extraCheck.getLabel(),
+              extraCheck.getStatus().name(),
+              extraCheck.getSummary(),
+              extraCheck.getRemediation()));
     }
     report.setInfraChecks(dtoChecks);
 
@@ -919,6 +939,54 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
       return SamlSpSigner.parseX509Certificate(certificate).getNotAfter().toInstant();
     } catch (RuntimeException ex) {
       return null;
+    }
+  }
+
+  private List<PSAuthInfraCheck> evaluateScimChecksSafely() {
+    try {
+      PSScimProvisioningReadinessInput snapshot =
+          toScimReadinessInput(scimConfigSupplier.get());
+      List<PSAuthInfraCheck> evaluated =
+          readinessService.evaluateScimHealth(snapshot, Instant.now());
+      return evaluated != null ? evaluated : List.of();
+    } catch (RuntimeException ex) {
+      log.warn("SCIM health evaluation failed during readiness check: {}", ex.getMessage());
+      return List.of();
+    }
+  }
+
+  /**
+   * Projects the stored SCIM provisioning configuration onto the secret-free system snapshot
+   * (#9433). Only the enabled and token-configured flags plus each token's expiry instant (and
+   * whether it is a migrated legacy previous-overlap grace token) are read; token values, hashes,
+   * scopes, names, and ids are never read into the snapshot.
+   */
+  static PSScimProvisioningReadinessInput toScimReadinessInput(ScimConfigStore.Config config) {
+    if (config == null) {
+      return PSScimProvisioningReadinessInput.disabled();
+    }
+    List<PSScimProvisioningReadinessInput.TokenExpiry> tokens = new ArrayList<>();
+    for (ScimConfigStore.Token token : config.tokens()) {
+      if (token == null) {
+        continue;
+      }
+      boolean overlapGrace = ScimConfigStore.LEGACY_PREVIOUS_TOKEN_ID.equals(token.id());
+      tokens.add(toTokenExpiry(token.expiresAt(), overlapGrace));
+    }
+    return new PSScimProvisioningReadinessInput(
+        config.enabled(), !config.tokens().isEmpty(), tokens);
+  }
+
+  private static PSScimProvisioningReadinessInput.TokenExpiry toTokenExpiry(
+      String expiresAt, boolean overlapGrace) {
+    if (StringUtils.isBlank(expiresAt)) {
+      return new PSScimProvisioningReadinessInput.TokenExpiry(null, overlapGrace, false);
+    }
+    try {
+      return new PSScimProvisioningReadinessInput.TokenExpiry(
+          Instant.parse(expiresAt.trim()), overlapGrace, false);
+    } catch (DateTimeParseException ex) {
+      return new PSScimProvisioningReadinessInput.TokenExpiry(null, overlapGrace, true);
     }
   }
 
