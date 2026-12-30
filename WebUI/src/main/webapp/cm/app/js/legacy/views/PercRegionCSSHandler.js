@@ -133,7 +133,7 @@
   function getRegionCSS(id, callback) {
     $.PercTemplateService().getRegionCSS(
       _themeName,
-      _templateId,
+      _templateName,
       getOuterMostRegion(),
       id,
       function (status, data) {
@@ -169,7 +169,7 @@
       };
       $.PercTemplateService().saveRegionCSS(
         _themeName,
-        _templateId,
+        _templateName,
         regionCSSObject,
         function (status, data) {
           if (status == $.PercServiceUtils.STATUS_SUCCESS) {
@@ -186,7 +186,7 @@
     } else {
       $.PercTemplateService().deleteRegionCSS(
         _themeName,
-        _templateId,
+        _templateName,
         getOuterMostRegion(),
         id,
         function (status, data) {
@@ -270,7 +270,7 @@
   function prepareForEditRegionCSS() {
     $.PercTemplateService().regionCSSPrepareForEdit(
       _themeName,
-      _templateId,
+      _templateName,
       function (status, data) {},
     );
   }
