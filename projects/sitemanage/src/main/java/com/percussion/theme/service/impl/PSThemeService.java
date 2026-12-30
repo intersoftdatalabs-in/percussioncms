@@ -752,22 +752,49 @@ public class PSThemeService implements IPSThemeService {
         || renames.isEmpty()) {
       return Set.of();
     }
-    var keys = new HashSet<String>();
+    var rulesByFinalKey = new HashMap<String, List<CachedRuleProjection>>();
     try {
       for (var rule : cssFileService.parseRules(content)) {
         var oldOuter = rule.getOuterRegionName();
         var oldRegion = rule.getRegionName();
         var newOuter = renames.getOrDefault(oldOuter, oldOuter);
         var newRegion = renames.getOrDefault(oldRegion, oldRegion);
-        if (oldRegion.equals(newRegion)) {
-          keys.add(themeRuleKey(newOuter, newRegion));
+        var finalKey = themeRuleKey(newOuter, newRegion);
+        var matches = 0;
+        if (oldOuter.equals(newOuter)) {
+          matches++;
         }
+        if (oldRegion.equals(newRegion)) {
+          matches++;
+        }
+        rulesByFinalKey
+            .computeIfAbsent(finalKey, key -> new ArrayList<>())
+            .add(new CachedRuleProjection(themeRuleKey(oldOuter, oldRegion), matches));
       }
     } catch (PSThemeNotFoundException e) {
       log.debug("Could not inspect cached region CSS for explicit target rules: {}", e.getMessage());
+      return Set.of();
     }
-    return keys;
+    var explicitKeys = new HashSet<String>();
+    for (var entry : rulesByFinalKey.entrySet()) {
+      var finalKey = entry.getKey();
+      var projections = entry.getValue();
+      var hasFinalKeyRule =
+          projections.stream().anyMatch(projection -> projection.oldKey().equals(finalKey));
+      if (hasFinalKeyRule
+          || (projections.size() > 1
+              && projections.stream()
+                      .mapToInt(CachedRuleProjection::matchingComponents)
+                      .distinct()
+                      .count()
+                  > 1)) {
+        explicitKeys.add(finalKey);
+      }
+    }
+    return explicitKeys;
   }
+
+  private record CachedRuleProjection(String oldKey, int matchingComponents) {}
 
   private static String themeRuleKey(String outer, String region) {
     return outer + "\u0000" + region;

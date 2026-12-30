@@ -685,6 +685,32 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void mergeRegionCssDeletesMigratedChildWhenOuterRenamedAndChildCleared() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("MyTheme"), regionCss(cssRegion("oldOuter", "inner", "color", "red")));
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    service.deleteRegionCSS("MyTheme", "tpl", "newOuter", "inner");
+    PSRegionCSSMigration plan =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("oldOuter", "newOuter"), Set.of(), Set.of("oldOuter"));
+    service.applyRegionCSSRename(plan);
+    var deletedList = new PSRegionCssList();
+    deletedList.setRegions(List.of(new PSRegionCSS("newOuter", "inner")));
+
+    service.mergeRegionCSS("MyTheme", "tpl", deletedList);
+
+    assertFalse(Files.readString(regionCssPath("MyTheme")).contains("#newOuter"));
+    assertFalse(Files.readString(cached).contains("#newOuter"));
+  }
+
+  @Test
   void applyRegionCSSRenameRejectsStalePlanWhenThemeCssChangedSincePlanning() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     String original =
