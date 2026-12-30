@@ -954,6 +954,43 @@ are created only when **Provision new users on first SSO sign-in (JIT)** is enab
 one CMS role maps. Break-glass local administrator sign-in remains governed by the provider's
 policy toggle.
 
+### HA / clustered SSO state (SAML replay records and pending logins)
+
+In a multi-node (HA/clustered) deployment every node shares one CMS database, and two kinds of
+short-lived SSO handshake state are stored there so sign-in works without sticky sessions and
+replay protection survives restarts:
+
+- **SAML assertion replay records** (`PSX_SSO_ASSERTION_REPLAY`): when a node accepts a SAML
+  assertion it records the assertion ID (as a SHA-256 hash — the raw ID is never stored) until the
+  assertion expires. The table's primary key makes the insert atomic across nodes: an assertion ID
+  accepted on one node is rejected as a replay on every other node and after a restart, including
+  for IdP-initiated sign-in. At most 10,000 live records are retained; when that bound is reached
+  new assertions fail closed (rejected) rather than evicting a live record. Expired rows are pruned
+  opportunistically on each write and by store maintenance, so the table stays bounded by live
+  assertion lifetimes (assertions living longer than 24 hours are rejected at sign-in).
+- **Pending login transactions** (`PSX_SSO_PENDING_LOGIN`): SAML pending logins (RelayState,
+  AuthnRequest ID, post-login target, locale, linking user, and a hash of the browser correlation
+  token — never the raw token) and OIDC pending transactions (`state`, `nonce`, PKCE code
+  verifier, redirect URI) are stored with a 10-minute lifetime and consumed exactly once. A
+  callback that lands on a different node than the one that started the login therefore still
+  finds its pending state. At most 1,024 live pending logins per kind are retained (oldest evicted
+  first after expired rows are pruned). The PKCE verifier is a short-lived, single-use secret: it
+  is stored in this table only, never logged, and the table must be protected by the same database
+  access controls as the CMS credential tables.
+
+Both tables are created by the installer/upgrade schema steps (`allowSchemaChanges`) like the
+other `PSX_AUTH_*`/`PSX_MFA_*` tables, and the Admin Auth & MFA Readiness report's schema check
+covers them. If the shared store is unavailable, SAML sign-in fails closed — the assertion is
+rejected and no session is issued — rather than falling back to weaker per-node state. Unit tests
+and single-node deployments without the store bean use an equivalent in-memory store with the same
+bounds and semantics; that fallback is JVM-local and loses replay records on restart, so clustered
+production nodes must use the database-backed store.
+OIDC handshake state additionally remains bound to the browser HTTP session at callback time in
+this release (the pending transaction itself is store-backed), and the OIDC/SAML session
+registries used for back-channel logout and single logout are still JVM-local per node; cross-node
+revocation enforcement for those registries follows in a later slice, so until then do not rely on
+logout initiated on one node terminating SSO sessions on another.
+
 ### Login-page SSO buttons, account linking, break-glass, and single logout
 
 The sign-in page renders one button per **enabled** SSO provider (OIDC and SAML), labeled

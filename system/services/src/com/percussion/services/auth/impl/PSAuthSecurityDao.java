@@ -23,6 +23,8 @@ import com.percussion.services.auth.data.PSMfaPasskey;
 import com.percussion.services.auth.data.PSMfaRecoveryCode;
 import com.percussion.services.auth.data.PSMfaTotp;
 import com.percussion.services.auth.data.PSMfaTrustedDevice;
+import com.percussion.services.auth.data.PSSsoAssertionReplay;
+import com.percussion.services.auth.data.PSSsoPendingLogin;
 import com.percussion.system.utils.PSBaseBean;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -44,7 +46,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * JPA repository for {@code PSX_ACCOUNT_SECURITY}, {@code PSX_MFA_*}, and {@code PSX_AUTH_*} tables.
+ * JPA repository for {@code PSX_ACCOUNT_SECURITY}, {@code PSX_MFA_*}, {@code PSX_AUTH_*}, and
+ * {@code PSX_SSO_*} schema probes. SSO state rows themselves are owned by {@link PSSsoStateStoreDao}.
  *
  * <p>Uses explicit {@link TransactionTemplate} instances so programmatic lookups from servlets,
  * filters, or adaptors execute inside predictable transaction boundaries even outside AOP proxies.
@@ -72,6 +75,9 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
     queries.put("PSX_AUTH_LOGIN_TX", "SELECT COUNT(e) FROM PSAuthLoginTx e");
     queries.put(
         "PSX_MFA_TRUSTED_DEVICE", "SELECT COUNT(e) FROM PSMfaTrustedDevice e");
+    // Shared SSO state store (#9533): replay cache + pending logins backing clustered SSO.
+    queries.put("PSX_SSO_ASSERTION_REPLAY", "SELECT COUNT(e) FROM PSSsoAssertionReplay e");
+    queries.put("PSX_SSO_PENDING_LOGIN", "SELECT COUNT(e) FROM PSSsoPendingLogin e");
     return Map.copyOf(queries);
   }
 

@@ -36,6 +36,8 @@ import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
 import com.percussion.services.auth.sso.PSSsoSamlException;
 import com.percussion.services.auth.sso.PSSsoSamlException.ErrorCode;
@@ -676,6 +678,51 @@ class PSSsoSamlAuthServletTest {
     assertTrue(wrongRes.getRedirectedUrl().startsWith("/login?j_error="));
     assertNull(finalizedSubject.get());
     verify(service, never()).completeLogin(any(), any(), any(), any());
+  }
+
+  @Test
+  void pendingLoginStartedOnOneNodeCompletesAcsOnAnotherNode() throws Exception {
+    // #9533 cross-node proof: login starts on servlet A, the IdP POST lands on servlet B (no
+    // sticky session). Both servlets share one state store, modeling the database-backed
+    // production store; B must find A's pending login and finalize the session.
+    IPSSsoStateStore sharedStore = new PSInMemorySsoStateStore();
+    PSSsoSamlAuthServlet nodeA = new PSSsoSamlAuthServlet(service, finalizer, evaluator, mfaStarter);
+    nodeA.setStateStore(sharedStore);
+    PSSsoSamlAuthServlet nodeB = new PSSsoSamlAuthServlet(service, finalizer, evaluator, mfaStarter);
+    nodeB.setStateStore(sharedStore);
+
+    when(service.startLogin(eq("corp"), anyString(), any(), any(), any()))
+        .thenReturn(
+            new PSSsoSamlLoginStart(
+                "https://idp.example.com/sso?SAMLRequest=x&RelayState=" + RELAY_STATE,
+                null,
+                state()));
+    MockHttpServletRequest loginReq = request("GET", "/saml/corp/login");
+    loginReq.setServerName("cms.example.com");
+    loginReq.setScheme("https");
+    loginReq.setServerPort(443);
+    MockHttpServletResponse loginRes = new MockHttpServletResponse();
+    nodeA.doGet(loginReq, loginRes);
+    assertEquals(302, loginRes.getStatus());
+    assertEquals(1, nodeA.pendingLoginCount());
+    assertEquals(1, nodeB.pendingLoginCount());
+    String setCookie = loginRes.getHeader("Set-Cookie");
+    assertNotNull(setCookie);
+    int valueStart = setCookie.indexOf('=') + 1;
+    int valueEnd = setCookie.indexOf(';', valueStart);
+    correlationToken = setCookie.substring(valueStart, valueEnd);
+
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
+        .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
+    MockHttpServletRequest acsReq = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
+    MockHttpServletResponse acsRes = new MockHttpServletResponse();
+
+    nodeB.doPost(acsReq, acsRes);
+
+    assertEquals(302, acsRes.getStatus());
+    assertEquals("/cm/app/", acsRes.getRedirectedUrl());
+    assertNotNull(finalizedSubject.get());
+    assertEquals(0, nodeB.pendingLoginCount());
   }
 
   @Test

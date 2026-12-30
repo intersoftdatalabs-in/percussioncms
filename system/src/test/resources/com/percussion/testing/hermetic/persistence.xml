@@ -13,6 +13,8 @@
              version="3.1">
   <persistence-unit name="percHermetic" transaction-type="RESOURCE_LOCAL">
     <class>com.percussion.services.system.data.PSSharedProperty</class>
+    <class>com.percussion.services.auth.data.PSSsoAssertionReplay</class>
+    <class>com.percussion.services.auth.data.PSSsoPendingLogin</class>
     <exclude-unlisted-classes>true</exclude-unlisted-classes>
   </persistence-unit>
 </persistence>
