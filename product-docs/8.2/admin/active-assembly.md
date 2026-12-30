@@ -138,7 +138,16 @@ switching tabs never loses an unsaved edit):
   (immediately after the original, with a fresh instance identity) —
   cross-region moves and duplicates record the same layout undo step as
   reordering (**Undo**/**Redo**, or Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z) and
-  every completed move or duplicate is announced to screen readers.
+  every completed move or duplicate is announced to screen readers. The
+  **Copy widget** button on each editable widget row copies it to an
+  internal clipboard, and **Paste widget** on a region appends a fresh
+  copy (new instance identity, properties and CSS class preserved) to
+  the same or another **unlocked** region; **Ctrl/Cmd+C** copies the
+  focused widget and **Ctrl/Cmd+V** pastes into its region (the
+  shortcuts never fire while typing in a text field). Pasting into a
+  **locked** region is refused with the locked-region notice and
+  changes nothing. Pastes record the same layout undo step as
+  duplicates, and every copy or paste is announced to screen readers.
   On Page Templates, the layout editor's widget cards carry the same
   **Duplicate widget** action next to Move/Remove. Each editable widget
   in an unlocked region also has a **Widget properties** inspector:

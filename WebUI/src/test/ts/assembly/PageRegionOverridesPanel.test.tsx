@@ -389,6 +389,160 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     expect(screen.queryByTestId("assembly-region-widget-duplicate-Main-0")).toBeNull();
   });
 
+  it("copy button fires with an accessible name and stays off locked widgets (#9573)", () => {
+    const onCopyWidget = vi.fn();
+    renderPanel({ onCopyWidget });
+
+    const copy = button("assembly-region-widget-copy-Main-1");
+    expect(copy.getAttribute("aria-label")).toBe("Copy widget Text");
+    fireEvent.click(copy);
+    expect(onCopyWidget).toHaveBeenCalledWith("Main", 1);
+
+    // Locked widget and locked region render no copy control.
+    expect(screen.queryByTestId("assembly-region-widget-copy-Main-2")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-widget-copy-Header-0")).toBeNull();
+  });
+
+  it("renders no copy/paste controls until the host wires the clipboard handlers (#9573)", () => {
+    renderPanel();
+    expect(screen.queryByTestId("assembly-region-widget-copy-Main-0")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-widget-paste-Main")).toBeNull();
+    expect(screen.queryByTestId("assembly-region-widget-paste-Header")).toBeNull();
+  });
+
+  it("paste buttons are disabled with an empty clipboard and enabled (even locked) once copied (#9573)", () => {
+    const onPasteWidget = vi.fn();
+    const { rerender } = render(
+      <PageRegionOverridesPanel
+        regions={[lockedRegion(), unlockedRegion()]}
+        widgetOptions={WIDGET_OPTIONS}
+        saving={false}
+        dirty={false}
+        notice={null}
+        noticeRole="status"
+        onMove={vi.fn()}
+        onRemove={vi.fn()}
+        onAdd={vi.fn()}
+        onSave={vi.fn()}
+        onDiscard={vi.fn()}
+        onPasteWidget={onPasteWidget}
+        widgetClipboard={null}
+      />,
+    );
+    // Empty clipboard: paste offered but disabled everywhere.
+    expect(
+      (screen.getByTestId("assembly-region-widget-paste-Main") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("assembly-region-widget-paste-Header") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    rerender(
+      <PageRegionOverridesPanel
+        regions={[lockedRegion(), unlockedRegion()]}
+        widgetOptions={WIDGET_OPTIONS}
+        saving={false}
+        dirty={false}
+        notice={null}
+        noticeRole="status"
+        onMove={vi.fn()}
+        onRemove={vi.fn()}
+        onAdd={vi.fn()}
+        onSave={vi.fn()}
+        onDiscard={vi.fn()}
+        onPasteWidget={onPasteWidget}
+        widgetClipboard={{
+          widget: { id: "w2", name: "Hero", type: "hero", editable: true },
+          sourceRegionName: "Main",
+        }}
+      />,
+    );
+    const mainPaste = button("assembly-region-widget-paste-Main");
+    expect(mainPaste.disabled).toBe(false);
+    expect(mainPaste.getAttribute("aria-label")).toBe(
+      "Paste widget into region Main",
+    );
+    fireEvent.click(mainPaste);
+    expect(onPasteWidget).toHaveBeenCalledWith("Main");
+
+    // Locked-region paste stays clickable so the host can announce the
+    // block (#9573 acceptance 2); the guarded model refuses the edit.
+    const headerPaste = button("assembly-region-widget-paste-Header");
+    expect(headerPaste.disabled).toBe(false);
+    fireEvent.click(headerPaste);
+    expect(onPasteWidget).toHaveBeenCalledWith("Header");
+  });
+
+  it("Ctrl+C copies the focused widget and Ctrl+V pastes into its region (#9573)", () => {
+    const onCopyWidget = vi.fn();
+    const onPasteWidget = vi.fn();
+    renderPanel({
+      onCopyWidget,
+      onPasteWidget,
+      widgetClipboard: {
+        widget: { id: "w2", name: "Hero", type: "hero", editable: true },
+        sourceRegionName: "Main",
+      },
+    });
+
+    const copyText = button("assembly-region-widget-copy-Main-1");
+    fireEvent.focusIn(copyText);
+    fireEvent.keyDown(copyText, { key: "c", ctrlKey: true });
+    expect(onCopyWidget).toHaveBeenCalledWith("Main", 1);
+
+    fireEvent.keyDown(copyText, { key: "v", ctrlKey: true });
+    expect(onPasteWidget).toHaveBeenCalledWith("Main");
+  });
+
+  it("Ctrl+V aimed at a focused locked region routes to the host for the blocked announcement (#9573)", () => {
+    const onPasteWidget = vi.fn();
+    renderPanel({
+      onPasteWidget,
+      widgetClipboard: {
+        widget: { id: "w2", name: "Hero", type: "hero", editable: true },
+        sourceRegionName: "Main",
+      },
+    });
+
+    const headerPaste = button("assembly-region-widget-paste-Header");
+    fireEvent.focusIn(headerPaste);
+    fireEvent.keyDown(headerPaste, { key: "v", ctrlKey: true });
+    expect(onPasteWidget).toHaveBeenCalledWith("Header");
+  });
+
+  it("clipboard shortcuts never fire without a focused widget/clipboard or inside text inputs (#9573)", () => {
+    const onCopyWidget = vi.fn();
+    const onPasteWidget = vi.fn();
+    renderPanel({
+      onCopyWidget,
+      onPasteWidget,
+      widgetClipboard: null,
+      ...inspectorHandlers(),
+    });
+
+    // No focused widget row yet: Ctrl+C must not hijack browser copy,
+    // and an empty clipboard makes Ctrl+V a no-op.
+    const panel = screen.getByTestId("assembly-page-regions");
+    fireEvent.keyDown(panel, { key: "c", ctrlKey: true });
+    fireEvent.keyDown(panel, { key: "v", ctrlKey: true });
+    expect(onCopyWidget).not.toHaveBeenCalled();
+    expect(onPasteWidget).not.toHaveBeenCalled();
+
+    // Inside the widget inspector's text inputs the native copy/paste
+    // wins even with a widget focused.
+    fireEvent.click(button("assembly-region-widget-properties-Main-0"));
+    const nameInput = screen.getByTestId(
+      "assembly-region-widget-inspector-Main-0-name",
+    );
+    fireEvent.focusIn(nameInput);
+    fireEvent.keyDown(nameInput, { key: "c", ctrlKey: true });
+    fireEvent.keyDown(nameInput, { key: "v", ctrlKey: true });
+    expect(onCopyWidget).not.toHaveBeenCalled();
+    expect(onPasteWidget).not.toHaveBeenCalled();
+  });
+
   it("keyboard move-to-region offers only unlocked destinations and fires the handler (#9370)", () => {
     const onMoveToRegion = vi.fn();
     const sidebar: PageRegionWire = {

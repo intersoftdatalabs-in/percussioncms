@@ -540,6 +540,113 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
     expect(savePageOverrides).not.toHaveBeenCalled();
   });
 
+  it("copies widgets across unlocked regions, blocks locked paste, and pastes into layout history (#9573)", async () => {
+    const savePageOverrides = saveEcho();
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ savePageOverrides }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+
+    const notice = () =>
+      screen.getByTestId("assembly-layout-override-notice");
+
+    // Empty clipboard: per-region paste buttons render disabled.
+    expect(
+      (
+        screen.getByTestId(
+          "assembly-region-widget-paste-Sidebar",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    // Keyboard copy: focus Hero's row controls, Ctrl+C snapshots it and
+    // announces via role=status; nothing is mutated or saved.
+    const copyHero = screen.getByTestId(
+      "assembly-region-widget-copy-Main-0",
+    );
+    fireEvent.focusIn(copyHero);
+    fireEvent.keyDown(copyHero, { key: "c", ctrlKey: true });
+    await waitFor(() => {
+      expect(notice().textContent).toMatch(/Widget Hero copied\./);
+    });
+    expect(notice().getAttribute("role")).toBe("status");
+    expect(savePageOverrides).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("assembly-region-widget-Main-3")).toBeNull();
+
+    // Button paste into another unlocked region: fresh identity copy
+    // lands at Sidebar-1, announced via role=status.
+    expect(
+      (
+        screen.getByTestId(
+          "assembly-region-widget-paste-Sidebar",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+    fireEvent.click(screen.getByTestId("assembly-region-widget-paste-Sidebar"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Sidebar-1").textContent,
+      ).toContain("Hero 2");
+    });
+    expect(notice().textContent).toMatch(
+      /Widget Hero pasted into region Sidebar\./,
+    );
+    expect(notice().getAttribute("role")).toBe("status");
+
+    // Locked-region paste is blocked with the locked-hint alert and
+    // changes nothing (Header keeps its single template widget).
+    fireEvent.click(screen.getByTestId("assembly-region-widget-paste-Header"));
+    await waitFor(() => {
+      expect(notice().textContent).toMatch(/Locked by the page template/);
+    });
+    expect(notice().getAttribute("role")).toBe("alert");
+    expect(screen.getByTestId("assembly-region-widget-Header-0").textContent).toContain(
+      "Nav",
+    );
+    expect(screen.queryByTestId("assembly-region-widget-Header-1")).toBeNull();
+    expect(
+      screen.getByTestId("assembly-region-widget-Sidebar-1").textContent,
+    ).toContain("Hero 2");
+
+    // Keyboard paste into the focused widget's region (Main, where the
+    // copy button still holds focus) appends the next unique copy.
+    fireEvent.keyDown(copyHero, { key: "v", ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Main-3").textContent,
+      ).toContain("Hero 3");
+    });
+    expect(notice().textContent).toMatch(
+      /Widget Hero pasted into region Main\./,
+    );
+
+    // Both pastes joined the bounded layout history: undos remove them
+    // in reverse order, redo reapplies the cross-region paste.
+    const undo = screen.getByTestId(
+      "assembly-layout-override-undo",
+    ) as HTMLButtonElement;
+    const redo = screen.getByTestId(
+      "assembly-layout-override-redo",
+    ) as HTMLButtonElement;
+    fireEvent.click(undo);
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-region-widget-Main-3")).toBeNull();
+    });
+    fireEvent.click(undo);
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-region-widget-Sidebar-1")).toBeNull();
+    });
+    fireEvent.click(redo);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-region-widget-Sidebar-1").textContent,
+      ).toContain("Hero 2");
+    });
+    expect(savePageOverrides).not.toHaveBeenCalled();
+  });
+
   it("adds and removes widgets in unlocked regions; discard restores baseline", async () => {
     const savePageOverrides = saveEcho();
     renderHost(
