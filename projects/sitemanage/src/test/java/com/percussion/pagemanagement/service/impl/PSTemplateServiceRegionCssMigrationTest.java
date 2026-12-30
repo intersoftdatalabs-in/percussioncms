@@ -404,6 +404,24 @@ class PSTemplateServiceRegionCssMigrationTest {
   }
 
   @Test
+  void sharedThemeCloneWithoutRegionCssDoesNotBlockRename() throws Exception {
+    var stored = templateTree("wrapper", "content");
+    var clone = templateTree("wrapper", "content");
+    clone.setId("tpl-2");
+    clone.setName("qa.clone.tpl");
+    when(templateDao.find("tpl-1")).thenReturn(stored);
+    when(templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL))
+        .thenReturn(List.of(clone));
+    when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
+    stubTemplateSave();
+
+    service.save(templateTree("wrapperMain", "main-body"), null, null);
+
+    verify(templateDao, times(1)).save(any(PSTemplate.class), any());
+    assertFalse(Files.exists(regionCssFile));
+  }
+
+  @Test
   void regionCssCollisionRejectsSaveBeforeAnyWrite() throws Exception {
     var stored = templateTree("wrapper", "content");
     when(templateDao.find("tpl-1")).thenReturn(stored);
@@ -454,7 +472,7 @@ class PSTemplateServiceRegionCssMigrationTest {
     stubTemplateSave();
     var migration = PSRegionCSSMigration.changed("MyTheme", "old", "new");
     var mockThemeService = mock(IPSThemeService.class);
-    when(mockThemeService.planRegionCSSRename(eq("MyTheme"), anyMap(), anySet(), anySet()))
+    when(mockThemeService.planRegionCSSRename(eq("MyTheme"), eq("tpl-1"), anyMap(), anySet(), anySet()))
         .thenReturn(migration);
     doThrow(new DataServiceSaveException("simulated css write failure"))
         .when(mockThemeService)

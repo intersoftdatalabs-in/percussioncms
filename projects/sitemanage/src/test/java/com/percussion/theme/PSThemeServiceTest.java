@@ -277,7 +277,7 @@ class PSThemeServiceTest {
 
     PSRegionCSSMigration plan =
         service.planRegionCSSRename(
-            "MyTheme",
+            "MyTheme", "tpl",
             Map.of("outer", "container", "inner", "body"),
             Set.of(),
             Set.of("outer"));
@@ -325,7 +325,7 @@ class PSThemeServiceTest {
     assertTrue(cachedOriginal.contains("color: blue"));
 
     PSRegionCSSMigration plan =
-        service.planRegionCSSRename("MyTheme", Map.of("outer", "container"), Set.of(), Set.of("outer"));
+        service.planRegionCSSRename("MyTheme", "tpl", Map.of("outer", "container"), Set.of(), Set.of("outer"));
 
     assertTrue(plan.isChanged());
     assertTrue(plan.isPersistedChanged());
@@ -366,7 +366,7 @@ class PSThemeServiceTest {
     Files.writeString(cached, cachedOriginal);
 
     PSRegionCSSMigration plan =
-        service.planRegionCSSRename("MyTheme", Map.of("outer", "container"), Set.of(), Set.of("outer"));
+        service.planRegionCSSRename("MyTheme", "tpl", Map.of("outer", "container"), Set.of(), Set.of("outer"));
 
     assertTrue(plan.isChanged());
     assertFalse(plan.isPersistedChanged());
@@ -386,7 +386,7 @@ class PSThemeServiceTest {
     Files.writeString(regionCssPath("MyTheme"), original);
 
     PSRegionCSSMigration plan =
-        service.planRegionCSSRename("MyTheme", Map.of("outer", "container"), Set.of(), Set.of("outer"));
+        service.planRegionCSSRename("MyTheme", "tpl", Map.of("outer", "container"), Set.of(), Set.of("outer"));
 
     assertFalse(plan.isChanged());
     service.applyRegionCSSRename(plan);
@@ -399,17 +399,17 @@ class PSThemeServiceTest {
     assertFalse(
         service
             .planRegionCSSRename(
-                "MissingTheme", Map.of("outer", "container"), Set.of(), Set.of("outer"))
+                "MissingTheme", "tpl", Map.of("outer", "container"), Set.of(), Set.of("outer"))
             .isChanged());
     assertFalse(service
-            .planRegionCSSRename("", Map.of("outer", "container"), Set.of(), Set.of("outer"))
+            .planRegionCSSRename("", "tpl", Map.of("outer", "container"), Set.of(), Set.of("outer"))
             .isChanged());
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     Files.delete(regionCssPath("MyTheme"));
     assertFalse(
         service
             .planRegionCSSRename(
-                "MyTheme", Map.of("outer", "container"), Set.of(), Set.of("outer"))
+                "MyTheme", "tpl", Map.of("outer", "container"), Set.of(), Set.of("outer"))
             .isChanged());
   }
 
@@ -434,7 +434,7 @@ class PSThemeServiceTest {
 
     PSRegionCSSMigration plan =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+            "MyTheme", "tpl", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
 
     assertTrue(plan.isChanged());
     assertTrue(plan.isPersistedChanged());
@@ -490,7 +490,7 @@ class PSThemeServiceTest {
             .resolve("perc_region.css");
     PSRegionCSSMigration plan =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+            "MyTheme", "tpl", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
     service.applyRegionCSSRename(plan);
     assertTrue(Files.readString(regionCssPath("MyTheme")).contains("#newInner"));
     var deletedList = new PSRegionCssList();
@@ -520,7 +520,7 @@ class PSThemeServiceTest {
     service.saveRegionCSS("MyTheme", "tpl", replacement);
     PSRegionCSSMigration plan =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+            "MyTheme", "tpl", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
     service.applyRegionCSSRename(plan);
     var deletedList = new PSRegionCssList();
     deletedList.setRegions(List.of(new PSRegionCSS("outer", "oldInner")));
@@ -544,7 +544,7 @@ class PSThemeServiceTest {
     assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
     PSRegionCSSMigration plan =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+            "MyTheme", "tpl", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
     service.applyRegionCSSRename(plan);
     service.restoreRegionCSS(plan);
 
@@ -578,7 +578,7 @@ class PSThemeServiceTest {
 
     PSRegionCSSMigration plan =
         service.planRegionCSSRename(
-            "MyTheme",
+            "MyTheme", "tpl",
             Map.of("oldOuter", "newOuter", "oldInner", "newInner"),
             Set.of(),
             Set.of("oldOuter"));
@@ -602,7 +602,7 @@ class PSThemeServiceTest {
     assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
     PSRegionCSSMigration plan =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+            "MyTheme", "tpl", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
     service.applyRegionCSSRename(plan);
     String migrated = Files.readString(regionCssPath("MyTheme"));
     assertTrue(migrated.contains("color: red !important"), migrated);
@@ -630,11 +630,11 @@ class PSThemeServiceTest {
             .resolve("perc_region.css");
     PSRegionCSSMigration first =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+            "MyTheme", "tpl", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
     service.applyRegionCSSRename(first);
     PSRegionCSSMigration second =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("newInner", "newerInner"), Set.of(), Set.of("outer"));
+            "MyTheme", "tpl", Map.of("newInner", "newerInner"), Set.of(), Set.of("outer"));
     service.applyRegionCSSRename(second);
     assertTrue(Files.readString(regionCssPath("MyTheme")).contains("#newerInner"));
     var deletedList = new PSRegionCssList();
@@ -668,12 +668,12 @@ class PSThemeServiceTest {
     service.saveRegionCSS("MyTheme", "tpl", replacement);
     PSRegionCSSMigration toNew =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+            "MyTheme", "tpl", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
     service.applyRegionCSSRename(toNew);
     service.mergeRegionCSS("MyTheme", "tpl", clearDeletion);
     PSRegionCSSMigration backToOld =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("newInner", "oldInner"), Set.of(), Set.of("outer"));
+            "MyTheme", "tpl", Map.of("newInner", "oldInner"), Set.of(), Set.of("outer"));
     service.applyRegionCSSRename(backToOld);
     // the legacy editor still resubmits its stale deletion for oldInner
     service.mergeRegionCSS("MyTheme", "tpl", clearDeletion);
@@ -699,7 +699,7 @@ class PSThemeServiceTest {
     service.deleteRegionCSS("MyTheme", "tpl", "newOuter", "inner");
     PSRegionCSSMigration plan =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("oldOuter", "newOuter"), Set.of(), Set.of("oldOuter"));
+            "MyTheme", "tpl", Map.of("oldOuter", "newOuter"), Set.of(), Set.of("oldOuter"));
     service.applyRegionCSSRename(plan);
     var deletedList = new PSRegionCssList();
     deletedList.setRegions(List.of(new PSRegionCSS("newOuter", "inner")));
@@ -708,6 +708,32 @@ class PSThemeServiceTest {
 
     assertFalse(Files.readString(regionCssPath("MyTheme")).contains("#newOuter"));
     assertFalse(Files.readString(cached).contains("#newOuter"));
+  }
+
+  @Test
+  void mergeRegionCssLeavesPendingRenameMetadataForOwningTemplate() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("MyTheme"), regionCss(cssRegion("outer", "oldInner", "color", "red")));
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    PSRegionCSSMigration planA =
+        service.planRegionCSSRename(
+            "MyTheme", "tplA", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+    service.applyRegionCSSRename(planA);
+    service.mergeRegionCSS("MyTheme", "tplB", new PSRegionCssList());
+    var deletedList = new PSRegionCssList();
+    deletedList.setRegions(List.of(new PSRegionCSS("outer", "oldInner")));
+
+    service.mergeRegionCSS("MyTheme", "tplA", deletedList);
+
+    assertFalse(Files.readString(regionCssPath("MyTheme")).contains("#newInner"));
+    assertFalse(Files.readString(cached).contains("#newInner"));
   }
 
   @Test
@@ -720,10 +746,10 @@ class PSThemeServiceTest {
     Files.writeString(regionCssPath("MyTheme"), original);
     PSRegionCSSMigration planA =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("outerA", "outerA2"), Set.of(), Set.of("outerA"));
+            "MyTheme", "tpl", Map.of("outerA", "outerA2"), Set.of(), Set.of("outerA"));
     PSRegionCSSMigration planB =
         service.planRegionCSSRename(
-            "MyTheme", Map.of("outerB", "outerB2"), Set.of(), Set.of("outerB"));
+            "MyTheme", "tpl", Map.of("outerB", "outerB2"), Set.of(), Set.of("outerB"));
     assertTrue(planA.isChanged());
     assertTrue(planB.isChanged());
 
@@ -761,7 +787,7 @@ class PSThemeServiceTest {
             DataServiceSaveException.class,
             () ->
                 service.planRegionCSSRename(
-                    "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer")));
+                    "MyTheme", "tpl", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer")));
 
     assertTrue(error.getMessage().contains("MyTheme"), error.getMessage());
     assertTrue(error.getMessage().contains("collide"), error.getMessage());
@@ -780,7 +806,7 @@ class PSThemeServiceTest {
             DataServiceSaveException.class,
             () ->
                 service.planRegionCSSRename(
-                    "MyTheme", Map.of(), Set.of("orgeref"), Set.of("outer")));
+                    "MyTheme", "tpl", Map.of(), Set.of("orgeref"), Set.of("outer")));
 
     assertTrue(error.getMessage().contains("orgeref"), error.getMessage());
   }

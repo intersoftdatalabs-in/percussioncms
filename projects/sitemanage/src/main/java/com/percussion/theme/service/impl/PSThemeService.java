@@ -623,7 +623,8 @@ public class PSThemeService implements IPSThemeService {
         cssFileService.copyFile(tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
       }
       var sessionThemeKey = renameSessionThemeKey(theme);
-      var pending = takeComposedPendingRename(sessionThemeKey);
+      var pending =
+          takeComposedPendingRename(renameSessionTemplateKey(theme, templateId));
       var consumed = consumedDeletionKeys.computeIfAbsent(sessionThemeKey, key -> new HashSet<>());
       remapAndDeleteMergedRegions(
           deletedRegions == null ? null : deletedRegions.getRegions(),
@@ -801,7 +802,7 @@ public class PSThemeService implements IPSThemeService {
   }
 
   private void removePendingRenameIfMatches(String theme, PSRegionCSSMigration migration) {
-    var key = renameSessionThemeKey(theme);
+    var key = renameSessionTemplateKey(theme, migration.getTemplateId());
     var frames = pendingRenameFrames.get(key);
     if (frames == null) {
       return;
@@ -819,6 +820,10 @@ public class PSThemeService implements IPSThemeService {
 
   private String renameSessionThemeKey(String theme) {
     return safeSessionSegment(getCurrentSessionId()) + "\u0000" + theme;
+  }
+
+  private String renameSessionTemplateKey(String theme, String templateId) {
+    return renameSessionThemeKey(theme) + "\u0000" + (templateId == null ? "" : templateId);
   }
 
   public void prepareForEditRegionCSS(String theme, String templatename)
@@ -854,6 +859,7 @@ public class PSThemeService implements IPSThemeService {
   @Override
   public PSRegionCSSMigration planRegionCSSRename(
       String theme,
+      String templateId,
       Map<String, String> renames,
       Set<String> ambiguousRemovedIds,
       Set<String> outerRegionScope)
@@ -865,12 +871,14 @@ public class PSThemeService implements IPSThemeService {
       return PSRegionCSSMigration.unchanged(theme);
     }
     synchronized (regionCssLock(theme)) {
-      return planRegionCSSRenameLocked(theme, renames, ambiguousRemovedIds, outerRegionScope);
+      return planRegionCSSRenameLocked(
+          theme, templateId, renames, ambiguousRemovedIds, outerRegionScope);
     }
   }
 
   private PSRegionCSSMigration planRegionCSSRenameLocked(
       String theme,
+      String templateId,
       Map<String, String> renames,
       Set<String> ambiguousRemovedIds,
       Set<String> outerRegionScope)
@@ -925,6 +933,7 @@ public class PSThemeService implements IPSThemeService {
     if (cachedFile != null) {
       return PSRegionCSSMigration.changedWithCached(
           theme,
+          templateId,
           persistedOriginal,
           persistedMigrated,
           cachedOriginal,
@@ -932,7 +941,7 @@ public class PSThemeService implements IPSThemeService {
           renameMap);
     }
     return PSRegionCSSMigration.changed(
-        theme, persistedOriginal, persistedMigrated, renameMap);
+        theme, templateId, persistedOriginal, persistedMigrated, renameMap);
   }
 
   private static Set<String> expandedOuterScope(
@@ -1045,7 +1054,9 @@ public class PSThemeService implements IPSThemeService {
       }
       if (migration.hasCachedContent() && !migration.getRenames().isEmpty()) {
         pendingRenameFrames
-            .computeIfAbsent(renameSessionThemeKey(theme), key -> new ArrayList<>())
+            .computeIfAbsent(
+                renameSessionTemplateKey(theme, migration.getTemplateId()),
+                key -> new ArrayList<>())
             .add(
                 new PendingRenameFrame(
                     new LinkedHashMap<>(migration.getRenames()),

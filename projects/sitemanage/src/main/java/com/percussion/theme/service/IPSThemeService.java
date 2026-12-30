@@ -188,6 +188,8 @@ public interface IPSThemeService
    * the theme folder or region CSS file does not exist, or when {@code theme} is blank.
    *
    * @param theme the theme name, may be blank.
+   * @param templateId the owning template id, may be {@code null}; scopes pending rename metadata
+   *     to the template that owns it.
    * @param renames old region id to new region id, never {@code null}.
    * @param ambiguousRemovedIds removed region ids whose rename could not be paired confidently,
    *     never {@code null}.
@@ -200,6 +202,7 @@ public interface IPSThemeService
    */
   PSRegionCSSMigration planRegionCSSRename(
       String theme,
+      String templateId,
       Map<String, String> renames,
       Set<String> ambiguousRemovedIds,
       Set<String> outerRegionScope)

@@ -432,9 +432,15 @@ public class PSTemplateService implements IPSTemplateService {
       return null;
     }
     var scope = outerRegionScope(storedTemplate);
+    var templateId = toSave == null ? null : toSave.getId();
+    var plan =
+        themeService.planRegionCSSRename(
+            theme, templateId, detection.getRenames(), detection.getAmbiguousRemovedIds(), scope);
+    if (plan == null || !plan.isChanged()) {
+      return plan;
+    }
     rejectSharedThemeRegionRename(theme, detection.getRenames(), scope, toSave);
-    return themeService.planRegionCSSRename(
-        theme, detection.getRenames(), detection.getAmbiguousRemovedIds(), scope);
+    return plan;
   }
 
   /**

@@ -35,6 +35,7 @@ public final class PSRegionCSSMigration implements Serializable {
   private static final long serialVersionUID = 1L;
 
   private final String theme;
+  private final String templateId;
   private final String originalContent;
   private final String migratedContent;
   private final String cachedOriginalContent;
@@ -43,12 +44,14 @@ public final class PSRegionCSSMigration implements Serializable {
 
   private PSRegionCSSMigration(
       String theme,
+      String templateId,
       String originalContent,
       String migratedContent,
       String cachedOriginalContent,
       String cachedMigratedContent,
       Map<String, String> renames) {
     this.theme = theme;
+    this.templateId = templateId;
     this.originalContent = originalContent;
     this.migratedContent = migratedContent;
     this.cachedOriginalContent = cachedOriginalContent;
@@ -61,18 +64,28 @@ public final class PSRegionCSSMigration implements Serializable {
 
   /** Creates a plan for a theme whose region CSS needs no migration. */
   public static PSRegionCSSMigration unchanged(String theme) {
-    return new PSRegionCSSMigration(theme, null, null, null, null, Map.of());
+    return new PSRegionCSSMigration(theme, null, null, null, null, null, Map.of());
   }
 
   /** Creates a plan carrying the original and migrated content of the theme's persisted CSS. */
   public static PSRegionCSSMigration changed(
       String theme, String originalContent, String migratedContent) {
-    return changed(theme, originalContent, migratedContent, Map.of());
+    return changed(theme, null, originalContent, migratedContent, Map.of());
   }
 
   /** Same as {@link #changed(String, String, String)} carrying the region rename map. */
   public static PSRegionCSSMigration changed(
       String theme,
+      String originalContent,
+      String migratedContent,
+      Map<String, String> renames) {
+    return changed(theme, null, originalContent, migratedContent, renames);
+  }
+
+  /** Same as {@link #changed(String, String, String, Map)} for a specific template id. */
+  public static PSRegionCSSMigration changed(
+      String theme,
+      String templateId,
       String originalContent,
       String migratedContent,
       Map<String, String> renames) {
@@ -83,7 +96,7 @@ public final class PSRegionCSSMigration implements Serializable {
       throw new IllegalArgumentException("region CSS content must not be null");
     }
     return new PSRegionCSSMigration(
-        theme, originalContent, migratedContent, null, null, renames);
+        theme, templateId, originalContent, migratedContent, null, null, renames);
   }
 
   /**
@@ -99,6 +112,7 @@ public final class PSRegionCSSMigration implements Serializable {
       String cachedMigratedContent) {
     return changedWithCached(
         theme,
+        null,
         originalContent,
         migratedContent,
         cachedOriginalContent,
@@ -114,6 +128,25 @@ public final class PSRegionCSSMigration implements Serializable {
       String cachedOriginalContent,
       String cachedMigratedContent,
       Map<String, String> renames) {
+    return changedWithCached(
+        theme,
+        null,
+        originalContent,
+        migratedContent,
+        cachedOriginalContent,
+        cachedMigratedContent,
+        renames);
+  }
+
+  /** Same as {@link #changedWithCached(String, String, String, String, String, Map)} with id. */
+  public static PSRegionCSSMigration changedWithCached(
+      String theme,
+      String templateId,
+      String originalContent,
+      String migratedContent,
+      String cachedOriginalContent,
+      String cachedMigratedContent,
+      Map<String, String> renames) {
     if (theme == null || theme.isBlank()) {
       throw new IllegalArgumentException("theme must not be blank");
     }
@@ -122,11 +155,17 @@ public final class PSRegionCSSMigration implements Serializable {
     }
     return new PSRegionCSSMigration(
         theme,
+        templateId,
         originalContent,
         migratedContent,
         cachedOriginalContent,
         cachedMigratedContent,
         renames);
+  }
+
+  /** Owning template id when known, may be {@code null} for legacy plans. */
+  public String getTemplateId() {
+    return templateId;
   }
 
   /** Name of the theme whose region CSS files the plan targets. */
