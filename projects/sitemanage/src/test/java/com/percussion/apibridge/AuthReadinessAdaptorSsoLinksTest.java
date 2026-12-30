@@ -32,6 +32,7 @@ import com.intsof.percussioncms.auditlog.spi.ConcurrentMemoryAuditLogRepository;
 import com.percussion.rest.auth.MfaActionResult;
 import com.percussion.rest.sso.SsoLinkedIdentity;
 import com.percussion.services.auth.IPSAuthSecurityDao;
+import com.percussion.services.auth.account.IPSAccountSecurityService;
 import com.percussion.services.auth.mail.IPSAuthMailService;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.PSStepUpRequiredException;
@@ -96,6 +97,7 @@ class AuthReadinessAdaptorSsoLinksTest {
             users,
             mock(IPSAccountRecoveryService.class),
             mfa,
+            mock(IPSAccountSecurityService.class),
             () -> roles,
             () -> currentUser,
             () -> session,
@@ -159,6 +161,7 @@ class AuthReadinessAdaptorSsoLinksTest {
             users,
             mock(IPSAccountRecoveryService.class),
             mfa,
+            mock(IPSAccountSecurityService.class),
             () -> List.of("Admin"),
             () -> "admin1",
             () -> session,
@@ -251,6 +254,7 @@ class AuthReadinessAdaptorSsoLinksTest {
             users,
             mock(IPSAccountRecoveryService.class),
             mfa,
+            mock(IPSAccountSecurityService.class),
             () -> List.of("Admin"),
             () -> "admin1",
             () -> session,

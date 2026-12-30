@@ -368,7 +368,6 @@ class AuthReadinessResourceTest {
   }
 
   @Test
-  @Test
   void adminUserPolicyGetAndPutDelegateAndMapStatuses() {
     IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
     AdminUserPolicyResponse current =

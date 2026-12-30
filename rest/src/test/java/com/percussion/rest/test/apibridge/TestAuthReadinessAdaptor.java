@@ -147,6 +147,9 @@ public class TestAuthReadinessAdaptor implements IAuthReadinessAdaptor {
             : "INTERACTIVE_MFA_REQUIRED";
     String cohort = request != null ? request.getMfaEnforcementCohort() : null;
     return new AdminUserPolicyResponse(target, policy, cohort, false);
+  }
+
+  @Override
   public List<SsoLinkedIdentity> getAdminUserSsoLinks(String userName) {
     SsoLinkedIdentity link = new SsoLinkedIdentity();
     link.setProviderId("test-idp");
