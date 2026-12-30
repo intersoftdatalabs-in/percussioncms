@@ -600,10 +600,12 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         oidc
             ? StringUtils.isNotBlank(body.getClientSecret())
                 || StringUtils.isNotBlank(body.getSigningPrivateKey())
+                || Boolean.TRUE.equals(body.getClearSigningKeypair())
             : StringUtils.isNotBlank(body.getSigningPrivateKey())
                 || StringUtils.isNotBlank(body.getEncryptionPrivateKey())
                 || StringUtils.isNotBlank(body.getSecondarySigningPrivateKey())
                 || StringUtils.isNotBlank(body.getSecondaryEncryptionPrivateKey())
+                || Boolean.TRUE.equals(body.getClearSigningKeypair())
                 || Boolean.TRUE.equals(body.getClearEncryptionKeypair())
                 || Boolean.TRUE.equals(body.getClearSecondarySigningKeypair())
                 || Boolean.TRUE.equals(body.getClearSecondaryEncryptionKeypair());
@@ -660,7 +662,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * clearEncryptionKeypair} request (#9272) removes it, and combining that instruction with new
    * encryption material in the same save is rejected instead of guessed at. The staged
    * secondary pairs (#9317) follow the same clear rule via {@code clearSecondarySigningKeypair}
-   * and {@code clearSecondaryEncryptionKeypair}.
+   * and {@code clearSecondaryEncryptionKeypair}. The primary signing pair follows the same rule
+   * via {@code clearSigningKeypair} (#9485) for both protocols (it is the shared pair), with
+   * candidate validation still rejecting a clear that strands an OIDC {@code private_key_jwt}
+   * provider or one with no client secret.
    */
   private EffectiveSecrets resolveEffectiveSecrets(
       SsoIdpConfig body, boolean oidc, StoredIdp existing) {
@@ -669,6 +674,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     String newEncryptionKey = blankToNull(body.getEncryptionPrivateKey());
     String newSecondarySigningKey = blankToNull(body.getSecondarySigningPrivateKey());
     String newSecondaryEncryptionKey = blankToNull(body.getSecondaryEncryptionPrivateKey());
+    // Primary signing pair (#9485): shared by both protocols, so unlike the SAML-only clears
+    // below this flag is honored for OIDC too. Combining it with new signing material in the
+    // same save is ambiguous (replace vs remove) and rejected, exactly like the other clears.
+    boolean clearSigning = Boolean.TRUE.equals(body.getClearSigningKeypair());
+    if (clearSigning
+        && (newSigningKey != null || StringUtils.isNotBlank(body.getSigningCertificate()))) {
+      throw new IllegalArgumentException(
+          "clearSigningKeypair cannot be combined with a new SP signing certificate or"
+              + " private key in the same save");
+    }
     boolean clearEncryption = !oidc && Boolean.TRUE.equals(body.getClearEncryptionKeypair());
     if (clearEncryption
         && (newEncryptionKey != null || StringUtils.isNotBlank(body.getEncryptionCertificate()))) {
@@ -698,9 +713,12 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         effectiveEncryptedSecret(
             oidc, newClientSecret, storedClientSecret(existing), "client secret"),
         // The SP signing key is selected for BOTH protocols (#9361): SAML signs AuthnRequests
-        // with it, OIDC private_key_jwt signs client assertions with it. Blank keeps stored.
-        effectiveEncryptedSecret(
-            true, newSigningKey, storedSigningKey(existing), "signing private key"),
+        // with it, OIDC private_key_jwt signs client assertions with it. Blank keeps stored;
+        // an explicit clearSigningKeypair (#9485) removes it.
+        clearSigning
+            ? null
+            : effectiveEncryptedSecret(
+                true, newSigningKey, storedSigningKey(existing), "signing private key"),
         clearEncryption
             ? null
             : effectiveEncryptedSecret(
@@ -783,9 +801,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     // SP signing certificate for private_key_jwt (#9361): the certificate is public and
     // round-trips on read, but a blank value on update keeps the stored certificate (the
     // standing secret rule for its private-key half) instead of silently dropping the pair.
+    // An explicit clearSigningKeypair (#9485) removes the certificate with its key instead
+    // (secret side already nulled in resolveEffectiveSecrets); candidate validation then
+    // rejects the save if the effective auth method still needs the pair or a client secret.
     String signingCertificate =
-        cleanText(body.getSigningCertificate(), "signingCertificate", MAX_CERT_LENGTH, null);
-    if (signingCertificate == null && existing != null) {
+        Boolean.TRUE.equals(body.getClearSigningKeypair())
+            ? null
+            : cleanText(body.getSigningCertificate(), "signingCertificate", MAX_CERT_LENGTH, null);
+    if (signingCertificate == null
+        && !Boolean.TRUE.equals(body.getClearSigningKeypair())
+        && existing != null) {
       signingCertificate = existing.signingCertificate();
     }
     return new StoredIdp(
@@ -857,6 +882,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     String ssoServiceBinding = cleanSamlBinding(body.getSsoServiceBinding(), "ssoServiceBinding");
     String sloServiceUrl = cleanUrl(body.getSloServiceUrl(), "sloServiceUrl");
     String sloServiceBinding = cleanSamlBinding(body.getSloServiceBinding(), "sloServiceBinding");
+    // Explicit clear (#9485) removes the primary signing certificate with its key; the secret
+    // side was already nulled in resolveEffectiveSecrets. The pair is optional for SAML, so a
+    // cleared pair validates cleanly (both halves gone, never a half-pair).
+    boolean clearSigning = Boolean.TRUE.equals(body.getClearSigningKeypair());
+    String primarySigningCertificate =
+        clearSigning
+            ? null
+            : cleanText(body.getSigningCertificate(), "signingCertificate", MAX_CERT_LENGTH, null);
     // Explicit clear (#9272) removes the encryption certificate with its key; the secret side was
     // already nulled in resolveEffectiveSecrets. Without the flag, a blank certificate field
     // cleans to null and pair validation reports the half-pair instead of silently dropping it.
@@ -931,7 +964,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         sloServiceUrl == null ? null : sloServiceBinding,
         cleanText(body.getIdpCertificate(), "idpCertificate", MAX_CERT_LENGTH, null),
         cleanIdpCertificates(body.getIdpCertificates()),
-        cleanText(body.getSigningCertificate(), "signingCertificate", MAX_CERT_LENGTH, null),
+        primarySigningCertificate,
         secrets.encryptedSigningKey(),
         encryptionCertificate,
         secrets.encryptedEncryptionKey(),
@@ -3186,6 +3219,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     out.setSigningCertificate(stored.signingCertificate());
     out.setSigningPrivateKey(null);
     out.setSigningPrivateKeyConfigured(StringUtils.isNotBlank(stored.encryptedSigningPrivateKey()));
+    out.setClearSigningKeypair(null);
     out.setEncryptionCertificate(stored.encryptionCertificate());
     out.setEncryptionPrivateKey(null);
     out.setEncryptionPrivateKeyConfigured(

@@ -1022,6 +1022,96 @@ describe("SsoIdpSection", () => {
     expect(payload.ssoServiceBinding).toBe("post");
   });
 
+  it("selects SSO/SLO bindings manually and submits the choice on save (#9485)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleSamlConfig(),
+        ssoServiceBinding: "post",
+        sloServiceBinding: "redirect",
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    // Stored (metadata-derived) bindings are shown in the selects on edit.
+    expect(
+      (screen.getByTestId("sso-idp-sso-binding") as HTMLSelectElement).value,
+    ).toBe("post");
+    expect(
+      (screen.getByTestId("sso-idp-slo-binding") as HTMLSelectElement).value,
+    ).toBe("redirect");
+
+    // Manual overrides ride the save payload.
+    fireEvent.change(screen.getByTestId("sso-idp-sso-binding"), {
+      target: { value: "redirect" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-slo-binding"), {
+      target: { value: "post" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.ssoServiceBinding).toBe("redirect");
+    expect(payload.sloServiceBinding).toBe("post");
+  });
+
+  it("keeps the stored signing key on blank edit and clears only on explicit clear (#9485)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleSamlConfig(),
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+        encryptionCertificate: "MIICertEnc",
+        encryptionPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    // Public cert prefilled; the private key is never rendered back.
+    expect(
+      (screen.getByTestId("sso-idp-signing-cert") as HTMLTextAreaElement).value,
+    ).toBe("MIICertSp");
+    expect(
+      (screen.getByTestId("sso-idp-signing-key") as HTMLTextAreaElement).value,
+    ).toBe("");
+    expect(screen.getByTestId("sso-idp-signing-key-keep")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-signing-clear")).toBeDefined();
+
+    // Blank key on edit keeps the stored key: cert echoed, no clear instruction.
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    let payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.signingCertificate).toBe("MIICertSp");
+    expect(payload.signingPrivateKey).toBeUndefined();
+    expect(payload.clearSigningKeypair).toBeUndefined();
+
+    // Explicit clear: fields disabled (values retained), unchecking restores them exactly.
+    vi.mocked(api.saveSsoIdpConfig).mockClear();
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+    fireEvent.click(screen.getByTestId("sso-idp-signing-clear"));
+    const signingCert = screen.getByTestId(
+      "sso-idp-signing-cert",
+    ) as HTMLTextAreaElement;
+    expect(signingCert.disabled).toBe(true);
+    expect(signingCert.value).toBe("MIICertSp");
+    expect(screen.queryByTestId("sso-idp-signing-key-keep")).toBeNull();
+    fireEvent.click(screen.getByTestId("sso-idp-signing-clear"));
+    expect(signingCert.disabled).toBe(false);
+    expect(signingCert.value).toBe("MIICertSp");
+    fireEvent.click(screen.getByTestId("sso-idp-signing-clear"));
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.clearSigningKeypair).toBe(true);
+    expect(payload.signingCertificate).toBeUndefined();
+    expect(payload.signingPrivateKey).toBeUndefined();
+    // Encryption pair untouched by the primary signing clear.
+    expect(payload.encryptionCertificate).toBe("MIICertEnc");
+    expect(payload.clearEncryptionKeypair).toBeUndefined();
+  });
+
   it("imports IdP metadata XML and repopulates the edited form (#9193)", async () => {
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
     const imported: SsoIdpConfig = {

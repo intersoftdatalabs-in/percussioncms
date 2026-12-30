@@ -245,6 +245,50 @@ public class SsoIdpConfigsResourceTest {
   }
 
   /**
+   * Primary SP signing keypair clear wire contract (#9485): {@code clearSigningKeypair} decodes
+   * on PUT, the signing private key is write-only (never serialized), and manual endpoint
+   * bindings round-trip; the clear instruction is never persisted/echoed on reads.
+   */
+  @Test
+  public void signingKeyClearWireContractNeverSerializedAndBindingsRoundTrip() throws Exception {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(SsoIdpConfig.class);
+
+    String putJson =
+        "{\"SsoIdpConfig\":{\"id\":\"adfs\",\"type\":\"SAML\","
+            + "\"entityId\":\"https://idp.example.com/saml\","
+            + "\"ssoServiceUrl\":\"https://idp.example.com/saml/sso\","
+            + "\"ssoServiceBinding\":\"post\","
+            + "\"sloServiceUrl\":\"https://idp.example.com/saml/slo\","
+            + "\"sloServiceBinding\":\"redirect\","
+            + "\"idpCertificate\":\"MIICertIdp\","
+            + "\"signingCertificate\":\"MIICertSp\","
+            + "\"signingPrivateKey\":\"signing-private-key-value\","
+            + "\"clearSigningKeypair\":true}}";
+    SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
+    assertEquals("post", decoded.getSsoServiceBinding());
+    assertEquals("redirect", decoded.getSloServiceBinding());
+    assertEquals("signing-private-key-value", decoded.getSigningPrivateKey());
+    assertEquals(true, decoded.getClearSigningKeypair());
+
+    SsoIdpConfig readBack = config("adfs");
+    readBack.setType(SsoProviderType.SAML);
+    readBack.setSsoServiceBinding("post");
+    readBack.setSloServiceBinding("redirect");
+    readBack.setSigningCertificate("MIICertSp");
+    readBack.setSigningPrivateKey("signing-private-key-value");
+    readBack.setSigningPrivateKeyConfigured(true);
+    readBack.setClearSigningKeypair(true);
+    String readJson = mapper.writeValueAsString(readBack);
+    assertEquals(false, readJson.contains("signing-private-key-value"), readJson);
+    assertEquals(false, readJson.contains("\"signingPrivateKey\":"), readJson);
+    assertEquals(true, readJson.contains("\"signingCertificate\":\"MIICertSp\""), readJson);
+    assertEquals(true, readJson.contains("\"signingPrivateKeyConfigured\":true"), readJson);
+    assertEquals(false, readJson.contains("clearSigningKeypair"), readJson);
+    assertEquals(true, readJson.contains("\"ssoServiceBinding\":\"post\""), readJson);
+    assertEquals(true, readJson.contains("\"sloServiceBinding\":\"redirect\""), readJson);
+  }
+
+  /**
    * SAML protocol options and staged SP keypair wire contract (#9317): options and secondary
    * certificates round-trip, staged private keys and clear instructions decode on PUT but
    * never serialize, and {@code forceAuthn} survives the wire in both directions (regression:

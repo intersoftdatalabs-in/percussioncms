@@ -417,6 +417,86 @@ class SsoIdpConfigAdaptorTest {
         "encryption-key-v1", adaptor.decryptSecrets("adfs").orElseThrow().encryptionPrivateKey());
   }
 
+  @Test
+  void clearSigningKeypairRemovesBothHalvesAndKeepsEncryptionAndSecondaryPairs() {
+    SsoIdpConfig create = samlBody();
+    create.setSigningCertificate("MIICertSp");
+    create.setSigningPrivateKey("signing-key-v1");
+    create.setEncryptionCertificate("MIICertEnc");
+    create.setEncryptionPrivateKey("encryption-key-v1");
+    create.setSecondarySigningCertificate("MIICertSp2");
+    create.setSecondarySigningPrivateKey("secondary-signing-key-v1");
+    adaptor.saveConfig("adfs", create);
+
+    SsoIdpConfig clear = samlBody();
+    clear.setEncryptionCertificate("MIICertEnc");
+    clear.setSecondarySigningCertificate("MIICertSp2");
+    clear.setClearSigningKeypair(true);
+    SsoIdpConfig stored = adaptor.saveConfig("adfs", clear);
+    assertNull(stored.getSigningCertificate());
+    assertEquals(Boolean.FALSE, stored.getSigningPrivateKeyConfigured());
+    assertNull(stored.getClearSigningKeypair(), "clear instruction is write-only, never echoed");
+    assertNull(adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());
+    assertEquals(
+        "encryption-key-v1", adaptor.decryptSecrets("adfs").orElseThrow().encryptionPrivateKey());
+    assertEquals(
+        "secondary-signing-key-v1",
+        adaptor.decryptSecrets("adfs").orElseThrow().secondarySigningPrivateKey());
+    assertTrue(adaptor.testConfig("adfs").getValid());
+  }
+
+  @Test
+  void clearSigningKeypairCombinedWithNewMaterialRejected() {
+    SsoIdpConfig create = samlBody();
+    create.setSigningCertificate("MIICertSp");
+    create.setSigningPrivateKey("signing-key-v1");
+    adaptor.saveConfig("adfs", create);
+
+    SsoIdpConfig conflict = samlBody();
+    conflict.setSigningCertificate("MIICertSp");
+    conflict.setSigningPrivateKey("signing-key-v2");
+    conflict.setClearSigningKeypair(true);
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("adfs", conflict));
+    assertTrue(ex.getMessage().contains("clearSigningKeypair"), ex.getMessage());
+    assertEquals(
+        "signing-key-v1", adaptor.decryptSecrets("adfs").orElseThrow().signingPrivateKey());
+  }
+
+  @Test
+  void oidcClearSigningKeypairRejectedForPrivateKeyJwtAndHonoredWithClientSecret()
+      throws Exception {
+    // #9485: the primary pair is shared, so the clear is honored for OIDC too — but candidate
+    // validation rejects a clear that would strand a private_key_jwt provider without a pair.
+    var material = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig create = oidcBody();
+    create.setClientSecret(null);
+    create.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    create.setSigningCertificate(material.certificatePem());
+    create.setSigningPrivateKey(material.privateKeyPkcs8Pem());
+    adaptor.saveConfig("okta", create);
+
+    SsoIdpConfig stranded = oidcBody();
+    stranded.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    stranded.setClearSigningKeypair(true);
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", stranded));
+    assertTrue(ex.getMessage().contains("private_key_jwt"), ex.getMessage());
+    assertEquals(
+        material.privateKeyPkcs8Pem(),
+        adaptor.decryptSecrets("okta").orElseThrow().signingPrivateKey());
+
+    // With a client secret in place (auto method), the same clear removes the pair cleanly.
+    SsoIdpConfig clear = oidcBody();
+    clear.setClearSigningKeypair(true);
+    SsoIdpConfig stored = adaptor.saveConfig("okta", clear);
+    assertNull(stored.getSigningCertificate());
+    assertEquals(Boolean.FALSE, stored.getSigningPrivateKeyConfigured());
+    assertNull(adaptor.decryptSecrets("okta").orElseThrow().signingPrivateKey());
+    assertEquals(Boolean.TRUE, stored.getClientSecretConfigured());
+    assertTrue(adaptor.testConfig("okta").getValid());
+  }
+
   // ------------------------------------------------ SAML protocol options & staged pairs (#9317)
 
   @Test

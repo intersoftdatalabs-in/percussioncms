@@ -43,6 +43,7 @@ import type {
   SsoOidcDiscoveryRefreshResult,
   SsoProviderType,
   SsoRoleSyncMode,
+  SsoSamlBinding,
   SsoTokenEndpointAuthMethod,
 } from "../../api/sso/types";
 import { message } from "../../i18n/message";
@@ -292,6 +293,7 @@ export const SsoIdpSection: React.FC = () => {
       // Secrets are never prefilled: blank keeps the stored value on save.
       clientSecret: undefined,
       signingPrivateKey: undefined,
+      clearSigningKeypair: undefined,
       encryptionPrivateKey: undefined,
       clearEncryptionKeypair: undefined,
       secondarySigningPrivateKey: undefined,
@@ -342,10 +344,15 @@ export const SsoIdpSection: React.FC = () => {
       // complete pair also waives the secret, matching the server's save validation (#9361).
       const authMethod = form.tokenEndpointAuthMethod ?? "auto";
       const usePrivateKeyJwt = authMethod === "private_key_jwt";
-      const certPresent = Boolean(cleanOptional(form.signingCertificate));
+      // Explicit primary-pair clear (#9485): the stored pair is being removed, so it cannot
+      // satisfy private_key_jwt (or waive the client secret) for this save — the checks below
+      // then mirror the server's candidate validation instead of the prefilled form values.
+      const signingClear = Boolean(form.clearSigningKeypair);
+      const certPresent = !signingClear && Boolean(cleanOptional(form.signingCertificate));
       const keyPresent =
-        Boolean(cleanOptional(form.signingPrivateKey)) ||
-        Boolean(form.signingPrivateKeyConfigured);
+        !signingClear &&
+        (Boolean(cleanOptional(form.signingPrivateKey)) ||
+          Boolean(form.signingPrivateKeyConfigured));
       const hasSigningPair = certPresent && keyPresent;
       const automaticWithPair = authMethod === "auto" && hasSigningPair;
       if (
@@ -401,11 +408,15 @@ export const SsoIdpSection: React.FC = () => {
       ) {
         errors.push(message(ADMIN_MSG.SSO_ERR_TRANSIENT_STABLE_REQUIRED));
       }
+      // Primary signing pair (#9485): optional and all-or-nothing like encryption — unless the
+      // admin explicitly clears the stored pair, which removes both halves on save. The shared
+      // cert/key textarea names (data-testid) are the SAML ones below.
+      const signingClear = Boolean(form.clearSigningKeypair);
       const certPresent = Boolean(cleanOptional(form.signingCertificate));
       const keyPresent =
         Boolean(cleanOptional(form.signingPrivateKey)) ||
         Boolean(form.signingPrivateKeyConfigured);
-      if (certPresent !== keyPresent) {
+      if (!signingClear && certPresent !== keyPresent) {
         errors.push(message(ADMIN_MSG.SSO_ERR_SIGNING_PAIR));
       }
       // SP encryption pair (#9272): optional, but all-or-nothing like signing — unless the
@@ -568,10 +579,10 @@ export const SsoIdpSection: React.FC = () => {
           : [],
       entityId: isOidc ? undefined : cleanOptional(form.entityId),
       ssoServiceUrl: isOidc ? undefined : cleanOptional(form.ssoServiceUrl),
-      // Metadata-derived bindings (#9219 follow-up): preserved through edits so a later save
-      // does not drop the binding recorded for the stored endpoint Locations — but only while
-      // the endpoint URL remains. Clearing the optional SLO URL must omit its stale binding,
-      // otherwise the server rejects binding-without-URL and the endpoint cannot be removed.
+      // Endpoint bindings (#9219 follow-up, manually selectable #9485): the select value is
+      // submitted while its endpoint URL remains, so a metadata-derived binding survives edits
+      // and a manual choice persists/reloads. Clearing the optional SLO URL must omit its stale
+      // binding, otherwise the server rejects binding-without-URL.
       ssoServiceBinding:
         isOidc || !cleanOptional(form.ssoServiceUrl) ? undefined : form.ssoServiceBinding,
       sloServiceUrl: isOidc ? undefined : cleanOptional(form.sloServiceUrl),
@@ -587,22 +598,29 @@ export const SsoIdpSection: React.FC = () => {
       // under Automatic (discovery may select private_key_jwt, so validation accepts and must
       // preserve a supplied pair); secret-based OIDC methods omit it so the stored pair is kept
       // server-side. For SAML it is always submitted as before.
-      signingCertificate: isOidc
-        ? isOidcSigningPairMethod
-          ? cleanOptional(form.signingCertificate)
-          : undefined
-        : cleanOptional(form.signingCertificate),
+      // An explicit primary-pair clear (#9485) sends the clear instruction alone (no cert/key
+      // material) for either protocol, so the server removes the stored pair instead of
+      // rejecting the echoed public certificate as combined new material.
+      signingCertificate: form.clearSigningKeypair
+        ? undefined
+        : isOidc
+          ? isOidcSigningPairMethod
+            ? cleanOptional(form.signingCertificate)
+            : undefined
+          : cleanOptional(form.signingCertificate),
       signingPrivateKeyConfigured: isOidc
         ? isOidcSigningPairMethod
           ? form.signingPrivateKeyConfigured
           : undefined
         : form.signingPrivateKeyConfigured,
-      signingPrivateKey:
-        !isOidc || isOidcSigningPairMethod
+      signingPrivateKey: form.clearSigningKeypair
+        ? undefined
+        : !isOidc || isOidcSigningPairMethod
           ? form.signingPrivateKey && form.signingPrivateKey.trim()
             ? form.signingPrivateKey
             : undefined
           : undefined,
+      clearSigningKeypair: form.clearSigningKeypair ? true : undefined,
       // SP encryption pair (#9272): submitted only for SAML; an explicit clear sends the
       // clear instruction alone (no cert/key material) so the server removes the stored pair.
       encryptionCertificate:
@@ -1174,12 +1192,15 @@ export const SsoIdpSection: React.FC = () => {
         ? {
             entityId: undefined,
             ssoServiceUrl: undefined,
+            ssoServiceBinding: undefined,
             sloServiceUrl: undefined,
+            sloServiceBinding: undefined,
             idpCertificate: undefined,
             idpCertificates: undefined,
             signingCertificate: undefined,
             signingPrivateKey: undefined,
             signingPrivateKeyConfigured: undefined,
+            clearSigningKeypair: undefined,
             encryptionCertificate: undefined,
             encryptionPrivateKey: undefined,
             encryptionPrivateKeyConfigured: undefined,
@@ -1733,6 +1754,7 @@ export const SsoIdpSection: React.FC = () => {
                   <textarea
                     id="sso-idp-signing-cert"
                     data-testid="sso-idp-signing-cert"
+                    disabled={Boolean(form.clearSigningKeypair)}
                     value={text(form.signingCertificate)}
                     onChange={(e) =>
                       setForm({ ...form, signingCertificate: e.target.value })
@@ -1745,15 +1767,34 @@ export const SsoIdpSection: React.FC = () => {
                     id="sso-idp-signing-key"
                     data-testid="sso-idp-signing-key"
                     autoComplete="off"
+                    disabled={Boolean(form.clearSigningKeypair)}
                     value={text(form.signingPrivateKey)}
                     onChange={(e) =>
                       setForm({ ...form, signingPrivateKey: e.target.value })
                     }
                   />
+                  {editingId != null &&
+                    form.signingPrivateKeyConfigured &&
+                    !form.clearSigningKeypair && (
+                      <p data-testid="sso-idp-signing-key-keep">
+                        {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
+                      </p>
+                    )}
                   {editingId != null && form.signingPrivateKeyConfigured && (
-                    <p data-testid="sso-idp-signing-key-keep">
-                      {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
-                    </p>
+                    <label>
+                      <input
+                        type="checkbox"
+                        data-testid="sso-idp-signing-clear"
+                        checked={Boolean(form.clearSigningKeypair)}
+                        onChange={(e) => {
+                          // Do NOT blank the fields here (#9485, #9272 pattern): unchecking
+                          // must restore the administrator's cert/key exactly. The inputs are
+                          // disabled while ticked and payload construction omits them.
+                          setForm({ ...form, clearSigningKeypair: e.target.checked });
+                        }}
+                      />{" "}
+                      {message(ADMIN_MSG.SSO_FORM_SIGNING_CLEAR)}
+                    </label>
                   )}
                 </>
               )}
@@ -1848,6 +1889,26 @@ export const SsoIdpSection: React.FC = () => {
                 value={text(form.ssoServiceUrl)}
                 onChange={(e) => setForm({ ...form, ssoServiceUrl: e.target.value })}
               />
+              {/* Manual binding selection (#9485): option labels are the SAML binding names
+                  themselves (technical identifiers, like the NameID URNs below); an unset
+                  stored binding displays as redirect, matching the server-side default. */}
+              <label htmlFor="sso-idp-sso-binding">
+                {message(ADMIN_MSG.SSO_FORM_SSO_BINDING)}
+              </label>
+              <select
+                id="sso-idp-sso-binding"
+                data-testid="sso-idp-sso-binding"
+                value={form.ssoServiceBinding ?? "redirect"}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    ssoServiceBinding: e.target.value as SsoSamlBinding,
+                  })
+                }
+              >
+                <option value="redirect">HTTP-Redirect</option>
+                <option value="post">HTTP-POST</option>
+              </select>
               <label htmlFor="sso-idp-slo-url">{message(ADMIN_MSG.SSO_FORM_SLO_URL)}</label>
               <input
                 id="sso-idp-slo-url"
@@ -1855,6 +1916,23 @@ export const SsoIdpSection: React.FC = () => {
                 value={text(form.sloServiceUrl)}
                 onChange={(e) => setForm({ ...form, sloServiceUrl: e.target.value })}
               />
+              <label htmlFor="sso-idp-slo-binding">
+                {message(ADMIN_MSG.SSO_FORM_SLO_BINDING)}
+              </label>
+              <select
+                id="sso-idp-slo-binding"
+                data-testid="sso-idp-slo-binding"
+                value={form.sloServiceBinding ?? "redirect"}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    sloServiceBinding: e.target.value as SsoSamlBinding,
+                  })
+                }
+              >
+                <option value="redirect">HTTP-Redirect</option>
+                <option value="post">HTTP-POST</option>
+              </select>
               <label htmlFor="sso-idp-idp-cert">{message(ADMIN_MSG.SSO_FORM_IDP_CERT)}</label>
               <textarea
                 id="sso-idp-idp-cert"
@@ -1868,6 +1946,7 @@ export const SsoIdpSection: React.FC = () => {
               <textarea
                 id="sso-idp-signing-cert"
                 data-testid="sso-idp-signing-cert"
+                disabled={Boolean(form.clearSigningKeypair)}
                 value={text(form.signingCertificate)}
                 onChange={(e) => setForm({ ...form, signingCertificate: e.target.value })}
               />
@@ -1878,13 +1957,32 @@ export const SsoIdpSection: React.FC = () => {
                 id="sso-idp-signing-key"
                 data-testid="sso-idp-signing-key"
                 autoComplete="off"
+                disabled={Boolean(form.clearSigningKeypair)}
                 value={text(form.signingPrivateKey)}
                 onChange={(e) => setForm({ ...form, signingPrivateKey: e.target.value })}
               />
+              {editingId != null &&
+                form.signingPrivateKeyConfigured &&
+                !form.clearSigningKeypair && (
+                  <p data-testid="sso-idp-signing-key-keep">
+                    {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
+                  </p>
+                )}
               {editingId != null && form.signingPrivateKeyConfigured && (
-                <p data-testid="sso-idp-signing-key-keep">
-                  {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
-                </p>
+                <label>
+                  <input
+                    type="checkbox"
+                    data-testid="sso-idp-signing-clear"
+                    checked={Boolean(form.clearSigningKeypair)}
+                    onChange={(e) => {
+                      // Do NOT blank the fields here (#9485, #9272 pattern): unchecking must
+                      // restore the administrator's cert/key exactly. The inputs are disabled
+                      // while ticked and payload construction omits them.
+                      setForm({ ...form, clearSigningKeypair: e.target.checked });
+                    }}
+                  />{" "}
+                  {message(ADMIN_MSG.SSO_FORM_SIGNING_CLEAR)}
+                </label>
               )}
               <label htmlFor="sso-idp-encryption-cert">
                 {message(ADMIN_MSG.SSO_FORM_ENCRYPTION_CERT)}
