@@ -463,6 +463,21 @@ Automated H2 surface coverage lives in
 `modules/perc-qa-automation/frontend/tests/developer-template-source-a11y.spec.js`
 (`npm run test:surface -- --path tests/developer-template-source-a11y.spec.js`).
 
+### Region renames on legacy template saves
+
+Page-format template source carries region markup (`perc-region` elements with an
+`id` and matching `#region(...)` placeholders). When a legacy assembly-template save
+(`saveAssemblyTemplates` on the assembly design web service, used by legacy design
+clients) renames a region id in that markup, the server follows the rename in the same
+save for pages that use the template: page-owned region branches, their start-tag `id`
+attributes and `#region(...)` placeholders, and region-widget assignments are rewritten
+to the new id (preserving nesting, widgets, and CSS classes), while pages that do not
+reference the renamed region stay untouched. The save is refused with nothing written
+when an affected page is checked out to someone else, a page already has its own region
+with the new id, the rename cannot be paired confidently, or the template markup cannot
+be parsed while pages reference the template. Theme region-specific CSS
+(`perc/perc_region.css`) on this legacy path is not migrated yet.
+
 ### Classic template dialogs use the npm CodeMirror bundle
 
 The classic template editor and its secondary surfaces (template metadata

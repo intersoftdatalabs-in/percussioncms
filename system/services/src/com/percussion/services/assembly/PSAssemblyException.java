@@ -109,6 +109,26 @@ public class PSAssemblyException extends PSBaseException {
    }
 
    /**
+    * Construct an assembly exception with an explicit detail message (no message-bundle lookup).
+    *
+    * @param message localized detail message, may be {@code null}
+    */
+   public PSAssemblyException(String message) {
+      super(message);
+   }
+
+   /**
+    * Construct an assembly exception with an explicit detail message and cause (no message-bundle
+    * lookup).
+    *
+    * @param message localized detail message, may be {@code null}
+    * @param cause original exception, may be {@code null}
+    */
+   public PSAssemblyException(String message, Throwable cause) {
+      super(message, cause);
+   }
+
+   /**
     * Create an assembly exception with enhanced error context.
     *
     * @param msgCode the error message code

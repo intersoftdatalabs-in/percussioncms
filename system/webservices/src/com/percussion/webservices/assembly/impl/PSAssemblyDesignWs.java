@@ -20,6 +20,7 @@ import com.percussion.cms.IPSConstants;
 import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.services.assembly.IPSAssemblyTemplate;
+import com.percussion.services.assembly.IPSAssemblyTemplateRegionRenameHook;
 import com.percussion.services.assembly.IPSTemplateSlot;
 import com.percussion.services.assembly.PSAssemblyException;
 import com.percussion.services.assembly.PSAssemblyServiceLocator;
@@ -62,6 +63,7 @@ import org.apache.commons.lang3.StringUtils;
 import com.percussion.webservices.ExceptionUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.xml.sax.SAXException;
@@ -753,13 +755,19 @@ public class PSAssemblyDesignWs extends PSAssemblyBaseWs implements
     * Saves the specified template and the association between the template and
     * a list of sites.
     *
+    * <p>When a page-management {@link IPSAssemblyTemplateRegionRenameHook} is configured and the
+    * save renames a template region, the affected page-owned region branches are migrated in the
+    * same save (issue #9625). The rename is preflighted before anything is written and the page
+    * migrations are applied only after the template and its site associations are saved.
+    *
     * @param templateWs the object contains the new template and its association
     *           with a list of sites, assumed not <code>null</code>.
     * @param version version to restore on the template before saving it
     *
-    * @throws PSAssemblyException if an error occurs in the assembly service.
+    * @throws PSAssemblyException if an error occurs in the assembly service, or the region rename
+    *           cannot be migrated safely.
     */
-   private synchronized void saveTemplateWs(PSAssemblyTemplateWs templateWs,
+   synchronized void saveTemplateWs(PSAssemblyTemplateWs templateWs,
       Integer version) throws PSAssemblyException, PSNotFoundException {
       synchronized (SYNC_SAVE_DELETE_TEMPLATE_AND_SLOT)
       {
@@ -769,43 +777,56 @@ public class PSAssemblyDesignWs extends PSAssemblyBaseWs implements
 
          IPSAssemblyTemplate template;
          template = templateWs.getTemplate();
+         PSAssemblyTemplate dbtemplate = null;
          try
          {
             IPSGuid id = template.getGUID();
             // Load the existing template and copy data into it
-            PSAssemblyTemplate dbtemplate = (PSAssemblyTemplate) service
-               .loadTemplate(id, true);
-
-            // Null version and copy data object into "live" object
-            dbtemplate.setVersion(null);
-            dbtemplate.fromXML(template.toXML());
-
-            /*
-             * Slots are suppressed in template XML serialization, we must add
-             * them manually.
-             */
-            dbtemplate.setSlots(template.getSlots());
-
-            template = dbtemplate;
+            dbtemplate = (PSAssemblyTemplate) service.loadTemplate(id, true);
          }
          catch (PSAssemblyException e)
          {
             // No problem, new instance
          }
-         catch (IOException e)
+
+         // Preflight the page-owned region branch migration against the persisted template before
+         // any in-place mutation or Hibernate auto-flush, so a rejected rename leaves the stored
+         // template untouched (#9625).
+         IPSAssemblyTemplateRegionRenameHook.PendingRegionRenameMigration
+            regionRenameMigration = dbtemplate == null ? null
+               : planRegionRenameMigration(dbtemplate.getGUID(), dbtemplate.getName(),
+                  dbtemplate.getTemplate(), template);
+
+         if (dbtemplate != null)
          {
-            // Fault
-            throw new RuntimeException(e);
-         }
-         catch (SAXException e)
-         {
-            // Fault
-            throw new RuntimeException(e);
-         }
-         catch (com.percussion.utils.xml.PSInvalidXmlException e)
-         {
-            // Wrap as assembly exception
-            throw new com.percussion.services.assembly.PSAssemblyException(0, e);
+            try
+            {
+               // Null version and copy data object into "live" object
+               dbtemplate.setVersion(null);
+               dbtemplate.fromXML(template.toXML());
+
+               /*
+                * Slots are suppressed in template XML serialization, we must add
+                * them manually.
+                */
+               dbtemplate.setSlots(template.getSlots());
+            }
+            catch (IOException e)
+            {
+               // Fault
+               throw new RuntimeException(e);
+            }
+            catch (SAXException e)
+            {
+               // Fault
+               throw new RuntimeException(e);
+            }
+            catch (com.percussion.utils.xml.PSInvalidXmlException e)
+            {
+               // Wrap as assembly exception
+               throw new com.percussion.services.assembly.PSAssemblyException(0, e);
+            }
+            template = dbtemplate;
          }
 
          // Restore version
@@ -848,6 +869,68 @@ public class PSAssemblyDesignWs extends PSAssemblyBaseWs implements
                logSaveSiteTemplateAssociation(s, template, true);
             }
          }
+
+         // Apply the planned page migrations last; on failure the pages are restored and the
+         // enclosing save is rejected so the template save transaction rolls back (#9625).
+         applyRegionRenameMigration(regionRenameMigration);
+      }
+   }
+
+   /**
+    * Plans page-owned region branch migration for a legacy assembly-template save (#9625).
+    *
+    * @param storedTemplateId GUID of the persisted template before this save, or {@code null} for
+    *           a new template.
+    * @param storedTemplateName persisted template name, may be {@code null}.
+    * @param storedTemplateMarkup persisted template markup, may be {@code null}.
+    * @param updatedTemplate the template being saved, never {@code null}.
+    * @return the pending migration to apply after the save, or {@code null} when no page needs
+    *         migration.
+    * @throws PSAssemblyException when the rename cannot be migrated safely.
+    */
+   IPSAssemblyTemplateRegionRenameHook.PendingRegionRenameMigration planRegionRenameMigration(
+      IPSGuid storedTemplateId, String storedTemplateName, String storedTemplateMarkup,
+      IPSAssemblyTemplate updatedTemplate)
+      throws PSAssemblyException
+   {
+      IPSAssemblyTemplateRegionRenameHook hook = getRegionRenameHook();
+      if (hook == null || storedTemplateId == null || updatedTemplate == null)
+         return null;
+      String templateName = StringUtils.isNotBlank(updatedTemplate.getName())
+         ? updatedTemplate.getName() : storedTemplateName;
+      return hook.planRegionRenameMigration(storedTemplateId, templateName,
+         storedTemplateMarkup, updatedTemplate.getTemplate());
+   }
+
+   /**
+    * Applies a planned page region rename migration after the template and its site associations
+    * were saved. On failure the already-migrated pages are restored best-effort and the failure is
+    * rethrown so the enclosing save transaction rolls back the template save (#9625).
+    *
+    * @param migration the pending migration, may be {@code null}.
+    * @throws PSAssemblyException when applying the migration fails.
+    */
+   static void applyRegionRenameMigration(
+      IPSAssemblyTemplateRegionRenameHook.PendingRegionRenameMigration migration)
+      throws PSAssemblyException
+   {
+      if (migration == null)
+         return;
+      try
+      {
+         migration.apply();
+      }
+      catch (PSAssemblyException e)
+      {
+         migration.compensate();
+         throw e;
+      }
+      catch (RuntimeException e)
+      {
+         migration.compensate();
+         throw new PSAssemblyException(
+            "Failed to migrate page region branches after saving an assembly template: "
+               + e.getMessage(), e);
       }
    }
 
@@ -1082,6 +1165,54 @@ public class PSAssemblyDesignWs extends PSAssemblyBaseWs implements
     * Cache service, used to invalidate content information.
     */
    IPSCacheAccess m_cache;
+
+   /**
+    * Optional page-management hook that migrates page-owned region branches when a legacy
+    * assembly-template save renames a template region (issue #9625). Resolved lazily so a
+    * deployment without page management keeps its legacy saves; {@code null} when absent.
+    */
+   private ObjectProvider<IPSAssemblyTemplateRegionRenameHook> m_regionRenameHookProvider;
+
+   /**
+    * Explicit hook override used by unit tests; takes precedence over the provider.
+    */
+   private IPSAssemblyTemplateRegionRenameHook m_regionRenameHook;
+
+   /**
+    * Spring property accessor for the optional page-management region rename hook.
+    *
+    * @return the hook, or {@code null} when page management is not present.
+    */
+   public IPSAssemblyTemplateRegionRenameHook getRegionRenameHook()
+   {
+      if (m_regionRenameHook != null)
+         return m_regionRenameHook;
+      return m_regionRenameHookProvider == null
+         ? null : m_regionRenameHookProvider.getIfAvailable();
+   }
+
+   /**
+    * Set the optional page-management region rename hook provider. The hook is resolved lazily on
+    * first use so its page-management dependencies are not created with this web service.
+    *
+    * @param provider the hook provider, may be {@code null}.
+    */
+   @Autowired(required = false)
+   public void setRegionRenameHookProvider(
+      ObjectProvider<IPSAssemblyTemplateRegionRenameHook> provider)
+   {
+      m_regionRenameHookProvider = provider;
+   }
+
+   /**
+    * Package-visible test seam to inject an explicit hook.
+    *
+    * @param hook the hook, may be {@code null} to clear.
+    */
+   void setRegionRenameHook(IPSAssemblyTemplateRegionRenameHook hook)
+   {
+      m_regionRenameHook = hook;
+   }
 
    /**
     * The image file mapping, used to cache the mapping since it is not
