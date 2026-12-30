@@ -608,3 +608,35 @@ query-filters:
         files under m_pathRoot. CodeQL does not model the void throwing
         validatePath validator. Same disposition family as the T043
         multi-pass residuals (#671-#689, #708-#716) and #2133.
+  # --- CodeQL #582 RhythmyxServlet role-list XXE residual ---
+  # Runtime: loadRhythmyxRoles parses via createRoleListDocumentBuilder()
+  # (PSSecureXMLUtils.getSecuredDocumentBuilderFactory with
+  # PSXmlSecurityOptions.secure(): DOCTYPE disallowed, external general and
+  # parameter entities hard-disabled, secure processing on, entity expansion
+  # off). Previously the site passed legacy options enabling DTD declarations
+  # and external-DTD loading (external entities were already hard-disabled by
+  # PSSecureXMLUtils). Model pack ReturnValue barriers for both
+  # getSecuredDocumentBuilderFactory overloads (pack 0.0.17; GHA does not
+  # load local packs). Short sink-line // codeql[java/xxe] is documentation
+  # only per the closure contract. Tests: RhythmyxServletXxeTest (plain role
+  # list parses; XXE DOCTYPE rejected). Do not re-edit the sink to chase IDs.
+  - exclude:
+      id: java/xxe
+      paths:
+        - "system/servlet/src/com/percussion/hooks/servlet/RhythmyxServlet.java"
+        - "**/hooks/servlet/RhythmyxServlet.java"
+      reason: >-
+        Alert #582 (security-audit tracking #9607): builder.parse(in) in
+        loadRhythmyxRoles. Runtime fix: the parse now goes through
+        createRoleListDocumentBuilder(), which builds from
+        PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
+        PSXmlSecurityOptions.secure()) — DOCTYPE declarations are disallowed
+        and external general/parameter entities are hard-disabled regardless
+        of caller options, so an XXE payload fails closed into the existing
+        ServletException catch instead of resolving external entities. The
+        sink only reads Role/@name attributes from the plain role-list
+        response, so disallowing DTDs does not change consumed semantics.
+        Model pack ReturnValue barriers added for both
+        getSecuredDocumentBuilderFactory overloads (pack 0.0.17); GHA does
+        not load local packs, so this path query-filter is the GitHub
+        Advanced closure mechanism. Tests: RhythmyxServletXxeTest.
