@@ -145,7 +145,9 @@ switching tabs never loses an unsaved edit):
   open it to edit the widget's name and description, add or remove
   key/value **Properties** and **CSS properties** (values are JSON —
   for example `"wide"` or `42`), and edit the region's CSS class next
-  to the region name. Inspector edits join the same Layout undo/redo
+  to the region name. The saved region CSS class is rendered on that
+  region's wrapper in preview and published output; locked template
+  regions keep their template markup and class unchanged. Inspector edits join the same Layout undo/redo
   history and save with **Save layout overrides**; renaming a widget
   keeps its asset content linked. A widget name is required and must
   be unique on the page, property names are required and unique within

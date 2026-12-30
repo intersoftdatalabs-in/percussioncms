@@ -27,6 +27,7 @@ import com.percussion.pagemanagement.assembler.impl.PSAssemblyItemBridge.Templat
 import com.percussion.pagemanagement.assembler.impl.PSProxyAssemblyTemplate;
 import com.percussion.pagemanagement.assembler.impl.PSSerialRegionsAssembler;
 import com.percussion.pagemanagement.dao.IPSTemplateDao;
+import com.percussion.pagemanagement.data.PSAbstractRegion;
 import com.percussion.pagemanagement.data.PSRegionTreeUtils;
 import com.percussion.pagemanagement.data.PSWidgetDefinition;
 import com.percussion.pagemanagement.data.PSWidgetItem;
@@ -217,6 +218,7 @@ public class PSPageAssemblyContextFactory {
 
     final var pageRegionBranches = page.getRegionBranches();
     final var tree = new PSMergedRegionTree(widgetService, templateRegionTree, pageRegionBranches);
+    final var cssClassOverrides = pageRegionCssClassOverrides(tree);
 
     final Map<String, List<PSRegionResult>> regions = new ConcurrentHashMap<>();
     context.setRegions(regions);
@@ -288,7 +290,8 @@ public class PSPageAssemblyContextFactory {
      * Set our custom template to the assembly item.
      */
     sw.start("regionToTree");
-    final var html = PSRegionTreeUtils.treeToString(templateRegionTree.getRootRegion());
+    final var html =
+        PSRegionTreeUtils.treeToString(templateRegionTree.getRootRegion(), cssClassOverrides);
 
     final var at = getAssemblyTemplate(template.getSourceTemplateName(), html);
     /*
@@ -303,6 +306,45 @@ public class PSPageAssemblyContextFactory {
 
     log.debug(sw.prettyPrint());
     return context;
+  }
+
+  /**
+   * Page-level region CSS-class overrides (#9522): page-branch {@code cssClass} tokens for
+   * regions the merged tree assigns to the page (unlocked regions only). Template-owned/locked
+   * regions are excluded so their start tag — and assembled markup — stays byte-identical.
+   */
+  static Map<String, String> pageRegionCssClassOverrides(PSAbstractMergedRegionTree tree) {
+    if (tree == null || tree.getMergedRegionMap() == null) {
+      return Collections.emptyMap();
+    }
+    Map<String, String> overrides = new LinkedHashMap<>();
+    for (PSMergedRegion merged : tree.getMergedRegionMap().values()) {
+      if (merged == null
+          || merged.getOwner() != PSMergedRegion.PSMergedRegionOwner.PAGE) {
+        continue;
+      }
+      PSAbstractRegion region = merged.getOriginalRegion();
+      if (region == null
+          || StringUtils.isBlank(region.getRegionId())
+          || StringUtils.isBlank(region.getCssClass())) {
+        continue;
+      }
+      overrides.put(region.getRegionId(), region.getCssClass().trim());
+    }
+    return overrides;
+  }
+
+  private static Map<String, String> pageRegionCssClassOverrides(PSMergedRegion merged) {
+    if (merged == null
+        || merged.getOwner() != PSMergedRegion.PSMergedRegionOwner.PAGE
+        || merged.getOriginalRegion() == null) {
+      return Collections.emptyMap();
+    }
+    PSAbstractRegion region = merged.getOriginalRegion();
+    if (StringUtils.isBlank(region.getRegionId()) || StringUtils.isBlank(region.getCssClass())) {
+      return Collections.emptyMap();
+    }
+    return Collections.singletonMap(region.getRegionId(), region.getCssClass().trim());
   }
 
   protected class PSOverridedRegionAssembler implements IPSRegionAssembler {
@@ -344,7 +386,9 @@ public class PSPageAssemblyContextFactory {
     }
 
     IPSAssemblyItem clonedItem = (IPSAssemblyItem) assemblyItem.clone();
-    String templateCode = PSRegionTreeUtils.treeToString(mr.getOriginalRegion());
+    String templateCode =
+        PSRegionTreeUtils.treeToString(
+            mr.getOriginalRegion(), pageRegionCssClassOverrides(mr));
     IPSAssemblyTemplate at =
         getAssemblyTemplate(context.getTemplate().getSourceTemplateName(), templateCode);
     at.setAssembler("Java/global/percussion/assembly/velocityAssembler");

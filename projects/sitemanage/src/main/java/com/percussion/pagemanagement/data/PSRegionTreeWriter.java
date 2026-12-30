@@ -19,15 +19,33 @@ package com.percussion.pagemanagement.data;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 /** Writes a region tree to a Writer as template code. */
 public class PSRegionTreeWriter extends PSAbstractRegionNodeTreeVisitor {
 
   protected Writer writer;
 
+  private final Map<String, String> regionCssClassOverrides;
+
   public PSRegionTreeWriter(Writer writer) {
+    this(writer, Collections.emptyMap());
+  }
+
+  /**
+   * @param writer template code sink, never {@code null}.
+   * @param regionCssClassOverrides region id → CSS class tokens applied additively to that region's
+   *     start tag (#9522); may be {@code null}.
+   */
+  public PSRegionTreeWriter(Writer writer, Map<String, String> regionCssClassOverrides) {
     super();
     this.writer = writer;
+    this.regionCssClassOverrides =
+        regionCssClassOverrides == null
+            ? Collections.emptyMap()
+            : Collections.unmodifiableMap(new HashMap<>(regionCssClassOverrides));
   }
 
   public void write(PSRegionNode node) throws PSRegionTreeWriterException {
@@ -51,7 +69,11 @@ public class PSRegionTreeWriter extends PSAbstractRegionNodeTreeVisitor {
 
   @Override
   protected void visitStart(PSRegion region) {
-    write(region.getStartTag());
+    write(
+        PSRegionTreeUtils.applyRegionCssClassOverride(
+            region.getStartTag(),
+            region.getRegionId(),
+            regionCssClassOverrides.get(region.getRegionId())));
   }
 
   protected void write(String s) {

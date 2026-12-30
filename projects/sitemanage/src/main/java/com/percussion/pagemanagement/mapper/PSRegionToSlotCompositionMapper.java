@@ -52,6 +52,13 @@ import org.apache.commons.lang3.StringUtils;
  *
  * <p>This is a pure offline sketch: no Hibernate, REST, or package I/O.
  *
+ * <p>Page-branch region {@code cssClass} overrides (#9522) are applied at page assembly to the
+ * unlocked region's rendered start tag ({@code PSPageAssemblyContextFactory}); this mapper maps the
+ * template-owned tree only, so its {@code cssClass → rootclass} seeding keeps the template
+ * definition value. A future page-aware caller must resolve the page override first (same additive
+ * whitespace-delimited class tokens, page override wins for unlocked regions only) so the two
+ * paths cannot diverge.
+ *
  * @see PSWidgetPrefToSlotMapper
  */
 public final class PSRegionToSlotCompositionMapper {

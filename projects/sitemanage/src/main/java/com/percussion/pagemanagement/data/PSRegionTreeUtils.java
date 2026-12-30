@@ -27,10 +27,16 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Stack;
+import net.htmlparser.jericho.Attribute;
+import net.htmlparser.jericho.Source;
+import net.htmlparser.jericho.StartTag;
+import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.text.StringEscapeUtils;
 
 /**
  * Utilities for {@link PSRegionNode} trees.
@@ -155,10 +161,118 @@ public class PSRegionTreeUtils {
    * @return never {@code null}.
    */
   public static String treeToString(PSAbstractRegion rootNode) {
+    return treeToString(rootNode, Collections.emptyMap());
+  }
+
+  /**
+   * Converts a region AST back into template code, applying additive CSS-class overrides (#9522)
+   * to matching region start tags without mutating the tree.
+   *
+   * @param rootNode never {@code null}.
+   * @param regionCssClassOverrides region id → space-delimited CSS class tokens to merge into that
+   *     region's start-tag {@code class} attribute; blank/absent entries leave the region
+   *     byte-identical. May be {@code null}.
+   * @return never {@code null}.
+   */
+  public static String treeToString(
+      PSAbstractRegion rootNode, Map<String, String> regionCssClassOverrides) {
     var sw = new StringWriter();
-    var tw = new PSRegionTreeWriter(sw);
+    var tw = new PSRegionTreeWriter(sw, regionCssClassOverrides);
     tw.write(rootNode);
     return sw.toString();
+  }
+
+  /**
+   * Merges CSS class tokens into the opening-tag {@code class} attribute of a region start tag
+   * (#9522). Existing classes are preserved; override tokens are appended once (deduplicated),
+   * HTML-escaped for attribute safety, and never injected into a non-region inner docker tag.
+   * Returns the original string unchanged when no tokens are added.
+   *
+   * @param startTag the region start tag, may be {@code null}/blank.
+   * @param regionId the region id used to select the region's own opening tag, may be {@code
+   *     null}.
+   * @param cssClass the override class string, may be {@code null}/blank.
+   * @return the rewritten start tag or the original string.
+   */
+  public static String applyRegionCssClassOverride(
+      String startTag, String regionId, String cssClass) {
+    if (StringUtils.isBlank(startTag) || StringUtils.isBlank(cssClass)) {
+      return startTag;
+    }
+    String[] overrideTokens = cssClass.trim().split("\\s+");
+    if (overrideTokens.length == 0) {
+      return startTag;
+    }
+    var source = new Source(startTag);
+    StartTag target = null;
+    for (StartTag tag : source.getAllStartTags()) {
+      if (regionId != null && regionId.equals(tag.getAttributeValue("id"))) {
+        target = tag;
+        break;
+      }
+    }
+    if (target == null) {
+      target = source.getFirstStartTag();
+    }
+    if (target == null) {
+      return startTag;
+    }
+    Attribute classAttr = target.getAttributes().get("class");
+    Set<String> existingTokens = new LinkedHashSet<>();
+    if (classAttr != null && classAttr.hasValue()) {
+      String decoded = classAttr.getValue();
+      if (decoded != null) {
+        Collections.addAll(existingTokens, decoded.trim().split("\\s+"));
+      }
+    }
+    List<String> additions = new ArrayList<>();
+    for (String token : overrideTokens) {
+      if (!token.isEmpty() && existingTokens.add(token)) {
+        additions.add(token);
+      }
+    }
+    if (additions.isEmpty()) {
+      return startTag;
+    }
+    var escapedAdditions = new StringBuilder();
+    for (String token : additions) {
+      if (escapedAdditions.length() > 0) {
+        escapedAdditions.append(' ');
+      }
+      escapedAdditions.append(StringEscapeUtils.escapeHtml4(token));
+    }
+    if (classAttr != null) {
+      if (!classAttr.hasValue()) {
+        return startTag.substring(0, classAttr.getBegin())
+            + "class=\""
+            + escapedAdditions
+            + "\""
+            + startTag.substring(classAttr.getEnd());
+      }
+      var valueSegment = classAttr.getValueSegment();
+      String rawValue = valueSegment.toString();
+      String separator = rawValue.isEmpty() || Character.isWhitespace(rawValue.charAt(rawValue.length() - 1))
+          ? ""
+          : " ";
+      return startTag.substring(0, valueSegment.getBegin())
+          + rawValue
+          + separator
+          + escapedAdditions
+          + startTag.substring(valueSegment.getEnd());
+    }
+    int close = target.getEnd();
+    if (close > 0 && close <= startTag.length() && startTag.charAt(close - 1) == '>') {
+      int insertAt = close - 1;
+      if (insertAt > target.getBegin() && startTag.charAt(insertAt - 1) == '/') {
+        insertAt--;
+      }
+      return startTag.substring(0, insertAt)
+          + " class=\""
+          + escapedAdditions
+          + "\""
+          + startTag.substring(insertAt);
+    }
+    return startTag;
   }
 
   /**
