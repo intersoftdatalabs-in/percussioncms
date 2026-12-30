@@ -918,6 +918,8 @@ export const ADMIN_MSG = {
   CONFIG_IMPORT_TITLE: "perc.ui.admin.configcatalog@Import configuration JSON",
   CONFIG_IMPORT_HINT:
     "perc.ui.admin.configcatalog@Paste a redacted export JSON or choose a file, then preview the diff before applying. Blank or masked (********) secrets are skipped so stored secrets are never overwritten.",
+  CONFIG_IMPORT_FORMAT_HINT:
+    "perc.ui.admin.configcatalog@JSON and .properties formats are detected automatically.",
   CONFIG_IMPORT_PASTE_LABEL: "perc.ui.admin.configcatalog@Paste JSON",
   CONFIG_IMPORT_PLACEHOLDER:
     "perc.ui.admin.configcatalog@Paste configuration-catalog-export.json here...",

@@ -1901,6 +1901,153 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     assertQuietConsole(consoleErrors);
   });
 
+  test("Admin can preview and apply a .properties import diff and restore (#9561)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Read the live responseCloseDelay value so the properties import proposes a real
+    // live-reload change (never a restart-required key, so the cell stays clean).
+    const currentResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+    );
+    expect(currentResponse.ok()).toBeTruthy();
+    const currentBody = await currentResponse.json();
+    const currentEntry = currentBody.ConfigurationCatalogEntry ?? currentBody;
+    const currentDelay = String(
+      currentEntry.currentValue ?? currentEntry.defaultValue ?? "10",
+    );
+    const proposedDelay = currentDelay === "25" ? "30" : "25";
+
+    // 1. API contract: POST text/plain to the same /import path returns the JSON-mode typed
+    //    rows (CHANGED + SKIPPED_SECRET + UNKNOWN_KEY) and never mutates the live value.
+    const apiDryRun = await page.evaluate(
+      async ({ baseUrl, text }) => {
+        const meta = (name) =>
+          document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+        const token =
+          (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+        const headers = {
+          Accept: "application/json",
+          "Content-Type": "text/plain",
+        };
+        if (token) {
+          headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+        }
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/import?dryRun=true`,
+          { method: "POST", headers, body: text },
+        );
+        return { status: response.status, body: await response.json() };
+      },
+      {
+        baseUrl: BASE_URL,
+        text:
+          "# Redacted configuration catalog export\n" +
+          "# sourceFile: server.properties\n" +
+          `responseCloseDelay=${proposedDelay}\n` +
+          "auth.mail.password=********\n" +
+          "no.such.key=x\n",
+      },
+    );
+    expect(apiDryRun.status).toBe(200);
+    const apiResult =
+      apiDryRun.body.ConfigurationCatalogImportResult ?? apiDryRun.body;
+    const apiRows = Object.fromEntries((apiResult.rows ?? []).map((r) => [r.key, r.status]));
+    expect(apiRows.responseCloseDelay).toBe("CHANGED");
+    expect(apiRows["auth.mail.password"]).toBe("SKIPPED_SECRET");
+    expect(apiRows["no.such.key"]).toBe("UNKNOWN_KEY");
+
+    const afterApiDryRun = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+    );
+    const afterApiBody = await afterApiDryRun.json();
+    const afterApiEntry = afterApiBody.ConfigurationCatalogEntry ?? afterApiBody;
+    expect(
+      String(afterApiEntry.currentValue ?? afterApiEntry.defaultValue ?? "10"),
+    ).toBe(currentDelay);
+
+    // 2. UI preview with an invalid row hides apply (same structured report as JSON import).
+    await page.getByTestId("config-import-button").click();
+    await expect(page.getByTestId("config-import-panel")).toBeVisible();
+    await page
+      .getByTestId("config-import-textarea")
+      .fill(`responseCloseDelay=${proposedDelay}\nbindPort=70000\n`);
+    await page.getByTestId("config-import-preview-button").click();
+    await expect(page.getByTestId("config-import-diff-table")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-import-status-responseCloseDelay"),
+    ).toContainText("CHANGED");
+    await expect(page.getByTestId("config-import-status-bindPort")).toContainText("INVALID");
+    await expect(page.getByTestId("config-import-apply-button")).toHaveCount(0);
+
+    // 3. Clean properties preview (export-style comments + masked secret), then apply.
+    await page
+      .getByTestId("config-import-textarea")
+      .fill(
+        "# Redacted configuration catalog export\n" +
+          "# sourceFile: server.properties\n" +
+          `responseCloseDelay=${proposedDelay}\n` +
+          "auth.mail.password=********\n",
+      );
+    await page.getByTestId("config-import-preview-button").click();
+    await expect(
+      page.getByTestId("config-import-status-responseCloseDelay"),
+    ).toContainText("CHANGED", { timeout: 20_000 });
+    await expect(
+      page.getByTestId("config-import-status-auth.mail.password"),
+    ).toContainText("SKIPPED_SECRET");
+    await expect(page.getByTestId("config-import-apply-button")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9561-config-properties-import.png",
+      ),
+    });
+
+    await page.getByTestId("config-import-apply-button").click();
+    await expect(page.getByTestId("config-import-confirm-hint")).toBeVisible();
+    await page.getByTestId("config-import-confirm-button").click();
+    await expect(page.getByTestId("config-import-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-import-backups")).toContainText(".bak.");
+    await page.getByTestId("config-import-close").click();
+
+    const afterApply = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+    );
+    const afterApplyBody = await afterApply.json();
+    const afterApplyEntry = afterApplyBody.ConfigurationCatalogEntry ?? afterApplyBody;
+    expect(
+      String(afterApplyEntry.currentValue ?? afterApplyEntry.defaultValue ?? "10"),
+    ).toBe(proposedDelay);
+
+    // 4. Restore the cell by rolling back the just-created backup from the UI.
+    await page.getByTestId("config-search-input").fill("responseCloseDelay");
+    await page.getByTestId("config-refresh").click();
+    await page.getByTestId("config-inspect-responseCloseDelay").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("config-rollback-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-edit-input")).toHaveValue(currentDelay, {
+      timeout: 20_000,
+    });
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
+
   test("import apply updates the pending-restart banner from the server result (#9120)", async ({
     page,
   }) => {

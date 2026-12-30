@@ -912,6 +912,94 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void importPropertiesDelegatesTextAndDryRunAndReturnsDiffRows() {
+    ConfigurationCatalogImportRow row = new ConfigurationCatalogImportRow();
+    row.setKey("bindPort");
+    row.setSourceFile("server.properties");
+    row.setCurrentValue("9992");
+    row.setProposedValue("8080");
+    row.setStatus(ConfigurationCatalogImportRow.STATUS_CHANGED);
+    row.setRestartRequired(true);
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(true);
+    expected.setSchemaVersion(ConfigurationCatalogExport.SCHEMA_VERSION);
+    expected.setApplied(false);
+    expected.setChangedCount(1);
+    expected.setRows(List.of(row));
+    String text = "# sourceFile: server.properties\nbindPort=8080\n";
+    when(adaptor.importProperties(text, Boolean.TRUE)).thenReturn(expected);
+
+    ConfigurationCatalogImportResult out = resource.importCatalogProperties("true", text);
+
+    assertEquals(Boolean.TRUE, out.getDryRun());
+    assertEquals(1, out.getRows().size());
+    assertEquals("8080", out.getRows().get(0).getProposedValue());
+    assertTrue(out.getRestartRequiredKeys().isEmpty(), "null collections normalize to empty");
+    assertTrue(out.getBackupFileNames().isEmpty(), "null collections normalize to empty");
+    verify(adaptor).importProperties(text, Boolean.TRUE);
+  }
+
+  @Test
+  public void importPropertiesNullResultIs500() {
+    when(adaptor.importProperties("bindPort=8080\n", null)).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.importCatalogProperties(null, "bindPort=8080\n"));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importPropertiesMalformedPayloadIs400() {
+    when(adaptor.importProperties("bindPort=8080\nbindPort=9092\n", Boolean.TRUE))
+        .thenThrow(
+            new IllegalArgumentException(
+                "Duplicate configuration key in import payload: 'bindPort'"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.importCatalogProperties(
+                    "true", "bindPort=8080\nbindPort=9092\n"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importPropertiesForbiddenPassesThrough403BeforeParsing() {
+    // The sitemanage adaptor runs RBAC before parsing, so non-Admins get 403 even for
+    // malformed properties text (never a 400 oracle).
+    when(adaptor.importProperties("not even properties", Boolean.TRUE))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.importCatalogProperties("true", "not even properties"));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importPropertiesMalformedDryRunIs400AndAdaptorNeverCalled() {
+    // #9561 review (codex P1): ?dryRun=tru must never coerce to false (apply); it is a 400 and
+    // the adaptor — hence any write — is never reached.
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.importCatalogProperties("tru", "bindPort=8080\n"));
+    assertEquals(400, ex.getResponse().getStatus());
+    org.mockito.Mockito.verifyNoInteractions(adaptor);
+  }
+
+  @Test
+  public void importPropertiesWithoutAdaptorIs503() {
+    ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> unconfigured.importCatalogProperties("true", "bindPort=8080\n"));
+    assertEquals(503, ex.getResponse().getStatus());
+  }
+
+  @Test
   public void withoutAdaptorIs503() {
     ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
     WebApplicationException ex =

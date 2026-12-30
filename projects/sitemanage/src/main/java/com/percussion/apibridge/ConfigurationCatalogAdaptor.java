@@ -26,6 +26,7 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
+import com.percussion.rest.configcatalog.ConfigurationCatalogPropertiesParser;
 import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
 import com.percussion.security.xml.PSSecureXMLUtils;
 import com.percussion.security.xml.PSXmlSecurityOptions;
@@ -611,6 +612,22 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     result.setBackupFileNames(outcome.backupFileNames());
     result.setRows(plans.stream().map(ImportPlan::row).toList());
     return result;
+  }
+
+  /**
+   * {@code .properties} import (#9561): Admin-only and fail-closed like {@link #importEntries} —
+   * the RBAC check runs before the text is parsed, so a non-Admin caller always gets 403 and can
+   * never probe payload shape. The parsed entries (see {@link
+   * ConfigurationCatalogPropertiesParser}, which rejects NUL/control injection, duplicate keys,
+   * malformed escapes, and oversized payloads) then flow through the exact JSON pipeline:
+   * unknown keys and read-only-key changes become typed diff rows, masked secrets are skipped,
+   * and an apply backs up, writes atomically, audits masked changes, and marks pending restart.
+   */
+  @Override
+  public ConfigurationCatalogImportResult importProperties(String propertiesText, Boolean dryRun) {
+    requireWriteAccess();
+    return importEntries(
+        ConfigurationCatalogPropertiesParser.toImportRequest(propertiesText, dryRun));
   }
 
   /** Default a blank schema version and reject any unsupported published schema. */

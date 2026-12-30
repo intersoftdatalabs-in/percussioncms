@@ -38,16 +38,19 @@ import {
   CONFIG_CATALOG_IMPORT_STATUS_CHANGED,
   CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET,
   CONFIG_CATALOG_MASKED_VALUE,
+  CONFIG_CATALOG_PROPERTIES_MAX_LENGTH,
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogNotFoundError,
   ConfigurationCatalogValidationError,
   countConfigurationCatalogAuditExportEntries,
   countConfigurationCatalogExportEntries,
+  detectConfigurationCatalogImportFormat,
   exportConfigurationCatalogAudit,
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
   getConfigurationCatalogFacets,
   importConfigurationCatalog,
+  importConfigurationCatalogProperties,
   listConfigurationCatalog,
   listConfigurationCatalogAudit,
   listConfigurationCatalogHistory,
@@ -838,6 +841,114 @@ describe("configcatalog api", () => {
     await expect(
       importConfigurationCatalog({ entries: [{ key: "bindPort", currentValue: "8080" }] }, true),
     ).rejects.toBeInstanceOf(ConfigurationCatalogForbiddenError);
+  });
+
+  it("detectConfigurationCatalogImportFormat distinguishes JSON, .properties, and junk (#9561)", () => {
+    expect(detectConfigurationCatalogImportFormat('{"schemaVersion":"1","entries":[]}')).toBe(
+      "json",
+    );
+    expect(detectConfigurationCatalogImportFormat('  \n {"entries":[]}')).toBe("json");
+    expect(
+      detectConfigurationCatalogImportFormat(
+        "# Redacted configuration catalog export\n# exportedAt: 2026-12-30T00:00:00Z\nbindPort=8080\n",
+      ),
+    ).toBe("properties");
+    expect(detectConfigurationCatalogImportFormat("bindPort:8080\n")).toBe("properties");
+    expect(detectConfigurationCatalogImportFormat("! comment\n\nresponseCloseDelay=25\n")).toBe(
+      "properties",
+    );
+    // Whitespace-surrounded and whitespace-only separators are valid properties forms the
+    // server parser accepts (#9561 review): "key = value" and "key value" both detect.
+    expect(detectConfigurationCatalogImportFormat("bindPort = 8080\n")).toBe("properties");
+    expect(detectConfigurationCatalogImportFormat("responseCloseDelay 25\n")).toBe("properties");
+    expect(detectConfigurationCatalogImportFormat("not json")).toBe("properties");
+    // An escaped separator alone does not make a line a properties entry, and a bare key with
+    // no separator/value falls back to json.
+    expect(detectConfigurationCatalogImportFormat("key\\=still-key")).toBe("json");
+    expect(detectConfigurationCatalogImportFormat("bindPort")).toBe("json");
+    expect(detectConfigurationCatalogImportFormat("\uFEFFbindPort=8080\n")).toBe("properties");
+  });
+
+  it("importConfigurationCatalogProperties POSTs raw text/plain with the dryRun query and parses the result (#9561)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          ConfigurationCatalogImportResult: {
+            dryRun: false,
+            schemaVersion: "1",
+            applied: true,
+            changedCount: 1,
+            unchangedCount: 0,
+            invalidCount: 0,
+            skippedCount: 1,
+            appliedCount: 1,
+            restartRequiredKeys: ["bindPort"],
+            backupFileNames: ["server.properties.bak.20261225101530000"],
+            rows: [
+              {
+                key: "bindPort",
+                sourceFile: "server.properties",
+                currentValue: "9992",
+                proposedValue: "8080",
+                status: CONFIG_CATALOG_IMPORT_STATUS_CHANGED,
+                restartRequired: true,
+              },
+              {
+                key: "auth.mail.password",
+                sourceFile: "server.properties",
+                currentValue: CONFIG_CATALOG_MASKED_VALUE,
+                proposedValue: CONFIG_CATALOG_MASKED_VALUE,
+                status: CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET,
+                restartRequired: true,
+              },
+            ],
+          },
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const text = "# sourceFile: server.properties\nbindPort=8080\nauth.mail.password=********\n";
+    const result = await importConfigurationCatalogProperties(text, false);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/configcatalog/import?dryRun=false");
+    expect(init.method).toBe("POST");
+    expect(String(init.body)).toBe(text);
+    expect((init.headers as Headers).get("Content-Type")).toContain("text/plain");
+    expect(result.applied).toBe(true);
+    expect(result.appliedCount).toBe(1);
+    expect(result.rows.map((r) => r.key)).toEqual(["bindPort", "auth.mail.password"]);
+  });
+
+  it("importConfigurationCatalogProperties maps 400/403 and rejects blank/NUL/oversized locally (#9561)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Duplicate configuration key" }, 400)),
+    );
+    await expect(
+      importConfigurationCatalogProperties("bindPort=8080\nbindPort=9092\n", true),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(
+      importConfigurationCatalogProperties("bindPort=8080\n", true),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogForbiddenError);
+
+    const fetchMock = vi.fn(async () => jsonResponse({}, 200));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(importConfigurationCatalogProperties("  \n", true)).rejects.toThrow(
+      /payload is required/,
+    );
+    await expect(importConfigurationCatalogProperties("bindPort=1\u0000\n", true)).rejects.toThrow(
+      /NUL/,
+    );
+    await expect(
+      importConfigurationCatalogProperties("x".repeat(CONFIG_CATALOG_PROPERTIES_MAX_LENGTH + 1), true),
+    ).rejects.toThrow(/maximum size/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("asConfigurationCatalogImportResult tolerates junk and derives counts from rows", () => {

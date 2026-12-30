@@ -146,6 +146,26 @@ public interface IConfigurationCatalogAdaptor {
   ConfigurationCatalogImportResult importEntries(ConfigurationCatalogImportRequest request);
 
   /**
+   * Redacted {@code .properties} import with the same dry-run diff and explicit apply ({@code
+   * POST /configcatalog/import} with a {@code text/plain} body, #9561). The text is parsed by
+   * {@link ConfigurationCatalogPropertiesParser} into the JSON-pipeline request and delegated to
+   * {@link #importEntries(ConfigurationCatalogImportRequest)}, so validation, masked-secret
+   * skipping, backups, audit, and rollback semantics are identical to a JSON import of the same
+   * entries. Implementations should override this to run the fail-closed Admin check <em>before
+   * </em> parsing (the default parses first); the production sitemanage adaptor does.
+   *
+   * @param propertiesText the raw {@code .properties} payload (export-shaped {@code key=value}
+   *     lines; comments and blank lines ignored)
+   * @param dryRun {@code true} (also the default when {@code null}) for a preview-only diff;
+   *     {@code false} applies after review
+   * @return typed per-key diff/validation rows and summary counts, never {@code null}
+   */
+  default ConfigurationCatalogImportResult importProperties(String propertiesText, Boolean dryRun) {
+    return importEntries(
+        ConfigurationCatalogPropertiesParser.toImportRequest(propertiesText, dryRun));
+  }
+
+  /**
    * @param key exact catalog key (case-sensitive)
    * @return the entry, or {@code null} when the key is not in the Server/JVM catalog
    */

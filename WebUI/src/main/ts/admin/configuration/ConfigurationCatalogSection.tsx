@@ -20,10 +20,12 @@ import {
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogValidationError,
   exportConfigurationCatalogAudit,
+  detectConfigurationCatalogImportFormat,
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
   getConfigurationCatalogFacets,
   importConfigurationCatalog,
+  importConfigurationCatalogProperties,
   listConfigurationCatalog,
   listConfigurationCatalogAudit,
   listConfigurationCatalogHistory,
@@ -959,16 +961,27 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
   }, []);
 
-  // Import preview (#9120): parse the pasted/uploaded export JSON client-side, then ask the
-  // server for a dry-run diff (dryRun=true). No backing file is touched by a preview.
+  // Import preview (#9120 JSON, #9561 .properties): the format is detected from the
+  // pasted/uploaded text. JSON is parsed client-side and posted as the export envelope;
+  // .properties text is posted raw (text/plain) for the server-side parser. Either way the
+  // server answers with the same typed dry-run diff (dryRun=true) and no file is touched.
+  const submitImport = useCallback(
+    async (dryRun: boolean) => {
+      if (detectConfigurationCatalogImportFormat(importText) === "properties") {
+        return importConfigurationCatalogProperties(importText, dryRun);
+      }
+      return importConfigurationCatalog(parseConfigurationCatalogImportJson(importText), dryRun);
+    },
+    [importText],
+  );
+
   const previewImport = useCallback(async () => {
     setImportPreviewing(true);
     setImportError(null);
     setImportSuccess(null);
     setImportConfirming(false);
     try {
-      const payload = parseConfigurationCatalogImportJson(importText);
-      const result = await importConfigurationCatalog(payload, true);
+      const result = await submitImport(true);
       setImportResult(result);
     } catch (err) {
       if (isSessionRedirectError(err)) {
@@ -985,7 +998,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setImportPreviewing(false);
     }
-  }, [importText]);
+  }, [submitImport]);
 
   // Apply (#9120): explicit second confirmation; sends dryRun=false so the server rejects
   // invalid payloads, skips masked secret sentinels, backs up, and applies atomically.
@@ -994,8 +1007,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setImportError(null);
     setImportSuccess(null);
     try {
-      const payload = parseConfigurationCatalogImportJson(importText);
-      const result = await importConfigurationCatalog(payload, false);
+      const result = await submitImport(false);
       setImportResult(result);
       setImportConfirming(false);
       setImportSuccess(message(ADMIN_MSG.CONFIG_IMPORT_APPLIED, [result.appliedCount]));
@@ -1029,7 +1041,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setImportApplying(false);
     }
-  }, [importText, load, loadFacets]);
+  }, [submitImport, load, loadFacets]);
 
   const rollbackEdit = useCallback(async () => {
     if (!selected?.key || selected.readOnly || writeBusy) {
