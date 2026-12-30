@@ -191,8 +191,8 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
         new SessionRegistration(
             protocol,
             providerId.trim(),
-            subject == null ? null : sha256HexOf(subject),
-            sessionKey == null ? null : sha256HexOf(sessionKey),
+            hashOrNull(subject),
+            hashOrNull(sessionKey),
             StringUtils.trimToNull(userName),
             createdAtEpochMs,
             expiryEpochMs));
@@ -252,8 +252,8 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
         new SessionRevocation(
             protocol,
             providerId.trim(),
-            subject == null ? null : sha256HexOf(subject),
-            sessionKey == null ? null : sha256HexOf(sessionKey),
+            hashOrNull(subject),
+            hashOrNull(sessionKey),
             recordedAtEpochMs,
             expiryEpochMs));
   }
@@ -271,8 +271,8 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
     }
     pruneSessionRevocations(nowMs);
     String provider = providerId.trim();
-    String subjectHash = subject == null ? null : sha256HexOf(subject.trim());
-    String sessionHash = sessionKey == null ? null : sha256HexOf(sessionKey.trim());
+    String subjectHash = hashOrNull(subject);
+    String sessionHash = hashOrNull(sessionKey);
     for (SessionRevocation tombstone : sessionRevocations.values()) {
       if (tombstone.protocol() != protocol
           || tombstone.recordedAtEpochMs() < signInStartedAtEpochMs
@@ -425,5 +425,15 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
 
   private static String sha256HexOf(String token) {
     return IPSSsoStateStore.sha256Hex(token);
+  }
+
+  /**
+   * Hashes a subject/session-key criterion exactly as lookups do: values are trimmed first and
+   * blank is treated as absent ({@code null}), so record and query paths cannot drift apart on
+   * whitespace.
+   */
+  private static String hashOrNull(String value) {
+    String trimmed = StringUtils.trimToNull(value);
+    return trimmed == null ? null : sha256HexOf(trimmed);
   }
 }

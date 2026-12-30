@@ -220,6 +220,11 @@ final class PSSsoSamlSessionRegistry {
         ENTRIES.remove(newEntry.id());
       }
       storeRemoveRegistration(registrationId);
+      try {
+        session.removeAttribute(PSSsoSamlAuthServlet.ATTR_LOGOUT_REGISTRATION);
+      } catch (RuntimeException ignored) {
+        // Session already invalid.
+      }
       return false;
     }
     return true;

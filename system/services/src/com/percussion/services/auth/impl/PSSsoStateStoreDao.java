@@ -332,9 +332,8 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
           row.setRegistrationIdHash(idHash);
           row.setProtocol(protocol.name());
           row.setProviderId(providerId.trim());
-          row.setSubjectHash(subject == null ? null : IPSSsoStateStore.sha256Hex(subject));
-          row.setSessionKeyHash(
-              sessionKey == null ? null : IPSSsoStateStore.sha256Hex(sessionKey));
+          row.setSubjectHash(hashOrNull(subject));
+          row.setSessionKeyHash(hashOrNull(sessionKey));
           row.setUserName(StringUtils.trimToNull(userName));
           row.setCreatedAt(created);
           row.setExpiresAt(new Date(expiryEpochMs));
@@ -428,9 +427,8 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
           row.setRevocationIdHash(IPSSsoStateStore.sha256Hex(UUID.randomUUID().toString()));
           row.setProtocol(protocol.name());
           row.setProviderId(providerId.trim());
-          row.setSubjectHash(subject == null ? null : IPSSsoStateStore.sha256Hex(subject));
-          row.setSessionKeyHash(
-              sessionKey == null ? null : IPSSsoStateStore.sha256Hex(sessionKey));
+          row.setSubjectHash(hashOrNull(subject));
+          row.setSessionKeyHash(hashOrNull(sessionKey));
           row.setRecordedAt(recorded);
           row.setExpiresAt(new Date(expiryEpochMs));
           entityManager.persist(row);
@@ -451,8 +449,8 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
     }
     requireReady();
     String provider = providerId.trim();
-    String subjectHash = subject == null ? null : IPSSsoStateStore.sha256Hex(subject.trim());
-    String sessionHash = sessionKey == null ? null : IPSSsoStateStore.sha256Hex(sessionKey.trim());
+    String subjectHash = hashOrNull(subject);
+    String sessionHash = hashOrNull(sessionKey);
     Boolean revoked =
         writeTransactionTemplate.execute(
             status -> {
@@ -696,6 +694,16 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
       removed++;
     }
     entityManager.flush();
+  }
+
+  /**
+   * Hashes a subject/session-key criterion exactly as lookups do: values are trimmed first and
+   * blank is treated as absent ({@code null}), so record and query paths cannot drift apart on
+   * whitespace.
+   */
+  private static String hashOrNull(String value) {
+    String trimmed = StringUtils.trimToNull(value);
+    return trimmed == null ? null : IPSSsoStateStore.sha256Hex(trimmed);
   }
 
   private void requireReady() {

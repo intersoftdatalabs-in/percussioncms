@@ -332,6 +332,11 @@ final class PSSsoOidcSessionRegistry {
           ENTRIES.remove(newEntry.id());
         }
         storeRemoveRegistration(registrationId);
+        try {
+          session.removeAttribute(PSSsoAuthServlet.ATTR_OIDC_LOGOUT_REGISTRATION);
+        } catch (RuntimeException ignored) {
+          // Session already invalid.
+        }
         return false;
       }
     }
