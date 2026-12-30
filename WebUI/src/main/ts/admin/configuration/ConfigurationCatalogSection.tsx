@@ -45,6 +45,7 @@ import {
 } from "../../api/configcatalog";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
+import { useAdminDialogs } from "../adminDialogs";
 import { ADMIN_MSG } from "../messages";
 import { CatalogAuditPanel } from "./CatalogAuditPanel";
 import { CatalogDetailPanel } from "./CatalogDetailPanel";
@@ -111,6 +112,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [rollingBack, setRollingBack] = useState(false);
   // One-click reset to the shipped default (#9481): same shared write lock as save/rollback.
   const [resetting, setResetting] = useState(false);
+  // In-app reset confirmation (#9560): replaces the sole native confirm call
+  // in WebUI/src/main/ts with the shared Admin dialog (Escape/Cancel abort,
+  // focus trapped, initial focus on Cancel) — same pattern as TaskLogsSection.
+  const dialogs = useAdminDialogs("config-reset-confirm");
   // Backup history / diff panel (#9121): snapshots of the selected key's source file.
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyEntries, setHistoryEntries] = useState<ConfigurationCatalogHistoryEntry[]>([]);
@@ -1084,7 +1089,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
 
   // One-click reset to the shipped catalog default (#9481): the server backs up the prior
   // file first (so the reset can be undone by rolling back) and audits it as RESET. A
-  // confirmation prompt is shown before resetting a modified value; the button is disabled
+  // in-app confirmation dialog is shown before resetting a modified value; the button is disabled
   // for read-only or unmodified entries, so the prompt guards every reachable invocation.
   const resetEdit = useCallback(async () => {
     if (!selected?.key || selected.readOnly || selected.modifiedFromDefault !== true || writeBusy) {
@@ -1092,7 +1097,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
     const inspectedKey = selected.key;
     if (
-      !window.confirm(message(ADMIN_MSG.CONFIG_RESET_CONFIRM, [inspectedKey]))
+      !(await dialogs.confirm(message(ADMIN_MSG.CONFIG_RESET_CONFIRM, [inspectedKey])))
     ) {
       return;
     }
@@ -1128,6 +1133,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     historyOpen,
     loadHistoryFor,
     writeBusy,
+    dialogs.confirm,
   ]);
 
   // Targeted rollback to one history snapshot (#9121): the server takes a safety backup of
@@ -1265,6 +1271,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         <p role="alert" data-testid="config-catalog-forbidden" style={{ color: "#b91c1c" }}>
           {message(ADMIN_MSG.CONFIG_FORBIDDEN)}
         </p>
+        {dialogs.element}
       </div>
     );
   }
@@ -1284,6 +1291,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       <p style={{ color: "#475569", margin: "0 0 12px" }}>
         {message(ADMIN_MSG.CONFIG_DESCRIPTION)}
       </p>
+      {dialogs.element}
 
       {pendingRestartKeys.length > 0 && (
         <p

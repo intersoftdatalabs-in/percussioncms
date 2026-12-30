@@ -694,7 +694,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
   });
 
-  it("reset to default confirms first, then restores the shipped default (#9481)", async () => {
+  it("reset to default confirms in-app first, then restores the shipped default (#9481, #9560)", async () => {
     mockedList.mockResolvedValue([PORT]);
     mockedGet.mockResolvedValue(PORT);
     mockedReset.mockResolvedValue({
@@ -703,41 +703,95 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       modifiedFromDefault: false,
       pendingRestart: true,
     });
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
-    render(<ConfigurationCatalogSection />);
-    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
-    await screen.findByTestId("config-detail");
+    const nativeConfirmSpy = vi.spyOn(window, "confirm");
+    try {
+      render(<ConfigurationCatalogSection />);
+      fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+      await screen.findByTestId("config-detail");
 
-    // PORT is modified from default (8080 vs 9992), so reset is enabled.
-    const resetButton = screen.getByTestId("config-reset-button") as HTMLButtonElement;
-    expect(resetButton.disabled).toBe(false);
-    fireEvent.click(resetButton);
+      // PORT is modified from default (8080 vs 9992), so reset is enabled.
+      const resetButton = screen.getByTestId("config-reset-button") as HTMLButtonElement;
+      expect(resetButton.disabled).toBe(false);
+      fireEvent.click(resetButton);
 
-    await waitFor(() =>
-      expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
-    );
-    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("bindPort"));
-    expect(mockedReset).toHaveBeenCalledWith("bindPort");
-    expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Reset to the shipped/);
-    // After the reset the entry is back at its default, so the button disables again.
-    expect((screen.getByTestId("config-reset-button") as HTMLButtonElement).disabled).toBe(true);
-    confirmSpy.mockRestore();
+      // #9560: the shared Admin in-app dialog opens (no native window.confirm).
+      const dialog = await screen.findByTestId("config-reset-confirm");
+      expect(dialog.getAttribute("role")).toBe("dialog");
+      expect(screen.getByTestId("config-reset-confirm-body").textContent).toContain("bindPort");
+      expect(mockedReset).not.toHaveBeenCalled();
+      // Focus lands on Cancel so an accidental Enter cannot confirm; focus
+      // restoration to the opener is owned by ExplorerConfirmDialog.
+      expect(document.activeElement).toBe(screen.getByTestId("config-reset-confirm-cancel"));
+
+      fireEvent.click(screen.getByTestId("config-reset-confirm-ok"));
+
+      await waitFor(() =>
+        expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
+      );
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("config-reset-confirm")).toBeNull();
+      expect(mockedReset).toHaveBeenCalledWith("bindPort");
+      expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Reset to the shipped/);
+      // After the reset the entry is back at its default, so the button disables again.
+      expect((screen.getByTestId("config-reset-button") as HTMLButtonElement).disabled).toBe(true);
+    } finally {
+      nativeConfirmSpy.mockRestore();
+    }
   });
 
-  it("declining the reset confirmation sends no request (#9481)", async () => {
+  it("declining the reset confirmation sends no request (#9481, #9560)", async () => {
     mockedList.mockResolvedValue([PORT]);
     mockedGet.mockResolvedValue(PORT);
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
-    render(<ConfigurationCatalogSection />);
-    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
-    await screen.findByTestId("config-detail");
+    const nativeConfirmSpy = vi.spyOn(window, "confirm");
+    try {
+      render(<ConfigurationCatalogSection />);
+      fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+      await screen.findByTestId("config-detail");
 
-    fireEvent.click(screen.getByTestId("config-reset-button"));
+      fireEvent.click(screen.getByTestId("config-reset-button"));
+      await screen.findByTestId("config-reset-confirm");
+      fireEvent.click(screen.getByTestId("config-reset-confirm-cancel"));
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
-    expect(mockedReset).not.toHaveBeenCalled();
-    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
-    confirmSpy.mockRestore();
+      await waitFor(() =>
+        expect(screen.queryByTestId("config-reset-confirm")).toBeNull(),
+      );
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
+      expect(mockedReset).not.toHaveBeenCalled();
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+    } finally {
+      nativeConfirmSpy.mockRestore();
+    }
+  });
+
+  it("Escape aborts the reset confirmation without calling the reset API (#9560)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    const nativeConfirmSpy = vi.spyOn(window, "confirm");
+    try {
+      render(<ConfigurationCatalogSection />);
+      fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+      await screen.findByTestId("config-detail");
+
+      // Real clicks focus the opener first (jsdom fireEvent.click does not), so
+      // focus it explicitly to exercise the dialog's focus-restoration path.
+      const resetButton = screen.getByTestId("config-reset-button") as HTMLButtonElement;
+      resetButton.focus();
+      fireEvent.click(resetButton);
+      await screen.findByTestId("config-reset-confirm");
+
+      fireEvent.keyDown(window, { key: "Escape" });
+
+      await waitFor(() =>
+        expect(screen.queryByTestId("config-reset-confirm")).toBeNull(),
+      );
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
+      expect(mockedReset).not.toHaveBeenCalled();
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+      // Focus restored to the reset opener after Escape-cancel.
+      expect(document.activeElement).toBe(screen.getByTestId("config-reset-button"));
+    } finally {
+      nativeConfirmSpy.mockRestore();
+    }
   });
 
   it("reset is disabled for unmodified and read-only entries (#9481)", async () => {
@@ -3583,7 +3637,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
   });
 
   it("keeps a reset row in the All view when Modified-only was disabled mid-write (#9482)", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const nativeConfirmSpy = vi.spyOn(window, "confirm");
     const resetDeferred = deferred<typeof PORT>();
     try {
       mockedList.mockResolvedValue([PORT]);
@@ -3601,6 +3655,8 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       );
 
       fireEvent.click(screen.getByTestId("config-reset-button"));
+      fireEvent.click(await screen.findByTestId("config-reset-confirm-ok"));
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
       await waitFor(() => expect(mockedReset).toHaveBeenCalled());
 
       // Disable Modified-only while the reset request is still in flight.
@@ -3625,7 +3681,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
         expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9992"),
       );
     } finally {
-      confirmSpy.mockRestore();
+      nativeConfirmSpy.mockRestore();
     }
   });
 
