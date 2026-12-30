@@ -1,13 +1,13 @@
 ## Summary
 
-Machine analysis found **3** finding(s) (2 suppressed), **0** blocking bug(s). LLM skipped (machine_only_mode)
+Machine analysis found **2** finding(s) (2 suppressed), **0** blocking bug(s). LLM skipped (machine_only_mode)
 
 ## Scope
 
 - Base: origin/main
 - Head: HEAD
-- Files: 22 analyzed
-- In-diff: 1 finding(s); preexisting: 2
+- Files: 23 analyzed
+- In-diff: 0 finding(s); preexisting: 2
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -22,16 +22,7 @@ approve
 
 ## Issues
 
-### Issue 1 -- Severity: suggestion
-
-- File: modules/perc-qa-automation/frontend/tests/admin-sso-idp.spec.js:73 (in-diff)
-- Rule: `secrets.heuristic`
-- Tool: `secrets.heuristic`
-- Description: Possible secret or credential material (line 73)
-- Suggestion: Remove secrets from source; use env, vault, or mkd-secrets.
-- Status: open
-
-> Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
+_No active issues._
 
 ### Suppressed Findings (2)
 
