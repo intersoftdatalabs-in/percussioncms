@@ -432,7 +432,32 @@ public class PSTemplateService implements IPSTemplateService {
       return null;
     }
     return themeService.planRegionCSSRename(
-        theme, detection.getRenames(), detection.getAmbiguousRemovedIds());
+        theme,
+        detection.getRenames(),
+        detection.getAmbiguousRemovedIds(),
+        outerRegionScope(storedTemplate));
+  }
+
+  /**
+   * Outer-most region ids of the stored template (the root region's rendered child regions). The
+   * theme region CSS rules of this template are keyed by these outer ids; scoping the migration to
+   * them leaves rules belonging to other templates sharing the theme untouched.
+   */
+  private static Set<String> outerRegionScope(PSTemplate storedTemplate) {
+    var scope = new LinkedHashSet<String>();
+    if (storedTemplate == null || storedTemplate.getRegionTree() == null) {
+      return scope;
+    }
+    var root = storedTemplate.getRegionTree().getRootRegion();
+    if (root == null || root.getChildren() == null) {
+      return scope;
+    }
+    for (var child : root.getChildren()) {
+      if (child instanceof PSRegion region && isNotBlank(region.getRegionId())) {
+        scope.add(region.getRegionId());
+      }
+    }
+    return scope;
   }
 
   private static String resolveThemeForRegionCssMigration(

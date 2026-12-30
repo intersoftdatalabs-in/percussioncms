@@ -645,7 +645,10 @@ public class PSThemeService implements IPSThemeService {
 
   @Override
   public PSRegionCSSMigration planRegionCSSRename(
-      String theme, Map<String, String> renames, Set<String> ambiguousRemovedIds)
+      String theme,
+      Map<String, String> renames,
+      Set<String> ambiguousRemovedIds,
+      Set<String> outerRegionScope)
       throws PSDataServiceException {
     if (theme == null
         || theme.isBlank()
@@ -664,7 +667,7 @@ public class PSThemeService implements IPSThemeService {
     String persistedOriginal = readRegionCssForMigration(cssFile, theme, "persisted");
     String persistedMigrated =
         migrateRegionCssContent(
-            persistedOriginal, renames, ambiguousRemovedIds, theme, "persisted");
+            persistedOriginal, renames, ambiguousRemovedIds, outerRegionScope, theme, "persisted");
     File cachedFile = getCachedRegionCssFileOrNull(theme);
     String cachedOriginal = null;
     String cachedMigrated = null;
@@ -674,7 +677,8 @@ public class PSThemeService implements IPSThemeService {
         cachedFile = null;
       } else {
         cachedMigrated =
-            migrateRegionCssContent(cachedOriginal, renames, ambiguousRemovedIds, theme, "cached");
+            migrateRegionCssContent(
+                cachedOriginal, renames, ambiguousRemovedIds, outerRegionScope, theme, "cached");
       }
     }
     var persistedChanged =
@@ -712,6 +716,7 @@ public class PSThemeService implements IPSThemeService {
       String content,
       Map<String, String> renames,
       Set<String> ambiguousRemovedIds,
+      Set<String> outerRegionScope,
       String theme,
       String scope)
       throws PSDataServiceException {
@@ -719,7 +724,8 @@ public class PSThemeService implements IPSThemeService {
       return null;
     }
     try {
-      return cssFileService.rewriteContentForRename(content, renames, ambiguousRemovedIds);
+      return cssFileService.rewriteContentForRename(
+          content, renames, ambiguousRemovedIds, outerRegionScope);
     } catch (PSRegionCSSFileService.RegionRenameException e) {
       throw new DataServiceSaveException(
           "Cannot migrate theme '"

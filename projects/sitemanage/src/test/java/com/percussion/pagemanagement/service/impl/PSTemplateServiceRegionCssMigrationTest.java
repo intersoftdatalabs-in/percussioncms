@@ -257,7 +257,7 @@ class PSTemplateServiceRegionCssMigrationTest {
             + regionCss(
                 cssRegion("wrapper", "content", "color", "red !important"),
                 cssRegion("wrapper", "wrapper", "margin", "0"),
-                cssRegion("other", "keep", "padding", "1px")));
+                cssRegion("otherOuter", "content", "padding", "1px")));
 
     service.save(templateTree("wrapperMain", "main-body"), null, null);
 
@@ -267,8 +267,11 @@ class PSTemplateServiceRegionCssMigrationTest {
     assertTrue(migrated.contains("   color: red !important;\n"), migrated);
     assertTrue(migrated.contains("   margin: 0;\n"), migrated);
     assertFalse(migrated.contains("#wrapper.perc-region"), migrated);
-    assertFalse(migrated.contains("#content.perc-region"), migrated);
-    assertTrue(migrated.contains("#other.perc-region #keep.perc-region {"), migrated);
+    assertFalse(migrated.contains("#wrapperMain.perc-region #content.perc-region"), migrated);
+    assertTrue(
+        migrated.contains("#otherOuter.perc-region #content.perc-region {"),
+        "rules for another template's outer region sharing a child id must stay untouched: "
+            + migrated);
     assertTrue(migrated.contains("   padding: 1px;\n"), migrated);
     assertTrue(migrated.startsWith(customRule), migrated);
   }
@@ -331,7 +334,7 @@ class PSTemplateServiceRegionCssMigrationTest {
     when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
     stubTemplateSave();
     String original =
-        regionCss(cssRegion("other", "leaf-a", "color", "red"));
+        regionCss(cssRegion("container", "leaf-a", "color", "red"));
     Files.writeString(regionCssFile, original);
 
     var error =
@@ -352,7 +355,7 @@ class PSTemplateServiceRegionCssMigrationTest {
     stubTemplateSave();
     var migration = PSRegionCSSMigration.changed("MyTheme", "old", "new");
     var mockThemeService = mock(IPSThemeService.class);
-    when(mockThemeService.planRegionCSSRename(eq("MyTheme"), anyMap(), anySet()))
+    when(mockThemeService.planRegionCSSRename(eq("MyTheme"), anyMap(), anySet(), anySet()))
         .thenReturn(migration);
     doThrow(new DataServiceSaveException("simulated css write failure"))
         .when(mockThemeService)

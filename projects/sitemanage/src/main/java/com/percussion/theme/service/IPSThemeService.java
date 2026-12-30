@@ -191,12 +191,18 @@ public interface IPSThemeService
    * @param renames old region id to new region id, never {@code null}.
    * @param ambiguousRemovedIds removed region ids whose rename could not be paired confidently,
    *     never {@code null}.
+   * @param outerRegionScope the stored template's outer region id(s) that scope the migration, so
+   *     rules belonging to other templates sharing the theme are left untouched; {@code null}
+   *     means unscoped.
    * @return the migration plan, never {@code null}.
    * @throws PSDataServiceException when the region CSS cannot be read or parsed safely, references
    *     an ambiguous removed region, or contains a rule that would collide after the rename.
    */
   PSRegionCSSMigration planRegionCSSRename(
-      String theme, Map<String, String> renames, Set<String> ambiguousRemovedIds)
+      String theme,
+      Map<String, String> renames,
+      Set<String> ambiguousRemovedIds,
+      Set<String> outerRegionScope)
       throws PSDataServiceException;
 
   /**

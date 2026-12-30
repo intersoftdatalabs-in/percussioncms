@@ -318,6 +318,59 @@ class PSRegionCSSFileServiceTest {
   }
 
   @Test
+  void rewriteContentForRenameOnlyRewritesRulesInOuterRegionScope() throws Exception {
+    String original =
+        region("outerA", "inner", prop("color", "red")).getAsCSSString()
+            + region("outerB", "inner", prop("color", "blue")).getAsCSSString();
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of("inner", "body"), Set.of(), Set.of("outerA"));
+
+    assertTrue(migrated.contains("#outerA.perc-region #body.perc-region {"), migrated);
+    assertTrue(migrated.contains("#outerB.perc-region #inner.perc-region {"), migrated);
+    assertFalse(migrated.contains("#outerB.perc-region #body.perc-region"), migrated);
+    assertEquals(
+        original,
+        migrated.replace(
+            "#outerA.perc-region #body.perc-region", "#outerA.perc-region #inner.perc-region"));
+  }
+
+  @Test
+  void rewriteContentForRenameIgnoresAmbiguityOutsideOuterRegionScope() throws Exception {
+    String original = region("outerB", "leaf", prop("color", "red")).getAsCSSString();
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of(), Set.of("leaf"), Set.of("outerA"));
+
+    assertEquals(original, migrated);
+  }
+
+  @Test
+  void rewriteContentForRenameEscapesDottedIdsAndRecognizesEscapedFormOnSubsequentRename()
+      throws Exception {
+    String original = region("outer", "inner", prop("color", "red")).getAsCSSString();
+
+    String first =
+        service.rewriteContentForRename(
+            original,
+            Map.of("outer", "new.outer", "inner", "new.inner"),
+            Set.of(),
+            Set.of("outer"));
+
+    assertTrue(first.contains("#new\\.outer.perc-region #new\\.inner.perc-region {"), first);
+    String second =
+        service.rewriteContentForRename(
+            first,
+            Map.of("new.outer", "third.outer", "new.inner", "third.inner"),
+            Set.of(),
+            Set.of("new.outer"));
+    assertTrue(second.contains("#third\\.outer.perc-region #third\\.inner.perc-region {"), second);
+    assertFalse(second.contains("new\\.outer"), second);
+  }
+
+  @Test
   void rewriteContentForRenamePreservesCommentsOtherRulesMediaAndImportantFlags()
       throws Exception {
     String original =

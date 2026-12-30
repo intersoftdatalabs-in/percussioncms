@@ -512,9 +512,11 @@ Choose **Edit layout** to open the editor:
   the rewrite happens only on Save. The save is refused before anything is
   written if the renamed rules would collide with an existing rule for the
   new id or if a removed region's styling cannot be paired confidently with
-  its new id. Coordinate template renames with a review of pages using the
-  template, and be aware that templates sharing a theme also share its
-  `perc/perc_region.css` rules.
+  its new id. Dotted region ids are escaped in CSS selectors so the styling
+  still targets the region. The migration is scoped to this template's outer
+  region, so rules belonging to another outer region in a shared theme's
+  `perc/perc_region.css` are left untouched; coordinate template renames with
+  a review of pages using the template.
 - **Region column spans** — every region has a width span of 1 to 12 columns,
   stored in the template markup as an `hspan_1` … `hspan_12` class on the
   region (for example, sidebar regions commonly use `hspan_2` next to a
