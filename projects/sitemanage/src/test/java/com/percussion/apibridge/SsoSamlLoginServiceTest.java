@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -28,6 +29,7 @@ import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.rest.sso.SsoRoleSyncMode;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoSamlException;
 import com.percussion.services.auth.sso.PSSsoSamlException.ErrorCode;
 import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
@@ -37,6 +39,7 @@ import com.percussion.services.auth.sso.SsoSamlTestSupport;
 import com.percussion.services.auth.sso.SsoSamlTestSupport.KeyMaterial;
 import com.percussion.services.auth.sso.SsoSamlTestSupport.ResponseSpec;
 import com.percussion.services.auth.sso.SsoSamlTestSupport.SignedResponse;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.URLDecoder;
@@ -1866,20 +1869,71 @@ class SsoSamlLoginServiceTest {
   }
 
   @Test
-  void replayCacheFailsClosedAtCapacityInsteadOfEvicting() {
-    // #9363 Codex round 7: at capacity, a new ID is rejected rather than evicting a
-    // live record (the cache is the sole replay guard for unsolicited assertions).
-    SsoSamlLoginService.SamlAssertionReplayCache cache =
-        new SsoSamlLoginService.SamlAssertionReplayCache();
+  void replayStoreFailsClosedAtCapacityInsteadOfEvicting() {
+    // #9363 Codex round 7 (store-backed since #9533): at capacity, a new ID is rejected rather
+    // than evicting a live record (the replay record is the sole replay guard for unsolicited
+    // assertions).
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
     long now = NOW.toEpochMilli();
     long expiry = now + 60_000L;
     for (int i = 0; i < 10_000; i++) {
-      assertFalse(cache.isReplayOrRecord("_assert-capacity-" + i, expiry, now));
+      assertTrue(store.insertAssertionIfAbsent("_assert-capacity-" + i, expiry, now));
     }
-    assertTrue(cache.isReplayOrRecord("_assert-capacity-new", expiry, now));
-    assertTrue(cache.isReplayOrRecord("_assert-capacity-0", expiry, now));
+    assertFalse(store.insertAssertionIfAbsent("_assert-capacity-new", expiry, now));
+    assertFalse(store.insertAssertionIfAbsent("_assert-capacity-0", expiry, now));
     // After expiry, records prune and new IDs are admitted again.
-    assertFalse(cache.isReplayOrRecord("_assert-capacity-new", expiry + 120_000L, expiry + 1));
+    assertTrue(store.insertAssertionIfAbsent("_assert-capacity-new", expiry + 120_000L, expiry + 1));
+  }
+
+  @Test
+  void assertionAcceptedOnOneInstanceIsRejectedOnAnotherSharingTheStore() throws Exception {
+    // #9533 cross-instance replay proof: two service instances (two cluster nodes) over one
+    // shared state store. Instance A accepts the signed assertion; instance B must reject the
+    // identical assertion as a replay even though B never saw it in its own JVM.
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    IPSSsoStateStore sharedStore = new PSInMemorySsoStateStore();
+    SsoSamlLoginService nodeA =
+        new SsoSamlLoginService(
+            adaptor, directory, Clock.fixed(NOW, ZoneOffset.UTC), sharedStore);
+    SsoSamlLoginService nodeB =
+        new SsoSamlLoginService(
+            adaptor, directory, Clock.fixed(NOW, ZoneOffset.UTC), sharedStore);
+    SignedResponse signed = sign(validSpec(REQUEST_ID));
+    PSSsoSamlLoginState pending = pending(NOW.toEpochMilli());
+
+    assertNotNull(nodeA.completeLogin(PROVIDER, signed.base64, pending, BASE_URL));
+
+    PSSsoSamlException replayed =
+        assertThrows(
+            PSSsoSamlException.class,
+            () -> nodeB.completeLogin(PROVIDER, signed.base64, pending, BASE_URL));
+    assertEquals(ErrorCode.REPLAY_DETECTED, replayed.getErrorCode());
+  }
+
+  @Test
+  void assertionReplayStoreFailureFailsClosed() throws Exception {
+    // #9533: when the shared store is unavailable the login must fail closed (typed config
+    // error, no session mapping) rather than admit an assertion of unknown replay status.
+    configure(true, List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    IPSSsoStateStore failingStore =
+        new PSInMemorySsoStateStore() {
+          @Override
+          public boolean insertAssertionIfAbsent(String assertionId, long expiryEpochMs, long nowMs) {
+            throw new IllegalStateException("store unavailable");
+          }
+        };
+    SsoSamlLoginService node =
+        new SsoSamlLoginService(
+            adaptor, directory, Clock.fixed(NOW, ZoneOffset.UTC), failingStore);
+    SignedResponse signed = sign(validSpec(REQUEST_ID));
+
+    PSSsoSamlException failure =
+        assertThrows(
+            PSSsoSamlException.class,
+            () ->
+                node.completeLogin(
+                    PROVIDER, signed.base64, pending(NOW.toEpochMilli()), BASE_URL));
+    assertEquals(ErrorCode.CONFIG_ERROR, failure.getErrorCode());
   }
 
   @Test

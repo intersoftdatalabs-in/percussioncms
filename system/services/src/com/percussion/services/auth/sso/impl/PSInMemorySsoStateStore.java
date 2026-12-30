@@ -1,0 +1,213 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.services.auth.sso.impl;
+
+import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
+import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
+import com.percussion.services.auth.sso.PSSsoLoginState;
+import com.percussion.services.auth.sso.PSSsoSamlLoginState;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import org.apache.commons.lang3.StringUtils;
+
+/**
+ * In-memory {@link IPSSsoStateStore} (#9533): unit-test and single-node fallback implementation.
+ *
+ * <p>Preserves the exact semantics of the legacy JVM-local stores it replaces: the SAML replay
+ * cache (bounded {@link IPSSsoStateStore#MAX_ASSERTION_REPLAY_ENTRIES}, fail-closed at capacity,
+ * expired records pruned on access) and the SAML servlet pending-login map (bounded
+ * {@link IPSSsoStateStore#MAX_PENDING_LOGINS}, oldest evicted, single-use consume that burns the
+ * RelayState on correlation mismatch or expiry). State is per-instance and lost on restart — two
+ * instances sharing one store instance model two cluster nodes over the database-backed store.
+ */
+public class PSInMemorySsoStateStore implements IPSSsoStateStore {
+
+  /** Assertion ID hash -> retention expiry (epoch ms). Insertion-ordered for oldest eviction. */
+  private final Map<String, Long> assertionReplays = new LinkedHashMap<>();
+
+  /** RelayState -> (state, correlation token hash). */
+  private final Map<String, PendingSaml> pendingSaml = new LinkedHashMap<>();
+
+  /** OIDC state value -> pending transaction. */
+  private final Map<String, PSSsoLoginState> pendingOidc = new LinkedHashMap<>();
+
+  private record PendingSaml(PSSsoSamlLoginState state, String correlationHash) {}
+
+  @Override
+  public synchronized boolean insertAssertionIfAbsent(
+      String assertionId, long expiryEpochMs, long nowMs) {
+    if (StringUtils.isBlank(assertionId)) {
+      return false;
+    }
+    pruneAssertionReplays(nowMs);
+    String key = IPSSsoStateStore.sha256Hex(assertionId);
+    Long previous = assertionReplays.get(key);
+    if (previous != null && previous > nowMs) {
+      return false;
+    }
+    if (assertionReplays.size() >= MAX_ASSERTION_REPLAY_ENTRIES) {
+      // Fail closed: never evict an unexpired ID to make room (legacy #9363 semantics).
+      return false;
+    }
+    assertionReplays.put(key, expiryEpochMs);
+    return true;
+  }
+
+  @Override
+  public synchronized void storePendingSaml(PSSsoSamlLoginState state, String correlationToken) {
+    Objects.requireNonNull(state, "state");
+    if (StringUtils.isBlank(state.relayState())) {
+      throw new IllegalArgumentException("SAML pending login relayState is required");
+    }
+    prunePendingSaml(state.createdAtEpochMs());
+    evictOldestPendingSaml();
+    pendingSaml.put(
+        state.relayState(),
+        new PendingSaml(state, correlationToken == null ? null : sha256HexOf(correlationToken)));
+  }
+
+  @Override
+  public synchronized SamlConsumeResult consumePendingSaml(
+      String relayState, String correlationToken, long nowMs) {
+    if (StringUtils.isBlank(relayState)) {
+      return new SamlConsumeResult(SamlConsumeOutcome.NOT_FOUND, null);
+    }
+    // Single-use: remove first so mismatch/expiry also burns the RelayState (legacy behavior).
+    PendingSaml stored = pendingSaml.remove(relayState);
+    if (stored == null) {
+      return new SamlConsumeResult(SamlConsumeOutcome.NOT_FOUND, null);
+    }
+    if (stored.state() == null
+        || !IPSSsoStateStore.constantTimeEquals(relayState, stored.state().relayState())
+        || nowMs - stored.state().createdAtEpochMs() > IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS) {
+      return new SamlConsumeResult(SamlConsumeOutcome.REJECTED, null);
+    }
+    String presentedHash = correlationToken == null ? null : sha256HexOf(correlationToken);
+    if (!IPSSsoStateStore.constantTimeEquals(presentedHash, stored.correlationHash())) {
+      return new SamlConsumeResult(SamlConsumeOutcome.REJECTED, null);
+    }
+    return new SamlConsumeResult(SamlConsumeOutcome.FOUND, stored.state());
+  }
+
+  @Override
+  public synchronized void storePendingOidc(PSSsoLoginState state) {
+    Objects.requireNonNull(state, "state");
+    if (StringUtils.isBlank(state.state())) {
+      throw new IllegalArgumentException("OIDC pending login state is required");
+    }
+    prunePendingOidc(state.createdAtEpochMs());
+    evictOldestPendingOidc(state.state());
+    pendingOidc.put(state.state(), state);
+  }
+
+  @Override
+  public synchronized Optional<PSSsoLoginState> consumePendingOidc(
+      String stateValue, long nowMs) {
+    if (StringUtils.isBlank(stateValue)) {
+      return Optional.empty();
+    }
+    PSSsoLoginState stored = pendingOidc.remove(stateValue);
+    if (stored == null || !IPSSsoStateStore.constantTimeEquals(stateValue, stored.state())) {
+      return Optional.empty();
+    }
+    if (nowMs - stored.createdAtEpochMs() > IPSSsoOidcLoginService.STATE_TTL_MILLIS) {
+      return Optional.empty();
+    }
+    return Optional.of(stored);
+  }
+
+  @Override
+  public synchronized void pruneExpired(long nowMs) {
+    pruneAssertionReplays(nowMs);
+    prunePendingSaml(nowMs);
+    prunePendingOidc(nowMs);
+  }
+
+  @Override
+  public synchronized int assertionReplayCount() {
+    return assertionReplays.size();
+  }
+
+  @Override
+  public synchronized int pendingSamlCount() {
+    return pendingSaml.size();
+  }
+
+  @Override
+  public synchronized int pendingOidcCount() {
+    return pendingOidc.size();
+  }
+
+  /** Test/support hook mirroring the legacy cache {@code clear()}. */
+  public synchronized void clear() {
+    assertionReplays.clear();
+    pendingSaml.clear();
+    pendingOidc.clear();
+  }
+
+  private void pruneAssertionReplays(long nowMs) {
+    assertionReplays.entrySet().removeIf(entry -> entry.getValue() <= nowMs);
+  }
+
+  private void prunePendingSaml(long nowMs) {
+    pendingSaml
+        .entrySet()
+        .removeIf(
+            entry ->
+                entry.getValue() == null
+                    || entry.getValue().state() == null
+                    || nowMs - entry.getValue().state().createdAtEpochMs()
+                        > IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS);
+  }
+
+  private void prunePendingOidc(long nowMs) {
+    pendingOidc
+        .entrySet()
+        .removeIf(
+            entry ->
+                entry.getValue() == null
+                    || nowMs - entry.getValue().createdAtEpochMs()
+                        > IPSSsoOidcLoginService.STATE_TTL_MILLIS);
+  }
+
+  private void evictOldestPendingSaml() {
+    Iterator<String> it = pendingSaml.keySet().iterator();
+    if (pendingSaml.size() >= MAX_PENDING_LOGINS && it.hasNext()) {
+      pendingSaml.remove(it.next());
+    }
+  }
+
+  private void evictOldestPendingOidc(String incomingState) {
+    Iterator<String> it = pendingOidc.keySet().iterator();
+    while (pendingOidc.size() >= MAX_PENDING_LOGINS && it.hasNext()) {
+      String oldest = it.next();
+      if (!oldest.equals(incomingState)) {
+        pendingOidc.remove(oldest);
+        break;
+      }
+    }
+  }
+
+  private static String sha256HexOf(String token) {
+    return IPSSsoStateStore.sha256Hex(token);
+  }
+}

@@ -37,8 +37,10 @@ import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
 import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.services.security.PSJaasUtils;
 import com.percussion.services.security.PSServletRequestWrapper;
 import com.percussion.system.utils.IPSHtmlParameters;
@@ -53,10 +55,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import javax.security.auth.Subject;
 import javax.security.auth.login.LoginException;
 import org.apache.commons.lang3.StringUtils;
@@ -79,16 +78,17 @@ import org.apache.logging.log4j.Logger;
  *       LogoutRequest in {@code SsoSingleLogoutService})
  * </ul>
  *
- * <p>Pending login state is held server-side keyed by the single-use RelayState so the ACS POST
- * works even when the browser's session cookie is withheld on a cross-site POST. Every rejection
- * redirects to the login page with a fixed, user-safe error message and issues no CMS session.
+ * <p>Pending login state is held server-side keyed by the single-use RelayState in the shared SSO
+ * state store (#9533, database-backed in production) so the ACS POST works even when the browser's
+ * session cookie is withheld on a cross-site POST and even when it lands on another cluster node.
+ * Every rejection redirects to the login page with a fixed, user-safe error message and issues no CMS session.
  */
 public class PSSsoSamlAuthServlet extends HttpServlet {
 
   private static final long serialVersionUID = 1L;
   private static final Logger log = LogManager.getLogger(PSSsoSamlAuthServlet.class);
 
-  static final int MAX_PENDING_LOGINS = 1024;
+  static final int MAX_PENDING_LOGINS = IPSSsoStateStore.MAX_PENDING_LOGINS;
   private static final int MAX_PATH_LENGTH = 256;
   private static final long MAX_ACS_BODY_BYTES = 1024L * 1024L;
   static final String CORRELATION_COOKIE = "PERC_SAML_CORRELATION";
@@ -162,18 +162,11 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
   private final transient SessionFinalizer sessionFinalizer;
   private final transient PolicyEvaluator policyEvaluator;
   private final transient MfaChallengeStarter mfaChallengeStarter;
-  private final transient Map<String, PendingLogin> pendingLogins = new ConcurrentHashMap<>();
-
-  /** Browser-bound pending login: state plus the correlation cookie token minted at login start. */
-  private static final class PendingLogin {
-    private final PSSsoSamlLoginState state;
-    private final String correlationToken;
-
-    private PendingLogin(PSSsoSamlLoginState state, String correlationToken) {
-      this.state = state;
-      this.correlationToken = correlationToken;
-    }
-  }
+  // Pending SAML logins live in the shared SSO state store (#9533) instead of a JVM-local map so
+  // an ACS callback landing on another cluster node (no sticky session) still finds its pending
+  // login. Production construction swaps in the database-backed store; tests keep the
+  // per-instance in-memory fallback unless a shared store is injected.
+  private transient IPSSsoStateStore stateStore = new PSInMemorySsoStateStore();
 
   /** Production constructor: resolves the service bean lazily from the Spring context. */
   public PSSsoSamlAuthServlet() {
@@ -184,6 +177,23 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
             PSSecurityFilter.evaluateInteractivePolicy(
                 new PSServletRequestWrapper(req, sub), userName, true),
         PSSecurityFilter::beginMfaLoginChallenge);
+    try {
+      IPSSsoStateStore resolved = PSAuthServiceLocator.getSsoStateStore();
+      if (resolved != null) {
+        this.stateStore = resolved;
+      }
+    } catch (RuntimeException e) {
+      log.debug(
+          "SSO state store bean unavailable; keeping in-memory pending-login fallback: {}",
+          e.getMessage());
+    }
+  }
+
+  /** Package-visible for tests that model two nodes sharing one store (#9533). */
+  void setStateStore(IPSSsoStateStore stateStore) {
+    if (stateStore != null) {
+      this.stateStore = stateStore;
+    }
   }
 
   /** Package-visible constructor for isolated unit tests. */
@@ -392,25 +402,30 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
       return;
     }
     String relayState = request.getParameter("RelayState");
-    PendingLogin pendingLogin = takePendingLogin(relayState);
+    // Single-use consume in the shared store (#9533): the correlation cookie is verified inside
+    // the consume (login CSRF protection — the ACS POST must originate from the browser that
+    // started this pending login, proven by the dedicated SameSite=None correlation cookie; this
+    // works even when a cross-site IdP POST omits the normal session cookie, and on any cluster
+    // node). A mismatch burns the pending record exactly like the legacy JVM-local map.
+    IPSSsoStateStore.SamlConsumeResult consumed =
+        takePendingLogin(relayState, readCorrelationCookie(request));
+    if (consumed.outcome() == IPSSsoStateStore.SamlConsumeOutcome.REJECTED) {
+      // A pending login existed but expired or the correlation cookie did not match: reject
+      // outright (legacy behavior) — never fall through to unsolicited completion.
+      log.debug(
+          "SAML ACS callback rejected: pending login expired or correlation cookie mismatch");
+      redirectLoginError(request, response, MSG_INVALID_STATE);
+      return;
+    }
     // IdP-initiated completion (#9363): when no pending login matches this RelayState, the
     // callback may be an unsolicited IdP POST. The servlet does not decide acceptance — it
     // forwards a null pending state and the login service fails closed unless the provider
     // explicitly opted in via allowIdpInitiated (and then still requires empty InResponseTo
     // correlation plus every signature/Conditions/replay check). A matched pending login
-    // keeps the correlation-cookie and provider checks below unchanged, so an SP-initiated
+    // keeps the provider check below unchanged, so an SP-initiated
     // handshake can never fall through to the unsolicited path.
-    PSSsoSamlLoginState pending = pendingLogin == null ? null : pendingLogin.state;
-    if (pendingLogin != null) {
-      String correlationCookie = readCorrelationCookie(request);
-      if (!constantTimeEquals(correlationCookie, pendingLogin.correlationToken)) {
-        // Login CSRF protection: the ACS POST must originate from the browser that started
-        // this pending login, proven by the dedicated SameSite=None correlation cookie. This
-        // works even when a cross-site IdP POST omits the normal session cookie.
-        log.debug("SAML ACS callback rejected: missing or mismatched browser correlation cookie");
-        redirectLoginError(request, response, MSG_INVALID_STATE);
-        return;
-      }
+    PSSsoSamlLoginState pending = consumed.state();
+    if (pending != null) {
       if (!constantTimeEquals(providerId, pending.providerId())) {
         log.debug("SAML ACS callback rejected: provider mismatch for RelayState");
         redirectLoginError(request, response, MSG_INVALID_STATE);
@@ -994,14 +1009,6 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         || !RELAY_STATE_PATTERN.matcher(state.relayState()).matches()) {
       throw new IllegalStateException("SAML login state is malformed");
     }
-    long now = System.currentTimeMillis();
-    pruneExpired(now);
-    if (pendingLogins.size() >= MAX_PENDING_LOGINS) {
-      Iterator<String> it = pendingLogins.keySet().iterator();
-      if (it.hasNext()) {
-        pendingLogins.remove(it.next());
-      }
-    }
     // Reuse the browser's existing correlation token across concurrent sign-in attempts
     // (tabs/providers): overwriting it would invalidate an earlier in-flight handshake.
     String correlationToken = existingValidCorrelationCookie(request);
@@ -1010,27 +1017,28 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
       RANDOM.nextBytes(tokenBytes);
       correlationToken = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
     }
-    pendingLogins.put(state.relayState(), new PendingLogin(state, correlationToken));
+    // Shared store (#9533): prune/bound/evict semantics live in the store implementation; the
+    // correlation token is hashed at rest and verified during the single-use consume.
+    stateStore.storePendingSaml(state, correlationToken);
     setCorrelationCookie(request, response, correlationToken);
   }
 
-  private PendingLogin takePendingLogin(String relayState) {
+  private IPSSsoStateStore.SamlConsumeResult takePendingLogin(
+      String relayState, String correlationCookie) {
     if (relayState == null || !RELAY_STATE_PATTERN.matcher(relayState).matches()) {
-      return null;
+      return new IPSSsoStateStore.SamlConsumeResult(
+          IPSSsoStateStore.SamlConsumeOutcome.NOT_FOUND, null);
     }
-    PendingLogin stored = pendingLogins.remove(relayState);
-    if (stored == null || stored.state == null) {
-      return null;
+    try {
+      return stateStore.consumePendingSaml(
+          relayState, correlationCookie, System.currentTimeMillis());
+    } catch (RuntimeException e) {
+      // Fail closed: a store outage rejects the callback as an invalid state instead of
+      // falling through to unsolicited completion or issuing a session.
+      log.error("SSO state store unavailable during SAML pending-login consume", e);
+      return new IPSSsoStateStore.SamlConsumeResult(
+          IPSSsoStateStore.SamlConsumeOutcome.REJECTED, null);
     }
-    if (!constantTimeEquals(relayState, stored.state.relayState())) {
-      return null;
-    }
-    long now = System.currentTimeMillis();
-    if (now - stored.state.createdAtEpochMs()
-        > IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS) {
-      return null;
-    }
-    return stored;
   }
 
   private static void setCorrelationCookie(
@@ -1072,19 +1080,8 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     return null;
   }
 
-  private void pruneExpired(long now) {
-    long ttl = IPSSsoSamlLoginService.LOGIN_STATE_TTL_MILLIS;
-    pendingLogins
-        .entrySet()
-        .removeIf(
-            entry ->
-                entry.getValue() == null
-                    || entry.getValue().state == null
-                    || now - entry.getValue().state.createdAtEpochMs() > ttl);
-  }
-
   int pendingLoginCount() {
-    return pendingLogins.size();
+    return stateStore.pendingSamlCount();
   }
 
   private static boolean constantTimeEquals(String left, String right) {

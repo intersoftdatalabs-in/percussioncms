@@ -31,6 +31,7 @@ import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoLoginPolicyService;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.token.IPSAuthTokenService;
 
 /** Service locator for authentication, MFA, mail, and readiness Spring beans. */
@@ -124,5 +125,13 @@ public final class PSAuthServiceLocator extends PSBaseServiceLocator {
   public static IPSSsoSingleLogoutService getSsoSingleLogoutService()
       throws PSMissingBeanConfigurationException {
     return (IPSSsoSingleLogoutService) getBean("sys_ssoSingleLogoutService");
+  }
+
+  /**
+   * Shared SSO state store (#9533): database-backed SAML assertion replay records and pending
+   * login transactions shared across cluster nodes ({@code PSSsoStateStoreDao}).
+   */
+  public static IPSSsoStateStore getSsoStateStore() throws PSMissingBeanConfigurationException {
+    return (IPSSsoStateStore) getBean("sys_ssoStateStore");
   }
 }

@@ -24,12 +24,14 @@ import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoSamlException;
 import com.percussion.services.auth.sso.PSSsoSamlException.ErrorCode;
 import com.percussion.services.auth.sso.PSSsoSamlLoginResult;
 import com.percussion.services.auth.sso.PSSsoSamlLoginStart;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
 import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.system.utils.PSSiteManageBean;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -170,7 +172,11 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   private final transient SsoSamlRoleDirectory directory;
   private transient IPSSsoAccountLinkService accountLinkService;
   private final transient Clock clock;
-  private final transient SamlAssertionReplayCache replayCache;
+  // Shared SSO state store (#9533): assertion replay records live here instead of a JVM-local
+  // map so an assertion accepted on one node is rejected on every node and after restart. The
+  // production Spring wiring injects the database-backed store; tests and contexts without the
+  // store bean fall back to a per-instance in-memory store.
+  private transient IPSSsoStateStore stateStore;
 
   @Autowired
   public SsoSamlLoginService(SsoIdpConfigAdaptor configAdaptor) {
@@ -178,20 +184,20 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
         configAdaptor,
         new PsSsoSamlRoleDirectory(),
         Clock.systemUTC(),
-        new SamlAssertionReplayCache());
+        new PSInMemorySsoStateStore());
   }
 
   /** Package-visible constructor for isolated tests (fake role directory, fixed clock). */
   SsoSamlLoginService(
       SsoIdpConfigAdaptor configAdaptor, SsoSamlRoleDirectory directory, Clock clock) {
-    this(configAdaptor, directory, clock, new SamlAssertionReplayCache());
+    this(configAdaptor, directory, clock, new PSInMemorySsoStateStore());
   }
 
   SsoSamlLoginService(
       SsoIdpConfigAdaptor configAdaptor,
       SsoSamlRoleDirectory directory,
       Clock clock,
-      SamlAssertionReplayCache replayCache) {
+      IPSSsoStateStore stateStore) {
     if (configAdaptor == null) {
       throw new IllegalArgumentException("configAdaptor may not be null");
     }
@@ -201,7 +207,19 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     this.configAdaptor = configAdaptor;
     this.directory = directory;
     this.clock = clock != null ? clock : Clock.systemUTC();
-    this.replayCache = replayCache != null ? replayCache : new SamlAssertionReplayCache();
+    this.stateStore = stateStore != null ? stateStore : new PSInMemorySsoStateStore();
+  }
+
+  /**
+   * Shared state store (#9533), injected by Spring; {@code null} keeps the current store. The
+   * database-backed {@code sys_ssoStateStore} bean is the production default so SAML replay
+   * protection is cluster-wide and survives restarts.
+   */
+  @Autowired(required = false)
+  public void setSsoStateStore(IPSSsoStateStore stateStore) {
+    if (stateStore != null) {
+      this.stateStore = stateStore;
+    }
   }
 
   /** Linking store (#8981), injected by Spring; {@code null} disables linking/reresolution. */
@@ -480,7 +498,17 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
     long cappedExpiry = expiryMs;
     String assertionId = requireAssertionId(assertion);
-    if (replayCache.isReplayOrRecord(assertionId, cappedExpiry, nowMs)) {
+    boolean recorded;
+    try {
+      recorded = stateStore.insertAssertionIfAbsent(assertionId, cappedExpiry, nowMs);
+    } catch (RuntimeException e) {
+      // Fail closed (#9533): a shared-store outage must never admit an assertion whose replay
+      // status is unknown. The assertion ID is not logged (account-identifying IdP data).
+      log.error("SSO state store unavailable during SAML replay check; rejecting assertion", e);
+      throw new PSSsoSamlException(
+          ErrorCode.CONFIG_ERROR, "SAML Assertion replay check is unavailable", e);
+    }
+    if (!recorded) {
       throw new PSSsoSamlException(ErrorCode.REPLAY_DETECTED, "SAML Assertion was replayed");
     }
 
@@ -1947,36 +1975,5 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     byte[] buf = new byte[bytes];
     RANDOM.nextBytes(buf);
     return Base64.getUrlEncoder().withoutPadding().encodeToString(buf);
-  }
-
-  /**
-   * Bounded single-use assertion ID replay cache (#8980). Entries expire at the assertion's
-   * NotOnOrAfter plus skew; max size caps memory under attack.
-   */
-  static final class SamlAssertionReplayCache {
-
-    private static final int MAX_ENTRIES = 10_000;
-    private final Map<String, Long> seen = new LinkedHashMap<>();
-
-    synchronized boolean isReplayOrRecord(String assertionId, long expiryEpochMs, long nowMs) {
-      seen.entrySet().removeIf(entry -> entry.getValue() <= nowMs);
-      Long previous = seen.get(assertionId);
-      if (previous != null && previous > nowMs) {
-        return true;
-      }
-      if (seen.size() >= MAX_ENTRIES) {
-        // Fail closed (#9363 Codex round 7): never evict an unexpired ID to make room.
-        // For IdP-initiated assertions this cache is the sole replay guard, so admitting
-        // a new assertion by forgetting a live one would reopen replay within its
-        // validity window. Capacity pressure rejects the new assertion instead.
-        return true;
-      }
-      seen.put(assertionId, expiryEpochMs);
-      return false;
-    }
-
-    synchronized void clear() {
-      seen.clear();
-    }
   }
 }
