@@ -439,31 +439,28 @@ public class PSTemplateService implements IPSTemplateService {
     if (plan == null || !plan.isChanged()) {
       return plan;
     }
-    rejectSharedThemeRegionRename(theme, detection.getRenames(), storedTemplate, toSave);
+    rejectSharedThemeRegionRename(theme, plan, toSave);
     return plan;
   }
 
   /**
-   * Rejects a rename migration when the moved CSS selectors (old or new) also apply to another
-   * template using the same theme — including selectors matched through nested ancestor regions of
-   * the other template — because the migration would remove styling from that template or leak
-   * migrated styling onto it. Fails before writing anything and names the conflicting templates.
+   * Rejects a rename migration when the concrete migrated CSS selectors (old or new) also apply to
+   * another template using the same theme — including selectors matched through nested ancestor
+   * regions of the other template — because the migration would remove styling from that template
+   * or leak migrated styling onto it. Fails before writing anything and names the conflicts.
    */
   private void rejectSharedThemeRegionRename(
-      String theme, Map<String, String> renames, PSTemplate storedTemplate, PSTemplate toSave)
+      String theme, PSRegionCSSMigration plan, PSTemplate toSave)
       throws PSDataServiceException {
-    if (renames == null
-        || renames.isEmpty()
-        || storedTemplate == null
-        || storedTemplate.getRegionTree() == null) {
-      return;
-    }
-    var affected = affectedSelectorKeys(storedTemplate, renames);
-    if (affected.oldKeys().isEmpty() && affected.newKeys().isEmpty()) {
+    if (plan == null
+        || (!plan.isChanged())
+        || (plan.getAffectedOldRuleKeys().isEmpty() && plan.getAffectedNewRuleKeys().isEmpty())) {
       return;
     }
     var savedId = toSave == null ? null : toSave.getId();
-    var conflicts = findSharedThemeConflicts(theme, affected, savedId);
+    var conflicts =
+        findSharedThemeConflicts(
+            theme, plan.getAffectedOldRuleKeys(), plan.getAffectedNewRuleKeys(), savedId);
     if (conflicts.isEmpty()) {
       return;
     }
@@ -478,59 +475,8 @@ public class PSTemplateService implements IPSTemplateService {
             + " theme, or rename the region back, then save again.");
   }
 
-  private record AffectedSelectorKeys(Set<String> oldKeys, Set<String> newKeys) {}
-
-  private static AffectedSelectorKeys affectedSelectorKeys(
-      PSTemplate storedTemplate, Map<String, String> renames) {
-    var oldKeys = new LinkedHashSet<String>();
-    var newKeys = new LinkedHashSet<String>();
-    var scope = outerRegionScope(storedTemplate);
-    if (scope.isEmpty() || storedTemplate.getRegionTree() == null) {
-      return new AffectedSelectorKeys(oldKeys, newKeys);
-    }
-    var root = storedTemplate.getRegionTree().getRootRegion();
-    if (root == null || root.getChildren() == null) {
-      return new AffectedSelectorKeys(oldKeys, newKeys);
-    }
-    var migratedKeys = new LinkedHashSet<String>();
-    for (var child : root.getChildren()) {
-      if (child instanceof PSRegion outerRegion
-          && isNotBlank(outerRegion.getRegionId())
-          && scope.contains(outerRegion.getRegionId())) {
-        collectScopedRuleKeys(outerRegion, outerRegion.getRegionId(), migratedKeys);
-      }
-    }
-    for (var key : migratedKeys) {
-      var separator = key.indexOf('\u0000');
-      var outer = key.substring(0, separator);
-      var region = key.substring(separator + 1);
-      if (!renames.containsKey(outer) && !renames.containsKey(region)) {
-        continue;
-      }
-      oldKeys.add(key);
-      newKeys.add(
-          selectorRuleKey(
-              renames.getOrDefault(outer, outer), renames.getOrDefault(region, region)));
-    }
-    return new AffectedSelectorKeys(oldKeys, newKeys);
-  }
-
-  private static void collectScopedRuleKeys(
-      PSRegion region, String outerId, Set<String> keys) {
-    if (isNotBlank(region.getRegionId())) {
-      keys.add(selectorRuleKey(outerId, region.getRegionId()));
-    }
-    if (region.getChildren() != null) {
-      for (var child : region.getChildren()) {
-        if (child instanceof PSRegion childRegion) {
-          collectScopedRuleKeys(childRegion, outerId, keys);
-        }
-      }
-    }
-  }
-
   private List<String> findSharedThemeConflicts(
-      String theme, AffectedSelectorKeys affected, String savedId)
+      String theme, Set<String> oldRuleKeys, Set<String> newRuleKeys, String savedId)
       throws PSDataServiceException {
     var templates = loadUserTemplatesForThemeCheck(theme);
     if (templates.isEmpty()) {
@@ -549,40 +495,41 @@ public class PSTemplateService implements IPSTemplateService {
       if (!StringUtils.equals(other.getTheme(), theme)) {
         continue;
       }
-      var otherKeys = applicableSelectorKeys(other);
       var sharedOld = new LinkedHashSet<String>();
-      for (var key : otherKeys) {
-        if (affected.oldKeys().contains(key)) {
+      var sharedNew = new LinkedHashSet<String>();
+      for (var key : applicableSelectorKeys(other)) {
+        if (oldRuleKeys.contains(key)) {
           sharedOld.add(describeSelectorKey(key));
         }
-      }
-      var sharedNew = new LinkedHashSet<String>();
-      for (var key : otherKeys) {
-        if (affected.newKeys().contains(key)) {
+        if (newRuleKeys.contains(key)) {
           sharedNew.add(describeSelectorKey(key));
         }
       }
       if (!sharedOld.isEmpty() || !sharedNew.isEmpty()) {
-        var detail = new StringBuilder();
-        if (!sharedOld.isEmpty()) {
-          detail.append("still matches old selector(s) ").append(sharedOld);
-        }
-        if (!sharedNew.isEmpty()) {
-          if (detail.length() > 0) {
-            detail.append(" and ");
-          }
-          detail.append("also matches migrated selector(s) ").append(sharedNew);
-        }
         conflicts.add(
             "template '"
                 + StringUtils.defaultString(other.getName(), otherId)
                 + "' ("
                 + otherId
                 + ") "
-                + detail);
+                + describeSharedSelectors(sharedOld, sharedNew));
       }
     }
     return conflicts;
+  }
+
+  private static String describeSharedSelectors(Set<String> sharedOld, Set<String> sharedNew) {
+    var detail = new StringBuilder();
+    if (!sharedOld.isEmpty()) {
+      detail.append("still matches old selector(s) ").append(sharedOld);
+    }
+    if (!sharedNew.isEmpty()) {
+      if (detail.length() > 0) {
+        detail.append(" and ");
+      }
+      detail.append("also matches migrated selector(s) ").append(sharedNew);
+    }
+    return detail.toString();
   }
 
   private List<PSTemplate> loadUserTemplatesForThemeCheck(String theme)

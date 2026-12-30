@@ -452,6 +452,26 @@ class PSTemplateServiceRegionCssMigrationTest {
   }
 
   @Test
+  void sharedThemeTemplateSharingOuterWithoutAffectedDescendantAllowsRename() throws Exception {
+    var stored = templateTree("wrapper", "content");
+    var other = templateTree("wrapper", "otherChild");
+    other.setId("tpl-2");
+    other.setName("qa.other.tpl");
+    when(templateDao.find("tpl-1")).thenReturn(stored);
+    when(templateDao.findAll()).thenReturn(List.of(other));
+    when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
+    stubTemplateSave();
+    Files.writeString(
+        regionCssFile, regionCss(cssRegion("wrapper", "content", "color", "red")));
+
+    service.save(templateTree("wrapper", "main-body"), null, null);
+
+    verify(templateDao, times(1)).save(any(PSTemplate.class), any());
+    String migrated = Files.readString(regionCssFile);
+    assertTrue(migrated.contains("#wrapper.perc-region #main-body.perc-region {"), migrated);
+  }
+
+  @Test
   void regionCssCollisionRejectsSaveBeforeAnyWrite() throws Exception {
     var stored = templateTree("wrapper", "content");
     when(templateDao.find("tpl-1")).thenReturn(stored);

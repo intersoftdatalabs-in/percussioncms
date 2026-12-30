@@ -19,7 +19,9 @@ package com.percussion.theme.data;
 import java.io.Serializable;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Planned migration of a theme's region CSS files for a template region rename (issue #9584).
@@ -41,6 +43,8 @@ public final class PSRegionCSSMigration implements Serializable {
   private final String cachedOriginalContent;
   private final String cachedMigratedContent;
   private final Map<String, String> renames;
+  private final Set<String> affectedOldRuleKeys;
+  private final Set<String> affectedNewRuleKeys;
 
   private PSRegionCSSMigration(
       String theme,
@@ -49,7 +53,9 @@ public final class PSRegionCSSMigration implements Serializable {
       String migratedContent,
       String cachedOriginalContent,
       String cachedMigratedContent,
-      Map<String, String> renames) {
+      Map<String, String> renames,
+      Set<String> affectedOldRuleKeys,
+      Set<String> affectedNewRuleKeys) {
     this.theme = theme;
     this.templateId = templateId;
     this.originalContent = originalContent;
@@ -60,11 +66,45 @@ public final class PSRegionCSSMigration implements Serializable {
         renames == null
             ? Map.of()
             : Collections.unmodifiableMap(new LinkedHashMap<>(renames));
+    this.affectedOldRuleKeys =
+        affectedOldRuleKeys == null
+            ? Set.of()
+            : Collections.unmodifiableSet(new LinkedHashSet<>(affectedOldRuleKeys));
+    this.affectedNewRuleKeys =
+        affectedNewRuleKeys == null
+            ? Set.of()
+            : Collections.unmodifiableSet(new LinkedHashSet<>(affectedNewRuleKeys));
+  }
+
+  /** Returns a copy of this plan carrying the concrete rule keys migrated from/to. */
+  public PSRegionCSSMigration withAffectedRuleKeys(
+      Set<String> oldRuleKeys, Set<String> newRuleKeys) {
+    return new PSRegionCSSMigration(
+        theme,
+        templateId,
+        originalContent,
+        migratedContent,
+        cachedOriginalContent,
+        cachedMigratedContent,
+        renames,
+        oldRuleKeys,
+        newRuleKeys);
+  }
+
+  /** Concrete {@code outer\0region} rule keys that existed before the migration. */
+  public Set<String> getAffectedOldRuleKeys() {
+    return affectedOldRuleKeys;
+  }
+
+  /** Concrete {@code outer\0region} rule keys produced by the migration. */
+  public Set<String> getAffectedNewRuleKeys() {
+    return affectedNewRuleKeys;
   }
 
   /** Creates a plan for a theme whose region CSS needs no migration. */
   public static PSRegionCSSMigration unchanged(String theme) {
-    return new PSRegionCSSMigration(theme, null, null, null, null, null, Map.of());
+    return new PSRegionCSSMigration(
+        theme, null, null, null, null, null, Map.of(), null, null);
   }
 
   /** Creates a plan carrying the original and migrated content of the theme's persisted CSS. */
@@ -96,7 +136,7 @@ public final class PSRegionCSSMigration implements Serializable {
       throw new IllegalArgumentException("region CSS content must not be null");
     }
     return new PSRegionCSSMigration(
-        theme, templateId, originalContent, migratedContent, null, null, renames);
+        theme, templateId, originalContent, migratedContent, null, null, renames, null, null);
   }
 
   /**
@@ -160,7 +200,9 @@ public final class PSRegionCSSMigration implements Serializable {
         migratedContent,
         cachedOriginalContent,
         cachedMigratedContent,
-        renames);
+        renames,
+        null,
+        null);
   }
 
   /** Owning template id when known, may be {@code null} for legacy plans. */

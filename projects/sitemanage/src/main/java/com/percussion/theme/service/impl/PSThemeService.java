@@ -1135,18 +1135,61 @@ public class PSThemeService implements IPSThemeService {
       return PSRegionCSSMigration.unchanged(theme);
     }
     var renameMap = renames == null ? Map.<String, String>of() : renames;
-    if (cachedFile != null) {
-      return PSRegionCSSMigration.changedWithCached(
-          theme,
-          templateId,
-          persistedOriginal,
-          persistedMigrated,
-          cachedOriginal,
-          cachedMigrated,
-          renameMap);
+    var oldRuleKeys = new LinkedHashSet<String>();
+    var newRuleKeys = new LinkedHashSet<String>();
+    collectAffectedRuleKeys(
+        persistedOriginal, renameMap, outerRegionScope, oldRuleKeys, newRuleKeys);
+    collectAffectedRuleKeys(
+        cachedOriginal,
+        renameMap,
+        expandedOuterScope(outerRegionScope, renameMap),
+        oldRuleKeys,
+        newRuleKeys);
+    PSRegionCSSMigration plan =
+        cachedFile != null
+            ? PSRegionCSSMigration.changedWithCached(
+                theme,
+                templateId,
+                persistedOriginal,
+                persistedMigrated,
+                cachedOriginal,
+                cachedMigrated,
+                renameMap)
+            : PSRegionCSSMigration.changed(
+                theme, templateId, persistedOriginal, persistedMigrated, renameMap);
+    return plan.withAffectedRuleKeys(oldRuleKeys, newRuleKeys);
+  }
+
+  private void collectAffectedRuleKeys(
+      String content,
+      Map<String, String> renames,
+      Set<String> outerRegionScope,
+      Set<String> oldRuleKeys,
+      Set<String> newRuleKeys)
+      throws PSDataServiceException {
+    if (content == null || content.isBlank() || renames == null || renames.isEmpty()) {
+      return;
     }
-    return PSRegionCSSMigration.changed(
-        theme, templateId, persistedOriginal, persistedMigrated, renameMap);
+    try {
+      for (var rule : cssFileService.parseRules(content)) {
+        var oldOuter = rule.getOuterRegionName();
+        var oldRegion = rule.getRegionName();
+        if (outerRegionScope != null && !outerRegionScope.contains(oldOuter)) {
+          continue;
+        }
+        if (!renames.containsKey(oldOuter) && !renames.containsKey(oldRegion)) {
+          continue;
+        }
+        oldRuleKeys.add(themeRuleKey(oldOuter, oldRegion));
+        newRuleKeys.add(
+            themeRuleKey(
+                renames.getOrDefault(oldOuter, oldOuter),
+                renames.getOrDefault(oldRegion, oldRegion)));
+      }
+    } catch (PSThemeNotFoundException e) {
+      throw new DataServiceSaveException(
+          "Failed to parse region CSS while collecting affected selector keys", e);
+    }
   }
 
   private static Set<String> expandedOuterScope(
