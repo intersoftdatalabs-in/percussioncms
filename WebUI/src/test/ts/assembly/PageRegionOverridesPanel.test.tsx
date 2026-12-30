@@ -512,6 +512,49 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     expect(onPasteWidget).toHaveBeenCalledWith("Header");
   });
 
+  it("moving focus to another region's controls retargets Ctrl+V away from the stale widget region (#9573 codex)", () => {
+    const onCopyWidget = vi.fn();
+    const onPasteWidget = vi.fn();
+    const sidebar: PageRegionWire = {
+      name: "Sidebar",
+      type: "PAGE",
+      editable: true,
+      widgets: [{ id: "w5", name: "Side", type: "side", editable: true }],
+    };
+    renderPanel({
+      regions: [lockedRegion(), unlockedRegion(), sidebar],
+      onCopyWidget,
+      onPasteWidget,
+      widgetClipboard: {
+        widget: { id: "w2", name: "Hero", type: "hero", editable: true },
+        sourceRegionName: "Main",
+      },
+    });
+
+    // Focus a Main widget row, then move focus to Sidebar's Paste
+    // button (a region control, not a widget row): Ctrl+V must target
+    // Sidebar, not the previously focused Main widget.
+    const copyMain = button("assembly-region-widget-copy-Main-0");
+    fireEvent.focusIn(copyMain);
+    const pasteSidebar = button("assembly-region-widget-paste-Sidebar");
+    fireEvent.focusIn(pasteSidebar);
+    fireEvent.keyDown(pasteSidebar, { key: "v", ctrlKey: true });
+    expect(onPasteWidget).toHaveBeenCalledWith("Sidebar");
+    expect(onPasteWidget).not.toHaveBeenCalledWith("Main");
+
+    // Ctrl+C with no widget row focused in the new region is a no-op
+    // (browser copy is preserved) instead of copying the stale widget.
+    onCopyWidget.mockClear();
+    fireEvent.keyDown(pasteSidebar, { key: "c", ctrlKey: true });
+    expect(onCopyWidget).not.toHaveBeenCalled();
+
+    // Focusing a Sidebar widget row re-arms widget shortcuts there.
+    const copySidebar = button("assembly-region-widget-copy-Sidebar-0");
+    fireEvent.focusIn(copySidebar);
+    fireEvent.keyDown(copySidebar, { key: "c", ctrlKey: true });
+    expect(onCopyWidget).toHaveBeenCalledWith("Sidebar", 0);
+  });
+
   it("clipboard shortcuts never fire without a focused widget/clipboard or inside text inputs (#9573)", () => {
     const onCopyWidget = vi.fn();
     const onPasteWidget = vi.fn();

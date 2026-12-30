@@ -635,7 +635,19 @@ export function PageRegionOverridesPanel({
                 data-widget-drop-target={
                   !locked && dropTargetRegion === region.name ? "true" : undefined
                 }
-                onFocusCapture={() => setFocusedRegionName(region.name)}
+                onFocusCapture={() => {
+                  setFocusedRegionName(region.name);
+                  // Focus entering this region from a widget row in a
+                  // different region clears the stale widget focus
+                  // (#9573 codex round): the region capture runs before
+                  // the row's own capture, so focusing a row here still
+                  // re-sets focusedWidget below, while focusing region
+                  // controls (e.g. Paste) targets this region instead
+                  // of a previously focused widget's region.
+                  if (focusedWidget?.regionName !== region.name) {
+                    setFocusedWidget(null);
+                  }
+                }}
                 onDragOver={
                   locked
                     ? undefined
