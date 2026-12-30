@@ -282,6 +282,24 @@ class ItemIdentityAdaptorTest {
   }
 
   @Test
+  void batchOmitsNonNumericId() throws Exception {
+    // #9666 live proof: non-numeric ids make the summary loader throw
+    // NumberFormatException (guid parse); omit like any unknown id.
+    when(workflow.lookupCheckoutOwner("42"))
+        .thenReturn(new PSItemUserInfo("Home", "", "admin", "Reader"));
+    when(workflowHelper.getComponentSummary("42")).thenReturn(summary(101L, 2, 5, 1001));
+    when(workflow.lookupCheckoutOwner("no-such-row"))
+        .thenThrow(new NumberFormatException("For input string: \"no\""));
+    List<ItemIdentity> out;
+    try (MockedStatic<PSSecurityFilter> filter = Mockito.mockStatic(PSSecurityFilter.class)) {
+      stubSession(filter, List.of("1001"), null);
+      out = adaptor.lookupBatch(base, Arrays.asList("42", "no-such-row"));
+    }
+    assertEquals(1, out.size());
+    assertEquals("42", out.get(0).getId());
+  }
+
+  @Test
   void batchNonNotFoundWebserviceErrorPropagates() throws Exception {
     // A non-OBJECT_NOT_FOUND webservice failure is a genuine outage, not an
     // unknown id: it must propagate so the resource maps it to HTTP 500

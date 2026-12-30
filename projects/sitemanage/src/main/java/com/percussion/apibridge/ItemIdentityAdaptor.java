@@ -140,6 +140,13 @@ public class ItemIdentityAdaptor implements IItemIdentityAdaptor {
       // Unknown id or unauthorized: omit the row, keep the batch permissive.
       log.debug("identity row omitted for id {}: {}", id, e.getMessage());
       return null;
+    } catch (NumberFormatException e) {
+      // Non-numeric ids never parse as guid/content ids in the summary loader
+      // (PSIdMapper.makeGuid), so they are unknown ids: omit like any other
+      // unknown row instead of failing the batch with HTTP 500 (#9666 live
+      // proof: the spec's unknown-id probe uses a non-numeric id).
+      log.debug("identity row omitted for non-numeric id {}: {}", id, e.getMessage());
+      return null;
     } catch (PSErrorException e) {
       // Unknown numeric ids surface as OBJECT_NOT_FOUND from the summary
       // loader (getItemSummary throws when the item does not exist, issue
