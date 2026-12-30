@@ -180,6 +180,18 @@ import org.w3c.dom.NodeList;
  * classified credential-bearing or wrapped in {@code ENC(...)} (never returned raw in list,
  * detail, or export output).
  *
+ * <p>The webapp descriptor, connector, and macro domains (#9559, Slice of #9029) extend the same
+ * discovery to the CMS Jetty web defaults {@code perc-webdefault.xml} (default/JSP servlet
+ * settings, session timeout, welcome files, TRACE security constraints, and summarized MIME/locale
+ * mapping counts), the Jetty webapp context descriptors {@code CI_Home.xml} / {@code EI_Home.xml}
+ * / {@code Rhythmyx.xml} plus the {@code CI_Home} / {@code EI_Home} {@code WEB-INF/web.xml}
+ * descriptors, the DTS Tomcat 11 {@code web.xml} (bounded servlet/session/welcome settings and a
+ * summarized MIME-mapping count, never a 1000-row flatten), the p13n IIS connector properties
+ * {@code rewrite.properties} / {@code uriworkermap.properties} / {@code workers.properties}, and
+ * the {@code system/config} {@code sys_macros.xml} macro definitions. All entries are read-only
+ * Admin, XML parses XXE-safely, credential-named values are masked, and absent optional files
+ * contribute nothing.
+ *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
  * unit/embedded contexts without a deployed logging/datasource layout simply show no read-only
  * domain entries. All path resolution uses {@link Path} joins (Windows/Linux/macOS safe).
@@ -261,6 +273,15 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_PERC_POLLS_SERVICES_PROPERTIES = "perc-polls-services.properties";
   static final String SOURCE_PERC_ENCRYPTION_PROPERTIES = "perc-encryption.properties";
   static final String SOURCE_PERC_SECURED_SECTIONS_PROPERTIES = "perc-secured-sections.properties";
+  static final String SOURCE_PERC_WEBDEFAULT_XML = "perc-webdefault.xml";
+  static final String SOURCE_TOMCAT_WEB_XML = "web.xml";
+  static final String SOURCE_JETTY_WEBAPP_CI_HOME_XML = "CI_Home.xml";
+  static final String SOURCE_JETTY_WEBAPP_EI_HOME_XML = "EI_Home.xml";
+  static final String SOURCE_JETTY_WEBAPP_RHYTHMYX_XML = "Rhythmyx.xml";
+  static final String SOURCE_IIS_REWRITE_PROPERTIES = "rewrite.properties";
+  static final String SOURCE_IIS_URIWORKERMAP_PROPERTIES = "uriworkermap.properties";
+  static final String SOURCE_IIS_WORKERS_PROPERTIES = "workers.properties";
+  static final String SOURCE_SYS_MACROS_XML = "sys_macros.xml";
 
   /** Per-handler {@code requestHandlers/*.xml} files shipped under {@code system/config} (#9399). */
   static final List<String> REQUEST_HANDLER_FILES =
@@ -2019,8 +2040,9 @@ final class ReadOnlyConfigDomains {
    * files and remaining {@code config.xml} sections #9270, plus the DTS security/Catalina/logging
    * and Tomcat 11 files #9271, plus the CMS Jetty runtime/Artemis/rewrite/JAAS files #9398, plus
    * the DTS realm/Tomcat-users files and remaining {@code system/config} routing/operational
-   * files #9399, plus the DTS service-webapp and CMS {@code secure}-webapp properties #9480).
-   * Missing files contribute no entries.
+   * files #9399, plus the DTS service-webapp and CMS {@code secure}-webapp properties #9480, plus
+   * the Jetty webapp defaults/descriptors, Tomcat 11 web.xml, IIS connector properties, and
+   * sys_macros.xml definitions #9559). Missing files contribute no entries.
    */
   static Discovery discoverAll() {
     Accumulator acc = new Accumulator();
@@ -2030,6 +2052,9 @@ final class ReadOnlyConfigDomains {
     discoverDts(dtsConfigFiles(), acc);
     discoverJettyRuntime(jettyRuntimeConfigFiles(), acc);
     discoverSecureWebapp(secureWebappConfigFiles(), acc);
+    discoverJettyWebapp(jettyWebappConfigFiles(), acc);
+    discoverDtsWebContainer(dtsWebContainerConfigFiles(), acc);
+    discoverSysMacros(firstExistingFile(systemConfigCandidates(SOURCE_SYS_MACROS_XML)), acc);
     return acc.toDiscovery();
   }
 
@@ -4268,11 +4293,17 @@ final class ReadOnlyConfigDomains {
       addJettyRuntimeValue(acc, childBase + ".name", childLabel + " name", category, sourceFile, name, childSecret);
     }
     int argIndex = 0;
+    int argPosition = 0;
     int otherIndex = 0;
+    boolean masksInitParamValueArgs = masksInitParameterValueArgs(element);
     Set<String> usedOther = new LinkedHashSet<>();
     for (Element child : children) {
       if ("Arg".equals(localTag(child))) {
-        addJettyArg(child, childBase, childLabel, argIndex++, childSecret, category, sourceFile, acc);
+        boolean argSecret =
+            childSecret || (masksInitParamValueArgs && argPosition > 0);
+        addJettyArg(
+            child, childBase, childLabel, argIndex++, argSecret, category, sourceFile, acc);
+        argPosition++;
       } else {
         String tag = localTag(child);
         String seg = uniqueIdentity(camelToken(tag, tag), otherIndex++, usedOther);
@@ -4280,6 +4311,28 @@ final class ReadOnlyConfigDomains {
       }
     }
     return callIndex + 1;
+  }
+
+  /**
+   * True for a Jetty {@code <Call name="setInitParameter">} whose first {@code <Arg>} is a
+   * credential-named parameter (#9559 Codex P1): the following value arg(s) must inherit secret
+   * context even though their generic parsed key is only an indexed {@code Arg}.
+   */
+  private static boolean masksInitParameterValueArgs(Element call) {
+    if (call == null || !"Call".equals(localTag(call))) {
+      return false;
+    }
+    String callName = StringUtils.trimToNull(call.getAttribute("name"));
+    if (callName == null || !"setInitParameter".equalsIgnoreCase(callName)) {
+      return false;
+    }
+    for (Element child : childElements(call)) {
+      if ("Arg".equals(localTag(child))) {
+        String paramName = StringUtils.trimToNull(child.getTextContent());
+        return paramName != null && declaredNameLooksSecret(paramName);
+      }
+    }
+    return false;
   }
 
   private static void addJettyArg(
@@ -4410,6 +4463,8 @@ final class ReadOnlyConfigDomains {
       return;
     }
     Set<String> usedSegments = new LinkedHashSet<>();
+    boolean masksInitParamValueArgs = masksInitParameterValueArgs(element);
+    int argPosition = 0;
     for (int i = 0; i < children.size(); i++) {
       Element child = children.get(i);
       String tag = localTag(child);
@@ -4423,7 +4478,11 @@ final class ReadOnlyConfigDomains {
           ownSecret
               || looksSecretKey(tag)
               || looksSecretKey(seg)
-              || looksSecretKey(child.getAttribute("name"));
+              || looksSecretKey(child.getAttribute("name"))
+              || (masksInitParamValueArgs && argPosition > 0 && "Arg".equals(tag));
+      if ("Arg".equals(tag)) {
+        argPosition++;
+      }
       addJettyGeneric(child, keyBase + "." + seg, label + " " + tag, childSecret, category, sourceFile, acc);
     }
   }
@@ -7283,6 +7342,744 @@ final class ReadOnlyConfigDomains {
     return values;
   }
 
+
+  // ---------------------------------------------------------------------------------------------
+  // Webapp defaults/descriptors, Tomcat 11 web.xml, IIS connector props, sys_macros (#9559)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Resolved Jetty webapp configuration files (#9559; any component may be {@code null}/absent).
+   * Tests supply fixture paths through {@link #of}.
+   */
+  record JettyWebappConfigFiles(
+      Path webdefaultXml,
+      Path ciHomeXml,
+      Path eiHomeXml,
+      Path rhythmyxXml,
+      Path ciHomeWebXml,
+      Path eiHomeWebXml) {
+
+    static JettyWebappConfigFiles of(
+        Path webdefaultXml,
+        Path ciHomeXml,
+        Path eiHomeXml,
+        Path rhythmyxXml,
+        Path ciHomeWebXml,
+        Path eiHomeWebXml) {
+      return new JettyWebappConfigFiles(
+          webdefaultXml, ciHomeXml, eiHomeXml, rhythmyxXml, ciHomeWebXml, eiHomeWebXml);
+    }
+
+    static JettyWebappConfigFiles none() {
+      return of(null, null, null, null, null, null);
+    }
+
+    /** Resolve the six CMS Jetty webapp files under one Jetty base directory (portable joins). */
+    static JettyWebappConfigFiles under(Path jettyBase) {
+      Path webapps = jettyBase.resolve("webapps");
+      return of(
+          jettyBase.resolve("etc").resolve(SOURCE_PERC_WEBDEFAULT_XML),
+          webapps.resolve(SOURCE_JETTY_WEBAPP_CI_HOME_XML),
+          webapps.resolve(SOURCE_JETTY_WEBAPP_EI_HOME_XML),
+          webapps.resolve(SOURCE_JETTY_WEBAPP_RHYTHMYX_XML),
+          webapps.resolve("CI_Home").resolve("WEB-INF").resolve(SOURCE_TOMCAT_WEB_XML),
+          webapps.resolve("EI_Home").resolve("WEB-INF").resolve(SOURCE_TOMCAT_WEB_XML));
+    }
+  }
+
+  /**
+   * Resolved DTS Tomcat 11 {@code web.xml} plus p13n IIS connector properties (#9559; each may be
+   * {@code null}/absent). Tests supply fixture paths through {@link #of}.
+   */
+  record DtsWebContainerConfigFiles(
+      Path tomcatWebXml,
+      Path iisRewriteProperties,
+      Path iisUriworkermapProperties,
+      Path iisWorkersProperties) {
+
+    static DtsWebContainerConfigFiles of(
+        Path tomcatWebXml,
+        Path iisRewriteProperties,
+        Path iisUriworkermapProperties,
+        Path iisWorkersProperties) {
+      return new DtsWebContainerConfigFiles(
+          tomcatWebXml, iisRewriteProperties, iisUriworkermapProperties, iisWorkersProperties);
+    }
+
+    static DtsWebContainerConfigFiles none() {
+      return of(null, null, null, null);
+    }
+
+    /** Resolve the files under one deployed DTS Tomcat (server) directory (portable joins). */
+    static DtsWebContainerConfigFiles under(Path dtsServerRoot) {
+      Path conf = dtsServerRoot.resolve("conf");
+      return of(
+          conf.resolve(SOURCE_TOMCAT_WEB_XML),
+          conf.resolve(SOURCE_IIS_REWRITE_PROPERTIES),
+          conf.resolve(SOURCE_IIS_URIWORKERMAP_PROPERTIES),
+          conf.resolve(SOURCE_IIS_WORKERS_PROPERTIES));
+    }
+  }
+
+  /**
+   * Parse the given CMS Jetty webapp defaults/descriptors (#9559; any may be {@code null}/absent).
+   * Absent or unreadable files contribute no entries; malformed or entity-bearing XML contributes
+   * none for that file.
+   */
+  static Discovery discoverJettyWebapp(JettyWebappConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverJettyWebapp(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverJettyWebapp(JettyWebappConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    if (isRegular(files.webdefaultXml())) {
+      parseWebAppDescriptor(
+          files.webdefaultXml(),
+          "jetty.webdefault",
+          "Jetty webdefault",
+          CATEGORY_HTTP_TLS,
+          SOURCE_PERC_WEBDEFAULT_XML,
+          acc);
+    }
+    if (isRegular(files.ciHomeXml())) {
+      parseJettyConfigureXml(
+          files.ciHomeXml(),
+          "jetty.webapp.CI_Home",
+          CATEGORY_HTTP_TLS,
+          SOURCE_JETTY_WEBAPP_CI_HOME_XML,
+          acc);
+    }
+    if (isRegular(files.eiHomeXml())) {
+      parseJettyConfigureXml(
+          files.eiHomeXml(),
+          "jetty.webapp.EI_Home",
+          CATEGORY_HTTP_TLS,
+          SOURCE_JETTY_WEBAPP_EI_HOME_XML,
+          acc);
+    }
+    if (isRegular(files.rhythmyxXml())) {
+      parseJettyConfigureXml(
+          files.rhythmyxXml(),
+          "jetty.webapp.Rhythmyx",
+          CATEGORY_HTTP_TLS,
+          SOURCE_JETTY_WEBAPP_RHYTHMYX_XML,
+          acc);
+    }
+    if (isRegular(files.ciHomeWebXml())) {
+      parseWebAppDescriptor(
+          files.ciHomeWebXml(),
+          "jetty.webapp.CI_Home.webXml",
+          "CI_Home web.xml",
+          CATEGORY_HTTP_TLS,
+          SOURCE_TOMCAT_WEB_XML,
+          acc);
+    }
+    if (isRegular(files.eiHomeWebXml())) {
+      parseWebAppDescriptor(
+          files.eiHomeWebXml(),
+          "jetty.webapp.EI_Home.webXml",
+          "EI_Home web.xml",
+          CATEGORY_HTTP_TLS,
+          SOURCE_TOMCAT_WEB_XML,
+          acc);
+    }
+  }
+
+  /**
+   * Production CMS Jetty webapp resolution (#9559): first existing candidate across the Jetty
+   * base/defaults directories for the webdefault, the three webapp context descriptors, and the
+   * two small app {@code WEB-INF/web.xml} files.
+   */
+  static JettyWebappConfigFiles jettyWebappConfigFiles() {
+    return new JettyWebappConfigFiles(
+        firstExistingFile(jettyCandidates(SOURCE_PERC_WEBDEFAULT_XML, "etc")),
+        firstExistingFile(jettyWebappCandidates(SOURCE_JETTY_WEBAPP_CI_HOME_XML)),
+        firstExistingFile(jettyWebappCandidates(SOURCE_JETTY_WEBAPP_EI_HOME_XML)),
+        firstExistingFile(jettyWebappCandidates(SOURCE_JETTY_WEBAPP_RHYTHMYX_XML)),
+        firstExistingFile(jettyWebappWebXmlCandidates("CI_Home")),
+        firstExistingFile(jettyWebappWebXmlCandidates("EI_Home")));
+  }
+
+  private static List<Path> jettyWebappCandidates(String fileName) {
+    List<Path> candidates = new ArrayList<>();
+    for (Path base : jettyBaseCandidates()) {
+      candidates.add(base.resolve("webapps").resolve(fileName));
+    }
+    return candidates;
+  }
+
+  private static List<Path> jettyWebappWebXmlCandidates(String appName) {
+    List<Path> candidates = new ArrayList<>();
+    for (Path base : jettyBaseCandidates()) {
+      candidates.add(
+          base.resolve("webapps")
+              .resolve(appName)
+              .resolve("WEB-INF")
+              .resolve(SOURCE_TOMCAT_WEB_XML));
+    }
+    return candidates;
+  }
+
+  /**
+   * Parse the given DTS Tomcat 11 {@code web.xml} and p13n IIS connector properties (#9559; any
+   * may be {@code null}/absent). Absent files contribute no entries; malformed or entity-bearing
+   * XML contributes none for that file.
+   */
+  static Discovery discoverDtsWebContainer(DtsWebContainerConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverDtsWebContainer(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverDtsWebContainer(DtsWebContainerConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    if (isRegular(files.tomcatWebXml())) {
+      parseWebAppDescriptor(
+          files.tomcatWebXml(),
+          "dts.tomcat.webapp",
+          "Tomcat 11 web.xml",
+          CATEGORY_TOMCAT,
+          SOURCE_TOMCAT_WEB_XML,
+          acc);
+    }
+    if (isRegular(files.iisRewriteProperties())) {
+      parseIisRewriteProperties(files.iisRewriteProperties(), acc);
+    }
+    if (isRegular(files.iisUriworkermapProperties())) {
+      parseIisUriworkermapProperties(files.iisUriworkermapProperties(), acc);
+    }
+    if (isRegular(files.iisWorkersProperties())) {
+      parseIisWorkersProperties(files.iisWorkersProperties(), acc);
+    }
+  }
+
+  /** Production DTS Tomcat 11 conf resolution for the web.xml and IIS connector properties. */
+  static DtsWebContainerConfigFiles dtsWebContainerConfigFiles() {
+    List<Path> roots = dtsServerRootCandidates();
+    return new DtsWebContainerConfigFiles(
+        firstExistingUnder(roots, "conf", SOURCE_TOMCAT_WEB_XML),
+        firstExistingUnder(roots, "conf", SOURCE_IIS_REWRITE_PROPERTIES),
+        firstExistingUnder(roots, "conf", SOURCE_IIS_URIWORKERMAP_PROPERTIES),
+        firstExistingUnder(roots, "conf", SOURCE_IIS_WORKERS_PROPERTIES));
+  }
+
+  /**
+   * Parse a servlet {@code web.xml} descriptor (Jetty webdefault / Jetty app web.xml / Tomcat 11
+   * web.xml, #9559) into bounded read-only Admin entries. Servlet definitions key on the
+   * {@code servlet-name} (disambiguated when repeated), init parameters on their
+   * {@code param-name}, mappings on the servlet name with indexed URL patterns, and security
+   * constraints on the resource collection. The multi-thousand-row Tomcat MIME mapping table and
+   * the Jetty locale-encoding list are represented by a summarized {@code .count} entry instead of
+   * flattened per-row keys. Malformed or entity-bearing XML contributes no entries.
+   */
+  private static void parseWebAppDescriptor(
+      Path path,
+      String keyPrefix,
+      String labelPrefix,
+      String category,
+      String sourceFile,
+      Accumulator acc) {
+    Document doc = parseXmlQuietly(path, sourceFile);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null || !"web-app".equals(localTag(root))) {
+      return;
+    }
+    addWebAppValue(
+        acc,
+        keyPrefix + ".version",
+        labelPrefix + " descriptor version",
+        category,
+        sourceFile,
+        root.getAttribute("version"));
+    String metadataComplete = StringUtils.trimToNull(root.getAttribute("metadata-complete"));
+    if (metadataComplete != null) {
+      addWebAppValue(
+          acc,
+          keyPrefix + ".metadataComplete",
+          labelPrefix + " metadata-complete flag",
+          category,
+          sourceFile,
+          metadataComplete);
+    }
+    Set<String> usedServlets = new LinkedHashSet<>();
+    Set<String> usedMappings = new LinkedHashSet<>();
+    Set<String> usedContextParams = new LinkedHashSet<>();
+    int servletIndex = 0;
+    int mappingIndex = 0;
+    int contextParamIndex = 0;
+    int welcomeIndex = 0;
+    int securityConstraintIndex = 0;
+    int mimeMappingCount = 0;
+    int localeMappingCount = 0;
+    for (Element child : childElements(root)) {
+      String tag = localTag(child);
+      switch (tag) {
+        case "description" ->
+            addWebAppValue(
+                acc,
+                keyPrefix + ".description",
+                labelPrefix + " description",
+                category,
+                sourceFile,
+                collapseWhitespace(child.getTextContent()));
+        case "display-name" ->
+            addWebAppValue(
+                acc,
+                keyPrefix + ".displayName",
+                labelPrefix + " display name",
+                category,
+                sourceFile,
+                collapseWhitespace(child.getTextContent()));
+        case "request-character-encoding" ->
+            addWebAppValue(
+                acc,
+                keyPrefix + ".requestCharacterEncoding",
+                labelPrefix + " request character encoding",
+                category,
+                sourceFile,
+                child.getTextContent());
+        case "response-character-encoding" ->
+            addWebAppValue(
+                acc,
+                keyPrefix + ".responseCharacterEncoding",
+                labelPrefix + " response character encoding",
+                category,
+                sourceFile,
+                child.getTextContent());
+        case "session-config" ->
+            addWebAppValue(
+                acc,
+                keyPrefix + ".sessionTimeout",
+                labelPrefix + " session timeout",
+                category,
+                sourceFile,
+                webappChildText(child, "session-timeout"));
+        case "context-param" -> {
+          String paramName = webappChildText(child, "param-name");
+          String value = webappChildText(child, "param-value");
+          String token =
+              uniqueIdentity(
+                  keyToken(paramName, "param-" + contextParamIndex),
+                  contextParamIndex,
+                  usedContextParams);
+          contextParamIndex++;
+          addWebAppValue(
+              acc,
+              keyPrefix + ".contextParam." + token,
+              labelPrefix + " context parameter " + (paramName != null ? paramName : token),
+              category,
+              sourceFile,
+              value);
+        }
+        case "servlet" -> {
+          String servletName = webappChildText(child, "servlet-name");
+          String token =
+              uniqueIdentity(
+                  keyToken(servletName, "servlet-" + servletIndex),
+                  servletIndex,
+                  usedServlets);
+          servletIndex++;
+          String base = keyPrefix + ".servlet." + token;
+          String label = labelPrefix + " servlet " + (servletName != null ? servletName : token);
+          addWebAppValue(acc, base + ".name", label + " name", category, sourceFile, servletName);
+          addWebAppValue(
+              acc,
+              base + ".class",
+              label + " class",
+              category,
+              sourceFile,
+              webappChildText(child, "servlet-class"));
+          addWebAppValue(
+              acc,
+              base + ".loadOnStartup",
+              label + " load-on-startup",
+              category,
+              sourceFile,
+              webappChildText(child, "load-on-startup"));
+          Set<String> usedParams = new LinkedHashSet<>();
+          int paramIndex = 0;
+          for (Element param : webappChildrenNamed(child, "init-param")) {
+            String paramName = webappChildText(param, "param-name");
+            String paramValue = webappChildText(param, "param-value");
+            String paramToken =
+                uniqueIdentity(
+                    keyToken(paramName, "param-" + paramIndex), paramIndex, usedParams);
+            paramIndex++;
+            addWebAppValue(
+                acc,
+                base + ".initParam." + paramToken,
+                label + " init parameter " + (paramName != null ? paramName : paramToken),
+                category,
+                sourceFile,
+                paramValue);
+          }
+        }
+        case "servlet-mapping" -> {
+          String servletName = webappChildText(child, "servlet-name");
+          String token =
+              uniqueIdentity(
+                  keyToken(servletName, "mapping-" + mappingIndex), mappingIndex, usedMappings);
+          mappingIndex++;
+          String base = keyPrefix + ".servletMapping." + token;
+          String label =
+              labelPrefix + " servlet mapping " + (servletName != null ? servletName : token);
+          addWebAppValue(
+              acc,
+              base + ".servletName",
+              label + " servlet name",
+              category,
+              sourceFile,
+              servletName);
+          int patternIndex = 0;
+          for (Element pattern : webappChildrenNamed(child, "url-pattern")) {
+            addWebAppValue(
+                acc,
+                base + ".urlPattern." + patternIndex,
+                label + " URL pattern " + patternIndex,
+                category,
+                sourceFile,
+                pattern.getTextContent());
+            patternIndex++;
+          }
+        }
+        case "welcome-file-list" -> {
+          for (Element welcome : webappChildrenNamed(child, "welcome-file")) {
+            addWebAppValue(
+                acc,
+                keyPrefix + ".welcomeFile." + welcomeIndex,
+                labelPrefix + " welcome file " + welcomeIndex,
+                category,
+                sourceFile,
+                welcome.getTextContent());
+            welcomeIndex++;
+          }
+        }
+        case "mime-mapping" -> mimeMappingCount++;
+        case "locale-encoding-mapping-list" ->
+            localeMappingCount +=
+                webappChildrenNamed(child, "locale-encoding-mapping").size();
+        case "security-constraint" -> {
+          String constraintBase =
+              keyPrefix + ".securityConstraint." + securityConstraintIndex;
+          List<Element> collections =
+              webappChildrenNamed(child, "web-resource-collection");
+          for (int r = 0; r < collections.size(); r++) {
+            Element collection = collections.get(r);
+            String resourceBase = constraintBase + ".webResource." + r;
+            String label =
+                labelPrefix + " security constraint " + securityConstraintIndex + " resource " + r;
+            addWebAppValue(
+                acc,
+                resourceBase + ".name",
+                label + " name",
+                category,
+                sourceFile,
+                webappChildText(collection, "web-resource-name"));
+            int urlPatternIndex = 0;
+            for (Element pattern : webappChildrenNamed(collection, "url-pattern")) {
+              addWebAppValue(
+                  acc,
+                  resourceBase + ".urlPattern." + urlPatternIndex,
+                  label + " URL pattern " + urlPatternIndex,
+                  category,
+                  sourceFile,
+                  pattern.getTextContent());
+              urlPatternIndex++;
+            }
+            int methodIndex = 0;
+            for (Element method : webappChildrenNamed(collection, "http-method")) {
+              addWebAppValue(
+                  acc,
+                  resourceBase + ".httpMethod." + methodIndex,
+                  label + " HTTP method " + methodIndex,
+                  category,
+                  sourceFile,
+                  method.getTextContent());
+              methodIndex++;
+            }
+            int omissionIndex = 0;
+            for (Element omission :
+                webappChildrenNamed(collection, "http-method-omission")) {
+              addWebAppValue(
+                  acc,
+                  resourceBase + ".httpMethodOmission." + omissionIndex,
+                  label + " HTTP method omission " + omissionIndex,
+                  category,
+                  sourceFile,
+                  omission.getTextContent());
+              omissionIndex++;
+            }
+          }
+          boolean authConstraintPresent =
+              !webappChildrenNamed(child, "auth-constraint").isEmpty();
+          addWebAppValue(
+              acc,
+              constraintBase + ".authConstraintPresent",
+              labelPrefix + " security constraint " + securityConstraintIndex + " auth constraint",
+              category,
+              sourceFile,
+              authConstraintPresent ? "true" : "false");
+          securityConstraintIndex++;
+        }
+        default -> {
+          // Unknown web.xml elements are intentionally not flattened (the Tomcat descriptor
+          // carries a multi-thousand-row MIME table and future schema additions would otherwise
+          // churn catalog keys).
+        }
+      }
+    }
+    if (mimeMappingCount > 0) {
+      addWebAppValue(
+          acc,
+          keyPrefix + ".mimeMapping.count",
+          labelPrefix + " MIME mapping count",
+          category,
+          sourceFile,
+          Integer.toString(mimeMappingCount));
+    }
+    if (localeMappingCount > 0) {
+      addWebAppValue(
+          acc,
+          keyPrefix + ".localeEncodingMapping.count",
+          labelPrefix + " locale encoding mapping count",
+          category,
+          sourceFile,
+          Integer.toString(localeMappingCount));
+    }
+  }
+
+  private static List<Element> webappChildrenNamed(Element parent, String localName) {
+    List<Element> children = new ArrayList<>();
+    for (Element child : childElements(parent)) {
+      if (localName.equals(localTag(child))) {
+        children.add(child);
+      }
+    }
+    return children;
+  }
+
+  private static String webappChildText(Element parent, String localName) {
+    for (Element child : childElements(parent)) {
+      if (localName.equals(localTag(child))) {
+        return StringUtils.trimToNull(child.getTextContent());
+      }
+    }
+    return null;
+  }
+
+  private static void addWebAppValue(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String category,
+      String sourceFile,
+      String rawValue) {
+    String value = StringUtils.trimToNull(rawValue);
+    if (value == null) {
+      return;
+    }
+    addOperationalXmlValue(acc, key, displayName, category, sourceFile, value);
+  }
+
+  /** Collapse runs of whitespace (multi-line XML descriptions) into single spaces. */
+  private static String collapseWhitespace(String value) {
+    String trimmed = StringUtils.trimToNull(value);
+    return trimmed == null ? null : trimmed.replaceAll("\\s+", " ");
+  }
+
+  /**
+   * Parse {@code rewrite.properties} (#9559, IIS connector): each active {@code
+   * requested=replacement} line becomes an indexed pair of read-only Tomcat-category entries.
+   * Comments-only files (the shipped state) contribute no entries.
+   */
+  private static void parseIisRewriteProperties(Path path, Accumulator acc) {
+    int index = 0;
+    for (Map.Entry<String, String> entry : parseIisMappingProperties(path).entrySet()) {
+      String requested = StringUtils.trimToNull(entry.getKey());
+      if (requested == null) {
+        continue;
+      }
+      String base = "iis.tomcat.rewrite." + index;
+      addOperationalXmlValue(
+          acc,
+          base + ".requested",
+          "IIS rewrite rule " + index + " requested path",
+          CATEGORY_TOMCAT,
+          SOURCE_IIS_REWRITE_PROPERTIES,
+          requested);
+      addOperationalXmlValue(
+          acc,
+          base + ".replacement",
+          "IIS rewrite rule " + index + " replacement path",
+          CATEGORY_TOMCAT,
+          SOURCE_IIS_REWRITE_PROPERTIES,
+          entry.getValue());
+      index++;
+    }
+  }
+
+  /**
+   * Parse {@code uriworkermap.properties} (#9559, IIS connector): each active {@code
+   * url-pattern=worker} mapping becomes an indexed read-only pair of Tomcat-category entries.
+   * Leading-{@code !} exclusion mappings (for example {@code
+   * !/servlet-examples/*.jpeg=ajp13w}) are data in mod_jk syntax, not comments, so they are
+   * preserved rather than dropped by {@link Properties#load(java.io.InputStream)}'s {@code !}
+   * comment rule.
+   */
+  private static void parseIisUriworkermapProperties(Path path, Accumulator acc) {
+    int index = 0;
+    for (Map.Entry<String, String> entry : parseIisMappingProperties(path).entrySet()) {
+      String pattern = StringUtils.trimToNull(entry.getKey());
+      if (pattern == null) {
+        continue;
+      }
+      String base = "iis.tomcat.uriworkermap." + index;
+      addOperationalXmlValue(
+          acc,
+          base + ".pattern",
+          "IIS URI worker mapping " + index + " URL pattern",
+          CATEGORY_TOMCAT,
+          SOURCE_IIS_URIWORKERMAP_PROPERTIES,
+          pattern);
+      addOperationalXmlValue(
+          acc,
+          base + ".worker",
+          "IIS URI worker mapping " + index + " worker",
+          CATEGORY_TOMCAT,
+          SOURCE_IIS_URIWORKERMAP_PROPERTIES,
+          entry.getValue());
+      index++;
+    }
+  }
+
+  /**
+   * Parse an IIS/Tomcat connector mapping properties file ({@code rewrite.properties} /
+   * {@code uriworkermap.properties}; #9559) into a deterministic key-sorted map. Unlike {@link
+   * Properties#load(java.io.InputStream)}, a leading {@code !} mapping line containing {@code =}
+   * is preserved (mod_jk uses {@code !/path=worker} for exclusion mappings); blank lines and
+   * {@code #} comments are skipped. Invalid/comment lines without a mapping separator contribute
+   * nothing.
+   */
+  private static Map<String, String> parseIisMappingProperties(Path path) {
+    List<String> lines;
+    try {
+      lines = Files.readAllLines(path, StandardCharsets.ISO_8859_1);
+    } catch (IOException | RuntimeException e) {
+      log.debug("Unable to parse {} for catalog values: {}", path.getFileName(), e.getMessage());
+      return Map.of();
+    }
+    Map<String, String> parsed = new LinkedHashMap<>();
+    for (String rawLine : lines) {
+      String line = rawLine.trim();
+      if (line.isEmpty() || line.startsWith("#")) {
+        continue;
+      }
+      int separator = line.indexOf('=');
+      if (separator <= 0) {
+        // A bare '! comment' line is not a mapping; no separator means nothing to index.
+        continue;
+      }
+      String key = StringUtils.trimToNull(line.substring(0, separator));
+      if (key == null) {
+        continue;
+      }
+      parsed.put(key, line.substring(separator + 1).trim());
+    }
+    List<String> keys = new ArrayList<>(parsed.keySet());
+    Collections.sort(keys);
+    Map<String, String> ordered = new LinkedHashMap<>();
+    for (String key : keys) {
+      ordered.put(key, parsed.get(key));
+    }
+    return ordered;
+  }
+
+  /**
+   * Parse {@code workers.properties} (#9559, IIS connector): flat worker properties keyed under
+   * {@code iis.tomcat.workers.<rawKey>}; credential-named worker settings are masked by the shared
+   * classifier.
+   */
+  private static void parseIisWorkersProperties(Path path, Accumulator acc) {
+    for (Map.Entry<String, String> entry : parseOrderedProperties(path).entrySet()) {
+      String rawKey = StringUtils.trimToNull(entry.getKey());
+      if (rawKey == null) {
+        continue;
+      }
+      addSystemPropertyEntry(
+          SOURCE_IIS_WORKERS_PROPERTIES,
+          CATEGORY_TOMCAT,
+          "iis.tomcat.workers",
+          rawKey,
+          "IIS Tomcat worker setting " + rawKey,
+          entry.getValue(),
+          null,
+          acc);
+    }
+  }
+
+  /**
+   * Parse {@code system/config/sys_macros.xml} (#9559): one indexed {@code sysMacros.macro.<n>.}
+   * block per {@code PSXMacroDefinition} with its name, extractor class, and collapsed
+   * description. Indexing (not the file's {@code id} attribute, which ships duplicated) keeps keys
+   * stable and collision-free. Malformed or entity-bearing XML contributes no entries.
+   */
+  static Discovery discoverSysMacros(Path path) {
+    Accumulator acc = new Accumulator();
+    discoverSysMacros(path, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverSysMacros(Path path, Accumulator acc) {
+    if (!isRegular(path)) {
+      return;
+    }
+    Document doc = parseXmlQuietly(path, SOURCE_SYS_MACROS_XML);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null || !"PSXMacroDefinitionSet".equals(localTag(root))) {
+      return;
+    }
+    int index = 0;
+    for (Element definition : childElements(root)) {
+      if (!"PSXMacroDefinition".equals(localTag(definition))) {
+        continue;
+      }
+      String base = "sysMacros.macro." + index;
+      addWebAppValue(
+          acc,
+          base + ".name",
+          "Macro " + index + " name",
+          CATEGORY_SERVER,
+          SOURCE_SYS_MACROS_XML,
+          webappChildText(definition, "Name"));
+      addWebAppValue(
+          acc,
+          base + ".class",
+          "Macro " + index + " extractor class",
+          CATEGORY_SERVER,
+          SOURCE_SYS_MACROS_XML,
+          webappChildText(definition, "Class"));
+      addWebAppValue(
+          acc,
+          base + ".description",
+          "Macro " + index + " description",
+          CATEGORY_SERVER,
+          SOURCE_SYS_MACROS_XML,
+          collapseWhitespace(webappChildText(definition, "Description")));
+      index++;
+    }
+  }
 
   // ---------------------------------------------------------------------------------------------
   // Production path resolution (portable Path joins only)

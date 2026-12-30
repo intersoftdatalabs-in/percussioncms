@@ -223,6 +223,15 @@ const FACETS_PAYLOAD = {
   "perc-polls-services.properties",
   "perc-encryption.properties",
   "perc-secured-sections.properties",
+  "perc-webdefault.xml",
+  "CI_Home.xml",
+  "EI_Home.xml",
+  "Rhythmyx.xml",
+  "web.xml",
+  "rewrite.properties",
+  "uriworkermap.properties",
+  "workers.properties",
+  "sys_macros.xml",
   ],
   total: 3,
   modifiedCount: 1,
@@ -920,6 +929,93 @@ const LDAP_PWD_ENTRY = {
   currentValue: "********",
   secret: true,
   secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+// Read-only webapp defaults/descriptors, Tomcat web.xml, IIS connector props and macro samples
+// (#9559). Synthetic masked value only — never a real secret.
+const WEB_DEFAULT_SESSION_ENTRY = {
+  key: "jetty.webdefault.sessionTimeout",
+  displayName: "Jetty webdefault session timeout",
+  category: "HTTP/TLS",
+  sourceFile: "perc-webdefault.xml",
+  dataType: "integer",
+  currentValue: "30",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const RHYTHMYX_CONTEXT_ENTRY = {
+  key: "jetty.webapp.Rhythmyx.set.contextPath",
+  displayName: "Jetty configuration set contextPath",
+  category: "HTTP/TLS",
+  sourceFile: "Rhythmyx.xml",
+  dataType: "string",
+  currentValue: "/",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const TOMCAT_WEB_XML_MIME_COUNT_ENTRY = {
+  key: "dts.tomcat.webapp.mimeMapping.count",
+  displayName: "Tomcat 11 web.xml MIME mapping count",
+  category: "Tomcat",
+  sourceFile: "web.xml",
+  dataType: "integer",
+  currentValue: "1019",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const IIS_URIWORKERMAP_ENTRY = {
+  key: "iis.tomcat.uriworkermap.0.worker",
+  displayName: "IIS URI worker mapping 0 worker",
+  category: "Tomcat",
+  sourceFile: "uriworkermap.properties",
+  dataType: "string",
+  currentValue: "worker1",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const IIS_WORKER_SECRET_ENTRY = {
+  key: "iis.tomcat.workers.worker.worker1.password",
+  displayName: "IIS Tomcat worker setting worker.worker1.password",
+  category: "Tomcat",
+  sourceFile: "workers.properties",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const SYS_MACROS_ENTRY = {
+  key: "sysMacros.macro.0.name",
+  displayName: "Macro 0 name",
+  category: "Server",
+  sourceFile: "sys_macros.xml",
+  dataType: "string",
+  currentValue: "$lastPublicRevision",
+  secret: false,
   restartRequired: true,
   visibility: "ADMIN",
   modifiedFromDefault: false,
@@ -4820,6 +4916,179 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     if (context) {
       expect(context.category).toBe("Server");
       expect(context.currentValue).toContain("beans");
+    }
+  });
+
+  test("webapp defaults, connector props and sys_macros render read-only with filters (#9559)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: Jetty webdefault / webapp descriptors, Tomcat web.xml MIME count,
+    // IIS connector props, and sys_macros entries must show Read-only + Admin visibility, mask
+    // secrets, and expose the new source filters.
+    const consoleErrors = watchConsole(page);
+    const entries = [
+      WEB_DEFAULT_SESSION_ENTRY,
+      RHYTHMYX_CONTEXT_ENTRY,
+      TOMCAT_WEB_XML_MIME_COUNT_ENTRY,
+      IIS_URIWORKERMAP_ENTRY,
+      IIS_WORKER_SECRET_ENTRY,
+      SYS_MACROS_ENTRY,
+    ];
+    await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of entries) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText("Admin");
+    }
+    await expect(
+      page.getByTestId("config-current-jetty.webdefault.sessionTimeout"),
+    ).toContainText("30");
+    await expect(
+      page.getByTestId("config-current-dts.tomcat.webapp.mimeMapping.count"),
+    ).toContainText("1019");
+    await expect(
+      page.getByTestId(
+        "config-current-iis.tomcat.workers.worker.worker1.password",
+      ),
+    ).toContainText("********");
+
+    for (const source of [
+      "perc-webdefault.xml",
+      "CI_Home.xml",
+      "EI_Home.xml",
+      "Rhythmyx.xml",
+      "web.xml",
+      "rewrite.properties",
+      "uriworkermap.properties",
+      "workers.properties",
+      "sys_macros.xml",
+    ]) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9559-config-webapp-sys-macros.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live webapp defaults and sys_macros files are discovered read-only (#9559)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await gotoConfigurationCatalogShell(page);
+
+    const summary = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const sources = [
+        "perc-webdefault.xml",
+        "CI_Home.xml",
+        "EI_Home.xml",
+        "Rhythmyx.xml",
+        "web.xml",
+        "rewrite.properties",
+        "uriworkermap.properties",
+        "workers.properties",
+        "sys_macros.xml",
+      ];
+      const bySource = {};
+      for (const sourceFile of sources) {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        if (!response.ok) {
+          throw new Error(
+            `configcatalog fetch failed for ${sourceFile}: HTTP ${response.status}`,
+          );
+        }
+        const data = await response.json();
+        const rows = Array.isArray(data)
+          ? data
+          : data.ConfigurationCatalogEntry || data.entries;
+        if (!Array.isArray(rows)) {
+          throw new Error(
+            `Unexpected configcatalog shape for ${sourceFile}: ${Object.keys(data).join(",")}`,
+          );
+        }
+        bySource[sourceFile] = rows;
+      }
+      return bySource;
+    }, BASE_URL);
+
+    // A cell without any of these deployed layouts returns nothing (unit tests cover discovery
+    // deterministically); skip rather than pass vacuously.
+    const allEntries = Object.values(summary).flat();
+    test.skip(
+      allEntries.length === 0,
+      "no webapp-defaults/web.xml/macro files discovered on this cell layout",
+    );
+    for (const [sourceFile, entries] of Object.entries(summary)) {
+      for (const entry of entries) {
+        expect(entry.readOnly, `${sourceFile}:${entry.key}`).toBe(true);
+        expect(entry.visibility, `${sourceFile}:${entry.key}`).toBe("ADMIN");
+        if (entry.secret && entry.secretConfigured) {
+          expect(entry.currentValue, `${sourceFile}:${entry.key}`).toBe("********");
+        }
+      }
+    }
+    const webdefault = (summary["perc-webdefault.xml"] || []).find(
+      (e) => e.key === "jetty.webdefault.sessionTimeout",
+    );
+    if (webdefault) {
+      expect(webdefault.category).toBe("HTTP/TLS");
+      expect(String(webdefault.currentValue)).toBe("30");
+    }
+    const ciWeb = (summary["web.xml"] || []).find(
+      (e) => e.key === "jetty.webapp.CI_Home.webXml.version",
+    );
+    if (ciWeb) {
+      expect(String(ciWeb.currentValue)).toBe("2.4");
+    }
+    const macro = (summary["sys_macros.xml"] || []).find(
+      (e) => e.key === "sysMacros.macro.0.name",
+    );
+    if (macro) {
+      expect(macro.currentValue).toBe("$lastPublicRevision");
     }
   });
 

@@ -881,6 +881,57 @@ any of these values, edit the originating `conf/perc` (or exploded `WEB-INF`)
 file and restart the relevant server (CMS or Delivery Tier); the catalog never
 writes them.
 
+## Webapp defaults/descriptors, Tomcat 11 web.xml, IIS connector, and macros (#9559)
+
+The catalog also discovers the remaining webapp descriptors, connector properties, and
+macro definitions below. Every entry is **read-only** and **Admin-only**, writes and
+rollbacks return HTTP 405, redacted export stays masked, XML parses XXE-safely (external
+DTD/entity resolution disabled), and absent optional files are omitted with no error:
+
+- **Jetty webdefault (`perc-webdefault.xml`, category `HTTP/TLS`)** — resolved under the
+  Jetty base/defaults `etc/` directory. Keys are `jetty.webdefault.*`: `version`,
+  `metadataComplete`, the default and JSP servlet definitions
+  (`servlet.<servlet-name>.name` / `.class` / `.loadOnStartup` / `.initParam.<param>`),
+  servlet mappings (`servletMapping.<servlet-name>.urlPattern.<n>`), `sessionTimeout`,
+  `welcomeFile.<n>`, security constraints
+  (`securityConstraint.<n>.webResource.<r>.name` / `.urlPattern.<p>` / `.httpMethod.<m>` /
+  `.httpMethodOmission.<o>`, `.authConstraintPresent`), and summarized
+  `mimeMapping.count` / `localeEncodingMapping.count` entries (the large locale list is
+  not flattened).
+- **Jetty webapp context descriptors (`CI_Home.xml`, `EI_Home.xml`, `Rhythmyx.xml`,
+  category `HTTP/TLS`)** — resolved under the Jetty base `webapps/` directory and keyed
+  `jetty.webapp.<app>.*` (for example `jetty.webapp.Rhythmyx.set.contextPath`,
+  `.call.setInitParameter.arg.<n>`, session-cookie handler settings, and the error-page
+  handler). The small `{CI_Home,EI_Home}/WEB-INF/web.xml` descriptors are keyed
+  `jetty.webapp.CI_Home.webXml.*` / `jetty.webapp.EI_Home.webXml.*` (`version`,
+  `metadataComplete`, `description`, `displayName`, and any servlet/session settings
+  present).
+- **DTS Tomcat 11 `web.xml` (category `Tomcat`)** — resolved from
+  `Deployment/Server/conf/web.xml` and keyed `dts.tomcat.webapp.*` (`version`,
+  `requestCharacterEncoding`/`responseCharacterEncoding`, per-servlet `name` / `class` /
+  `loadOnStartup` / `initParam.<param>`, `servletMapping.<servlet-name>.urlPattern.<n>`,
+  `sessionTimeout`, `welcomeFile.<n>`). The multi-thousand-row default MIME table is
+  represented by a summarized `mimeMapping.count` entry rather than flattened per-row keys.
+- **IIS connector properties (`rewrite.properties`, `uriworkermap.properties`,
+  `workers.properties`, category `Tomcat`)** — resolved from the DTS Tomcat `conf/`
+  directory. Rewrite rules are keyed `iis.tomcat.rewrite.<n>.requested` / `.replacement`,
+  URI worker mappings `iis.tomcat.uriworkermap.<n>.pattern` / `.worker` (including
+  leading-`!` mod_jk exclusion mappings, which are preserved rather than dropped as
+  properties comments), and flat worker settings `iis.tomcat.workers.<rawKey>`
+  (credential-named worker settings such as `worker.<name>.password` are masked). The
+  shipped `rewrite.properties` is comments-only and contributes no entries until an
+  operator supplies active rules.
+- **Macro definitions (`sys_macros.xml`, category `Server`)** — resolved from
+  `rxconfig/Server/sys_macros.xml` (source tree `system/config/sys_macros.xml`); each
+  `PSXMacroDefinition` becomes `sysMacros.macro.<n>.name` / `.class` / `.description`.
+  Indexing keeps keys stable and collision-free even though the shipped file repeats an
+  `id` value.
+
+Any credential-named value in these domains (for example a password-named servlet init
+param or worker credential) is masked as `********` and never returned raw by the API, UI,
+or redacted export. To change any of these values, edit the originating file and restart the
+relevant server; the catalog never writes them.
+
 ## Authentication, mail, and security-header keys (#9119)
 
 The catalog now also maps the remaining high-value authentication and HTTP
@@ -1065,6 +1116,9 @@ response showing a raw password as a defect and report it.
 | Tomcat logging (`log4j2-tomcat.xml`, read-only #9271) | `dts.log4j2.tomcat.logger.<name>.level` (incl. `root`), `dts.log4j2.tomcat.appender.<name>.fileName`/`.filePattern` |
 | DTS service-webapp properties (read-only #9480) | `dts.<service>.contextLocation`, `dts.forms.recaptcha.*` (`secret` masked), `dts.membership.email.*` (`password` masked) + `session.timeout.mins`, `dts.metadata.cacheMgr.*` (`password` masked) + `query.limit`/`blogpost.scheduler.interval`, `dts.polls.jdbcDriver`/`jdbcUrl` (credential URLs masked) |
 | CMS secure-webapp `conf/perc` (read-only #9480) | `secure.email.*` (`password` masked), `secure.encryption.type`, `secure.ldap.*` (`manager.password` masked), `secure.perc.login.*`, `secure.perc.webserver.*`, `secure.membership.service.*` |
+| Jetty webapp defaults and descriptors (read-only #9559) | `jetty.webdefault.*` (`version`, `servlet.<name>.class`/`.initParam.*`, `sessionTimeout`, `welcomeFile.*`, `securityConstraint.*`, `mimeMapping.count`, `localeEncodingMapping.count`), `jetty.webapp.{CI_Home,EI_Home,Rhythmyx}.*`, `jetty.webapp.{CI_Home,EI_Home}.webXml.*` |
+| Tomcat 11 web.xml and IIS connector (read-only #9559) | `dts.tomcat.webapp.*` (`version`, `servlet.*`, `servletMapping.*`, `sessionTimeout`, `welcomeFile.*`, `mimeMapping.count`), `iis.tomcat.rewrite.<n>.*`, `iis.tomcat.uriworkermap.<n>.*`, `iis.tomcat.workers.<key>` (`password` masked) |
+| Macro definitions (read-only #9559) | `sysMacros.macro.<n>.name`, `.class`, `.description` |
 
 See [Server Operations](id:admin-server-ops) for process control and the
 restart procedure. Prefer this screen (or the REST writes below) over
@@ -1074,7 +1128,7 @@ hand-editing the files: writes are validated, backed up, and audited.
 
 REST (secrets masked in every response):
 
-- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml>|rxrepository.properties|startupProcessManager.properties>`
+- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml>|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml>`
   — Admin or Designer role required. Designer-only callers receive only
   `DEVELOPER`-visibility entries; Admins receive both visibilities. Discovered
   read-only domain entries (#9122, categories `Logging`/`Datasources`), the
@@ -1121,7 +1175,7 @@ REST (secrets masked in every response):
   `pendingRestartCount`, `readOnlyCount`, and `writableCount` over the full
   visible catalog (not narrowed by browse filters). A Designer-only caller's
   facets are derived only from `DEVELOPER`-visibility entries.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties>`
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml>`
   — **redacted JSON download** of the filtered catalog as
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`
   for auditing/environment diffing (#9068). Same Admin-or-Designer RBAC, visibility filtering,
