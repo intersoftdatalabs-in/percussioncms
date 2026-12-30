@@ -46,7 +46,6 @@ import com.percussion.pagemanagement.data.PSRegionNode;
 import com.percussion.pagemanagement.data.PSRegionTree;
 import com.percussion.pagemanagement.data.PSRegionWidgets;
 import com.percussion.pagemanagement.data.PSTemplate;
-import com.percussion.pagemanagement.data.PSTemplate.PSTemplateTypeEnum;
 import com.percussion.pagemanagement.data.PSWidgetItem;
 import com.percussion.pagemanagement.service.IPSWidgetService;
 import com.percussion.services.assembly.IPSAssemblyService;
@@ -312,7 +311,7 @@ class PSTemplateServiceRegionCssMigrationTest {
     clone.setId("tpl-2");
     clone.setName("qa.clone.tpl");
     when(templateDao.find("tpl-1")).thenReturn(stored);
-    when(templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL))
+    when(templateDao.findAll())
         .thenReturn(List.of(clone));
     when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
     stubTemplateSave();
@@ -337,7 +336,7 @@ class PSTemplateServiceRegionCssMigrationTest {
     other.setId("tpl-2");
     other.setName("qa.other.tpl");
     when(templateDao.find("tpl-1")).thenReturn(stored);
-    when(templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL))
+    when(templateDao.findAll())
         .thenReturn(List.of(other));
     when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
     stubTemplateSave();
@@ -362,7 +361,7 @@ class PSTemplateServiceRegionCssMigrationTest {
     other.setId("tpl-2");
     other.setName("qa.other.tpl");
     when(templateDao.find("tpl-1")).thenReturn(stored);
-    when(templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL))
+    when(templateDao.findAll())
         .thenReturn(List.of(other));
     when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
     stubTemplateSave();
@@ -386,7 +385,7 @@ class PSTemplateServiceRegionCssMigrationTest {
     other.setId("tpl-2");
     other.setName("qa.other.tpl");
     when(templateDao.find("tpl-1")).thenReturn(stored);
-    when(templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL))
+    when(templateDao.findAll())
         .thenReturn(List.of(other));
     when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
     stubTemplateSave();
@@ -410,7 +409,7 @@ class PSTemplateServiceRegionCssMigrationTest {
     clone.setId("tpl-2");
     clone.setName("qa.clone.tpl");
     when(templateDao.find("tpl-1")).thenReturn(stored);
-    when(templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL))
+    when(templateDao.findAll())
         .thenReturn(List.of(clone));
     when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
     stubTemplateSave();

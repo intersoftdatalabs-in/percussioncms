@@ -511,24 +511,14 @@ public class PSTemplateService implements IPSTemplateService {
   private List<PSTemplate> loadUserTemplatesForThemeCheck(String theme)
       throws PSDataServiceException {
     try {
-      var templates = new ArrayList<PSTemplate>();
-      addAllIfPresent(
-          templates, templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL));
-      addAllIfPresent(
-          templates, templateDao.findUserTemplatesByType(PSTemplateTypeEnum.UNASSIGNED));
-      return templates;
-    } catch (IPSTemplateService.PSTemplateException e) {
+      var templates = templateDao.findAll();
+      return templates == null ? List.of() : templates;
+    } catch (PSDataServiceException e) {
       throw new DataServiceSaveException(
           "Cannot verify other templates using theme '"
               + theme
               + "' before migrating renamed region CSS",
           e);
-    }
-  }
-
-  private static void addAllIfPresent(List<PSTemplate> target, List<PSTemplate> items) {
-    if (items != null) {
-      target.addAll(items);
     }
   }
 
