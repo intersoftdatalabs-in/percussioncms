@@ -356,6 +356,54 @@ class PSTemplateServiceRegionCssMigrationTest {
   }
 
   @Test
+  void sharedThemeTemplateAlreadyUsingRenamedOuterDestinationRejectsSave() throws Exception {
+    var stored = templateTree("wrapper", "content");
+    var other = templateTree("wrapperMain", "otherContent");
+    other.setId("tpl-2");
+    other.setName("qa.other.tpl");
+    when(templateDao.find("tpl-1")).thenReturn(stored);
+    when(templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL))
+        .thenReturn(List.of(other));
+    when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
+    stubTemplateSave();
+    String original = regionCss(cssRegion("wrapper", "wrapper", "color", "red"));
+    Files.writeString(regionCssFile, original);
+
+    var error =
+        assertThrows(
+            DataServiceSaveException.class,
+            () -> service.save(templateTree("wrapperMain", "content"), null, null));
+
+    assertTrue(error.getMessage().contains("tpl-2"), error.getMessage());
+    verify(templateDao, never()).save(any(PSTemplate.class), any());
+    assertEquals(original, Files.readString(regionCssFile));
+  }
+
+  @Test
+  void sharedThemeTemplateAlreadyUsingRenamedTargetRegionRejectsSave() throws Exception {
+    var stored = templateTree("wrapper", "content");
+    var other = templateTree("wrapper", "main-body");
+    other.setId("tpl-2");
+    other.setName("qa.other.tpl");
+    when(templateDao.find("tpl-1")).thenReturn(stored);
+    when(templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL))
+        .thenReturn(List.of(other));
+    when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
+    stubTemplateSave();
+    String original = regionCss(cssRegion("wrapper", "content", "color", "red"));
+    Files.writeString(regionCssFile, original);
+
+    var error =
+        assertThrows(
+            DataServiceSaveException.class,
+            () -> service.save(templateTree("wrapper", "main-body"), null, null));
+
+    assertTrue(error.getMessage().contains("tpl-2"), error.getMessage());
+    verify(templateDao, never()).save(any(PSTemplate.class), any());
+    assertEquals(original, Files.readString(regionCssFile));
+  }
+
+  @Test
   void regionCssCollisionRejectsSaveBeforeAnyWrite() throws Exception {
     var stored = templateTree("wrapper", "content");
     when(templateDao.find("tpl-1")).thenReturn(stored);

@@ -50,6 +50,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import org.apache.commons.io.FileUtils;
 import org.apache.logging.log4j.LogManager;
@@ -656,6 +657,17 @@ public class PSThemeService implements IPSThemeService {
             && (ambiguousRemovedIds == null || ambiguousRemovedIds.isEmpty()))) {
       return PSRegionCSSMigration.unchanged(theme);
     }
+    synchronized (regionCssLock(theme)) {
+      return planRegionCSSRenameLocked(theme, renames, ambiguousRemovedIds, outerRegionScope);
+    }
+  }
+
+  private PSRegionCSSMigration planRegionCSSRenameLocked(
+      String theme,
+      Map<String, String> renames,
+      Set<String> ambiguousRemovedIds,
+      Set<String> outerRegionScope)
+      throws PSDataServiceException {
     File cssFile;
     try {
       cssFile = getRegionCssFile(theme);
@@ -765,6 +777,13 @@ public class PSThemeService implements IPSThemeService {
     if (migration == null || !migration.isChanged()) {
       return;
     }
+    synchronized (regionCssLock(migration.getTheme())) {
+      applyRegionCSSRenameLocked(migration);
+    }
+  }
+
+  private void applyRegionCSSRenameLocked(PSRegionCSSMigration migration)
+      throws PSDataServiceException {
     var theme = migration.getTheme();
     if (migration.isPersistedChanged()) {
       File cssFile = requireRegionCssFile(theme);
@@ -787,6 +806,13 @@ public class PSThemeService implements IPSThemeService {
     if (migration == null || !migration.isChanged()) {
       return;
     }
+    synchronized (regionCssLock(migration.getTheme())) {
+      restoreRegionCSSLocked(migration);
+    }
+  }
+
+  private void restoreRegionCSSLocked(PSRegionCSSMigration migration)
+      throws PSDataServiceException {
     var theme = migration.getTheme();
     DataServiceSaveException failure = null;
     if (migration.isPersistedChanged()) {
@@ -865,6 +891,15 @@ public class PSThemeService implements IPSThemeService {
               + "' during template region rename",
           e);
     }
+  }
+
+  /**
+   * Per-theme monitor serializing region CSS plan/apply/restore file access so two overlapping
+   * template saves sharing a theme cannot both pass the snapshot conflict check and then overwrite
+   * each other's migration.
+   */
+  private Object regionCssLock(String theme) {
+    return regionCssLocks.computeIfAbsent(theme == null ? "" : theme, key -> new Object());
   }
 
   private File requireRegionCssFile(String theme) throws PSDataServiceException {
@@ -1042,6 +1077,7 @@ public class PSThemeService implements IPSThemeService {
   private File richTextStylesFile;
   private List<PSRichTextCustomStyle> rtCustomStyles = new ArrayList<>();
   private String customStylesFolderPath;
+  private final Map<String, Object> regionCssLocks = new ConcurrentHashMap<>();
 
   private PSRegionCSSFileService cssFileService = new PSRegionCSSFileService();
 

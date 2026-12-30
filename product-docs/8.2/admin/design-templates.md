@@ -516,11 +516,12 @@ Choose **Edit layout** to open the editor:
   still targets the region. The migration is scoped to this template's outer
   region, so rules belonging to another outer region in a shared theme's
   `perc/perc_region.css` are left untouched. If another template using the
-  same theme still shares this outer region and references the old region
-  ids (for example a clone of the template), the save is refused instead of
-  moving rules that template still needs; update those templates or use a
-  separate theme, then save again. Coordinate template renames with a review
-  of pages using the template.
+  same theme shares this outer region namespace and still references the old
+  region ids (for example a clone of the template) or already owns a
+  destination region id, the save is refused instead of moving rules that
+  template still needs or leaking migrated styling onto it; update those
+  templates or use a separate theme, then save again. Coordinate template
+  renames with a review of pages using the template.
 - **Region column spans** — every region has a width span of 1 to 12 columns,
   stored in the template markup as an `hspan_1` … `hspan_12` class on the
   region (for example, sidebar regions commonly use `hspan_2` next to a

@@ -432,27 +432,43 @@ public class PSTemplateService implements IPSTemplateService {
       return null;
     }
     var scope = outerRegionScope(storedTemplate);
-    rejectSharedThemeRegionRename(theme, detection.getRenames().keySet(), scope, toSave);
+    rejectSharedThemeRegionRename(theme, detection.getRenames(), scope, toSave);
     return themeService.planRegionCSSRename(
         theme, detection.getRenames(), detection.getAmbiguousRemovedIds(), scope);
   }
 
   /**
-   * Rejects a rename migration when another template using the same theme still shares this
-   * template's outer region scope and references any renamed old region id (for example a cloned
-   * template preserving the same theme and region ids). Moving the shared theme rule would remove
-   * styling from the unchanged template, so fail before writing anything and name the conflicting
-   * templates.
+   * Rejects a rename migration when another template using the same theme shares this template's
+   * outer region namespace and either references a renamed old region id (for example a cloned
+   * template preserving the same theme and region ids) or already owns a destination outer/region
+   * id that the migrated selectors would start targeting. Moving shared theme rules would remove
+   * styling from the unchanged template or leak migrated styling onto it, so fail before writing
+   * anything and name the conflicting templates.
    */
   private void rejectSharedThemeRegionRename(
-      String theme, Set<String> renamedOldIds, Set<String> outerScope, PSTemplate toSave)
+      String theme, Map<String, String> renames, Set<String> outerScope, PSTemplate toSave)
       throws PSDataServiceException {
-    if (renamedOldIds == null
-        || renamedOldIds.isEmpty()
+    if (renames == null
+        || renames.isEmpty()
         || outerScope == null
         || outerScope.isEmpty()) {
       return;
     }
+    var destinationScope = new LinkedHashSet<String>();
+    var renamedOuterOldIds = new LinkedHashSet<String>();
+    var renamedOuterNewIds = new LinkedHashSet<String>();
+    for (var outer : outerScope) {
+      var newOuter = renames.getOrDefault(outer, outer);
+      destinationScope.add(newOuter);
+      if (!newOuter.equals(outer)) {
+        renamedOuterOldIds.add(outer);
+        renamedOuterNewIds.add(newOuter);
+      }
+    }
+    var effectiveScope = new LinkedHashSet<>(outerScope);
+    effectiveScope.addAll(destinationScope);
+    var renamedOldIds = renames.keySet();
+    var renamedNewIds = new LinkedHashSet<>(renames.values());
     var templates = new ArrayList<PSTemplate>();
     try {
       var normal = templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL);
@@ -484,24 +500,52 @@ public class PSTemplateService implements IPSTemplateService {
       if (!StringUtils.equals(other.getTheme(), theme)) {
         continue;
       }
-      if (Collections.disjoint(outerRegionScope(other), outerScope)) {
-        continue;
-      }
+      var scopeOverlap = !Collections.disjoint(outerRegionScope(other), effectiveScope);
       var otherRegionIds = templateRegionIds(other);
-      var shared = new LinkedHashSet<String>();
-      for (var oldId : renamedOldIds) {
-        if (otherRegionIds.contains(oldId)) {
-          shared.add(oldId);
+      var sharedSource = new LinkedHashSet<String>();
+      var sharedTarget = new LinkedHashSet<String>();
+      if (scopeOverlap) {
+        for (var oldId : renamedOldIds) {
+          if (otherRegionIds.contains(oldId)) {
+            sharedSource.add(oldId);
+          }
+        }
+        for (var newId : renamedNewIds) {
+          if (otherRegionIds.contains(newId)) {
+            sharedTarget.add(newId);
+          }
         }
       }
-      if (!shared.isEmpty()) {
+      // An outer-region selector (#outer.perc-region) carries no outer prefix once renamed, so a
+      // renamed outer id conflicts with any template sharing the theme that owns that id anywhere.
+      for (var oldOuter : renamedOuterOldIds) {
+        if (otherRegionIds.contains(oldOuter)) {
+          sharedSource.add(oldOuter);
+        }
+      }
+      for (var newOuter : renamedOuterNewIds) {
+        if (otherRegionIds.contains(newOuter)) {
+          sharedTarget.add(newOuter);
+        }
+      }
+      if (!sharedSource.isEmpty() || !sharedTarget.isEmpty()) {
+        var detail = new StringBuilder();
+        if (!sharedSource.isEmpty()) {
+          detail.append("still uses old region(s) ").append(sharedSource);
+        }
+        if (!sharedTarget.isEmpty()) {
+          if (detail.length() > 0) {
+            detail.append(" and ");
+          }
+          detail.append("already uses renamed target region(s) ").append(sharedTarget);
+        }
         conflicts.add(
             "template '"
                 + StringUtils.defaultString(other.getName(), otherId)
                 + "' ("
                 + otherId
-                + ") still uses region(s) "
-                + shared);
+                + ") "
+                + detail);
       }
     }
     if (!conflicts.isEmpty()) {
@@ -510,7 +554,7 @@ public class PSTemplateService implements IPSTemplateService {
               + StringUtils.defaultString(toSave == null ? null : toSave.getName(), savedId)
               + "' because theme '"
               + theme
-              + "' region CSS is shared with template(s) that still reference the old region ids: "
+              + "' region CSS is shared with template(s) that conflict with the migration: "
               + StringUtils.join(conflicts, "; ")
               + ". No changes were saved. Update or rename those templates first, use a separate"
               + " theme, or rename the region back, then save again.");
