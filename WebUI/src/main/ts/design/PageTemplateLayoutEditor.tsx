@@ -71,6 +71,10 @@ import {
   redoLayoutHistory,
   regionCanvasSelection,
   regionColumnSpan,
+  regionPathKey,
+  regionRenameIssue,
+  renameRegion,
+  renameRegionInSelection,
   removeRegionColumnSpan,
   resizeRegion,
   removeRegion,
@@ -203,6 +207,7 @@ function ActionButton({
   onClick,
   children,
   danger,
+  stopPropagation = false,
 }: {
   testId: string;
   ariaLabel?: string;
@@ -210,6 +215,13 @@ function ActionButton({
   onClick: () => void;
   children: React.ReactNode;
   danger?: boolean;
+  /**
+   * Stop the click bubbling to ancestors. The region-rename commit (#9570)
+   * remaps selection to the NEW id; without this, the treeitem's bubbling
+   * onClick would re-select the region under its stale pre-rename id and
+   * immediately undo that remap.
+   */
+  stopPropagation?: boolean;
 }): React.ReactElement {
   const color = danger ? catalogColors.error : catalogColors.text;
   return (
@@ -218,7 +230,10 @@ function ActionButton({
       data-testid={testId}
       aria-label={ariaLabel}
       disabled={disabled}
-      onClick={onClick}
+      onClick={(event) => {
+        if (stopPropagation) event.stopPropagation();
+        onClick();
+      }}
       style={{
         ...buttonStyle,
         color,
@@ -320,6 +335,16 @@ export function PageTemplateLayoutEditor({
     useState<TemplatePreviewViewportId>("desktop");
   const [previewCustomWidth, setPreviewCustomWidth] = useState("1024");
   const [themePreviewEnabled, setThemePreviewEnabled] = useState(true);
+  // Region-rename drafts and per-region (by tree path) validation errors
+  // (#9570): typing in a rename input only edits the draft; the layout —
+  // and undo history — change solely on an explicit commit (Rename button
+  // or Enter), so intermediate/invalid text can never half-rename a region.
+  const [regionIdDrafts, setRegionIdDrafts] = useState<Record<string, string>>(
+    {},
+  );
+  const [regionRenameErrors, setRegionRenameErrors] = useState<
+    Record<string, string>
+  >({});
   const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   // Internal widget clipboard (#9489): a deep-copied snapshot plus its
@@ -352,6 +377,8 @@ export function PageTemplateLayoutEditor({
     setPreviewViewport("desktop");
     setPreviewCustomWidth("1024");
     setThemePreviewEnabled(true);
+    setRegionIdDrafts({});
+    setRegionRenameErrors({});
     setSelectedRegionId(null);
     setSelectedWidgetId(null);
     setWidgetClipboard(null);
@@ -483,6 +510,91 @@ export function PageTemplateLayoutEditor({
   function handleRedo(): void {
     if (!history || !canRedoLayoutHistory(history)) return;
     applyHistory(redoLayoutHistory(history));
+  }
+
+  /**
+   * Commit a region rename (#9570): validate the draft first and surface
+   * the issue inline (role="alert") without touching layout state; on
+   * success apply the atomic model rename as one undoable history step and
+   * remap every region-id-keyed selection/clipboard/draft reference in the
+   * same commit, then announce via the shared role="status" notice.
+   * patchLayout clears the notice, so the announcement is set after it.
+   */
+  function handleRenameRegion(row: FlatRegionRow): void {
+    if (!layout) return;
+    const oldId = row.region.regionId;
+    const pathKey = regionPathKey(row.path);
+    const newId = (regionIdDrafts[pathKey] ?? oldId).trim();
+    if (newId === oldId) {
+      setRegionRenameErrors((prev) => {
+        if (!(pathKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[pathKey];
+        return next;
+      });
+      return;
+    }
+    const issue = regionRenameIssue(layout, oldId, newId);
+    if (issue) {
+      setRegionRenameErrors((prev) => ({ ...prev, [pathKey]: issue }));
+      return;
+    }
+    patchLayout((current) => renameRegion(current, oldId, newId));
+    setSelectedRegionId((prev) => (prev === oldId ? newId : prev));
+    setSelectedCanvas((prev) => renameRegionInSelection(prev, oldId, newId));
+    setHoveredCanvas((prev) => renameRegionInSelection(prev, oldId, newId));
+    setSelectedWidgetByRegion((prev) => {
+      if (!(oldId in prev)) return prev;
+      const next = { ...prev, [newId]: prev[oldId] as string };
+      delete next[oldId];
+      return next;
+    });
+    setWidgetMoveDestinationByWidget((prev) => {
+      let touched = false;
+      const next: Record<string, string> = {};
+      for (const [key, destination] of Object.entries(prev)) {
+        const separator = key.lastIndexOf(":");
+        const keyRegionId =
+          separator > 0 ? key.slice(0, separator) : key;
+        const nextKey =
+          keyRegionId === oldId
+            ? `${newId}${separator > 0 ? key.slice(separator) : ""}`
+            : key;
+        if (nextKey !== key) touched = true;
+        if (destination === oldId) touched = true;
+        next[nextKey] = destination === oldId ? newId : destination;
+      }
+      return touched ? next : prev;
+    });
+    setWidgetClipboard((prev) =>
+      prev && prev.sourceRegionId === oldId
+        ? { ...prev, sourceRegionId: newId }
+        : prev,
+    );
+    if (regionFocusTargetRef.current?.regionId === oldId) {
+      regionFocusTargetRef.current = {
+        ...regionFocusTargetRef.current,
+        regionId: newId,
+      };
+    }
+    setRegionIdDrafts((prev) => {
+      if (!(pathKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[pathKey];
+      return next;
+    });
+    setRegionRenameErrors((prev) => {
+      if (!(pathKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[pathKey];
+      return next;
+    });
+    setNotice(
+      DESIGN_MSG.LAYOUT_REGION_RENAMED.replace("{0}", oldId).replace(
+        "{1}",
+        newId,
+      ),
+    );
   }
 
   /**
@@ -1672,6 +1784,11 @@ export function PageTemplateLayoutEditor({
                 hoveredCanvas,
                 regionSel,
               );
+              const renamePathKey = regionPathKey(row.path);
+              const renameDraft =
+                regionIdDrafts[renamePathKey] ?? region.regionId;
+              const renameError =
+                regionRenameErrors[renamePathKey] ?? null;
               const previousSibling = previousSiblingRegionPath(
                 layout,
                 row.path,
@@ -1750,6 +1867,71 @@ export function PageTemplateLayoutEditor({
                         {region.regionId}
                       </code>
                     </button>
+                  </div>
+
+                  <div style={{ marginTop: 8, maxWidth: 420 }}>
+                    <label
+                      htmlFor={`design-layout-region-rename-input-${regionIndex}`}
+                      style={{ display: "block", marginBottom: 4 }}
+                    >
+                      {DESIGN_MSG.LAYOUT_REGION_ID}
+                    </label>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <input
+                        id={`design-layout-region-rename-input-${regionIndex}`}
+                        data-testid={`design-layout-region-rename-input-${regionIndex}`}
+                        style={inputStyle}
+                        value={renameDraft}
+                        disabled={disabled}
+                        aria-describedby={
+                          renameError
+                            ? `design-layout-region-rename-error-${regionIndex}`
+                            : undefined
+                        }
+                        onChange={(e) => {
+                          setRegionIdDrafts((prev) => ({
+                            ...prev,
+                            [renamePathKey]: e.target.value,
+                          }));
+                          setRegionRenameErrors((prev) => {
+                            if (!(renamePathKey in prev)) return prev;
+                            const next = { ...prev };
+                            delete next[renamePathKey];
+                            return next;
+                          });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleRenameRegion(row);
+                          }
+                        }}
+                      />
+                      <ActionButton
+                        testId={`design-layout-region-rename-${regionIndex}`}
+                        ariaLabel={DESIGN_MSG.LAYOUT_REGION_RENAME_ARIA.replace(
+                          "{0}",
+                          region.regionId,
+                        )}
+                        disabled={
+                          disabled || renameDraft.trim() === region.regionId
+                        }
+                        stopPropagation
+                        onClick={() => handleRenameRegion(row)}
+                      >
+                        {DESIGN_MSG.LAYOUT_REGION_RENAME}
+                      </ActionButton>
+                    </div>
+                    {renameError ? (
+                      <div
+                        role="alert"
+                        id={`design-layout-region-rename-error-${regionIndex}`}
+                        data-testid={`design-layout-region-rename-error-${regionIndex}`}
+                        style={{ color: catalogColors.error, marginTop: 6 }}
+                      >
+                        {renameError}
+                      </div>
+                    ) : null}
                   </div>
                   {regionErrors.length > 0 ? (
                     <div

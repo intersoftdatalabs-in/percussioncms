@@ -258,6 +258,138 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     ).toBe(true);
   });
 
+  it("renames a region id atomically, rejects collisions/invalid ids (#9570)", async () => {
+    await openEditor();
+
+    // "content" is flat region 1 (widgets Hero/Sidebar); its rename button
+    // stays disabled until the draft differs from the current id.
+    const renameInput = screen.getByTestId(
+      "design-layout-region-rename-input-1",
+    ) as HTMLInputElement;
+    const renameButton = screen.getByTestId(
+      "design-layout-region-rename-1",
+    ) as HTMLButtonElement;
+    expect(renameInput.value).toBe("content");
+    expect(renameButton.disabled).toBe(true);
+    expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+      "content",
+    );
+    // Select the region first so selection preservation is observable.
+    fireEvent.click(screen.getByTestId("design-layout-region-select-1"));
+
+    // Collision with "container": role="alert" feedback, no mutation.
+    fireEvent.change(renameInput, { target: { value: "container" } });
+    expect(renameButton.disabled).toBe(false);
+    fireEvent.click(renameButton);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-rename-error-1").textContent,
+      ).toContain("Duplicate region id 'container'.");
+    });
+    expect(
+      screen.getByTestId("design-layout-region-rename-error-1").getAttribute("role"),
+    ).toBe("alert");
+    expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+      "content",
+    );
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    // Invalid characters: same rejection path, still no mutation.
+    fireEvent.change(renameInput, { target: { value: "bad id!" } });
+    fireEvent.click(renameButton);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-rename-error-1").textContent,
+      ).toContain("must start with a letter");
+    });
+    expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+      "content",
+    );
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    // Valid rename (surrounding whitespace trimmed): id, selection and
+    // widget associations move together; success is announced.
+    fireEvent.change(renameInput, { target: { value: "  mainContent  " } });
+    fireEvent.click(renameButton);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "mainContent",
+      );
+    });
+    expect(
+      screen.queryByTestId("design-layout-region-rename-error-1"),
+    ).toBeNull();
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_REGION_RENAMED.replace("{0}", "content").replace(
+        "{1}",
+        "mainContent",
+      ),
+    );
+    expect(
+      screen.getByTestId("design-layout-region-1").getAttribute("data-selected"),
+    ).toBe("true");
+    expect(
+      (screen.getByTestId("design-layout-region-rename-input-1") as HTMLInputElement)
+        .value,
+    ).toBe("mainContent");
+
+    // The saved layout carries the new id in the widget map and the tree.
+    const saveBtn = screen.getByTestId("design-layout-save") as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const saved = savePageTemplateLayout.mock.calls[0]?.[0];
+    expect(
+      saved.regionWidgets.find((r: { regionId: string }) => r.regionId === "mainContent")
+        ?.widgets.map((w: { name: string }) => w.name),
+    ).toEqual(["Hero", "Sidebar"]);
+    expect(
+      saved.regionWidgets.some((r: { regionId: string }) => r.regionId === "content"),
+    ).toBe(false);
+    expect(JSON.stringify(saved.rootRegion)).toContain("mainContent");
+    expect(JSON.stringify(saved.rootRegion)).not.toContain(
+      '"regionId":"content"',
+    );
+  });
+
+  it("undo/redo restores the previous region id after a rename (#9570)", async () => {
+    await openEditor();
+
+    fireEvent.change(screen.getByTestId("design-layout-region-rename-input-1"), {
+      target: { value: "mainContent" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-rename-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "mainContent",
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-undo"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "content",
+      );
+    });
+    expect(
+      (screen.getByTestId("design-layout-region-rename-input-1") as HTMLInputElement)
+        .value,
+    ).toBe("content");
+
+    fireEvent.click(screen.getByTestId("design-layout-redo"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "mainContent",
+      );
+    });
+  });
+
   it("moves a widget to another region via the keyboard destination control (#8964 round 3)", async () => {
     await openEditor();
 

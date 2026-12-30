@@ -1930,4 +1930,162 @@ test.describe("Design page template layout editor (#8395)", () => {
       }
     }
   });
+
+  test("renames a region id atomically with collision guard and undo/redo (#9570) @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.layout.rename.${marker}`;
+    let templateId = null;
+    try {
+      const opened = await openCreatedTemplateEditor(page, templateName);
+      if (opened.skip) {
+        test.skip(true, opened.reason || "No CM1 page templates on this QA cell");
+        return;
+      }
+      templateId = opened.templateId;
+
+      // Deterministic target: add a generated child region (regionN) under
+      // region 0, then rename THAT region. Its generated id is known and
+      // collision-free, and region 0's id is the collision probe.
+      const firstRegionId = (
+        await page.locator('[data-testid="design-layout-region-id-0"]').innerText()
+      ).trim();
+      const regionCountBefore = await page
+        .locator('[data-testid^="design-layout-region-id-"]')
+        .count();
+      await page.locator('[data-testid="design-layout-region-add-0"]').click();
+      await expect
+        .poll(
+          () => page.locator('[data-testid^="design-layout-region-id-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBe(regionCountBefore + 1);
+      const regionCount = await page
+        .locator('[data-testid^="design-layout-region-id-"]')
+        .count();
+      const targetIndex = regionCount - 1;
+      const generatedId = (
+        await page
+          .locator(`[data-testid="design-layout-region-id-${targetIndex}"]`)
+          .innerText()
+      ).trim();
+      expect(generatedId).toMatch(/^region\d+$/);
+
+      const renameInput = page.locator(
+        `[data-testid="design-layout-region-rename-input-${targetIndex}"]`,
+      );
+      const renameButton = page.locator(
+        `[data-testid="design-layout-region-rename-${targetIndex}"]`,
+      );
+      const renameError = page.locator(
+        `[data-testid="design-layout-region-rename-error-${targetIndex}"]`,
+      );
+      const targetIdLabel = page.locator(
+        `[data-testid="design-layout-region-id-${targetIndex}"]`,
+      );
+      await expect(renameInput).toHaveValue(generatedId);
+      await expect(renameButton).toBeDisabled();
+
+      // Select the target region so selection preservation is observable.
+      await page
+        .locator(`[data-testid="design-layout-region-select-${targetIndex}"]`)
+        .click();
+      await expect(
+        page.locator(`[data-testid="design-layout-region-${targetIndex}"]`),
+      ).toHaveAttribute("data-selected", "true");
+
+      // Collision with region 0's id: accessible alert, no mutation.
+      await renameInput.fill(firstRegionId);
+      await expect(renameButton).toBeEnabled();
+      await renameButton.click();
+      await expect(renameError).toBeVisible({ timeout: 10_000 });
+      await expect(renameError).toContainText("Duplicate region id");
+      await expect(targetIdLabel).toHaveText(generatedId);
+
+      // Invalid characters: same rejection path, still no mutation.
+      await renameInput.fill("bad id!");
+      await renameButton.click();
+      await expect(renameError).toContainText("must start with a letter", {
+        timeout: 10_000,
+      });
+      await expect(targetIdLabel).toHaveText(generatedId);
+
+      // Valid rename: status announcement, new id in the tree, and the
+      // selection follows the region to its new id.
+      const renamedId = `qaRenamed${marker}`;
+      await renameInput.fill(renamedId);
+      await renameButton.click();
+      await expect(targetIdLabel).toHaveText(renamedId, { timeout: 10_000 });
+      await expect(renameError).toHaveCount(0);
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        `renamed to ${renamedId}`,
+        { timeout: 10_000 },
+      );
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        generatedId,
+      );
+      await expect(
+        page.locator(`[data-testid="design-layout-region-${targetIndex}"]`),
+      ).toHaveAttribute("data-selected", "true");
+      await expect(
+        page.locator(`[data-testid="design-layout-region-${targetIndex}"]`),
+      ).toHaveAttribute("data-region-id", renamedId);
+
+      // Undo restores the generated id; redo re-applies the rename.
+      await page.locator('[data-testid="design-layout-undo"]').click();
+      await expect(targetIdLabel).toHaveText(generatedId, { timeout: 10_000 });
+      await page.locator('[data-testid="design-layout-redo"]').click();
+      await expect(targetIdLabel).toHaveText(renamedId, { timeout: 10_000 });
+
+      await proofScreenshot(
+        page.locator(`[data-testid="design-layout-region-${targetIndex}"]`),
+        "issue-9570-template-region-rename.png",
+      );
+
+      // Save and reopen: the server round-trip keeps the renamed id (the
+      // start-tag id / #region placeholder / widget associations were
+      // rewritten atomically, not just the tree label).
+      await page.locator('[data-testid="design-layout-save"]').click();
+      await expect(page.locator('[data-testid="design-layout-notice"]')).toContainText(
+        "saved.",
+        { timeout: 30_000 },
+      );
+      await expect(page.locator('[data-testid="design-layout-error"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="design-layout-validation"]')).toHaveCount(0);
+
+      await page.goto(designPageTemplatesUrl(), { waitUntil: "networkidle" });
+      await expect(page.locator('[data-testid="perc-design-shell"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloadedRow = page
+        .locator('tr[data-testid^="design-layout-row-"]')
+        .filter({ hasText: templateName });
+      await expect(reloadedRow).toHaveCount(1, { timeout: 20_000 });
+      await reloadedRow.locator('[data-testid^="design-layout-open-"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-region-0"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloadedRegionIds = await page
+        .locator('[data-testid^="design-layout-region-id-"]')
+        .allTextContents();
+      expect(reloadedRegionIds.map((t) => t.trim())).toContain(renamedId);
+      expect(reloadedRegionIds.map((t) => t.trim())).not.toContain(generatedId);
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
 });

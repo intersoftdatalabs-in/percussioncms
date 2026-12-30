@@ -474,6 +474,21 @@ Choose **Edit layout** to open the editor:
   reorder, `Alt+ArrowRight` nests, `Alt+ArrowLeft` outdents, `S` splits, and
   `Delete` removes. The template rendering markup is regenerated from the
   edited region tree on save.
+- **Region ids (rename)** — each region's id (shown at the top of its region
+  card) can be renamed inline: type the new id in the **Region id** field and
+  choose **Rename region** (or press `Enter`). The rename is atomic — the
+  region's widgets, nested regions, CSS class, and your current selection all
+  follow to the new id, and the saved template's markup (the region's `id`
+  attribute and its `#region(...)` placeholder) uses the new id too, so
+  nothing keeps pointing at the old name. Ids must start with a letter and
+  use only letters, digits, `.`, `_`, or `-`, and must not duplicate another
+  region's id; invalid or duplicate ids are rejected with an inline error
+  and the layout is left unchanged. A rename is a normal undoable edit: use
+  **Undo** / **Redo** to restore the previous id (and every reference to it)
+  or re-apply the new one, then **Save** as usual. Renaming a region does
+  not rename pages or content that merely contain widgets placed in it —
+  only the template's region identity changes, so republish pages after
+  saving if the published output must pick up the new region id.
 - **Region column spans** — every region has a width span of 1 to 12 columns,
   stored in the template markup as an `hspan_1` … `hspan_12` class on the
   region (for example, sidebar regions commonly use `hspan_2` next to a
