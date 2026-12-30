@@ -17,6 +17,9 @@
 package com.percussion.theme.data;
 
 import java.io.Serializable;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Planned migration of a theme's region CSS files for a template region rename (issue #9584).
@@ -36,35 +39,51 @@ public final class PSRegionCSSMigration implements Serializable {
   private final String migratedContent;
   private final String cachedOriginalContent;
   private final String cachedMigratedContent;
+  private final Map<String, String> renames;
 
   private PSRegionCSSMigration(
       String theme,
       String originalContent,
       String migratedContent,
       String cachedOriginalContent,
-      String cachedMigratedContent) {
+      String cachedMigratedContent,
+      Map<String, String> renames) {
     this.theme = theme;
     this.originalContent = originalContent;
     this.migratedContent = migratedContent;
     this.cachedOriginalContent = cachedOriginalContent;
     this.cachedMigratedContent = cachedMigratedContent;
+    this.renames =
+        renames == null
+            ? Map.of()
+            : Collections.unmodifiableMap(new LinkedHashMap<>(renames));
   }
 
   /** Creates a plan for a theme whose region CSS needs no migration. */
   public static PSRegionCSSMigration unchanged(String theme) {
-    return new PSRegionCSSMigration(theme, null, null, null, null);
+    return new PSRegionCSSMigration(theme, null, null, null, null, Map.of());
   }
 
   /** Creates a plan carrying the original and migrated content of the theme's persisted CSS. */
   public static PSRegionCSSMigration changed(
       String theme, String originalContent, String migratedContent) {
+    return changed(theme, originalContent, migratedContent, Map.of());
+  }
+
+  /** Same as {@link #changed(String, String, String)} carrying the region rename map. */
+  public static PSRegionCSSMigration changed(
+      String theme,
+      String originalContent,
+      String migratedContent,
+      Map<String, String> renames) {
     if (theme == null || theme.isBlank()) {
       throw new IllegalArgumentException("theme must not be blank");
     }
     if (originalContent == null || migratedContent == null) {
       throw new IllegalArgumentException("region CSS content must not be null");
     }
-    return new PSRegionCSSMigration(theme, originalContent, migratedContent, null, null);
+    return new PSRegionCSSMigration(
+        theme, originalContent, migratedContent, null, null, renames);
   }
 
   /**
@@ -78,6 +97,23 @@ public final class PSRegionCSSMigration implements Serializable {
       String migratedContent,
       String cachedOriginalContent,
       String cachedMigratedContent) {
+    return changedWithCached(
+        theme,
+        originalContent,
+        migratedContent,
+        cachedOriginalContent,
+        cachedMigratedContent,
+        Map.of());
+  }
+
+  /** Same as {@link #changedWithCached(String, String, String, String, String)} with renames. */
+  public static PSRegionCSSMigration changedWithCached(
+      String theme,
+      String originalContent,
+      String migratedContent,
+      String cachedOriginalContent,
+      String cachedMigratedContent,
+      Map<String, String> renames) {
     if (theme == null || theme.isBlank()) {
       throw new IllegalArgumentException("theme must not be blank");
     }
@@ -85,7 +121,12 @@ public final class PSRegionCSSMigration implements Serializable {
       throw new IllegalArgumentException("cached region CSS content must not be null");
     }
     return new PSRegionCSSMigration(
-        theme, originalContent, migratedContent, cachedOriginalContent, cachedMigratedContent);
+        theme,
+        originalContent,
+        migratedContent,
+        cachedOriginalContent,
+        cachedMigratedContent,
+        renames);
   }
 
   /** Name of the theme whose region CSS files the plan targets. */
@@ -122,6 +163,11 @@ public final class PSRegionCSSMigration implements Serializable {
     return migratedContent;
   }
 
+  /** {@code true} when the session cache held a region CSS file when the plan was made. */
+  public boolean hasCachedContent() {
+    return cachedOriginalContent != null;
+  }
+
   /** Exact content of the cached region CSS before the rename, or {@code null} when absent. */
   public String getCachedOriginalContent() {
     return cachedOriginalContent;
@@ -130,6 +176,11 @@ public final class PSRegionCSSMigration implements Serializable {
   /** Content to write for the cached region CSS after the rename, or {@code null} when absent. */
   public String getCachedMigratedContent() {
     return cachedMigratedContent;
+  }
+
+  /** Old region id to new region id map applied by the plan, never {@code null}. */
+  public Map<String, String> getRenames() {
+    return renames;
   }
 
   @Override
