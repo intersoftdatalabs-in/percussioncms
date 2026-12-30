@@ -418,6 +418,8 @@ public class PSRegionCSSFileService {
     return outer + "\u0000" + region;
   }
 
+  private record PreviousRule(String oldKey, String region) {}
+
   private static Set<String> reconcileRenameCollisions(
       List<PSRegionCSS> rules,
       Map<String, String> renames,
@@ -425,7 +427,7 @@ public class PSRegionCSSFileService {
       Set<String> expectedRuleKeys,
       boolean reconcileExistingTarget)
       throws RegionRenameException {
-    var oldKeyByFinalKey = new LinkedHashMap<String, String>();
+    var previousByFinalKey = new LinkedHashMap<String, PreviousRule>();
     var droppedRuleKeys = new LinkedHashSet<String>();
     for (var rule : rules) {
       var oldOuter = rule.getOuterRegionName();
@@ -435,26 +437,29 @@ public class PSRegionCSSFileService {
       var newOuter = inScope ? renames.getOrDefault(oldOuter, oldOuter) : oldOuter;
       var newRegion = inScope ? renames.getOrDefault(oldRegion, oldRegion) : oldRegion;
       var finalKey = ruleKey(newOuter, newRegion);
-      var previousOldKey = oldKeyByFinalKey.get(finalKey);
-      if (previousOldKey == null) {
-        oldKeyByFinalKey.put(finalKey, oldKey);
+      var current = new PreviousRule(oldKey, oldRegion);
+      var previous = previousByFinalKey.get(finalKey);
+      if (previous == null) {
+        previousByFinalKey.put(finalKey, current);
         continue;
       }
-      if (previousOldKey.equals(oldKey)) {
+      if (previous.oldKey().equals(oldKey)) {
         continue;
       }
-      if (reconcileExistingTarget
-          && oldKey.equals(finalKey)
-          && expectedRuleKeys.contains(previousOldKey)) {
-        droppedRuleKeys.add(previousOldKey);
-        oldKeyByFinalKey.put(finalKey, oldKey);
-        continue;
-      }
-      if (reconcileExistingTarget
-          && previousOldKey.equals(finalKey)
-          && expectedRuleKeys.contains(oldKey)) {
-        droppedRuleKeys.add(oldKey);
-        continue;
+      if (reconcileExistingTarget) {
+        // The explicit pending target (either already at the final key, or written under the old
+        // outer id before the outer rename rendered) wins over a migrated source rule.
+        var currentIsTarget = oldRegion.equals(newRegion);
+        var previousIsTarget = previous.region().equals(newRegion);
+        if (currentIsTarget && !previousIsTarget && expectedRuleKeys.contains(previous.oldKey())) {
+          droppedRuleKeys.add(previous.oldKey());
+          previousByFinalKey.put(finalKey, current);
+          continue;
+        }
+        if (!currentIsTarget && previousIsTarget && expectedRuleKeys.contains(oldKey)) {
+          droppedRuleKeys.add(oldKey);
+          continue;
+        }
       }
       throw new RegionRenameException(
           "region CSS rule for '"
@@ -613,7 +618,7 @@ public class PSRegionCSSFileService {
     rewrittenRuleKeys.add(parsed.key());
     var newSelector = new StringBuilder();
     newSelector.append('#').append(escapeCssIdentifier(newOuter)).append(REGION_CLASS);
-    if (parsed.descendant()) {
+    if (parsed.descendant() && !newOuter.equals(newRegion)) {
       newSelector.append(" #").append(escapeCssIdentifier(newRegion)).append(REGION_CLASS);
     }
     return prelude.substring(0, parsed.selectorStart())
@@ -703,9 +708,14 @@ public class PSRegionCSSFileService {
   }
 
   /**
-   * Parses region rules strictly for rename migration: a non-blank stylesheet that cannot be
-   * parsed fails the migration instead of silently returning no rules (which would orphan styling).
+   * Parses region rules strictly for rename migration and reconciliation callers: a non-blank
+   * stylesheet that cannot be parsed fails instead of silently returning no rules (which would
+   * orphan styling).
    */
+  List<PSRegionCSS> parseRules(String contents) throws PSThemeNotFoundException {
+    return readStrictFromString(contents);
+  }
+
   private List<PSRegionCSS> readStrictFromString(String contents) throws PSThemeNotFoundException {
     var aCSS = CSSReader.readFromString(contents, RX_STANDARD_ENC, ECSSVersion.CSS30);
     if (aCSS == null) {

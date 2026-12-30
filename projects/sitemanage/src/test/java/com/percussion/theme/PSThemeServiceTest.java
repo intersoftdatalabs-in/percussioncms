@@ -499,6 +499,40 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void mergeRegionCssPreservesReplacementStylingForOldIdDeletionAfterRename() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("MyTheme"), regionCss(cssRegion("outer", "oldInner", "color", "red")));
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    service.deleteRegionCSS("MyTheme", "tpl", "outer", "oldInner");
+    var replacement = new PSRegionCSS("outer", "newInner");
+    replacement.setProperties(List.of(new PSRegionCSS.Property("color", "blue")));
+    service.saveRegionCSS("MyTheme", "tpl", replacement);
+    PSRegionCSSMigration plan =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+    service.applyRegionCSSRename(plan);
+    var deletedList = new PSRegionCssList();
+    deletedList.setRegions(List.of(new PSRegionCSS("outer", "oldInner")));
+
+    service.mergeRegionCSS("MyTheme", "tpl", deletedList);
+
+    String persisted = Files.readString(regionCssPath("MyTheme"));
+    assertTrue(persisted.contains("#outer.perc-region #newInner.perc-region {"), persisted);
+    assertTrue(persisted.contains("color: blue"), persisted);
+    assertFalse(persisted.contains("#oldInner"), persisted);
+    String cacheContent = Files.readString(cached);
+    assertTrue(cacheContent.contains("color: blue"), cacheContent);
+    assertFalse(cacheContent.contains("#oldInner"), cacheContent);
+  }
+
+  @Test
   void applyRegionCSSRenameRejectsStalePlanWhenThemeCssChangedSincePlanning() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     String original =

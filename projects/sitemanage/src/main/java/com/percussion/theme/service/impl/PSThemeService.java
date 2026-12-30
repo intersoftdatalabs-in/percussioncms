@@ -614,31 +614,34 @@ public class PSThemeService implements IPSThemeService {
         // this is in unit test environment
         cssFileService.copyFile(tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
       }
-      var renames = pendingRegionRenames.remove(renameSessionThemeKey(theme));
+      var pending = pendingRegionRenames.remove(renameSessionThemeKey(theme));
       remapAndDeleteMergedRegions(
-          deletedRegions == null ? null : deletedRegions.getRegions(),
-          renames,
-          tempFile,
-          cssFile);
+          deletedRegions == null ? null : deletedRegions.getRegions(), pending, tempFile, cssFile);
     }
   }
+
+  private record PendingRegionRename(
+      Map<String, String> renames, Set<String> explicitTargetKeys) {}
 
   /**
    * The legacy editor's deleted-region list is authoritative, and pending deletions may still name
    * a region id that this save renamed: translate the deleted ids through the rename map recorded
    * by the migration, then remove both the original and migrated pairs from the temp cache and the
    * persisted theme CSS so explicitly cleared styling can never be resurrected by a migrated cache
-   * rule.
+   * rule. An explicitly edited target rule present in the cache before migration wins over a stale
+   * old-id deletion entry.
    */
   private void remapAndDeleteMergedRegions(
       List<PSRegionCSS> deletedRegions,
-      Map<String, String> renames,
+      PendingRegionRename pending,
       File tempFile,
       File cssFile)
       throws PSThemeNotFoundException {
     if (deletedRegions == null) {
       return;
     }
+    var renames = pending == null ? Map.<String, String>of() : pending.renames();
+    var explicitTargets = pending == null ? Set.<String>of() : pending.explicitTargetKeys();
     for (var deletedRegion : deletedRegions) {
       if (deletedRegion == null) {
         continue;
@@ -649,14 +652,18 @@ public class PSThemeService implements IPSThemeService {
         continue;
       }
       deleteMergedRegionPair(outer, region, tempFile, cssFile);
-      if (renames == null || renames.isEmpty()) {
+      if (renames.isEmpty()) {
         continue;
       }
       var mappedOuter = renames.getOrDefault(outer, outer);
       var mappedRegion = renames.getOrDefault(region, region);
-      if (!mappedOuter.equals(outer) || !mappedRegion.equals(region)) {
-        deleteMergedRegionPair(mappedOuter, mappedRegion, tempFile, cssFile);
+      if (mappedOuter.equals(outer) && mappedRegion.equals(region)) {
+        continue;
       }
+      if (explicitTargets.contains(themeRuleKey(mappedOuter, mappedRegion))) {
+        continue;
+      }
+      deleteMergedRegionPair(mappedOuter, mappedRegion, tempFile, cssFile);
     }
   }
 
@@ -664,6 +671,36 @@ public class PSThemeService implements IPSThemeService {
       String outer, String region, File tempFile, File cssFile) throws PSThemeNotFoundException {
     cssFileService.delete(outer, region, tempFile.getAbsolutePath());
     cssFileService.delete(outer, region, cssFile.getAbsolutePath());
+  }
+
+  private Set<String> explicitCachedTargetKeys(PSRegionCSSMigration migration) {
+    var content = migration.getCachedOriginalContent();
+    var renames = migration.getRenames();
+    if (content == null
+        || content.isBlank()
+        || renames == null
+        || renames.isEmpty()) {
+      return Set.of();
+    }
+    var keys = new HashSet<String>();
+    try {
+      for (var rule : cssFileService.parseRules(content)) {
+        var oldOuter = rule.getOuterRegionName();
+        var oldRegion = rule.getRegionName();
+        var newOuter = renames.getOrDefault(oldOuter, oldOuter);
+        var newRegion = renames.getOrDefault(oldRegion, oldRegion);
+        if (oldRegion.equals(newRegion)) {
+          keys.add(themeRuleKey(newOuter, newRegion));
+        }
+      }
+    } catch (PSThemeNotFoundException e) {
+      log.debug("Could not inspect cached region CSS for explicit target rules: {}", e.getMessage());
+    }
+    return keys;
+  }
+
+  private static String themeRuleKey(String outer, String region) {
+    return outer + "\u0000" + region;
   }
 
   private String renameSessionThemeKey(String theme) {
@@ -881,7 +918,10 @@ public class PSThemeService implements IPSThemeService {
       }
       if (migration.hasCachedContent() && !migration.getRenames().isEmpty()) {
         pendingRegionRenames.put(
-            renameSessionThemeKey(theme), new LinkedHashMap<>(migration.getRenames()));
+            renameSessionThemeKey(theme),
+            new PendingRegionRename(
+                new LinkedHashMap<>(migration.getRenames()),
+                explicitCachedTargetKeys(migration)));
       }
     } catch (PSDataServiceException | RuntimeException e) {
       restoreAttemptedSides(migration, persistedAttempted, cachedAttempted);
@@ -1200,7 +1240,7 @@ public class PSThemeService implements IPSThemeService {
   private List<PSRichTextCustomStyle> rtCustomStyles = new ArrayList<>();
   private String customStylesFolderPath;
   private final Object regionCssIoLock = new Object();
-  private final Map<String, Map<String, String>> pendingRegionRenames = new HashMap<>();
+  private final Map<String, PendingRegionRename> pendingRegionRenames = new HashMap<>();
 
   private PSRegionCSSFileService cssFileService = new PSRegionCSSFileService();
 
