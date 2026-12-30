@@ -410,6 +410,43 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void legacyEditorRenameWithCachedOldAndNewRulesReconcilesWithoutCollision() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    String persistedOriginal = regionCss(cssRegion("outer", "oldInner", "color", "red"));
+    Files.writeString(regionCssPath("MyTheme"), persistedOriginal);
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    var pendingEdit = new PSRegionCSS("outer", "newInner");
+    pendingEdit.setProperties(List.of(new PSRegionCSS.Property("color", "blue")));
+    service.saveRegionCSS("MyTheme", "tpl", pendingEdit);
+    String cachedBefore = Files.readString(cached);
+    assertTrue(cachedBefore.contains("#outer.perc-region #oldInner.perc-region {"), cachedBefore);
+    assertTrue(cachedBefore.contains("#outer.perc-region #newInner.perc-region {"), cachedBefore);
+
+    PSRegionCSSMigration plan =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+
+    assertTrue(plan.isChanged());
+    assertTrue(plan.isPersistedChanged());
+    assertTrue(plan.isCachedChanged());
+    assertFalse(plan.getCachedMigratedContent().contains("#oldInner"));
+    assertTrue(
+        plan.getCachedMigratedContent().contains("#outer.perc-region #newInner.perc-region {"));
+    assertTrue(plan.getCachedMigratedContent().contains("color: blue"));
+    assertFalse(plan.getCachedMigratedContent().contains("color: red"));
+
+    service.applyRegionCSSRename(plan);
+
+    assertEquals(plan.getCachedMigratedContent(), Files.readString(cached));
+  }
+
+  @Test
   void applyRegionCSSRenameRejectsStalePlanWhenThemeCssChangedSincePlanning() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     String original =

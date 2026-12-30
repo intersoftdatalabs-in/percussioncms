@@ -50,7 +50,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import org.apache.commons.io.FileUtils;
 import org.apache.logging.log4j.LogManager;
@@ -169,9 +168,11 @@ public class PSThemeService implements IPSThemeService {
    */
   public String getCachedRegionCSSRelativeURL(String theme) throws PSThemeNotFoundException {
     PSPathInjectionGuard.requireSafeFileName(theme);
-    // in server environment, make sure to cache the region CSS (or copy it to the temp location
-    getCachedRegionCSSFile(theme, false);
-    return getCachedRegionCSSRelativePath(theme);
+    synchronized (regionCssLock(theme)) {
+      // in server environment, make sure to cache the region CSS (or copy it to the temp location
+      getCachedRegionCSSFile(theme, false);
+      return getCachedRegionCSSRelativePath(theme);
+    }
   }
 
   private String getCurrentSessionId() {
@@ -568,63 +569,69 @@ public class PSThemeService implements IPSThemeService {
   public PSRegionCSS getRegionCSS(
       String theme, String templatename, String outerregion, String region)
       throws PSThemeNotFoundException {
-    File cssFile = getCachedRegionCSSFile(theme, false);
-    PSRegionCSS regionCSS =
-        cssFileService.findRegionCSS(outerregion, region, cssFile.getAbsolutePath());
-    if (regionCSS == null) return new PSRegionCSS();
+    synchronized (regionCssLock(theme)) {
+      File cssFile = getCachedRegionCSSFile(theme, false);
+      PSRegionCSS regionCSS =
+          cssFileService.findRegionCSS(outerregion, region, cssFile.getAbsolutePath());
+      if (regionCSS == null) return new PSRegionCSS();
 
-    return regionCSS;
+      return regionCSS;
+    }
   }
 
   public void saveRegionCSS(String theme, String templatename, PSRegionCSS regionCSS)
       throws PSThemeNotFoundException {
     log.debug(
         "save region CSS: " + regionCSS.getOuterRegionName() + ", " + regionCSS.getRegionName());
-
-    File cssFile = getCachedRegionCSSFile(theme, false);
-    cssFileService.save(regionCSS, cssFile.getAbsolutePath());
+    synchronized (regionCssLock(theme)) {
+      File cssFile = getCachedRegionCSSFile(theme, false);
+      cssFileService.save(regionCSS, cssFile.getAbsolutePath());
+    }
   }
 
   public void deleteRegionCSS(String theme, String templatename, String outerregion, String region)
       throws PSThemeNotFoundException {
     log.debug("delete region CSS:{} , {}", outerregion, region);
-
-    File cssFile = getCachedRegionCSSFile(theme, false);
-    cssFileService.delete(outerregion, region, cssFile.getAbsolutePath());
+    synchronized (regionCssLock(theme)) {
+      File cssFile = getCachedRegionCSSFile(theme, false);
+      cssFileService.delete(outerregion, region, cssFile.getAbsolutePath());
+    }
   }
 
   public void mergeRegionCSS(String theme, String templateId, PSRegionCssList deletedRegions)
       throws PSDataServiceException {
     log.debug("merge region CSS: {} {} ", theme, templateId);
-
-    File tempFile = getCachedRegionCSSFile(theme, false);
-    File cssFile = getRegionCssFile(theme);
-    if (templateService != null) {
-      // this is in server environment
-      PSTemplate template = templateService.load(templateId);
-      cssFileService.mergeFile(
-          template.getRegionTree(), tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
-      // Check for deleted regions
-      for (PSRegionCSS deletedRegion : deletedRegions.getRegions()) {
-        String outerregion = deletedRegion.getOuterRegionName();
-        String region = deletedRegion.getRegionName();
-        PSRegionCSS regionCSS =
-            cssFileService.findRegionCSS(outerregion, region, tempFile.getAbsolutePath());
-        if (regionCSS == null) {
-          cssFileService.delete(outerregion, region, cssFile.getAbsolutePath());
+    synchronized (regionCssLock(theme)) {
+      File tempFile = getCachedRegionCSSFile(theme, false);
+      File cssFile = getRegionCssFile(theme);
+      if (templateService != null) {
+        // this is in server environment
+        PSTemplate template = templateService.load(templateId);
+        cssFileService.mergeFile(
+            template.getRegionTree(), tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
+        // Check for deleted regions
+        for (PSRegionCSS deletedRegion : deletedRegions.getRegions()) {
+          String outerregion = deletedRegion.getOuterRegionName();
+          String region = deletedRegion.getRegionName();
+          PSRegionCSS regionCSS =
+              cssFileService.findRegionCSS(outerregion, region, tempFile.getAbsolutePath());
+          if (regionCSS == null) {
+            cssFileService.delete(outerregion, region, cssFile.getAbsolutePath());
+          }
         }
+      } else {
+        // this is in unit test environment
+        cssFileService.copyFile(tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
       }
-    } else {
-      // this is in unit test environment
-      cssFileService.copyFile(tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
     }
   }
 
   public void prepareForEditRegionCSS(String theme, String templatename)
       throws PSThemeNotFoundException {
     log.debug("prepareForEdit for '{}'", theme);
-
-    getCachedRegionCSSFile(theme, true);
+    synchronized (regionCssLock(theme)) {
+      getCachedRegionCSSFile(theme, true);
+    }
   }
 
   public void clearCacheRegionCSS(String theme, String templatename) {
@@ -632,15 +639,17 @@ public class PSThemeService implements IPSThemeService {
     if (theme != null && !theme.isBlank()) {
       PSPathInjectionGuard.requireSafeFileName(theme);
     }
-
-    File tempRoot = new File(getThemesTempRootDirectory());
-    if (!tempRoot.exists() || !tempRoot.isDirectory()) {
-      return; // nothing to clear
-    }
-    File sessionDir =
-        PSPathInjectionGuard.requireUnderBase(tempRoot, safeSessionSegment(getCurrentSessionId()));
-    if (sessionDir.exists()) { // codeql[java/path-injection]
-      FileUtils.deleteQuietly(sessionDir); // codeql[java/path-injection]
+    synchronized (regionCssLock(theme)) {
+      File tempRoot = new File(getThemesTempRootDirectory());
+      if (!tempRoot.exists() || !tempRoot.isDirectory()) {
+        return; // nothing to clear
+      }
+      File sessionDir =
+          PSPathInjectionGuard.requireUnderBase(
+              tempRoot, safeSessionSegment(getCurrentSessionId()));
+      if (sessionDir.exists()) { // codeql[java/path-injection]
+        FileUtils.deleteQuietly(sessionDir); // codeql[java/path-injection]
+      }
     }
   }
 
@@ -679,7 +688,13 @@ public class PSThemeService implements IPSThemeService {
     String persistedOriginal = readRegionCssForMigration(cssFile, theme, "persisted");
     String persistedMigrated =
         migrateRegionCssContent(
-            persistedOriginal, renames, ambiguousRemovedIds, outerRegionScope, theme, "persisted");
+            persistedOriginal,
+            renames,
+            ambiguousRemovedIds,
+            outerRegionScope,
+            false,
+            theme,
+            "persisted");
     File cachedFile = getCachedRegionCssFileOrNull(theme);
     String cachedOriginal = null;
     String cachedMigrated = null;
@@ -690,7 +705,13 @@ public class PSThemeService implements IPSThemeService {
       } else {
         cachedMigrated =
             migrateRegionCssContent(
-                cachedOriginal, renames, ambiguousRemovedIds, outerRegionScope, theme, "cached");
+                cachedOriginal,
+                renames,
+                ambiguousRemovedIds,
+                outerRegionScope,
+                true,
+                theme,
+                "cached");
       }
     }
     var persistedChanged =
@@ -729,6 +750,7 @@ public class PSThemeService implements IPSThemeService {
       Map<String, String> renames,
       Set<String> ambiguousRemovedIds,
       Set<String> outerRegionScope,
+      boolean reconcileExistingTarget,
       String theme,
       String scope)
       throws PSDataServiceException {
@@ -737,7 +759,7 @@ public class PSThemeService implements IPSThemeService {
     }
     try {
       return cssFileService.rewriteContentForRename(
-          content, renames, ambiguousRemovedIds, outerRegionScope);
+          content, renames, ambiguousRemovedIds, outerRegionScope, reconcileExistingTarget);
     } catch (PSRegionCSSFileService.RegionRenameException e) {
       throw new DataServiceSaveException(
           "Cannot migrate theme '"
@@ -894,12 +916,13 @@ public class PSThemeService implements IPSThemeService {
   }
 
   /**
-   * Per-theme monitor serializing region CSS plan/apply/restore file access so two overlapping
-   * template saves sharing a theme cannot both pass the snapshot conflict check and then overwrite
-   * each other's migration.
+   * Shared monitor serializing region CSS plan/apply/restore file access with the existing cache
+   * and merge writers so overlapping template saves sharing a theme cannot both pass the snapshot
+   * conflict check and then overwrite each other's migration (and cache clearing cannot race an
+   * in-flight merge).
    */
   private Object regionCssLock(String theme) {
-    return regionCssLocks.computeIfAbsent(theme == null ? "" : theme, key -> new Object());
+    return regionCssIoLock;
   }
 
   private File requireRegionCssFile(String theme) throws PSDataServiceException {
@@ -1077,7 +1100,7 @@ public class PSThemeService implements IPSThemeService {
   private File richTextStylesFile;
   private List<PSRichTextCustomStyle> rtCustomStyles = new ArrayList<>();
   private String customStylesFolderPath;
-  private final Map<String, Object> regionCssLocks = new ConcurrentHashMap<>();
+  private final Object regionCssIoLock = new Object();
 
   private PSRegionCSSFileService cssFileService = new PSRegionCSSFileService();
 

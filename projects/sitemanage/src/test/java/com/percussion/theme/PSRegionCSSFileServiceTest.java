@@ -318,6 +318,37 @@ class PSRegionCSSFileServiceTest {
   }
 
   @Test
+  void rewriteContentForRenameReconcilesExistingTargetRuleWhenRequested() throws Exception {
+    String oldFirst =
+        region("outer", "oldInner", prop("color", "red")).getAsCSSString()
+            + region("outer", "newInner", prop("color", "blue")).getAsCSSString();
+    String targetFirst =
+        region("outer", "newInner", prop("color", "blue")).getAsCSSString()
+            + region("outer", "oldInner", prop("color", "red")).getAsCSSString();
+
+    for (var original : List.of(oldFirst, targetFirst)) {
+      assertThrows(
+          RegionRenameException.class,
+          () ->
+              service.rewriteContentForRename(
+                  original, Map.of("oldInner", "newInner"), Set.of(), Set.of("outer")));
+
+      String migrated =
+          service.rewriteContentForRename(
+              original, Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"), true);
+
+      String targetSelector = "#outer.perc-region #newInner.perc-region {";
+      assertFalse(migrated.contains("#outer.perc-region #oldInner.perc-region"), migrated);
+      assertEquals(
+          migrated.indexOf(targetSelector),
+          migrated.lastIndexOf(targetSelector),
+          "reconciled content must keep a single target rule: " + migrated);
+      assertTrue(migrated.contains("color: blue"), migrated);
+      assertFalse(migrated.contains("color: red"), migrated);
+    }
+  }
+
+  @Test
   void rewriteContentForRenameOnlyRewritesRulesInOuterRegionScope() throws Exception {
     String original =
         region("outerA", "inner", prop("color", "red")).getAsCSSString()
