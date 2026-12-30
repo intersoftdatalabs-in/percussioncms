@@ -158,6 +158,30 @@ function withoutRecordKey<T>(
 }
 
 /**
+ * Record without any of {@code keys} (same reference when none is present).
+ * Used to prune region-id-keyed rename drafts/errors for every id in a
+ * removed region subtree, descendants included.
+ */
+function withoutRecordKeys<T>(
+  record: Record<string, T>,
+  keys: ReadonlySet<string>,
+): Record<string, T> {
+  let touched = false;
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(record, key)) {
+      touched = true;
+      break;
+    }
+  }
+  if (!touched) return record;
+  const next = { ...record };
+  for (const key of keys) {
+    delete next[key];
+  }
+  return next;
+}
+
+/**
  * The single region rename between two layouts, if the transition is one:
  * identical tree paths in both layouts with exactly one path whose region
  * id changed. Structural edits (add/remove/reorder) change the path set
@@ -604,12 +628,47 @@ export function PageTemplateLayoutEditor({
     }
   }, [layout, selectedRegionId, selectedWidgetId]);
 
+  /**
+   * Prune rename drafts/errors keyed by region ids that no longer exist in
+   * {@code nextLayout} ({@code removedIds} = previous ids minus next ids, so
+   * a removed subtree contributes itself and every descendant). Centralised
+   * here so every removal path inherits it — {@link handleRemoveRegion}
+   * (canvas), the tree remove button (routed through that handler), and the
+   * Delete/Backspace key path via {@code applyKeyMutation} — and so
+   * {@code nextRegionId()} reusing a freed id ({@code region1}) can never
+   * resurrect a deleted region's stale draft or error. A refused/no-op
+   * mutation never reaches this (the {@code next === layout} guard above),
+   * and a rename prunes only the old id that {@code handleRenameRegion}
+   * already clears, so that path's behaviour is unchanged.
+   */
+  function pruneRenameStateForLayout(
+    previousLayout: PageTemplateLayout,
+    nextLayout: PageTemplateLayout,
+  ): void {
+    const idsOf = (candidate: PageTemplateLayout): Set<string> =>
+      new Set([
+        candidate.rootRegion.regionId,
+        ...flattenRegions(candidate.rootRegion).map(
+          (row) => row.region.regionId,
+        ),
+      ]);
+    const nextIds = idsOf(nextLayout);
+    const removedIds = new Set<string>();
+    for (const id of idsOf(previousLayout)) {
+      if (!nextIds.has(id)) removedIds.add(id);
+    }
+    if (removedIds.size === 0) return;
+    setRegionIdDrafts((prev) => withoutRecordKeys(prev, removedIds));
+    setRegionRenameErrors((prev) => withoutRecordKeys(prev, removedIds));
+  }
+
   function patchLayout(
     updater: (current: PageTemplateLayout) => PageTemplateLayout,
   ): void {
     if (!layout) return;
     const next = updater(layout);
     if (next === layout) return;
+    pruneRenameStateForLayout(layout, next);
     setLayout(next);
     setHistory((prev) =>
       prev ? pushLayoutHistory(prev, next) : createLayoutHistory(next),
@@ -913,6 +972,11 @@ export function PageTemplateLayoutEditor({
     patchLayout((current) => splitRegion(current, path, direction));
   }
 
+  // Shared remove wrapper for the canvas ({@code onRemoveRegion}) and the
+  // tree remove button: {@link patchLayout} prunes rename drafts/errors for
+  // every id in the removed subtree (see pruneRenameStateForLayout), and
+  // the Delete/Backspace key path reaches the same pruning via
+  // {@code applyKeyMutation} -> {@code patchLayout}.
   function handleRemoveRegion(path: readonly number[]): void {
     patchLayout((current) => removeRegion(current, path));
   }
@@ -2291,9 +2355,7 @@ export function PageTemplateLayoutEditor({
                       )}
                       disabled={disabled || !canRemoveRegion(layout, row.path)}
                       danger
-                      onClick={() =>
-                        patchLayout((current) => removeRegion(current, row.path))
-                      }
+                      onClick={() => handleRemoveRegion(row.path)}
                     >
                       {DESIGN_MSG.LAYOUT_REGION_REMOVE}
                     </ActionButton>

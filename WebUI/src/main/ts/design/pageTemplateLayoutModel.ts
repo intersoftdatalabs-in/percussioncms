@@ -823,14 +823,59 @@ function firstStartTag(
 }
 
 /**
+ * Decode HTML entities in a raw attribute value in a single left-to-right
+ * pass, so {@code &amp;#101;} decodes to the literal {@code &#101;} and is
+ * never re-decoded to {@code e}. Handles the named references
+ * {@code &amp;}/{@code &lt;}/{@code &gt;}/{@code &quot;}/{@code &apos;} and
+ * numeric decimal/hex character references ({@code &#101;}/{@code &#x65;}).
+ * Out-of-range code points are left as written.
+ */
+function decodeHtmlEntities(raw: string): string {
+  const named: Record<string, string> = {
+    amp: "&",
+    lt: "<",
+    gt: ">",
+    quot: '"',
+    apos: "'",
+  };
+  return raw.replace(
+    /&(#(?:[xX][0-9A-Fa-f]+|\d+)|amp|lt|gt|quot|apos);/g,
+    (match: string, body: string) => {
+      const namedValue = named[body];
+      if (namedValue !== undefined) return namedValue;
+      const codePoint =
+        body[1] === "x" || body[1] === "X"
+          ? Number.parseInt(body.slice(2), 16)
+          : Number.parseInt(body.slice(1), 10);
+      if (
+        !Number.isFinite(codePoint) ||
+        codePoint < 0 ||
+        codePoint > 0x10ffff
+      ) {
+        return match;
+      }
+      try {
+        return String.fromCodePoint(codePoint);
+      } catch {
+        return match;
+      }
+    },
+  );
+}
+
+/**
  * Rewrite the id carried by a region's own opening tag when it equals
  * {@code oldId}. The server derives a region's id from that {@code id}
  * attribute when it re-parses template markup ({@code PSRegionParser}),
  * and created regions embed it there ({@link createDefaultRegion}), so a
  * rename that only changed the {@code regionId} element would silently
- * revert on the next parse. An absent or different id value is left
- * untouched — the tag is not this region's identity carrier then, and
- * inventing attributes would corrupt hand-written markup.
+ * revert on the next parse. The raw attribute slice is HTML-entity-decoded
+ * before comparing ({@code id="cont&#101;nt"} is region {@code content} to
+ * the parser), while the replacement writes {@code newId} raw into the
+ * original value span — its {@code [A-Za-z0-9._-]} charset is markup-safe.
+ * An absent or different decoded id value is left untouched — the tag is
+ * not this region's identity carrier then, and inventing attributes would
+ * corrupt hand-written markup.
  */
 function withRegionStartTagId(
   region: LayoutRegion,
@@ -841,7 +886,7 @@ function withRegionStartTagId(
   const openingTag = firstStartTag(startTag);
   if (!openingTag) return startTag;
   const idAttr = attributeValue(openingTag.tag, "id");
-  if (!idAttr || idAttr.value !== oldId) return startTag;
+  if (!idAttr || decodeHtmlEntities(idAttr.value) !== oldId) return startTag;
   const nextTag = withAttributeValue(openingTag.tag, idAttr, newId);
   return (
     startTag.slice(0, openingTag.start) +

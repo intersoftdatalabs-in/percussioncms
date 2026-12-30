@@ -430,6 +430,108 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     });
   });
 
+  it("prunes rename draft/error on keyboard Delete so a reused id starts clean (#9585 Erlang BLOCK)", async () => {
+    await openEditor();
+
+    // Generated region under "container" (flat index 2, id region1).
+    fireEvent.click(screen.getByTestId("design-layout-region-add-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+
+    // Uncommitted invalid draft + a commit attempt leaves BOTH a stale
+    // draft ("bad id!") and a stale error keyed by "region1".
+    fireEvent.change(screen.getByTestId("design-layout-region-rename-input-2"), {
+      target: { value: "bad id!" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-rename-2"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-rename-error-2").textContent,
+      ).toContain("must start with a letter");
+    });
+    expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+      "region1",
+    );
+
+    // Keyboard Delete removes region1 (applyKeyMutation remove path).
+    fireEvent.keyDown(screen.getByTestId("design-layout-region-2"), {
+      key: "Delete",
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-region-id-2")).toBeNull();
+    });
+
+    // A new region reuses the freed id region1 (nextRegionId) under
+    // "container" at the same flat index 2...
+    fireEvent.click(screen.getByTestId("design-layout-region-add-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+    // ...and must show its own id — not the deleted region's draft/error.
+    expect(
+      (screen.getByTestId("design-layout-region-rename-input-2") as HTMLInputElement)
+        .value,
+    ).toBe("region1");
+    expect(
+      screen.queryByTestId("design-layout-region-rename-error-2"),
+    ).toBeNull();
+  });
+
+  it("prunes descendant rename drafts/errors when an ancestor is removed via the remove button (#9585 Erlang BLOCK)", async () => {
+    await openEditor();
+
+    // Generated region under "content" (flat index 2, id region1,
+    // descendant of content at flat index 1).
+    fireEvent.click(screen.getByTestId("design-layout-region-add-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+
+    // Seed a stale draft + error for the descendant region1.
+    fireEvent.change(screen.getByTestId("design-layout-region-rename-input-2"), {
+      target: { value: "bad id!" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-rename-2"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-rename-error-2").textContent,
+      ).toContain("must start with a letter");
+    });
+
+    // Removing "content" removes its whole subtree (including region1)
+    // via the tree remove button -> shared handleRemoveRegion wrapper.
+    fireEvent.click(screen.getByTestId("design-layout-region-remove-1"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-region-id-1")).toBeNull();
+      expect(screen.getByTestId("design-layout-region-id-0").textContent).toBe(
+        "container",
+      );
+    });
+
+    // The next generated region reuses the freed descendant id region1,
+    // now directly under "container" at flat index 1, with no stale state.
+    fireEvent.click(screen.getByTestId("design-layout-region-add-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "region1",
+      );
+    });
+    expect(
+      (screen.getByTestId("design-layout-region-rename-input-1") as HTMLInputElement)
+        .value,
+    ).toBe("region1");
+    expect(
+      screen.queryByTestId("design-layout-region-rename-error-1"),
+    ).toBeNull();
+  });
+
   it("renames a region to a prototype-named id without crashing (#9570 round 2)", async () => {
     await openEditor();
 

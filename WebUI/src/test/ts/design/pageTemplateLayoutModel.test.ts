@@ -1826,6 +1826,49 @@ describe("pageTemplateLayoutModel region rename (#9570)", () => {
     )?.region;
   }
 
+  // Sample shape: root -> container (depth 1) -> content (depth 2). Replace
+  // one region's startTag immutably, mirroring the non-div test below.
+  function withStartTag(
+    base: ReturnType<typeof sample>,
+    regionId: string,
+    startTag: string,
+  ) {
+    return {
+      ...base,
+      rootRegion: {
+        ...base.rootRegion,
+        children: base.rootRegion.children.map((child) =>
+          child.kind !== "region"
+            ? child
+            : {
+                kind: "region" as const,
+                region: {
+                  ...child.region,
+                  startTag:
+                    child.region.regionId === regionId
+                      ? startTag
+                      : child.region.startTag,
+                  children: child.region.children.map((grandchild) =>
+                    grandchild.kind !== "region"
+                      ? grandchild
+                      : {
+                          kind: "region" as const,
+                          region: {
+                            ...grandchild.region,
+                            startTag:
+                              grandchild.region.regionId === regionId
+                                ? startTag
+                                : grandchild.region.startTag,
+                          },
+                        },
+                  ),
+                },
+              },
+        ),
+      },
+    };
+  }
+
   it("renames a region atomically: id, start-tag id, #region macro, widget map", () => {
     const layout = sample();
     const next = renameRegion(layout, "content", "mainContent");
@@ -2002,6 +2045,65 @@ describe("pageTemplateLayoutModel region rename (#9570)", () => {
     expect(regionById(next, "mainContent")?.startTag).toBe(
       '<section id="mainContent" class="perc-region">',
     );
+  });
+
+  it("rewrites a decimal-entity-encoded start-tag id on rename (#9585 Erlang BLOCK)", () => {
+    // The server parser decodes id="cont&#101;nt" to regionId "content",
+    // but the raw startTag slice keeps the entity. Comparing the raw slice
+    // would skip the tag rewrite and the rename would revert on re-parse.
+    const layout = withStartTag(sample(), "content", '<div id="cont&#101;nt">');
+    const next = renameRegion(layout, "content", "mainContent");
+    const renamed = regionById(next, "mainContent");
+    expect(renamed).toBeTruthy();
+    expect(renamed?.startTag).toBe('<div id="mainContent">');
+    expect(renamed?.children).toEqual([
+      { kind: "code", templateCode: '#region("mainContent","","","","")' },
+    ]);
+    expect(
+      next.regionWidgets.find((a) => a.regionId === "mainContent")?.widgets.map(
+        (w) => w.name,
+      ),
+    ).toEqual(["Hero", "Sidebar"]);
+    expect(validatePageTemplateLayout(next).ok).toBe(true);
+    // Untouched original (pure immutable edit).
+    expect(regionById(layout, "content")?.startTag).toBe(
+      '<div id="cont&#101;nt">',
+    );
+  });
+
+  it("rewrites a hex-entity-encoded start-tag id on rename (#9585 Erlang BLOCK)", () => {
+    // &#x69; is "i": container's raw tag decodes to its regionId.
+    const layout = withStartTag(
+      sample(),
+      "container",
+      '<div id="conta&#x69;ner">',
+    );
+    const next = renameRegion(layout, "container", "outer");
+    expect(regionById(next, "outer")?.startTag).toBe('<div id="outer">');
+    // Descendant regions keep their own tags and placeholders.
+    expect(regionById(next, "content")?.startTag).toBe('<div id="content">');
+    expect(regionById(next, "content")?.children).toEqual([
+      { kind: "code", templateCode: '#region("content","","","","")' },
+    ]);
+  });
+
+  it("leaves a non-matching entity-encoded start-tag id untouched (#9585 Erlang BLOCK)", () => {
+    // Decodes to "other", not this region's id: the tag is not the identity
+    // carrier, so it must survive verbatim while regionId/macro still move.
+    const otherTag = '<div id="oth&#101;r">';
+    const layout = withStartTag(sample(), "content", otherTag);
+    const next = renameRegion(layout, "content", "mainContent");
+    expect(regionById(next, "mainContent")?.startTag).toBe(otherTag);
+    expect(regionById(next, "mainContent")?.children).toEqual([
+      { kind: "code", templateCode: '#region("mainContent","","","","")' },
+    ]);
+
+    // Single-pass decoding: &amp;#101; decodes to the literal text
+    // &#101; (not "e"), so cont&amp;#101;nt is not "content" either.
+    const doubleEncodedTag = '<div id="cont&amp;#101;nt">';
+    const layout2 = withStartTag(sample(), "content", doubleEncodedTag);
+    const next2 = renameRegion(layout2, "content", "mainContent");
+    expect(regionById(next2, "mainContent")?.startTag).toBe(doubleEncodedTag);
   });
 
   it("reports structured issue codes for localized UI messages", () => {
