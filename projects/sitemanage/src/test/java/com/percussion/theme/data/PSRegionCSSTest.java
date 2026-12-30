@@ -144,4 +144,13 @@ class PSRegionCSSTest {
     assertNull(empty.getName());
     assertFalse(empty.equals(different));
   }
+
+  @Test
+  void getAsCSSStringEscapesDotsInRegionIds() throws Exception {
+    var css = region("outer.one", "inner.two", prop("color", "red"));
+
+    assertEquals(
+        "#outer\\.one.perc-region #inner\\.two.perc-region {\n   color: red;\n}\n",
+        css.getAsCSSString());
+  }
 }

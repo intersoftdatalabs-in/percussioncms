@@ -47,12 +47,56 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
 
 public class PSRegionCSSFileService {
+  /**
+   * Region-id charset the layout editor enforces ({@code [A-Za-z][A-Za-z0-9_.-]*}, mirroring
+   * {@code PSRegionRenameUtils}). A rename target outside this charset is never written into a
+   * region CSS selector.
+   */
+  private static final Pattern SAFE_REGION_ID = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]*");
+
+  /**
+   * One CSS id token in a selector, allowing backslash-escaped characters (dot-containing region
+   * ids are written as {@code new\.name} in selectors).
+   */
+  private static final String CSS_ID_TOKEN =
+      "(?:\\\\[\\s\\S]|[^\\s.#,{}>+~:\\[\\]()\\\\])+";
+
+  /**
+   * Selector text of a single canonical region CSS rule: {@code #outer.perc-region} or {@code
+   * #outer.perc-region #region.perc-region}. Group 1 is the outer region id token and optional
+   * group 2 is the region id token.
+   */
+  private static final Pattern REGION_RULE_SELECTOR =
+      Pattern.compile(
+          "^#("
+              + CSS_ID_TOKEN
+              + ")\\.perc-region(?:\\s+#("
+              + CSS_ID_TOKEN
+              + ")\\.perc-region)?$");
+
+  /**
+   * Signals that a region rename cannot be applied to region CSS rules without orphaning or
+   * colliding styling (issue #9584).
+   */
+  public static class RegionRenameException extends Exception {
+    private static final long serialVersionUID = 1L;
+
+    public RegionRenameException(String message) {
+      super(message);
+    }
+  }
+
   private File themesRoot;
 
   /**
@@ -160,21 +204,28 @@ public class PSRegionCSSFileService {
   }
 
   private List<PSRegionCSS> readFromString(String contents) {
-    List<PSRegionCSS> regions = new ArrayList<>();
-
-    CascadingStyleSheet aCSS =
-        CSSReader.readFromString(contents, RX_STANDARD_ENC, ECSSVersion.CSS30);
-
+    var regions = new ArrayList<PSRegionCSS>();
+    var aCSS = CSSReader.readFromString(contents, RX_STANDARD_ENC, ECSSVersion.CSS30);
     if (aCSS != null) {
-      List<CSSStyleRule> rules = aCSS.getAllStyleRules();
-      for (CSSStyleRule rule : rules) {
-        PSRegionCSS r = getRegionCSS(rule);
-        if (r != null) {
-          regions.add(r);
+      for (var rule : aCSS.getAllStyleRules()) {
+        var region = getRegionCSS(rule);
+        if (region != null) {
+          normalizeRegionNames(region);
+          regions.add(region);
         }
       }
     }
     return regions;
+  }
+
+  /**
+   * Decodes CSS identifier escapes in a parsed rule's ids (for example {@code new\.name} becomes
+   * {@code new.name}) so normal {@code read}/{@code findRegionCSS} lookups and merge matching use
+   * the raw region ids the rest of the product stores.
+   */
+  private static void normalizeRegionNames(PSRegionCSS region) {
+    region.setOuterRegionName(unescapeCssIdentifier(region.getOuterRegionName()));
+    region.setRegionName(unescapeCssIdentifier(region.getRegionName()));
   }
 
   /**
@@ -196,6 +247,518 @@ public class PSRegionCSSFileService {
     }
 
     writeContent(filePath, buffer.toString());
+  }
+
+  /**
+   * Computes the migrated region CSS content for a template region rename (issue #9584).
+   *
+   * <p>Every rule is keyed by its outer and region ids ({@code #outer.perc-region} and {@code
+   * #outer.perc-region #region.perc-region}). Both names are substituted in a single pass through
+   * the rename map, so renaming an outer region also moves every descendant rule keyed by it and
+   * renaming a region together with its outer keeps the pair consistent. Only the selector id
+   * tokens of matching region rules are replaced in the original stylesheet text, so unrelated
+   * rules, comments, media queries, declaration importance ({@code !important}), and formatting
+   * stay byte-identical. The rewrite is idempotent and the input content is returned unchanged
+   * (callers must not write the file) when no rule references a renamed region, so no-op saves and
+   * non-rename edits leave the CSS file byte-identical.
+   *
+   * @param content existing region CSS content, not {@code null}.
+   * @param renames old region id to new region id, never {@code null}.
+   * @param ambiguousRemovedIds removed region ids whose rename could not be paired confidently;
+   *     rules referencing them make the migration fail instead of silently orphaning styling.
+   * @return the migrated content, equal to {@code content} when nothing changed.
+   * @throws PSThemeNotFoundException when non-blank {@code content} cannot be parsed as CSS.
+   * @throws RegionRenameException when a rule references an ambiguous removed region, a rename
+   *     target is outside the safe region-id charset, a rule selector cannot be rewritten safely,
+   *     or two rules would map to the same rule.
+   */
+  public String rewriteContentForRename(
+      String content, Map<String, String> renames, Set<String> ambiguousRemovedIds)
+      throws PSThemeNotFoundException, RegionRenameException {
+    return rewriteContentForRename(content, renames, ambiguousRemovedIds, null);
+  }
+
+  /**
+   * Same as {@link #rewriteContentForRename(String, Map, Set)} but scopes every ambiguity,
+   * collision and rewrite check to rules whose outer region id is in {@code outerRegionScope} (the
+   * stored template's outer region), so templates sharing a theme with different outer regions do
+   * not lose their styling when a region with the same id is renamed in another template. A {@code
+   * null} scope means unscoped (all outer regions). An empty scope matches no rules.
+   */
+  public String rewriteContentForRename(
+      String content,
+      Map<String, String> renames,
+      Set<String> ambiguousRemovedIds,
+      Set<String> outerRegionScope)
+      throws PSThemeNotFoundException, RegionRenameException {
+    return rewriteContentForRename(
+        content, renames, ambiguousRemovedIds, outerRegionScope, false);
+  }
+
+  /**
+   * Same as {@link #rewriteContentForRename(String, Map, Set, Set)}, optionally reconciling an
+   * existing rule for a rename target. The session region CSS cache written by the legacy edit
+   * dialog can hold both the old rule and a pending new-id rule for the same rename; when {@code
+   * reconcileExistingTarget} is true the unaffected target rule wins and the stale source rule is
+   * dropped instead of rejecting the save as a collision.
+   */
+  public String rewriteContentForRename(
+      String content,
+      Map<String, String> renames,
+      Set<String> ambiguousRemovedIds,
+      Set<String> outerRegionScope,
+      boolean reconcileExistingTarget)
+      throws PSThemeNotFoundException, RegionRenameException {
+    if (content == null || !hasRenameWork(renames, ambiguousRemovedIds)) {
+      return content;
+    }
+    var allRules = readStrictFromString(content);
+    var rules = scopedRules(allRules, outerRegionScope);
+    if (rules.isEmpty()) {
+      return content;
+    }
+    var safeRenames = requireSafeRenames(renames);
+    rejectAmbiguousReferences(rules, ambiguousRemovedIds);
+    var expectedRuleKeys = renamedRuleKeys(rules, safeRenames);
+    if (expectedRuleKeys.isEmpty()) {
+      return content;
+    }
+    var droppedRuleKeys =
+        reconcileRenameCollisions(
+            allRules, safeRenames, outerRegionScope, expectedRuleKeys, reconcileExistingTarget);
+    var rewrittenRuleKeys = new LinkedHashSet<String>();
+    var migrated =
+        rewriteRegionSelectors(
+            content, safeRenames, outerRegionScope, droppedRuleKeys, rewrittenRuleKeys);
+    if (!rewrittenRuleKeys.equals(expectedRuleKeys)) {
+      var missing = new LinkedHashSet<>(expectedRuleKeys);
+      missing.removeAll(rewrittenRuleKeys);
+      throw new RegionRenameException(
+          "unsupported region CSS selector syntax for renamed region rule(s) " + missing);
+    }
+    return migrated;
+  }
+
+  private static List<PSRegionCSS> scopedRules(
+      List<PSRegionCSS> rules, Set<String> outerRegionScope) {
+    if (outerRegionScope == null) {
+      return rules;
+    }
+    var scoped = new ArrayList<PSRegionCSS>();
+    for (var rule : rules) {
+      if (outerRegionScope.contains(rule.getOuterRegionName())) {
+        scoped.add(rule);
+      }
+    }
+    return scoped;
+  }
+
+  private static boolean hasRenameWork(
+      Map<String, String> renames, Set<String> ambiguousRemovedIds) {
+    return (renames != null && !renames.isEmpty())
+        || (ambiguousRemovedIds != null && !ambiguousRemovedIds.isEmpty());
+  }
+
+  private static Map<String, String> requireSafeRenames(Map<String, String> renames)
+      throws RegionRenameException {
+    var safeRenames = new LinkedHashMap<String, String>();
+    if (renames == null) {
+      return safeRenames;
+    }
+    for (var entry : renames.entrySet()) {
+      if (!isSafeRegionId(entry.getValue())) {
+        throw new RegionRenameException(
+            "cannot migrate region CSS for region '"
+                + entry.getKey()
+                + "' to unsafe region id '"
+                + entry.getValue()
+                + "'");
+      }
+      safeRenames.put(entry.getKey(), entry.getValue());
+    }
+    return safeRenames;
+  }
+
+  private static void rejectAmbiguousReferences(
+      List<PSRegionCSS> rules, Set<String> ambiguousRemovedIds) throws RegionRenameException {
+    if (ambiguousRemovedIds == null || ambiguousRemovedIds.isEmpty()) {
+      return;
+    }
+    var ambiguous = new LinkedHashSet<String>();
+    for (var rule : rules) {
+      if (ambiguousRemovedIds.contains(rule.getOuterRegionName())) {
+        ambiguous.add(rule.getOuterRegionName());
+      }
+      if (ambiguousRemovedIds.contains(rule.getRegionName())) {
+        ambiguous.add(rule.getRegionName());
+      }
+    }
+    if (!ambiguous.isEmpty()) {
+      throw new RegionRenameException(
+          "region CSS references region(s) "
+              + ambiguous
+              + " whose rename cannot be paired confidently with a new region");
+    }
+  }
+
+  private static Set<String> renamedRuleKeys(
+      List<PSRegionCSS> rules, Map<String, String> renames) {
+    var keys = new LinkedHashSet<String>();
+    for (var rule : rules) {
+      var outer = rule.getOuterRegionName();
+      var region = rule.getRegionName();
+      if (renames.containsKey(outer) || renames.containsKey(region)) {
+        keys.add(ruleKey(outer, region));
+      }
+    }
+    return keys;
+  }
+
+  private static String ruleKey(String outer, String region) {
+    return outer + "\u0000" + region;
+  }
+
+  private record PreviousRule(String oldKey, int matchingComponents) {}
+
+  private static Set<String> reconcileRenameCollisions(
+      List<PSRegionCSS> rules,
+      Map<String, String> renames,
+      Set<String> outerRegionScope,
+      Set<String> expectedRuleKeys,
+      boolean reconcileExistingTarget)
+      throws RegionRenameException {
+    var previousByFinalKey = new LinkedHashMap<String, PreviousRule>();
+    var droppedRuleKeys = new LinkedHashSet<String>();
+    for (var rule : rules) {
+      var oldOuter = rule.getOuterRegionName();
+      var oldRegion = rule.getRegionName();
+      var oldKey = ruleKey(oldOuter, oldRegion);
+      var inScope = outerRegionScope == null || outerRegionScope.contains(oldOuter);
+      var newOuter = inScope ? renames.getOrDefault(oldOuter, oldOuter) : oldOuter;
+      var newRegion = inScope ? renames.getOrDefault(oldRegion, oldRegion) : oldRegion;
+      var finalKey = ruleKey(newOuter, newRegion);
+      var current = new PreviousRule(oldKey, matchingComponents(oldOuter, oldRegion, newOuter, newRegion));
+      var previous = previousByFinalKey.get(finalKey);
+      if (previous == null) {
+        previousByFinalKey.put(finalKey, current);
+        continue;
+      }
+      if (previous.oldKey().equals(oldKey)) {
+        continue;
+      }
+      if (reconcileExistingTarget) {
+        // The explicit pending target matches more components of the final key (already at the
+        // final key, or written under the old outer id before the outer rename rendered) than the
+        // migrated source rule, so it wins and the stale source rule is dropped.
+        if (current.matchingComponents() > previous.matchingComponents()
+            && expectedRuleKeys.contains(previous.oldKey())) {
+          droppedRuleKeys.add(previous.oldKey());
+          previousByFinalKey.put(finalKey, current);
+          continue;
+        }
+        if (previous.matchingComponents() > current.matchingComponents()
+            && expectedRuleKeys.contains(oldKey)) {
+          droppedRuleKeys.add(oldKey);
+          continue;
+        }
+      }
+      throw new RegionRenameException(
+          "region CSS rule for '"
+              + oldOuter
+              + "' / '"
+              + oldRegion
+              + "' would collide with another rule for '"
+              + newOuter
+              + "' / '"
+              + newRegion
+              + "' after the rename");
+    }
+    return droppedRuleKeys;
+  }
+
+  private static int matchingComponents(
+      String oldOuter, String oldRegion, String newOuter, String newRegion) {
+    var matches = 0;
+    if (oldOuter.equals(newOuter)) {
+      matches++;
+    }
+    if (oldRegion.equals(newRegion)) {
+      matches++;
+    }
+    return matches;
+  }
+
+  private static boolean isSafeRegionId(String regionId) {
+    return regionId != null && SAFE_REGION_ID.matcher(regionId).matches();
+  }
+
+  private record ParsedRegionSelector(
+      int selectorStart,
+      int selectorEnd,
+      String outerRegion,
+      String region,
+      boolean descendant) {
+    String key() {
+      return ruleKey(outerRegion, region);
+    }
+  }
+
+  /**
+   * Rewrites selector ids of top-level region style rules in the original stylesheet text. Every
+   * other byte (declarations, comments, at-rule blocks such as {@code @media}, unrelated rules) is
+   * preserved verbatim; stale source rules listed in {@code droppedRuleKeys} are removed.
+   */
+  private static String rewriteRegionSelectors(
+      String css,
+      Map<String, String> renames,
+      Set<String> outerRegionScope,
+      Set<String> droppedRuleKeys,
+      Set<String> rewrittenRuleKeys)
+      throws RegionRenameException {
+    var out = new StringBuilder(css.length());
+    int n = css.length();
+    int cursor = 0;
+    int segmentStart = 0;
+    int i = 0;
+    while (i < n) {
+      char c = css.charAt(i);
+      int skipped = skipNonStructural(css, i, c);
+      if (skipped >= 0) {
+        i = skipped;
+        continue;
+      }
+      if (c == ';') {
+        i++;
+        segmentStart = i;
+        continue;
+      }
+      if (c == '{') {
+        int close = findMatchingBrace(css, i);
+        if (close < 0) {
+          throw new RegionRenameException(
+              "unbalanced region CSS block; cannot migrate selectors safely");
+        }
+        String prelude = css.substring(segmentStart, i);
+        if (prelude.strip().startsWith("@")) {
+          // At-rule block (for example @media): preserve it verbatim.
+          i = close + 1;
+          segmentStart = i;
+          continue;
+        }
+        out.append(css, cursor, segmentStart);
+        var parsed = parseRegionSelector(prelude, outerRegionScope);
+        if (parsed != null && droppedRuleKeys.contains(parsed.key())) {
+          out.append(prelude, 0, parsed.selectorStart());
+          rewrittenRuleKeys.add(parsed.key());
+        } else {
+          out.append(
+              parsed == null
+                  ? prelude
+                  : rewriteSelectorPrelude(prelude, parsed, renames, rewrittenRuleKeys));
+          out.append(css, i, close + 1);
+        }
+        cursor = close + 1;
+        i = close + 1;
+        segmentStart = i;
+        continue;
+      }
+      i++;
+    }
+    out.append(css, cursor, n);
+    return out.toString();
+  }
+
+  private static ParsedRegionSelector parseRegionSelector(
+      String prelude, Set<String> outerRegionScope) {
+    int n = prelude.length();
+    int selectorStart = skipLeadingTrivia(prelude);
+    int selectorEnd = n;
+    while (selectorEnd > selectorStart && Character.isWhitespace(prelude.charAt(selectorEnd - 1))) {
+      selectorEnd--;
+    }
+    String selector = prelude.substring(selectorStart, selectorEnd);
+    if (selector.indexOf(',') >= 0) {
+      return null;
+    }
+    var matcher = REGION_RULE_SELECTOR.matcher(selector);
+    if (!matcher.matches()) {
+      return null;
+    }
+    var oldOuter = unescapeCssIdentifier(matcher.group(1));
+    if (outerRegionScope != null && !outerRegionScope.contains(oldOuter)) {
+      return null;
+    }
+    var oldRegion =
+        matcher.group(2) == null ? oldOuter : unescapeCssIdentifier(matcher.group(2));
+    return new ParsedRegionSelector(
+        selectorStart, selectorEnd, oldOuter, oldRegion, matcher.group(2) != null);
+  }
+
+  private static int skipLeadingTrivia(String prelude) {
+    int n = prelude.length();
+    int index = 0;
+    while (index < n) {
+      while (index < n && Character.isWhitespace(prelude.charAt(index))) {
+        index++;
+      }
+      if (index + 1 < n
+          && prelude.charAt(index) == '/'
+          && prelude.charAt(index + 1) == '*') {
+        int commentEnd = prelude.indexOf("*/", index + 2);
+        if (commentEnd < 0) {
+          break;
+        }
+        index = commentEnd + 2;
+        continue;
+      }
+      break;
+    }
+    return index;
+  }
+
+  private static String rewriteSelectorPrelude(
+      String prelude,
+      ParsedRegionSelector parsed,
+      Map<String, String> renames,
+      Set<String> rewrittenRuleKeys) {
+    var oldOuter = parsed.outerRegion();
+    var oldRegion = parsed.region();
+    var newOuter = renames.getOrDefault(oldOuter, oldOuter);
+    var newRegion = renames.getOrDefault(oldRegion, oldRegion);
+    if (newOuter.equals(oldOuter) && newRegion.equals(oldRegion)) {
+      return prelude;
+    }
+    rewrittenRuleKeys.add(parsed.key());
+    var newSelector = new StringBuilder();
+    newSelector.append('#').append(escapeCssIdentifier(newOuter)).append(REGION_CLASS);
+    if (parsed.descendant() && !newOuter.equals(newRegion)) {
+      newSelector.append(" #").append(escapeCssIdentifier(newRegion)).append(REGION_CLASS);
+    }
+    return prelude.substring(0, parsed.selectorStart())
+        + newSelector
+        + prelude.substring(parsed.selectorEnd());
+  }
+
+  private static int skipNonStructural(String css, int index, char c) {
+    if (isCommentStart(css, index)) {
+      return skipComment(css, index);
+    }
+    if (c == '"' || c == '\'') {
+      return skipString(css, index);
+    }
+    return -1;
+  }
+
+  private static String escapeCssIdentifier(String regionId) {
+    return regionId.replace(".", "\\.");
+  }
+
+  private static String unescapeCssIdentifier(String cssIdToken) {
+    if (cssIdToken == null || cssIdToken.indexOf('\\') < 0) {
+      return cssIdToken;
+    }
+    var unescaped = new StringBuilder(cssIdToken.length());
+    for (int i = 0; i < cssIdToken.length(); i++) {
+      char c = cssIdToken.charAt(i);
+      if (c == '\\' && i + 1 < cssIdToken.length()) {
+        unescaped.append(cssIdToken.charAt(++i));
+      } else {
+        unescaped.append(c);
+      }
+    }
+    return unescaped.toString();
+  }
+
+  private static int skipComment(String css, int start) {
+    int end = css.indexOf("*/", start + 2);
+    return end < 0 ? css.length() : end + 2;
+  }
+
+  private static int skipString(String css, int start) {
+    char quote = css.charAt(start);
+    int i = start + 1;
+    while (i < css.length()) {
+      char c = css.charAt(i);
+      if (c == '\\') {
+        i += 2;
+      } else if (c == quote) {
+        return i + 1;
+      } else {
+        i++;
+      }
+    }
+    return css.length();
+  }
+
+  private static boolean isCommentStart(String css, int index) {
+    return css.charAt(index) == '/'
+        && index + 1 < css.length()
+        && css.charAt(index + 1) == '*';
+  }
+
+  private static int findMatchingBrace(String css, int open) {
+    int depth = 0;
+    int i = open;
+    while (i < css.length()) {
+      char c = css.charAt(i);
+      int skipped = skipNonStructural(css, i, c);
+      if (skipped >= 0) {
+        i = skipped;
+        continue;
+      }
+      if (c == '{') {
+        depth++;
+      }
+      if (c == '}') {
+        depth--;
+        if (depth == 0) {
+          return i;
+        }
+      }
+      i++;
+    }
+    return -1;
+  }
+
+  /**
+   * Parses region rules strictly for rename migration and reconciliation callers: a non-blank
+   * stylesheet that cannot be parsed fails instead of silently returning no rules (which would
+   * orphan styling).
+   */
+  List<PSRegionCSS> parseRules(String contents) throws PSThemeNotFoundException {
+    return readStrictFromString(contents);
+  }
+
+  private List<PSRegionCSS> readStrictFromString(String contents) throws PSThemeNotFoundException {
+    var aCSS = CSSReader.readFromString(contents, RX_STANDARD_ENC, ECSSVersion.CSS30);
+    if (aCSS == null) {
+      if (isBlank(contents)) {
+        return new ArrayList<>();
+      }
+      throw new PSThemeNotFoundException("Failed to parse region CSS content");
+    }
+    var regions = new ArrayList<PSRegionCSS>();
+    for (var rule : aCSS.getAllStyleRules()) {
+      var region = getRegionCSS(rule);
+      if (region != null) {
+        normalizeRegionNames(region);
+        regions.add(region);
+      }
+    }
+    return regions;
+  }
+
+  /**
+   * Returns {@code true} when both files hold the same content (including both missing). Used by
+   * the legacy merge path to skip a lossy reserialization when the session cache already matches
+   * the persisted theme CSS after a lossless rename migration.
+   */
+  public boolean hasSameContent(String pathA, String pathB) throws PSThemeNotFoundException {
+    notEmpty(pathA);
+    notEmpty(pathB);
+    validatePath(pathA);
+    validatePath(pathB);
+    return java.util.Objects.equals(getContentFromFile(pathA), getContentFromFile(pathB));
   }
 
   /**

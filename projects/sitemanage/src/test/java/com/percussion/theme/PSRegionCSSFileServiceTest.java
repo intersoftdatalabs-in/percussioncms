@@ -29,12 +29,15 @@ import com.percussion.pagemanagement.data.PSRegionTree;
 import com.percussion.share.service.IPSDataService.PSThemeNotFoundException;
 import com.percussion.theme.data.PSRegionCSS;
 import com.percussion.theme.service.impl.PSRegionCSSFileService;
+import com.percussion.theme.service.impl.PSRegionCSSFileService.RegionRenameException;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -208,5 +211,326 @@ class PSRegionCSSFileServiceTest {
 
     assertEquals(originalTarget, Files.readString(target));
     assertFalse(service.read(target.toString()).isEmpty());
+  }
+
+  private String canonicalRegionCss() {
+    var sb = new StringBuilder();
+    sb.append(region("outer", "outer", prop("color", "red")).getAsCSSString());
+    sb.append(region("outer", "inner", prop("margin", "0")).getAsCSSString());
+    sb.append(region("other", "other", prop("padding", "1px")).getAsCSSString());
+    return sb.toString();
+  }
+
+  @Test
+  void rewriteContentForRenameRewritesRegionAndDescendantRulesPreservingProperties()
+      throws Exception {
+    String original = canonicalRegionCss();
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of("outer", "container", "inner", "body"), Set.of());
+
+    assertFalse(migrated.contains("#outer.perc-region"), migrated);
+    assertTrue(migrated.contains("#container.perc-region {"), migrated);
+    assertTrue(migrated.contains("#container.perc-region #body.perc-region {"), migrated);
+    assertTrue(migrated.contains("   color: red;\n"), migrated);
+    assertTrue(migrated.contains("   margin: 0;\n"), migrated);
+    // Unrelated rules survive the migration untouched.
+    assertTrue(migrated.contains("#other.perc-region {"), migrated);
+    assertTrue(migrated.contains("   padding: 1px;\n"), migrated);
+  }
+
+  @Test
+  void rewriteContentForRenameRenamesDescendantRuleWhenOnlyOuterChanges() throws Exception {
+    String original = region("outer", "inner", prop("margin", "0")).getAsCSSString();
+
+    String migrated =
+        service.rewriteContentForRename(original, Map.of("outer", "renamedOuter"), Set.of());
+
+    assertTrue(migrated.contains("#renamedOuter.perc-region #inner.perc-region {"), migrated);
+    assertFalse(migrated.contains("#outer.perc-region"), migrated);
+    assertTrue(migrated.contains("   margin: 0;\n"), migrated);
+  }
+
+  @Test
+  void rewriteContentForRenameKeepsContentIdenticalWhenNoRuleReferencesRenamedRegions()
+      throws Exception {
+    String original = canonicalRegionCss();
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of("unused", "renamedUnused"), Set.of("alsoUnused"));
+
+    assertEquals(original, migrated);
+  }
+
+  @Test
+  void rewriteContentForRenameIsIdempotent() throws Exception {
+    String original = canonicalRegionCss();
+    Map<String, String> renames = Map.of("outer", "container", "inner", "body");
+
+    String first = service.rewriteContentForRename(original, renames, Set.of());
+    String second = service.rewriteContentForRename(first, renames, Set.of());
+
+    assertEquals(first, second);
+  }
+
+  @Test
+  void rewriteContentForRenameRejectsRuleReferencingAmbiguousRemovedRegion() {
+    String original = region("outer", "leaf", prop("color", "red")).getAsCSSString();
+
+    var error =
+        assertThrows(
+            RegionRenameException.class,
+            () -> service.rewriteContentForRename(original, Map.of(), Set.of("leaf")));
+
+    assertTrue(error.getMessage().contains("leaf"), error.getMessage());
+  }
+
+  @Test
+  void rewriteContentForRenameRejectsCollidingTargetRule() {
+    String original =
+        region("outer", "oldInner", prop("color", "red")).getAsCSSString()
+            + region("outer", "newInner", prop("color", "blue")).getAsCSSString();
+
+    var error =
+        assertThrows(
+            RegionRenameException.class,
+            () ->
+                service.rewriteContentForRename(
+                    original, Map.of("oldInner", "newInner"), Set.of()));
+
+    assertTrue(error.getMessage().contains("collide"), error.getMessage());
+  }
+
+  @Test
+  void rewriteContentForRenameRejectsUnsafeRenameTarget() {
+    String original = region("outer", "inner", prop("color", "red")).getAsCSSString();
+
+    var error =
+        assertThrows(
+            RegionRenameException.class,
+            () ->
+                service.rewriteContentForRename(
+                    original, Map.of("inner", "bad id"), Set.of()));
+
+    assertTrue(error.getMessage().contains("unsafe"), error.getMessage());
+  }
+
+  @Test
+  void rewriteContentForRenameReconcilesExistingTargetRuleWhenRequested() throws Exception {
+    String oldFirst =
+        region("outer", "oldInner", prop("color", "red")).getAsCSSString()
+            + region("outer", "newInner", prop("color", "blue")).getAsCSSString();
+    String targetFirst =
+        region("outer", "newInner", prop("color", "blue")).getAsCSSString()
+            + region("outer", "oldInner", prop("color", "red")).getAsCSSString();
+
+    for (var original : List.of(oldFirst, targetFirst)) {
+      assertThrows(
+          RegionRenameException.class,
+          () ->
+              service.rewriteContentForRename(
+                  original, Map.of("oldInner", "newInner"), Set.of(), Set.of("outer")));
+
+      String migrated =
+          service.rewriteContentForRename(
+              original, Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"), true);
+
+      String targetSelector = "#outer.perc-region #newInner.perc-region {";
+      assertFalse(migrated.contains("#outer.perc-region #oldInner.perc-region"), migrated);
+      assertEquals(
+          migrated.indexOf(targetSelector),
+          migrated.lastIndexOf(targetSelector),
+          "reconciled content must keep a single target rule: " + migrated);
+      assertTrue(migrated.contains("color: blue"), migrated);
+      assertFalse(migrated.contains("color: red"), migrated);
+    }
+  }
+
+  @Test
+  void rewriteContentForRenameReconcilesOuterRenamePendingTargetRuleWhenRequested()
+      throws Exception {
+    String original =
+        region("outer", "outer", prop("color", "red")).getAsCSSString()
+            + region("outer", "container", prop("color", "blue")).getAsCSSString();
+    assertThrows(
+        RegionRenameException.class,
+        () ->
+            service.rewriteContentForRename(
+                original, Map.of("outer", "container"), Set.of(), Set.of("outer")));
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of("outer", "container"), Set.of(), Set.of("outer"), true);
+
+    String targetSelector = "#container.perc-region {";
+    assertFalse(migrated.contains("#outer.perc-region"), migrated);
+    assertEquals(
+        migrated.indexOf(targetSelector),
+        migrated.lastIndexOf(targetSelector),
+        "pending outer rename edit must produce one final target rule: " + migrated);
+    assertTrue(migrated.contains("color: blue"), migrated);
+    assertFalse(migrated.contains("color: red"), migrated);
+  }
+
+  @Test
+  void rewriteContentForRenameReconcilesOuterRenameWithEditedDescendant() throws Exception {
+    String original =
+        region("oldOuter", "inner", prop("color", "red")).getAsCSSString()
+            + region("newOuter", "inner", prop("color", "blue")).getAsCSSString();
+    assertThrows(
+        RegionRenameException.class,
+        () ->
+            service.rewriteContentForRename(
+                original, Map.of("oldOuter", "newOuter"), Set.of(), Set.of("oldOuter")));
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of("oldOuter", "newOuter"), Set.of(), Set.of("oldOuter"), true);
+
+    assertTrue(migrated.contains("#newOuter.perc-region #inner.perc-region {"), migrated);
+    assertFalse(migrated.contains("#oldOuter"), migrated);
+    assertTrue(migrated.contains("color: blue"), migrated);
+    assertFalse(migrated.contains("color: red"), migrated);
+  }
+
+  @Test
+  void rewriteContentForRenameReconcilesOuterAndInnerRenamePendingTarget() throws Exception {
+    String original =
+        region("oldOuter", "oldInner", prop("color", "red")).getAsCSSString()
+            + region("newOuter", "oldInner", prop("color", "blue")).getAsCSSString();
+    Map<String, String> renames = Map.of("oldOuter", "newOuter", "oldInner", "newInner");
+    Set<String> scope = Set.of("oldOuter", "newOuter");
+
+    String migrated =
+        service.rewriteContentForRename(original, renames, Set.of(), scope, true);
+
+    var targetSelector = "#newOuter.perc-region #newInner.perc-region {";
+    assertEquals(
+        migrated.indexOf(targetSelector),
+        migrated.lastIndexOf(targetSelector),
+        "mixed outer/inner rename must produce one edited target rule: " + migrated);
+    assertTrue(migrated.contains("color: blue"), migrated);
+    assertFalse(migrated.contains("color: red"), migrated);
+    assertFalse(migrated.contains("#oldOuter"), migrated);
+  }
+
+  @Test
+  void rewriteContentForRenameOnlyRewritesRulesInOuterRegionScope() throws Exception {
+    String original =
+        region("outerA", "inner", prop("color", "red")).getAsCSSString()
+            + region("outerB", "inner", prop("color", "blue")).getAsCSSString();
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of("inner", "body"), Set.of(), Set.of("outerA"));
+
+    assertTrue(migrated.contains("#outerA.perc-region #body.perc-region {"), migrated);
+    assertTrue(migrated.contains("#outerB.perc-region #inner.perc-region {"), migrated);
+    assertFalse(migrated.contains("#outerB.perc-region #body.perc-region"), migrated);
+    assertEquals(
+        original,
+        migrated.replace(
+            "#outerA.perc-region #body.perc-region", "#outerA.perc-region #inner.perc-region"));
+  }
+
+  @Test
+  void rewriteContentForRenameIgnoresAmbiguityOutsideOuterRegionScope() throws Exception {
+    String original = region("outerB", "leaf", prop("color", "red")).getAsCSSString();
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of(), Set.of("leaf"), Set.of("outerA"));
+
+    assertEquals(original, migrated);
+  }
+
+  @Test
+  void rewriteContentForRenameEscapesDottedIdsAndRecognizesEscapedFormOnSubsequentRename()
+      throws Exception {
+    String original = region("outer", "inner", prop("color", "red")).getAsCSSString();
+
+    String first =
+        service.rewriteContentForRename(
+            original,
+            Map.of("outer", "new.outer", "inner", "new.inner"),
+            Set.of(),
+            Set.of("outer"));
+
+    assertTrue(first.contains("#new\\.outer.perc-region #new\\.inner.perc-region {"), first);
+    String second =
+        service.rewriteContentForRename(
+            first,
+            Map.of("new.outer", "third.outer", "new.inner", "third.inner"),
+            Set.of(),
+            Set.of("new.outer"));
+    assertTrue(second.contains("#third\\.outer.perc-region #third\\.inner.perc-region {"), second);
+    assertFalse(second.contains("new\\.outer"), second);
+  }
+
+  @Test
+  void rewriteContentForRenameAllowsOutOfScopeRuleSharingProjectedNames() throws Exception {
+    String original =
+        region("outerA", "x", prop("color", "red")).getAsCSSString()
+            + region("outerB", "x", prop("color", "blue")).getAsCSSString();
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of("outerA", "outerB", "x", "y"), Set.of(), Set.of("outerA"));
+
+    assertTrue(migrated.contains("#outerB.perc-region #y.perc-region {"), migrated);
+    assertTrue(migrated.contains("#outerB.perc-region #x.perc-region {"), migrated);
+    assertTrue(migrated.contains("   color: red;\n"), migrated);
+    assertTrue(migrated.contains("   color: blue;\n"), migrated);
+  }
+
+  @Test
+  void normalReadAndWritePreserveEscapedDottedRegionIds() throws Exception {
+    Path file = regionCssFile(Path.of("theme", "perc_region.css").toString());
+    service.write(
+        file.toString(),
+        new ArrayList<>(List.of(region("outer.one", "inner.two", prop("color", "red")))));
+
+    String content = Files.readString(file);
+    assertTrue(content.contains("#outer\\.one.perc-region #inner\\.two.perc-region {"), content);
+    PSRegionCSS found = service.findRegionCSS("outer.one", "inner.two", file.toString());
+    assertNotNull(found);
+    assertEquals("red", found.getProperties().get(0).getValue());
+  }
+
+  @Test
+  void rewriteContentForRenamePreservesCommentsOtherRulesMediaAndImportantFlags()
+      throws Exception {
+    String original =
+        "/* keep this comment */\n"
+            + ".custom { padding: 2px; }\n"
+            + "#outer.perc-region #inner.perc-region {\n"
+            + "   color: red !important;\n"
+            + "}\n"
+            + "@media screen { #outer.perc-region { margin: 0; } }\n"
+            + ".unrelated { color: purple !important; }\n";
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of("outer", "container", "inner", "body"), Set.of());
+
+    assertTrue(migrated.contains("#container.perc-region #body.perc-region {"), migrated);
+    assertFalse(migrated.contains("#outer.perc-region #inner.perc-region"), migrated);
+    assertEquals(
+        original,
+        migrated.replace(
+            "#container.perc-region #body.perc-region", "#outer.perc-region #inner.perc-region"),
+        "everything except the renamed selector must stay byte-identical");
+  }
+
+  @Test
+  void rewriteContentForRenameLeavesNonRegionCssUntouched() throws Exception {
+    String original = "/* theme region styles */\n.stuff { color: pink; }\n";
+
+    String migrated =
+        service.rewriteContentForRename(original, Map.of("outer", "container"), Set.of());
+
+    assertEquals(original, migrated);
   }
 }

@@ -36,6 +36,7 @@ import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.itemmanagement.service.IPSWorkflowHelper;
 import com.percussion.pagemanagement.dao.IPSWidgetDao;
 import com.percussion.share.service.IPSIdMapper;
+import com.percussion.theme.service.IPSThemeService;
 import com.percussion.webservices.content.IPSContentDesignWs;
 import org.junit.jupiter.api.Test;
 
@@ -57,7 +58,8 @@ class PSTemplateServiceCreateOnSaveTest {
         mock(IPSWidgetDao.class),
         mock(IPSAssemblyService.class),
         mock(IPSIdMapper.class),
-        mock(IPSContentDesignWs.class));
+        mock(IPSContentDesignWs.class),
+        mock(IPSThemeService.class));
   }
 
   @Test

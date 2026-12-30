@@ -45,6 +45,7 @@ import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.share.service.IPSDataService.DataServiceLoadException;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.share.service.exception.PSValidationException;
+import com.percussion.theme.service.IPSThemeService;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.webservices.content.IPSContentDesignWs;
 import java.util.ArrayList;
@@ -85,7 +86,8 @@ class PSTemplateServiceTest {
             mock(IPSWidgetDao.class),
             mock(IPSAssemblyService.class),
             idMapper,
-            contentDesignWs);
+            contentDesignWs,
+            mock(IPSThemeService.class));
   }
 
   @Test

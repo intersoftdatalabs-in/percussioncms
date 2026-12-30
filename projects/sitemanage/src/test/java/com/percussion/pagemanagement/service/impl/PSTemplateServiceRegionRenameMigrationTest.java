@@ -48,6 +48,7 @@ import com.percussion.pagemanagement.service.IPSWidgetService;
 import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.share.service.IPSDataService.DataServiceSaveException;
 import com.percussion.share.service.IPSIdMapper;
+import com.percussion.theme.service.IPSThemeService;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.webservices.content.IPSContentDesignWs;
 import java.util.ArrayList;
@@ -93,7 +94,8 @@ class PSTemplateServiceRegionRenameMigrationTest {
             mock(IPSWidgetDao.class),
             mock(IPSAssemblyService.class),
             idMapper,
-            mock(IPSContentDesignWs.class));
+            mock(IPSContentDesignWs.class),
+            mock(IPSThemeService.class));
   }
 
   private static void stubPageIds(IPSIdMapper idMapper, int contentId, String pageId) {
