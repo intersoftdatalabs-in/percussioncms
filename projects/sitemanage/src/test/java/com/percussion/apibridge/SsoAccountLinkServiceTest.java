@@ -113,6 +113,20 @@ class SsoAccountLinkServiceTest {
   }
 
   @Test
+  void adminUnlinkRequiresActorAndRemovesOnlyTheTargetLink() {
+    service.link("corp", "OIDC", "sub-1", "alice");
+    service.link("corp", "OIDC", "sub-2", "bob");
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.unlinkAsAdmin("  ", "alice", "corp", "sub-1"));
+    assertFalse(service.unlinkAsAdmin("admin1", "alice", "corp", "sub-2"));
+    assertTrue(service.unlinkAsAdmin("admin1", "alice", "corp", "sub-1"));
+    assertTrue(service.findLink("corp", "sub-1").isEmpty());
+    assertEquals("bob", service.resolveLinkedUserName("corp", "sub-2").orElseThrow());
+  }
+
+  @Test
   void invalidComponentsAreRejected() {
     assertThrows(IllegalArgumentException.class, () -> service.link("../evil", "OIDC", "s", "alice"));
     assertThrows(IllegalArgumentException.class, () -> service.link("corp", "LDAP", "s", "alice"));

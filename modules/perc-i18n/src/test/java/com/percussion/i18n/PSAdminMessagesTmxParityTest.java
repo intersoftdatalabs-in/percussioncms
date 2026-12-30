@@ -120,9 +120,11 @@ public class PSAdminMessagesTmxParityTest {
    * 21-locale parity), plus 2 added by #9558 ({@code perc.ui.admin.configcatalog@*} export-format
    * keys, full 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 1
    * added by #9561 ({@code perc.ui.admin.configcatalog@*} .properties import format hint, full
-   * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest).
+   * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 3 added by
+   * #9401 ({@code perc.ui.admin.authreadiness@*} admin SSO account-link inspector strings, full
+   * 21-locale parity).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 543;
+  private static final int EXPECTED_TOTAL_COUNT = 546;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
@@ -138,9 +140,11 @@ public class PSAdminMessagesTmxParityTest {
    * {@code perc.ui.admin.authreadiness@*} factor-inspector TUs (335), plus the 3 #9276
    * {@code perc.ui.admin.authreadiness@*} SSO provider health TUs (338), plus the 3 #9402
    * {@code perc.ui.admin.authreadiness@*} admin trusted-device revocation TUs (341), plus the 1
-   * #9433 {@code perc.ui.admin.authreadiness@*} SCIM bearer token expiry hint TU (342).
+   * #9433 {@code perc.ui.admin.authreadiness@*} SCIM bearer token expiry hint TU (342), plus the
+   * 12 #9400 {@code perc.ui.admin.authreadiness@*} admin account-policy TUs (354), plus the
+   * 3 #9401 {@code perc.ui.admin.authreadiness@*} admin SSO account-link TUs (357).
    */
-  private static final int EXPECTED_BACKFILLED_COUNT = 354;
+  private static final int EXPECTED_BACKFILLED_COUNT = 357;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -244,6 +248,9 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.authreadiness@Confirm save policy",
           "perc.ui.admin.authreadiness@Account policy updated.",
           "perc.ui.admin.authreadiness@System service accounts cannot have their account policy changed.",
+          "perc.ui.admin.authreadiness@Linked SSO accounts",
+          "perc.ui.admin.authreadiness@External identities linked to this user's account. Force-unlinking requires recent step-up verification and is written to the security audit log.",
+          "perc.ui.admin.authreadiness@No linked SSO accounts for this user.",
           "perc.ui.admin.doctor@Command",
           "perc.ui.admin.doctor@Confirm & Apply",
           "perc.ui.admin.doctor@Confirm & Run",

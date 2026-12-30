@@ -19,6 +19,7 @@ import {
   AuthReadinessForbiddenError,
   fetchAdminUserFactors,
   fetchAdminUserPolicy,
+  fetchAdminUserSsoLinks,
   fetchAuthReadinessReport,
   getMyMfaStatus,
   initiateAdminRecovery,
@@ -30,9 +31,11 @@ import {
   sendAuthMailTest,
   StepUpRequiredError,
   updateAdminUserPolicy,
+  unlinkAdminUserSsoLink,
   type AdminRecoveryResponse,
   type AdminUserFactorsResponse,
   type AdminUserPolicy,
+  type AdminUserSsoLink,
   type AuthCheckStatus,
   type AuthMailTestResult,
   type AuthReadinessReport,
@@ -72,6 +75,14 @@ function statusColors(status: AuthCheckStatus): { bg: string; fg: string; border
     default:
       return { bg: "#fef3c7", fg: "#92400e", border: "#fcd34d" };
   }
+}
+
+function formatSsoLinkedAt(epochMs: number | null): string {
+  if (epochMs == null || !Number.isFinite(epochMs) || epochMs <= 0) {
+    return "—";
+  }
+  const date = new Date(epochMs);
+  return Number.isNaN(date.getTime()) ? "—" : date.toISOString();
 }
 
 const StatusBadge: React.FC<{ status: AuthCheckStatus }> = ({ status }) => {
@@ -138,6 +149,11 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     string | null
   >(null);
   const [confirmResetUser, setConfirmResetUser] = useState<string | null>(null);
+  const [ssoLinks, setSsoLinks] = useState<AdminUserSsoLink[]>([]);
+  const [ssoLinksError, setSsoLinksError] = useState<string | null>(null);
+  const [pendingSsoUnlink, setPendingSsoUnlink] = useState<
+    { userName: string; providerId: string; subject: string } | null
+  >(null);
   const [factorBusy, setFactorBusy] = useState<string | null>(null);
   const [factorStepUpAction, setFactorStepUpAction] = useState<
     | { type: "revoke"; userName: string; passkeyId: string }
@@ -151,6 +167,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
         mfaEnforcementCohort: string;
         inspectSeq: number;
       }
+    | { type: "unlinkSso"; userName: string; providerId: string; subject: string }
     | null
   >(null);
   const [adminPasskeyAvailable, setAdminPasskeyAvailable] = useState<boolean>(false);
@@ -308,6 +325,9 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     setPendingTrustedRevoke(null);
     setConfirmRevokeAllTrusted(null);
     setConfirmResetUser(null);
+    setPendingSsoUnlink(null);
+    setSsoLinks([]);
+    setSsoLinksError(null);
     setFactorStepUpAction(null);
     setPolicy(null);
     setPolicyDraftError(null);
@@ -338,6 +358,23 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
         }
         setPolicy(null);
         setPolicyError(formatApiError(policyErr, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+      try {
+        const links = await fetchAdminUserSsoLinks(data.userName);
+        if (seq !== inspectSeq.current) {
+          return;
+        }
+        setSsoLinks(Array.isArray(links) ? links : []);
+      } catch (linkErr) {
+        if (seq !== inspectSeq.current || isSessionRedirectError(linkErr)) {
+          return;
+        }
+        setSsoLinks([]);
+        if (linkErr instanceof AuthReadinessForbiddenError) {
+          setSsoLinksError(message(ADMIN_MSG.AUTH_READINESS_FORBIDDEN));
+        } else {
+          setSsoLinksError(formatApiError(linkErr, message(ADMIN_MSG.ERROR_GENERIC)));
+        }
       }
     } catch (err) {
       if (seq !== inspectSeq.current || isSessionRedirectError(err)) {
@@ -560,6 +597,44 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     }
   };
 
+
+  const executeUnlinkSsoLink = async (
+    targetUserName: string,
+    providerId: string,
+    subject: string,
+  ): Promise<void> => {
+    const target = targetUserName.trim();
+    if (!target) {
+      return;
+    }
+    setFactorBusy("sso");
+    setFactorError(null);
+    setFactorStatus(null);
+    try {
+      const res = await unlinkAdminUserSsoLink(target, providerId, subject);
+      setPendingSsoUnlink(null);
+      await refreshFactorsAfterMutation();
+      setFactorStatus(res);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
+        setFactorStepUpAction({
+          type: "unlinkSso",
+          userName: target,
+          providerId,
+          subject,
+        });
+      } else {
+        setFactorError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setFactorBusy(null);
+    }
+  };
+
+
   const onFactorStepUpVerified = async (): Promise<void> => {
     const action = factorStepUpAction;
     setFactorStepUpAction(null);
@@ -580,6 +655,8 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
           action.inspectSeq,
         );
       }
+    } else if (action?.type === "unlinkSso") {
+      await executeUnlinkSsoLink(action.userName, action.providerId, action.subject);
     }
   };
 
@@ -1464,6 +1541,103 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                         </button>
                       )}
                     </div>
+                  </div>
+                )}
+
+                <h4 style={{ margin: "16px 0 6px", fontSize: 14 }}>
+                  {message(ADMIN_MSG.AUTH_FACTOR_SSO_LINKS_TITLE)} ({ssoLinks.length})
+                </h4>
+                <p style={{ margin: "0 0 8px", color: "#64748b", fontSize: 13 }}>
+                  {message(ADMIN_MSG.AUTH_FACTOR_SSO_LINKS_DESC)}
+                </p>
+                {ssoLinksError && (
+                  <div
+                    role="alert"
+                    data-testid="auth-factor-sso-links-error"
+                    style={{ marginBottom: 8, color: "#991b1b", fontSize: 13 }}
+                  >
+                    {ssoLinksError}
+                  </div>
+                )}
+                {ssoLinks.length === 0 ? (
+                  <p
+                    data-testid="auth-factor-sso-links-empty"
+                    style={{ color: "#64748b", fontSize: 13 }}
+                  >
+                    {message(ADMIN_MSG.AUTH_FACTOR_SSO_LINKS_EMPTY)}
+                  </p>
+                ) : (
+                  <div data-testid="auth-factor-sso-links-list">
+                    {ssoLinks.map((link, idx) => {
+                      const busy = factorBusy === "sso";
+                      const confirming =
+                        pendingSsoUnlink?.userName === factors.userName &&
+                        pendingSsoUnlink.providerId === link.providerId &&
+                        pendingSsoUnlink.subject === link.subject;
+                      return (
+                        <div
+                          key={`${link.providerId}\u0000${link.subject}\u0000${idx}`}
+                          data-testid={`auth-factor-sso-link-row-${idx}`}
+                          style={{ marginBottom: 8 }}
+                        >
+                          <p style={{ margin: "0 0 4px", fontSize: 13 }}>
+                            <strong>{link.providerId}</strong>
+                            {link.providerType ? ` · ${link.providerType}` : ""} ·{" "}
+                            {link.subject} ·{" "}
+                            {message(ADMIN_MSG.AUTH_FACTOR_SSO_LINKED_AT, [
+                              formatSsoLinkedAt(link.linkedAtEpochMs),
+                            ])}
+                          </p>
+                          {confirming ? (
+                            <span
+                              style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}
+                            >
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  void executeUnlinkSsoLink(
+                                    factors.userName,
+                                    link.providerId,
+                                    link.subject,
+                                  )
+                                }
+                                data-testid={`auth-factor-sso-link-unlink-confirm-${idx}`}
+                                style={dangerButtonStyle}
+                              >
+                                {busy
+                                  ? message(ADMIN_MSG.AUTH_FACTOR_BUSY_REVOKE)
+                                  : message(ADMIN_MSG.AUTH_FACTOR_SSO_UNLINK_CONFIRM)}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setPendingSsoUnlink(null)}
+                                data-testid={`auth-factor-sso-link-unlink-cancel-${idx}`}
+                                style={secondaryButtonStyle}
+                              >
+                                {message(ADMIN_MSG.AUTH_FACTOR_CANCEL_BTN)}
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingSsoUnlink({
+                                  userName: factors.userName,
+                                  providerId: link.providerId,
+                                  subject: link.subject,
+                                })
+                              }
+                              data-testid={`auth-factor-sso-link-unlink-${idx}`}
+                              style={secondaryButtonStyle}
+                            >
+                              {message(ADMIN_MSG.AUTH_FACTOR_SSO_UNLINK_BTN)}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

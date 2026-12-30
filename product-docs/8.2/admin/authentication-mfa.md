@@ -205,7 +205,7 @@ Authentication and MFA security events record structured entries under `Authenti
 
 SSO configuration, account linking, just-in-time provisioning, and SCIM provisioning mutations also write structured audit entries, under the dedicated **`SSO`** and **`SCIM`** audit modules. Review them in **Admin → System Tools → Security Audit Log** using the **SSO events** and **SCIM events** quick-filter presets, or by filtering on the module code directly.
 
-- **SSO (`SSO-2001`–`SSO-2011`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail.
+- **SSO (`SSO-2001`–`SSO-2011`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded; admin-initiated force-unlinks record the acting administrator as `actor` and `admin=true` in the detail), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail.
 - **SCIM admin (`SCIM-3001`–`SCIM-3006`):** provisioning **enabled / disabled**, named bearer token **created / revoked**, and **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
 - **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted** and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
 
@@ -1108,7 +1108,10 @@ claim never creates a link and never selects an existing account. Unlinking is a
 from the same profile section (with confirmation) and affects only the signed-in user's
 own links. Links persist in `rxconfig/SsoIdp/account-links.json`. Self-service REST:
 `GET /services/sso/account-links` and
-`DELETE /services/sso/account-links/{providerId}?subject=...`.
+`DELETE /services/sso/account-links/{providerId}?subject=...`. Administrators can inspect and
+force-unlink a target user's linked identities from **Admin → System Tools → Auth & MFA
+Readiness → Factor inspector** (see **Admin SSO account-link management** below); admin
+force-unlink requires recent Admin step-up MFA and is audited.
 
 **Single logout (SLO).** Ending an SSO-authenticated CMS session also ends the IdP
 session when the provider offers it: OIDC providers redirect to their
@@ -1504,6 +1507,41 @@ The factor inspector also shows and edits the selected user's account security p
   mfaEnforcementCohort, systemServiceUser }`; `systemServiceUser=true` marks accounts whose policy
   cannot be edited. Invalid policy or cohort values return `400`, unknown targets `404`, and
   step-up gaps `428`.
+
+## Admin SSO account-link management (#9401)
+
+Administrators can inspect and force-unlink a user's linked external SSO identities
+(`(providerId, subject)`) from **Admin → System Tools → Auth & MFA Readiness → Factor
+inspector** (the linked-account section in the user detail), without editing
+`rxconfig/SsoIdp/account-links.json` directly. This is intended for offboarding, IdP `sub`
+reassignment, and `ALREADY_LINKED_TO_OTHER` collisions where the user cannot unlink from
+**My profile → Security** themselves.
+
+Endpoints (all require the **Admin** role; `403` otherwise):
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/services/auth/admin/users/{userName}/sso-links` | List metadata for the target user's linked identities (`providerId`, `providerType`, `subject`, `linkedAtEpochMs`). `404` when the user does not exist. |
+| `DELETE` | `/services/auth/admin/users/{userName}/sso-links/{providerId}?subject=...` | Force-unlink exactly one `(providerId, subject)` identity from the target user (`404` when the link does not exist). |
+
+Safety properties:
+
+- **Metadata only:** responses carry the provider id/type, IdP subject (OIDC `sub` or SAML
+  NameID/stable attribute), and link timestamp; no secrets, tokens, or credentials ever cross
+  this API.
+- **Strict validation:** `providerId` must match the provider-id format (a letter followed by up
+  to 63 letters, digits, `.`, `_`, or `-`), and `subject` must be non-blank and at most 512
+  characters; invalid values return `400`.
+- **Recent step-up MFA required:** the acting administrator must have completed MFA verification
+  recently in the same session (HTTP `428` otherwise; the panel prompts inline).
+- **No self-targeting:** administrators cannot force-unlink their own CMS account's SSO links
+  through this endpoint (use **My profile → Security**); self-targets return `400`.
+- **Audited:** every successful force-unlink writes a structured `PSSystemAuditLogger` SSO audit
+  event (`SSO-2006`, `ACCOUNT_UNLINKED`) with the acting administrator as `actor`, the target
+  user as `target`, and detail `provider=<providerId> subjectDigest=<12-hex-prefix> admin=true` —
+  the raw subject is never recorded.
+- **Selective blast radius:** only the specified `(providerId, subject)` link is removed; the
+  user's other linked identities stay intact.
 
 ## Related
 

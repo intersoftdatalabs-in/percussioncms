@@ -38,6 +38,7 @@ import com.percussion.rest.auth.MfaActionResult;
 import com.percussion.rest.auth.PasskeySummary;
 import com.percussion.rest.auth.TrustedDeviceSummary;
 import com.percussion.rest.sso.SsoIdpConfig;
+import com.percussion.rest.sso.SsoLinkedIdentity;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.IPSAuthSecurityDao;
@@ -60,6 +61,7 @@ import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryIssueResult;
+import com.percussion.services.auth.sso.PSSsoLinkedIdentity;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.user.data.PSUser;
@@ -134,6 +136,18 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     if (ssoIdpConfigAdaptor != null) {
       this.ssoProvidersSupplier = ssoIdpConfigAdaptor::listEnabledProvidersForLogin;
     }
+  }
+
+  /**
+   * SSO account-link store for the Admin link inspector and force-unlink (#9401). Injected
+   * optionally so isolated unit tests and contexts without the SSO link bean still load; admin
+   * link operations degrade to an empty listing or a clear "unavailable" conflict.
+   */
+  private SsoAccountLinkService ssoAccountLinkService;
+
+  @Autowired(required = false)
+  public void setSsoAccountLinkService(SsoAccountLinkService ssoAccountLinkService) {
+    this.ssoAccountLinkService = ssoAccountLinkService;
   }
 
   /** Package-visible seam for isolated unit tests. */
@@ -527,6 +541,27 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   }
 
   @Override
+  public List<SsoLinkedIdentity> getAdminUserSsoLinks(String userName) {
+    requireAdmin();
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    if (ssoAccountLinkService == null) {
+      return List.of();
+    }
+    List<SsoLinkedIdentity> links = new ArrayList<>();
+    for (PSSsoLinkedIdentity link : ssoAccountLinkService.linksForUser(cleanTarget)) {
+      links.add(SsoAccountLinkAdaptor.toWire(link));
+    }
+    links.sort(
+        Comparator.comparing(
+                SsoLinkedIdentity::getProviderId, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(
+                SsoLinkedIdentity::getSubject,
+                Comparator.nullsFirst(String.CASE_INSENSITIVE_ORDER)));
+    return links;
+  }
+
+  @Override
   @Transactional
   public AdminUserPolicyResponse updateAdminUserPolicy(
       String userName, AdminUserPolicyRequest request) {
@@ -582,6 +617,38 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     } catch (RuntimeException ex) {
       log.debug("Audit emission skipped for admin_account_policy_update: {}", ex.getMessage());
     }
+  }
+
+  @Override
+  @Transactional
+  public MfaActionResult unlinkAdminUserSsoLink(
+      String userName, String providerId, String subject) {
+    requireAdmin();
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    String actor =
+        requireNotSelfTarget(
+            cleanTarget,
+            "force-unlink SSO account links");
+    String cleanProvider = SsoAccountLinkService.cleanProviderId(providerId);
+    if (cleanProvider == null) {
+      throw new IllegalArgumentException("Invalid identity provider id");
+    }
+    String cleanSubject = SsoAccountLinkService.cleanSubject(subject);
+    if (cleanSubject == null) {
+      throw new IllegalArgumentException("Identity subject is required");
+    }
+    if (ssoAccountLinkService == null) {
+      throw new IllegalStateException("SSO account-link service is unavailable");
+    }
+    requireAdminStepUp(actor);
+    boolean removed =
+        ssoAccountLinkService.unlinkAsAdmin(actor, cleanTarget, cleanProvider, cleanSubject);
+    if (!removed) {
+      throw new IllegalArgumentException(
+          "SSO account link not found for target user: " + cleanTarget);
+    }
+    return new MfaActionResult(true, "SSO account link unlinked for user " + cleanTarget + ".");
   }
 
   private PSUser requireTargetUser(String userName) {

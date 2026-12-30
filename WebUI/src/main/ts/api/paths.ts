@@ -1235,6 +1235,13 @@ export const PATHS = {
   authAdminUserPolicy(userName: string) {
     return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/policy`;
   },
+  /** Admin SSO account-link inspection and force-unlink (#9401). */
+  authAdminUserSsoLinks(userName: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/sso-links`;
+  },
+  authAdminUserSsoLink(userName: string, providerId: string, subject: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/sso-links/${encodeURIComponent(providerId)}?subject=${encodeURIComponent(subject)}`;
+  },
   /**
    * SSO identity-provider configurations (#8978, parent #8977 Track A).
    * {@code /services/sso/idp-configs} — Admin only; secrets write-only/encrypted at rest.

@@ -156,6 +156,7 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
       auditSso(
           SsoAuditErrorCodes.ACCOUNT_LINKED,
           user,
+          user,
           "provider=" + provider + " type=" + type + " subjectDigest=" + subjectDigest(subj));
       return created;
     }
@@ -164,9 +165,40 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
   @Override
   public boolean unlink(String userName, String providerId, String subject) {
     String user = cleanUserName(userName);
+    if (user == null) {
+      return false;
+    }
+    return unlinkInternal(user, user, providerId, subject, false);
+  }
+
+  /**
+   * Administrator force-unlink (#9401): removes one external identity from {@code userName} on
+   * behalf of {@code actor} and records the acting administrator in the structured SSO audit
+   * event. Uses the same strict provider/subject validation and atomic persistence as {@link
+   * #unlink}.
+   *
+   * @param actor authenticated administrator performing the unlink (non-blank)
+   * @return {@code true} when a link was removed
+   * @throws IllegalArgumentException when {@code actor} is blank
+   */
+  public boolean unlinkAsAdmin(
+      String actor, String userName, String providerId, String subject) {
+    String cleanActor = StringUtils.trimToNull(actor);
+    if (cleanActor == null) {
+      throw new IllegalArgumentException("Administrator identity is required");
+    }
+    String user = cleanUserName(userName);
+    if (user == null) {
+      return false;
+    }
+    return unlinkInternal(cleanActor, user, providerId, subject, true);
+  }
+
+  private boolean unlinkInternal(
+      String actor, String user, String providerId, String subject, boolean admin) {
     String provider = cleanProviderId(providerId);
     String subj = cleanSubject(subject);
-    if (user == null || provider == null || subj == null) {
+    if (provider == null || subj == null) {
       return false;
     }
     synchronized (registryLock) {
@@ -183,10 +215,13 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
       }
       if (removed) {
         writeLinks(links);
-        auditSso(
-            SsoAuditErrorCodes.ACCOUNT_UNLINKED,
-            user,
-            "provider=" + provider + " subjectDigest=" + subjectDigest(subj));
+        String detail =
+            "provider="
+                + provider
+                + " subjectDigest="
+                + subjectDigest(subj)
+                + (admin ? " admin=true" : "");
+        auditSso(SsoAuditErrorCodes.ACCOUNT_UNLINKED, actor, user, detail);
       }
       return removed;
     }
@@ -242,12 +277,13 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
   }
 
   /**
-   * Emits a structured SSO account-link audit event (#9238) attributed to the CMS account owner.
-   * Failures are swallowed (debug-logged) so audit problems never fail the link mutation.
+   * Emits a structured SSO account-link audit event (#9238) for the given actor and target CMS
+   * account. Failures are swallowed (debug-logged) so audit problems never fail the link mutation.
    */
-  private static void auditSso(SsoAuditErrorCodes code, String userName, String detail) {
+  private static void auditSso(
+      SsoAuditErrorCodes code, String actor, String target, String detail) {
     try {
-      PSSystemAuditLogger.ssoEvent(code, userName, userName, detail);
+      PSSystemAuditLogger.ssoEvent(code, actor, target, detail);
     } catch (RuntimeException e) {
       log.debug("SSO account-link audit emission skipped for {}: {}", code, e.getMessage());
     }

@@ -601,6 +601,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await page.route("**/auth/admin/users/**", async (route) => {
       const request = route.request();
       const url = request.url();
+      if (request.method() === "GET" && url.includes("/sso-links")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
       if (request.method() === "GET" && url.includes("/factors")) {
         return route.fulfill({
           status: 200,
@@ -710,6 +717,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
           }),
         });
       }
+      if (request.method() === "GET" && url.includes("/sso-links")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
       if (request.method() === "GET" && url.includes("/factors")) {
         return route.fulfill({
           status: 200,
@@ -806,6 +820,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
               message: "Trusted device revoked for user qa-no-mfa.",
             },
           }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/sso-links")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
         });
       }
       if (request.method() === "GET" && url.includes("/factors")) {
@@ -926,6 +947,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
               message: "All trusted devices revoked for user qa-no-mfa.",
             },
           }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/sso-links")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
         });
       }
       if (request.method() === "GET" && url.includes("/factors")) {
@@ -1122,6 +1150,134 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(page.getByTestId("auth-policy-account-policy")).toHaveValue(
       "SSO_EXTERNAL_MFA",
     );
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+
+  test("factor inspector lists linked SSO accounts and force-unlinks after inline confirmation (#9401)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    await mockReadinessReport(page);
+    let unlinked = false;
+    let deleteUrl = "";
+    await page.route("**/auth/admin/users/**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (
+        request.method() === "DELETE" &&
+        url.includes("/sso-links/corp")
+      ) {
+        deleteUrl = url;
+        unlinked = true;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            MfaActionResult: {
+              success: true,
+              message: "SSO account link unlinked for user qa-no-mfa.",
+            },
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/sso-links")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ArrayList: unlinked
+              ? []
+              : [
+                  {
+                    SsoLinkedIdentity: {
+                      providerId: "corp",
+                      providerType: "OIDC",
+                      subject: "sub-qa-1",
+                      linkedAtEpochMs: 1767225600000,
+                      accessToken: "must-never-surface",
+                    },
+                  },
+                ],
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/factors")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserFactorsResponse: {
+              userName: "qa-no-mfa",
+              providerType: "INTERNAL",
+              mfaEnrollmentState: "ENROLLED",
+              passkeys: [],
+              totpFactors: [],
+              trustedDevices: [],
+              trustedDeviceCount: 0,
+              recoveryCodesRemaining: 9,
+            },
+          }),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId("auth-account-inspect-qa-no-mfa").click();
+    await expect(page.getByTestId("auth-factor-sso-link-row-0")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("auth-factor-sso-link-row-0")).toContainText(
+      "corp",
+    );
+    await expect(page.getByTestId("auth-factor-sso-link-row-0")).toContainText(
+      "sub-qa-1",
+    );
+    // Metadata only: never render token/secret material for linked SSO accounts.
+    const inspectorText = await page
+      .getByTestId("auth-factor-inspector-result")
+      .innerText();
+    expect(inspectorText).not.toContain("accessToken");
+    expect(inspectorText).not.toContain("must-never-surface");
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9401-sso-account-links.png",
+      ),
+    });
+
+    // First click only arms the inline confirmation; no DELETE yet.
+    await page.getByTestId("auth-factor-sso-link-unlink-0").click();
+    await expect(
+      page.getByTestId("auth-factor-sso-link-unlink-confirm-0"),
+    ).toBeVisible({ timeout: 15_000 });
+    expect(unlinked).toBe(false);
+
+    await page.getByTestId("auth-factor-sso-link-unlink-confirm-0").click();
+    await expect(page.getByTestId("auth-factor-status")).toContainText(
+      "SSO account link unlinked for user qa-no-mfa.",
+      { timeout: 20_000 },
+    );
+    expect(unlinked).toBe(true);
+    expect(deleteUrl).toContain("/sso-links/corp");
+    expect(deleteUrl).toContain("subject=sub-qa-1");
+    await expect(
+      page.getByTestId("auth-factor-sso-links-empty"),
+    ).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
     expect(consoleErrors).toEqual([]);
   });

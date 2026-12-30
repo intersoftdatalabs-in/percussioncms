@@ -15,6 +15,9 @@
  */
 package com.percussion.rest.auth;
 
+import com.percussion.rest.sso.SsoLinkedIdentity;
+import java.util.List;
+
 /** Bridge contract implemented in sitemanage and stubbed in rest Spring tests. */
 public interface IAuthReadinessAdaptor {
 
@@ -44,4 +47,17 @@ public interface IAuthReadinessAdaptor {
 
   /** Admin account-policy update (#9400): allowlisted policy + safe cohort with step-up + audit. */
   AdminUserPolicyResponse updateAdminUserPolicy(String userName, AdminUserPolicyRequest request);
+
+  /**
+   * Admin SSO account-link inspector (#9401): metadata-only linked external identities for one
+   * target user (provider id, provider type, subject, linked-at epoch millis). Never returns
+   * secrets or tokens.
+   */
+  List<SsoLinkedIdentity> getAdminUserSsoLinks(String userName);
+
+  /**
+   * Admin SSO account-link force-unlink (#9401): remove exactly one linked external identity
+   * from the target user. Requires recent Admin step-up MFA and emits a structured audit event.
+   */
+  MfaActionResult unlinkAdminUserSsoLink(String userName, String providerId, String subject);
 }

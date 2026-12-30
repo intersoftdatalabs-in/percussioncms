@@ -230,3 +230,11 @@ export interface AdminUserPolicyUpdate {
   accountPolicy: string;
   mfaEnforcementCohort: string | null;
 }
+
+/** One linked external SSO identity for a target user (#9401). Metadata only. */
+export interface AdminUserSsoLink {
+  providerId: string;
+  providerType: string;
+  subject: string;
+  linkedAtEpochMs: number | null;
+}

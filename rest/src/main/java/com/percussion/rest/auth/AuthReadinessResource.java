@@ -15,9 +15,11 @@
  */
 package com.percussion.rest.auth;
 
+import com.percussion.rest.sso.SsoLinkedIdentity;
 import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import com.percussion.system.utils.PSSiteManageBean;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -30,9 +32,11 @@ import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import java.util.List;
 import java.util.Map;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
@@ -53,6 +57,8 @@ import org.springframework.beans.factory.annotation.Autowired;
  *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/trusted-devices
  *   GET    /Rhythmyx/services/auth/admin/users/{userName}/policy
  *   PUT    /Rhythmyx/services/auth/admin/users/{userName}/policy
+ *   GET    /Rhythmyx/services/auth/admin/users/{userName}/sso-links
+ *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/sso-links/{providerId}?subject=...
  * </pre>
  *
  * <p>Bean id {@code restAuthReadinessResource} is registered on the {@code rest-jax-rs} CXF server
@@ -487,6 +493,94 @@ public class AuthReadinessResource {
     } catch (Exception e) {
       log.error("Failed to update admin user account policy", e);
       throw new WebApplicationException("Failed to update user account policy", e, 500);
+    }
+  }
+
+  @GET
+  @Path("/users/{userName}/sso-links")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "List linked SSO external identities for one user",
+      description =
+          "Admin-only SSO account-link inspector (#9401). Returns metadata only (provider id,"
+              + " provider type, subject, linked-at epoch millis) — never secrets or tokens.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array =
+                        @ArraySchema(schema = @Schema(implementation = SsoLinkedIdentity.class)))),
+        @ApiResponse(responseCode = "400", description = "Invalid user name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public List<SsoLinkedIdentity> getAdminUserSsoLinks(@PathParam("userName") String userName) {
+    try {
+      List<SsoLinkedIdentity> links = requireAdaptor().getAdminUserSsoLinks(userName);
+      return links != null ? links : List.of();
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to inspect admin user SSO account links", e);
+      throw new WebApplicationException("Failed to inspect user SSO account links", e, 500);
+    }
+  }
+
+  @DELETE
+  @Path("/users/{userName}/sso-links/{providerId}")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Force-unlink one external SSO identity from a user",
+      description =
+          "Admin-only SSO account-link force-unlink (#9401). Requires Admin role and recent Admin"
+              + " step-up MFA, validates provider id and subject strictly, removes only the"
+              + " specified (providerId, subject) link, and emits a structured audit event.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "SSO account link unlinked",
+            content = @Content(schema = @Schema(implementation = MfaActionResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid user, provider, or subject"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user or SSO link not found"),
+        @ApiResponse(responseCode = "409", description = "Conflicting concurrent change"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public MfaActionResult unlinkAdminUserSsoLink(
+      @PathParam("userName") String userName,
+      @PathParam("providerId") String providerId,
+      @QueryParam("subject") String subject) {
+    try {
+      if (providerId == null || providerId.isBlank() || subject == null || subject.isBlank()) {
+        throw new IllegalArgumentException("providerId and subject are required");
+      }
+      return requireAdaptor()
+          .unlinkAdminUserSsoLink(userName, providerId.trim(), subject.trim());
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (IllegalStateException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.CONFLICT);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to force-unlink admin user SSO account link", e);
+      throw new WebApplicationException("Failed to unlink user SSO account link", e, 500);
     }
   }
 
