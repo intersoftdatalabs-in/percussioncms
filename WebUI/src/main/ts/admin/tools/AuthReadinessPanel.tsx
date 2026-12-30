@@ -149,6 +149,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
         userName: string;
         accountPolicy: string;
         mfaEnforcementCohort: string;
+        inspectSeq: number;
       }
     | null
   >(null);
@@ -509,12 +510,13 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     targetUserName: string,
     accountPolicy: string,
     mfaEnforcementCohort: string,
+    expectedSeq: number,
   ): Promise<void> => {
     const target = targetUserName.trim();
     if (!target) {
       return;
     }
-    const seq = inspectSeq.current;
+    const seq = expectedSeq;
     setPolicyBusy(true);
     setPolicyError(null);
     setPolicyStatus(null);
@@ -548,6 +550,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
           userName: target,
           accountPolicy,
           mfaEnforcementCohort,
+          inspectSeq: seq,
         });
       } else {
         setPolicyError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
@@ -569,11 +572,14 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     } else if (action?.type === "revokeAllTrustedDevices") {
       await executeRevokeAllTrustedDevices(action.userName);
     } else if (action?.type === "policy") {
-      await executePolicySave(
-        action.userName,
-        action.accountPolicy,
-        action.mfaEnforcementCohort,
-      );
+      if (action.inspectSeq === inspectSeq.current) {
+        await executePolicySave(
+          action.userName,
+          action.accountPolicy,
+          action.mfaEnforcementCohort,
+          action.inspectSeq,
+        );
+      }
     }
   };
 
@@ -1128,6 +1134,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                                     factors.userName,
                                     policyDraft.accountPolicy,
                                     policyDraft.mfaEnforcementCohort,
+                                    inspectSeq.current,
                                   )
                                 }
                                 data-testid="auth-policy-save-confirm"

@@ -15,7 +15,7 @@
  */
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthReadinessPanel } from "../../../main/ts/admin/tools/AuthReadinessPanel";
 import * as api from "../../../main/ts/api/auth/authReadinessApi";
@@ -1134,6 +1134,112 @@ describe("AuthReadinessPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("auth-policy-cohort")).toBeDefined();
     });
+    expect(
+      (screen.getByTestId("auth-policy-cohort") as HTMLInputElement).value,
+    ).toBe("bob-cohort");
+    expect(
+      (screen.getByTestId("auth-policy-account-policy") as HTMLSelectElement)
+        .value,
+    ).toBe("SSO_EXTERNAL_MFA");
+  });
+
+  it("does not retry another user's policy save when step-up verification finishes late (#9400)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const baseFactors = {
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    };
+    vi.mocked(api.fetchAdminUserFactors).mockImplementation(async (name: string) => ({
+      ...baseFactors,
+      userName: name,
+    }));
+    vi.mocked(api.fetchAdminUserPolicy).mockImplementation(async (name: string) =>
+      name === "alice"
+        ? defaultPolicy({
+            userName: "alice",
+            accountPolicy: "INTERACTIVE_MFA_REQUIRED",
+            mfaEnforcementCohort: "alice-cohort",
+          })
+        : defaultPolicy({
+            userName: "bob",
+            accountPolicy: "SSO_EXTERNAL_MFA",
+            mfaEnforcementCohort: "bob-cohort",
+          }),
+    );
+    vi.mocked(api.updateAdminUserPolicy).mockRejectedValueOnce(
+      new StepUpRequiredError(),
+    );
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({
+      userName: "admin1",
+      mfaMode: "optional",
+      mfaRequired: true,
+      totpEnabled: false,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 10,
+      canDisableTotp: false,
+      stepUpActive: false,
+      stepUpExpiresAt: null,
+    } as never);
+    let resolveVerify!: (v: {
+      verified: boolean;
+      expiresAtEpochMs: number;
+      message: string;
+    }) => void;
+    const verifyPromise = new Promise<{
+      verified: boolean;
+      expiresAtEpochMs: number;
+      message: string;
+    }>((resolve) => {
+      resolveVerify = resolve;
+    });
+    vi.mocked(mfaApi.verifyMfaStepUp).mockReturnValue(verifyPromise);
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-cohort")).toBeDefined();
+    });
+    fireEvent.change(screen.getByTestId("auth-policy-cohort"), {
+      target: { value: "alice-vip" },
+    });
+    fireEvent.click(screen.getByTestId("auth-policy-save"));
+    fireEvent.click(screen.getByTestId("auth-policy-save-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-stepup-input")).toBeDefined();
+    });
+    fireEvent.change(screen.getByTestId("auth-factor-stepup-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-stepup-submit"));
+    expect(api.updateAdminUserPolicy).toHaveBeenCalledTimes(1);
+
+    // Inspect bob while alice's step-up verification is still in flight.
+    fireEvent.click(screen.getByTestId("auth-account-inspect-bob"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("auth-policy-cohort") as HTMLInputElement).value,
+      ).toBe("bob-cohort");
+    });
+
+    await act(async () => {
+      resolveVerify({
+        verified: true,
+        expiresAtEpochMs: 1795065000000,
+        message: "Step-up verification succeeded.",
+      });
+      await Promise.resolve();
+    });
+
+    // The stale verification must not retry alice's save or touch bob's editor.
+    expect(api.updateAdminUserPolicy).toHaveBeenCalledTimes(1);
     expect(
       (screen.getByTestId("auth-policy-cohort") as HTMLInputElement).value,
     ).toBe("bob-cohort");
