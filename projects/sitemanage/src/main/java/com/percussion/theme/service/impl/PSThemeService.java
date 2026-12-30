@@ -587,6 +587,11 @@ public class PSThemeService implements IPSThemeService {
     synchronized (regionCssLock(theme)) {
       File cssFile = getCachedRegionCSSFile(theme, false);
       cssFileService.save(regionCSS, cssFile.getAbsolutePath());
+      var activeDeletions = activeDeletionKeys.get(renameSessionThemeKey(theme));
+      if (activeDeletions != null) {
+        activeDeletions.remove(
+            themeRuleKey(regionCSS.getOuterRegionName(), regionCSS.getRegionName()));
+      }
     }
   }
 
@@ -596,9 +601,12 @@ public class PSThemeService implements IPSThemeService {
     synchronized (regionCssLock(theme)) {
       File cssFile = getCachedRegionCSSFile(theme, false);
       cssFileService.delete(outerregion, region, cssFile.getAbsolutePath());
-      var consumed = consumedDeletionKeys.get(renameSessionThemeKey(theme));
+      var sessionThemeKey = renameSessionThemeKey(theme);
+      var ruleKey = themeRuleKey(outerregion, region);
+      activeDeletionKeys.computeIfAbsent(sessionThemeKey, key -> new HashSet<>()).add(ruleKey);
+      var consumed = consumedDeletionKeys.get(sessionThemeKey);
       if (consumed != null) {
-        consumed.remove(themeRuleKey(outerregion, region));
+        consumed.remove(ruleKey);
       }
     }
   }
@@ -628,15 +636,37 @@ public class PSThemeService implements IPSThemeService {
       var consumed = consumedDeletionKeys.computeIfAbsent(sessionThemeKey, key -> new HashSet<>());
       var newlyConsumed = new HashSet<String>();
       remapAndDeleteMergedRegions(
-          deletedRegions == null ? null : deletedRegions.getRegions(),
+          effectiveDeletedRegions(sessionThemeKey, deletedRegions),
           pending,
           consumed,
           newlyConsumed,
           tempFile,
           cssFile);
       consumed.addAll(newlyConsumed);
+      var active = activeDeletionKeys.get(sessionThemeKey);
+      if (active != null) {
+        active.clear();
+      }
       pendingRenameFrames.remove(templateKey);
     }
+  }
+
+  private List<PSRegionCSS> effectiveDeletedRegions(
+      String sessionThemeKey, PSRegionCssList deletedRegions) {
+    var active = activeDeletionKeys.get(sessionThemeKey);
+    if (active != null) {
+      var effective = new ArrayList<PSRegionCSS>();
+      for (var key : active) {
+        var separator = key.indexOf('\u0000');
+        if (separator > 0 && separator + 1 < key.length()) {
+          effective.add(
+              new PSRegionCSS(
+                  key.substring(0, separator), key.substring(separator + 1)));
+        }
+      }
+      return effective;
+    }
+    return deletedRegions == null ? null : deletedRegions.getRegions();
   }
 
   private record PendingRenameFrame(
@@ -834,6 +864,10 @@ public class PSThemeService implements IPSThemeService {
     log.debug("prepareForEdit for '{}'", theme);
     synchronized (regionCssLock(theme)) {
       getCachedRegionCSSFile(theme, true);
+      // Re-preparing the cache (for example after a layout Cancel) restores the persisted rules,
+      // so client-side pending deletion entries from the discarded edit are no longer active.
+      activeDeletionKeys.computeIfPresent(
+          renameSessionThemeKey(theme), (key, deletions) -> new HashSet<>());
     }
   }
 
@@ -856,6 +890,7 @@ public class PSThemeService implements IPSThemeService {
       var sessionPrefix = safeSessionSegment(getCurrentSessionId()) + "\u0000";
       pendingRenameFrames.keySet().removeIf(key -> key.startsWith(sessionPrefix));
       consumedDeletionKeys.keySet().removeIf(key -> key.startsWith(sessionPrefix));
+      activeDeletionKeys.keySet().removeIf(key -> key.startsWith(sessionPrefix));
     }
   }
 
@@ -1385,6 +1420,7 @@ public class PSThemeService implements IPSThemeService {
   private final Object regionCssIoLock = new Object();
   private final Map<String, List<PendingRenameFrame>> pendingRenameFrames = new HashMap<>();
   private final Map<String, Set<String>> consumedDeletionKeys = new HashMap<>();
+  private final Map<String, Set<String>> activeDeletionKeys = new HashMap<>();
 
   private PSRegionCSSFileService cssFileService = new PSRegionCSSFileService();
 

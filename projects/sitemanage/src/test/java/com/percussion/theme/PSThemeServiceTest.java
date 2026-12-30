@@ -737,6 +737,29 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void mergeRegionCssIgnoresDeletionAfterCancelRestoresCache() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    String original = regionCss(cssRegion("outer", "oldInner", "color", "red"));
+    Files.writeString(regionCssPath("MyTheme"), original);
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    service.deleteRegionCSS("MyTheme", "tpl", "outer", "oldInner");
+    service.prepareForEditRegionCSS("MyTheme", "tpl");
+    var staleDeletion = new PSRegionCssList();
+    staleDeletion.setRegions(List.of(new PSRegionCSS("outer", "oldInner")));
+
+    service.mergeRegionCSS("MyTheme", "tpl", staleDeletion);
+
+    assertTrue(Files.readString(regionCssPath("MyTheme")).contains("#oldInner"));
+    assertTrue(Files.readString(cached).contains("#oldInner"));
+  }
+
+  @Test
   void applyRegionCSSRenameRejectsStalePlanWhenThemeCssChangedSincePlanning() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     String original =
