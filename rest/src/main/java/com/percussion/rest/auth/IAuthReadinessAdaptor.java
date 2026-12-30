@@ -38,4 +38,10 @@ public interface IAuthReadinessAdaptor {
 
   /** Admin trusted-device bulk revoke (#9402): revoke all trusted devices of the target user. */
   MfaActionResult revokeAllAdminUserTrustedDevices(String userName);
+
+  /** Admin account-policy inspection (#9400): effective accountPolicy and cohort for one user. */
+  AdminUserPolicyResponse getAdminUserPolicy(String userName);
+
+  /** Admin account-policy update (#9400): allowlisted policy + safe cohort with step-up + audit. */
+  AdminUserPolicyResponse updateAdminUserPolicy(String userName, AdminUserPolicyRequest request);
 }

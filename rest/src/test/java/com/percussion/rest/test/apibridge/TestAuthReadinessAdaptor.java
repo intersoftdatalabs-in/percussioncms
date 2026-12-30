@@ -19,6 +19,8 @@ import com.percussion.rest.auth.AdminRecoveryRequest;
 import com.percussion.rest.auth.AdminRecoveryResponse;
 import com.percussion.rest.auth.AdminTotpFactorSummary;
 import com.percussion.rest.auth.AdminUserFactorsResponse;
+import com.percussion.rest.auth.AdminUserPolicyRequest;
+import com.percussion.rest.auth.AdminUserPolicyResponse;
 import com.percussion.rest.auth.AuthAccountReadinessSummary;
 import com.percussion.rest.auth.AuthMailTestRequest;
 import com.percussion.rest.auth.AuthMailTestResult;
@@ -125,5 +127,24 @@ public class TestAuthReadinessAdaptor implements IAuthReadinessAdaptor {
   @Override
   public MfaActionResult revokeAllAdminUserTrustedDevices(String userName) {
     return new MfaActionResult(true, "Test stub trusted devices revoked for " + userName + ".");
+  }
+
+  @Override
+  public AdminUserPolicyResponse getAdminUserPolicy(String userName) {
+    String target = userName != null ? userName : "";
+    return new AdminUserPolicyResponse(
+        target, "INTERACTIVE_MFA_REQUIRED", "test-cohort", false);
+  }
+
+  @Override
+  public AdminUserPolicyResponse updateAdminUserPolicy(
+      String userName, AdminUserPolicyRequest request) {
+    String target = userName != null ? userName : "";
+    String policy =
+        request != null && request.getAccountPolicy() != null
+            ? request.getAccountPolicy()
+            : "INTERACTIVE_MFA_REQUIRED";
+    String cohort = request != null ? request.getMfaEnforcementCohort() : null;
+    return new AdminUserPolicyResponse(target, policy, cohort, false);
   }
 }

@@ -363,4 +363,91 @@ class AuthReadinessResourceTest {
             .getResponse()
             .getStatus());
   }
+
+  @Test
+  void adminUserPolicyGetAndPutDelegateAndMapStatuses() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    AdminUserPolicyResponse current =
+        new AdminUserPolicyResponse(
+            "alice", "INTERACTIVE_MFA_REQUIRED", "pilot", false);
+    when(adaptor.getAdminUserPolicy("alice")).thenReturn(current);
+    AdminUserPolicyRequest req =
+        new AdminUserPolicyRequest("SSO_EXTERNAL_MFA", "pilot");
+    AdminUserPolicyResponse updated =
+        new AdminUserPolicyResponse("alice", "SSO_EXTERNAL_MFA", "pilot", false);
+    when(adaptor.updateAdminUserPolicy("alice", req)).thenReturn(updated);
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    assertSame(current, resource.getAdminUserPolicy("alice"));
+    assertSame(updated, resource.updateAdminUserPolicy("alice", req));
+
+    // GET status mapping.
+    doThrow(new SecurityException("Admin role required")).when(adaptor).getAdminUserPolicy("alice");
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> resource.getAdminUserPolicy("alice"))
+            .getResponse()
+            .getStatus());
+    doThrow(new IllegalArgumentException("Target user not found: ghost"))
+        .when(adaptor)
+        .getAdminUserPolicy("ghost");
+    assertEquals(
+        404,
+        assertThrows(WebApplicationException.class, () -> resource.getAdminUserPolicy("ghost"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class, () -> new AuthReadinessResource().getAdminUserPolicy("alice"))
+            .getResponse()
+            .getStatus());
+
+    // PUT status mapping.
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.updateAdminUserPolicy("alice", null))
+            .getResponse()
+            .getStatus());
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(adaptor)
+        .updateAdminUserPolicy("alice", req);
+    assertEquals(
+        428,
+        assertThrows(WebApplicationException.class, () -> resource.updateAdminUserPolicy("alice", req))
+            .getResponse()
+            .getStatus());
+    doThrow(new SecurityException("Admin role required"))
+        .when(adaptor)
+        .updateAdminUserPolicy("alice", req);
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> resource.updateAdminUserPolicy("alice", req))
+            .getResponse()
+            .getStatus());
+    doThrow(new IllegalArgumentException("accountPolicy must be one of ..."))
+        .when(adaptor)
+        .updateAdminUserPolicy("alice", req);
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.updateAdminUserPolicy("alice", req))
+            .getResponse()
+            .getStatus());
+    doThrow(new IllegalArgumentException("Target user not found: ghost"))
+        .when(adaptor)
+        .updateAdminUserPolicy("ghost", req);
+    assertEquals(
+        404,
+        assertThrows(WebApplicationException.class, () -> resource.updateAdminUserPolicy("ghost", req))
+            .getResponse()
+            .getStatus());
+    doThrow(new IllegalStateException("Account policy was modified concurrently"))
+        .when(adaptor)
+        .updateAdminUserPolicy("alice", req);
+    assertEquals(
+        409,
+        assertThrows(WebApplicationException.class, () -> resource.updateAdminUserPolicy("alice", req))
+            .getResponse()
+            .getStatus());
+  }
 }

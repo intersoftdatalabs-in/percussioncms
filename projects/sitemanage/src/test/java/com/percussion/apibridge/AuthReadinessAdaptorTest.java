@@ -27,6 +27,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.auth.AdminUserFactorsResponse;
+import com.percussion.rest.auth.AdminUserPolicyRequest;
+import com.percussion.rest.auth.AdminUserPolicyResponse;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.auth.data.PSMfaPasskey;
@@ -44,6 +46,8 @@ import com.percussion.rest.auth.AuthMailTestRequest;
 import com.percussion.rest.auth.AuthMailTestResult;
 import com.percussion.rest.auth.AuthReadinessReport;
 import com.percussion.services.auth.IPSAuthSecurityDao;
+import com.percussion.services.auth.account.IPSAccountSecurityService;
+import com.percussion.services.auth.account.PSAccountPolicy;
 import com.percussion.services.auth.data.PSAccountSecurity;
 import com.percussion.services.auth.mail.IPSAuthMailService;
 import com.percussion.services.auth.mail.PSAuthMailConfig;
@@ -306,6 +310,15 @@ class AuthReadinessAdaptorTest {
 
   private AuthReadinessAdaptor factorInspector(
       IPSAuthSecurityDao dao, IPSUserService users, IPSMfaService mfa, HttpSession session) {
+    return factorInspector(dao, users, mfa, mock(IPSAccountSecurityService.class), session);
+  }
+
+  private AuthReadinessAdaptor factorInspector(
+      IPSAuthSecurityDao dao,
+      IPSUserService users,
+      IPSMfaService mfa,
+      IPSAccountSecurityService accountSecurityService,
+      HttpSession session) {
     return new AuthReadinessAdaptor(
         mock(IPSAuthReadinessService.class),
         mock(IPSAuthMailService.class),
@@ -313,6 +326,7 @@ class AuthReadinessAdaptorTest {
         users,
         mock(IPSAccountRecoveryService.class),
         mfa,
+        accountSecurityService,
         () -> List.of("Admin"),
         () -> "admin1",
         () -> session,
@@ -358,6 +372,7 @@ class AuthReadinessAdaptorTest {
             users,
             mock(IPSAccountRecoveryService.class),
             mfa,
+            mock(IPSAccountSecurityService.class),
             () -> List.of("Editor"),
             () -> "editor1",
             () -> mock(HttpSession.class),
@@ -983,5 +998,93 @@ class AuthReadinessAdaptorTest {
     verify(mfa).revokeAllTrustedDevicesForAdmin("alice");
     verify(dao, never())
         .incrementSessionVersion(org.mockito.ArgumentMatchers.anyString());
+  }
+
+  @Test
+  void adminUserPolicyGetAndUpdateEnforceRbacStepUpSelfTargetAndAudit() throws Exception {
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    IPSAccountSecurityService accountSecurity = mock(IPSAccountSecurityService.class);
+    HttpSession session = mock(HttpSession.class);
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(users.find("admin1"))
+        .thenReturn(makeUser("admin1", PSUserProviderType.INTERNAL, "admin@example.com"));
+
+    AuthReadinessAdaptor adaptor =
+        factorInspector(dao, users, mfa, accountSecurity, session);
+
+    // Non-admin callers are rejected before touching services.
+    AuthReadinessAdaptor nonAdmin =
+        new AuthReadinessAdaptor(
+            mock(IPSAuthReadinessService.class),
+            mock(IPSAuthMailService.class),
+            dao,
+            users,
+            mock(IPSAccountRecoveryService.class),
+            mfa,
+            accountSecurity,
+            () -> List.of("Editor"),
+            () -> "editor1",
+            () -> session,
+            () -> "10.0.0.1");
+    assertThrows(SecurityException.class, () -> nonAdmin.getAdminUserPolicy("alice"));
+    assertThrows(
+        SecurityException.class,
+        () -> nonAdmin.updateAdminUserPolicy("alice", new AdminUserPolicyRequest("SSO_EXTERNAL_MFA", null)));
+    verifyNoInteractions(accountSecurity);
+
+    // GET returns the effective snapshot.
+    when(accountSecurity.getAccountPolicy("alice"))
+        .thenReturn(
+            new PSAccountPolicy("alice", "SSO_EXTERNAL_MFA", "pilot", false));
+    AdminUserPolicyResponse current = adaptor.getAdminUserPolicy("alice");
+    assertEquals("alice", current.getUserName());
+    assertEquals("SSO_EXTERNAL_MFA", current.getAccountPolicy());
+    assertEquals("pilot", current.getMfaEnforcementCohort());
+    assertFalse(current.isSystemServiceUser());
+
+    // Unknown target user is not found.
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.getAdminUserPolicy("ghost"));
+
+    // Recent Admin step-up is required before any mutation.
+    AdminUserPolicyRequest request =
+        new AdminUserPolicyRequest("INTERACTIVE_MFA_REQUIRED", "pilot");
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(mfa)
+        .requireStepUpIfEnrolled("admin1", session);
+    assertThrows(
+        PSStepUpRequiredException.class, () -> adaptor.updateAdminUserPolicy("alice", request));
+    verify(accountSecurity, never())
+        .updateAccountPolicy(
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any());
+
+    // Self-targeting is rejected as a self-lockout guardrail.
+    org.mockito.Mockito.doNothing().when(mfa).requireStepUpIfEnrolled("admin1", session);
+    IllegalArgumentException self =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.updateAdminUserPolicy("admin1", request));
+    assertTrue(self.getMessage().contains("own account"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateAdminUserPolicy("alice", null));
+    verify(accountSecurity, never())
+        .updateAccountPolicy(
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any());
+
+    // Step-up satisfied: delegates to the system service and returns the persisted policy.
+    when(accountSecurity.updateAccountPolicy("alice", "INTERACTIVE_MFA_REQUIRED", "pilot"))
+        .thenReturn(
+            new PSAccountPolicy("alice", "INTERACTIVE_MFA_REQUIRED", "pilot", false));
+    AdminUserPolicyResponse updated = adaptor.updateAdminUserPolicy("alice", request);
+    assertEquals("INTERACTIVE_MFA_REQUIRED", updated.getAccountPolicy());
+    assertEquals("pilot", updated.getMfaEnforcementCohort());
+    verify(accountSecurity)
+        .updateAccountPolicy("alice", "INTERACTIVE_MFA_REQUIRED", "pilot");
   }
 }

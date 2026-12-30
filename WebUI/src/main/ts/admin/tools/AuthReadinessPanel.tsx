@@ -18,6 +18,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   AuthReadinessForbiddenError,
   fetchAdminUserFactors,
+  fetchAdminUserPolicy,
   fetchAuthReadinessReport,
   getMyMfaStatus,
   initiateAdminRecovery,
@@ -28,8 +29,10 @@ import {
   revokeAllAdminUserTrustedDevices,
   sendAuthMailTest,
   StepUpRequiredError,
+  updateAdminUserPolicy,
   type AdminRecoveryResponse,
   type AdminUserFactorsResponse,
+  type AdminUserPolicy,
   type AuthCheckStatus,
   type AuthMailTestResult,
   type AuthReadinessReport,
@@ -49,6 +52,16 @@ const ISSUE_FILTER_OPTIONS = [
   "UNVERIFIED_EMAIL",
   "NO_MFA_ENROLLED",
 ] as const;
+
+/** Strict allowlist of per-account security policy values (#9400). */
+const ACCOUNT_POLICY_OPTIONS = [
+  "INTERACTIVE_MFA_REQUIRED",
+  "SSO_EXTERNAL_MFA",
+  "NON_INTERACTIVE_SERVICE",
+] as const;
+
+/** Safe cohort-name shape enforced by the server (#9400). */
+const COHORT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 function statusColors(status: AuthCheckStatus): { bg: string; fg: string; border: string } {
   switch (status) {
@@ -131,9 +144,29 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     | { type: "resetTotp"; userName: string }
     | { type: "revokeTrustedDevice"; userName: string; deviceId: string }
     | { type: "revokeAllTrustedDevices"; userName: string }
+    | {
+        type: "policy";
+        userName: string;
+        accountPolicy: string;
+        mfaEnforcementCohort: string;
+      }
     | null
   >(null);
   const [adminPasskeyAvailable, setAdminPasskeyAvailable] = useState<boolean>(false);
+
+  const [policy, setPolicy] = useState<AdminUserPolicy | null>(null);
+  const [policyDraft, setPolicyDraft] = useState<{
+    accountPolicy: string;
+    mfaEnforcementCohort: string;
+  }>({
+    accountPolicy: "INTERACTIVE_MFA_REQUIRED",
+    mfaEnforcementCohort: "",
+  });
+  const [policyDraftError, setPolicyDraftError] = useState<string | null>(null);
+  const [confirmPolicySave, setConfirmPolicySave] = useState<boolean>(false);
+  const [policyBusy, setPolicyBusy] = useState<boolean>(false);
+  const [policyStatus, setPolicyStatus] = useState<string | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
 
   // The acting administrator's own step-up prompt needs passkey availability so
   // passkey-only admins (no TOTP) can verify inline instead of hunting for a
@@ -272,10 +305,29 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     setConfirmRevokeAllTrusted(null);
     setConfirmResetUser(null);
     setFactorStepUpAction(null);
+    setPolicy(null);
+    setPolicyDraftError(null);
+    setConfirmPolicySave(false);
+    setPolicyStatus(null);
+    setPolicyError(null);
     try {
       const data = await fetchAdminUserFactors(cleanTarget);
       setFactors(data);
       setFactorTarget(data.userName);
+      try {
+        const policyData = await fetchAdminUserPolicy(data.userName);
+        setPolicy(policyData);
+        setPolicyDraft({
+          accountPolicy: policyData.accountPolicy,
+          mfaEnforcementCohort: policyData.mfaEnforcementCohort ?? "",
+        });
+      } catch (policyErr) {
+        if (isSessionRedirectError(policyErr)) {
+          return;
+        }
+        setPolicy(null);
+        setPolicyError(formatApiError(policyErr, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
     } catch (err) {
       if (isSessionRedirectError(err)) {
         return;
@@ -421,6 +473,73 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     }
   };
 
+  const armPolicySave = (): void => {
+    if (!policy) {
+      return;
+    }
+    const allowance: readonly string[] = ACCOUNT_POLICY_OPTIONS;
+    if (!allowance.includes(policyDraft.accountPolicy)) {
+      setPolicyDraftError(message(ADMIN_MSG.ERROR_GENERIC));
+      setConfirmPolicySave(false);
+      return;
+    }
+    const cohort = policyDraft.mfaEnforcementCohort.trim();
+    if (cohort && !COHORT_PATTERN.test(cohort)) {
+      setPolicyDraftError(message(ADMIN_MSG.AUTH_POLICY_COHORT_INVALID));
+      setConfirmPolicySave(false);
+      return;
+    }
+    setPolicyDraftError(null);
+    setConfirmPolicySave(true);
+  };
+
+  const executePolicySave = async (
+    targetUserName: string,
+    accountPolicy: string,
+    mfaEnforcementCohort: string,
+  ): Promise<void> => {
+    const target = targetUserName.trim();
+    if (!target) {
+      return;
+    }
+    setPolicyBusy(true);
+    setPolicyError(null);
+    setPolicyStatus(null);
+    try {
+      const updated = await updateAdminUserPolicy(target, {
+        accountPolicy,
+        mfaEnforcementCohort: mfaEnforcementCohort.trim()
+          ? mfaEnforcementCohort.trim()
+          : null,
+      });
+      setPolicy(updated);
+      setPolicyDraft({
+        accountPolicy: updated.accountPolicy,
+        mfaEnforcementCohort: updated.mfaEnforcementCohort ?? "",
+      });
+      setConfirmPolicySave(false);
+      setPolicyDraftError(null);
+      setPolicyStatus(message(ADMIN_MSG.AUTH_POLICY_UPDATED));
+      await loadReport();
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
+        setFactorStepUpAction({
+          type: "policy",
+          userName: target,
+          accountPolicy,
+          mfaEnforcementCohort,
+        });
+      } else {
+        setPolicyError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setPolicyBusy(false);
+    }
+  };
+
   const onFactorStepUpVerified = async (): Promise<void> => {
     const action = factorStepUpAction;
     setFactorStepUpAction(null);
@@ -432,6 +551,12 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
       await executeRevokeTrustedDevice(action.userName, action.deviceId);
     } else if (action?.type === "revokeAllTrustedDevices") {
       await executeRevokeAllTrustedDevices(action.userName);
+    } else if (action?.type === "policy") {
+      await executePolicySave(
+        action.userName,
+        action.accountPolicy,
+        action.mfaEnforcementCohort,
+      );
     }
   };
 
@@ -887,6 +1012,147 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                   {message(ADMIN_MSG.AUTH_FACTOR_RECOVERY_CODES)}:{" "}
                   {factors.recoveryCodesRemaining}
                 </p>
+
+                {policyError && (
+                  <div
+                    role="alert"
+                    data-testid="auth-policy-error"
+                    style={{ margin: "0 0 8px", color: "#991b1b", fontSize: 13 }}
+                  >
+                    {policyError}
+                  </div>
+                )}
+
+                {policy && (
+                  <div data-testid="auth-policy-section" style={{ marginTop: 4 }}>
+                    <h4 style={{ margin: "12px 0 6px", fontSize: 14 }}>
+                      {message(ADMIN_MSG.AUTH_POLICY_TITLE)}
+                    </h4>
+                    <p style={{ margin: "0 0 8px", color: "#64748b", fontSize: 13 }}>
+                      {message(ADMIN_MSG.AUTH_POLICY_DESC)}
+                    </p>
+                    {policy.systemServiceUser ? (
+                      <p
+                        data-testid="auth-policy-system-user"
+                        style={{ margin: "0 0 8px", color: "#92400e", fontSize: 13 }}
+                      >
+                        {message(ADMIN_MSG.AUTH_POLICY_SYSTEM_USER)}
+                      </p>
+                    ) : (
+                      <div data-testid="auth-policy-form">
+                        <label
+                          htmlFor="auth-policy-account-policy"
+                          style={{ display: "block", fontSize: 13, marginBottom: 4 }}
+                        >
+                          {message(ADMIN_MSG.AUTH_POLICY_ACCOUNT_POLICY_LABEL)}
+                        </label>
+                        <select
+                          id="auth-policy-account-policy"
+                          data-testid="auth-policy-account-policy"
+                          value={policyDraft.accountPolicy}
+                          disabled={policyBusy}
+                          onChange={(e) => {
+                            setPolicyDraft((prev) => ({
+                              ...prev,
+                              accountPolicy: e.target.value,
+                            }));
+                            setConfirmPolicySave(false);
+                            setPolicyDraftError(null);
+                          }}
+                        >
+                          <option value="INTERACTIVE_MFA_REQUIRED">
+                            {message(ADMIN_MSG.AUTH_POLICY_OPT_INTERACTIVE)}
+                          </option>
+                          <option value="SSO_EXTERNAL_MFA">
+                            {message(ADMIN_MSG.AUTH_POLICY_OPT_SSO)}
+                          </option>
+                          <option value="NON_INTERACTIVE_SERVICE">
+                            {message(ADMIN_MSG.AUTH_POLICY_OPT_SERVICE)}
+                          </option>
+                        </select>
+                        <label
+                          htmlFor="auth-policy-cohort"
+                          style={{ display: "block", fontSize: 13, margin: "8px 0 4px" }}
+                        >
+                          {message(ADMIN_MSG.AUTH_POLICY_COHORT_LABEL)}
+                        </label>
+                        <input
+                          id="auth-policy-cohort"
+                          data-testid="auth-policy-cohort"
+                          type="text"
+                          value={policyDraft.mfaEnforcementCohort}
+                          disabled={policyBusy}
+                          onChange={(e) => {
+                            setPolicyDraft((prev) => ({
+                              ...prev,
+                              mfaEnforcementCohort: e.target.value,
+                            }));
+                            setConfirmPolicySave(false);
+                            setPolicyDraftError(null);
+                          }}
+                        />
+                        {policyDraftError && (
+                          <div
+                            role="alert"
+                            data-testid="auth-policy-validation"
+                            style={{ marginTop: 6, color: "#991b1b", fontSize: 13 }}
+                          >
+                            {policyDraftError}
+                          </div>
+                        )}
+                        <div style={{ marginTop: 8, display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
+                          {confirmPolicySave ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={policyBusy}
+                                onClick={() =>
+                                  void executePolicySave(
+                                    factors.userName,
+                                    policyDraft.accountPolicy,
+                                    policyDraft.mfaEnforcementCohort,
+                                  )
+                                }
+                                data-testid="auth-policy-save-confirm"
+                                style={dangerButtonStyle}
+                              >
+                                {message(ADMIN_MSG.AUTH_POLICY_SAVE_CONFIRM)}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={policyBusy}
+                                onClick={() => setConfirmPolicySave(false)}
+                                data-testid="auth-policy-save-cancel"
+                                style={secondaryButtonStyle}
+                              >
+                                {message(ADMIN_MSG.AUTH_FACTOR_CANCEL_BTN)}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={policyBusy}
+                              onClick={armPolicySave}
+                              data-testid="auth-policy-save"
+                              style={secondaryButtonStyle}
+                            >
+                              {message(ADMIN_MSG.AUTH_POLICY_SAVE_BTN)}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    {policyStatus && (
+                      <div
+                        role="status"
+                        data-testid="auth-policy-status"
+                        style={{ marginTop: 8, color: "#166534", fontSize: 13 }}
+                      >
+                        {policyStatus}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <h4 style={{ margin: "12px 0 6px", fontSize: 14 }}>
                   {message(ADMIN_MSG.AUTH_FACTOR_PASSKEYS_TITLE)} ({factors.passkeys.length})

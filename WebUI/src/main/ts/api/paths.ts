@@ -1231,6 +1231,10 @@ export const PATHS = {
   authAdminUserTrustedDevice(userName: string, deviceId: string) {
     return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/trusted-devices/${encodeURIComponent(deviceId)}`;
   },
+  /** Admin per-user account security policy and MFA enforcement cohort (#9400). */
+  authAdminUserPolicy(userName: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/policy`;
+  },
   /**
    * SSO identity-provider configurations (#8978, parent #8977 Track A).
    * {@code /services/sso/idp-configs} — Admin only; secrets write-only/encrypted at rest.

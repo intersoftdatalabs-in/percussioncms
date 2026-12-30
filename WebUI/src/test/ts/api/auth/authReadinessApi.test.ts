@@ -16,10 +16,12 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ADMIN_USER_POLICY_ROOT,
   AUTH_MAIL_TEST_RESULT_ROOT,
   AUTH_READINESS_REPORT_ROOT,
   AuthReadinessForbiddenError,
   fetchAdminUserFactors,
+  fetchAdminUserPolicy,
   fetchAuthReadinessReport,
   initiateAdminRecovery,
   resetAdminUserTotp,
@@ -30,8 +32,10 @@ import {
   StepUpRequiredError,
   unwrapAdminRecoveryResponse,
   unwrapAdminUserFactorsResponse,
+  unwrapAdminUserPolicyResponse,
   unwrapAuthMailTestResult,
   unwrapAuthReadinessReport,
+  updateAdminUserPolicy,
 } from "../../../../main/ts/api/auth/authReadinessApi";
 import * as client from "../../../../main/ts/api/client";
 
@@ -43,6 +47,7 @@ vi.mock("../../../../main/ts/api/client", async () => {
     ...actual,
     get: vi.fn(),
     post: vi.fn(),
+    put: vi.fn(),
     del: vi.fn(),
   };
 });
@@ -351,5 +356,81 @@ describe("authReadinessApi", () => {
     await expect(
       revokeAdminUserTrustedDevice("alice", "td-1"),
     ).rejects.toBeInstanceOf(StepUpRequiredError);
+  });
+
+  it("reads and updates the per-user account policy with 428 and 403 mapping (#9400)", async () => {
+    const policyPayload = {
+      [ADMIN_USER_POLICY_ROOT]: {
+        userName: "alice",
+        accountPolicy: "INTERACTIVE_MFA_REQUIRED",
+        mfaEnforcementCohort: "pilot",
+        systemServiceUser: false,
+      },
+    };
+    vi.mocked(client.get).mockResolvedValue(policyPayload);
+    const current = await fetchAdminUserPolicy(" alice ");
+    expect(current.userName).toBe("alice");
+    expect(current.accountPolicy).toBe("INTERACTIVE_MFA_REQUIRED");
+    expect(current.mfaEnforcementCohort).toBe("pilot");
+    expect(current.systemServiceUser).toBe(false);
+    expect(client.get).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/policy"),
+    );
+
+    vi.mocked(client.put).mockResolvedValue({
+      [ADMIN_USER_POLICY_ROOT]: {
+        userName: "alice",
+        accountPolicy: "SSO_EXTERNAL_MFA",
+        mfaEnforcementCohort: null,
+        systemServiceUser: false,
+      },
+    });
+    const updated = await updateAdminUserPolicy(" alice ", {
+      accountPolicy: " SSO_EXTERNAL_MFA ",
+      mfaEnforcementCohort: "  ",
+    });
+    expect(updated.accountPolicy).toBe("SSO_EXTERNAL_MFA");
+    expect(updated.mfaEnforcementCohort).toBeNull();
+    expect(client.put).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/policy"),
+      expect.objectContaining({
+        AdminUserPolicyRequest: {
+          accountPolicy: "SSO_EXTERNAL_MFA",
+          mfaEnforcementCohort: null,
+        },
+      }),
+    );
+
+    vi.mocked(client.put).mockRejectedValueOnce({
+      status: 428,
+      statusText: "Precondition Required",
+      body: { error: "STEP_UP_REQUIRED", message: "Confirm two-step verification." },
+    });
+    await expect(
+      updateAdminUserPolicy("alice", {
+        accountPolicy: "SSO_EXTERNAL_MFA",
+        mfaEnforcementCohort: "pilot",
+      }),
+    ).rejects.toBeInstanceOf(StepUpRequiredError);
+
+    vi.mocked(client.get).mockRejectedValueOnce({
+      status: 403,
+      statusText: "Forbidden",
+      body: "Admin role required",
+    });
+    await expect(fetchAdminUserPolicy("alice")).rejects.toBeInstanceOf(
+      AuthReadinessForbiddenError,
+    );
+
+    const unwrapped = unwrapAdminUserPolicyResponse({
+      adminUserPolicyResponse: {
+        userName: "bob",
+        accountPolicy: "NON_INTERACTIVE_SERVICE",
+        mfaEnforcementCohort: null,
+        systemServiceUser: true,
+      },
+    });
+    expect(unwrapped.systemServiceUser).toBe(true);
+    expect(unwrapped.mfaEnforcementCohort).toBeNull();
   });
 });

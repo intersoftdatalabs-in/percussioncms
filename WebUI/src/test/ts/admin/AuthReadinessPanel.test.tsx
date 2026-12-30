@@ -24,7 +24,10 @@ import {
   AuthReadinessForbiddenError,
   StepUpRequiredError,
 } from "../../../main/ts/api/auth/authReadinessApi";
-import type { AuthReadinessReport } from "../../../main/ts/api/auth/types";
+import type {
+  AdminUserPolicy,
+  AuthReadinessReport,
+} from "../../../main/ts/api/auth/types";
 
 vi.mock("../../../main/ts/api/auth/authReadinessApi", async () => {
   const actual = await vi.importActual<
@@ -36,6 +39,8 @@ vi.mock("../../../main/ts/api/auth/authReadinessApi", async () => {
     sendAuthMailTest: vi.fn(),
     initiateAdminRecovery: vi.fn(),
     fetchAdminUserFactors: vi.fn(),
+    fetchAdminUserPolicy: vi.fn(),
+    updateAdminUserPolicy: vi.fn(),
     revokeAdminUserPasskey: vi.fn(),
     resetAdminUserTotp: vi.fn(),
     revokeAdminUserTrustedDevice: vi.fn(),
@@ -119,9 +124,20 @@ function sampleReport(): AuthReadinessReport {
   };
 }
 
+function defaultPolicy(overrides: Partial<AdminUserPolicy> = {}): AdminUserPolicy {
+  return {
+    userName: "alice",
+    accountPolicy: "INTERACTIVE_MFA_REQUIRED",
+    mfaEnforcementCohort: null,
+    systemServiceUser: false,
+    ...overrides,
+  };
+}
+
 describe("AuthReadinessPanel", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(api.fetchAdminUserPolicy).mockResolvedValue(defaultPolicy());
   });
 
   it("renders summary, infra checks, and filters account issues", async () => {
@@ -874,6 +890,187 @@ describe("AuthReadinessPanel", () => {
     expect(api.revokeAdminUserTrustedDevice).toHaveBeenLastCalledWith("alice", "td-1");
     await waitFor(() => {
       expect(screen.getByTestId("auth-factor-trusted-devices-empty")).toBeDefined();
+    });
+  });
+
+  it("shows the user's account policy and requires confirmation before saving (#9400)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue({
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    });
+    vi.mocked(api.fetchAdminUserPolicy).mockResolvedValue(
+      defaultPolicy({ accountPolicy: "INTERACTIVE_MFA_REQUIRED", mfaEnforcementCohort: "pilot" }),
+    );
+    vi.mocked(api.updateAdminUserPolicy).mockResolvedValue(
+      defaultPolicy({ accountPolicy: "SSO_EXTERNAL_MFA", mfaEnforcementCohort: "vip-team" }),
+    );
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-section")).toBeDefined();
+    });
+
+    const policySelect = screen.getByTestId(
+      "auth-policy-account-policy",
+    ) as HTMLSelectElement;
+    const cohortInput = screen.getByTestId("auth-policy-cohort") as HTMLInputElement;
+    expect(policySelect.value).toBe("INTERACTIVE_MFA_REQUIRED");
+    expect(cohortInput.value).toBe("pilot");
+
+    fireEvent.change(policySelect, { target: { value: "SSO_EXTERNAL_MFA" } });
+    fireEvent.change(cohortInput, { target: { value: "vip-team" } });
+    fireEvent.click(screen.getByTestId("auth-policy-save"));
+    expect(api.updateAdminUserPolicy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("auth-policy-save-confirm")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("auth-policy-save-confirm"));
+    await waitFor(() => {
+      expect(api.updateAdminUserPolicy).toHaveBeenCalledWith("alice", {
+        accountPolicy: "SSO_EXTERNAL_MFA",
+        mfaEnforcementCohort: "vip-team",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-status").textContent).toContain(
+        "Account policy updated.",
+      );
+    });
+    expect((screen.getByTestId("auth-policy-account-policy") as HTMLSelectElement).value).toBe(
+      "SSO_EXTERNAL_MFA",
+    );
+  });
+
+  it("validates the cohort name inline before arming a policy save (#9400)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue({
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    });
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-cohort")).toBeDefined();
+    });
+
+    fireEvent.change(screen.getByTestId("auth-policy-cohort"), {
+      target: { value: "bad,cohort" },
+    });
+    fireEvent.click(screen.getByTestId("auth-policy-save"));
+    expect(screen.getByTestId("auth-policy-validation")).toBeDefined();
+    expect(screen.queryByTestId("auth-policy-save-confirm")).toBeNull();
+    expect(api.updateAdminUserPolicy).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("auth-policy-cohort"), {
+      target: { value: "vip_team-1" },
+    });
+    fireEvent.click(screen.getByTestId("auth-policy-save"));
+    expect(screen.queryByTestId("auth-policy-validation")).toBeNull();
+    expect(screen.getByTestId("auth-policy-save-confirm")).toBeDefined();
+  });
+
+  it("renders system service accounts as read-only policy and prompts step-up on save (#9400)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue({
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    });
+
+    // System service accounts render a guardrail instead of the editor.
+    vi.mocked(api.fetchAdminUserPolicy).mockResolvedValueOnce(
+      defaultPolicy({
+        userName: "rxserver",
+        accountPolicy: "NON_INTERACTIVE_SERVICE",
+        systemServiceUser: true,
+      }),
+    );
+    const { unmount } = render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-system-user")).toBeDefined();
+    });
+    expect(screen.queryByTestId("auth-policy-save")).toBeNull();
+    unmount();
+
+    // Step-up required (428) re-prompts inline and retries the policy update.
+    vi.mocked(api.fetchAdminUserPolicy).mockResolvedValueOnce(defaultPolicy());
+    vi.mocked(api.updateAdminUserPolicy)
+      .mockRejectedValueOnce(new StepUpRequiredError())
+      .mockResolvedValueOnce(
+        defaultPolicy({ accountPolicy: "INTERACTIVE_MFA_REQUIRED", mfaEnforcementCohort: "vip" }),
+      );
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({
+      userName: "admin1",
+      mfaMode: "optional",
+      mfaRequired: true,
+      totpEnabled: false,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 10,
+      canDisableTotp: false,
+      stepUpActive: false,
+      stepUpExpiresAt: null,
+    } as never);
+    vi.mocked(mfaApi.verifyMfaStepUp).mockResolvedValue({
+      verified: true,
+      expiresAtEpochMs: 1795065000000,
+      message: "Step-up verification succeeded.",
+    });
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-cohort")).toBeDefined();
+    });
+    fireEvent.change(screen.getByTestId("auth-policy-cohort"), {
+      target: { value: "vip" },
+    });
+    fireEvent.click(screen.getByTestId("auth-policy-save"));
+    fireEvent.click(screen.getByTestId("auth-policy-save-confirm"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-stepup-input")).toBeDefined();
+    });
+    fireEvent.change(screen.getByTestId("auth-factor-stepup-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-stepup-submit"));
+    await waitFor(() => {
+      expect(api.updateAdminUserPolicy).toHaveBeenCalledTimes(2);
+    });
+    expect(api.updateAdminUserPolicy).toHaveBeenLastCalledWith("alice", {
+      accountPolicy: "INTERACTIVE_MFA_REQUIRED",
+      mfaEnforcementCohort: "vip",
     });
   });
 });

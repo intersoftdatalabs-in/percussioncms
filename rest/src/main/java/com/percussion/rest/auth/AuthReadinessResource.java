@@ -26,6 +26,7 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -50,6 +51,8 @@ import org.springframework.beans.factory.annotation.Autowired;
  *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/totp
  *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/trusted-devices/{deviceId}
  *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/trusted-devices
+ *   GET    /Rhythmyx/services/auth/admin/users/{userName}/policy
+ *   PUT    /Rhythmyx/services/auth/admin/users/{userName}/policy
  * </pre>
  *
  * <p>Bean id {@code restAuthReadinessResource} is registered on the {@code rest-jax-rs} CXF server
@@ -399,6 +402,91 @@ public class AuthReadinessResource {
     } catch (Exception e) {
       log.error("Failed to revoke all admin user trusted devices", e);
       throw new WebApplicationException("Failed to revoke all user trusted devices", e, 500);
+    }
+  }
+
+  @GET
+  @Path("/users/{userName}/policy")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Read a user's account security policy and MFA enforcement cohort",
+      description =
+          "Admin-only account policy inspection (#9400). Returns the effective accountPolicy"
+              + " (INTERACTIVE_MFA_REQUIRED, SSO_EXTERNAL_MFA, or NON_INTERACTIVE_SERVICE), the"
+              + " optional mfaEnforcementCohort, and whether the target is a platform-managed system"
+              + " service account.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = AdminUserPolicyResponse.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid user name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public AdminUserPolicyResponse getAdminUserPolicy(@PathParam("userName") String userName) {
+    try {
+      return requireAdaptor().getAdminUserPolicy(userName);
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to read admin user account policy", e);
+      throw new WebApplicationException("Failed to read user account policy", e, 500);
+    }
+  }
+
+  @PUT
+  @Path("/users/{userName}/policy")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Update a user's account security policy and MFA enforcement cohort",
+      description =
+          "Admin-only account policy update (#9400). Requires Admin role and recent Admin step-up"
+              + " MFA. accountPolicy is validated against a strict allowlist and"
+              + " mfaEnforcementCohort against a safe name pattern (blank clears it). Emits a"
+              + " structured security audit event.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Policy updated",
+            content = @Content(schema = @Schema(implementation = AdminUserPolicyResponse.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid policy, cohort, or request"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user not found"),
+        @ApiResponse(responseCode = "409", description = "Conflicting concurrent change"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public AdminUserPolicyResponse updateAdminUserPolicy(
+      @PathParam("userName") String userName, AdminUserPolicyRequest request) {
+    try {
+      if (request == null) {
+        throw new IllegalArgumentException("AdminUserPolicyRequest body is required");
+      }
+      return requireAdaptor().updateAdminUserPolicy(userName, request);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (IllegalStateException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.CONFLICT);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to update admin user account policy", e);
+      throw new WebApplicationException("Failed to update user account policy", e, 500);
     }
   }
 

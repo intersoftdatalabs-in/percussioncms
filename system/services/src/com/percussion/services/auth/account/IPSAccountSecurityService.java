@@ -48,4 +48,25 @@ public interface IPSAccountSecurityService {
 
   /** Synchronizes {@code PSX_ACCOUNT_SECURITY} when administrators create, update, or import users. */
   void syncAccountEmailOnAdminSave(String userName, String newEmail, boolean isDirectoryUser);
+
+  /**
+   * Reads the per-user account security policy for Admin management (#9400). Returns effective
+   * defaults for users without a persisted {@code PSX_ACCOUNT_SECURITY} row; never creates a row.
+   */
+  PSAccountPolicy getAccountPolicy(String userName);
+
+  /**
+   * Validates and persists the per-user {@code accountPolicy} and optional {@code
+   * mfaEnforcementCohort} (#9400).
+   *
+   * @param userName target account name; must not be an internal system service account
+   * @param accountPolicy strict allowlist: {@code INTERACTIVE_MFA_REQUIRED}, {@code
+   *     SSO_EXTERNAL_MFA}, or {@code NON_INTERACTIVE_SERVICE}
+   * @param mfaEnforcementCohort optional cohort name; blank clears it, otherwise 1-64 characters of
+   *     letters, digits, {@code .}, {@code _}, or {@code -}, starting with a letter or digit
+   * @return the persisted effective policy
+   * @throws IllegalArgumentException when the user name, policy, or cohort is invalid
+   */
+  PSAccountPolicy updateAccountPolicy(
+      String userName, String accountPolicy, String mfaEnforcementCohort);
 }
