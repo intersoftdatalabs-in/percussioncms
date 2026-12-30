@@ -112,11 +112,14 @@ public class PSAdminMessagesTmxParityTest {
    * ({@code perc.ui.admin.authreadiness@*} admin trusted-device revocation strings), plus 6 added
    * by #9366 ({@code perc.ui.admin.scim@*} named scoped-token management strings, full 21-locale
    * parity), plus 4 added by #9481 ({@code perc.ui.admin.configcatalog@*} reset-to-default
-   * keys, full 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 1
+   * keys, full 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 7
+   * added by #9483 ({@code perc.ui.admin.configcatalog@*} list chip-editor keys, full 21-locale
+   * parity pinned by PSAdminConfigCatalogMessagesTmxParityTest; pin updated by the #9483
+   * Erlang-fix follow-up, which also adds 1 wildcard-free WebAuthn origin hint key), plus 1
    * added by #9433 ({@code perc.ui.admin.authreadiness@*} SCIM bearer token expiry hint, full
    * 21-locale parity).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 520;
+  private static final int EXPECTED_TOTAL_COUNT = 528;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";

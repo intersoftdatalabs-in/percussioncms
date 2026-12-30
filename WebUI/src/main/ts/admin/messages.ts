@@ -840,6 +840,20 @@ export const ADMIN_MSG = {
   CONFIG_CONSTRAINT_MAX_ERROR: "perc.ui.admin.configcatalog@Value must be at most {0}",
   /** Reuses the existing cross-namespace whole-number validation term (#9397). */
   CONFIG_VALIDATION_WHOLE_NUMBER: "perc.ui.assembly@Enter a whole number.",
+  // Schema-driven multi-token / chip editor for list keys (#9483).
+  CONFIG_LIST_ADD: "perc.ui.admin.configcatalog@Add entry",
+  CONFIG_LIST_REMOVE_ENTRY: "perc.ui.admin.configcatalog@Remove {0}",
+  CONFIG_LIST_EMPTY_ERROR: "perc.ui.admin.configcatalog@List entries must not be blank.",
+  CONFIG_LIST_DUPLICATE_ERROR: "perc.ui.admin.configcatalog@Duplicate entry: {0}",
+  CONFIG_LIST_HINT_GENERIC:
+    "perc.ui.admin.configcatalog@Entries are saved as comma-separated values, one entry per chip.",
+  CONFIG_LIST_HINT_ORIGIN:
+    "perc.ui.admin.configcatalog@Enter an origin URL such as https://example.com, or * to allow any origin.",
+  // WebAuthn origins: PSWebAuthnConfigResolver rejects '*' (no scheme/host), so no wildcard advice.
+  CONFIG_LIST_HINT_WEBAUTHN_ORIGIN:
+    "perc.ui.admin.configcatalog@Enter an origin URL such as https://example.com. The * wildcard is not allowed for WebAuthn origins.",
+  CONFIG_LIST_HINT_AAGUID:
+    "perc.ui.admin.configcatalog@Enter an authenticator AAGUID UUID such as 123e4567-e89b-12d3-a456-426614174000.",
   CONFIG_SAVE: "perc.ui.admin.configcatalog@Save",
   CONFIG_SAVING: "perc.ui.admin.configcatalog@Saving...",
   CONFIG_ROLLBACK: "perc.ui.admin.configcatalog@Roll back last change",
