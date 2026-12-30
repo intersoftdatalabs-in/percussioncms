@@ -296,7 +296,7 @@ export function PageTemplateLayoutEditor({
   // drawer's mount effect grabs initial focus, racing this restore (the
   // drawer may mount in a later commit than the layout commit). The
   // drawer consults-and-consumes this flag on mount via
-  // {@code shouldSuppressInitialFocus}; if the drawer is already open
+  // `shouldSuppressInitialFocus`; if the drawer is already open
   // (no mount coming), the restore effect below clears it instead.
   const suppressNextDrawerInitialFocusRef = useRef(false);
   // True only while the focus-restore effect below programmatically focuses
