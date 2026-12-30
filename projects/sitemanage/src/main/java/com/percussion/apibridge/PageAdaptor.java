@@ -795,11 +795,7 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     Map<String, PSRelationship> assetWidgets =
         (psPage.getId() == null) ? new HashMap<>() : getUsedPageAssets(psPage, template);
 
-    Set<PSWidgetItem> emptyTemplateWidgets = getEmptyTemplateWidgets(template);
-    HashSet<String> emptyTemplateWidgetIds = new HashSet<>();
-    for (PSWidgetItem emptyTemplateWidgetId : emptyTemplateWidgets) {
-      emptyTemplateWidgetIds.add(emptyTemplateWidgetId.getId());
-    }
+    HashSet<String> emptyTemplateWidgetIds = emptyTemplateWidgetIdSet(template);
 
     for (Entry<String, PSMergedRegion> regionEntry : tree.getMergedRegionMap().entrySet()) {
 
@@ -813,26 +809,9 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       itemRegions.add(itemRegion);
 
       itemRegion.setType(mergedRegion.getOwner().name());
-      // Merged region CSS class (#9488): the chosen (page-override or
-      // template) region node carries it; locked regions expose the
-      // template value read-only.
-      if (mergedRegion.getOriginalRegion() != null) {
-        String mergedCssClass = mergedRegion.getOriginalRegion().getCssClass();
-        itemRegion.setCssClass(StringUtils.isBlank(mergedCssClass) ? null : mergedCssClass);
-      }
+      applyMergedRegionCssClass(itemRegion, mergedRegion);
 
-      boolean readOnlyRegion = false;
-
-      if (mergedRegion.getOwner() == PSMergedRegionOwner.TEMPLATE) {
-
-        List<PSMergedRegion> subRegions = mergedRegion.getSubRegions();
-        List<PSWidgetInstance> widgetInstances = mergedRegion.getWidgetInstances();
-
-        if ((subRegions != null && !subRegions.isEmpty())
-            || (widgetInstances != null && !widgetInstances.isEmpty())) {
-          readOnlyRegion = true;
-        }
-      }
+      boolean readOnlyRegion = isReadOnlyTemplateRegion(mergedRegion);
 
       List<PSWidgetItem> existingRegionWidgets = getMergedWidgetItemsForRegion(tree, regionName);
 
@@ -845,82 +824,154 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       if (existingRegionWidgets != null) {
 
         for (PSWidgetItem widget : existingRegionWidgets) {
-
-          String name = ApiUtils.orNull(widget.getName());
-          String id = widget.getId();
-          Widget itemWidget = new Widget();
-
-          itemWidget.setId(id);
-          itemWidget.setName(name);
-          itemWidget.setType(widget.getDefinitionId());
-          // Inspector fields (#9488): description + property rows ride the
-          // override wire so unlocked-region widgets can be edited in
-          // Page Layout mode; empty maps stay omitted (NON_NULL lean wire).
-          itemWidget.setDescription(widget.getDescription().orElse(null));
-          if (!widget.getProperties().isEmpty()) {
-            itemWidget.setProperties(widgetPropertyRows(widget.getProperties()));
-          }
-          if (!widget.getCssProperties().isEmpty()) {
-            itemWidget.setCssProperties(widgetPropertyRows(widget.getCssProperties()));
-          }
-          regionWidgets.add(itemWidget);
-          PSRelationship assetRels = assetWidgets.get(id);
-
-          itemWidget.setScope(Widget.SCOPE_LOCAL);
-
-          // we can edit a widget if it is from a template and empty
-          // or from the page.
-          if (emptyTemplateWidgetIds.contains(id) || !readOnlyRegion) {
-            itemWidget.setEditable(true);
-          } else {
-            itemWidget.setEditable(false);
-          }
-
-          if (assetRels != null) {
-
-            Asset asset = new Asset();
-            itemWidget.setAsset(asset);
-
-            boolean isLocal = assetRels.getConfig().getName().equals("LocalContent");
-
-            itemWidget.setScope(isLocal ? Widget.SCOPE_LOCAL : Widget.SCOPE_SHARED);
-
-            PSLocator assetLocator = assetRels.getDependent();
-            assetLocator.setRevision(-1);
-
-            String guidString = idMapper.getString(assetLocator);
-
-            if (!isLocal) {
-              itemWidget.setAsset(assetAdaptor.getSharedAsset(baseUri, guidString));
-            } else {
-              PSAsset assetItem;
-              try {
-                assetItem = assetService.load(guidString, true);
-              } catch (IPSAssetService.PSAssetServiceException e) {
-                throw new BackendException(e.getMessage(), e);
-              }
-              if (assetItem != null) {
-
-                AssetFieldList restAssetFields = new AssetFieldList();
-                asset.setFields(restAssetFields);
-
-                Map<String, Object> assetFields = assetItem.getFields();
-
-                for (Entry<String, Object> field : assetFields.entrySet()) {
-                  String fieldName = field.getKey();
-                  if (!fieldName.startsWith("sys_")
-                      && !fieldName.equals("revision")
-                      && !fieldName.startsWith("jcr:")) {
-                    String value = (field.getValue() == null) ? null : field.getValue().toString();
-                    restAssetFields.add(new AssetField(field.getKey(), value));
-                  }
-                }
-              }
-            }
-          }
-
-          // get content for asset.
+          regionWidgets.add(
+              newRegionWidget(
+                  baseUri, widget, assetWidgets.get(widget.getId()), emptyTemplateWidgetIds,
+                  readOnlyRegion));
         }
+      }
+    }
+  }
+
+  /** Ids of the template's empty widgets, whose instances stay editable (#9167 extraction). */
+  private static HashSet<String> emptyTemplateWidgetIdSet(PSTemplate template) {
+    Set<PSWidgetItem> emptyTemplateWidgets = getEmptyTemplateWidgets(template);
+    HashSet<String> emptyTemplateWidgetIds = new HashSet<>();
+    for (PSWidgetItem emptyTemplateWidgetId : emptyTemplateWidgets) {
+      emptyTemplateWidgetIds.add(emptyTemplateWidgetId.getId());
+    }
+    return emptyTemplateWidgetIds;
+  }
+
+  /**
+   * Copy the merged region's CSS class onto the wire region (#9167): the chosen
+   * (page-override or template) region node carries it (#9488); locked regions expose the
+   * template value read-only. A blank class becomes {@code null}.
+   */
+  private static void applyMergedRegionCssClass(Region itemRegion, PSMergedRegion mergedRegion) {
+    if (mergedRegion.getOriginalRegion() != null) {
+      String mergedCssClass = mergedRegion.getOriginalRegion().getCssClass();
+      itemRegion.setCssClass(StringUtils.isBlank(mergedCssClass) ? null : mergedCssClass);
+    }
+  }
+
+  /**
+   * Whether a template-owned merged region is read-only (#9167): template regions carrying
+   * sub-regions or widget instances cannot be edited from the page.
+   */
+  private static boolean isReadOnlyTemplateRegion(PSMergedRegion mergedRegion) {
+    if (mergedRegion.getOwner() == PSMergedRegionOwner.TEMPLATE) {
+
+      List<PSMergedRegion> subRegions = mergedRegion.getSubRegions();
+      List<PSWidgetInstance> widgetInstances = mergedRegion.getWidgetInstances();
+
+      if ((subRegions != null && !subRegions.isEmpty())
+          || (widgetInstances != null && !widgetInstances.isEmpty())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Build one wire widget for a merged widget item (#9167): identity/inspector fields,
+   * scope/editable flags, and any linked asset content.
+   */
+  private Widget newRegionWidget(
+      URI baseUri,
+      PSWidgetItem widget,
+      PSRelationship assetRels,
+      Set<String> emptyTemplateWidgetIds,
+      boolean readOnlyRegion)
+      throws BackendException, PSDataServiceException {
+    String name = ApiUtils.orNull(widget.getName());
+    String id = widget.getId();
+    Widget itemWidget = new Widget();
+
+    itemWidget.setId(id);
+    itemWidget.setName(name);
+    itemWidget.setType(widget.getDefinitionId());
+    // Inspector fields (#9488): description + property rows ride the
+    // override wire so unlocked-region widgets can be edited in
+    // Page Layout mode; empty maps stay omitted (NON_NULL lean wire).
+    itemWidget.setDescription(widget.getDescription().orElse(null));
+    if (!widget.getProperties().isEmpty()) {
+      itemWidget.setProperties(widgetPropertyRows(widget.getProperties()));
+    }
+    if (!widget.getCssProperties().isEmpty()) {
+      itemWidget.setCssProperties(widgetPropertyRows(widget.getCssProperties()));
+    }
+
+    itemWidget.setScope(Widget.SCOPE_LOCAL);
+
+    // we can edit a widget if it is from a template and empty
+    // or from the page.
+    if (emptyTemplateWidgetIds.contains(id) || !readOnlyRegion) {
+      itemWidget.setEditable(true);
+    } else {
+      itemWidget.setEditable(false);
+    }
+
+    attachWidgetAsset(baseUri, itemWidget, assetRels);
+
+    // get content for asset.
+    return itemWidget;
+  }
+
+  /**
+   * Attach the linked asset (shared or local) to a wire widget (#9167); widgets without an
+   * asset relationship keep no asset. Local assets expose their non-system fields.
+   */
+  private void attachWidgetAsset(URI baseUri, Widget itemWidget, PSRelationship assetRels)
+      throws BackendException, PSDataServiceException {
+    if (assetRels == null) {
+      return;
+    }
+
+    Asset asset = new Asset();
+    itemWidget.setAsset(asset);
+
+    boolean isLocal = assetRels.getConfig().getName().equals("LocalContent");
+
+    itemWidget.setScope(isLocal ? Widget.SCOPE_LOCAL : Widget.SCOPE_SHARED);
+
+    PSLocator assetLocator = assetRels.getDependent();
+    assetLocator.setRevision(-1);
+
+    String guidString = idMapper.getString(assetLocator);
+
+    if (!isLocal) {
+      itemWidget.setAsset(assetAdaptor.getSharedAsset(baseUri, guidString));
+    } else {
+      PSAsset assetItem;
+      try {
+        assetItem = assetService.load(guidString, true);
+      } catch (IPSAssetService.PSAssetServiceException e) {
+        throw new BackendException(e.getMessage(), e);
+      }
+      if (assetItem != null) {
+        populateLocalAssetFields(asset, assetItem);
+      }
+    }
+  }
+
+  /**
+   * Copy a loaded local asset's user fields onto the wire asset (#9167), skipping system
+   * ({@code sys_*}), {@code revision}, and {@code jcr:*} fields.
+   */
+  private static void populateLocalAssetFields(Asset asset, PSAsset assetItem) {
+    AssetFieldList restAssetFields = new AssetFieldList();
+    asset.setFields(restAssetFields);
+
+    Map<String, Object> assetFields = assetItem.getFields();
+
+    for (Entry<String, Object> field : assetFields.entrySet()) {
+      String fieldName = field.getKey();
+      if (!fieldName.startsWith("sys_")
+          && !fieldName.equals("revision")
+          && !fieldName.startsWith("jcr:")) {
+        String value = (field.getValue() == null) ? null : field.getValue().toString();
+        restAssetFields.add(new AssetField(field.getKey(), value));
       }
     }
   }
