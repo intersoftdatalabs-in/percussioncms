@@ -1073,4 +1073,73 @@ describe("AuthReadinessPanel", () => {
       mfaEnforcementCohort: "vip",
     });
   });
+
+  it("ignores a stale policy response from a previous inspector lookup (#9400)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const baseFactors = {
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    };
+    vi.mocked(api.fetchAdminUserFactors).mockImplementation(async (name: string) => ({
+      ...baseFactors,
+      userName: name,
+    }));
+    let resolveAlicePolicy!: (p: AdminUserPolicy) => void;
+    const alicePolicyPromise = new Promise<AdminUserPolicy>((resolve) => {
+      resolveAlicePolicy = resolve;
+    });
+    vi.mocked(api.fetchAdminUserPolicy).mockImplementation((name: string) =>
+      name === "alice"
+        ? alicePolicyPromise
+        : Promise.resolve(
+            defaultPolicy({
+              userName: "bob",
+              accountPolicy: "SSO_EXTERNAL_MFA",
+              mfaEnforcementCohort: "bob-cohort",
+            }),
+          ),
+    );
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-inspector-result")).toBeDefined();
+    });
+
+    // Inspect bob from the row action while alice's policy read is still pending.
+    fireEvent.click(screen.getByTestId("auth-account-inspect-bob"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-cohort")).toBeDefined();
+    });
+    expect(
+      (screen.getByTestId("auth-policy-cohort") as HTMLInputElement).value,
+    ).toBe("bob-cohort");
+
+    // Alice's stale policy response arrives late and must not overwrite bob's editor.
+    resolveAlicePolicy(
+      defaultPolicy({
+        userName: "alice",
+        accountPolicy: "NON_INTERACTIVE_SERVICE",
+        mfaEnforcementCohort: "alice-cohort",
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-cohort")).toBeDefined();
+    });
+    expect(
+      (screen.getByTestId("auth-policy-cohort") as HTMLInputElement).value,
+    ).toBe("bob-cohort");
+    expect(
+      (screen.getByTestId("auth-policy-account-policy") as HTMLSelectElement)
+        .value,
+    ).toBe("SSO_EXTERNAL_MFA");
+  });
 });

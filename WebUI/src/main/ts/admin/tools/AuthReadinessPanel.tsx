@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AuthReadinessForbiddenError,
   fetchAdminUserFactors,
@@ -167,6 +167,9 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
   const [policyBusy, setPolicyBusy] = useState<boolean>(false);
   const [policyStatus, setPolicyStatus] = useState<string | null>(null);
   const [policyError, setPolicyError] = useState<string | null>(null);
+  // Monotonic generation token so an overlapping inspect's policy response can
+  // never overwrite the currently displayed user's editor (#9400 review).
+  const inspectSeq = useRef<number>(0);
 
   // The acting administrator's own step-up prompt needs passkey availability so
   // passkey-only admins (no TOTP) can verify inline instead of hunting for a
@@ -310,26 +313,33 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     setConfirmPolicySave(false);
     setPolicyStatus(null);
     setPolicyError(null);
+    const seq = ++inspectSeq.current;
     try {
       const data = await fetchAdminUserFactors(cleanTarget);
+      if (seq !== inspectSeq.current) {
+        return;
+      }
       setFactors(data);
       setFactorTarget(data.userName);
       try {
         const policyData = await fetchAdminUserPolicy(data.userName);
+        if (seq !== inspectSeq.current) {
+          return;
+        }
         setPolicy(policyData);
         setPolicyDraft({
           accountPolicy: policyData.accountPolicy,
           mfaEnforcementCohort: policyData.mfaEnforcementCohort ?? "",
         });
       } catch (policyErr) {
-        if (isSessionRedirectError(policyErr)) {
+        if (seq !== inspectSeq.current || isSessionRedirectError(policyErr)) {
           return;
         }
         setPolicy(null);
         setPolicyError(formatApiError(policyErr, message(ADMIN_MSG.ERROR_GENERIC)));
       }
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (seq !== inspectSeq.current || isSessionRedirectError(err)) {
         return;
       }
       setFactors(null);
@@ -339,7 +349,9 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
         setFactorError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
       }
     } finally {
-      setFactorsLoading(false);
+      if (seq === inspectSeq.current) {
+        setFactorsLoading(false);
+      }
     }
   }, []);
 
@@ -502,6 +514,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     if (!target) {
       return;
     }
+    const seq = inspectSeq.current;
     setPolicyBusy(true);
     setPolicyError(null);
     setPolicyStatus(null);
@@ -512,6 +525,10 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
           ? mfaEnforcementCohort.trim()
           : null,
       });
+      if (seq !== inspectSeq.current) {
+        await loadReport();
+        return;
+      }
       setPolicy(updated);
       setPolicyDraft({
         accountPolicy: updated.accountPolicy,
@@ -522,7 +539,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
       setPolicyStatus(message(ADMIN_MSG.AUTH_POLICY_UPDATED));
       await loadReport();
     } catch (err) {
-      if (isSessionRedirectError(err)) {
+      if (seq !== inspectSeq.current || isSessionRedirectError(err)) {
         return;
       }
       if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
