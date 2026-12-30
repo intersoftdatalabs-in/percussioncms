@@ -5383,15 +5383,13 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       });
     });
 
-    const dialogMessages = [];
-    let acceptDialog = false;
+    // #9560: reset confirmation is the in-app Admin dialog, never a native
+    // browser dialog. Record any native dialog so the assertions below can
+    // prove none fired (dismissing defensively so a regression cannot hang).
+    const nativeDialogMessages = [];
     page.on("dialog", async (dialog) => {
-      dialogMessages.push(dialog.message());
-      if (acceptDialog) {
-        await dialog.accept();
-      } else {
-        await dialog.dismiss();
-      }
+      nativeDialogMessages.push(dialog.message());
+      await dialog.dismiss();
     });
 
     await loginAsAdmin(page);
@@ -5403,21 +5401,42 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-reset-button")).toBeDisabled();
     await page.getByTestId("config-detail-close").click();
 
-    // Modified entry: reset enabled; declining the confirmation sends no request.
+    // Modified entry: reset enabled; the in-app confirmation opens (no native
+    // browser dialog), and cancelling it sends no request (#9560).
     await page.getByTestId("config-inspect-bindPort").click();
     await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("config-reset-button")).toBeEnabled();
     await page.getByTestId("config-reset-button").click();
-    await expect
-      .poll(() => dialogMessages.length, { timeout: 10_000 })
-      .toBe(1);
-    expect(dialogMessages[0]).toContain("bindPort");
+    await expect(page.getByTestId("config-reset-confirm")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("config-reset-confirm-body")).toContainText("bindPort");
+    expect(nativeDialogMessages).toEqual([]);
+    expect(resetPosts).toBe(0);
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9560-config-reset-confirm.png",
+      ),
+    });
+    await page.getByTestId("config-reset-confirm-cancel").click();
+    await expect(page.getByTestId("config-reset-confirm")).toHaveCount(0);
     expect(resetPosts).toBe(0);
     await expect(page.getByTestId("config-detail-current")).toContainText("8080");
 
-    // Accepting the confirmation POSTs the reset and restores the shipped default (9992).
-    acceptDialog = true;
+    // Escape likewise aborts the in-app confirmation without a request (#9560).
     await page.getByTestId("config-reset-button").click();
+    await expect(page.getByTestId("config-reset-confirm")).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("config-reset-confirm")).toHaveCount(0);
+    expect(nativeDialogMessages).toEqual([]);
+    expect(resetPosts).toBe(0);
+
+    // Confirming in-app POSTs the reset and restores the shipped default (9992).
+    await page.getByTestId("config-reset-button").click();
+    await expect(page.getByTestId("config-reset-confirm")).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("config-reset-confirm-ok").click();
+    expect(nativeDialogMessages).toEqual([]);
     await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("config-edit-success")).toContainText("Reset");
     await expect(page.getByTestId("config-detail-current")).toContainText("9992");
@@ -5446,10 +5465,11 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
 
   test("live reset restores the shipped default and audits RESET (#9481)", async ({ page }) => {
     const consoleErrors = watchConsole(page);
-    const dialogMessages = [];
+    // #9560: the live reset must use the in-app dialog, never a native one.
+    const nativeDialogMessages = [];
     page.on("dialog", async (dialog) => {
-      dialogMessages.push(dialog.message());
-      await dialog.accept();
+      nativeDialogMessages.push(dialog.message());
+      await dialog.dismiss();
     });
     await loginAsAdmin(page);
     await openConfigurationCatalog(page);
@@ -5473,11 +5493,18 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-detail-current")).toContainText(edited);
     await expect(page.getByTestId("config-reset-button")).toBeEnabled();
 
-    // One-click reset: confirmation names the key, then the shipped default (10) returns.
+    // One-click reset: the in-app confirmation names the key, then the shipped
+    // default (10) returns after OK; no native browser dialog fires (#9560).
     await page.getByTestId("config-reset-button").click();
+    await expect(page.getByTestId("config-reset-confirm")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("config-reset-confirm-body")).toContainText(
+      "responseCloseDelay",
+    );
+    expect(nativeDialogMessages).toEqual([]);
+    await page.getByTestId("config-reset-confirm-ok").click();
     await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("config-edit-success")).toContainText("Reset");
-    await expect(dialogMessages[0]).toContain("responseCloseDelay");
+    expect(nativeDialogMessages).toEqual([]);
     await expect(page.getByTestId("config-detail-current")).toContainText("10");
     await expect(page.getByTestId("config-edit-input")).toHaveValue("10", {
       timeout: 20_000,

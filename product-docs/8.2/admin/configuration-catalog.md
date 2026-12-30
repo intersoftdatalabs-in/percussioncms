@@ -219,7 +219,8 @@ In the detail panel, set **New value** and choose **Save**:
 - **Reset to default** (#9481) restores the key's shipped catalog default in
   one click. The button is enabled only when the current value differs from
   the shipped default, and resetting a modified value asks for confirmation
-  first. The prior source file is backed up before the write (so a reset can
+  first in an in-app dialog (**OK** resets; **Cancel** or **Escape** aborts
+  without sending a request). The prior source file is backed up before the write (so a reset can
   be undone with **Roll back last change**), the change is audit-logged with
   action `RESET` and masked values, and restart-required keys are flagged
   *Pending restart* afterwards. Keys that ship with no default (unset — for

@@ -45,6 +45,7 @@ import {
 } from "../../api/configcatalog";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
+import { useAdminDialogs } from "../adminDialogs";
 import { ADMIN_MSG } from "../messages";
 import { CatalogAuditPanel } from "./CatalogAuditPanel";
 import { CatalogDetailPanel } from "./CatalogDetailPanel";
@@ -111,6 +112,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [rollingBack, setRollingBack] = useState(false);
   // One-click reset to the shipped default (#9481): same shared write lock as save/rollback.
   const [resetting, setResetting] = useState(false);
+  // In-app reset confirmation (#9560): replaces the sole native confirm call
+  // in WebUI/src/main/ts with the shared Admin dialog (Escape/Cancel abort,
+  // focus trapped, initial focus on Cancel) — same pattern as TaskLogsSection.
+  const dialogs = useAdminDialogs("config-reset-confirm");
+  // Reset-confirm suspension (#9560 round 2): while the modal confirm is open,
+  // the document-level panel Escape handlers must stay suspended — a real
+  // Escape from the focused Cancel button bubbles document -> window, so an
+  // ungated detail handler would also close the detail panel (and, when dirty,
+  // open the native unsaved-changes confirm behind the modal).
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   // Backup history / diff panel (#9121): snapshots of the selected key's source file.
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyEntries, setHistoryEntries] = useState<ConfigurationCatalogHistoryEntry[]>([]);
@@ -1084,19 +1095,32 @@ export const ConfigurationCatalogSection: React.FC = () => {
 
   // One-click reset to the shipped catalog default (#9481): the server backs up the prior
   // file first (so the reset can be undone by rolling back) and audits it as RESET. A
-  // confirmation prompt is shown before resetting a modified value; the button is disabled
+  // in-app confirmation dialog is shown before resetting a modified value; the button is disabled
   // for read-only or unmodified entries, so the prompt guards every reachable invocation.
   const resetEdit = useCallback(async () => {
     if (!selected?.key || selected.readOnly || selected.modifiedFromDefault !== true || writeBusy) {
       return;
     }
     const inspectedKey = selected.key;
-    if (
-      !window.confirm(message(ADMIN_MSG.CONFIG_RESET_CONFIRM, [inspectedKey]))
-    ) {
+    // Capture gen BEFORE awaiting the confirm (#9560 round 3): an inspection
+    // that completes while the dialog is open increments inspectionGen, and
+    // this reset must not then overwrite that detail (stale guard below).
+    const gen = inspectionGen.current;
+    // #9560 round 2/3: panel Escape handlers no-op while the confirm is open
+    // (see resetConfirmOpen) so Escape only cancels the reset dialog;
+    // registrations stay in place to preserve open-order stack semantics.
+    setResetConfirmOpen(true);
+    let confirmed: boolean;
+    try {
+      confirmed = await dialogs.confirm(
+        message(ADMIN_MSG.CONFIG_RESET_CONFIRM, [inspectedKey]),
+      );
+    } finally {
+      setResetConfirmOpen(false);
+    }
+    if (!confirmed) {
       return;
     }
-    const gen = inspectionGen.current;
     setResetting(true);
     setEditError(null);
     setEditSuccess(null);
@@ -1128,6 +1152,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     historyOpen,
     loadHistoryFor,
     writeBusy,
+    dialogs.confirm,
   ]);
 
   // Targeted rollback to one history snapshot (#9121): the server takes a safety backup of
@@ -1189,37 +1214,47 @@ export const ConfigurationCatalogSection: React.FC = () => {
     (editValue !== initialEditValue(selected) || listDraft.trim() !== "");
 
   const handleDetailEscape = useCallback(() => {
-    if (!selected || writeBusy) {
+    // #9560 round 2: the reset-confirm modal owns Escape while open.
+    if (!selected || writeBusy || resetConfirmOpen) {
       return;
     }
     if (detailDirty && !window.confirm(message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM))) {
       return;
     }
     closeDetail();
-  }, [selected, writeBusy, detailDirty, closeDetail]);
+  }, [selected, writeBusy, resetConfirmOpen, detailDirty, closeDetail]);
 
   useEscapeDismiss(selected != null, handleDetailEscape);
 
   const importDirty = importText.trim() !== "" && !importSuccess;
 
   const handleImportEscape = useCallback(() => {
-    if (!importOpen || importPreviewing || importApplying) {
+    // #9560 round 2: the reset-confirm modal owns Escape while open.
+    if (!importOpen || importPreviewing || importApplying || resetConfirmOpen) {
       return;
     }
     if (importDirty && !window.confirm(message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM))) {
       return;
     }
     closeImport();
-  }, [importOpen, importPreviewing, importApplying, importDirty, closeImport]);
+  }, [
+    importOpen,
+    importPreviewing,
+    importApplying,
+    resetConfirmOpen,
+    importDirty,
+    closeImport,
+  ]);
 
   useEscapeDismiss(importOpen, handleImportEscape);
 
   const handleAuditEscape = useCallback(() => {
-    if (!auditOpen || auditLoading) {
+    // #9560 round 2: the reset-confirm modal owns Escape while open.
+    if (!auditOpen || auditLoading || resetConfirmOpen) {
       return;
     }
     closeAudit();
-  }, [auditOpen, auditLoading, closeAudit]);
+  }, [auditOpen, auditLoading, resetConfirmOpen, closeAudit]);
 
   useEscapeDismiss(auditOpen, handleAuditEscape);
 
@@ -1265,6 +1300,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         <p role="alert" data-testid="config-catalog-forbidden" style={{ color: "#b91c1c" }}>
           {message(ADMIN_MSG.CONFIG_FORBIDDEN)}
         </p>
+        {dialogs.element}
       </div>
     );
   }
@@ -1284,6 +1320,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       <p style={{ color: "#475569", margin: "0 0 12px" }}>
         {message(ADMIN_MSG.CONFIG_DESCRIPTION)}
       </p>
+      {dialogs.element}
 
       {pendingRestartKeys.length > 0 && (
         <p
