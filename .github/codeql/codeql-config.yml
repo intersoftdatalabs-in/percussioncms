@@ -640,3 +640,38 @@ query-filters:
         getSecuredDocumentBuilderFactory overloads (pack 0.0.17); GHA does
         not load local packs, so this path query-filter is the GitHub
         Advanced closure mechanism. Tests: RhythmyxServletXxeTest.
+
+  # --- CodeQL #1050 PSXmlDomUtils XXE residual ---
+  # Runtime (already on main): createXmlDocument parses via
+  # PSXmlDocumentBuilder.getDocumentBuilder(validate), whose factory is
+  # built by PSSecureXMLUtils.getSecuredDocumentBuilderFactory with
+  # PSXmlSecurityOptions.secureWithDtd() (external general/parameter
+  # entities hard-disabled, entity expansion off, secure processing on)
+  # and whose builders carry PSCatalogResolver (catalog-mapped sources
+  # only, empty source otherwise), so no external entity is ever resolved.
+  # DTD declarations intentionally remain enabled: this utility parses
+  # Word/HTML documents relying on declared entities (&nbsp; etc.), so
+  # disallow-doctype secure() would break consumed semantics. Model pack
+  # ReturnValue barriers for PSXmlDocumentBuilder.getDocumentBuilder and
+  # both getDocumentBuilderFactory overloads land in the sibling
+  # security-audit PR for alert #667 (pack 0.0.17; GHA does not load local
+  # packs), so this PR does not duplicate those edits. Short sink-line
+  # // codeql[java/xxe] is documentation only per the closure contract.
+  # Tests: PSXmlDomUtilsXxeTest (plain document parses; external entity
+  # secret never resolved). Do not re-edit the sink to chase IDs.
+  - exclude:
+      id: java/xxe
+      paths:
+        - "modules/extensions-main/src/main/java/com/percussion/xmldom/PSXmlDomUtils.java"
+        - "**/xmldom/PSXmlDomUtils.java"
+      reason: >-
+        Alert #1050 (security-audit tracking #9607): db.parse(in) in
+        createXmlDocument. Runtime is already secured on main via the
+        central PSXmlDocumentBuilder helper (secureWithDtd + catalog
+        resolver; external entities never resolved), verified by
+        PSXmlDomUtilsXxeTest. CodeQL does not model the PSSecureXMLUtils
+        factory features or the catalog resolver (same blind spot as
+        #667); model-pack barriers for the helper land in the sibling
+        #667 security PR (pack 0.0.17) and GHA does not load local packs,
+        so this path query-filter is the GitHub Advanced closure
+        mechanism.
