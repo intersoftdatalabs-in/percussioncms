@@ -22,10 +22,13 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.percussion.error.PSDeployException;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -209,23 +212,59 @@ public class PSArchiveTest {
   }
 
   /**
+   * Resolves the optional pre-built package location from the {@code PACKAGE_PATH} environment
+   * variable. When the variable is unset or blank there is deliberately no machine-specific
+   * fallback (issue #9575): the caller aborts with a JUnit assumption instead of probing a
+   * hard-coded absolute path that only exists on one developer's host. A supplied value is
+   * converted with {@link Path#of(String)} so the host-appropriate separators are honoured on
+   * every platform.
+   */
+  static Optional<Path> resolvePreBuiltPackagePath(String packagePathEnv) {
+    if (packagePathEnv == null || packagePathEnv.isBlank()) {
+      return Optional.empty();
+    }
+    return Optional.of(Path.of(packagePathEnv.strip()));
+  }
+
+  @Test
+  public void testResolvePreBuiltPackagePathWithoutEnvValue() {
+    assertTrue(resolvePreBuiltPackagePath(null).isEmpty());
+    assertTrue(resolvePreBuiltPackagePath("").isEmpty());
+    assertTrue(resolvePreBuiltPackagePath("   ").isEmpty());
+  }
+
+  @Test
+  public void testResolvePreBuiltPackagePathWithEnvValue() {
+    Path expected =
+        Path.of("some", "dir", "Packages", "Percussion", "perc.baseTemplates.ppkg");
+    Optional<Path> resolved = resolvePreBuiltPackagePath(expected.toString());
+    assertTrue(resolved.isPresent());
+    assertEquals(expected, resolved.get());
+    // Surrounding whitespace in the env value must not leak into the resolved path.
+    assertEquals(expected, resolvePreBuiltPackagePath("  " + expected + "  ").orElseThrow());
+  }
+
+  /**
    * Test loading one of the actual pre-built packages from the system to see if detail is being
-   * read correctly. This helps debug why detail might be null in real packages.
+   * read correctly. This helps debug why detail might be null in real packages. Requires the
+   * {@code PACKAGE_PATH} environment variable; aborted (not silently passed) when it is unset
+   * or points at a missing file.
    *
    * @throws Exception if there are any errors.
    */
   @Test
   public void testLoadPreBuiltPackage() throws Exception {
-    String packagePath = System.getenv("PACKAGE_PATH");
-    if (packagePath == null) {
-      packagePath = "/home/nate/installs/cms-8.2-dev/Packages/Percussion/perc.baseTemplates.ppkg";
-    }
+    Optional<Path> resolvedPackagePath =
+        resolvePreBuiltPackagePath(System.getenv("PACKAGE_PATH"));
+    Assumptions.assumeTrue(
+        resolvedPackagePath.isPresent(),
+        "Skipping test - set the PACKAGE_PATH environment variable to a pre-built .ppkg file");
+    Path packagePath = resolvedPackagePath.get();
+    Assumptions.assumeTrue(
+        Files.isRegularFile(packagePath),
+        "Skipping test - pre-built package not found at: " + packagePath);
 
-    File pkgFile = new File(packagePath);
-    if (!pkgFile.exists()) {
-      System.out.println("Skipping test - pre-built package not found at: " + packagePath);
-      return;
-    }
+    File pkgFile = packagePath.toFile();
 
     try {
       PSArchive archive = new PSArchive(pkgFile);
