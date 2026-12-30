@@ -1933,35 +1933,21 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     List<String[]> relocationRenames = List.of();
     Map<String, PSRelationship> preChangeAssetWidgets = null;
     if (overrides.getBody() != null) {
-      regionDocument = new Page();
-      regionDocument.setBody(overrides.getBody());
-      try {
-        // Snapshot asset relationships BEFORE the layout change (#9370):
-        // a source widget removed in the same payload must still resolve
-        // for typed duplicate cloning.
-        preChangeAssetWidgets = getUsedPageAssets(psPage, template);
-        RegionUpdateOutcome outcome = updateRegionInfo(regionDocument, psPage, template);
-        changed = outcome.changed;
-        relocationRenames = outcome.renames;
-      } catch (PSDataServiceException e) {
-        throw new BackendException(e.getMessage(), e);
-      }
+      LayoutOverrideBody bodyOutcome = applyLayoutOverrideBody(overrides, psPage, template);
+      regionDocument = bodyOutcome.regionDocument();
+      preChangeAssetWidgets = bodyOutcome.preChangeAssetWidgets();
+      changed = bodyOutcome.changed();
+      relocationRenames = bodyOutcome.relocationRenames();
     }
-    if (overrides.getHead() != null
-        && !Objects.equals(overrides.getHead(), psPage.getAdditionalHeadContent())) {
-      psPage.setAdditionalHeadContent(overrides.getHead());
-      changed = true;
-    }
+    boolean headChanged = applyLayoutOverrideHead(overrides, psPage);
+    changed = changed || headChanged;
     if (!changed) {
       return buildPageLayoutStyleOverrides(baseUri, psPage, template);
     }
 
     boolean checkedOutHere = false;
     try {
-      if (!wfHelper.isCheckedOutToCurrentUser(psPage.getId())) {
-        itemWorkflowService.checkOut(psPage.getId());
-        checkedOutHere = true;
-      }
+      checkedOutHere = checkoutPageForOverrides(psPage);
       PSPage saved = pageService.save(psPage);
       PSPage effective = saved != null ? saved : psPage;
       // Mirror the full-page save (#9370) for NEW asset associations
@@ -1972,28 +1958,8 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       // string-serialized wire form and corrupt multi-valued content
       // during ordinary layout-only saves.
       syncRelocatedWidgetRelationshipNames(effective, preChangeAssetWidgets, relocationRenames);
-      if (regionDocument != null && regionDocument.getBody() != null) {
-        Page assetDocument = new Page();
-        List<Region> assetRegions = new ArrayList<>();
-        for (Region region : regionDocument.getBody()) {
-          List<Widget> freshWidgets = new ArrayList<>();
-          for (Widget widget : ApiUtils.orEmpty(region.getWidgets())) {
-            if (StringUtils.isBlank(widget.getId()) && widget.getAsset() != null) {
-              freshWidgets.add(widget);
-            }
-          }
-          if (!freshWidgets.isEmpty()) {
-            Region assetRegion = new Region();
-            assetRegion.setName(region.getName());
-            assetRegion.setWidgets(freshWidgets);
-            assetRegions.add(assetRegion);
-          }
-        }
-        if (!assetRegions.isEmpty()) {
-          assetDocument.setBody(assetRegions);
-          updateAssetInfo(baseUri, assetDocument, effective, template, preChangeAssetWidgets);
-        }
-      }
+      syncNewLayoutOverrideAssets(
+          baseUri, regionDocument, effective, template, preChangeAssetWidgets);
       if (checkedOutHere) {
         itemWorkflowService.checkIn(psPage.getId());
         checkedOutHere = false;
@@ -2005,15 +1971,116 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       throw new BackendException(e.getMessage(), e);
     } finally {
       if (checkedOutHere) {
-        try {
-          itemWorkflowService.checkIn(psPage.getId());
-        } catch (Exception cleanupError) {
-          log.warn(
-              "Could not check in page {} after failed layout/style override save: {}",
-              psPage.getId(),
-              cleanupError.getMessage());
+        checkInPageOnFailure(psPage);
+      }
+    }
+  }
+
+  /** Outcome of applying the body half of a layout/style override save (#9167 extraction). */
+  private record LayoutOverrideBody(
+      Page regionDocument,
+      Map<String, PSRelationship> preChangeAssetWidgets,
+      boolean changed,
+      List<String[]> relocationRenames) {}
+
+  /**
+   * Apply the submitted body regions to a scratch {@link Page} (#9167): snapshots asset
+   * relationships BEFORE the layout change (#9370, so a source widget removed in the same
+   * payload still resolves for typed duplicate cloning), then runs the region update.
+   */
+  private LayoutOverrideBody applyLayoutOverrideBody(
+      PageLayoutStyleOverrides overrides, PSPage psPage, PSTemplate template)
+      throws BackendException {
+    Page regionDocument = new Page();
+    regionDocument.setBody(overrides.getBody());
+    try {
+      // Snapshot asset relationships BEFORE the layout change (#9370):
+      // a source widget removed in the same payload must still resolve
+      // for typed duplicate cloning.
+      Map<String, PSRelationship> preChangeAssetWidgets = getUsedPageAssets(psPage, template);
+      RegionUpdateOutcome outcome = updateRegionInfo(regionDocument, psPage, template);
+      return new LayoutOverrideBody(
+          regionDocument, preChangeAssetWidgets, outcome.changed, outcome.renames);
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Apply the submitted head content when it differs from the stored value (#9167).
+   *
+   * @return whether the head changed (and therefore the page must be saved)
+   */
+  private static boolean applyLayoutOverrideHead(
+      PageLayoutStyleOverrides overrides, PSPage psPage) {
+    if (overrides.getHead() != null
+        && !Objects.equals(overrides.getHead(), psPage.getAdditionalHeadContent())) {
+      psPage.setAdditionalHeadContent(overrides.getHead());
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Check the page out to the current user unless it already is (#9167), so the caller knows
+   * whether this save owns the checkout and must check it back in.
+   *
+   * @return whether this call performed the checkout
+   */
+  private boolean checkoutPageForOverrides(PSPage psPage)
+      throws PSDataServiceException, IPSItemWorkflowService.PSItemWorkflowServiceException {
+    if (!wfHelper.isCheckedOutToCurrentUser(psPage.getId())) {
+      itemWorkflowService.checkOut(psPage.getId());
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Mirror the full-page asset pass for NEW widgets only (#9167): id-less asset-backed widgets
+   * in the submitted body are collected into a scratch document and handed to {@link
+   * #updateAssetInfo}; existing widgets are deliberately excluded (see the call site).
+   */
+  private void syncNewLayoutOverrideAssets(
+      URI baseUri,
+      Page regionDocument,
+      PSPage effective,
+      PSTemplate template,
+      Map<String, PSRelationship> preChangeAssetWidgets)
+      throws BackendException, PSDataServiceException {
+    if (regionDocument != null && regionDocument.getBody() != null) {
+      Page assetDocument = new Page();
+      List<Region> assetRegions = new ArrayList<>();
+      for (Region region : regionDocument.getBody()) {
+        List<Widget> freshWidgets = new ArrayList<>();
+        for (Widget widget : ApiUtils.orEmpty(region.getWidgets())) {
+          if (StringUtils.isBlank(widget.getId()) && widget.getAsset() != null) {
+            freshWidgets.add(widget);
+          }
+        }
+        if (!freshWidgets.isEmpty()) {
+          Region assetRegion = new Region();
+          assetRegion.setName(region.getName());
+          assetRegion.setWidgets(freshWidgets);
+          assetRegions.add(assetRegion);
         }
       }
+      if (!assetRegions.isEmpty()) {
+        assetDocument.setBody(assetRegions);
+        updateAssetInfo(baseUri, assetDocument, effective, template, preChangeAssetWidgets);
+      }
+    }
+  }
+
+  /** Best-effort check-in after a failed override save (#9167); failures are only logged. */
+  private void checkInPageOnFailure(PSPage psPage) {
+    try {
+      itemWorkflowService.checkIn(psPage.getId());
+    } catch (Exception cleanupError) {
+      log.warn(
+          "Could not check in page {} after failed layout/style override save: {}",
+          psPage.getId(),
+          cleanupError.getMessage());
     }
   }
 
