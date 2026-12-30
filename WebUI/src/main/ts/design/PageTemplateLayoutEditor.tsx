@@ -272,6 +272,33 @@ export function PageTemplateLayoutEditor({
     regionId: string;
     index: number;
   } | null>(null);
+  // Focus-restore target for widget mutations (#9572): remove unmounts the
+  // focused card's controls and move up/down remounts them at a new index,
+  // so focus would fall back to <body>. The target widget's select (card
+  // identity) control is always enabled — unlike the move buttons, which
+  // disable at the region boundaries a move can land on — so restoring
+  // there keeps keyboard/screen-reader users on the affected widget:
+  // the duplicated widget, the moved widget, or the adjacent remaining
+  // widget after a removal (the region treeitem when the region empties).
+  const widgetFocusTargetRef = useRef<{
+    regionId: string;
+    widgetIndex: number;
+    // The exact layout object the mutation commits. The restore effect
+    // only consumes the target when its commit's layout is this object:
+    // a passive-effect flush from an earlier commit (effects can lag a
+    // queued mutation under concurrent rendering) must not consume the
+    // target and focus the pre-mutation DOM, which the mutation commit
+    // then remounts — dropping focus to <body> anyway (#9572).
+    layout: PageTemplateLayout;
+  } | null>(null);
+  // Set by duplicate (#9572) alongside the focus target: duplicating also
+  // selects the copy, which mounts the properties drawer — and the
+  // drawer's mount effect grabs initial focus, racing this restore (the
+  // drawer may mount in a later commit than the layout commit). The
+  // drawer consults-and-consumes this flag on mount via
+  // {@code shouldSuppressInitialFocus}; if the drawer is already open
+  // (no mount coming), the restore effect below clears it instead.
+  const suppressNextDrawerInitialFocusRef = useRef(false);
   // True only while the focus-restore effect below programmatically focuses
   // a region treeitem whose queued target survived the layout commit. That
   // automatic focus must not run the treeitem's explicit-selection onFocus
@@ -758,6 +785,16 @@ export function PageTemplateLayoutEditor({
     const next = duplicateWidget(layout, regionId, widgetIndex);
     if (next === layout) return;
     const copy = widgetsForRegion(next, regionId)[widgetIndex + 1];
+    // Focus follows the copy (#9572): queue only once the duplicate is
+    // known to apply, so a no-op never leaks a stale restore target.
+    if (copy) {
+      widgetFocusTargetRef.current = {
+        regionId,
+        widgetIndex: widgetIndex + 1,
+        layout: next,
+      };
+      suppressNextDrawerInitialFocusRef.current = true;
+    }
     patchLayout(() => next);
     setSelectedRegionId(regionId);
     if (copy) {
@@ -776,6 +813,62 @@ export function PageTemplateLayoutEditor({
         widget.name || widget.definitionId || "widget",
       ),
     );
+  }
+
+  /**
+   * Reorder one widget within its region via the tree card's Move up/down
+   * buttons (#9572): focus follows the moved widget to its new index (the
+   * restore effect targets the widget select control, which stays enabled
+   * at both boundaries unlike the move buttons themselves). Boundary
+   * moves are no-ops here (the buttons are also disabled), and no focus
+   * target is queued unless the move actually applies.
+   */
+  function handleMoveWidget(
+    regionId: string,
+    widgetIndex: number,
+    delta: -1 | 1,
+  ): void {
+    if (!layout || disabled) return;
+    const widgets = widgetsForRegion(layout, regionId);
+    const targetIndex = widgetIndex + delta;
+    if (
+      widgets[widgetIndex] === undefined ||
+      targetIndex < 0 ||
+      targetIndex >= widgets.length
+    ) {
+      return;
+    }
+    const next = moveWidget(layout, regionId, widgetIndex, delta);
+    if (next === layout) return;
+    widgetFocusTargetRef.current = {
+      regionId,
+      widgetIndex: targetIndex,
+      layout: next,
+    };
+    patchLayout(() => next);
+  }
+
+  /**
+   * Remove one widget via the tree card's Remove button (#9572): focus
+   * moves to the adjacent remaining widget in the region (the widget that
+   * shifts into the removed slot, or the new last widget), or — when the
+   * region becomes empty — to the region treeitem, whose focus handler
+   * selects the region. No focus target is queued for a no-op removal.
+   */
+  function handleRemoveWidget(regionId: string, widgetIndex: number): void {
+    if (!layout || disabled) return;
+    if (widgetsForRegion(layout, regionId)[widgetIndex] === undefined) {
+      return;
+    }
+    const next = removeWidget(layout, regionId, widgetIndex);
+    if (next === layout) return;
+    const remaining = widgetsForRegion(next, regionId);
+    widgetFocusTargetRef.current = {
+      regionId,
+      widgetIndex: Math.min(widgetIndex, Math.max(remaining.length - 1, 0)),
+      layout: next,
+    };
+    patchLayout(() => next);
   }
 
   /**
@@ -934,6 +1027,48 @@ export function PageTemplateLayoutEditor({
       setSelectedWidgetId(null);
       setSelectedCanvas(regionCanvasSelection(fallbackRegionId));
     }
+  }, [layout]);
+
+  // Restore focus to the affected widget's select control after a
+  // duplicate/remove/move commit (#9572). The widget control testids are
+  // keyed by the flat region index, so resolve the region's index from
+  // DOM order (the same `[data-region-id]` order the region restore
+  // above reads). When the target widget no longer exists — the region
+  // emptied on removal — fall back to the region treeitem itself; its
+  // onFocus handler selects the region, matching the empty-region rule.
+  // The ref is consumed unconditionally so a target can never fire on a
+  // later unrelated commit.
+  useEffect(() => {
+    const target = widgetFocusTargetRef.current;
+    if (!target) return;
+    // Stale passive flush from an earlier commit: leave the target
+    // queued for the mutation commit's own effect pass (see the ref
+    // declaration). Consuming it here would focus pre-mutation DOM
+    // that the mutation commit is about to remount.
+    if (target.layout !== layout) return;
+    widgetFocusTargetRef.current = null;
+    const tree = regionTreeRef.current;
+    if (!tree) return;
+    const regionItems = Array.from(
+      tree.querySelectorAll<HTMLElement>("[data-region-id]"),
+    );
+    const regionIndex = regionItems.findIndex(
+      (element) => element.dataset.regionId === target.regionId,
+    );
+    if (regionIndex < 0) return;
+    const widgetControl = tree.querySelector<HTMLElement>(
+      `[data-testid="design-layout-widget-select-${regionIndex}-${target.widgetIndex}"]`,
+    );
+    focusElement(widgetControl ?? regionItems[regionIndex]);
+    // If the properties drawer is already open in this render, it will
+    // not remount for this mutation, so nothing will consume the
+    // duplicate suppression flag — clear it here. When the drawer is
+    // closed, leave it set: the drawer consumes it if/when this
+    // mutation's selection mounts it (#9572).
+    if (selectedWidgetLocation) {
+      suppressNextDrawerInitialFocusRef.current = false;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout]);
 
   /**
@@ -1944,14 +2079,7 @@ export function PageTemplateLayoutEditor({
                                 )}
                                 disabled={disabled || widgetIndex === 0}
                                 onClick={() =>
-                                  patchLayout((current) =>
-                                    moveWidget(
-                                      current,
-                                      region.regionId,
-                                      widgetIndex,
-                                      -1,
-                                    ),
-                                  )
+                                  handleMoveWidget(region.regionId, widgetIndex, -1)
                                 }
                               >
                                 {DESIGN_MSG.LAYOUT_WIDGET_MOVE_UP}
@@ -1967,14 +2095,7 @@ export function PageTemplateLayoutEditor({
                                   widgetIndex === widgets.length - 1
                                 }
                                 onClick={() =>
-                                  patchLayout((current) =>
-                                    moveWidget(
-                                      current,
-                                      region.regionId,
-                                      widgetIndex,
-                                      1,
-                                    ),
-                                  )
+                                  handleMoveWidget(region.regionId, widgetIndex, 1)
                                 }
                               >
                                 {DESIGN_MSG.LAYOUT_WIDGET_MOVE_DOWN}
@@ -1988,13 +2109,7 @@ export function PageTemplateLayoutEditor({
                                 disabled={disabled}
                                 danger
                                 onClick={() =>
-                                  patchLayout((current) =>
-                                    removeWidget(
-                                      current,
-                                      region.regionId,
-                                      widgetIndex,
-                                    ),
-                                  )
+                                  handleRemoveWidget(region.regionId, widgetIndex)
                                 }
                               >
                                 {DESIGN_MSG.LAYOUT_WIDGET_REMOVE}
@@ -2366,6 +2481,12 @@ export function PageTemplateLayoutEditor({
               widgetOptions={widgetOptions}
               errors={drawerErrors}
               disabled={disabled}
+              shouldSuppressInitialFocus={() => {
+                const suppress =
+                  suppressNextDrawerInitialFocusRef.current;
+                suppressNextDrawerInitialFocusRef.current = false;
+                return suppress;
+              }}
               onClose={() => setSelectedWidgetId(null)}
               onPatch={patchLayout}
             />

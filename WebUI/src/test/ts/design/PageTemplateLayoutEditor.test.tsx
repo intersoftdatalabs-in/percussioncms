@@ -15,7 +15,13 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as layoutApi from "../../../main/ts/api/design/pageTemplateLayoutApi";
@@ -406,6 +412,97 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     ]);
     expect(contentWidgets[1].id).not.toBe("957627309");
     expect(contentWidgets[1].definitionId).toBe("percWidgetOne");
+  });
+
+  it("restores focus to the duplicated widget after duplicate (#9572)", async () => {
+    await openEditor();
+    const duplicateBtn = screen.getByTestId(
+      "design-layout-widget-duplicate-1-0",
+    ) as HTMLButtonElement;
+    act(() => duplicateBtn.focus());
+    expect(document.activeElement).toBe(duplicateBtn);
+    fireEvent.click(duplicateBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-widget-select-1-1")).toBeTruthy();
+    });
+    // Focus lands on the copy's select control — never document.body.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByTestId("design-layout-widget-select-1-1"),
+      );
+    });
+    expect(
+      screen.getByTestId("design-layout-widget-def-label-1-1").textContent,
+    ).toContain("percWidgetOne");
+  });
+
+  it("restores focus to the moved widget after move down and move up (#9572)", async () => {
+    await openEditor();
+    const downBtn = screen.getByTestId(
+      "design-layout-widget-down-1-0",
+    ) as HTMLButtonElement;
+    act(() => downBtn.focus());
+    fireEvent.click(downBtn);
+    // Hero moved from index 0 to 1; focus follows it there.
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByTestId("design-layout-widget-select-1-1"),
+      );
+    });
+    expect(
+      screen.getByTestId("design-layout-widget-def-label-1-1").textContent,
+    ).toContain("percWidgetOne");
+
+    const upBtn = screen.getByTestId(
+      "design-layout-widget-up-1-1",
+    ) as HTMLButtonElement;
+    act(() => upBtn.focus());
+    fireEvent.click(upBtn);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByTestId("design-layout-widget-select-1-0"),
+      );
+    });
+    expect(
+      screen.getByTestId("design-layout-widget-def-label-1-0").textContent,
+    ).toContain("percWidgetOne");
+  });
+
+  it("restores focus to the adjacent widget on remove, and to the region treeitem when the region empties (#9572)", async () => {
+    await openEditor();
+    // Remove the last widget first: focus falls to the new last widget.
+    const removeLastBtn = screen.getByTestId(
+      "design-layout-widget-remove-1-1",
+    ) as HTMLButtonElement;
+    act(() => removeLastBtn.focus());
+    fireEvent.click(removeLastBtn);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByTestId("design-layout-widget-select-1-0"),
+      );
+    });
+    expect(
+      screen.getByTestId("design-layout-widget-def-label-1-0").textContent,
+    ).toContain("percWidgetOne");
+
+    // Remove the region's final widget: focus lands on the region
+    // treeitem (data-region-id="content"), which becomes the selection.
+    const removeOnlyBtn = screen.getByTestId(
+      "design-layout-widget-remove-1-0",
+    ) as HTMLButtonElement;
+    act(() => removeOnlyBtn.focus());
+    fireEvent.click(removeOnlyBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-widgets-empty-1")).toBeTruthy();
+    });
+    const regionItem = screen.getByTestId("design-layout-region-1");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(regionItem);
+    });
+    expect((document.activeElement as HTMLElement).dataset.regionId).toBe(
+      "content",
+    );
+    expect(regionItem.getAttribute("aria-selected")).toBe("true");
   });
 
   it("copies and pastes a widget via its tree buttons onto undo/redo history (#9489)", async () => {
