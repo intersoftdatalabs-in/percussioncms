@@ -245,38 +245,59 @@ public class PSRegionCSSFileService {
   public String rewriteContentForRename(
       String content, Map<String, String> renames, Set<String> ambiguousRemovedIds)
       throws PSThemeNotFoundException, RegionRenameException {
-    if (content == null
-        || ((renames == null || renames.isEmpty())
-            && (ambiguousRemovedIds == null || ambiguousRemovedIds.isEmpty()))) {
+    if (content == null || !hasRenameWork(renames, ambiguousRemovedIds)) {
       return content;
     }
     var rules = readStrictFromString(content);
     if (rules.isEmpty()) {
       return content;
     }
+    var safeRenames = requireSafeRenames(renames);
+    rejectAmbiguousReferences(rules, ambiguousRemovedIds);
+    if (rules.stream().noneMatch(rule -> referencesRenamedRegion(rule, safeRenames))) {
+      return content;
+    }
+    return serializeRules(renameRules(rules, safeRenames));
+  }
+
+  private static boolean hasRenameWork(
+      Map<String, String> renames, Set<String> ambiguousRemovedIds) {
+    return (renames != null && !renames.isEmpty())
+        || (ambiguousRemovedIds != null && !ambiguousRemovedIds.isEmpty());
+  }
+
+  private static Map<String, String> requireSafeRenames(Map<String, String> renames)
+      throws RegionRenameException {
     var safeRenames = new LinkedHashMap<String, String>();
-    if (renames != null) {
-      for (var entry : renames.entrySet()) {
-        if (!isSafeRegionId(entry.getValue())) {
-          throw new RegionRenameException(
-              "cannot migrate region CSS for region '"
-                  + entry.getKey()
-                  + "' to unsafe region id '"
-                  + entry.getValue()
-                  + "'");
-        }
-        safeRenames.put(entry.getKey(), entry.getValue());
+    if (renames == null) {
+      return safeRenames;
+    }
+    for (var entry : renames.entrySet()) {
+      if (!isSafeRegionId(entry.getValue())) {
+        throw new RegionRenameException(
+            "cannot migrate region CSS for region '"
+                + entry.getKey()
+                + "' to unsafe region id '"
+                + entry.getValue()
+                + "'");
       }
+      safeRenames.put(entry.getKey(), entry.getValue());
+    }
+    return safeRenames;
+  }
+
+  private static void rejectAmbiguousReferences(
+      List<PSRegionCSS> rules, Set<String> ambiguousRemovedIds) throws RegionRenameException {
+    if (ambiguousRemovedIds == null || ambiguousRemovedIds.isEmpty()) {
+      return;
     }
     var ambiguous = new LinkedHashSet<String>();
-    if (ambiguousRemovedIds != null) {
-      for (var rule : rules) {
-        if (ambiguousRemovedIds.contains(rule.getOuterRegionName())) {
-          ambiguous.add(rule.getOuterRegionName());
-        }
-        if (ambiguousRemovedIds.contains(rule.getRegionName())) {
-          ambiguous.add(rule.getRegionName());
-        }
+    for (var rule : rules) {
+      if (ambiguousRemovedIds.contains(rule.getOuterRegionName())) {
+        ambiguous.add(rule.getOuterRegionName());
+      }
+      if (ambiguousRemovedIds.contains(rule.getRegionName())) {
+        ambiguous.add(rule.getRegionName());
       }
     }
     if (!ambiguous.isEmpty()) {
@@ -285,18 +306,23 @@ public class PSRegionCSSFileService {
               + ambiguous
               + " whose rename cannot be paired confidently with a new region");
     }
-    var migratedByKey = new LinkedHashMap<String, PSRegionCSS>();
-    var changed = false;
+  }
+
+  private static boolean referencesRenamedRegion(PSRegionCSS rule, Map<String, String> renames) {
+    return renames.containsKey(rule.getOuterRegionName())
+        || renames.containsKey(rule.getRegionName());
+  }
+
+  private static Map<String, PSRegionCSS> renameRules(
+      List<PSRegionCSS> rules, Map<String, String> renames) throws RegionRenameException {
+    var renamedByKey = new LinkedHashMap<String, PSRegionCSS>();
     for (var rule : rules) {
       var oldOuter = rule.getOuterRegionName();
       var oldRegion = rule.getRegionName();
-      var newOuter = safeRenames.getOrDefault(oldOuter, oldOuter);
-      var newRegion = safeRenames.getOrDefault(oldRegion, oldRegion);
-      if (!newOuter.equals(oldOuter) || !newRegion.equals(oldRegion)) {
-        changed = true;
-      }
+      var newOuter = renames.getOrDefault(oldOuter, oldOuter);
+      var newRegion = renames.getOrDefault(oldRegion, oldRegion);
       var key = newOuter + "\u0000" + newRegion;
-      if (migratedByKey.containsKey(key)) {
+      if (renamedByKey.containsKey(key)) {
         throw new RegionRenameException(
             "region CSS rule for '"
                 + oldOuter
@@ -308,17 +334,22 @@ public class PSRegionCSSFileService {
                 + newRegion
                 + "' after the rename");
       }
-      var migrated = new PSRegionCSS(newOuter, newRegion);
-      var properties = new ArrayList<PSRegionCSS.Property>();
-      for (var property : rule.getProperties()) {
-        properties.add(new PSRegionCSS.Property(property.getName(), property.getValue()));
-      }
-      migrated.setProperties(properties);
-      migratedByKey.put(key, migrated);
+      renamedByKey.put(key, copyRule(rule, newOuter, newRegion));
     }
-    if (!changed) {
-      return content;
+    return renamedByKey;
+  }
+
+  private static PSRegionCSS copyRule(PSRegionCSS rule, String outer, String region) {
+    var migrated = new PSRegionCSS(outer, region);
+    var properties = new ArrayList<PSRegionCSS.Property>();
+    for (var property : rule.getProperties()) {
+      properties.add(new PSRegionCSS.Property(property.getName(), property.getValue()));
     }
+    migrated.setProperties(properties);
+    return migrated;
+  }
+
+  private static String serializeRules(Map<String, PSRegionCSS> migratedByKey) {
     var migrated = new ArrayList<>(migratedByKey.values());
     Collections.sort(migrated);
     var buffer = new StringBuilder();
