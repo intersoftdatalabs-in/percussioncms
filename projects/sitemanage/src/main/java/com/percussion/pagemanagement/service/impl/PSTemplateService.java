@@ -40,7 +40,10 @@ import com.percussion.pagemanagement.dao.IPSTemplateDao;
 import com.percussion.pagemanagement.dao.IPSWidgetDao;
 import com.percussion.pagemanagement.dao.impl.PSHtmlMetadataUtils;
 import com.percussion.pagemanagement.data.PSHtmlMetadata;
+import com.percussion.pagemanagement.data.PSPage;
 import com.percussion.pagemanagement.data.PSRegion;
+import com.percussion.pagemanagement.data.PSRegionBranches;
+import com.percussion.pagemanagement.data.PSRegionRenameUtils;
 import com.percussion.pagemanagement.data.PSRegionTree;
 import com.percussion.pagemanagement.data.PSRegionTreeUtils;
 import com.percussion.pagemanagement.data.PSRegionWidgetAssociations;
@@ -53,6 +56,7 @@ import com.percussion.pagemanagement.parser.PSTemplateRegionParser;
 import com.percussion.pagemanagement.service.IPSTemplateService;
 import com.percussion.pagemanagement.service.IPSWidgetService;
 import com.percussion.pathmanagement.service.IPSPathService;
+import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.services.assembly.PSAssemblyException;
 import com.percussion.services.error.PSNotFoundException;
@@ -76,11 +80,14 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -334,9 +341,18 @@ public class PSTemplateService implements IPSTemplateService {
     }
 
     var template = isBlank(object.getId()) ? null : templateDao.find(object.getId());
+    // Issue #9582: detect template region renames against the stored tree and preflight every
+    // affected page (ambiguous pairing, checkout and collision guards) before anything is
+    // written, so an unsafe rename rejects the save with no half-migrated pages behind.
+    var pageRegionMigrations = planRegionRenameMigration(template, object);
     updateRevision(template, object, incrementRevision);
 
     var savedTemplate = templateDao.save(object, siteId);
+
+    // Migrate page-owned region branches keyed by a renamed template region id in the same save
+    // operation, before the widget-relationship post steps below run. On failure the template and
+    // any already-migrated pages are restored best-effort (see migratePageRegionBranches).
+    migratePageRegionBranches(pageRegionMigrations, template, object, siteId);
 
     var id = savedTemplate.getId();
 
@@ -348,12 +364,277 @@ public class PSTemplateService implements IPSTemplateService {
 
     // Update widget names (only if there was a change)
     var changedWidgets =
-        template == null ? Map.<String, PSPair<String, String>>of() : getWidgetNamesChanged(template, savedTemplate);
+        template == null
+            ? Map.<String, PSPair<String, String>>of()
+            : getWidgetNamesChanged(template, savedTemplate);
     if (!changedWidgets.isEmpty()) {
       widgetAssetRelationshipService.updateWidgetsNames(id, changedWidgets);
     }
 
     return savedTemplate;
+  }
+
+  /**
+   * A page whose stored region branches must be migrated for a template region rename (issue
+   * #9582). The snapshot is the branches XML captured before the rename is applied in memory, used
+   * to restore the page if a later page save fails after some pages were already migrated.
+   */
+  private static final class PlannedPageMigration {
+    private final String pageId;
+    private final PSPage page;
+    private final String branchesSnapshot;
+    private final Map<String, String> renames;
+
+    PlannedPageMigration(
+        String pageId, PSPage page, String branchesSnapshot, Map<String, String> renames) {
+      this.pageId = pageId;
+      this.page = page;
+      this.branchesSnapshot = branchesSnapshot;
+      this.renames = renames;
+    }
+  }
+
+  /**
+   * Detects template region renames between the stored template and the one being saved and, for
+   * every page using the template in a recent revision, plans the page-branch migration. All pages
+   * are loaded and every guard is evaluated before the template (or any page) is written: a rename
+   * that cannot be migrated safely — ambiguous pairing, a page already carrying the new region id,
+   * or an affected page checked out to someone else — rejects the whole save with an actionable
+   * error naming the affected pages and regions, so page-owned widget placements are never silently
+   * orphaned (issue #9582). Pages that do not reference a renamed region are not planned and are
+   * never saved.
+   *
+   * @return the planned page migrations, possibly empty; never {@code null}.
+   */
+  private List<PlannedPageMigration> planRegionRenameMigration(
+      PSTemplate storedTemplate, PSTemplate toSave) throws PSDataServiceException {
+    if (storedTemplate == null || toSave == null) {
+      return List.of();
+    }
+    var detection =
+        PSRegionRenameUtils.detectRegionRenames(
+            storedTemplate.getRegionTree(), toSave.getRegionTree());
+    if (!detection.hasRenamesOrAmbiguous()) {
+      return List.of();
+    }
+    var templateId = toSave.getId();
+    var pageContentIds = pageDaoHelper.findPageIdsByTemplateInRecentRevision(templateId);
+    if (pageContentIds == null || pageContentIds.isEmpty()) {
+      return List.of();
+    }
+    var planned = new ArrayList<PlannedPageMigration>();
+    var blocked = new ArrayList<String>();
+    for (var contentId : new LinkedHashSet<>(pageContentIds)) {
+      planPageRegionMigration(contentId, detection, planned, blocked);
+    }
+    if (!blocked.isEmpty()) {
+      throw new DataServiceSaveException(
+          "Template '"
+              + StringUtils.defaultString(toSave.getName(), templateId)
+              + "' ("
+              + templateId
+              + ") renames regions that page-owned branches still reference, but the rename cannot"
+              + " be migrated safely: "
+              + StringUtils.join(blocked, "; ")
+              + ". No changes were saved. Check in or reassign the affected pages, remove the"
+              + " colliding page regions, or rename the regions back, then save again.");
+    }
+    return planned;
+  }
+
+  private void planPageRegionMigration(
+      Integer contentId,
+      PSRegionRenameUtils.RenameDetection detection,
+      List<PlannedPageMigration> planned,
+      List<String> blocked)
+      throws PSDataServiceException {
+    if (contentId == null) {
+      return;
+    }
+    var pageId = resolvePageId(contentId);
+    var page = pageDao.find(pageId);
+    if (page == null) {
+      log.warn(
+          "Skipping region rename migration for missing page {} (contentId {})", pageId, contentId);
+      return;
+    }
+    var branches = page.getRegionBranches();
+    if (branches == null) {
+      return;
+    }
+    var referenced = PSRegionRenameUtils.referencedRegionIds(branches);
+    var blockedForPage = false;
+    var ambiguousHit = intersection(referenced, detection.getAmbiguousRemovedIds());
+    if (!ambiguousHit.isEmpty()) {
+      blocked.add(
+          "page "
+              + pageId
+              + " references region(s) "
+              + ambiguousHit
+              + " whose rename cannot be paired confidently with a new region");
+      blockedForPage = true;
+    }
+    var relevantRenames = new LinkedHashMap<String, String>();
+    detection
+        .getRenames()
+        .forEach(
+            (oldId, newId) -> {
+              if (referenced.contains(oldId)) {
+                relevantRenames.put(oldId, newId);
+              }
+            });
+    if (relevantRenames.isEmpty()) {
+      return;
+    }
+    for (var entry : relevantRenames.entrySet()) {
+      if (referenced.contains(entry.getValue())) {
+        blocked.add(
+            "page "
+                + pageId
+                + " already has a region '"
+                + entry.getValue()
+                + "' that rename of '"
+                + entry.getKey()
+                + "' would collide with");
+        blockedForPage = true;
+      }
+    }
+    if (isCheckedOutToSomeoneElse(pageId)) {
+      blocked.add("page " + pageId + " is checked out to someone else");
+      blockedForPage = true;
+    }
+    if (blockedForPage) {
+      return;
+    }
+    var snapshot = PSSerializerUtils.marshal(branches);
+    if (!PSRegionRenameUtils.applyRegionRenames(branches, relevantRenames)) {
+      return;
+    }
+    // Preflight: the migrated branches must serialize before anything is persisted.
+    PSSerializerUtils.marshal(branches);
+    planned.add(new PlannedPageMigration(pageId, page, snapshot, relevantRenames));
+    log.info("Planned page region migration for page {}: {}", pageId, relevantRenames);
+  }
+
+  private boolean isCheckedOutToSomeoneElse(String pageId) {
+    if (workflowHelper == null) {
+      return false;
+    }
+    try {
+      return workflowHelper.isCheckedOutToSomeoneElse(pageId);
+    } catch (Exception e) {
+      log.warn(
+          "Could not verify checkout state for page {} during template region rename migration: {}",
+          pageId,
+          PSExceptionUtils.getMessageForLog(e));
+      // Fail safe: treat an unverifiable checkout state as unsafe to migrate.
+      return true;
+    }
+  }
+
+  private static Set<String> intersection(Set<String> left, Set<String> right) {
+    var result = new LinkedHashSet<String>();
+    if (left != null && right != null) {
+      left.stream().filter(right::contains).forEach(result::add);
+    }
+    return result;
+  }
+
+  private String resolvePageId(int contentId) {
+    try {
+      var guid = idMapper == null ? null : idMapper.getGuidFromContentId(contentId);
+      var pageId = guid == null ? null : idMapper.getString(guid);
+      if (isNotBlank(pageId)) {
+        return pageId;
+      }
+    } catch (RuntimeException e) {
+      log.debug(
+          "Falling back to bare content id {} for page region rename migration: {}",
+          contentId,
+          PSExceptionUtils.getMessageForLog(e));
+    }
+    return String.valueOf(contentId);
+  }
+
+  /**
+   * Persists the planned page-branch migrations after the template itself was saved. If a page save
+   * fails part-way through, the stored template and every already-migrated page are restored
+   * best-effort from their pre-save snapshots and the failure is reported — the save never leaves a
+   * renamed template behind pages still keyed by the old region ids without attempting to undo
+   * (issue #9582). Content-item saves are not a single database transaction in this codebase, so
+   * compensation (after full preflight of every page) is the strongest atomicity available here.
+   */
+  private void migratePageRegionBranches(
+      List<PlannedPageMigration> planned,
+      PSTemplate storedTemplate,
+      PSTemplate savedTemplate,
+      String siteId)
+      throws PSDataServiceException {
+    if (planned == null || planned.isEmpty()) {
+      return;
+    }
+    var migrated = new ArrayList<PlannedPageMigration>();
+    try {
+      for (var migration : planned) {
+        pageDao.save(migration.page);
+        migrated.add(migration);
+        log.info(
+            "Migrated page {} region branches for template {}: {}",
+            migration.pageId,
+            savedTemplate.getId(),
+            migration.renames);
+      }
+    } catch (Exception e) {
+      compensateRegionRenameMigration(migrated, storedTemplate, siteId, e);
+      throw new DataServiceSaveException(
+          "Failed to migrate page region branches for template '"
+              + StringUtils.defaultString(savedTemplate.getName(), savedTemplate.getId())
+              + "' after its regions were renamed. The template and any already-migrated pages were"
+              + " restored on a best-effort basis; see the server log for compensation failures."
+              + " Resolve the cause and save the template again.",
+          e);
+    }
+  }
+
+  private void compensateRegionRenameMigration(
+      List<PlannedPageMigration> migrated,
+      PSTemplate storedTemplate,
+      String siteId,
+      Exception cause) {
+    var failures = new ArrayList<String>();
+    if (storedTemplate != null) {
+      try {
+        templateDao.save(storedTemplate, siteId);
+      } catch (Exception e) {
+        failures.add("template " + storedTemplate.getId());
+        log.error(
+            "Failed to restore template {} after region rename migration failure: {}",
+            storedTemplate.getId(),
+            PSExceptionUtils.getMessageForLog(e));
+        log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      }
+    }
+    for (int i = migrated.size() - 1; i >= 0; i--) {
+      var migration = migrated.get(i);
+      try {
+        migration.page.setRegionBranches(
+            PSSerializerUtils.unmarshal(migration.branchesSnapshot, PSRegionBranches.class));
+        pageDao.save(migration.page);
+      } catch (Exception e) {
+        failures.add("page " + migration.pageId);
+        log.error(
+            "Failed to restore page {} after region rename migration failure: {}",
+            migration.pageId,
+            PSExceptionUtils.getMessageForLog(e));
+        log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+      }
+    }
+    if (!failures.isEmpty()) {
+      log.error(
+          "Region rename migration compensation incomplete; unrestored: {}. Original failure: {}",
+          failures,
+          PSExceptionUtils.getMessageForLog(cause));
+    }
   }
 
   private void updateRevision(PSTemplate current, PSTemplate toSave, boolean increment) {

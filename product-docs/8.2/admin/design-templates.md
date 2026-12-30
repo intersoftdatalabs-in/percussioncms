@@ -485,18 +485,28 @@ Choose **Edit layout** to open the editor:
   region's id; invalid or duplicate ids are rejected with an inline error
   and the layout is left unchanged. A rename is a normal undoable edit: use
   **Undo** / **Redo** to restore the previous id (and every reference to it)
-  or re-apply the new one, then **Save** as usual. One caution: pages store
-  their own page-placed widgets against the region id at assembly time.
-  Renaming a region that existing pages already use for page-placed widgets
-  does not migrate those pages yet (server-side migration is tracked in
-  #9582), so after saving and republishing, such page placements can drop
-  out of the assembled output until the pages are reworked. Region-specific
+  or re-apply the new one, then **Save** as usual. Pages store their own
+  page-placed widgets against the region id at assembly time, and the server
+  follows a rename on save: when a template save renames a region, every page
+  using that template whose own branches reference the old id is migrated in
+  the same save — the branch region ids, their start-tag `id` attributes and
+  `#region(...)` placeholders, and the page's region-widget assignments are
+  rewritten to the new id, preserving nesting, widgets, and CSS classes, so
+  page-placed widgets stay in the renamed region after the page is
+  republished. Pages that do not reference the renamed region are left
+  untouched, and re-saving the template is a no-op for already-migrated
+  pages. The save is refused (nothing is written) when migration cannot be
+  done safely — for example when an affected page is currently checked out
+  to someone else, when a page already has its own region with the new id, or
+  when the rename cannot be told apart from removing one region and adding
+  another. The error names the affected pages and regions; check those pages
+  in, remove the colliding page region, or rename the region back, then save
+  again. Region-specific
   styling stored by region id in the theme's region CSS (`#regionId`
   selectors) likewise does not follow a rename yet (#9584) — renaming a
   region (or its outer region) can orphan those rules until they are
-  re-saved under the new id. Rename is safest for regions that do not yet
-  carry page-owned content or region-specific CSS; coordinate template
-  renames with a review of pages using the template.
+  re-saved under the new id. Coordinate template renames with a review of
+  pages using the template, and re-check region-specific CSS afterwards.
 - **Region column spans** — every region has a width span of 1 to 12 columns,
   stored in the template markup as an `hspan_1` … `hspan_12` class on the
   region (for example, sidebar regions commonly use `hspan_2` next to a
