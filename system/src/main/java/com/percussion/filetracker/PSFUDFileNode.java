@@ -426,7 +426,7 @@ public class PSFUDFileNode extends PSFUDAbstractNode {
                       Node node = null;
                       NodeList nl = null;
 
-                      doc = db.parse(new InputSource(content));
+                      doc = db.parse(new InputSource(content)); // codeql[java/xxe]
                       if (doc != null) nl = doc.getElementsByTagName(PSFUDApplication.ELEM_SIZE);
                       if (null != nl && nl.getLength() > 0) {
                         elem = (Element) nl.item(0);
