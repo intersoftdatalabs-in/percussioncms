@@ -58,6 +58,38 @@ const TYPE = {
   },
 };
 
+/**
+ * Stub the editor-page companion endpoints for the synthetic contentId=42.
+ * Without these the live cell answers for a nonexistent item (404/500/400
+ * console errors and a server.log ERROR for the design object), which trips
+ * the console guard (#9477).
+ */
+async function stubCompanionEndpoints(page) {
+  await page.route("**/rest/content-explorer/translations/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ itemId: 42, locale: "en-us", variants: [] }),
+    }),
+  );
+  await page.route("**/services/pathmanagement/path/item/id/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        PathItem: { id: "42", name: "Home", path: "//Sites/Home", type: "percPage" },
+      }),
+    }),
+  );
+  await page.route("**/services/itemmanagement/workflow/allowedWorkflows/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ ItemWorkflowChoices: { itemId: "42", choices: [] } }),
+    }),
+  );
+}
+
 test.describe("React Content Editor table field", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(45_000);
@@ -76,6 +108,7 @@ test.describe("React Content Editor table field", () => {
           pageErrors.push(msg.text());
         }
       });
+      await stubCompanionEndpoints(page);
       await page.route("**/rest/editor/items/**/checkout", (route) =>
         route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
       );
@@ -158,6 +191,7 @@ test.describe("React Content Editor table field", () => {
           pageErrors.push(msg.text());
         }
       });
+      await stubCompanionEndpoints(page);
       await page.route("**/services/itemmanagement/item/fields/**", (route) =>
         route.fulfill({
           status: 200,
