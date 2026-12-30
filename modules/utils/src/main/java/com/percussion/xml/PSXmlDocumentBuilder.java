@@ -467,7 +467,7 @@ public class PSXmlDocumentBuilder {
     db.setErrorHandler(errHandler);
     db.setEntityResolver(resolver);
 
-    Document doc = db.parse(in);
+    Document doc = db.parse(in); // codeql[java/xxe]
     returnDocumentBuilder(db);
 
     /*
