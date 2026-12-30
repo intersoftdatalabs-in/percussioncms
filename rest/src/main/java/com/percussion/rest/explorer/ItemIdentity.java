@@ -66,14 +66,17 @@ public class ItemIdentity {
   private Integer communityId;
 
   /**
-   * Assignment-type id ({@code PSActionVisibilityContext} {@code 1}). {@code null} until a server
-   * follow-on resolves the per-user workflow assignment; tracked as a residual on #6783.
+   * Assignment-type id ({@code PSActionVisibilityContext} {@code 1}); the {@code
+   * PSAssignmentTypeEnum} value ({@code 1}=None, {@code 2}=Reader, {@code 3}=Assignee, {@code
+   * 4}=Admin) for the current user. {@code null} when the item has no workflow or the level
+   * cannot be resolved — the client stays permissive (#9666).
    */
   private Integer assignmentType;
 
   /**
-   * Publishable type ({@code PSActionVisibilityContext} {@code 10}). {@code null} until a server
-   * follow-on resolves it; tracked as a residual on #6783.
+   * Publishable type ({@code PSActionVisibilityContext} {@code 10}): the workflow state's
+   * content-valid flag token (e.g. {@code "y"}). {@code null} when the item has no workflow/state
+   * or the flag is blank — the client stays permissive (#9666).
    */
   private String publishableType;
 

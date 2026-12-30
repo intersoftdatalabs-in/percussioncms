@@ -42,18 +42,17 @@
  * Evaluated today (the shell supplies the facts): the multi-select rule
  * ({@code SupportsMultiSelect} vs checked-row count), {@code 7} roles
  * (bootstrap identities), {@code 8} locales (bootstrap locale), and
- * {@code 11} folder security (selected-row {@code accessLevel}).
- * Permissive today: {@code 6} checkout status (rows carry no checkout
- * state — {@code CheckoutOwnerPanel} loads it per item via a separate
- * call), {@code 3} content-type / {@code 4} object type / {@code 9}
- * workflow ids (rows carry display strings such as {@code percPage},
- * not numeric ids), {@code 2} community id (the SPA session exposes no
- * community id), {@code 1} assignment type (not on rows), {@code 5}
- * client context and {@code 10} publishable type (never populated by
- * the shell). Options: expose the identity fields on path/paginated
- * rows (or a lightweight batch endpoint), or filter visibility
- * server-side for the SPA entry. Until then these rules stay visible,
- * exactly as before #6517. Per-mode uiContexts were a separate gap
+ * {@code 11} folder security (selected-row {@code accessLevel}). Since
+ * #6783 the selected-row identity batch ({@code POST
+ * /rest/explorer/identity/batch}) also supplies {@code 6} checkout
+ * status, {@code 3} content-type / {@code 4} object type / {@code 9}
+ * workflow ids, and {@code 2} community id; since #9666 it supplies
+ * {@code 1} assignment type (current user's workflow assignment level)
+ * and {@code 10} publishable type (workflow-state content-valid flag).
+ * Still permissive: {@code 5} client context (never populated by the
+ * shell), and every identity fact the batch cannot resolve for the row
+ * (no workflow/state) — those rules stay visible, exactly as before
+ * #6517. Per-mode uiContexts were a separate gap
  * (#6619) and are now enforced: the shell claims one UI mode (see
  * {@code SPA_SHELL_UI_MODE_NAME}) and menus scoped exclusively to other
  * modes hide, both client-side here and server-side via

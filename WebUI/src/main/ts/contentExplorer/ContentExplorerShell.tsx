@@ -1293,10 +1293,11 @@ function ContentExplorerShellInner({
    * uiContext claim (menus scoped exclusively to other Workbench modes
    * hide), plus the selected-row identity resolved via
    * {@code POST /rest/explorer/identity/batch} (#6783: checkout status,
-   * content/object/workflow/community ids). Still permissive:
-   * assignment and publishable-type ids (server follow-on) and client
-   * context — none are on {@code PSPathItem} rows. Documented server
-   * gap (#6618), not a silent ignore.
+   * content/object/workflow/community ids; #9666: assignment type and
+   * publishable type). Absent facts stay permissive: client context is
+   * never supplied, and assignment/publishable stay undefined when the
+   * server cannot resolve them (no workflow/state) — not a silent
+   * ignore.
    */
   const menuVisibilityState = useMemo<ExplorerMenuVisibilityState>(
     () => ({

@@ -182,6 +182,31 @@ describe("toVisibilityIdentityFields", () => {
       ),
     ).toBe(false);
   });
+
+  it("maps assignmentType and publishableType so contexts 1 and 10 hide (#9666)", () => {
+    const fields = toVisibilityIdentityFields({
+      id: "42",
+      assignmentType: 3,
+      publishableType: "y",
+    });
+    expect(fields).toEqual({ assignmentType: 3, publishableType: "y" });
+    const menuOn = (name: string, value: string) => ({
+      name: "Act",
+      label: "Act",
+      sortRank: 1,
+      menuType: "MENUITEM",
+      visibilityContexts: [{ name, value } as never],
+    });
+    // Context 1 (assignment type): assignee (3) hides, reader (2) does not.
+    expect(isMenuVisibleByVisibilityContexts(menuOn("1", "3"), fields)).toBe(false);
+    expect(isMenuVisibleByVisibilityContexts(menuOn("1", "2"), fields)).toBe(true);
+    // Context 10 (publishable type): the state flag token hides on match,
+    // case-insensitively, and permissively when unresolved.
+    expect(isMenuVisibleByVisibilityContexts(menuOn("10", "Y"), fields)).toBe(false);
+    expect(isMenuVisibleByVisibilityContexts(menuOn("10", "n"), fields)).toBe(true);
+    expect(isMenuVisibleByVisibilityContexts(menuOn("10", "y"), {})).toBe(true);
+    expect(isMenuVisibleByVisibilityContexts(menuOn("1", "1"), {})).toBe(true);
+  });
 });
 
 describe("toVisibilityCommunityId", () => {

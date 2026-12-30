@@ -1820,6 +1820,8 @@ including whole cascade parents whose every child is hidden:
 | Checkout status | Selected row identity (`POST /rest/explorer/identity/batch`) |
 | Content-type / object-type / workflow ids | Selected row identity (same batch endpoint) |
 | Community id | Selected row identity (same batch endpoint) |
+| Assignment type (your workflow assignment level for the item: none / reader / assignee / admin) | Selected row identity (same batch endpoint) |
+| Publishable type (the item's workflow-state content-valid flag) | Selected row identity (same batch endpoint) |
 
 Community-scoped rows are only returned when the caller session verifies
 membership in that community (or the Admin role when the session carries
@@ -1829,10 +1831,11 @@ outside the caller's communities. Ids that do not resolve to an item are
 omitted the same way: the batch returns HTTP 200 with only the known rows.
 
 Rules the shell cannot resolve yet stay permissive: the action remains
-visible, exactly as before this change. Those facts are not available —
-assignment and publishable-type ids (server follow-on) and the
-client-context token. Those gaps are tracked as server follow-ons, not
-silent ignores.
+visible, exactly as before this change. The only fact not available is
+the client-context token. Assignment type and publishable type are
+resolved by the identity batch for workflow-managed items; when an item
+has no workflow or state, they stay unresolved and the action remains
+visible rather than being hidden.
 
 **Per-mode `uiContexts` are enforced.** The modern shell claims one UI
 mode — the Content Explorer view it succeeds (`Content Explorer`) — and
