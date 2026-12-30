@@ -1,0 +1,431 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import React from "react";
+import type {
+  ConfigurationCatalogEntry,
+  ConfigurationCatalogHistoryEntry,
+} from "../../api/configcatalog";
+import { message } from "../../i18n/message";
+import {
+  SimpleCatalogTable,
+  type SimpleCatalogRow,
+} from "../../components/CatalogTable";
+import { ADMIN_MSG } from "../messages";
+import {
+  buttonStyle,
+  constraintHint,
+  displayValue,
+  inputStyle,
+  isBoundedNumeric,
+  isListEntry,
+  isSelectEntry,
+  parseListValue,
+  pendingRestartDetail,
+  selectOptions,
+  tdStyle,
+  thStyle,
+  visibilityLabel,
+  yesNo,
+} from "./configurationCatalogShared";
+import { ListChipEditor } from "./ListChipEditor";
+
+export interface CatalogDetailPanelProps {
+  selected: ConfigurationCatalogEntry;
+  editValue: string;
+  listDraft: string;
+  listError: string | null;
+  saving: boolean;
+  rollingBack: boolean;
+  resetting: boolean;
+  historyOpen: boolean;
+  historyEntries: ConfigurationCatalogHistoryEntry[];
+  historyLoading: boolean;
+  historyError: string | null;
+  rollingBackId: string | null;
+  writeBusy: boolean;
+  detailLoading: boolean;
+  editError: string | null;
+  editSuccess: string | null;
+  onClose: () => void;
+  onEditValueChange: (value: string) => void;
+  onListDraftChange: (value: string) => void;
+  onAddListTokens: () => void;
+  onRemoveListToken: (index: number) => void;
+  onSave: (e: React.FormEvent) => void | Promise<void>;
+  onRollbackEdit: () => void;
+  onResetEdit: () => void;
+  onToggleHistory: () => void;
+  onRollbackToBackup: (entry: ConfigurationCatalogHistoryEntry) => void;
+}
+
+/**
+ * Selected key detail panel (#9029): read-only metadata, typed editor (schema select, bounded
+ * numeric input, or chip editor), save / roll-back-last / reset-to-default / backup-history
+ * actions, and the backup history/rollback table (#9121). Extracted from
+ * ConfigurationCatalogSection.tsx (#9562).
+ */
+export function CatalogDetailPanel({
+  selected,
+  editValue,
+  listDraft,
+  listError,
+  saving,
+  rollingBack,
+  resetting,
+  historyOpen,
+  historyEntries,
+  historyLoading,
+  historyError,
+  rollingBackId,
+  writeBusy,
+  detailLoading,
+  editError,
+  editSuccess,
+  onClose,
+  onEditValueChange,
+  onListDraftChange,
+  onAddListTokens,
+  onRemoveListToken,
+  onSave,
+  onRollbackEdit,
+  onResetEdit,
+  onToggleHistory,
+  onRollbackToBackup,
+}: CatalogDetailPanelProps): React.ReactElement {
+  // Chips shown by the list editor (#9483): derived from the pending comma-separated value so
+  // adds/removes (state updates through editValue) re-render the chip row immediately.
+  const listTokens = isListEntry(selected) ? parseListValue(editValue) : [];
+
+  return (
+    <section
+      aria-labelledby="config-detail-heading"
+      data-testid="config-detail"
+      style={{
+        marginTop: 16,
+        border: "1px solid #e2e8f0",
+        borderRadius: 8,
+        padding: 12,
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        }}
+      >
+        <h3 id="config-detail-heading" style={{ margin: 0 }}>
+          {message(ADMIN_MSG.CONFIG_DETAIL_TITLE)}: {selected.key}
+        </h3>
+        <button
+          type="button"
+          data-testid="config-detail-close"
+          style={buttonStyle}
+          onClick={onClose}
+        >
+          {message(ADMIN_MSG.CONFIG_DETAIL_CLOSE)}
+        </button>
+      </div>
+      {selected.description && <p style={{ color: "#475569" }}>{selected.description}</p>}
+      <dl style={{ display: "grid", gridTemplateColumns: "180px 1fr", gap: "4px 12px" }}>
+        <dt>{message(ADMIN_MSG.CONFIG_FIELD_CURRENT)}</dt>
+        <dd data-testid="config-detail-current" style={{ margin: 0 }}>
+          {displayValue(selected, selected.currentValue)}
+        </dd>
+        <dt>{message(ADMIN_MSG.CONFIG_FIELD_DEFAULT)}</dt>
+        <dd style={{ margin: 0 }}>{displayValue(selected, selected.defaultValue)}</dd>
+        <dt>{message(ADMIN_MSG.CONFIG_FIELD_DATATYPE)}</dt>
+        <dd style={{ margin: 0 }}>{selected.dataType ?? ""}</dd>
+        <dt>{message(ADMIN_MSG.CONFIG_COL_CATEGORY2)}</dt>
+        <dd style={{ margin: 0 }}>{selected.category ?? ""}</dd>
+        <dt>{message(ADMIN_MSG.CONFIG_COL_SOURCE)}</dt>
+        <dd style={{ margin: 0 }}>{selected.sourceFile ?? ""}</dd>
+        <dt>{message(ADMIN_MSG.CONFIG_FIELD_VISIBILITY)}</dt>
+        <dd data-testid="config-detail-visibility" style={{ margin: 0 }}>
+          {visibilityLabel(selected.visibility)}
+        </dd>
+        <dt>{message(ADMIN_MSG.CONFIG_FIELD_READ_ONLY)}</dt>
+        <dd data-testid="config-detail-readonly" style={{ margin: 0 }}>
+          {yesNo(selected.readOnly)}
+        </dd>
+        <dt>{message(ADMIN_MSG.CONFIG_FIELD_SECRET)}</dt>
+        <dd data-testid="config-detail-secret" style={{ margin: 0 }}>
+          {selected.secret
+            ? selected.secretConfigured
+              ? message(ADMIN_MSG.CONFIG_SECRET_CONFIGURED)
+              : message(ADMIN_MSG.CONFIG_SECRET_NOT_CONFIGURED)
+            : yesNo(selected.secret)}
+        </dd>
+        <dt>{message(ADMIN_MSG.CONFIG_COL_RESTART)}</dt>
+        <dd style={{ margin: 0 }}>
+          {selected.restartRequired
+            ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
+            : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
+          {selected.pendingRestart && (
+            <span
+              data-testid="config-detail-pending"
+              style={{ display: "block", color: "#92400e", fontWeight: 600 }}
+            >
+              {message(ADMIN_MSG.CONFIG_PENDING_RESTART)}
+              {pendingRestartDetail(selected) && (
+                <span
+                  data-testid="config-detail-pending-detail"
+                  style={{ display: "block", fontWeight: 400, fontSize: 12 }}
+                >
+                  {pendingRestartDetail(selected)}
+                </span>
+              )}
+            </span>
+          )}
+          {!selected.restartRequired && (
+            <span style={{ display: "block", color: "#64748b", fontSize: 12 }}>
+              {message(ADMIN_MSG.CONFIG_LIVE_RELOAD)}
+            </span>
+          )}
+        </dd>
+        <dt>{message(ADMIN_MSG.CONFIG_COL_MODIFIED)}</dt>
+        <dd style={{ margin: 0 }}>{yesNo(selected.modifiedFromDefault)}</dd>
+      </dl>
+
+      {selected.readOnly && (
+        <p data-testid="config-readonly-hint" style={{ color: "#92400e", marginTop: 8 }}>
+          {message(ADMIN_MSG.CONFIG_READ_ONLY_HINT, [selected.sourceFile ?? ""])}
+        </p>
+      )}
+      <form
+        noValidate
+        onSubmit={onSave}
+        style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end", marginTop: 8 }}
+      >
+        <div>
+          <label htmlFor="perc-config-edit-value" style={{ display: "block", fontSize: 12 }}>
+            {message(ADMIN_MSG.CONFIG_EDIT_VALUE_LABEL)}
+          </label>
+          {isListEntry(selected) ? (
+            <ListChipEditor
+              entry={selected}
+              tokens={listTokens}
+              draft={listDraft}
+              error={listError}
+              disabled={selected.readOnly || writeBusy}
+              onDraftChange={onListDraftChange}
+              onAdd={onAddListTokens}
+              onRemove={onRemoveListToken}
+            />
+          ) : isSelectEntry(selected) ? (
+            <select
+              id="perc-config-edit-value"
+              data-testid="config-edit-input"
+              style={inputStyle}
+              value={editValue}
+              onChange={(e) => onEditValueChange(e.target.value)}
+              disabled={selected.readOnly}
+            >
+              {selected.allowEmpty === true && (
+                <option value="">{message(ADMIN_MSG.CONFIG_NOT_SET)}</option>
+              )}
+              {selectOptions(selected).map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <>
+              <input
+                id="perc-config-edit-value"
+                data-testid="config-edit-input"
+                style={{ ...inputStyle, minWidth: 260 }}
+                type={
+                  selected.secret ? "password" : isBoundedNumeric(selected) ? "number" : "text"
+                }
+                min={isBoundedNumeric(selected) ? selected.minValue : undefined}
+                max={isBoundedNumeric(selected) ? selected.maxValue : undefined}
+                step={isBoundedNumeric(selected) ? 1 : undefined}
+                inputMode={
+                  selected.dataType === "integer" || selected.dataType === "long"
+                    ? "numeric"
+                    : undefined
+                }
+                value={editValue}
+                onChange={(e) => onEditValueChange(e.target.value)}
+                placeholder={
+                  selected.secret
+                    ? message(
+                        selected.secretConfigured
+                          ? ADMIN_MSG.CONFIG_SECRET_CONFIGURED
+                          : ADMIN_MSG.CONFIG_SECRET_NOT_CONFIGURED,
+                      )
+                    : undefined
+                }
+                autoComplete="off"
+                disabled={selected.readOnly}
+              />
+              {constraintHint(selected) && (
+                <div
+                  data-testid="config-constraint-hint"
+                  style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}
+                >
+                  {constraintHint(selected)}
+                </div>
+              )}
+            </>
+          )}
+          {selected.secret && !selected.readOnly && (
+            <div
+              data-testid="config-secret-keep-hint"
+              style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}
+            >
+              {message(ADMIN_MSG.CONFIG_SECRET_KEEP_HINT)}
+            </div>
+          )}
+        </div>
+        <button
+          type="submit"
+          data-testid="config-save-button"
+          style={buttonStyle}
+          disabled={writeBusy || selected.readOnly}
+        >
+          {saving ? message(ADMIN_MSG.CONFIG_SAVING) : message(ADMIN_MSG.CONFIG_SAVE)}
+        </button>
+        <button
+          type="button"
+          data-testid="config-rollback-button"
+          style={buttonStyle}
+          disabled={writeBusy || selected.readOnly}
+          onClick={onRollbackEdit}
+        >
+          {rollingBack
+            ? message(ADMIN_MSG.CONFIG_ROLLING_BACK)
+            : message(ADMIN_MSG.CONFIG_ROLLBACK)}
+        </button>
+        <button
+          type="button"
+          data-testid="config-reset-button"
+          style={buttonStyle}
+          disabled={writeBusy || selected.readOnly || selected.modifiedFromDefault !== true}
+          onClick={onResetEdit}
+        >
+          {resetting ? message(ADMIN_MSG.CONFIG_RESETTING) : message(ADMIN_MSG.CONFIG_RESET)}
+        </button>
+        <button
+          type="button"
+          data-testid="config-history-button"
+          style={buttonStyle}
+          disabled={historyLoading || detailLoading || selected.readOnly}
+          onClick={onToggleHistory}
+        >
+          {historyLoading
+            ? message(ADMIN_MSG.CONFIG_HISTORY_LOADING)
+            : message(ADMIN_MSG.CONFIG_HISTORY)}
+        </button>
+      </form>
+      {historyOpen && (
+        <div data-testid="config-history-panel" style={{ marginTop: 16 }}>
+          <h4 id="config-history-heading" style={{ margin: "0 0 8px" }}>
+            {message(ADMIN_MSG.CONFIG_HISTORY)}
+          </h4>
+          {historyLoading && (
+            <p data-testid="config-history-loading" style={{ color: "#475569" }}>
+              {message(ADMIN_MSG.CONFIG_HISTORY_LOADING)}
+            </p>
+          )}
+          {historyError && (
+            <p role="alert" data-testid="config-history-error" style={{ color: "#b91c1c" }}>
+              {historyError}
+            </p>
+          )}
+          {!historyLoading && !historyError && historyEntries.length === 0 && (
+            <p data-testid="config-history-empty" style={{ color: "#475569" }}>
+              {message(ADMIN_MSG.CONFIG_HISTORY_EMPTY)}
+            </p>
+          )}
+          {!historyLoading && historyEntries.length > 0 && (
+            <SimpleCatalogTable
+              tableTestId="config-history-table"
+              tableAriaLabelledBy="config-history-heading"
+              rowTestId="config-history-row"
+              columns={[
+                { label: message(ADMIN_MSG.CONFIG_HISTORY_TIMESTAMP), scope: "col", style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_HISTORY_BACKUP_ID), scope: "col", style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_HISTORY_BEFORE), scope: "col", style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_HISTORY_AFTER), scope: "col", style: thStyle },
+                { label: message(ADMIN_MSG.CONFIG_HISTORY_CHANGED), scope: "col", style: thStyle },
+                { label: "", scope: "col", style: thStyle },
+              ]}
+              rows={historyEntries.map((entry, index): SimpleCatalogRow => {
+                const rowId = entry.backupId ?? `history-${index}`;
+                return {
+                  key: rowId,
+                  testId: `config-history-row-${rowId}`,
+                  cells: [
+                    { content: entry.timestamp ?? "", style: tdStyle },
+                    { content: entry.backupId ?? "", style: tdStyle },
+                    {
+                      content: displayValue(selected, entry.currentValue),
+                      testId: `config-history-current-${rowId}`,
+                      style: tdStyle,
+                    },
+                    {
+                      content: displayValue(selected, entry.backupValue),
+                      testId: `config-history-backup-${rowId}`,
+                      style: tdStyle,
+                    },
+                    { content: yesNo(entry.changed), style: tdStyle },
+                    {
+                      style: tdStyle,
+                      content: (
+                        <button
+                          type="button"
+                          data-testid={`config-history-rollback-${rowId}`}
+                          style={buttonStyle}
+                          disabled={
+                            rollingBack ||
+                            rollingBackId != null ||
+                            saving ||
+                            !entry.backupId ||
+                            selected.readOnly
+                          }
+                          onClick={() => onRollbackToBackup(entry)}
+                        >
+                          {rollingBackId === entry.backupId
+                            ? message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACKING)
+                            : message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACK)}
+                        </button>
+                      ),
+                    },
+                  ],
+                };
+              })}
+            />
+          )}
+        </div>
+      )}
+      {editError && (
+        <p role="alert" data-testid="config-edit-error" style={{ color: "#b91c1c" }}>
+          {editError}
+        </p>
+      )}
+      {editSuccess && (
+        <p role="status" data-testid="config-edit-success" style={{ color: "#15803d" }}>
+          {editSuccess}
+        </p>
+      )}
+    </section>
+  );
+}
