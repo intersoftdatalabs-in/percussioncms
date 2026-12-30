@@ -117,9 +117,10 @@ public class PSAdminMessagesTmxParityTest {
    * parity pinned by PSAdminConfigCatalogMessagesTmxParityTest; pin updated by the #9483
    * Erlang-fix follow-up, which also adds 1 wildcard-free WebAuthn origin hint key), plus 1
    * added by #9433 ({@code perc.ui.admin.authreadiness@*} SCIM bearer token expiry hint, full
-   * 21-locale parity).
+   * 21-locale parity), plus 2 added by #9558 ({@code perc.ui.admin.configcatalog@*} export-format
+   * keys, full 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 540;
+  private static final int EXPECTED_TOTAL_COUNT = 542;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";

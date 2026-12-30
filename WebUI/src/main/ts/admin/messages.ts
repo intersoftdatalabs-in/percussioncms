@@ -906,6 +906,10 @@ export const ADMIN_MSG = {
   CONFIG_VISIBILITY_DEVELOPER: "perc.ui.admin.configcatalog@Developer",
   CONFIG_COL_VISIBILITY: "perc.ui.admin.configcatalog@Visibility",
   CONFIG_EXPORT: "perc.ui.admin.configcatalog@Export redacted JSON",
+  CONFIG_EXPORT_FORMAT_LABEL: "perc.ui.admin.configcatalog@Export format",
+  // Same TMX key as CONFIG_AUDIT_EXPORT_CSV (#9558): the catalog CSV button shares its text.
+  CONFIG_EXPORT_CSV: "perc.ui.admin.configcatalog@Export CSV",
+  CONFIG_EXPORT_PROPERTIES: "perc.ui.admin.configcatalog@Export .properties",
   CONFIG_EXPORTING: "perc.ui.admin.configcatalog@Exporting...",
   CONFIG_EXPORT_OK:
     "perc.ui.admin.configcatalog@Redacted configuration catalog exported ({0} entries).",

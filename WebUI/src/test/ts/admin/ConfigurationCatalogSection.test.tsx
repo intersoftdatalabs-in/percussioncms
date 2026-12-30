@@ -1491,11 +1491,14 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("config-export-success").textContent).toMatch(/2 entries/),
     );
-    expect(mockedExport).toHaveBeenCalledWith({
-      query: "bind",
-      category: "Server",
-      sourceFile: "server.properties",
-    });
+    expect(mockedExport).toHaveBeenCalledWith(
+      {
+        query: "bind",
+        category: "Server",
+        sourceFile: "server.properties",
+      },
+      "json",
+    );
     expect(screen.queryByTestId("config-export-error")).toBeNull();
     expect(
       (screen.getByTestId("config-export-button") as HTMLButtonElement).disabled,
@@ -1519,6 +1522,80 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     ).toBe(false);
     // The browsable catalog stays mounted — an export failure must not blank the section.
     expect(screen.getByTestId("config-catalog-table")).toBeDefined();
+  });
+
+  it("export passes every active browse filter and the selected CSV format, showing the entry count (#9558)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedExport.mockResolvedValue({
+      filename: "configuration-catalog-export.csv",
+      format: "csv",
+      json: "",
+      text: "key,currentValue\r\nbindPort,9992\r\n",
+      payload: { schemaVersion: "1", exportedAt: "2026-01-02T03:04:05Z", entries: [] },
+      entryCount: 1,
+      contentType: "text/csv",
+      contentDisposition: 'attachment; filename="configuration-catalog-export.csv"',
+    } as Awaited<ReturnType<typeof configApi.exportRedactedConfigurationCatalog>>);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    fireEvent.change(screen.getByTestId("config-visibility-filter"), {
+      target: { value: "ADMIN" },
+    });
+    await waitFor(() => expect(mockedList).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("config-modified-only"));
+    fireEvent.click(screen.getByTestId("config-access-writable"));
+    fireEvent.click(screen.getByTestId("config-pending-restart-only"));
+    fireEvent.change(screen.getByTestId("config-export-format"), {
+      target: { value: "csv" },
+    });
+    expect((screen.getByTestId("config-export-format") as HTMLSelectElement).value).toBe(
+      "csv",
+    );
+    fireEvent.click(screen.getByTestId("config-export-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-export-success").textContent).toMatch(/1 entries/),
+    );
+    expect(mockedExport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modifiedOnly: true,
+        pendingRestart: true,
+        readOnly: false,
+        visibility: "ADMIN",
+      }),
+      "csv",
+    );
+    expect(screen.queryByTestId("config-export-error")).toBeNull();
+  });
+
+  it("export .properties selection reaches the API client and re-enables the button (#9558)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedExport.mockResolvedValue({
+      filename: "configuration-catalog-export.properties",
+      format: "properties",
+      json: "",
+      text: "# Redacted configuration catalog export\nbindPort=9992\n",
+      payload: { schemaVersion: "1", exportedAt: "2026-01-02T03:04:05Z", entries: [] },
+      entryCount: 1,
+      contentType: "text/plain",
+      contentDisposition: 'attachment; filename="configuration-catalog-export.properties"',
+    } as Awaited<ReturnType<typeof configApi.exportRedactedConfigurationCatalog>>);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    fireEvent.change(screen.getByTestId("config-export-format"), {
+      target: { value: "properties" },
+    });
+    fireEvent.click(screen.getByTestId("config-export-button"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-export-success").textContent).toMatch(/1 entries/),
+    );
+    expect(mockedExport).toHaveBeenCalledWith(expect.anything(), "properties");
+    expect(
+      (screen.getByTestId("config-export-button") as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   const IMPORT_JSON = JSON.stringify({

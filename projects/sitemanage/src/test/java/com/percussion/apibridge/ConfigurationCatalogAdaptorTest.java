@@ -556,6 +556,65 @@ class ConfigurationCatalogAdaptorTest {
   }
 
   @Test
+  void exportBrowseFiltersMatchListExactly() {
+    // #9558 AC1: export honors q/category/sourceFile plus modifiedOnly/pendingRestart/readOnly/
+    // visibility identically to GET /configcatalog (parity pinned key-for-key below).
+    ConfigurationCatalogAdaptor admin = adaptor(Map.of("bindPort", "8080"));
+
+    ConfigurationCatalogExport modified =
+        admin.exportEntries(null, null, null, true, null, null, null);
+    assertFalse(modified.getEntries().isEmpty());
+    assertTrue(
+        modified.getEntries().stream()
+            .allMatch(e -> Boolean.TRUE.equals(e.getModifiedFromDefault())));
+    assertTrue(modified.getEntries().stream().anyMatch(e -> "bindPort".equals(e.getKey())));
+
+    ConfigurationCatalogExport notPending =
+        admin.exportEntries(null, null, null, null, false, null, null);
+    assertTrue(
+        notPending.getEntries().stream()
+            .allMatch(e -> !Boolean.TRUE.equals(e.getPendingRestart())));
+
+    // No read-only discovery domains in this fixture: writable-only exports everything,
+    // read-only-only exports nothing.
+    ConfigurationCatalogExport writable =
+        admin.exportEntries(null, null, null, null, null, false, null);
+    assertTrue(
+        writable.getEntries().stream().allMatch(e -> !Boolean.TRUE.equals(e.getReadOnly())));
+    assertFalse(writable.getEntries().isEmpty());
+    assertTrue(admin.exportEntries(null, null, null, null, null, true, null).getEntries().isEmpty());
+
+    ConfigurationCatalogExport adminOnly =
+        admin.exportEntries(null, null, null, null, null, null, "admin");
+    assertTrue(adminOnly.getEntries().stream().allMatch(e -> "ADMIN".equals(e.getVisibility())));
+    ConfigurationCatalogExport developerOnly =
+        admin.exportEntries(null, null, null, null, null, null, "DEVELOPER");
+    assertTrue(
+        developerOnly.getEntries().stream().allMatch(e -> "DEVELOPER".equals(e.getVisibility())));
+    assertFalse(developerOnly.getEntries().isEmpty());
+
+    // Combined-filter parity: export keys == list keys for the same filter set.
+    var listed = admin.listEntries("port", null, null, true, false, false, "ADMIN");
+    var exported = admin.exportEntries("port", null, null, true, false, false, "ADMIN");
+    assertEquals(
+        listed.stream().map(ConfigurationCatalogEntry::getKey).toList(),
+        exported.getEntries().stream().map(ConfigurationCatalogEntry::getKey).toList());
+
+    // Invalid visibility is 400-bound after RBAC, exactly as on the list path.
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> admin.exportEntries(null, null, null, null, null, null, "ROOT"));
+
+    // Designer-only callers never receive ADMIN entries even when asking for them (#9558 AC1).
+    ConfigurationCatalogAdaptor designer = adaptor(Map.of(), false);
+    assertTrue(
+        designer
+            .exportEntries(null, null, null, null, null, null, "ADMIN")
+            .getEntries()
+            .isEmpty());
+  }
+
+  @Test
   void secretHeuristicMasksCredentialLikeKeysButNotTtls() {
     // Direct catalog-level pin for the defense-in-depth heuristic.
     ConfigurationCatalog.Definition credential = new ConfigurationCatalog.Definition(

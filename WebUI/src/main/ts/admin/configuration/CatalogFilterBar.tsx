@@ -17,6 +17,7 @@
 
 import React from "react";
 import type {
+  ConfigurationCatalogExportFormat,
   ConfigurationCatalogFacets,
 } from "../../api/configcatalog";
 import { message } from "../../i18n/message";
@@ -42,6 +43,7 @@ export interface CatalogFilterBarProps {
   sourceFileOptions: string[];
   loading: boolean;
   exporting: boolean;
+  exportFormat: ConfigurationCatalogExportFormat;
   importOpen: boolean;
   auditOpen: boolean;
   importButtonRef: React.RefObject<HTMLButtonElement | null>;
@@ -55,6 +57,7 @@ export interface CatalogFilterBarProps {
   onPendingRestartOnlyChange: (value: boolean) => void;
   onClearFilters: () => void;
   onSearchSubmit: () => void;
+  onExportFormatChange: (value: ConfigurationCatalogExportFormat) => void;
   onExport: () => void;
   onToggleImport: () => void;
   onToggleAudit: () => void;
@@ -89,6 +92,7 @@ export function CatalogFilterBar({
   sourceFileOptions,
   loading,
   exporting,
+  exportFormat,
   importOpen,
   auditOpen,
   importButtonRef,
@@ -102,6 +106,7 @@ export function CatalogFilterBar({
   onPendingRestartOnlyChange,
   onClearFilters,
   onSearchSubmit,
+  onExportFormatChange,
   onExport,
   onToggleImport,
   onToggleAudit,
@@ -285,6 +290,25 @@ export function CatalogFilterBar({
       >
         {message(ADMIN_MSG.CONFIG_REFRESH)}
       </button>
+      <div>
+        <label htmlFor="perc-config-export-format" style={{ display: "block", fontSize: 12 }}>
+          {message(ADMIN_MSG.CONFIG_EXPORT_FORMAT_LABEL)}
+        </label>
+        <select
+          id="perc-config-export-format"
+          data-testid="config-export-format"
+          style={inputStyle}
+          value={exportFormat}
+          disabled={exporting}
+          onChange={(e) =>
+            onExportFormatChange(e.target.value as ConfigurationCatalogExportFormat)
+          }
+        >
+          <option value="json">JSON</option>
+          <option value="csv">CSV</option>
+          <option value="properties">.properties</option>
+        </select>
+      </div>
       <button
         type="button"
         data-testid="config-export-button"
@@ -292,7 +316,13 @@ export function CatalogFilterBar({
         disabled={exporting}
         onClick={onExport}
       >
-        {exporting ? message(ADMIN_MSG.CONFIG_EXPORTING) : message(ADMIN_MSG.CONFIG_EXPORT)}
+        {exporting
+          ? message(ADMIN_MSG.CONFIG_EXPORTING)
+          : exportFormat === "csv"
+            ? message(ADMIN_MSG.CONFIG_EXPORT_CSV)
+            : exportFormat === "properties"
+              ? message(ADMIN_MSG.CONFIG_EXPORT_PROPERTIES)
+              : message(ADMIN_MSG.CONFIG_EXPORT)}
       </button>
       <button
         type="button"

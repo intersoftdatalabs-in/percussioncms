@@ -32,6 +32,8 @@ import {
   CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
   CONFIG_CATALOG_AUDIT_ACTION_UPDATE,
   CONFIG_CATALOG_EXPORT_FILENAME,
+  CONFIG_CATALOG_EXPORT_FILENAME_CSV,
+  CONFIG_CATALOG_EXPORT_FILENAME_PROPERTIES,
   CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
   CONFIG_CATALOG_IMPORT_STATUS_CHANGED,
   CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET,
@@ -40,6 +42,7 @@ import {
   ConfigurationCatalogNotFoundError,
   ConfigurationCatalogValidationError,
   countConfigurationCatalogAuditExportEntries,
+  countConfigurationCatalogExportEntries,
   exportConfigurationCatalogAudit,
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
@@ -49,6 +52,7 @@ import {
   listConfigurationCatalogAudit,
   listConfigurationCatalogHistory,
   parseConfigurationCatalogAuditExportFilename,
+  parseConfigurationCatalogExportFilename,
   parseConfigurationCatalogImportJson,
   resetConfigurationCatalogEntry,
   rollbackConfigurationCatalogEntry,
@@ -435,7 +439,7 @@ describe("configcatalog api", () => {
     );
   });
 
-  it("export GETs /export with server filters, unwraps the envelope, re-masks secrets, and downloads JSON (#9068)", async () => {
+  it("export GETs /export with server + browse filters, unwraps the envelope, re-masks secrets, and downloads JSON (#9068/#9558)", async () => {
     const rawSecret = "raw-secret-that-must-never-export";
     const secretEntry = {
       key: "auth.mail.password",
@@ -467,16 +471,31 @@ describe("configcatalog api", () => {
         clicked = this;
       });
     try {
-      const downloaded = await exportRedactedConfigurationCatalog({
-        query: " bind ",
-        category: "Server",
-        sourceFile: "server.properties",
-      });
+      const downloaded = await exportRedactedConfigurationCatalog(
+        {
+          query: " bind ",
+          category: "Server",
+          sourceFile: "server.properties",
+          modifiedOnly: true,
+          pendingRestart: false,
+          readOnly: true,
+          visibility: "ADMIN",
+        },
+        "json",
+      );
       const url = String(fetchMock.mock.calls[0][0]);
       expect(url).toContain("/configcatalog/export?");
       expect(url).toContain("q=bind");
       expect(url).toContain("category=Server");
       expect(url).toContain("sourceFile=server.properties");
+      // #9558 AC1/AC4: every active browse filter reaches the export URL, plus format=json.
+      expect(url).toContain("modifiedOnly=true");
+      expect(url).toContain("pendingRestart=false");
+      expect(url).toContain("readOnly=true");
+      expect(url).toContain("visibility=ADMIN");
+      expect(url).toContain("format=json");
+      expect(downloaded.format).toBe("json");
+      expect(downloaded.entryCount).toBe(2);
 
       expect(downloaded.filename).toBe(CONFIG_CATALOG_EXPORT_FILENAME);
       expect(downloaded.payload.schemaVersion).toBe(CONFIG_CATALOG_EXPORT_SCHEMA_VERSION);
@@ -507,7 +526,7 @@ describe("configcatalog api", () => {
     }
   });
 
-  it("export with no filters omits the query string and builds JSON with the default schema version", async () => {
+  it("export with no filters sends only format=json and builds JSON with the default schema version (#9558)", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({ schemaVersion: undefined, entries: [PORT_ENTRY] }, 200),
     );
@@ -521,7 +540,7 @@ describe("configcatalog api", () => {
       .mockImplementation(() => undefined);
     try {
       const downloaded = await exportRedactedConfigurationCatalog();
-      expect(String(fetchMock.mock.calls[0][0]).endsWith("/configcatalog/export")).toBe(true);
+      expect(String(fetchMock.mock.calls[0][0])).toContain("/configcatalog/export?format=json");
       const parsed = JSON.parse(downloaded.json) as { schemaVersion: string };
       expect(parsed.schemaVersion).toBe(CONFIG_CATALOG_EXPORT_SCHEMA_VERSION);
     } finally {
@@ -546,6 +565,111 @@ describe("configcatalog api", () => {
     await expect(exportRedactedConfigurationCatalog()).rejects.toBeInstanceOf(
       ConfigurationCatalogForbiddenError,
     );
+  });
+
+  it("export CSV sends browse filters + format=csv, downloads the server body verbatim, and counts rows (#9558)", async () => {
+    const csvBody =
+      "key,displayName,description,category,sourceFile,dataType,currentValue,defaultValue,secret,secretConfigured,restartRequired,visibility,modifiedFromDefault,pendingRestart,readOnly\r\n" +
+      "bindPort,Bind port,,Server,server.properties,integer,9992,9992,false,false,true,ADMIN,false,false,false\r\n" +
+      "auth.mail.password,Auth mail password,,Security,server.properties,string,********,,true,true,true,ADMIN,true,false,false\r\n";
+    const fetchMock = vi.fn(async () =>
+      new Response(csvBody, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv",
+          "Content-Disposition": 'attachment; filename="configuration-catalog-export.csv"',
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const createObjectURL = vi.fn(() => "blob:config-export-csv");
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    try {
+      const downloaded = await exportRedactedConfigurationCatalog(
+        { modifiedOnly: true, visibility: "ADMIN" },
+        "csv",
+      );
+      const url = String(fetchMock.mock.calls[0][0]);
+      expect(url).toContain("/configcatalog/export?");
+      expect(url).toContain("modifiedOnly=true");
+      expect(url).toContain("visibility=ADMIN");
+      expect(url).toContain("format=csv");
+      expect(downloaded.filename).toBe(CONFIG_CATALOG_EXPORT_FILENAME_CSV);
+      expect(downloaded.format).toBe("csv");
+      expect(downloaded.entryCount).toBe(2);
+      expect(downloaded.text).toBe(csvBody);
+      expect(downloaded.json).toBe("");
+      expect(downloaded.payload.entries).toEqual([]);
+      const blobArg = createObjectURL.mock.calls[0]?.[0] as unknown as Blob;
+      expect(blobArg.type).toContain("text/csv");
+      expect(await blobArg.text()).toBe(csvBody);
+    } finally {
+      clickSpy.mockRestore();
+    }
+    expect(parseConfigurationCatalogExportFilename(null, "csv")).toBe(
+      CONFIG_CATALOG_EXPORT_FILENAME_CSV,
+    );
+    expect(
+      parseConfigurationCatalogExportFilename('attachment; filename="x.csv"', "properties"),
+    ).toBe("x.csv");
+  });
+
+  it("export .properties downloads text/plain, falls back to the default filename, and counts entries (#9558)", async () => {
+    const propsBody =
+      "# Redacted configuration catalog export\n# exportedAt: 2026-01-02T03:04:05Z\n# sourceFile: server.properties\nbindPort=9992\nauth.mail.password=********\n";
+    const fetchMock = vi.fn(async () =>
+      new Response(propsBody, {
+        status: 200,
+        headers: { "Content-Type": "text/plain" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const createObjectURL = vi.fn(() => "blob:config-export-properties");
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    try {
+      const downloaded = await exportRedactedConfigurationCatalog({}, "properties");
+      const url = String(fetchMock.mock.calls[0][0]);
+      expect(url).toContain("format=properties");
+      expect(downloaded.filename).toBe(CONFIG_CATALOG_EXPORT_FILENAME_PROPERTIES);
+      expect(downloaded.format).toBe("properties");
+      expect(downloaded.entryCount).toBe(2);
+      expect(downloaded.text).toBe(propsBody);
+      const blobArg = createObjectURL.mock.calls[0]?.[0] as unknown as Blob;
+      expect(blobArg.type).toContain("text/plain");
+      expect(await blobArg.text()).toBe(propsBody);
+    } finally {
+      clickSpy.mockRestore();
+    }
+    // Counting helpers: comment/blank lines are not entries; junk never throws.
+    expect(countConfigurationCatalogExportEntries(propsBody, "properties")).toBe(2);
+    expect(countConfigurationCatalogExportEntries("", "properties")).toBe(0);
+    expect(countConfigurationCatalogExportEntries("not json", "json")).toBe(0);
+    expect(countConfigurationCatalogExportEntries('{"entries":[{},{}]}', "json")).toBe(2);
+    expect(countConfigurationCatalogExportEntries("[{},{}]", "json")).toBe(2);
+    expect(countConfigurationCatalogExportEntries("h\r\na\r\nb\r\n", "csv")).toBe(2);
+  });
+
+  it("export CSV 403 maps to ConfigurationCatalogForbiddenError and 400 maps to validation (#9558)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin or Designer required" }, 403)),
+    );
+    await expect(exportRedactedConfigurationCatalog({}, "csv")).rejects.toBeInstanceOf(
+      ConfigurationCatalogForbiddenError,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "format must be json, csv, or properties" }, 400)),
+    );
+    await expect(
+      exportRedactedConfigurationCatalog({}, "properties"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
   });
 
   it("404 on detail maps to ConfigurationCatalogNotFoundError", async () => {

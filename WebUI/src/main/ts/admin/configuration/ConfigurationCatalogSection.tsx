@@ -35,6 +35,7 @@ import {
   type ConfigurationCatalogAuditExportFormat,
   type ConfigurationCatalogAuditPage,
   type ConfigurationCatalogEntry,
+  type ConfigurationCatalogExportFormat,
   type ConfigurationCatalogFacets,
   type ConfigurationCatalogFilters,
   type ConfigurationCatalogHistoryEntry,
@@ -135,6 +136,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [editError, setEditError] = useState<string | null>(null);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  // Redacted catalog export format (#9558): JSON keeps the #9068 default; CSV/.properties
+  // download the server-rendered body for the same active filters.
+  const [exportFormat, setExportFormat] = useState<ConfigurationCatalogExportFormat>("json");
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportSuccess, setExportSuccess] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -851,22 +855,37 @@ export const ConfigurationCatalogSection: React.FC = () => {
     ],
   );
 
-  // Redacted export (#9068): server filters only (q/category/sourceFile) — the client-side
-  // visibility/modified/access/pending-restart browse filters do not narrow the audit
-  // snapshot; server RBAC and visibility filtering still apply. Errors surface inline and
-  // never trigger a download.
+  // Redacted export (#9068; filter parity + formats #9558): passes EVERY active filter —
+  // search/category/source-file plus the browse toggles (modifiedOnly, pendingRestartOnly,
+  // accessFilter, visibility) — so the download matches the browsed view exactly; server RBAC
+  // and visibility filtering still apply. Errors surface inline and never trigger a download.
   const handleExport = useCallback(async () => {
     setExporting(true);
     setExportError(null);
     setExportSuccess(null);
     try {
-      const downloaded = await exportRedactedConfigurationCatalog({
+      const filters: ConfigurationCatalogFilters = {
         query,
         category: category || undefined,
         sourceFile: sourceFile || undefined,
-      });
+      };
+      if (modifiedOnly) {
+        filters.modifiedOnly = true;
+      }
+      if (pendingRestartOnly) {
+        filters.pendingRestart = true;
+      }
+      if (accessFilter !== "all") {
+        filters.readOnly = accessFilter === "readonly";
+      }
+      if (visibility) {
+        filters.visibility = visibility;
+      }
+      const downloaded = await exportRedactedConfigurationCatalog(filters, exportFormat);
       setExportSuccess(
-        message(ADMIN_MSG.CONFIG_EXPORT_OK, [downloaded.payload.entries.length]),
+        message(ADMIN_MSG.CONFIG_EXPORT_OK, [
+          downloaded.entryCount ?? downloaded.payload.entries.length,
+        ]),
       );
     } catch (err) {
       if (isSessionRedirectError(err)) {
@@ -880,7 +899,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setExporting(false);
     }
-  }, [query, category, sourceFile]);
+  }, [
+    query,
+    category,
+    sourceFile,
+    modifiedOnly,
+    pendingRestartOnly,
+    accessFilter,
+    visibility,
+    exportFormat,
+  ]);
 
   const resetImportState = useCallback(() => {
     setImportText("");
@@ -1316,6 +1344,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
           void load();
           void loadFacets();
         }}
+        exportFormat={exportFormat}
+        onExportFormatChange={setExportFormat}
         onExport={() => void handleExport()}
         onToggleImport={toggleImport}
         onToggleAudit={toggleAudit}

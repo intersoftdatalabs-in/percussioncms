@@ -223,30 +223,51 @@ public class ConfigurationCatalogResource {
   }
 
   /**
-   * Redacted export (#9068). The literal {@code export} segment wins over the {@code {key}}
-   * template (JAX-RS literal-over-template precedence; no catalog key is named {@code export}).
-   * The adaptor applies the same {@code q}/{@code category}/{@code sourceFile} filters, read RBAC,
-   * visibility filtering, and secret masking as the list endpoint; this handler only adds the
-   * download {@code Content-Disposition} and {@code Cache-Control: no-store} headers.
+   * Redacted export (#9068; browse-filter parity and multi-format rendering #9558). The literal
+   * {@code export} segment wins over the {@code {key}} template (JAX-RS literal-over-template
+   * precedence; no catalog key is named {@code export}). The adaptor applies exactly the same
+   * filters as the list endpoint — {@code q}/{@code category}/{@code sourceFile} plus the
+   * server-side browse filters {@code modifiedOnly}/{@code pendingRestart}/{@code readOnly}/
+   * {@code visibility} (#9482) — together with read RBAC, visibility filtering, and secret
+   * masking; this handler only renders the requested {@code format} and adds the download {@code
+   * Content-Disposition} and {@code Cache-Control: no-store} headers. Following the audit-export
+   * pattern, the adaptor (RBAC) runs before the format is normalized, so a non-privileged caller
+   * always receives 403 rather than a 400 validation oracle; invalid booleans are parsed before
+   * the adaptor call exactly as on the list endpoint.
    */
   @GET
   @Path("/export")
-  @Produces({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON, "text/csv", "text/plain"})
   @Operation(
-      summary = "Export the redacted configuration catalog as JSON",
+      summary = "Export the redacted configuration catalog (JSON, CSV, or .properties)",
       description =
-          "Downloads a JSON envelope {schemaVersion, exportedAt, entries} for auditing /"
-              + " environment diffing. Honors the same q, category, and sourceFile filters and"
+          "Downloads the redacted catalog for auditing / environment diffing in the requested"
+              + " format (default json). format=json returns the envelope {schemaVersion,"
+              + " exportedAt, entries}; format=csv returns an RFC 4180 table with"
+              + " spreadsheet-formula neutralization; format=properties returns Java"
+              + " .properties text (key=currentValue per line, fully escaped). Unknown formats"
+              + " are 400. Honors every list filter identically — q, category, sourceFile,"
+              + " modifiedOnly, pendingRestart, readOnly, and visibility — and the same"
               + " Admin-or-Designer RBAC as the list endpoint; Designer-only callers receive only"
-              + " DEVELOPER-visibility entries. Secret values are always masked (******** or null),"
-              + " never raw. Sets Content-Disposition: attachment and Cache-Control: no-store.",
+              + " DEVELOPER-visibility entries. Secret values are always masked (******** or null"
+              + " / empty), never raw. Sets Content-Disposition: attachment with a fixed safe"
+              + " filename and Cache-Control: no-store.",
       responses = {
         @ApiResponse(
             responseCode = "200",
-            description = "OK (JSON download)",
-            content =
-                @Content(
-                    schema = @Schema(implementation = ConfigurationCatalogExport.class))),
+            description = "OK (download in the requested format)",
+            content = {
+              @Content(
+                  mediaType = MediaType.APPLICATION_JSON,
+                  schema = @Schema(implementation = ConfigurationCatalogExport.class)),
+              @Content(mediaType = "text/csv"),
+              @Content(mediaType = "text/plain")
+            }),
+        @ApiResponse(
+            responseCode = "400",
+            description =
+                "Invalid modifiedOnly/pendingRestart/readOnly boolean, visibility value, or"
+                    + " format"),
         @ApiResponse(responseCode = "403", description = "Admin or Designer role required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
@@ -254,10 +275,42 @@ public class ConfigurationCatalogResource {
   public Response exportEntries(
       @QueryParam("q") String query,
       @QueryParam("category") String category,
-      @QueryParam("sourceFile") String sourceFile) {
+      @QueryParam("sourceFile") String sourceFile,
+      @Parameter(
+              description =
+                  "true = only entries modified from the shipped default; false/absent = all")
+          @QueryParam("modifiedOnly")
+          String modifiedOnly,
+      @Parameter(
+              description =
+                  "true = only pending-restart entries; false = only entries not pending restart; absent = all")
+          @QueryParam("pendingRestart")
+          String pendingRestart,
+      @Parameter(
+              description =
+                  "true = only read-only discovery entries; false = only writable entries; absent = all")
+          @QueryParam("readOnly")
+          String readOnly,
+      @Parameter(description = "Primary visibility filter: ADMIN or DEVELOPER (case-insensitive)")
+          @QueryParam("visibility")
+          String visibility,
+      @Parameter(description = "Export format: json (default), csv, or properties")
+          @QueryParam("format")
+          String format) {
     try {
+      Boolean modifiedOnlyFlag = parseOptionalBoolean(modifiedOnly, "modifiedOnly");
+      Boolean pendingRestartFlag = parseOptionalBoolean(pendingRestart, "pendingRestart");
+      Boolean readOnlyFlag = parseOptionalBoolean(readOnly, "readOnly");
       ConfigurationCatalogExport export =
-          requireAdaptor().exportEntries(query, category, sourceFile);
+          requireAdaptor()
+              .exportEntries(
+                  query,
+                  category,
+                  sourceFile,
+                  modifiedOnlyFlag,
+                  pendingRestartFlag,
+                  readOnlyFlag,
+                  visibility);
       if (export == null) {
         // Defensive: the adaptor contract is never-null, but an empty envelope beats a 500
         // for a stub/misconfigured bridge (mirrors the list endpoint's null-to-empty rule).
@@ -270,6 +323,27 @@ public class ConfigurationCatalogResource {
       if (export.getEntries() == null) {
         export.setEntries(List.of());
       }
+      // Format validation runs after the adaptor (RBAC) call, mirroring /audit/export: a
+      // non-privileged caller gets 403, never a 400 format oracle.
+      String normalizedFormat = ConfigurationCatalogExportFormatter.normalizeFormat(format);
+      if (ConfigurationCatalogExportFormatter.FORMAT_CSV.equals(normalizedFormat)) {
+        return Response.ok(
+                ConfigurationCatalogExportFormatter.toCsv(export.getEntries()), "text/csv")
+            .header(
+                "Content-Disposition",
+                "attachment; filename=\"configuration-catalog-export.csv\"")
+            .header("Cache-Control", "no-store")
+            .build();
+      }
+      if (ConfigurationCatalogExportFormatter.FORMAT_PROPERTIES.equals(normalizedFormat)) {
+        return Response.ok(
+                ConfigurationCatalogExportFormatter.toProperties(export), "text/plain")
+            .header(
+                "Content-Disposition",
+                "attachment; filename=\"configuration-catalog-export.properties\"")
+            .header("Cache-Control", "no-store")
+            .build();
+      }
       return Response.ok(export)
           .header(
               "Content-Disposition",
@@ -278,6 +352,8 @@ public class ConfigurationCatalogResource {
           .build();
     } catch (WebApplicationException e) {
       throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
     } catch (Exception e) {
       throw new WebApplicationException(e, 500);
     }
