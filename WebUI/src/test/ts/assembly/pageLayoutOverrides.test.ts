@@ -338,6 +338,36 @@ describe("pageLayoutOverrides locked/unlocked enforcement (#8967 T014)", () => {
     expect(clipboard?.widget).not.toBe(base[1]!.widgets[0]);
   });
 
+  it("copy captures explicit empty configuration so post-copy source edits cannot leak into a paste (#9573 codex)", () => {
+    const base = regions();
+    // Hero as persisted: no properties/cssProperties/description keys.
+    const clipboard = copyPageRegionWidgetToClipboard(base, "Main", 0)!;
+    expect(clipboard.widget.properties).toEqual([]);
+    expect(clipboard.widget.cssProperties).toEqual([]);
+    expect(clipboard.widget.description).toBe("");
+
+    // The author then edits the source widget (inspector-style row add
+    // + description) before pasting: the paste must still carry the
+    // copy-time snapshot explicitly, not the edited configuration the
+    // server would clone via duplicateOfId.
+    let edited = addPageRegionWidgetProperty(base, "Main", 0, "properties");
+    edited = updatePageRegionWidgetField(
+      edited,
+      "Main",
+      0,
+      "description",
+      "Edited after copy",
+    );
+    expect(edited[1]!.widgets[0]!.properties).toHaveLength(1);
+    const pasted = pastePageRegionWidget(edited, clipboard, "Main");
+    const copy = pasted[1]!.widgets[pasted[1]!.widgets.length - 1]!;
+    expect(copy.name).toBe("Hero 2");
+    expect(copy.properties).toEqual([]);
+    expect(copy.cssProperties).toEqual([]);
+    expect(copy.description).toBe("");
+    expect(copy.duplicateOfId).toBe("w2");
+  });
+
   it("copy refuses locked regions, locked widgets, and unknown targets (#9573)", () => {
     const base = regions();
     expect(copyPageRegionWidgetToClipboard(base, "Header", 0)).toBeNull();

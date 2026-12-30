@@ -343,15 +343,18 @@ export interface PageWidgetClipboard {
 }
 
 function clonePageWidgetForClipboard(widget: PageWidgetWire): PageWidgetWire {
+  // Explicit empty configuration (#9573 codex round 2): a persisted
+  // widget omits properties/cssProperties/description when empty, but
+  // the paste wire must carry the copy-time snapshot explicitly —
+  // otherwise the server's duplicateOfId config cloning fills the gaps
+  // from the source widget as it stands at save time, leaking edits
+  // made after Copy (e.g. inspector property adds) into the paste.
   return {
     ...widget,
     asset: clonePageWidgetAsset(widget.asset),
-    ...(widget.properties === undefined
-      ? {}
-      : { properties: widget.properties.map((row) => ({ ...row })) }),
-    ...(widget.cssProperties === undefined
-      ? {}
-      : { cssProperties: widget.cssProperties.map((row) => ({ ...row })) }),
+    description: widget.description ?? "",
+    properties: (widget.properties ?? []).map((row) => ({ ...row })),
+    cssProperties: (widget.cssProperties ?? []).map((row) => ({ ...row })),
   };
 }
 

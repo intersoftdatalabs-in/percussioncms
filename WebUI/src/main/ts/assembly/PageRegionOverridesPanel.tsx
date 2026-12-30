@@ -956,6 +956,18 @@ export function PageRegionOverridesPanel({
                               index,
                             })
                           }
+                          onBlurCapture={(event) => {
+                            // Focus leaving this row entirely clears the
+                            // shortcut widget focus (#9573 codex round 2):
+                            // a remembered index must never copy/paste
+                            // after structural edits (e.g. Undo) shift a
+                            // different widget into it. Moving between
+                            // controls inside the row keeps the focus.
+                            const next = event.relatedTarget as Node | null;
+                            if (next == null || !event.currentTarget.contains(next)) {
+                              setFocusedWidget(null);
+                            }
+                          }}
                           onDragStart={
                             canReorderRow
                               ? (event) =>

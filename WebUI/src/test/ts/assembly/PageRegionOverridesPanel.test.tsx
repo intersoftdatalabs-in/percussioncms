@@ -555,6 +555,41 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     expect(onCopyWidget).toHaveBeenCalledWith("Sidebar", 0);
   });
 
+  it("leaving a widget row clears its shortcut focus so Ctrl+C cannot copy a stale index (#9573 codex)", () => {
+    const onCopyWidget = vi.fn();
+    const onPasteWidget = vi.fn();
+    renderPanel({
+      onCopyWidget,
+      onPasteWidget,
+      onUndo: vi.fn(),
+      onRedo: vi.fn(),
+      widgetClipboard: {
+        widget: { id: "w2", name: "Hero", type: "hero", editable: true },
+        sourceRegionName: "Main",
+      },
+    });
+
+    // Focus Hero's row, then move focus to the panel Undo button
+    // (outside every widget row). Ctrl+C there must be a no-op rather
+    // than copying whatever widget now occupies the remembered index
+    // after a structural edit such as Undo.
+    const copyHero = button("assembly-region-widget-copy-Main-0");
+    fireEvent.focusIn(copyHero);
+    const undo = button("assembly-layout-override-undo");
+    fireEvent.focusOut(copyHero, { relatedTarget: undo });
+    fireEvent.focusIn(undo);
+    fireEvent.keyDown(undo, { key: "c", ctrlKey: true });
+    expect(onCopyWidget).not.toHaveBeenCalled();
+
+    // Moving between controls inside the same row keeps the focus:
+    // blurring toward the row's own Remove button must not clear it.
+    const removeHero = button("assembly-region-widget-remove-Main-0");
+    fireEvent.focusIn(copyHero);
+    fireEvent.focusOut(copyHero, { relatedTarget: removeHero });
+    fireEvent.keyDown(copyHero, { key: "c", ctrlKey: true });
+    expect(onCopyWidget).toHaveBeenCalledWith("Main", 0);
+  });
+
   it("clipboard shortcuts never fire without a focused widget/clipboard or inside text inputs (#9573)", () => {
     const onCopyWidget = vi.fn();
     const onPasteWidget = vi.fn();
