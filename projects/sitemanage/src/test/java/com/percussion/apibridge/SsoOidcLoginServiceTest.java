@@ -176,6 +176,59 @@ class SsoOidcLoginServiceTest {
     configAdaptor.saveConfig(id, body);
   }
 
+  // ------------------------------------------------------------------ SP JWKS publication (#9512)
+
+  @Test
+  void buildSpJwksJsonPublishesSavedSigningCertificateWithoutEnablement() throws Exception {
+    KeyMaterial material = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body = oidcBody(false);
+    body.setEnabled(false);
+    body.setClientSecret(null);
+    body.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    body.setSigningCertificate(material.certificatePem());
+    body.setSigningPrivateKey(material.privateKeyPkcs8Pem());
+    saveProvider("corp", body);
+
+    // Registration precedes enablement: a disabled provider with a certificate still publishes.
+    String jwks = service.buildSpJwksJson("corp");
+    assertTrue(jwks.contains("\"kty\":\"RSA\""), jwks);
+    assertFalse(jwks.contains(material.privateKeyPkcs8Pem()));
+    assertFalse(jwks.contains("\"d\""), jwks);
+  }
+
+  @Test
+  void buildSpJwksJsonRejectsUnknownSamlAndCertlessProviders() throws Exception {
+    KeyMaterial material = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig pkjwt = oidcBody(false);
+    pkjwt.setClientSecret(null);
+    pkjwt.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    pkjwt.setSigningCertificate(material.certificatePem());
+    pkjwt.setSigningPrivateKey(material.privateKeyPkcs8Pem());
+    saveProvider("corp", pkjwt);
+    saveProvider("secret-only", oidcBody(false));
+
+    SsoIdpConfig saml = new SsoIdpConfig();
+    saml.setType(SsoProviderType.SAML);
+    saml.setEntityId("https://idp.example.com/saml");
+    saml.setSsoServiceUrl("https://idp.example.com/saml/sso");
+    saml.setIdpCertificate("MIICertIdp");
+    saml.setSigningCertificate(material.certificatePem());
+    saml.setSigningPrivateKey(material.privateKeyPkcs8Pem());
+    saveProvider("adfs", saml);
+
+    PSSsoLoginException missing =
+        assertThrows(PSSsoLoginException.class, () -> service.buildSpJwksJson("missing"));
+    assertEquals(ErrorCode.PROVIDER_NOT_FOUND, missing.getErrorCode());
+
+    PSSsoLoginException unsupported =
+        assertThrows(PSSsoLoginException.class, () -> service.buildSpJwksJson("adfs"));
+    assertEquals(ErrorCode.PROVIDER_UNSUPPORTED, unsupported.getErrorCode());
+
+    PSSsoLoginException certless =
+        assertThrows(PSSsoLoginException.class, () -> service.buildSpJwksJson("secret-only"));
+    assertEquals(ErrorCode.CONFIG_ERROR, certless.getErrorCode());
+  }
+
   private PSSsoLoginStart start() throws PSSsoLoginException {
     return service.startLogin("corp", REDIRECT_URI, "/cm/app/", "en-us");
   }

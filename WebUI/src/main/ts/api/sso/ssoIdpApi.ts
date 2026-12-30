@@ -565,3 +565,95 @@ export async function refreshSamlMetadata(
     rethrowIfForbidden(err);
   }
 }
+
+/**
+ * GET /sso/idp-configs/{id}/sp-jwks — public SP JWKS document (#9512): the JWKS built from the
+ * stored SP signing certificate only (never the write-only private key), Admin only on this
+ * surface. Returns the document text (pretty-printed when the client parsed it as JSON).
+ */
+export async function fetchSsoSpJwks(id: string): Promise<string> {
+  try {
+    const raw = await get<unknown>(PATHS.ssoIdpSpJwks(id));
+    if (typeof raw === "string" && raw.trim().length > 0) {
+      return raw;
+    }
+    if (raw != null && typeof raw === "object") {
+      return `${JSON.stringify(raw, null, 2)}\n`;
+    }
+    throw new Error("SP JWKS download returned no document");
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * GET /sso/idp-configs/{id}/sp-signing-certificate — downloadable PEM form of the stored SP
+ * signing certificate (#9512), Admin only.
+ */
+export async function fetchSsoSpSigningCertificatePem(
+  id: string,
+): Promise<string> {
+  try {
+    const raw = await get<unknown>(PATHS.ssoIdpSpSigningCertificate(id));
+    if (typeof raw === "string" && raw.trim().length > 0) {
+      return raw.endsWith("\n") ? raw : `${raw}\n`;
+    }
+    throw new Error("SP signing certificate download returned no certificate");
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * Trigger a browser download of text content (mirrors the audit-log export helper): prefers an
+ * object URL and falls back to a data URI; revocation is deferred so Firefox can start the
+ * download. No-op outside a DOM runtime.
+ */
+function triggerTextDownload(content: string, mime: string, filename: string): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const blob = new Blob([content], { type: mime });
+  let href: string;
+  let objectUrl: string | null = null;
+  if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    objectUrl = URL.createObjectURL(blob);
+    href = objectUrl;
+  } else {
+    href = `data:${mime},${encodeURIComponent(content)}`;
+  }
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  if (objectUrl && typeof URL.revokeObjectURL === "function") {
+    const toRevoke = objectUrl;
+    globalThis.setTimeout(() => {
+      URL.revokeObjectURL(toRevoke);
+    }, 1000);
+  }
+}
+
+/** Download the SP JWKS document as {@code sp-jwks-{id}.json} (#9512). */
+export async function downloadSsoSpJwks(id: string): Promise<void> {
+  const content = await fetchSsoSpJwks(id);
+  triggerTextDownload(
+    content,
+    "application/json;charset=utf-8",
+    `sp-jwks-${id}.json`,
+  );
+}
+
+/** Download the SP signing certificate as {@code sp-signing-certificate-{id}.pem} (#9512). */
+export async function downloadSsoSpSigningCertificate(id: string): Promise<void> {
+  const content = await fetchSsoSpSigningCertificatePem(id);
+  triggerTextDownload(
+    content,
+    "application/x-pem-file;charset=utf-8",
+    `sp-signing-certificate-${id}.pem`,
+  );
+}

@@ -497,6 +497,75 @@ class SsoIdpConfigAdaptorTest {
     assertTrue(adaptor.testConfig("okta").getValid());
   }
 
+  // ------------------------------------------------ SP JWKS / certificate publication (#9512)
+
+  @Test
+  void spJwksAndPemPublishFromSavedOidcSigningCertificateOnly() throws Exception {
+    var material = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig create = oidcBody();
+    create.setClientSecret(null);
+    create.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    create.setSigningCertificate(material.certificatePem());
+    create.setSigningPrivateKey(material.privateKeyPkcs8Pem());
+    adaptor.saveConfig("okta", create);
+
+    String jwks = adaptor.getSpJwks("okta");
+    assertNotNull(jwks);
+    assertTrue(jwks.contains("\"kty\":\"RSA\""), jwks);
+    assertTrue(jwks.contains("\"kid\""), jwks);
+    // The write-only private key must never appear in the published document.
+    assertFalse(jwks.contains(material.privateKeyPkcs8Pem()));
+    assertFalse(jwks.contains("\"d\""), jwks);
+
+    String pem = adaptor.getSpSigningCertificatePem("okta");
+    assertNotNull(pem);
+    assertTrue(pem.startsWith("-----BEGIN CERTIFICATE-----\n"), pem);
+    assertTrue(pem.endsWith("-----END CERTIFICATE-----\n"), pem);
+    assertFalse(pem.contains(material.privateKeyPkcs8Pem()));
+    // The PEM round-trips to the stored certificate.
+    assertEquals(
+        SsoSpJwksPublisher.buildCertificatePem(material.certificatePem()),
+        SsoSpJwksPublisher.buildCertificatePem(pem));
+  }
+
+  @Test
+  void spPublicationRejectsSamlMissingAndCertlessProviders() {
+    adaptor.saveConfig("adfs", samlBody());
+    adaptor.saveConfig("plain", oidcBody());
+
+    IllegalArgumentException samlEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.getSpJwks("adfs"));
+    assertTrue(samlEx.getMessage().contains("OIDC"), samlEx.getMessage());
+    assertThrows(IllegalArgumentException.class, () -> adaptor.getSpSigningCertificatePem("adfs"));
+
+    IllegalArgumentException certlessEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.getSpJwks("plain"));
+    assertTrue(certlessEx.getMessage().contains("signing certificate"), certlessEx.getMessage());
+    assertThrows(IllegalArgumentException.class, () -> adaptor.getSpSigningCertificatePem("plain"));
+
+    assertNull(adaptor.getSpJwks("missing"));
+    assertNull(adaptor.getSpSigningCertificatePem("missing"));
+  }
+
+  @Test
+  void spPublicationRequiresAdmin() throws Exception {
+    var material = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig create = oidcBody();
+    create.setSigningCertificate(material.certificatePem());
+    create.setSigningPrivateKey(material.privateKeyPkcs8Pem());
+    adaptor.saveConfig("okta", create);
+
+    SsoIdpConfigAdaptor nonAdmin =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> false, FAKE_CIPHER);
+    WebApplicationException jwksEx =
+        assertThrows(WebApplicationException.class, () -> nonAdmin.getSpJwks("okta"));
+    assertEquals(403, jwksEx.getResponse().getStatus());
+    WebApplicationException pemEx =
+        assertThrows(
+            WebApplicationException.class, () -> nonAdmin.getSpSigningCertificatePem("okta"));
+    assertEquals(403, pemEx.getResponse().getStatus());
+  }
+
   // ------------------------------------------------ SAML protocol options & staged pairs (#9317)
 
   @Test

@@ -39,6 +39,8 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
     testSsoIdpConfigLive: vi.fn(),
     importSamlMetadata: vi.fn(),
     refreshSamlMetadata: vi.fn(),
+    downloadSsoSpJwks: vi.fn(),
+    downloadSsoSpSigningCertificate: vi.fn(),
   };
 });
 
@@ -1195,6 +1197,47 @@ describe("SsoIdpSection", () => {
       target: { value: "private_key_jwt" },
     });
     expect(screen.queryByTestId("sso-idp-signing-clear")).toBeNull();
+  });
+
+  it("offers SP JWKS URL and downloads for an edited OIDC provider with a signing certificate (#9512)", async () => {
+    vi.mocked(api.downloadSsoSpJwks).mockResolvedValue(undefined);
+    vi.mocked(api.downloadSsoSpSigningCertificate).mockResolvedValue(undefined);
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "private_key_jwt",
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    const urlInput = screen.getByTestId("sso-idp-sp-jwks-url") as HTMLInputElement;
+    expect(urlInput.value).toContain("/auth/sso/okta/jwks");
+    expect(screen.getByTestId("sso-idp-sp-publication-hint")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-sp-jwks-copy")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("sso-idp-sp-jwks-download"));
+    await waitFor(() => expect(api.downloadSsoSpJwks).toHaveBeenCalledWith("okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-sp-cert-download"));
+    await waitFor(() =>
+      expect(api.downloadSsoSpSigningCertificate).toHaveBeenCalledWith("okta"),
+    );
+
+    // Ticking clear hides the publication affordance (the pair is about to be removed).
+    fireEvent.click(screen.getByTestId("sso-idp-signing-clear"));
+    expect(screen.queryByTestId("sso-idp-sp-jwks-download")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-sp-jwks-url")).toBeNull();
+  });
+
+  it("hides SP publication artifacts without a stored signing certificate (#9512)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    expect(screen.queryByTestId("sso-idp-sp-jwks-download")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-sp-cert-download")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-sp-jwks-url")).toBeNull();
   });
 
   it("imports IdP metadata XML and repopulates the edited form (#9193)", async () => {

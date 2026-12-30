@@ -1352,6 +1352,64 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     }
   }
 
+  /**
+   * Public SP JWKS document for one stored OIDC provider (#9512): the JWKS built from the stored
+   * {@code signingCertificate} only (never the write-only private key), for IdP {@code
+   * private_key_jwt} registration. Admin-only like every other {@code /sso/idp-configs} read; the
+   * same document is served without sign-in at {@code GET /auth/sso/{id}/jwks} by {@link
+   * SsoOidcLoginService#buildSpJwksJson(String)}.
+   *
+   * @return JWKS JSON, or {@code null} when no provider with that id is stored
+   * @throws IllegalArgumentException non-OIDC provider, invalid id, or no usable signing
+   *     certificate configured (HTTP 400)
+   */
+  @Override
+  public String getSpJwks(String id) {
+    requireAdmin(ADMIN_REQUIRED_JWKS);
+    String key = normalizeId(id);
+    StoredIdp stored = readRegistry().get(key);
+    if (stored == null) {
+      return null;
+    }
+    requireSpPublicationOidcProvider(stored);
+    return SsoSpJwksPublisher.buildJwksJson(requireSigningCertificate(stored));
+  }
+
+  /**
+   * Downloadable PEM form of one stored OIDC provider's SP signing certificate (#9512), built
+   * from the stored {@code signingCertificate} only. Admin-only.
+   *
+   * @return PEM text, or {@code null} when no provider with that id is stored
+   * @throws IllegalArgumentException non-OIDC provider, invalid id, or no usable signing
+   *     certificate configured (HTTP 400)
+   */
+  @Override
+  public String getSpSigningCertificatePem(String id) {
+    requireAdmin(ADMIN_REQUIRED_JWKS);
+    String key = normalizeId(id);
+    StoredIdp stored = readRegistry().get(key);
+    if (stored == null) {
+      return null;
+    }
+    requireSpPublicationOidcProvider(stored);
+    return SsoSpJwksPublisher.buildCertificatePem(requireSigningCertificate(stored));
+  }
+
+  private static void requireSpPublicationOidcProvider(StoredIdp stored) {
+    if (stored.type() != SsoProviderType.OIDC) {
+      throw new IllegalArgumentException(
+          "SP JWKS publication is only available for OIDC providers");
+    }
+  }
+
+  private static String requireSigningCertificate(StoredIdp stored) {
+    if (StringUtils.isBlank(stored.signingCertificate())) {
+      throw new IllegalArgumentException(
+          "No SP signing certificate is configured for this provider");
+    }
+    return stored.signingCertificate();
+  }
+
   private SsoJwksDiagnostics buildJwksDiagnostics(
       String key, StoredIdp stored, String jwksUri, List<String> messages) {
     SsoOidcJwksCache.Diagnostics snap =

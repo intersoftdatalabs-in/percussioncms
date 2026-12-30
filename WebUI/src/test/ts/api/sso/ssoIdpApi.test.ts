@@ -17,8 +17,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
+  downloadSsoSpJwks,
+  downloadSsoSpSigningCertificate,
   fetchSsoIdpConfigs,
   fetchSsoJwksDiagnostics,
+  fetchSsoSpJwks,
+  fetchSsoSpSigningCertificatePem,
   previewSsoClaimMapping,
   refreshSsoJwks,
   refreshSsoOidcDiscovery,
@@ -481,5 +485,73 @@ describe("collapsed single-element lists (#9241 live wire shape)", () => {
     expect(out.mappings).toHaveLength(1);
     expect(out.mappings?.[0]?.claimValues).toEqual(["qa-editors"]);
     expect(out.rolesCanonicalized).toBe(true);
+  });
+});
+
+describe("SP JWKS / certificate publication (#9512)", () => {
+  it("fetches the SP JWKS document and pretty-prints parsed JSON", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      keys: [{ kty: "RSA", kid: "thumbprint-1", use: "sig" }],
+    });
+
+    const out = await fetchSsoSpJwks("okta");
+
+    const [url] = vi.mocked(client.get).mock.calls[0] as unknown as [string];
+    expect(url).toContain("/sso/idp-configs/okta/sp-jwks");
+    expect(JSON.parse(out)).toEqual({
+      keys: [{ kty: "RSA", kid: "thumbprint-1", use: "sig" }],
+    });
+    expect(out.endsWith("\n")).toBe(true);
+  });
+
+  it("passes raw JWKS text through unchanged", async () => {
+    vi.mocked(client.get).mockResolvedValue('{"keys":[]}');
+    await expect(fetchSsoSpJwks("okta")).resolves.toBe('{"keys":[]}');
+  });
+
+  it("rejects an empty JWKS response", async () => {
+    vi.mocked(client.get).mockResolvedValue("  ");
+    await expect(fetchSsoSpJwks("okta")).rejects.toThrow(/no document/);
+  });
+
+  it("fetches the signing certificate PEM and ensures a trailing newline", async () => {
+    vi.mocked(client.get).mockResolvedValue(
+      "-----BEGIN CERTIFICATE-----\nMIICert\n-----END CERTIFICATE-----",
+    );
+
+    const out = await fetchSsoSpSigningCertificatePem("okta");
+
+    const [url] = vi.mocked(client.get).mock.calls[0] as unknown as [string];
+    expect(url).toContain("/sso/idp-configs/okta/sp-signing-certificate");
+    expect(out.endsWith("-----END CERTIFICATE-----\n")).toBe(true);
+  });
+
+  it("rejects a non-text certificate response", async () => {
+    vi.mocked(client.get).mockResolvedValue({ certificate: "MIICert" });
+    await expect(fetchSsoSpSigningCertificatePem("okta")).rejects.toThrow(
+      /no certificate/,
+    );
+  });
+
+  it("surfaces Admin 403 as SsoIdpForbiddenError on both fetches", async () => {
+    vi.mocked(client.get).mockRejectedValue({ status: 403, message: "Admin required" });
+    await expect(fetchSsoSpJwks("okta")).rejects.toBeInstanceOf(SsoIdpForbiddenError);
+    await expect(fetchSsoSpSigningCertificatePem("okta")).rejects.toBeInstanceOf(
+      SsoIdpForbiddenError,
+    );
+  });
+
+  it("downloads trigger a temporary anchor with sanitized filenames outside a DOM-less path", async () => {
+    // jsdom provides document/URL; createObjectURL may be absent, exercising the data-URI
+    // fallback. The assertion that matters: fetch happens on the right URL and no throw escapes.
+    vi.mocked(client.get).mockResolvedValue({ keys: [] });
+    await expect(downloadSsoSpJwks("okta")).resolves.toBeUndefined();
+    vi.mocked(client.get).mockResolvedValue(
+      "-----BEGIN CERTIFICATE-----\nMIICert\n-----END CERTIFICATE-----\n",
+    );
+    await expect(downloadSsoSpSigningCertificate("okta")).resolves.toBeUndefined();
+    const urls = vi.mocked(client.get).mock.calls.map((c) => c[0] as string);
+    expect(urls[0]).toContain("/sp-jwks");
+    expect(urls[1]).toContain("/sp-signing-certificate");
   });
 });

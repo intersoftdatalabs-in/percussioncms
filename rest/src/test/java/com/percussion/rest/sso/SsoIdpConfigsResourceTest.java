@@ -616,4 +616,60 @@ public class SsoIdpConfigsResourceTest {
         assertThrows(WebApplicationException.class, () -> resource.refreshJwks("missing"));
     assertEquals(404, ex.getResponse().getStatus());
   }
+
+  @Test
+  public void getSpJwksDelegatesRawJsonAndMissingIs404() {
+    String jwks = "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"thumbprint-1\",\"use\":\"sig\"}]}";
+    when(adaptor.getSpJwks(eq("okta"))).thenReturn(jwks);
+    when(adaptor.getSpJwks(eq("missing"))).thenReturn(null);
+
+    jakarta.ws.rs.core.Response out = resource.getSpJwks("okta");
+    assertEquals(200, out.getStatus());
+    assertEquals(jwks, out.getEntity());
+    assertTrue(
+        out.getMediaType().toString().contains("application/json"), out.getMediaType().toString());
+    verify(adaptor).getSpJwks(eq("okta"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getSpJwks("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getSpSigningCertificateDelegatesPemWithDownloadDisposition() {
+    String pem = "-----BEGIN CERTIFICATE-----\nMIICert\n-----END CERTIFICATE-----\n";
+    when(adaptor.getSpSigningCertificatePem(eq("okta"))).thenReturn(pem);
+    when(adaptor.getSpSigningCertificatePem(eq("missing"))).thenReturn(null);
+
+    jakarta.ws.rs.core.Response out = resource.getSpSigningCertificate("okta");
+    assertEquals(200, out.getStatus());
+    assertEquals(pem, out.getEntity());
+    assertTrue(
+        out.getMediaType().toString().contains("text/plain"), out.getMediaType().toString());
+    assertEquals(
+        "attachment; filename=\"sp-signing-certificate-okta.pem\"",
+        out.getStringHeaders().getFirst("Content-Disposition"));
+    verify(adaptor).getSpSigningCertificatePem(eq("okta"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.getSpSigningCertificate("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void spPublicationForbiddenAndValidationPreserved() {
+    when(adaptor.getSpJwks(eq("okta")))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    when(adaptor.getSpSigningCertificatePem(eq("adfs")))
+        .thenThrow(new IllegalArgumentException("SP JWKS publication is only available for OIDC providers"));
+
+    WebApplicationException forbidden =
+        assertThrows(WebApplicationException.class, () -> resource.getSpJwks("okta"));
+    assertEquals(403, forbidden.getResponse().getStatus());
+
+    WebApplicationException badRequest =
+        assertThrows(WebApplicationException.class, () -> resource.getSpSigningCertificate("adfs"));
+    assertEquals(400, badRequest.getResponse().getStatus());
+  }
 }

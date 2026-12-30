@@ -613,6 +613,16 @@ export const ADMIN_MSG = {
     "perc.ui.admin.sso@Leave blank to keep the stored private key.",
   SSO_FORM_SIGNING_CLEAR:
     "perc.ui.admin.sso@Clear the SP signing keypair on save",
+  SSO_SP_JWKS_ACTIONS_HINT:
+    "perc.ui.admin.sso@IdP registration artifacts from the saved SP signing certificate (public key material only).",
+  SSO_SP_JWKS_URL_LABEL:
+    "perc.ui.admin.sso@SP JWKS URL (public, for IdP JWKS-URI registration)",
+  SSO_SP_JWKS_DOWNLOAD:
+    "perc.ui.admin.sso@Download SP JWKS (JSON)",
+  SSO_SP_CERT_DOWNLOAD:
+    "perc.ui.admin.sso@Download signing certificate (PEM)",
+  SSO_SP_PUBLICATION_FAILED:
+    "perc.ui.admin.sso@The SP signing certificate download failed.",
   SSO_FORM_ENCRYPTION_CERT: "perc.ui.admin.sso@SP Encryption Certificate",
   SSO_FORM_ENCRYPTION_KEY: "perc.ui.admin.sso@SP Encryption Private Key",
   SSO_FORM_ENCRYPTION_KEY_KEEP:

@@ -291,6 +291,80 @@ public class SsoIdpConfigsResource {
     }
   }
 
+  @GET
+  @Path("/{id}/sp-jwks")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Get the public SP JWKS document for one OIDC provider (#9512)",
+      description =
+          "Admin. The JWKS (RFC 7517) built from the provider's configured SP signing certificate"
+              + " only — public key material ({@code kty}, {@code kid} thumbprint, {@code use},"
+              + " {@code alg}, {@code x5c}/{@code x5t#S256}); the write-only signing private key is"
+              + " never read or included. Lets an IdP register this CMS for RFC 7523"
+              + " {@code private_key_jwt} client authentication by downloaded JWKS file; the same"
+              + " document is served without sign-in at {@code GET /auth/sso/{id}/jwks} for"
+              + " JWKS-URI based registrations. Distinct from {@code GET /{id}/jwks}, which"
+              + " reports the IdP's cached verification keys. OIDC providers only.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "SP JWKS document",
+            content = @Content(schema = @Schema(implementation = Object.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid id, non-OIDC provider, or no signing certificate configured"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response getSpJwks(@PathParam("id") String id) {
+    try {
+      String jwksJson = requireAdaptor().getSpJwks(id);
+      if (jwksJson == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return Response.ok(jwksJson).type(MediaType.APPLICATION_JSON).build();
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @GET
+  @Path("/{id}/sp-signing-certificate")
+  @Produces({MediaType.TEXT_PLAIN})
+  @Operation(
+      summary = "Download the SP signing certificate (PEM) for one OIDC provider (#9512)",
+      description =
+          "Admin. The provider's configured SP signing certificate as a downloadable PEM file"
+              + " ({@code sp-signing-certificate-{id}.pem}), for IdP certificate-upload"
+              + " registration of RFC 7523 {@code private_key_jwt} client authentication. The"
+              + " certificate is public material already returned by {@code GET /{id}}; the"
+              + " write-only signing private key is never included. OIDC providers only.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "SP signing certificate PEM download",
+            content = @Content(schema = @Schema(implementation = String.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid id, non-OIDC provider, or no signing certificate configured"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response getSpSigningCertificate(@PathParam("id") String id) {
+    try {
+      String pem = requireAdaptor().getSpSigningCertificatePem(id);
+      if (pem == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return Response.ok(pem)
+          .type(MediaType.TEXT_PLAIN)
+          .header("Content-Disposition", "attachment; filename=\"sp-signing-certificate-" + id + ".pem\"")
+          .build();
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
   @POST
   @Path("/{id}/discovery/refresh")
   @Produces({MediaType.APPLICATION_JSON})

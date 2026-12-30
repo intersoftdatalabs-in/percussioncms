@@ -99,4 +99,26 @@ public interface IPSSsoOidcLoginService {
    */
   PSSsoLoginResult completeLogin(String providerId, String code, PSSsoLoginState storedState)
       throws PSSsoLoginException;
+
+  /**
+   * Public SP JWKS document for one OIDC provider (#9512, residual of #9361): the JWKS built
+   * from the provider's configured SP signing certificate only (never the write-only private
+   * key), served without sign-in at {@code GET /auth/sso/{providerId}/jwks} so JWKS-URI based
+   * IdP registrations (for example Microsoft Entra ID, Okta, or Keycloak) can register this CMS
+   * for RFC 7523 {@code private_key_jwt} client authentication. Mirrors the SAML SP metadata
+   * publication: the provider need not be enabled for sign-in (registration precedes enablement)
+   * and only public key material is ever returned. Defaults to {@code PROVIDER_UNSUPPORTED} for
+   * back-compat with test fakes; the sitemanage production implementation overrides it.
+   *
+   * @param providerId configured OIDC provider id
+   * @return JWKS JSON text, never {@code null}
+   * @throws PSSsoLoginException {@code PROVIDER_NOT_FOUND} unknown id, {@code
+   *     PROVIDER_UNSUPPORTED} non-OIDC provider, {@code CONFIG_ERROR} no usable signing
+   *     certificate configured
+   */
+  default String buildSpJwksJson(String providerId) throws PSSsoLoginException {
+    throw new PSSsoLoginException(
+        PSSsoLoginException.ErrorCode.PROVIDER_UNSUPPORTED,
+        "SP JWKS publication is not available");
+  }
 }

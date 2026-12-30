@@ -291,6 +291,46 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
     return out;
   }
 
+  /**
+   * Public SP JWKS document (#9512): built from the stored {@code signingCertificate} only —
+   * the login-safe config path ({@link SsoIdpConfigAdaptor#findConfigForLogin(String)}) carries
+   * the public certificate but never secret material, and {@link SsoSpJwksPublisher} reads no
+   * private key. Mirrors SAML SP metadata publication: the provider need not be enabled for
+   * sign-in (IdP registration precedes enablement), so the enabled/issuer/credential completeness
+   * checks of {@code requireUsableOidcProvider} deliberately do not apply here.
+   */
+  @Override
+  public String buildSpJwksJson(String providerId) throws PSSsoLoginException {
+    Optional<SsoIdpConfig> found;
+    try {
+      found = configAdaptor.findConfigForLogin(providerId);
+    } catch (IllegalArgumentException e) {
+      throw new PSSsoLoginException(ErrorCode.PROVIDER_NOT_FOUND, "Invalid provider id", e);
+    } catch (RuntimeException e) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "Identity provider configuration unavailable", e);
+    }
+    SsoIdpConfig cfg = found == null ? null : found.orElse(null);
+    if (cfg == null) {
+      throw new PSSsoLoginException(ErrorCode.PROVIDER_NOT_FOUND, "Identity provider not found");
+    }
+    if (cfg.getType() != SsoProviderType.OIDC) {
+      throw new PSSsoLoginException(
+          ErrorCode.PROVIDER_UNSUPPORTED, "Identity provider is not an OIDC provider");
+    }
+    if (StringUtils.isBlank(cfg.getSigningCertificate())) {
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "No SP signing certificate is configured for this provider");
+    }
+    try {
+      return SsoSpJwksPublisher.buildJwksJson(cfg.getSigningCertificate());
+    } catch (IllegalArgumentException e) {
+      // Malformed certificate / unsupported key type: safe message only, no key material echoed.
+      throw new PSSsoLoginException(
+          ErrorCode.CONFIG_ERROR, "SP signing certificate cannot be published as JWKS", e);
+    }
+  }
+
   /** Linking store (#8981), injected by Spring; {@code null} disables linking/reresolution. */
   @Autowired(required = false)
   public void setAccountLinkService(IPSSsoAccountLinkService accountLinkService) {
