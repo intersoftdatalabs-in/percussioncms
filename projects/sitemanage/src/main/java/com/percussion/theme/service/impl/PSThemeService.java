@@ -34,6 +34,7 @@ import com.percussion.share.service.IPSDataService.PSThemeNotFoundException;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.share.service.exception.PSValidationException;
 import com.percussion.theme.data.PSRegionCSS;
+import com.percussion.theme.data.PSRegionCSSMigration;
 import com.percussion.theme.data.PSRegionCssList;
 import com.percussion.theme.data.PSRichTextCustomStyle;
 import com.percussion.theme.data.PSTheme;
@@ -639,6 +640,110 @@ public class PSThemeService implements IPSThemeService {
         PSPathInjectionGuard.requireUnderBase(tempRoot, safeSessionSegment(getCurrentSessionId()));
     if (sessionDir.exists()) { // codeql[java/path-injection]
       FileUtils.deleteQuietly(sessionDir); // codeql[java/path-injection]
+    }
+  }
+
+  @Override
+  public PSRegionCSSMigration planRegionCSSRename(
+      String theme, Map<String, String> renames, Set<String> ambiguousRemovedIds)
+      throws PSDataServiceException {
+    if (theme == null
+        || theme.isBlank()
+        || ((renames == null || renames.isEmpty())
+            && (ambiguousRemovedIds == null || ambiguousRemovedIds.isEmpty()))) {
+      return PSRegionCSSMigration.unchanged(theme);
+    }
+    File cssFile;
+    try {
+      cssFile = getRegionCssFile(theme);
+    } catch (PSThemeNotFoundException | IllegalArgumentException e) {
+      // No theme folder to migrate (or an invalid theme name): nothing can be orphaned.
+      log.debug("Skipping region CSS rename migration for theme '{}': {}", theme, e.getMessage());
+      return PSRegionCSSMigration.unchanged(theme);
+    }
+    String original;
+    try {
+      original = cssFileService.getContentFromFile(cssFile.getAbsolutePath());
+    } catch (PSThemeNotFoundException e) {
+      throw new DataServiceSaveException(
+          "Failed to read region CSS for theme '" + theme + "' while migrating renamed regions",
+          e);
+    }
+    if (original == null) {
+      return PSRegionCSSMigration.unchanged(theme);
+    }
+    String migrated;
+    try {
+      migrated = cssFileService.rewriteContentForRename(original, renames, ambiguousRemovedIds);
+    } catch (PSRegionCSSFileService.RegionRenameException e) {
+      throw new DataServiceSaveException(
+          "Cannot migrate theme '" + theme + "' region CSS for template region rename: "
+              + e.getMessage(),
+          e);
+    } catch (PSThemeNotFoundException e) {
+      throw new DataServiceSaveException(
+          "Failed to parse region CSS for theme '" + theme + "' while migrating renamed regions",
+          e);
+    }
+    if (migrated == null || migrated.equals(original)) {
+      return PSRegionCSSMigration.unchanged(theme);
+    }
+    return PSRegionCSSMigration.changed(theme, original, migrated);
+  }
+
+  @Override
+  public void applyRegionCSSRename(PSRegionCSSMigration migration) throws PSDataServiceException {
+    if (migration == null || !migration.isChanged()) {
+      return;
+    }
+    var theme = migration.getTheme();
+    File cssFile = requireRegionCssFile(theme);
+    try {
+      cssFileService.writeContent(cssFile.getAbsolutePath(), migration.getMigratedContent());
+    } catch (PSThemeNotFoundException e) {
+      throw new DataServiceSaveException(
+          "Failed to write region CSS for theme '" + theme + "' after template region rename", e);
+    }
+    log.info("Migrated region CSS for theme '{}' after template region rename", theme);
+    clearCachedRegionCssQuietly(theme);
+  }
+
+  @Override
+  public void restoreRegionCSS(PSRegionCSSMigration migration) throws PSDataServiceException {
+    if (migration == null || !migration.isChanged()) {
+      return;
+    }
+    var theme = migration.getTheme();
+    File cssFile = requireRegionCssFile(theme);
+    try {
+      cssFileService.writeContent(cssFile.getAbsolutePath(), migration.getOriginalContent());
+    } catch (PSThemeNotFoundException e) {
+      throw new DataServiceSaveException(
+          "Failed to restore region CSS for theme '" + theme + "' after template region rename",
+          e);
+    }
+    log.info("Restored region CSS for theme '{}' after template region rename rollback", theme);
+    clearCachedRegionCssQuietly(theme);
+  }
+
+  private File requireRegionCssFile(String theme) throws PSDataServiceException {
+    try {
+      return getRegionCssFile(theme);
+    } catch (PSThemeNotFoundException | IllegalArgumentException e) {
+      throw new DataServiceSaveException(
+          "Cannot resolve region CSS file for theme '" + theme + "'", e);
+    }
+  }
+
+  private void clearCachedRegionCssQuietly(String theme) {
+    var tempRoot = getThemesTempRootDirectory();
+    if (tempRoot == null || tempRoot.isBlank()) {
+      return;
+    }
+    try {
+      clearCacheRegionCSS(theme, null);
+    } catch (RuntimeException e) {
+      log.debug("Could not clear cached region CSS after migration: {}", e.getMessage());
     }
   }
 

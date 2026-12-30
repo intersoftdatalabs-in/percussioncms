@@ -20,9 +20,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.share.service.IPSDataService.DataServiceSaveException;
 import com.percussion.theme.data.PSRegionCSS;
+import com.percussion.theme.data.PSRegionCSSMigration;
 import com.percussion.theme.data.PSRegionCssList;
 import com.percussion.theme.data.PSRichTextCustomStyle;
 import com.percussion.theme.data.PSTheme;
@@ -32,6 +35,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -236,5 +241,149 @@ class PSThemeServiceTest {
         Files.readString(themesRoot.resolve("MyTheme").resolve("perc").resolve("perc_region.css"));
     assertNotNull(themeRegionCss);
     assertTrue(themeRegionCss.contains("blue"));
+  }
+
+  private Path regionCssPath(String theme) {
+    return themesRoot.resolve(theme).resolve("perc").resolve("perc_region.css");
+  }
+
+  private String regionCss(PSRegionCSS... regions) {
+    var sb = new StringBuilder();
+    for (var region : regions) {
+      sb.append(region.getAsCSSString());
+    }
+    return sb.toString();
+  }
+
+  private static PSRegionCSS cssRegion(String outer, String name, String property, String value) {
+    var css = new PSRegionCSS(outer, name);
+    css.setProperties(List.of(new PSRegionCSS.Property(property, value)));
+    return css;
+  }
+
+  @Test
+  void planApplyRestoreRegionCSSRenameRoundTrip() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    String original =
+        regionCss(
+            cssRegion("outer", "outer", "color", "red"),
+            cssRegion("outer", "inner", "margin", "0"),
+            cssRegion("other", "other", "padding", "1px"));
+    Files.writeString(regionCssPath("MyTheme"), original);
+
+    PSRegionCSSMigration plan =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("outer", "container", "inner", "body"), Set.of());
+
+    assertTrue(plan.isChanged());
+    assertEquals("MyTheme", plan.getTheme());
+    assertEquals(original, plan.getOriginalContent());
+    assertTrue(plan.getMigratedContent().contains("#container.perc-region {"));
+    assertTrue(
+        plan.getMigratedContent().contains("#container.perc-region #body.perc-region {"));
+    assertTrue(plan.getMigratedContent().contains("#other.perc-region {"));
+    assertFalse(plan.getMigratedContent().contains("#outer.perc-region"));
+    assertEquals(
+        original,
+        Files.readString(regionCssPath("MyTheme")),
+        "planning must not write the region CSS file");
+
+    service.applyRegionCSSRename(plan);
+
+    assertEquals(plan.getMigratedContent(), Files.readString(regionCssPath("MyTheme")));
+
+    service.restoreRegionCSS(plan);
+
+    assertEquals(original, Files.readString(regionCssPath("MyTheme")));
+  }
+
+  @Test
+  void applyRegionCSSRenameInvalidatesCachedSessionCopy() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("MyTheme"),
+        regionCss(cssRegion("outer", "inner", "margin", "0")));
+    String cachedRelative = service.getCachedRegionCSSRelativeURL("MyTheme");
+    Path cached =
+        themesTempRoot.resolve("pssession").resolve("MyTheme").resolve("perc").resolve("perc_region.css");
+    assertTrue(cachedRelative.startsWith("pssession/"));
+    assertTrue(Files.exists(cached));
+
+    PSRegionCSSMigration plan =
+        service.planRegionCSSRename("MyTheme", Map.of("outer", "container"), Set.of());
+    service.applyRegionCSSRename(plan);
+
+    assertFalse(Files.exists(cached), "cached region CSS preview copy must be invalidated");
+    PSRegionCSS migrated = service.getRegionCSS("MyTheme", "tpl", "container", "inner");
+    assertEquals("margin", migrated.getProperties().get(0).getName());
+    assertEquals("0", migrated.getProperties().get(0).getValue());
+  }
+
+  @Test
+  void planRegionCSSRenameReturnsUnchangedWhenNoRuleUsesRenamedRegion() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    String original = regionCss(cssRegion("other", "other", "padding", "1px"));
+    Files.writeString(regionCssPath("MyTheme"), original);
+
+    PSRegionCSSMigration plan =
+        service.planRegionCSSRename("MyTheme", Map.of("outer", "container"), Set.of());
+
+    assertFalse(plan.isChanged());
+    service.applyRegionCSSRename(plan);
+    service.restoreRegionCSS(plan);
+    assertEquals(original, Files.readString(regionCssPath("MyTheme")));
+  }
+
+  @Test
+  void planRegionCSSRenameReturnsUnchangedWhenThemeOrFileMissing() throws Exception {
+    assertFalse(
+        service
+            .planRegionCSSRename("MissingTheme", Map.of("outer", "container"), Set.of())
+            .isChanged());
+    assertFalse(service.planRegionCSSRename("", Map.of("outer", "container"), Set.of()).isChanged());
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.delete(regionCssPath("MyTheme"));
+    assertFalse(
+        service
+            .planRegionCSSRename("MyTheme", Map.of("outer", "container"), Set.of())
+            .isChanged());
+  }
+
+  @Test
+  void planRegionCSSRenameRejectsCollisionBeforeWriting() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    String original =
+        regionCss(
+            cssRegion("outer", "oldInner", "color", "red"),
+            cssRegion("outer", "newInner", "color", "blue"));
+    Files.writeString(regionCssPath("MyTheme"), original);
+
+    var error =
+        assertThrows(
+            DataServiceSaveException.class,
+            () ->
+                service.planRegionCSSRename(
+                    "MyTheme", Map.of("oldInner", "newInner"), Set.of()));
+
+    assertTrue(error.getMessage().contains("MyTheme"), error.getMessage());
+    assertTrue(error.getMessage().contains("collide"), error.getMessage());
+    assertEquals(original, Files.readString(regionCssPath("MyTheme")));
+  }
+
+  @Test
+  void planRegionCSSRenameRejectsAmbiguousRemovedRegionReference() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("MyTheme"),
+        regionCss(cssRegion("outer", "orgeref", "color", "red")));
+
+    var error =
+        assertThrows(
+            DataServiceSaveException.class,
+            () ->
+                service.planRegionCSSRename(
+                    "MyTheme", Map.of(), Set.of("orgeref")));
+
+    assertTrue(error.getMessage().contains("orgeref"), error.getMessage());
   }
 }

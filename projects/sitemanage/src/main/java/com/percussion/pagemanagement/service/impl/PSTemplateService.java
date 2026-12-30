@@ -70,6 +70,8 @@ import com.percussion.share.service.exception.PSSpringValidationException;
 import com.percussion.share.service.exception.PSValidationException;
 import com.percussion.share.validation.PSValidationErrors;
 import com.percussion.sitemanage.service.IPSSiteSectionService;
+import com.percussion.theme.data.PSRegionCSSMigration;
+import com.percussion.theme.service.IPSThemeService;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.utils.types.PSPair;
 import com.percussion.webservices.content.IPSContentDesignWs;
@@ -121,6 +123,7 @@ public class PSTemplateService implements IPSTemplateService {
   private IPSAssemblyService assemblyService;
   private IPSIdMapper idMapper;
   private final IPSContentDesignWs contentDesignWs;
+  private final IPSThemeService themeService;
 
   /**
    * Instance of site section service, this service is not autowired by Spring during the
@@ -147,7 +150,8 @@ public class PSTemplateService implements IPSTemplateService {
       IPSWidgetDao widgetDao,
       IPSAssemblyService assemblyService,
       IPSIdMapper idMapper,
-      IPSContentDesignWs contentDesignWs) {
+      IPSContentDesignWs contentDesignWs,
+      @Lazy IPSThemeService themeService) {
     super();
     this.templateDao = templateDao;
     this.widgetAssetRelationshipService = widgetAssetRelationshipService;
@@ -159,6 +163,7 @@ public class PSTemplateService implements IPSTemplateService {
     this.assemblyService = assemblyService;
     this.idMapper = idMapper;
     this.contentDesignWs = contentDesignWs;
+    this.themeService = themeService;
   }
 
   @Deprecated
@@ -341,18 +346,22 @@ public class PSTemplateService implements IPSTemplateService {
     }
 
     var template = isBlank(object.getId()) ? null : templateDao.find(object.getId());
-    // Issue #9582: detect template region renames against the stored tree and preflight every
-    // affected page (ambiguous pairing, checkout and collision guards) before anything is
-    // written, so an unsafe rename rejects the save with no half-migrated pages behind.
-    var pageRegionMigrations = planRegionRenameMigration(template, object);
+    // Issue #9582/#9584: detect template region renames against the stored tree and preflight
+    // every affected page and the theme's region CSS (ambiguous pairing, checkout and collision
+    // guards) before anything is written, so an unsafe rename rejects the save with no
+    // half-migrated pages or partially rewritten CSS behind.
+    var renameDetection = detectTemplateRegionRenames(template, object);
+    var pageRegionMigrations = planRegionRenameMigration(renameDetection, object);
+    var regionCssMigration = planRegionCssMigration(renameDetection, template, object);
     updateRevision(template, object, incrementRevision);
 
     var savedTemplate = templateDao.save(object, siteId);
 
-    // Migrate page-owned region branches keyed by a renamed template region id in the same save
-    // operation, before the widget-relationship post steps below run. On failure the template and
-    // any already-migrated pages are restored best-effort (see migratePageRegionBranches).
-    migratePageRegionBranches(pageRegionMigrations, template, object, siteId);
+    // Migrate page-owned region branches keyed by a renamed template region id and the theme's
+    // region CSS rules keyed by the old id in the same save operation, before the
+    // widget-relationship post steps below run. On failure the template, theme CSS and any
+    // already-migrated pages are restored best-effort (see migrateRegionRenames).
+    migrateRegionRenames(regionCssMigration, pageRegionMigrations, template, object, siteId);
 
     var id = savedTemplate.getId();
 
@@ -394,6 +403,49 @@ public class PSTemplateService implements IPSTemplateService {
     }
   }
 
+  /** Detects template region renames between the stored template and the one being saved. */
+  private PSRegionRenameUtils.RenameDetection detectTemplateRegionRenames(
+      PSTemplate storedTemplate, PSTemplate toSave) {
+    if (storedTemplate == null || toSave == null) {
+      return null;
+    }
+    return PSRegionRenameUtils.detectRegionRenames(
+        storedTemplate.getRegionTree(), toSave.getRegionTree());
+  }
+
+  /**
+   * Plans the theme region CSS migration for a template save that renames regions (issue #9584).
+   * The theme whose persisted {@code perc-region.css} rules styled the stored template owns the
+   * rules keyed by the old region ids, so it is migrated even if the save also switches themes.
+   * Returns {@code null} when there are no renames/ambiguities, no theme to migrate, or no theme
+   * service (unit-test constructions). Throws before the template is written when the CSS cannot
+   * be migrated safely.
+   */
+  private PSRegionCSSMigration planRegionCssMigration(
+      PSRegionRenameUtils.RenameDetection detection, PSTemplate storedTemplate, PSTemplate toSave)
+      throws PSDataServiceException {
+    if (detection == null || !detection.hasRenamesOrAmbiguous() || themeService == null) {
+      return null;
+    }
+    var theme = resolveThemeForRegionCssMigration(storedTemplate, toSave);
+    if (isBlank(theme)) {
+      return null;
+    }
+    return themeService.planRegionCSSRename(
+        theme, detection.getRenames(), detection.getAmbiguousRemovedIds());
+  }
+
+  private static String resolveThemeForRegionCssMigration(
+      PSTemplate storedTemplate, PSTemplate toSave) {
+    if (storedTemplate != null && isNotBlank(storedTemplate.getTheme())) {
+      return storedTemplate.getTheme();
+    }
+    if (toSave != null && isNotBlank(toSave.getTheme())) {
+      return toSave.getTheme();
+    }
+    return null;
+  }
+
   /**
    * Detects template region renames between the stored template and the one being saved and, for
    * every page using the template in a recent revision, plans the page-branch migration. All pages
@@ -407,14 +459,9 @@ public class PSTemplateService implements IPSTemplateService {
    * @return the planned page migrations, possibly empty; never {@code null}.
    */
   private List<PlannedPageMigration> planRegionRenameMigration(
-      PSTemplate storedTemplate, PSTemplate toSave) throws PSDataServiceException {
-    if (storedTemplate == null || toSave == null) {
-      return List.of();
-    }
-    var detection =
-        PSRegionRenameUtils.detectRegionRenames(
-            storedTemplate.getRegionTree(), toSave.getRegionTree());
-    if (!detection.hasRenamesOrAmbiguous()) {
+      PSRegionRenameUtils.RenameDetection detection, PSTemplate toSave)
+      throws PSDataServiceException {
+    if (detection == null || !detection.hasRenamesOrAmbiguous() || toSave == null) {
       return List.of();
     }
     var templateId = toSave.getId();
@@ -557,25 +604,37 @@ public class PSTemplateService implements IPSTemplateService {
   }
 
   /**
-   * Persists the planned page-branch migrations after the template itself was saved. If a page save
-   * fails part-way through, the stored template and every already-migrated page are restored
+   * Persists the planned theme region CSS and page-branch migrations after the template itself was
+   * saved (issues #9582, #9584). If applying the region CSS or saving a page fails part-way through,
+   * the stored template, the theme region CSS and every already-migrated page are restored
    * best-effort from their pre-save snapshots and the failure is reported — the save never leaves a
-   * renamed template behind pages still keyed by the old region ids without attempting to undo
-   * (issue #9582). Content-item saves are not a single database transaction in this codebase, so
-   * compensation (after full preflight of every page) is the strongest atomicity available here.
+   * renamed template behind pages or theme CSS still keyed by the old region ids without attempting
+   * to undo. Content-item saves are not a single database transaction in this codebase, so
+   * compensation (after full preflight of every page and the CSS content) is the strongest
+   * atomicity available here.
    */
-  private void migratePageRegionBranches(
+  private void migrateRegionRenames(
+      PSRegionCSSMigration cssMigration,
       List<PlannedPageMigration> planned,
       PSTemplate storedTemplate,
       PSTemplate savedTemplate,
       String siteId)
       throws PSDataServiceException {
-    if (planned == null || planned.isEmpty()) {
+    var cssChanged = cssMigration != null && cssMigration.isChanged();
+    var pages = planned == null ? List.<PlannedPageMigration>of() : planned;
+    if (!cssChanged && pages.isEmpty()) {
       return;
     }
     var migrated = new ArrayList<PlannedPageMigration>();
     try {
-      for (var migration : planned) {
+      if (cssChanged) {
+        themeService.applyRegionCSSRename(cssMigration);
+        log.info(
+            "Migrated region CSS for theme {} after template {} region rename",
+            cssMigration.getTheme(),
+            savedTemplate.getId());
+      }
+      for (var migration : pages) {
         pageDao.save(migration.page);
         migrated.add(migration);
         log.info(
@@ -585,14 +644,31 @@ public class PSTemplateService implements IPSTemplateService {
             migration.renames);
       }
     } catch (Exception e) {
+      if (cssChanged) {
+        restoreRegionCssQuietly(cssMigration);
+      }
       compensateRegionRenameMigration(migrated, storedTemplate, siteId, e);
       throw new DataServiceSaveException(
-          "Failed to migrate page region branches for template '"
+          "Failed to migrate region rename changes for template '"
               + StringUtils.defaultString(savedTemplate.getName(), savedTemplate.getId())
-              + "' after its regions were renamed. The template and any already-migrated pages were"
-              + " restored on a best-effort basis; see the server log for compensation failures."
-              + " Resolve the cause and save the template again.",
+              + "' after its regions were renamed. The template"
+              + (cssChanged ? ", theme region CSS," : "")
+              + " and any already-migrated pages were restored on a best-effort basis; see the"
+              + " server log for compensation failures. Resolve the cause and save the template"
+              + " again.",
           e);
+    }
+  }
+
+  private void restoreRegionCssQuietly(PSRegionCSSMigration cssMigration) {
+    try {
+      themeService.restoreRegionCSS(cssMigration);
+    } catch (Exception restoreError) {
+      log.error(
+          "Failed to restore region CSS for theme {} after region rename migration failure: {}",
+          cssMigration.getTheme(),
+          PSExceptionUtils.getMessageForLog(restoreError));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(restoreError));
     }
   }
 

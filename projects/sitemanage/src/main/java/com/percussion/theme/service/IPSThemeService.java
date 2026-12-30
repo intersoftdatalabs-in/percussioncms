@@ -26,11 +26,14 @@ import com.percussion.share.service.IPSReadOnlyDataService;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.share.service.exception.PSValidationException;
 import com.percussion.theme.data.PSRegionCSS;
+import com.percussion.theme.data.PSRegionCSSMigration;
 import com.percussion.theme.data.PSRegionCssList;
 import com.percussion.theme.data.PSRichTextCustomStyle;
 import com.percussion.theme.data.PSTheme;
 import com.percussion.theme.data.PSThemeSummary;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Finds theme information.
@@ -176,6 +179,45 @@ public interface IPSThemeService
    * @param templatename the template name, not blank
    */
   public void clearCacheRegionCSS(String theme, String templatename);
+
+  /**
+   * Plans the migration of the theme's persisted region CSS file for a template region rename
+   * (issue #9584) without writing anything. Rules whose outer or region id was renamed are
+   * rewritten to the new ids (including descendant rules under a renamed outer region); unrelated
+   * rules are preserved and the plan is unchanged when no rule references a renamed region, when
+   * the theme folder or region CSS file does not exist, or when {@code theme} is blank.
+   *
+   * @param theme the theme name, may be blank.
+   * @param renames old region id to new region id, never {@code null}.
+   * @param ambiguousRemovedIds removed region ids whose rename could not be paired confidently,
+   *     never {@code null}.
+   * @return the migration plan, never {@code null}.
+   * @throws PSDataServiceException when the region CSS cannot be read or parsed safely, references
+   *     an ambiguous removed region, or contains a rule that would collide after the rename.
+   */
+  PSRegionCSSMigration planRegionCSSRename(
+      String theme, Map<String, String> renames, Set<String> ambiguousRemovedIds)
+      throws PSDataServiceException;
+
+  /**
+   * Applies a previously planned region CSS rename migration, rewriting the theme's persisted
+   * region CSS file (and invalidating the current session's cached region CSS preview copy).
+   * A no-op when the plan is {@code null} or has no changes.
+   *
+   * @param migration the plan from {@link #planRegionCSSRename}, may be {@code null}.
+   * @throws PSDataServiceException when the migrated region CSS cannot be written.
+   */
+  void applyRegionCSSRename(PSRegionCSSMigration migration) throws PSDataServiceException;
+
+  /**
+   * Restores the theme's persisted region CSS file to the content captured before the rename,
+   * used to compensate a failed template save. A no-op when the plan is {@code null} or has no
+   * changes.
+   *
+   * @param migration the plan from {@link #planRegionCSSRename}, may be {@code null}.
+   * @throws PSDataServiceException when the original region CSS cannot be written back.
+   */
+  void restoreRegionCSS(PSRegionCSSMigration migration) throws PSDataServiceException;
 
   /**
    * Returns the list of custom styles that are stored in a property file, checks for the file

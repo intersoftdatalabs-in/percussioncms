@@ -40,6 +40,7 @@ import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.share.service.IPSDataService;
 import com.percussion.share.service.IPSIdMapper;
 import com.percussion.share.service.exception.PSBeanValidationException;
+import com.percussion.theme.service.IPSThemeService;
 import com.percussion.webservices.content.IPSContentDesignWs;
 import java.util.List;
 import java.util.Set;
@@ -72,7 +73,8 @@ class PSTemplateServiceValidationTest {
             mock(IPSWidgetDao.class),
             mock(IPSAssemblyService.class),
             mock(IPSIdMapper.class),
-            mock(IPSContentDesignWs.class));
+            mock(IPSContentDesignWs.class),
+            mock(IPSThemeService.class));
   }
 
   private static PSWidgetItem widget(String id, String name) {

@@ -47,12 +47,36 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
 
 public class PSRegionCSSFileService {
+  /**
+   * Region-id charset the layout editor enforces ({@code [A-Za-z][A-Za-z0-9_.-]*}, mirroring
+   * {@code PSRegionRenameUtils}). A rename target outside this charset is never written into a
+   * region CSS selector.
+   */
+  private static final Pattern SAFE_REGION_ID = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]*");
+
+  /**
+   * Signals that a region rename cannot be applied to region CSS rules without orphaning or
+   * colliding styling (issue #9584).
+   */
+  public static class RegionRenameException extends Exception {
+    private static final long serialVersionUID = 1L;
+
+    public RegionRenameException(String message) {
+      super(message);
+    }
+  }
+
   private File themesRoot;
 
   /**
@@ -196,6 +220,138 @@ public class PSRegionCSSFileService {
     }
 
     writeContent(filePath, buffer.toString());
+  }
+
+  /**
+   * Computes the migrated region CSS content for a template region rename (issue #9584).
+   *
+   * <p>Every rule is keyed by its outer and region ids ({@code #outer.perc-region} and {@code
+   * #outer.perc-region #region.perc-region}). Both names are substituted in a single pass through
+   * the rename map, so renaming an outer region also moves every descendant rule keyed by it and
+   * renaming a region together with its outer keeps the pair consistent. Properties and unrelated
+   * region rules are preserved and the rewrite is idempotent. The input content is returned
+   * unchanged (callers must not write the file) when no rule references a renamed region, so no-op
+   * saves and non-rename edits leave the CSS file byte-identical.
+   *
+   * @param content existing region CSS content, not {@code null}.
+   * @param renames old region id to new region id, never {@code null}.
+   * @param ambiguousRemovedIds removed region ids whose rename could not be paired confidently;
+   *     rules referencing them make the migration fail instead of silently orphaning styling.
+   * @return the migrated content, equal to {@code content} when nothing changed.
+   * @throws PSThemeNotFoundException when non-blank {@code content} cannot be parsed as CSS.
+   * @throws RegionRenameException when a rule references an ambiguous removed region, a rename
+   *     target is outside the safe region-id charset, or two rules would map to the same rule.
+   */
+  public String rewriteContentForRename(
+      String content, Map<String, String> renames, Set<String> ambiguousRemovedIds)
+      throws PSThemeNotFoundException, RegionRenameException {
+    if (content == null
+        || ((renames == null || renames.isEmpty())
+            && (ambiguousRemovedIds == null || ambiguousRemovedIds.isEmpty()))) {
+      return content;
+    }
+    var rules = readStrictFromString(content);
+    if (rules.isEmpty()) {
+      return content;
+    }
+    var safeRenames = new LinkedHashMap<String, String>();
+    if (renames != null) {
+      for (var entry : renames.entrySet()) {
+        if (!isSafeRegionId(entry.getValue())) {
+          throw new RegionRenameException(
+              "cannot migrate region CSS for region '"
+                  + entry.getKey()
+                  + "' to unsafe region id '"
+                  + entry.getValue()
+                  + "'");
+        }
+        safeRenames.put(entry.getKey(), entry.getValue());
+      }
+    }
+    var ambiguous = new LinkedHashSet<String>();
+    if (ambiguousRemovedIds != null) {
+      for (var rule : rules) {
+        if (ambiguousRemovedIds.contains(rule.getOuterRegionName())) {
+          ambiguous.add(rule.getOuterRegionName());
+        }
+        if (ambiguousRemovedIds.contains(rule.getRegionName())) {
+          ambiguous.add(rule.getRegionName());
+        }
+      }
+    }
+    if (!ambiguous.isEmpty()) {
+      throw new RegionRenameException(
+          "region CSS references region(s) "
+              + ambiguous
+              + " whose rename cannot be paired confidently with a new region");
+    }
+    var migratedByKey = new LinkedHashMap<String, PSRegionCSS>();
+    var changed = false;
+    for (var rule : rules) {
+      var oldOuter = rule.getOuterRegionName();
+      var oldRegion = rule.getRegionName();
+      var newOuter = safeRenames.getOrDefault(oldOuter, oldOuter);
+      var newRegion = safeRenames.getOrDefault(oldRegion, oldRegion);
+      if (!newOuter.equals(oldOuter) || !newRegion.equals(oldRegion)) {
+        changed = true;
+      }
+      var key = newOuter + "\u0000" + newRegion;
+      if (migratedByKey.containsKey(key)) {
+        throw new RegionRenameException(
+            "region CSS rule for '"
+                + oldOuter
+                + "' / '"
+                + oldRegion
+                + "' would collide with another rule for '"
+                + newOuter
+                + "' / '"
+                + newRegion
+                + "' after the rename");
+      }
+      var migrated = new PSRegionCSS(newOuter, newRegion);
+      var properties = new ArrayList<PSRegionCSS.Property>();
+      for (var property : rule.getProperties()) {
+        properties.add(new PSRegionCSS.Property(property.getName(), property.getValue()));
+      }
+      migrated.setProperties(properties);
+      migratedByKey.put(key, migrated);
+    }
+    if (!changed) {
+      return content;
+    }
+    var migrated = new ArrayList<>(migratedByKey.values());
+    Collections.sort(migrated);
+    var buffer = new StringBuilder();
+    for (var region : migrated) {
+      buffer.append(region.getAsCSSString());
+    }
+    return buffer.toString();
+  }
+
+  private static boolean isSafeRegionId(String regionId) {
+    return regionId != null && SAFE_REGION_ID.matcher(regionId).matches();
+  }
+
+  /**
+   * Parses region rules strictly for rename migration: a non-blank stylesheet that cannot be
+   * parsed fails the migration instead of silently returning no rules (which would orphan styling).
+   */
+  private List<PSRegionCSS> readStrictFromString(String contents) throws PSThemeNotFoundException {
+    var aCSS = CSSReader.readFromString(contents, RX_STANDARD_ENC, ECSSVersion.CSS30);
+    if (aCSS == null) {
+      if (isBlank(contents)) {
+        return new ArrayList<>();
+      }
+      throw new PSThemeNotFoundException("Failed to parse region CSS content");
+    }
+    var regions = new ArrayList<PSRegionCSS>();
+    for (var rule : aCSS.getAllStyleRules()) {
+      var region = getRegionCSS(rule);
+      if (region != null) {
+        regions.add(region);
+      }
+    }
+    return regions;
   }
 
   /**

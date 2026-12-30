@@ -500,13 +500,21 @@ Choose **Edit layout** to open the editor:
   to someone else, when a page already has its own region with the new id, or
   when the rename cannot be told apart from removing one region and adding
   another. The error names the affected pages and regions; check those pages
-  in, remove the colliding page region, or rename the region back, then save
-  again. Region-specific
-  styling stored by region id in the theme's region CSS (`#regionId`
-  selectors) likewise does not follow a rename yet (#9584) — renaming a
-  region (or its outer region) can orphan those rules until they are
-  re-saved under the new id. Coordinate template renames with a review of
-  pages using the template, and re-check region-specific CSS afterwards.
+  in, remove the page region that collides, or rename the region back, then
+  save again. Region-specific styling stored by region id in the theme's
+  region CSS (`#outer.perc-region #region.perc-region` rules in
+  `perc/perc_region.css`) follows the rename in the same save: rules for
+  the renamed region — and every descendant rule keyed by a renamed outer
+  region — are rewritten to the new ids with their properties intact, so
+  the styling keeps applying after save and republish. Unrelated rules stay
+  untouched, and a save that does not rename a region leaves the CSS file
+  unchanged; undo and discard in the editor never touch the CSS file because
+  the rewrite happens only on Save. The save is refused before anything is
+  written if the renamed rules would collide with an existing rule for the
+  new id or if a removed region's styling cannot be paired confidently with
+  its new id. Coordinate template renames with a review of pages using the
+  template, and be aware that templates sharing a theme also share its
+  `perc/perc_region.css` rules.
 - **Region column spans** — every region has a width span of 1 to 12 columns,
   stored in the template markup as an `hspan_1` … `hspan_12` class on the
   region (for example, sidebar regions commonly use `hspan_2` next to a
