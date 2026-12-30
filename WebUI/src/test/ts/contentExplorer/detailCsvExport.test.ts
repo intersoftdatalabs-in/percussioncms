@@ -21,6 +21,8 @@ import {
   csvEscapeCell,
   detailCsvFileName,
   downloadCsvFile,
+  downloadResultCsv,
+  resultCsvFileName,
 } from "../../../main/ts/contentExplorer/detailCsvExport";
 
 describe("csvEscapeCell", () => {
@@ -135,6 +137,63 @@ describe("detailCsvFileName", () => {
     expect(detailCsvFileName(undefined)).toBe("explorer-folder.csv");
     expect(detailCsvFileName("")).toBe("explorer-folder.csv");
     expect(detailCsvFileName("///")).toBe("explorer-folder.csv");
+  });
+});
+
+describe("resultCsvFileName (#9667)", () => {
+  it("uses a stable explorer-<stem>.csv basename", () => {
+    expect(resultCsvFileName("search-results")).toBe(
+      "explorer-search-results.csv",
+    );
+    expect(resultCsvFileName("view-results")).toBe("explorer-view-results.csv");
+  });
+
+  it("sanitizes control chars, quotes, separators, and colons in the stem", () => {
+    expect(resultCsvFileName("a/b")).toBe("explorer-a_b.csv");
+    expect(resultCsvFileName("a\\b")).toBe("explorer-a_b.csv");
+    expect(resultCsvFileName('a"b')).toBe("explorer-a_b.csv");
+    expect(resultCsvFileName("a:b")).toBe("explorer-a_b.csv");
+    expect(resultCsvFileName("a\u0001b")).toBe("explorer-a_b.csv");
+    expect(resultCsvFileName("a\u007fb")).toBe("explorer-a_b.csv");
+  });
+
+  it("trims and falls back for blank or nullish stems", () => {
+    expect(resultCsvFileName("  search-results  ")).toBe(
+      "explorer-search-results.csv",
+    );
+    expect(resultCsvFileName("   ")).toBe("explorer-results.csv");
+    expect(resultCsvFileName("")).toBe("explorer-results.csv");
+    expect(resultCsvFileName(null)).toBe("explorer-results.csv");
+    expect(resultCsvFileName(undefined)).toBe("explorer-results.csv");
+  });
+});
+
+describe("downloadResultCsv (#9667)", () => {
+  it("downloads with the result stem filename", () => {
+    let clicked: HTMLAnchorElement | null = null;
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function (this: HTMLAnchorElement) {
+        clicked = this;
+      });
+    const createObjectURL = vi.fn(() => "blob:result-csv");
+    const realUrl = globalThis.URL;
+    vi.stubGlobal("URL", {
+      createObjectURL,
+      revokeObjectURL: vi.fn(),
+    });
+    try {
+      downloadResultCsv("Title\r\nHome\r\n", "search-results");
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      const anchor = clicked as unknown as HTMLAnchorElement;
+      expect(anchor.getAttribute("download")).toBe(
+        "explorer-search-results.csv",
+      );
+      expect(anchor.getAttribute("href")).toBe("blob:result-csv");
+    } finally {
+      vi.stubGlobal("URL", realUrl);
+      clickSpy.mockRestore();
+    }
   });
 });
 

@@ -24,7 +24,10 @@ import type { PSItemProperties, PSPathItem } from "../api/contentExplorer/types"
 import type { ViewExecuteResult } from "../api/developer/types";
 import { message } from "../i18n/message";
 import { EXPLORER_MSG } from "./messages";
-import { SelectableResultRows } from "./viewSearchResultRows";
+import {
+  ResultCsvExportButton,
+  SelectableResultRows,
+} from "./viewSearchResultRows";
 import { listStyle } from "./styles";
 
 /** Page size sent as execute {@code maxResults} (#4930). */
@@ -148,6 +151,8 @@ export function ViewResultsPanel({
         ? status.retained
         : undefined;
   const startIndex = viewResultsStartIndex(status, shown);
+  const exportRows = shown ? toViewResultRows(shown) : [];
+  const exportDisabled = status.kind === "loading" || exportRows.length === 0;
   return (
     <section
       style={listStyle}
@@ -167,6 +172,13 @@ export function ViewResultsPanel({
       >
         {status.label}
       </header>
+      <ResultCsvExportButton
+        rows={exportRows}
+        disabled={exportDisabled}
+        testId="explorer-view-results-export-csv"
+        fileStem="view-results"
+        style={{ display: "flex", gap: 8, padding: "8px 12px 0" }}
+      />
       <ViewRunBody
         status={status}
         onOpen={onOpen}

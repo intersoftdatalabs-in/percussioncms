@@ -75,21 +75,12 @@ export function buildDetailCsv(
   return lines.join("\r\n") + "\r\n";
 }
 
-/**
- * Basename for the download, derived from the open folder's leaf
- * segment: control chars, quotes, and path separators become
- * underscores (never a filesystem path join). A blank or missing path
- * falls back to {@code explorer-folder.csv}. Pure so Vitest can drive
- * it without rendering.
- */
-export function detailCsvFileName(folderPath: string | null | undefined): string {
-  const raw = folderPath == null ? "" : String(folderPath);
-  const segments = raw.split(/[\\/]/).filter((part) => part.length > 0);
-  const leaf = segments.length > 0 ? segments[segments.length - 1] : "";
+/** Sanitize one filename stem: control chars, quotes, and path separators become underscores. */
+function sanitizeCsvBaseName(raw: string): string {
   let base = "";
-  for (let i = 0; i < leaf.length; i++) {
-    const c = leaf.charAt(i);
-    const code = leaf.charCodeAt(i);
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charAt(i);
+    const code = raw.charCodeAt(i);
     if (
       code <= 31 ||
       code === 127 ||
@@ -103,9 +94,39 @@ export function detailCsvFileName(folderPath: string | null | undefined): string
       base += c;
     }
   }
-  base = base.trim();
+  return base.trim();
+}
+
+/**
+ * Basename for the download, derived from the open folder's leaf
+ * segment: control chars, quotes, and path separators become
+ * underscores (never a filesystem path join). A blank or missing path
+ * falls back to {@code explorer-folder.csv}. Pure so Vitest can drive
+ * it without rendering.
+ */
+export function detailCsvFileName(folderPath: string | null | undefined): string {
+  const raw = folderPath == null ? "" : String(folderPath);
+  const segments = raw.split(/[\\/]/).filter((part) => part.length > 0);
+  const leaf = segments.length > 0 ? segments[segments.length - 1] : "";
+  let base = sanitizeCsvBaseName(leaf);
   if (!base) {
     base = "folder";
+  }
+  return `explorer-${base}.csv`;
+}
+
+/**
+ * Basename for a search / view result-set export (#9667). Callers pass a
+ * stable stem such as {@code search-results} or {@code view-results};
+ * control chars, quotes, and path separators become underscores. A blank
+ * or missing stem falls back to {@code explorer-results.csv}. Pure so
+ * Vitest can drive it without rendering.
+ */
+export function resultCsvFileName(stem: string | null | undefined): string {
+  const raw = stem == null ? "" : String(stem);
+  let base = sanitizeCsvBaseName(raw);
+  if (!base) {
+    base = "results";
   }
   return `explorer-${base}.csv`;
 }
@@ -116,11 +137,10 @@ export function detailCsvFileName(folderPath: string | null | undefined): string
  * falls back to a data URI; revocation is deferred so Firefox can
  * start the download. No-op outside a DOM runtime.
  */
-export function downloadCsvFile(csv: string, folderPath: string): void {
+function downloadCsvDocument(csv: string, name: string): void {
   if (typeof document === "undefined") {
     return;
   }
-  const name = detailCsvFileName(folderPath);
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
   let href = `data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`;
   let objectUrl: string | null = null;
@@ -142,4 +162,16 @@ export function downloadCsvFile(csv: string, folderPath: string): void {
       URL.revokeObjectURL(toRevoke);
     }, 1000);
   }
+}
+
+export function downloadCsvFile(csv: string, folderPath: string): void {
+  downloadCsvDocument(csv, detailCsvFileName(folderPath));
+}
+
+/**
+ * Trigger a client-side download for a search / view result export
+ * (#9667) whose filename is {@code explorer-<stem>.csv}.
+ */
+export function downloadResultCsv(csv: string, stem: string): void {
+  downloadCsvDocument(csv, resultCsvFileName(stem));
 }

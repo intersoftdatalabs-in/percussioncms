@@ -75,7 +75,10 @@ import {
 } from "../architecture/useDialogEscape";
 import { message } from "../i18n/message";
 import { EXPLORER_MSG } from "./messages";
-import { SelectableResultRows } from "./viewSearchResultRows";
+import {
+  ResultCsvExportButton,
+  SelectableResultRows,
+} from "./viewSearchResultRows";
 import { toRepositorySearchFolderPath } from "./folderPath";
 import { searchQueryContainsNul } from "./searchQuery";
 
@@ -2719,6 +2722,17 @@ function SaveSearchDialog(props: {
   );
 }
 
+/** Rows currently on screen for the search CSV export (#9667). */
+function searchStatusExportRows(status: Status): PSItemProperties[] {
+  if (status.kind === "ready") {
+    return status.results.children;
+  }
+  if (status.kind === "error" && status.retained) {
+    return status.retained.children;
+  }
+  return [];
+}
+
 function SearchStatusView(props: {
   status: Status;
   /**
@@ -2776,23 +2790,39 @@ function SearchStatusView(props: {
     onNextPage,
     onPreviousPage,
   } = props;
+  const exportRows = searchStatusExportRows(status);
+  const exportDisabled = status.kind === "loading" || exportRows.length === 0;
+  const exportToolbar = (
+    <ResultCsvExportButton
+      rows={exportRows}
+      disabled={exportDisabled}
+      testId="search-panel-export-csv"
+      fileStem="search-results"
+    />
+  );
   if (status.kind === "loading") {
     return (
-      <p
-        role="status"
-        aria-live="polite"
-        data-testid="search-panel-loading"
-        style={{ marginTop: 8 }}
-      >
-        {message(EXPLORER_MSG.SEARCH_LOADING)}
-      </p>
+      <>
+        {exportToolbar}
+        <p
+          role="status"
+          aria-live="polite"
+          data-testid="search-panel-loading"
+          style={{ marginTop: 8 }}
+        >
+          {message(EXPLORER_MSG.SEARCH_LOADING)}
+        </p>
+      </>
     );
   }
   if (status.kind === "invalid") {
     return (
-      <div role="alert" style={{ color: "#a00", marginTop: 8 }}>
-        <p data-testid="search-panel-query-error">{status.message}</p>
-      </div>
+      <>
+        {exportToolbar}
+        <div role="alert" style={{ color: "#a00", marginTop: 8 }}>
+          <p data-testid="search-panel-query-error">{status.message}</p>
+        </div>
+      </>
     );
   }
   if (status.kind === "error") {
@@ -2801,6 +2831,7 @@ function SearchStatusView(props: {
       retained != null && retained.children.length > 0;
     return (
       <>
+        {exportToolbar}
         <div role="alert" style={{ color: "#a00", marginTop: 8 }}>
           <p data-testid="search-panel-error">
             {message(EXPLORER_MSG.SEARCH_ERROR)}: {status.message}
@@ -2837,6 +2868,7 @@ function SearchStatusView(props: {
       // itself when neither direction applies.
       return (
         <>
+          {exportToolbar}
           <p
             role="status"
             aria-live="polite"
@@ -2857,6 +2889,7 @@ function SearchStatusView(props: {
     }
     return (
       <>
+        {exportToolbar}
         <SearchResultRows
           query={status.query}
           results={status.results}
