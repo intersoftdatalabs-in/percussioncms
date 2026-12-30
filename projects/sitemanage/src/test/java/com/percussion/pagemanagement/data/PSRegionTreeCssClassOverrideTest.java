@@ -130,6 +130,14 @@ class PSRegionTreeCssClassOverrideTest {
     assertEquals(
         "<div id=\"content\" class=\"landing\"><div class=\"inner\">",
         PSRegionTreeUtils.applyRegionCssClassOverride(startTag, "content", "landing"));
+    assertEquals(
+        "<div id=\"content\" class=\"perc-region landing hero\">",
+        PSRegionTreeUtils.applyRegionCssClassOverride(
+            "<div id=\"content\" class=perc-region>", "content", "landing hero"));
+    assertEquals(
+        "<div id=\"content\" class=\"landing\">",
+        PSRegionTreeUtils.applyRegionCssClassOverride(
+            "<div id=\"content\" class=\"\">", "content", "landing"));
 
     // A region id without matching id attribute falls back to the first start tag.
     assertEquals(

@@ -229,7 +229,7 @@ public class PSRegionTreeUtils {
 
   private static List<String> newClassTokens(String cssClass, String existingClassValue) {
     Set<String> existingTokens = new LinkedHashSet<>();
-    if (existingClassValue != null) {
+    if (StringUtils.isNotBlank(existingClassValue)) {
       Collections.addAll(existingTokens, existingClassValue.trim().split("\\s+"));
     }
     List<String> additions = new ArrayList<>();
@@ -247,9 +247,13 @@ public class PSRegionTreeUtils {
       if (escaped.length() > 0) {
         escaped.append(' ');
       }
-      escaped.append(StringEscapeUtils.escapeHtml4(token).replace("'", "&#39;"));
+      escaped.append(escapeClassValue(token));
     }
     return escaped.toString();
+  }
+
+  private static String escapeClassValue(String value) {
+    return StringEscapeUtils.escapeHtml4(value).replace("'", "&#39;");
   }
 
   private static String replaceClassAttribute(
@@ -262,6 +266,19 @@ public class PSRegionTreeUtils {
           + startTag.substring(classAttr.getEnd());
     }
     var valueSegment = classAttr.getValueSegment();
+    boolean quoted =
+        valueSegment.getBegin() > classAttr.getBegin()
+            && (startTag.charAt(valueSegment.getBegin() - 1) == '"'
+                || startTag.charAt(valueSegment.getBegin() - 1) == '\'');
+    if (!quoted) {
+      String existing = escapeClassValue(StringUtils.defaultString(classAttr.getValue())).trim();
+      String merged = existing.isEmpty() ? escapedAdditions : existing + " " + escapedAdditions;
+      return startTag.substring(0, classAttr.getBegin())
+          + "class=\""
+          + merged
+          + "\""
+          + startTag.substring(classAttr.getEnd());
+    }
     String rawValue = valueSegment.toString();
     boolean needsSeparator =
         !rawValue.isEmpty() && !Character.isWhitespace(rawValue.charAt(rawValue.length() - 1));

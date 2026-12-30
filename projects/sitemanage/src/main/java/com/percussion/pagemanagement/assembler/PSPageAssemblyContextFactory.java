@@ -340,11 +340,28 @@ public class PSPageAssemblyContextFactory {
         || merged.getOriginalRegion() == null) {
       return Collections.emptyMap();
     }
-    PSAbstractRegion region = merged.getOriginalRegion();
-    if (StringUtils.isBlank(region.getRegionId()) || StringUtils.isBlank(region.getCssClass())) {
-      return Collections.emptyMap();
+    Map<String, String> overrides = new LinkedHashMap<>();
+    collectRegionCssClassOverrides(merged.getOriginalRegion(), overrides);
+    return overrides.isEmpty() ? Collections.emptyMap() : overrides;
+  }
+
+  private static void collectRegionCssClassOverrides(
+      PSAbstractRegion region, Map<String, String> overrides) {
+    if (region == null) {
+      return;
     }
-    return Collections.singletonMap(region.getRegionId(), region.getCssClass().trim());
+    if (StringUtils.isNotBlank(region.getRegionId())
+        && StringUtils.isNotBlank(region.getCssClass())) {
+      overrides.put(region.getRegionId(), region.getCssClass().trim());
+    }
+    if (region.getChildren() == null) {
+      return;
+    }
+    for (var child : region.getChildren()) {
+      if (child instanceof PSAbstractRegion childRegion) {
+        collectRegionCssClassOverrides(childRegion, overrides);
+      }
+    }
   }
 
   protected class PSOverridedRegionAssembler implements IPSRegionAssembler {
