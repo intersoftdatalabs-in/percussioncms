@@ -116,6 +116,12 @@ class PSRegionTreeCssClassOverrideTest {
             "<div id=\"content\" class=\"perc-region\">", "content", "x\" onclick=\"evil");
     assertTrue(escaped.contains("class=\"perc-region x&quot; onclick=&quot;evil\""));
     assertFalse(escaped.contains("onclick=\"evil\""));
+
+    String singleQuoted =
+        PSRegionTreeUtils.applyRegionCssClassOverride(
+            "<div id='content' class='perc-region'>", "content", "x' onclick='evil");
+    assertTrue(singleQuoted.contains("class='perc-region x&#39; onclick=&#39;evil'"));
+    assertFalse(singleQuoted.contains("onclick='evil'"));
   }
 
   @Test

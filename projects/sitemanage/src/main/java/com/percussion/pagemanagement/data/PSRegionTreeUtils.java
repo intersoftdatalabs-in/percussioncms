@@ -199,80 +199,94 @@ public class PSRegionTreeUtils {
     if (StringUtils.isBlank(startTag) || StringUtils.isBlank(cssClass)) {
       return startTag;
     }
-    String[] overrideTokens = cssClass.trim().split("\\s+");
-    if (overrideTokens.length == 0) {
-      return startTag;
-    }
-    var source = new Source(startTag);
-    StartTag target = null;
-    for (StartTag tag : source.getAllStartTags()) {
-      if (regionId != null && regionId.equals(tag.getAttributeValue("id"))) {
-        target = tag;
-        break;
-      }
-    }
-    if (target == null) {
-      target = source.getFirstStartTag();
-    }
+    StartTag target = findRegionStartTag(new Source(startTag), regionId);
     if (target == null) {
       return startTag;
     }
     Attribute classAttr = target.getAttributes().get("class");
-    Set<String> existingTokens = new LinkedHashSet<>();
-    if (classAttr != null && classAttr.hasValue()) {
-      String decoded = classAttr.getValue();
-      if (decoded != null) {
-        Collections.addAll(existingTokens, decoded.trim().split("\\s+"));
+    List<String> additions =
+        newClassTokens(
+            cssClass, classAttr != null && classAttr.hasValue() ? classAttr.getValue() : null);
+    if (additions.isEmpty()) {
+      return startTag;
+    }
+    String escapedAdditions = formatEscapedClassTokens(additions);
+    return classAttr == null
+        ? insertClassAttribute(startTag, target, escapedAdditions)
+        : replaceClassAttribute(startTag, classAttr, escapedAdditions);
+  }
+
+  private static StartTag findRegionStartTag(Source source, String regionId) {
+    if (regionId != null) {
+      for (StartTag tag : source.getAllStartTags()) {
+        if (regionId.equals(tag.getAttributeValue("id"))) {
+          return tag;
+        }
       }
     }
+    return source.getFirstStartTag();
+  }
+
+  private static List<String> newClassTokens(String cssClass, String existingClassValue) {
+    Set<String> existingTokens = new LinkedHashSet<>();
+    if (existingClassValue != null) {
+      Collections.addAll(existingTokens, existingClassValue.trim().split("\\s+"));
+    }
     List<String> additions = new ArrayList<>();
-    for (String token : overrideTokens) {
+    for (String token : cssClass.trim().split("\\s+")) {
       if (!token.isEmpty() && existingTokens.add(token)) {
         additions.add(token);
       }
     }
-    if (additions.isEmpty()) {
-      return startTag;
-    }
-    var escapedAdditions = new StringBuilder();
-    for (String token : additions) {
-      if (escapedAdditions.length() > 0) {
-        escapedAdditions.append(' ');
+    return additions;
+  }
+
+  private static String formatEscapedClassTokens(List<String> tokens) {
+    var escaped = new StringBuilder();
+    for (String token : tokens) {
+      if (escaped.length() > 0) {
+        escaped.append(' ');
       }
-      escapedAdditions.append(StringEscapeUtils.escapeHtml4(token));
+      escaped.append(StringEscapeUtils.escapeHtml4(token).replace("'", "&#39;"));
     }
-    if (classAttr != null) {
-      if (!classAttr.hasValue()) {
-        return startTag.substring(0, classAttr.getBegin())
-            + "class=\""
-            + escapedAdditions
-            + "\""
-            + startTag.substring(classAttr.getEnd());
-      }
-      var valueSegment = classAttr.getValueSegment();
-      String rawValue = valueSegment.toString();
-      String separator = rawValue.isEmpty() || Character.isWhitespace(rawValue.charAt(rawValue.length() - 1))
-          ? ""
-          : " ";
-      return startTag.substring(0, valueSegment.getBegin())
-          + rawValue
-          + separator
-          + escapedAdditions
-          + startTag.substring(valueSegment.getEnd());
-    }
-    int close = target.getEnd();
-    if (close > 0 && close <= startTag.length() && startTag.charAt(close - 1) == '>') {
-      int insertAt = close - 1;
-      if (insertAt > target.getBegin() && startTag.charAt(insertAt - 1) == '/') {
-        insertAt--;
-      }
-      return startTag.substring(0, insertAt)
-          + " class=\""
+    return escaped.toString();
+  }
+
+  private static String replaceClassAttribute(
+      String startTag, Attribute classAttr, String escapedAdditions) {
+    if (!classAttr.hasValue()) {
+      return startTag.substring(0, classAttr.getBegin())
+          + "class=\""
           + escapedAdditions
           + "\""
-          + startTag.substring(insertAt);
+          + startTag.substring(classAttr.getEnd());
     }
-    return startTag;
+    var valueSegment = classAttr.getValueSegment();
+    String rawValue = valueSegment.toString();
+    boolean needsSeparator =
+        !rawValue.isEmpty() && !Character.isWhitespace(rawValue.charAt(rawValue.length() - 1));
+    return startTag.substring(0, valueSegment.getBegin())
+        + rawValue
+        + (needsSeparator ? " " : "")
+        + escapedAdditions
+        + startTag.substring(valueSegment.getEnd());
+  }
+
+  private static String insertClassAttribute(
+      String startTag, StartTag target, String escapedAdditions) {
+    int close = target.getEnd();
+    if (close <= 0 || close > startTag.length() || startTag.charAt(close - 1) != '>') {
+      return startTag;
+    }
+    int insertAt = close - 1;
+    if (insertAt > target.getBegin() && startTag.charAt(insertAt - 1) == '/') {
+      insertAt--;
+    }
+    return startTag.substring(0, insertAt)
+        + " class=\""
+        + escapedAdditions
+        + "\""
+        + startTag.substring(insertAt);
   }
 
   /**
