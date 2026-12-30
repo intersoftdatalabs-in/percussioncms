@@ -1227,28 +1227,9 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     }
 
     // If required state is not set then get current state to return to.
-    String endState = "Draft";
-    String currentState = "Draft"; // PXA This seems mostly for debugging
-    // purposes?
-    if (!newPage) {
-      currentState = getWorkflowState(page);
-    }
+    String endState = resolveEndState(toPage, newPage, page);
 
-    WorkflowInfo wfInfo = toPage.getWorkflow();
-    String state = wfInfo == null ? null : wfInfo.getState();
-    if (StringUtils.isNotEmpty(state)) {
-      endState = state;
-    } else {
-      endState = currentState;
-    }
-
-    if (!newPage && !wfHelper.isCheckedOutToCurrentUser(page.getId())) {
-      try {
-        itemWorkflowService.forceCheckOut(page.getId());
-      } catch (IPSItemWorkflowService.PSItemWorkflowServiceException e) {
-        throw new BackendException(e.getMessage(), e);
-      }
-    }
+    forceCheckoutForUpdate(page, newPage);
 
     UrlParts folderUrl =
         new UrlParts(toPage.getSiteName(), toPage.getFolderPath(), null);
@@ -1259,41 +1240,9 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       page.setLinkTitle(toPage.getName());
     }
 
-    CodeInfo code = toPage.getCode();
-    if (code != null) {
-      String head = code.getHead();
-      if (head != null) {
-        page.setAdditionalHeadContent(head);
-      }
-      String afterStart = code.getAfterStart();
-      if (afterStart != null) {
-        page.setAfterBodyStartContent(afterStart);
-      }
-      String beforeClose = code.getBeforeClose();
-      if (beforeClose != null) {
-        page.setBeforeBodyCloseContent(beforeClose);
-      }
-    }
+    applyCodeInfo(page, toPage);
 
-    SeoInfo seo = toPage.getSeo();
-    if (seo != null) {
-      if (seo.getMetaDescription() != null) {
-        page.setDescription(seo.getMetaDescription());
-      }
-
-      // default title to page name
-      if (seo.getBrowserTitle() != null) {
-        page.setTitle(seo.getBrowserTitle());
-      }
-
-      Boolean hideSearch = seo.getHideSearch();
-      page.setNoindex((hideSearch != null && hideSearch) ? "true" : "false");
-
-      List<String> tags = seo.getTags();
-      if (tags != null) {
-        page.setTags(tags);
-      }
-    }
+    applySeoInfo(page, toPage);
     // default linktitle to name
     if (toPage.getDisplayName() != null) {
       page.setLinkTitle(toPage.getDisplayName());
@@ -1303,25 +1252,8 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       page.setName(toPage.getName());
     }
 
-    String templateName = toPage.getTemplateName();
-
     PSTemplate template = null;
-    String templateId = null;
-
-    if (templateName != null && !templateName.isEmpty()) {
-      templateId =
-          idMapper.getString(
-              templateService.findUserTemplateIdByName(
-                  templateName, toPage.getSiteName()));
-
-      page.setTemplateId(templateId);
-    } else {
-
-      templateId = page.getTemplateId();
-      if (StringUtils.isEmpty(templateId)) {
-        throw new RuntimeException("templateName is required");
-      }
-    }
+    String templateId = resolveTemplateId(page, toPage);
 
     template = templateService.load(templateId);
 
@@ -1340,15 +1272,9 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
     // absent from any post-save re-query. A brand-new page has neither
     // pre-existing assets nor relocations.
     Map<String, PSRelationship> preChangeAssetWidgets =
-        !newPage && toPage.getBody() != null && !toPage.getBody().isEmpty()
-            ? getUsedPageAssets(page, template)
-            : null;
+        snapshotPreChangeAssetWidgets(toPage, page, template, newPage);
     RegionUpdateOutcome outcome = updateRegionInfo(toPage, page, template);
-    try {
-      page = pageService.save(page);
-    } catch (PSDataServiceException e) {
-      throw new BackendException(e.getMessage(), e);
-    }
+    page = saveCreatedPage(page);
     syncRelocatedWidgetRelationshipNames(page, preChangeAssetWidgets, outcome.renames);
 
     if (toPage.getBookmarkedUsers() != null && !toPage.getBookmarkedUsers().isEmpty()) {
@@ -1371,6 +1297,141 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       updateAssetInfo(baseUri, toPage, page, template);
     }
 
+    applyCalendarAndPageFields(toPage, page);
+
+    String currentState = setWorkflowState(page.getId(), endState, new ArrayList<>());
+
+    checkInAfterCreate(page);
+  }
+
+  /**
+   * Resolve the workflow state to transition the saved page to (#9167): the submitted state
+   * when present, otherwise the page's current state ({@code Draft} for a new page).
+   */
+  private String resolveEndState(Page toPage, boolean newPage, PSPage page) {
+    // If required state is not set then get current state to return to.
+    String currentState = "Draft"; // PXA This seems mostly for debugging
+    // purposes?
+    if (!newPage) {
+      currentState = getWorkflowState(page);
+    }
+
+    WorkflowInfo wfInfo = toPage.getWorkflow();
+    String state = wfInfo == null ? null : wfInfo.getState();
+    if (StringUtils.isNotEmpty(state)) {
+      return state;
+    }
+    return currentState;
+  }
+
+  /**
+   * Force-checkout an existing page for update unless already checked out to the current user
+   * (#9167); new pages skip the checkout entirely (short-circuit preserved).
+   */
+  private void forceCheckoutForUpdate(PSPage page, boolean newPage)
+      throws BackendException, PSDataServiceException {
+    if (!newPage && !wfHelper.isCheckedOutToCurrentUser(page.getId())) {
+      try {
+        itemWorkflowService.forceCheckOut(page.getId());
+      } catch (IPSItemWorkflowService.PSItemWorkflowServiceException e) {
+        throw new BackendException(e.getMessage(), e);
+      }
+    }
+  }
+
+  /** Copy the submitted code-info snippets onto the page, skipping null values (#9167). */
+  private static void applyCodeInfo(PSPage page, Page toPage) {
+    CodeInfo code = toPage.getCode();
+    if (code != null) {
+      String head = code.getHead();
+      if (head != null) {
+        page.setAdditionalHeadContent(head);
+      }
+      String afterStart = code.getAfterStart();
+      if (afterStart != null) {
+        page.setAfterBodyStartContent(afterStart);
+      }
+      String beforeClose = code.getBeforeClose();
+      if (beforeClose != null) {
+        page.setBeforeBodyCloseContent(beforeClose);
+      }
+    }
+  }
+
+  /** Copy the submitted SEO info onto the page (#9167); noindex is always set when present. */
+  private static void applySeoInfo(PSPage page, Page toPage) {
+    SeoInfo seo = toPage.getSeo();
+    if (seo != null) {
+      if (seo.getMetaDescription() != null) {
+        page.setDescription(seo.getMetaDescription());
+      }
+
+      // default title to page name
+      if (seo.getBrowserTitle() != null) {
+        page.setTitle(seo.getBrowserTitle());
+      }
+
+      Boolean hideSearch = seo.getHideSearch();
+      page.setNoindex((hideSearch != null && hideSearch) ? "true" : "false");
+
+      List<String> tags = seo.getTags();
+      if (tags != null) {
+        page.setTags(tags);
+      }
+    }
+  }
+
+  /**
+   * Resolve the template id for the save (#9167): a submitted template name is looked up and
+   * stamped on the page; otherwise the page's existing template id is required.
+   */
+  private String resolveTemplateId(PSPage page, Page toPage) throws PSDataServiceException {
+    String templateName = toPage.getTemplateName();
+
+    if (templateName != null && !templateName.isEmpty()) {
+      String templateId =
+          idMapper.getString(
+              templateService.findUserTemplateIdByName(
+                  templateName, toPage.getSiteName()));
+
+      page.setTemplateId(templateId);
+      return templateId;
+    }
+
+    String templateId = page.getTemplateId();
+    if (StringUtils.isEmpty(templateId)) {
+      throw new RuntimeException("templateName is required");
+    }
+    return templateId;
+  }
+
+  /**
+   * Snapshot pre-change asset relationships for an existing page submitted with a body
+   * (#9167); brand-new pages and body-less submissions have no snapshot.
+   */
+  private Map<String, PSRelationship> snapshotPreChangeAssetWidgets(
+      Page toPage, PSPage page, PSTemplate template, boolean newPage)
+      throws PSDataServiceException {
+    return !newPage && toPage.getBody() != null && !toPage.getBody().isEmpty()
+        ? getUsedPageAssets(page, template)
+        : null;
+  }
+
+  /** Save the page, wrapping data-service failures (#9167); returns the saved page. */
+  private PSPage saveCreatedPage(PSPage page) throws BackendException {
+    try {
+      return pageService.save(page);
+    } catch (PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+  }
+
+  /**
+   * Apply calendar/post-date/category/summary fields to the content item and persist +
+   * notify when anything changed (#9167). Field expressions (including the start-date
+   * branch's end-date formatting) are preserved verbatim.
+   */
+  private void applyCalendarAndPageFields(Page toPage, PSPage page) throws BackendException {
     CalendarInfo calInfo = toPage.getCalendar();
     List<String> categories = toPage.getSeo() == null ? null : toPage.getSeo().getCategories();
 
@@ -1426,9 +1487,11 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       pageChangeEvent.setType(PSPageChangeEventType.PAGE_SAVED);
       ph.pageChanged(pageChangeEvent);
     }
+  }
 
-    currentState = setWorkflowState(page.getId(), endState, new ArrayList<>());
-
+  /** Check the saved page back in when it is checked out to the current user (#9167). */
+  private void checkInAfterCreate(PSPage page)
+      throws BackendException, PSDataServiceException {
     if (wfHelper.isCheckedOutToCurrentUser(page.getId())) {
       try {
         itemWorkflowService.checkIn(page.getId());
