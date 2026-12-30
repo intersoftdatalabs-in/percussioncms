@@ -5488,6 +5488,12 @@ function ContentExplorerShellInner({
           aria-label={message(EXPLORER_MSG.SEARCH_PANEL_REGION)}
         >
           <SearchPanel
+            onOpenInViews={(view) => {
+              // Custom URL views run on the Views panel (#9668): leave the
+              // search side panel so the view results own the main area.
+              setShowSearch(false);
+              void runSelectedView(view);
+            }}
             onOpen={handleSearchOpen}
             onReveal={handleSearchReveal}
             selectedItemId={selection.item?.id ?? null}

@@ -32123,6 +32123,12 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Custom URL views cannot be run from the saved-search list">
       <tuv xml:lang="en-us"><seg>Custom URL views cannot be run from the saved-search list</seg></tuv>
     <tuv xml:lang="lou"><seg>Pèsonalizé URL views cannot été run dépi la saved-search list</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Open in Views">
+      <tuv xml:lang="en-us"><seg>Open in Views</seg></tuv>
+    <tuv xml:lang="lou"><seg>Louvri nan Vwè</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Custom URL views are managed from Developer Views">
+      <tuv xml:lang="en-us"><seg>Custom URL views are managed from Developer Views</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pèsonalizé URL views jéré dépi Developer Views</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Rename saved search">
       <tuv xml:lang="en-us"><seg>Rename saved search</seg></tuv>
     <tuv xml:lang="lou"><seg>Rénomé sové chèche</seg></tuv></tu>
@@ -32642,9 +32648,6 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Failed to run view">
       <tuv xml:lang="en-us"><seg>Failed to run view</seg></tuv>
     <tuv xml:lang="lou"><seg>Échouvé a run vwè</seg></tuv></tu>
-    <tu tuid="perc.ui.explorer@Custom URL views cannot be run from Explorer">
-      <tuv xml:lang="en-us"><seg>Custom URL views cannot be run from Explorer</seg></tuv>
-    <tuv xml:lang="lou"><seg>Pèsonalizé URL views cannot été run dépi Explorer</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Inbox">
       <tuv xml:lang="en-us"><seg>Inbox</seg></tuv>
     <tuv xml:lang="lou"><seg>Inbox</seg></tuv></tu>

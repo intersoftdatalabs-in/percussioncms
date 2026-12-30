@@ -814,6 +814,12 @@ export const EXPLORER_MSG = {
   SEARCH_SAVED_RETRY: "perc.ui.explorer@Retry loading saved searches",
   SEARCH_SAVED_CUSTOM_UNSUPPORTED:
     "perc.ui.explorer@Custom URL views cannot be run from the saved-search list",
+  // Custom URL views route to the Views panel instead of running here
+  // (#9668, parent #4530); rename/delete/edit of a view stays in
+  // Developer Views, so those picker actions keep an accurate tooltip.
+  SEARCH_SAVED_OPEN_IN_VIEWS: "perc.ui.explorer@Open in Views",
+  SEARCH_SAVED_CUSTOM_MANAGE_TITLE:
+    "perc.ui.explorer@Custom URL views are managed from Developer Views",
   // Saved-search rename / delete from the Search panel (#6075 / parent #4530).
   // Rename edits the display label via PUT (the catalog name key is not
   // renamed on PUT); delete removes the row via DELETE. 400/403/409 keep rows.
@@ -1161,8 +1167,6 @@ export const EXPLORER_MSG = {
   VIEWS_RUN_LOADING: "perc.ui.explorer@Running view…",
   VIEWS_RUN_EMPTY: "perc.ui.explorer@No items in this view",
   VIEWS_RUN_ERROR: "perc.ui.explorer@Failed to run view",
-  VIEWS_CUSTOM_UNSUPPORTED:
-    "perc.ui.explorer@Custom URL views cannot be run from Explorer",
   VIEWS_INBOX: "perc.ui.explorer@Inbox",
   VIEWS_INBOX_ICON: "perc.ui.explorer@Inbox view",
   VIEWS_RESULTS_REGION: "perc.ui.explorer@View results",

@@ -1479,8 +1479,15 @@ When the panel is open you can:
    query input stays above as the path back. When an execute fails after rows were
    already shown, the error names the HTTP status and the prior rows stay on screen;
    a failure on the first load shows only the error. Leaving the picker on
-   “Select a saved search…” does not call execute. Custom URL **views** in this list are
-   not run here — open them from the Views tree. Their Run button stays disabled.
+   “Select a saved search…” does not call execute. Custom URL **views** in this list (marked
+   `(view URL)`) do not run through the saved-search execute — their **Run saved search**
+   button stays disabled and the picker instead offers **Open in Views**. Choosing
+   **Open in Views** closes the search panel, selects that view in the Views tree, and
+   runs it there (`POST /services/views/{idOrName}/execute`), showing its rows (or its
+   empty success state) in the view-results panel; a refused view (for example **HTTP
+   403** for a custom URL view your role may not run, or **HTTP 404** for a missing view)
+   stays on the view-results error panel naming the HTTP status. You can also open the
+   same view directly from the Views tree at any time.
 4. Manage a **saved / design search** from the same picker (Admin role required —
    the write endpoints return HTTP 403 otherwise). With a standard or user search
    selected, **Rename saved search** opens a dialog to edit its display label
@@ -1495,7 +1502,8 @@ When the panel is open you can:
    on rename, and HTTP **400**, **403**, **404**, or **409** on delete, stay on
    the dialog — they are not success and no row is lost or dropped. Custom URL
    **views** cannot be renamed or deleted from this list (their buttons stay
-   disabled); manage them from the Views tree instead.
+   disabled, with a **Custom URL views are managed from Developer Views** tooltip);
+   manage them from Developer → Views instead.
    With a standard or user search selected, **Edit criteria** loads that
    search's stored criteria back into the query input and the **Search
    filters** fieldset (`GET /services/searches/{idOrName}`). Change the
@@ -1510,7 +1518,8 @@ When the panel is open you can:
    delete is saving. Read-only or system searches report the server's
    refusal (for example 403/409) instead of silently doing nothing. Custom
    URL **views** cannot load or save criteria here (their buttons stay
-   disabled).
+   disabled with the same Developer Views tooltip); use **Open in Views**
+   here to run the view, and Developer → Views to change its URL.
 5. Narrow a free-text search with the **Search filters** fieldset (folder scope,
    content type, workflow state, author, created date). Drafts stay local until
    **Search**; a typed folder scope overrides the current folder, a blank scope
