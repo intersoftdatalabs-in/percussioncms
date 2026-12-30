@@ -74,6 +74,16 @@ export const CONFIG_CATALOG_EXPORT_SCHEMA_VERSION = "1";
 /** Suggested download filename for the redacted catalog export (#9068). */
 export const CONFIG_CATALOG_EXPORT_FILENAME = "configuration-catalog-export.json";
 
+/** Download format for {@code GET /services/configcatalog/export} (#9558). */
+export type ConfigurationCatalogExportFormat = "json" | "csv" | "properties";
+
+/** Suggested download filename for the CSV catalog export (#9558). */
+export const CONFIG_CATALOG_EXPORT_FILENAME_CSV = "configuration-catalog-export.csv";
+
+/** Suggested download filename for the {@code .properties} catalog export (#9558). */
+export const CONFIG_CATALOG_EXPORT_FILENAME_PROPERTIES =
+  "configuration-catalog-export.properties";
+
 /** Redacted export envelope ({@code {schemaVersion, exportedAt, entries}}, #9068). */
 export type ConfigurationCatalogExport = {
   schemaVersion?: string;
@@ -524,6 +534,19 @@ export function downloadConfigurationCatalogExportJson(
   json: string,
   filename: string = CONFIG_CATALOG_EXPORT_FILENAME,
 ): void {
+  downloadConfigurationCatalogExportText(json, "json", filename);
+}
+
+/**
+ * Trigger a browser download of a catalog export text body (#9558) through an object URL (same
+ * deferred-revocation pattern as {@link downloadConfigurationCatalogExportJson}). Throws when
+ * the download APIs are unavailable so callers surface a clean error instead of a silent no-op.
+ */
+export function downloadConfigurationCatalogExportText(
+  text: string,
+  format: ConfigurationCatalogExportFormat,
+  filename: string,
+): void {
   if (
     typeof document === "undefined" ||
     typeof URL === "undefined" ||
@@ -532,7 +555,13 @@ export function downloadConfigurationCatalogExportJson(
   ) {
     throw new Error("Configuration catalog download is unavailable");
   }
-  const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+  const type =
+    format === "csv"
+      ? "text/csv;charset=utf-8"
+      : format === "properties"
+        ? "text/plain;charset=utf-8"
+        : "application/json;charset=utf-8";
+  const blob = new Blob([text], { type });
   const objectUrl = URL.createObjectURL(blob);
   try {
     const anchor = document.createElement("a");
@@ -553,34 +582,142 @@ export function downloadConfigurationCatalogExportJson(
   }
 }
 
+/** Suggested catalog export filename for a format, before any server header is consulted. */
+export function configurationCatalogExportFilename(
+  format: ConfigurationCatalogExportFormat,
+): string {
+  return format === "csv"
+    ? CONFIG_CATALOG_EXPORT_FILENAME_CSV
+    : format === "properties"
+      ? CONFIG_CATALOG_EXPORT_FILENAME_PROPERTIES
+      : CONFIG_CATALOG_EXPORT_FILENAME;
+}
+
+/** Filename from a {@code Content-Disposition} header, falling back to the format default. */
+export function parseConfigurationCatalogExportFilename(
+  header: string | null | undefined,
+  format: ConfigurationCatalogExportFormat,
+): string {
+  const fallback = configurationCatalogExportFilename(format);
+  const raw = header == null ? "" : String(header);
+  if (!raw.trim()) {
+    return fallback;
+  }
+  const quoted = /filename\s*=\s*"([^"]+)"/i.exec(raw);
+  if (quoted?.[1]?.trim()) {
+    return quoted[1].trim();
+  }
+  const unquoted = /filename\s*=\s*([^;]+)/i.exec(raw);
+  const candidate = unquoted?.[1]?.trim().replace(/^"+|"+$/g, "");
+  return candidate ? candidate : fallback;
+}
+
+/**
+ * Count entries in a decoded catalog export body (#9558; never throws on junk). JSON accepts
+ * both the envelope shape ({@code {entries:[...]}}) and a bare array; CSV counts data rows with
+ * the quote-aware {@link countCsvRecords} scan (a quoted value may contain a newline); properties
+ * counts non-blank, non-comment lines.
+ */
+export function countConfigurationCatalogExportEntries(
+  text: string,
+  format: ConfigurationCatalogExportFormat,
+): number {
+  if (format === "csv") {
+    return Math.max(0, countCsvRecords(text) - 1);
+  }
+  if (format === "properties") {
+    return text
+      .split(/\r\n|\r|\n/)
+      .filter((line) => {
+        const trimmed = line.trim();
+        return trimmed !== "" && !trimmed.startsWith("#") && !trimmed.startsWith("!");
+      }).length;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (Array.isArray(parsed)) {
+      return parsed.length;
+    }
+    return asConfigurationCatalogExport(parsed).entries.length;
+  } catch {
+    return 0;
+  }
+}
+
 export type ConfigurationCatalogExportDownload = {
   filename: string;
+  /** Chosen export format (#9558); absent on legacy mocked results. */
+  format?: ConfigurationCatalogExportFormat;
+  /** Serialized JSON body; only for {@code format=json} (empty otherwise). Kept for #9068 callers. */
   json: string;
+  /** Decoded export body exactly as downloaded (JSON text for {@code format=json}). */
+  text?: string;
+  /** Coerced envelope payload; only populated for {@code format=json} ({@code {entries:[]}} otherwise). */
   payload: ConfigurationCatalogExport;
+  /** Number of entries in the export body, for the inline success message. */
+  entryCount?: number;
+  contentType?: string;
+  contentDisposition?: string;
 };
 
 /**
- * Fetch the redacted export for the given server filters and trigger a JSON download (#9068):
- * {@code GET /services/configcatalog/export?q=&category=&sourceFile=}. Honors the current
- * {@code q}/{@code category}/{@code sourceFile} filters; RBAC/visibility/masking are enforced
- * server-side (403 → {@link ConfigurationCatalogForbiddenError}). Returns the serialized JSON and
- * coerced payload so callers/tests can assert the download without a browser event.
+ * Fetch the redacted export for the given server filters and trigger a download (#9068, #9558):
+ * {@code GET /services/configcatalog/export?q=&category=&sourceFile=&modifiedOnly=&
+ * pendingRestart=&readOnly=&visibility=&format=json|csv|properties}. Honors every browse filter
+ * (via {@link ConfigurationCatalogFilters}); RBAC/visibility/masking are enforced server-side
+ * (403 → {@link ConfigurationCatalogForbiddenError}, 400 → {@link
+ * ConfigurationCatalogValidationError}). The JSON path keeps the #9068 behavior (coerced envelope
+ * re-serialized pretty, secrets re-masked client-side); CSV/properties download the server body
+ * verbatim (already formula-neutralized / properties-escaped and secret-masked server-side).
+ * Returns the serialized body and, for JSON, the coerced payload so callers/tests can assert the
+ * download without a browser event.
  */
 export async function exportRedactedConfigurationCatalog(
   filters: ConfigurationCatalogFilters = {},
+  format: ConfigurationCatalogExportFormat = "json",
 ): Promise<ConfigurationCatalogExportDownload> {
   const suffix = filterSuffix(filters);
-  const url = suffix ? `${PATHS.CONFIG_CATALOG}/export?${suffix}` : `${PATHS.CONFIG_CATALOG}/export`;
-  let payload: ConfigurationCatalogExport;
+  const params = new URLSearchParams(suffix);
+  params.set("format", format);
+  const url = `${PATHS.CONFIG_CATALOG}/export?${params.toString()}`;
+  if (format === "json") {
+    let payload: ConfigurationCatalogExport;
+    try {
+      const wire = await get<unknown>(url);
+      payload = asConfigurationCatalogExport(wire);
+    } catch (err) {
+      rethrowMapped(err);
+    }
+    const json = buildConfigurationCatalogExportJson(payload);
+    downloadConfigurationCatalogExportJson(json);
+    return {
+      filename: CONFIG_CATALOG_EXPORT_FILENAME,
+      format,
+      json,
+      text: json,
+      payload,
+      entryCount: payload.entries.length,
+    };
+  }
+  let result: Awaited<ReturnType<typeof getBinary>>;
   try {
-    const wire = await get<unknown>(url);
-    payload = asConfigurationCatalogExport(wire);
+    result = await getBinary(url);
   } catch (err) {
     rethrowMapped(err);
   }
-  const json = buildConfigurationCatalogExportJson(payload);
-  downloadConfigurationCatalogExportJson(json);
-  return { filename: CONFIG_CATALOG_EXPORT_FILENAME, json, payload };
+  const text = new TextDecoder().decode(result.bytes);
+  const filename = parseConfigurationCatalogExportFilename(result.contentDisposition, format);
+  downloadConfigurationCatalogExportText(text, format, filename);
+  return {
+    filename,
+    format,
+    json: "",
+    text,
+    payload: { entries: [] },
+    entryCount: countConfigurationCatalogExportEntries(text, format),
+    contentType: result.contentType,
+    contentDisposition: result.contentDisposition,
+  };
 }
 
 /** Coerce one wire row of the import result (never throws on junk). */

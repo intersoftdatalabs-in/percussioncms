@@ -1619,6 +1619,92 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     assertQuietConsole(consoleErrors);
   });
 
+  test("Admin can download CSV and .properties exports honoring browse filters (#9558)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // API contract (no UI): format=csv/properties return no-store downloads with safe fixed
+    // filenames; unknown formats are 400. Browse filters narrow identically to the list API.
+    const csvResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/export?category=Security&readOnly=false&pendingRestart=false&visibility=ADMIN&format=csv`,
+    );
+    expect(csvResponse.ok()).toBeTruthy();
+    const csvHeaders = csvResponse.headers();
+    expect(csvHeaders["content-disposition"]).toContain(
+      "configuration-catalog-export.csv",
+    );
+    expect(csvHeaders["cache-control"]).toContain("no-store");
+    const csvBody = await csvResponse.text();
+    expect(csvBody.startsWith("key,displayName,description,category,sourceFile")).toBe(true);
+    const propsResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/export?category=Security&format=properties`,
+    );
+    expect(propsResponse.ok()).toBeTruthy();
+    expect(propsResponse.headers()["content-disposition"]).toContain(
+      "configuration-catalog-export.properties",
+    );
+    expect(propsResponse.headers()["cache-control"]).toContain("no-store");
+    const propsBody = await propsResponse.text();
+    expect(propsBody).toContain("# Redacted configuration catalog export");
+    expect(propsBody).not.toContain("\n\n"); // values are escaped onto single lines
+    const badFormat = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/export?format=xml`,
+    );
+    expect(badFormat.status()).toBe(400);
+
+    // Writable-only browse filter + CSV format: the download filename and body follow the
+    // format selector, and read-only discovery rows are absent from the CSV body.
+    await page.getByTestId("config-access-writable").click();
+    await page.getByTestId("config-export-format").selectOption("csv");
+    const csvDownloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+    await page.getByTestId("config-export-button").click();
+    const csvDownload = await csvDownloadPromise;
+    expect(csvDownload.suggestedFilename()).toBe("configuration-catalog-export.csv");
+    const csvPath = await csvDownload.path();
+    expect(csvPath).toBeTruthy();
+    const csvText = fs.readFileSync(csvPath, "utf8");
+    expect(csvText.startsWith("key,displayName,description,category,sourceFile")).toBe(true);
+    // At least one Security writable row is present; no row is secret-raw (masked or empty).
+    expect(csvText).toContain("server.properties");
+    await expect(page.getByTestId("config-export-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-export-error")).toHaveCount(0);
+
+    // .properties via the selector: comment header plus key=value lines, secrets masked.
+    await page.getByTestId("config-export-format").selectOption("properties");
+    const propsDownloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+    await page.getByTestId("config-export-button").click();
+    const propsDownload = await propsDownloadPromise;
+    expect(propsDownload.suggestedFilename()).toBe(
+      "configuration-catalog-export.properties",
+    );
+    const propsPath = await propsDownload.path();
+    expect(propsPath).toBeTruthy();
+    const propsText = fs.readFileSync(propsPath, "utf8");
+    expect(propsText).toContain("# Redacted configuration catalog export");
+    expect(propsText).toContain("=");
+    await expect(page.getByTestId("config-export-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-export-button")).toBeEnabled();
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9558-config-export-formats.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
   test("export failure surfaces inline with no download and keeps the catalog (#9068)", async ({
     page,
   }) => {

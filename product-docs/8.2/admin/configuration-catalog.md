@@ -323,25 +323,44 @@ Choose **Audit history** in the catalog toolbar to review every accepted configu
   Exports are Admin-only (HTTP 403 for non-Admin callers) and never trigger on failure; errors are
   shown inline in the audit panel.
 
-## Exporting a redacted snapshot (#9068)
+## Exporting a redacted snapshot (#9068; multi-format #9558)
 
-Choose **Export redacted JSON** to download a JSON snapshot of the catalog for auditing and
-environment diffing, without leaving the screen:
+Choose an **Export format** (JSON, CSV, or `.properties`) and the matching export button to
+download a redacted snapshot of the catalog for auditing and environment diffing, without
+leaving the screen:
 
-- The download is a JSON envelope — `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>",
-  "entries": [ ... ] }` — saved as `configuration-catalog-export.json`. Each entry carries the
-  same typed metadata shown in the table.
-- The export honors the current **search text**, **category**, and **source file** filters, and
-  the same server-side rules as browsing: Admin or Designer role is required, and Designer-only
-  callers receive only Developer-visible entries. The client-side *Visibility*, *Modified from
-  default only*, *Show* (All / Writable / Read-only), and *Pending restart only* browse filters
-  do not narrow the export.
-- **Secrets are redacted in the export exactly as on screen**: a configured secret appears only
-  as `********` (an unset secret is `null`); the real value is never included in the file.
-- The API response is sent with `Content-Disposition: attachment` and
-  `Cache-Control: no-store`, so the snapshot is not cached by browsers or proxies.
+- **JSON** (the default) is an envelope — `{ "schemaVersion": "1", "exportedAt": "<ISO-8601
+  instant>", "entries": [ ... ] }` — saved as `configuration-catalog-export.json`. Each entry
+  carries the same typed metadata shown in the table, and this is the format the Import action
+  accepts.
+- **CSV** is a spreadsheet-ready table (`configuration-catalog-export.csv`) with one row per
+  entry (`key`, display name, description, category, source file, data type, current/default
+  values, secret and restart flags, visibility, modified/pending-restart/read-only flags).
+  Cells that would be interpreted as a spreadsheet formula (leading `=`, `+`, `-`, `@`, tab, or
+  carriage return) are prefixed with a single quote so opening the file cannot execute them.
+- **`.properties`** (`configuration-catalog-export.properties`) is Java properties text with one
+  `key=currentValue` line per entry, grouped under `# sourceFile:` comments. Keys and values are
+  backslash-escaped (separators, comment markers, leading spaces, and line breaks), so the file
+  loads cleanly with `java.util.Properties` and no value can inject an extra property or comment
+  line.
+- **The export matches the browsed view exactly (#9558).** It honors the current **search text**,
+  **category**, and **source file** filters *and* every server-side browse filter — *Modified
+  from default only*, *Pending restart only*, *Show* (All / Writable / Read-only), and
+  *Visibility* — identically to the catalog list. Invalid filter values or an unknown `format`
+  are rejected with HTTP 400.
+- The same server-side rules as browsing apply: Admin or Designer role is required, and
+  Designer-only callers receive only Developer-visible entries (asking for `visibility=ADMIN`
+  as a Designer returns no Admin rows).
+- **Secrets are redacted in every format exactly as on screen**: a configured secret appears
+  only as `********` (an unset secret is `null` in JSON and empty in CSV/`.properties`); the
+  real value is never included in the file.
+- The API response is sent with `Content-Disposition: attachment` and a fixed safe filename,
+  and `Cache-Control: no-store`, so the snapshot is not cached by browsers or proxies.
 - If the export fails (for example a server error), the message is shown inline above the table
   and no file is downloaded; the browsable catalog stays available.
+
+Programmatic callers use the same endpoint with `?format=json|csv|properties` (JSON is the
+default when `format` is omitted).
 
 ## Importing a redacted snapshot (#9120)
 
@@ -1183,11 +1202,15 @@ REST (secrets masked in every response):
   `pendingRestartCount`, `readOnlyCount`, and `writableCount` over the full
   visible catalog (not narrowed by browse filters). A Designer-only caller's
   facets are derived only from `DEVELOPER`-visibility entries.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml>`
-  — **redacted JSON download** of the filtered catalog as
-  `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`
-  for auditing/environment diffing (#9068). Same Admin-or-Designer RBAC, visibility filtering,
-  and secret masking as the list endpoint; sends `Content-Disposition: attachment` and
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml>`&modifiedOnly=<true|false>&pendingRestart=<true|false>&readOnly=<true|false>&visibility=<ADMIN|DEVELOPER>&format=<json|csv|properties>`
+  — **redacted download** of the filtered catalog for auditing/environment diffing (#9068;
+  browse-filter parity and CSV/`.properties` formats #9558). `format=json` (the default) returns
+  `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`;
+  `format=csv` returns an RFC 4180 table with spreadsheet-formula neutralization;
+  `format=properties` returns escaped Java `.properties` text (`key=currentValue` per line).
+  Unknown formats and invalid boolean/visibility values return HTTP 400. All filters match the
+  list endpoint exactly, with the same Admin-or-Designer RBAC, visibility filtering, and secret
+  masking; sends `Content-Disposition: attachment` with a fixed safe filename per format and
   `Cache-Control: no-store`.
 - `GET /services/configcatalog/{key}` — for example
   `GET /services/configcatalog/auth.mail.password` returns

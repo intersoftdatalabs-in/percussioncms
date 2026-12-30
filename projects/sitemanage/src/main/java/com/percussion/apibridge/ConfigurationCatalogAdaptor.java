@@ -559,11 +559,20 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   @Override
   public ConfigurationCatalogExport exportEntries(
-      String query, String category, String sourceFile) {
-    // Delegate to listEntries so export inherits read RBAC (403 before any lookup), the
-    // #9067 visibility filter (Designer-only callers never receive ADMIN entries), and the
-    // toEntries secret masking verbatim — an export can never diverge from the list path.
-    List<ConfigurationCatalogEntry> entries = listEntries(query, category, sourceFile);
+      String query,
+      String category,
+      String sourceFile,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean readOnly,
+      String visibility) {
+    // Delegate to the browse-filtered listEntries so export inherits read RBAC (403 before any
+    // lookup), the #9067 visibility filter (Designer-only callers never receive ADMIN entries),
+    // the #9482 browse filters (modifiedOnly/pendingRestart/readOnly/visibility identically to
+    // GET /configcatalog, #9558), and the toEntries secret masking verbatim — an export can
+    // never diverge from the list path.
+    List<ConfigurationCatalogEntry> entries =
+        listEntries(query, category, sourceFile, modifiedOnly, pendingRestart, readOnly, visibility);
     return new ConfigurationCatalogExport(
         ConfigurationCatalogExport.SCHEMA_VERSION,
         Instant.now(clock).toString(),

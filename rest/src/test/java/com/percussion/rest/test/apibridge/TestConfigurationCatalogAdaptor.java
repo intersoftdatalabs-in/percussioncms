@@ -184,13 +184,20 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
 
   @Override
   public ConfigurationCatalogExport exportEntries(
-      String query, String category, String sourceFile) {
-    // Test stub (#9068): same masked sample entries as the list stub, fixed timestamp so
-    // context/snapshot consumers stay deterministic. Secrets are already masked above.
+      String query,
+      String category,
+      String sourceFile,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean readOnly,
+      String visibility) {
+    // Test stub (#9068/#9558): same masked sample entries and browse-filter semantics as the
+    // list stub, fixed timestamp so context/snapshot consumers stay deterministic. Secrets are
+    // already masked above.
     return new ConfigurationCatalogExport(
         ConfigurationCatalogExport.SCHEMA_VERSION,
         "2026-01-01T00:00:00Z",
-        listEntries(query, category, sourceFile));
+        listEntries(query, category, sourceFile, modifiedOnly, pendingRestart, readOnly, visibility));
   }
 
   @Override

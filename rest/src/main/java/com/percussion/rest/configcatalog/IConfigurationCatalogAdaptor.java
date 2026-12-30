@@ -94,7 +94,37 @@ public interface IConfigurationCatalogAdaptor {
    * @param sourceFile exact source-file filter (case-insensitive); blank/null matches all
    * @return the export envelope with masked entries, never {@code null}
    */
-  ConfigurationCatalogExport exportEntries(String query, String category, String sourceFile);
+  default ConfigurationCatalogExport exportEntries(
+      String query, String category, String sourceFile) {
+    return exportEntries(query, category, sourceFile, null, null, null, null);
+  }
+
+  /**
+   * Redacted export snapshot with full browse-filter parity (#9558). Identical filters, RBAC,
+   * visibility filtering, and secret masking as {@link #listEntries(String, String, String,
+   * Boolean, Boolean, Boolean, String)} — implementations must delegate to that path (or an
+   * equivalent one) and never build entries from raw values, so the export can never diverge
+   * from the browsed view.
+   *
+   * @param query free text filter, as for {@link #listEntries(String, String, String, Boolean,
+   *     Boolean, Boolean, String)}
+   * @param category exact category filter (case-insensitive); blank/null matches all
+   * @param sourceFile exact source-file filter (case-insensitive); blank/null matches all
+   * @param modifiedOnly when {@code true}, only entries modified from the shipped default
+   * @param pendingRestart tri-state pending-restart filter, as for the list endpoint
+   * @param readOnly tri-state read-only filter, as for the list endpoint
+   * @param visibility exact primary-visibility filter ({@code ADMIN} or {@code DEVELOPER});
+   *     any other non-blank value raises {@link IllegalArgumentException} after the RBAC check
+   * @return the export envelope with masked entries, never {@code null}
+   */
+  ConfigurationCatalogExport exportEntries(
+      String query,
+      String category,
+      String sourceFile,
+      Boolean modifiedOnly,
+      Boolean pendingRestart,
+      Boolean readOnly,
+      String visibility);
 
   /**
    * Redacted import with dry-run diff and explicit apply (#9120, Slice 3 of #9029). Admin role
