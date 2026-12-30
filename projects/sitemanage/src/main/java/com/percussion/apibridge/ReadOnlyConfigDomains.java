@@ -5882,32 +5882,60 @@ final class ReadOnlyConfigDomains {
       Accumulator acc) {
     String tag = localTag(element);
     String nameAttr = attrValue(element, "name");
-    String candidate;
-    String elementLabel;
-    if ("Set".equals(tag)) {
-      String token = identityToken(nameAttr, "set-" + siblingIndex);
-      candidate = "set." + token;
-      elementLabel = parentLabel + " set " + (nameAttr != null ? nameAttr : token);
-    } else if ("New".equals(tag)) {
-      String rawId = attrValue(element, "id");
-      String rawClass = attrValue(element, "class");
-      String token = identityToken(rawId != null ? rawId : rawClass, "new-" + siblingIndex);
-      candidate = "new." + token;
-      elementLabel = parentLabel + " new " + token;
-    } else if ("Arg".equals(tag)) {
-      candidate = "arg." + siblingIndex;
-      elementLabel = parentLabel + " argument " + siblingIndex;
-    } else {
-      candidate = camelToken(tag, tag);
-      elementLabel = parentLabel + " " + (nameAttr != null ? nameAttr : tag);
-    }
-    String segment = uniqueIdentity(candidate, siblingIndex, usedSegments);
+    DtsRealmNestedIdentity identity =
+        dtsRealmNestedIdentity(element, tag, nameAttr, siblingIndex, parentLabel);
+    String elementLabel = identity.elementLabel();
+    String segment = uniqueIdentity(identity.candidate(), siblingIndex, usedSegments);
     String elementBase = parentBase + "." + segment;
     boolean ownSecret =
         inheritedSecret
             || looksSecretKey(tag)
             || (nameAttr != null && looksSecretKey(nameAttr))
             || looksSecretKey(segment);
+    addDtsRealmNestedAttributes(element, tag, elementBase, elementLabel, ownSecret, acc);
+    List<Element> children = childElements(element);
+    addDtsRealmNestedText(element, children, elementBase, elementLabel, ownSecret, acc);
+    addDtsRealmNestedChildren(children, elementBase, elementLabel, ownSecret, acc);
+  }
+
+  /** Key segment candidate and label for one nested realm element (#9167 extraction). */
+  private record DtsRealmNestedIdentity(String candidate, String elementLabel) {}
+
+  /**
+   * Resolve the key-segment candidate and label for one nested realm element by tag (#9167;
+   * formerly the {@code if}-chain at the head of {@link #addDtsRealmNestedElement}): {@code Set}
+   * tokens come from the set name, {@code New} tokens from the bean id/class, {@code Arg} from
+   * the sibling index, and every other tag from its camel token.
+   */
+  private static DtsRealmNestedIdentity dtsRealmNestedIdentity(
+      Element element, String tag, String nameAttr, int siblingIndex, String parentLabel) {
+    if ("Set".equals(tag)) {
+      String token = identityToken(nameAttr, "set-" + siblingIndex);
+      return new DtsRealmNestedIdentity(
+          "set." + token, parentLabel + " set " + (nameAttr != null ? nameAttr : token));
+    }
+    if ("New".equals(tag)) {
+      String rawId = attrValue(element, "id");
+      String rawClass = attrValue(element, "class");
+      String token = identityToken(rawId != null ? rawId : rawClass, "new-" + siblingIndex);
+      return new DtsRealmNestedIdentity("new." + token, parentLabel + " new " + token);
+    }
+    if ("Arg".equals(tag)) {
+      return new DtsRealmNestedIdentity(
+          "arg." + siblingIndex, parentLabel + " argument " + siblingIndex);
+    }
+    return new DtsRealmNestedIdentity(
+        camelToken(tag, tag), parentLabel + " " + (nameAttr != null ? nameAttr : tag));
+  }
+
+  /**
+   * Emit this element's attributes as {@code .<attribute>} entries (#9167): the {@code Set}
+   * {@code name} attribute is skipped (it is already the key segment), null values are skipped,
+   * and a credential-named attribute (or inherited/name-secret context) masks its value.
+   */
+  private static void addDtsRealmNestedAttributes(
+      Element element, String tag, String elementBase, String elementLabel, boolean ownSecret,
+      Accumulator acc) {
     for (String attribute : sortedAttributeNames(element)) {
       if ("Set".equals(tag) && "name".equals(attribute)) {
         continue; // The set name is already the key segment.
@@ -5929,16 +5957,32 @@ final class ReadOnlyConfigDomains {
           value,
           attributeSecret);
     }
-    List<Element> children = childElements(element);
+  }
+
+  /**
+   * Emit this element's direct text (never flattened descendant text) as its own entry (#9167);
+   * a credential-named descendant masks this entry too.
+   */
+  private static void addDtsRealmNestedText(
+      Element element, List<Element> children, String elementBase, String elementLabel,
+      boolean ownSecret, Accumulator acc) {
     String text = StringUtils.trimToNull(directTextContent(element));
     if (text != null) {
-      // With element children this is direct text only (never flattened descendant
-      // text); a credential-named descendant masks this entry too.
       boolean textSecret = ownSecret || (!children.isEmpty() && hasCredentialDescendant(element));
       addOperationalXmlValue(
           acc, elementBase, elementLabel, CATEGORY_SECURITY, SOURCE_DTS_REALM_XML, text,
           textSecret);
     }
+  }
+
+  /**
+   * Recurse into this element's children (#9167): {@code SystemProperty} children emit
+   * name/default under this element, every other child recurses as a nested element with this
+   * element's secret context propagated.
+   */
+  private static void addDtsRealmNestedChildren(
+      List<Element> children, String elementBase, String elementLabel, boolean ownSecret,
+      Accumulator acc) {
     Set<String> usedChildSegments = new LinkedHashSet<>();
     for (int i = 0; i < children.size(); i++) {
       Element child = children.get(i);
