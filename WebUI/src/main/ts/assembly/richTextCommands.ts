@@ -133,8 +133,17 @@ export function isSafeRichUrl(url: string): boolean {
 export function sanitizeRichHtml(html: string, doc: Document): string {
   const template = doc.createElement("template");
   template.innerHTML = html ?? "";
-  const root = template.content;
-  root.querySelectorAll("*").forEach((el) => {
+  stripUnsafeMarkup(template.content);
+  return template.innerHTML;
+}
+
+/**
+ * Walk a subtree in place, removing unsafe elements and stripping unsafe
+ * attributes. Shared by {@link sanitizeRichHtml} (detached template) and
+ * {@link sanitizeRichDom} (live DOM).
+ */
+function stripUnsafeMarkup(container: ParentNode): void {
+  container.querySelectorAll("*").forEach((el) => {
     // Foreign namespaces (svg/math) report lowercase tag names.
     if (UNSAFE_ELEMENTS.has(el.tagName.toUpperCase())) {
       el.remove();
@@ -142,7 +151,17 @@ export function sanitizeRichHtml(html: string, doc: Document): string {
     }
     stripUnsafeAttributes(el);
   });
-  return template.innerHTML;
+}
+
+/**
+ * Sanitize a live DOM subtree in place — same stripping contract as
+ * {@link sanitizeRichHtml} but without serializing the subtree to an HTML
+ * string and reparsing it. Link application mutates the editor region
+ * directly, so its content is never reinterpreted as HTML (alerts
+ * #2141–#2144, `js/xss-through-dom`).
+ */
+export function sanitizeRichDom(root: Element): void {
+  stripUnsafeMarkup(root);
 }
 
 function selectionRangeInside(
@@ -834,13 +853,13 @@ function applyLinkInternal(
     if (anchored != null) {
       anchored.setAttribute("href", href);
       stamp(anchored);
-      target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+      sanitizeRichDom(target);
       return true;
     }
     const wrapper = wrapRange(range, doc, "A", href);
     if (wrapper != null) {
       stamp(wrapper);
-      target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+      sanitizeRichDom(target);
       return true;
     }
   }
@@ -851,7 +870,7 @@ function applyLinkInternal(
   if (linked != null) {
     linked.setAttribute("href", href);
     stamp(linked);
-    target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+    sanitizeRichDom(target);
     return true;
   }
   // A region that already carries links repoints them instead of nesting a
@@ -862,18 +881,20 @@ function applyLinkInternal(
       anchor.setAttribute("href", href);
       stamp(anchor);
     }
-    target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+    sanitizeRichDom(target);
     return true;
   }
-  const previous = target.innerHTML;
-  target.innerHTML = "";
   const anchor = doc.createElement("a");
   anchor.setAttribute("href", href);
-  setInnerHtml(anchor, previous, doc);
+  // Move the existing nodes into the anchor instead of serializing them
+  // to an HTML string and reparsing (js/xss-through-dom, #2141-#2144).
+  while (target.firstChild != null) {
+    anchor.appendChild(target.firstChild);
+  }
   // Stamp after the content lands so rxselectedtext sees the link text.
   stamp(anchor);
   target.appendChild(anchor);
-  target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+  sanitizeRichDom(target);
   return true;
 }
 
