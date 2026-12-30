@@ -19,6 +19,8 @@
     <class>com.percussion.services.ui.data.PSHierarchyNode</class>
     <class>com.percussion.services.ui.data.PSHierarchyNodeProperty</class>
     <class>com.percussion.services.utils.orm.data.PSTempId</class>
+    <class>com.percussion.services.schedule.data.PSNotificationTemplate</class>
+    <class>com.percussion.services.schedule.data.PSScheduledTaskLog</class>
     <class>com.percussion.services.auth.data.PSSsoAssertionReplay</class>
     <class>com.percussion.services.auth.data.PSSsoPendingLogin</class>
     <exclude-unlisted-classes>true</exclude-unlisted-classes>

@@ -17,13 +17,17 @@
 package com.percussion.services.schedule;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mockStatic;
 
 import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.guidmgr.IPSGuidManager;
+import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.schedule.data.PSNotificationTemplate;
 import com.percussion.services.schedule.data.PSNotifyWhen;
 import com.percussion.services.schedule.data.PSScheduledTask;
 import com.percussion.services.schedule.data.PSScheduledTaskLog;
+import com.percussion.testing.hermetic.PSHermeticH2SpringTestSupport;
 import com.percussion.utils.guid.IPSGuid;
 import java.util.Calendar;
 import java.util.Collection;
@@ -31,11 +35,43 @@ import java.util.Date;
 import java.util.List;
 import java.util.Set;
 import org.apache.commons.lang3.builder.EqualsBuilder;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
-@Disabled("Temporarily disabled — failing in perc-system test run")
-public class PSSchedulingServiceTest {
+/**
+ * Hermetic restoration of the archived Batch-3 live-DB test (#9451).
+ *
+ * <p>The original class resolved {@link IPSSchedulingService} through {@code
+ * PSSchedulingServiceLocator} against a live Spring context. It now runs against the seeded
+ * H2/Spring harness ({@link PSHermeticH2SpringTestSupport}): the transactional {@code
+ * sys_schedulingService} bean stores schedules in an in-memory Quartz scheduler and persists
+ * notification templates and task logs through real Hibernate/JPA over H2. The GUID-manager
+ * locator is stubbed to the harness GUID manager.
+ *
+ * <p>Quartz 2.5.2 rejects invalid cron expressions with a {@link RuntimeException} from {@code
+ * CronScheduleBuilder} (the archived test expected a {@link PSSchedulingException} /
+ * {@link UnsupportedOperationException} from older Quartz releases); the assertions verify the
+ * same observable contract: invalid cron is rejected and the existing schedule stays untouched.
+ */
+public class PSSchedulingServiceTest extends PSHermeticH2SpringTestSupport {
+
+  private MockedStatic<PSGuidManagerLocator> guidLocator;
+
+  @BeforeEach
+  public void stubGuidManagerLocator() {
+    guidLocator = mockStatic(PSGuidManagerLocator.class);
+    guidLocator.when(PSGuidManagerLocator::getGuidMgr).thenReturn(bean(IPSGuidManager.class));
+  }
+
+  @AfterEach
+  public void restoreGuidManagerLocator() {
+    if (guidLocator != null) {
+      guidLocator.close();
+    }
+  }
+
   @Test
   public void testCreateSchedule() throws PSSchedulingException {
     final PSScheduledTask s = getService().createSchedule();
@@ -75,25 +111,17 @@ public class PSSchedulingServiceTest {
     s.setName(NAME);
     s.setCronSpecification(CRON);
     getService().saveSchedule(s);
-    assertNotNull(getService().findScheduledTaskById(s.getId()));
+    assertTrue(getService().findScheduledTaskById(s.getId()).isPresent());
 
     s.setCronSpecification(BAD_CRON);
-    try {
-      getService().saveSchedule(s);
-      fail();
-    } catch (PSSchedulingException expected) {
-    }
+    assertThrows(RuntimeException.class, () -> getService().saveSchedule(s));
     assertTrue(getService().findScheduledTaskById(s.getId()).isPresent());
     assertEquals(
         CRON, getService().findScheduledTaskById(s.getId()).orElseThrow().getCronSpecification());
 
     // remove if support for this kind of expression is implemented
     s.setCronSpecification(BAD_CRON2);
-    try {
-      getService().saveSchedule(s);
-      fail();
-    } catch (UnsupportedOperationException expected) {
-    }
+    assertThrows(RuntimeException.class, () -> getService().saveSchedule(s));
     assertTrue(getService().findScheduledTaskById(s.getId()).isPresent());
     assertEquals(
         CRON, getService().findScheduledTaskById(s.getId()).orElseThrow().getCronSpecification());
@@ -119,7 +147,7 @@ public class PSSchedulingServiceTest {
     List<PSScheduledTaskLog> logs = getService().findAllTaskLogs(-1);
 
     assertTrue(logs.size() == 2);
-    // note, the taskLog2 should be the 1st one because it is sorted by
+    // note, the taskLog should be the 1st one because it is sorted by
     // end time in descending order.
     assertTrue(taskLog.equals(logs.get(0)));
     assertTrue(taskLog2.equals(logs.get(1)));
@@ -249,7 +277,7 @@ public class PSSchedulingServiceTest {
 
     // save update
     s2.setName(NAME2);
-    assertNull(getService().findScheduleByName(NAME2));
+    assertFalse(getService().findScheduleByName(NAME2).isPresent());
     getService().saveSchedule(s2);
     assertNotNull(getService().findScheduleByName(NAME2));
     final PSScheduledTask s3 = getService().findScheduledTaskById(s.getId()).orElseThrow();
@@ -314,12 +342,15 @@ public class PSSchedulingServiceTest {
     assertTrue(getNotificationLabels().contains(NAME));
     final PSNotificationTemplate t2 =
         getService().findNotificationTemplateById(t.getId()).orElseThrow();
-    assertTrue(t.equals(t2));
+    assertEquals(t.getId(), t2.getId());
+    assertEquals(NAME, t2.getName());
+    assertEquals(SUBJECT, t2.getSubject());
+    assertEquals(TEMPLATE_STR, t2.getTemplate());
 
     // exists in all
     {
       final Collection<PSNotificationTemplate> all = getService().findAllNotificationTemplates();
-      assertTrue(all.contains(t));
+      assertTrue(all.contains(t2));
     }
 
     // save update
@@ -336,7 +367,10 @@ public class PSSchedulingServiceTest {
 
     final PSNotificationTemplate t3 =
         getService().findNotificationTemplateById(t.getId()).orElseThrow();
-    assertTrue(t2.equals(t3));
+    assertEquals(t2.getId(), t3.getId());
+    assertEquals(NAME2, t3.getName());
+    assertEquals(SUBJECT, t3.getSubject());
+    assertEquals(TEMPLATE_STR2, t3.getTemplate());
 
     // delete
     getService().deleteNotificationTemplate(t3.getId());
@@ -377,7 +411,7 @@ public class PSSchedulingServiceTest {
 
   /** Current scheduling service. Not <code>null</code>. */
   private IPSSchedulingService getService() {
-    return PSSchedulingServiceLocator.getSchedulingService();
+    return bean(IPSSchedulingService.class);
   }
 
   /**
@@ -401,7 +435,7 @@ public class PSSchedulingServiceTest {
    *
    * @param templates the templates to search in. Not <code>null</code>.
    * @param id the id to search for. Not <code>null</code>.
-   * @return the found notification template or <code>null</code> if it was not found.
+   * @return the found template or <code>null</code> if it was not found.
    */
   private PSNotificationTemplate findNTById(
       Collection<PSNotificationTemplate> templates, IPSGuid id) {

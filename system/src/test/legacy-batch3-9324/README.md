@@ -29,7 +29,6 @@ when its hermetic replacement lands.
 | `publisher.PSPublisherTouchItemsTest` | Touch timestamps on FastForward content ids (319/337/351/...) |
 | `pubserver.impl.PSPubServerDaoTest` | Site-manager + pub-server DAO CRUD |
 | `relationship.PSRelationshipServiceTest` | Relationship queries over seeded FastForward relationships |
-| `schedule.PSSchedulingServiceTest` | Scheduling / notification-template CRUD |
 | `security.PSAclServiceTest` | ACL CRUD, large-ACL (`testLargeAclCount`, Derby `SQLGrammarException`), cache (`skipTestCache`) — 3 sites |
 | `security.loginmods.PSLoginMgrTest` | Login via backend table provider (seeded `admin1`) |
 | `sitemgr.PSSiteManagerTest` | Seeded site 301, publishing contexts and location schemes |
@@ -68,5 +67,9 @@ archived copies removed:
   archived test never added the `grade` property it asserted; it is seeded before the first save).
 - `utils.orm.PSDataCollectionHelperTest` — temp id-set stateless inserts (including RX-11516
   duplicates), criteria reads and HQL clearing over `PSX_TEMPIDS`.
+- `schedule.PSSchedulingServiceTest` — schedule CRUD against an in-memory Quartz scheduler
+  (RAM job store) plus notification-template and task-log CRUD over `PSX_SCH_NOTIF_TEMPLATE` /
+  `PSX_SCH_TASK_LOG`; invalid cron rejection assertions updated for Quartz 2.5.2 `RuntimeException`
+  while still proving the existing schedule survives.
 
-Ten archived classes remain for #9451.
+Nine archived classes remain for #9451.
