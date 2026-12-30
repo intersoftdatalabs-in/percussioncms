@@ -717,6 +717,15 @@ export function PageTemplateLayoutEditor({
           remappedRecordKey(prev, pair.from, pair.to),
         );
       }
+      // Undo/redo of a structural edit (add/remove) goes through
+      // applyHistory, not patchLayout, so prune rename drafts/errors for
+      // ids present now but absent from the restored layout here too —
+      // otherwise nextRegionId reusing such an id (region1) would inherit
+      // the removed region's stale draft/error (#9585 round 3). After the
+      // remap above this is a no-op for a rename: remappedRecordKey has
+      // already moved pair.from's entry to pair.to, so pruning the now
+      // absent pair.from key leaves the remapped entry untouched.
+      pruneRenameStateForLayout(layout, nextHistory.present);
     }
     setHistory(nextHistory);
     setLayout(nextHistory.present);
