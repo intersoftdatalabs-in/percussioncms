@@ -60,6 +60,10 @@ import {
   redoLayoutHistory,
   regionCanvasSelection,
   regionColumnSpan,
+  regionRenameIssue,
+  regionRenameIssueCode,
+  renameRegion,
+  renameRegionInSelection,
   removeRegion,
   removeRegionColumnSpan,
   resizeRegion,
@@ -1809,5 +1813,342 @@ describe("pageTemplateLayoutModel drag-and-drop widget mutations (#8964)", () =>
     expect(hero?.widget.name).toBe("Hero");
     expect(locateWidget(layout, "missing")).toBeNull();
     expect(locateWidget(layout, "")).toBeNull();
+  });
+});
+
+describe("pageTemplateLayoutModel region rename (#9570)", () => {
+  function regionById(
+    layout: ReturnType<typeof sample>,
+    regionId: string,
+  ) {
+    return flattenRegions(layout.rootRegion).find(
+      (row) => row.region.regionId === regionId,
+    )?.region;
+  }
+
+  // Sample shape: root -> container (depth 1) -> content (depth 2). Replace
+  // one region's startTag immutably, mirroring the non-div test below.
+  function withStartTag(
+    base: ReturnType<typeof sample>,
+    regionId: string,
+    startTag: string,
+  ) {
+    return {
+      ...base,
+      rootRegion: {
+        ...base.rootRegion,
+        children: base.rootRegion.children.map((child) =>
+          child.kind !== "region"
+            ? child
+            : {
+                kind: "region" as const,
+                region: {
+                  ...child.region,
+                  startTag:
+                    child.region.regionId === regionId
+                      ? startTag
+                      : child.region.startTag,
+                  children: child.region.children.map((grandchild) =>
+                    grandchild.kind !== "region"
+                      ? grandchild
+                      : {
+                          kind: "region" as const,
+                          region: {
+                            ...grandchild.region,
+                            startTag:
+                              grandchild.region.regionId === regionId
+                                ? startTag
+                                : grandchild.region.startTag,
+                          },
+                        },
+                  ),
+                },
+              },
+        ),
+      },
+    };
+  }
+
+  it("renames a region atomically: id, start-tag id, #region macro, widget map", () => {
+    const layout = sample();
+    const next = renameRegion(layout, "content", "mainContent");
+    expect(next).not.toBe(layout);
+    // Original layout is untouched (pure immutable edit).
+    expect(regionById(layout, "content")?.regionId).toBe("content");
+    expect(
+      layout.regionWidgets.map((assoc) => assoc.regionId),
+    ).toContain("content");
+
+    const renamed = regionById(next, "mainContent");
+    expect(renamed).toBeTruthy();
+    // Tree position, parent, CSS class and nested content are preserved.
+    expect(flattenRegions(next.rootRegion).map((r) => r.region.regionId)).toEqual(
+      ["container", "mainContent"],
+    );
+    expect(renamed?.cssClass).toBe("content-class");
+    // Server re-derives the id from the start-tag attribute and the
+    // #region placeholder — both must carry the new id.
+    expect(renamed?.startTag).toBe('<div id="mainContent">');
+    expect(renamed?.children).toEqual([
+      { kind: "code", templateCode: '#region("mainContent","","","","")' },
+    ]);
+    // Widget associations follow the rename with widgets intact, in order.
+    const assoc = next.regionWidgets.find(
+      (a) => a.regionId === "mainContent",
+    );
+    expect(assoc?.widgets.map((w) => w.name)).toEqual(["Hero", "Sidebar"]);
+    expect(
+      next.regionWidgets.some((a) => a.regionId === "content"),
+    ).toBe(false);
+    expect(widgetsForRegion(next, "mainContent")).toHaveLength(2);
+    expect(validatePageTemplateLayout(next).ok).toBe(true);
+  });
+
+  it("renaming a container preserves descendant regions and their placeholders", () => {
+    const layout = sample();
+    const next = renameRegion(layout, "container", "outer");
+    const outer = regionById(next, "outer");
+    expect(outer?.startTag).toBe('<div id="outer">');
+    expect(outer?.cssClass).toBe("container-class");
+    const content = regionById(next, "content");
+    expect(content?.startTag).toBe('<div id="content">');
+    expect(content?.children).toEqual([
+      { kind: "code", templateCode: '#region("content","","","","")' },
+    ]);
+    expect(
+      next.regionWidgets.find((a) => a.regionId === "content")?.widgets,
+    ).toHaveLength(2);
+  });
+
+  it("trims the new id and rewrites a legacy id attribute only", () => {
+    const base = sample();
+    const container = base.rootRegion.children[1];
+    if (container?.kind !== "region") throw new Error("fixture shape");
+    const withAttrs = {
+      ...base,
+      rootRegion: {
+        ...base.rootRegion,
+        children: base.rootRegion.children.map((child, i) =>
+          i !== 1 || child.kind !== "region"
+            ? child
+            : {
+                kind: "region" as const,
+                region: {
+                  ...child.region,
+                  attributes: [
+                    { name: "id", value: "container" },
+                    { name: "data-note", value: "container" },
+                  ],
+                },
+              },
+        ),
+      },
+    };
+    const next = renameRegion(withAttrs, "container", "  outer  ");
+    expect(regionById(next, "outer")?.attributes).toEqual([
+      { name: "id", value: "outer" },
+      { name: "data-note", value: "container" },
+    ]);
+  });
+
+  it("rejects duplicates (including case-only collisions) without mutating", () => {
+    const layout = sample();
+    expect(renameRegion(layout, "content", "container")).toBe(layout);
+    expect(renameRegion(layout, "content", "CONTAINER")).toBe(layout);
+    expect(renameRegion(layout, "content", "percRoot")).toBe(layout);
+    expect(regionRenameIssue(layout, "content", "container")).toBe(
+      "Duplicate region id 'container'.",
+    );
+    // A case-only rename of the region itself is not a collision.
+    expect(regionRenameIssue(layout, "content", "Content")).toBeNull();
+    expect(regionById(renameRegion(layout, "content", "Content"), "Content")).toBeTruthy();
+  });
+
+  it("rejects invalid or empty ids without mutating", () => {
+    const layout = sample();
+    for (const bad of ["", "   ", "1abc", "bad id", "bad!", "-lead", ".lead"]) {
+      expect(renameRegion(layout, "content", bad)).toBe(layout);
+    }
+    expect(regionRenameIssue(layout, "content", "   ")).toBe(
+      "Region id is required.",
+    );
+    expect(regionRenameIssue(layout, "content", "bad id")).toContain(
+      "must start with a letter",
+    );
+    expect(regionById(layout, "content")?.regionId).toBe("content");
+  });
+
+  it("is a no-op for the same id and for unknown regions", () => {
+    const layout = sample();
+    expect(renameRegion(layout, "content", "content")).toBe(layout);
+    expect(renameRegion(layout, "content", "  content  ")).toBe(layout);
+    expect(renameRegion(layout, "missing", "other")).toBe(layout);
+    expect(regionRenameIssue(layout, "missing", "other")).toBe(
+      "Region 'missing' was not found.",
+    );
+    expect(regionRenameIssue(layout, "content", "mainContent")).toBeNull();
+  });
+
+  it("round-trips through undo/redo history restoring every reference", () => {
+    const base = sample();
+    let history = createLayoutHistory(base);
+    history = pushLayoutHistory(history, renameRegion(base, "content", "mainContent"));
+    expect(regionById(history.present, "mainContent")).toBeTruthy();
+
+    history = undoLayoutHistory(history);
+    expect(regionById(history.present, "content")).toBeTruthy();
+    expect(
+      history.present.regionWidgets.some((a) => a.regionId === "content"),
+    ).toBe(true);
+    expect(regionById(history.present, "content")?.startTag).toBe(
+      '<div id="content">',
+    );
+
+    history = redoLayoutHistory(history);
+    expect(regionById(history.present, "mainContent")).toBeTruthy();
+    expect(
+      history.present.regionWidgets.some((a) => a.regionId === "mainContent"),
+    ).toBe(true);
+  });
+
+  it("rewrites the id on a non-div region opening tag (#9570 review)", () => {
+    const base = sample();
+    const withSection = {
+      ...base,
+      rootRegion: {
+        ...base.rootRegion,
+        children: base.rootRegion.children.map((child) =>
+          child.kind !== "region"
+            ? child
+            : {
+                kind: "region" as const,
+                region: {
+                  ...child.region,
+                  children: child.region.children.map((grandchild) =>
+                    grandchild.kind !== "region"
+                      ? grandchild
+                      : {
+                          kind: "region" as const,
+                          region: {
+                            ...grandchild.region,
+                            startTag:
+                              '<section id="content" class="perc-region">',
+                          },
+                        },
+                  ),
+                },
+              },
+        ),
+      },
+    };
+    const next = renameRegion(withSection, "content", "mainContent");
+    expect(regionById(next, "mainContent")?.startTag).toBe(
+      '<section id="mainContent" class="perc-region">',
+    );
+  });
+
+  it("rewrites a decimal-entity-encoded start-tag id on rename (#9585 Erlang BLOCK)", () => {
+    // The server parser decodes id="cont&#101;nt" to regionId "content",
+    // but the raw startTag slice keeps the entity. Comparing the raw slice
+    // would skip the tag rewrite and the rename would revert on re-parse.
+    const layout = withStartTag(sample(), "content", '<div id="cont&#101;nt">');
+    const next = renameRegion(layout, "content", "mainContent");
+    const renamed = regionById(next, "mainContent");
+    expect(renamed).toBeTruthy();
+    expect(renamed?.startTag).toBe('<div id="mainContent">');
+    expect(renamed?.children).toEqual([
+      { kind: "code", templateCode: '#region("mainContent","","","","")' },
+    ]);
+    expect(
+      next.regionWidgets.find((a) => a.regionId === "mainContent")?.widgets.map(
+        (w) => w.name,
+      ),
+    ).toEqual(["Hero", "Sidebar"]);
+    expect(validatePageTemplateLayout(next).ok).toBe(true);
+    // Untouched original (pure immutable edit).
+    expect(regionById(layout, "content")?.startTag).toBe(
+      '<div id="cont&#101;nt">',
+    );
+  });
+
+  it("rewrites a hex-entity-encoded start-tag id on rename (#9585 Erlang BLOCK)", () => {
+    // &#x69; is "i": container's raw tag decodes to its regionId.
+    const layout = withStartTag(
+      sample(),
+      "container",
+      '<div id="conta&#x69;ner">',
+    );
+    const next = renameRegion(layout, "container", "outer");
+    expect(regionById(next, "outer")?.startTag).toBe('<div id="outer">');
+    // Descendant regions keep their own tags and placeholders.
+    expect(regionById(next, "content")?.startTag).toBe('<div id="content">');
+    expect(regionById(next, "content")?.children).toEqual([
+      { kind: "code", templateCode: '#region("content","","","","")' },
+    ]);
+  });
+
+  it("leaves a non-matching entity-encoded start-tag id untouched (#9585 Erlang BLOCK)", () => {
+    // Decodes to "other", not this region's id: the tag is not the identity
+    // carrier, so it must survive verbatim while regionId/macro still move.
+    const otherTag = '<div id="oth&#101;r">';
+    const layout = withStartTag(sample(), "content", otherTag);
+    const next = renameRegion(layout, "content", "mainContent");
+    expect(regionById(next, "mainContent")?.startTag).toBe(otherTag);
+    expect(regionById(next, "mainContent")?.children).toEqual([
+      { kind: "code", templateCode: '#region("mainContent","","","","")' },
+    ]);
+
+    // Single-pass decoding: &amp;#101; decodes to the literal text
+    // &#101; (not "e"), so cont&amp;#101;nt is not "content" either.
+    const doubleEncodedTag = '<div id="cont&amp;#101;nt">';
+    const layout2 = withStartTag(sample(), "content", doubleEncodedTag);
+    const next2 = renameRegion(layout2, "content", "mainContent");
+    expect(regionById(next2, "mainContent")?.startTag).toBe(doubleEncodedTag);
+  });
+
+  it("reports structured issue codes for localized UI messages", () => {
+    const layout = sample();
+    expect(regionRenameIssueCode(layout, "content", "  ")).toBe("required");
+    expect(regionRenameIssueCode(layout, "content", "bad id")).toBe("invalid");
+    expect(regionRenameIssueCode(layout, "content", "container")).toBe(
+      "duplicate",
+    );
+    expect(regionRenameIssueCode(layout, "missing", "other")).toBe("not_found");
+    expect(regionRenameIssueCode(layout, "content", "mainContent")).toBeNull();
+    expect(regionRenameIssueCode(layout, "content", "content")).toBeNull();
+  });
+
+  it("survives the XML save round-trip with the new id everywhere", () => {
+    const next = renameRegion(sample(), "content", "mainContent");
+    const reparsed = parsePageTemplateXml(serializePageTemplateXml(next));
+    expect(flattenRegions(reparsed.rootRegion).map((r) => r.region.regionId)).toEqual(
+      ["container", "mainContent"],
+    );
+    expect(reparsed.regionWidgets.map((a) => a.regionId)).toEqual([
+      "mainContent",
+    ]);
+    expect(regionById(reparsed, "mainContent")?.startTag).toContain(
+      'id="mainContent"',
+    );
+    expect(validatePageTemplateLayout(reparsed).ok).toBe(true);
+  });
+
+  it("remaps canvas selections onto the renamed region", () => {
+    const regionSel = regionCanvasSelection("content");
+    expect(renameRegionInSelection(regionSel, "content", "mainContent")).toEqual({
+      kind: "region",
+      regionId: "mainContent",
+    });
+    const widgetSel = widgetCanvasSelection("content", 1, "957627310");
+    expect(renameRegionInSelection(widgetSel, "content", "mainContent")).toEqual({
+      kind: "widget",
+      regionId: "mainContent",
+      widgetIndex: 1,
+      widgetId: "957627310",
+    });
+    expect(renameRegionInSelection(regionSel, "container", "outer")).toBe(
+      regionSel,
+    );
+    expect(renameRegionInSelection(null, "content", "mainContent")).toBeNull();
   });
 });

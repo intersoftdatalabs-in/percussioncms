@@ -786,6 +786,272 @@ export function updateRegionCssClass(
 }
 
 /**
+ * Escape a literal region id for safe interpolation into a {@link RegExp}.
+ * Region ids may contain {@code .} and {@code -} (see {@code REGION_ID_RE}).
+ */
+function escapeRegExpLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * The region's own opening tag slice: the FIRST start tag in its startTag
+ * (parser-produced regions store only their own tag there; created regions
+ * append an inner docker div after it). Any element name qualifies — the
+ * server accepts every tag carrying the region class as a region
+ * ({@code PSRegionParser.isRegionStart}), so a {@code <section>} region's
+ * id lives on its section tag, not on a div. The closing {@code >} is
+ * located outside quoted attribute values, mirroring {@link firstDivTag}.
+ */
+function firstStartTag(
+  startTag: string,
+): { readonly start: number; readonly end: number; readonly tag: string } | null {
+  const match = /<[A-Za-z][A-Za-z0-9:-]*/.exec(startTag);
+  if (!match) return null;
+  const start = match.index;
+  let quote: string | null = null;
+  for (let i = start + match[0].length; i < startTag.length; i += 1) {
+    const ch = startTag[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return { start, end: i, tag: startTag.slice(start, i + 1) };
+    }
+  }
+  return null;
+}
+
+/**
+ * Decode HTML entities in a raw attribute value in a single left-to-right
+ * pass, so {@code &amp;#101;} decodes to the literal {@code &#101;} and is
+ * never re-decoded to {@code e}. Handles the named references
+ * {@code &amp;}/{@code &lt;}/{@code &gt;}/{@code &quot;}/{@code &apos;} and
+ * numeric decimal/hex character references ({@code &#101;}/{@code &#x65;}).
+ * Out-of-range code points are left as written.
+ */
+function decodeHtmlEntities(raw: string): string {
+  const named: Record<string, string> = {
+    amp: "&",
+    lt: "<",
+    gt: ">",
+    quot: '"',
+    apos: "'",
+  };
+  return raw.replace(
+    /&(#(?:[xX][0-9A-Fa-f]+|\d+)|amp|lt|gt|quot|apos);/g,
+    (match: string, body: string) => {
+      const namedValue = named[body];
+      if (namedValue !== undefined) return namedValue;
+      const codePoint =
+        body[1] === "x" || body[1] === "X"
+          ? Number.parseInt(body.slice(2), 16)
+          : Number.parseInt(body.slice(1), 10);
+      if (
+        !Number.isFinite(codePoint) ||
+        codePoint < 0 ||
+        codePoint > 0x10ffff
+      ) {
+        return match;
+      }
+      try {
+        return String.fromCodePoint(codePoint);
+      } catch {
+        return match;
+      }
+    },
+  );
+}
+
+/**
+ * Rewrite the id carried by a region's own opening tag when it equals
+ * {@code oldId}. The server derives a region's id from that {@code id}
+ * attribute when it re-parses template markup ({@code PSRegionParser}),
+ * and created regions embed it there ({@link createDefaultRegion}), so a
+ * rename that only changed the {@code regionId} element would silently
+ * revert on the next parse. The raw attribute slice is HTML-entity-decoded
+ * before comparing ({@code id="cont&#101;nt"} is region {@code content} to
+ * the parser), while the replacement writes {@code newId} raw into the
+ * original value span — its {@code [A-Za-z0-9._-]} charset is markup-safe.
+ * An absent or different decoded id value is left untouched — the tag is
+ * not this region's identity carrier then, and inventing attributes would
+ * corrupt hand-written markup.
+ */
+function withRegionStartTagId(
+  region: LayoutRegion,
+  oldId: string,
+  newId: string,
+): string {
+  const startTag = region.startTag ?? "";
+  const openingTag = firstStartTag(startTag);
+  if (!openingTag) return startTag;
+  const idAttr = attributeValue(openingTag.tag, "id");
+  if (!idAttr || decodeHtmlEntities(idAttr.value) !== oldId) return startTag;
+  const nextTag = withAttributeValue(openingTag.tag, idAttr, newId);
+  return (
+    startTag.slice(0, openingTag.start) +
+    nextTag +
+    startTag.slice(openingTag.end + 1)
+  );
+}
+
+/**
+ * Rewrite direct code children of {@code region} whose {@code #region(...)}
+ * macro names {@code oldId} as its first argument. Created regions carry
+ * their placeholder as a direct code child
+ * ({@code #region("region1","","","","")}), so this keeps the velocity
+ * hole naming the new id. Only the first-argument string literal is
+ * rewritten (either quote style, any surrounding whitespace); descendant
+ * regions keep their own placeholders untouched.
+ */
+function withRegionMacroReferences(
+  region: LayoutRegion,
+  oldId: string,
+  newId: string,
+): LayoutRegionChild[] {
+  const pattern = new RegExp(
+    `#region\\((\\s*)(["'])${escapeRegExpLiteral(oldId)}\\2`,
+    "g",
+  );
+  let touched = false;
+  const children = region.children.map((child) => {
+    if (child.kind !== "code") return child;
+    const nextCode = child.templateCode.replace(
+      pattern,
+      (_match, space: string, quote: string) =>
+        `#region(${space}${quote}${newId}${quote}`,
+    );
+    if (nextCode === child.templateCode) return child;
+    touched = true;
+    return { kind: "code", templateCode: nextCode } as LayoutRegionChild;
+  });
+  return touched ? children : region.children;
+}
+
+/** The region at {@code oldId} with every id reference rewritten to {@code newId}. */
+function renamedRegion(
+  region: LayoutRegion,
+  oldId: string,
+  newId: string,
+): LayoutRegion {
+  return {
+    ...region,
+    regionId: newId,
+    startTag: withRegionStartTagId(region, oldId, newId),
+    // A legacy {@code id} attribute duplicating the region id is the same
+    // reference; every other attribute survives verbatim.
+    attributes: region.attributes.map((attr) =>
+      attr.name.trim().toLowerCase() === "id" && attr.value.trim() === oldId
+        ? { ...attr, value: newId }
+        : attr,
+    ),
+    children: withRegionMacroReferences(region, oldId, newId),
+  };
+}
+
+/** Machine-readable reason a region rename is blocked (#9570). */
+export type RegionRenameIssueCode =
+  | "required"
+  | "invalid"
+  | "duplicate"
+  | "not_found";
+
+/**
+ * Structured validation outcome for renaming region {@code oldId} to
+ * {@code newId}, or {@code null} when the rename may proceed. Uses the same
+ * identifier rules as {@link validatePageTemplateLayout} (trimmed,
+ * non-empty, starts with a letter, then letters/digits/{@code .}/{@code _}/
+ * {@code -}) plus collision rejection: the trimmed new id must not match
+ * any other region id in the tree (including the root region) —
+ * case-insensitively, matching validation's duplicate rule. Renaming to
+ * the region's own current id (after trimming) is a no-op, not an issue.
+ * UI layers map the code to a localized message; {@link regionRenameIssue}
+ * renders the unsuffixed English sentence for model-level callers/tests.
+ */
+export function regionRenameIssueCode(
+  layout: PageTemplateLayout,
+  oldId: string,
+  newId: string,
+): RegionRenameIssueCode | null {
+  const from = (oldId ?? "").trim();
+  const to = (newId ?? "").trim();
+  if (!to) return "required";
+  if (!REGION_ID_RE.test(to)) return "invalid";
+  if (to === from) return null;
+  const knownIds = [
+    layout.rootRegion.regionId,
+    ...flattenRegions(layout.rootRegion).map((row) => row.region.regionId),
+  ];
+  if (!knownIds.some((id) => id.trim() === from)) return "not_found";
+  if (
+    knownIds.some(
+      (id) => id.trim() !== from && id.trim().toLowerCase() === to.toLowerCase(),
+    )
+  ) {
+    return "duplicate";
+  }
+  return null;
+}
+
+/** English sentence for a {@link RegionRenameIssueCode}, or {@code null}. */
+export function regionRenameIssue(
+  layout: PageTemplateLayout,
+  oldId: string,
+  newId: string,
+): string | null {
+  const code = regionRenameIssueCode(layout, oldId, newId);
+  if (!code) return null;
+  const from = (oldId ?? "").trim();
+  const to = (newId ?? "").trim();
+  switch (code) {
+    case "required":
+      return "Region id is required.";
+    case "invalid":
+      return `Region id '${to}' must start with a letter and use only letters, digits, '.', '_' or '-'.`;
+    case "duplicate":
+      return `Duplicate region id '${to}'.`;
+    case "not_found":
+      return `Region '${from}' was not found.`;
+  }
+}
+
+/**
+ * Atomically rename the region identified by {@code oldId} to the trimmed
+ * {@code newId} (#9570): the region's own id, its start-tag {@code id}
+ * attribute and direct {@code #region(...)} placeholders, any legacy
+ * {@code id} attribute, and every widget association keyed by the old id
+ * are rewritten in one immutable layout edit, so nested regions, widgets,
+ * CSS classes, and tree position are preserved exactly. Invalid, colliding,
+ * unknown, or no-op renames return the same layout reference (so history
+ * records nothing) — use {@link regionRenameIssue} to surface the reason.
+ * Callers holding region-id-keyed UI state (tree/canvas selection) remap
+ * it with {@link renameRegionInSelection} in the same commit.
+ */
+export function renameRegion(
+  layout: PageTemplateLayout,
+  oldId: string,
+  newId: string,
+): PageTemplateLayout {
+  if (regionRenameIssue(layout, oldId, newId)) return layout;
+  const from = oldId.trim();
+  const to = newId.trim();
+  if (from === to) return layout;
+  const path = findRegionPathById(layout.rootRegion, from);
+  if (path === null) return layout;
+  const rootRegion = replaceRegionAtPath(layout.rootRegion, path, (region) =>
+    renamedRegion(region, from, to),
+  );
+  if (rootRegion === layout.rootRegion) return layout;
+  return {
+    ...layout,
+    rootRegion,
+    regionWidgets: layout.regionWidgets.map((assoc) =>
+      assoc.regionId === from ? { ...assoc, regionId: to } : assoc,
+    ),
+  };
+}
+
+/**
  * True when the region at {@code path} can be removed while leaving at least
  * one descendant region in the tree. Removing a subtree that contains the only
  * outer region would wipe the whole layout, so it is refused.
@@ -1359,6 +1625,21 @@ export function widgetCanvasSelection(
   return widgetId
     ? { kind: "widget", regionId, widgetIndex, widgetId }
     : { kind: "widget", regionId, widgetIndex };
+}
+
+/**
+ * Remap a canvas selection after {@link renameRegion}: a selection on the
+ * renamed region follows it to {@code newId} (widget selections keep their
+ * widget index/id); any other selection — or {@code null} — is returned
+ * unchanged so the active selection survives a rename atomically (#9570).
+ */
+export function renameRegionInSelection(
+  selection: LayoutCanvasSelection | null,
+  oldId: string,
+  newId: string,
+): LayoutCanvasSelection | null {
+  if (!selection || selection.regionId !== oldId) return selection;
+  return { ...selection, regionId: newId };
 }
 
 export function canvasSelectionsEqual(

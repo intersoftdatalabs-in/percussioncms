@@ -71,11 +71,15 @@ import {
   redoLayoutHistory,
   regionCanvasSelection,
   regionColumnSpan,
+  regionRenameIssueCode,
+  renameRegion,
+  renameRegionInSelection,
   removeRegionColumnSpan,
   resizeRegion,
   removeRegion,
   removeWidget,
   removeWidgetProperty,
+  regionPathKey,
   resolveCanvasSelection,
   undoLayoutHistory,
   layoutsEqual,
@@ -101,6 +105,7 @@ import {
   widgetsForRegion,
   type LayoutCanvasSelection,
   type LayoutHistory,
+  type RegionRenameIssueCode,
   type WidgetClipboard,
   type RegionDropPosition,
   type RegionSplitDirection,
@@ -123,6 +128,157 @@ function editorErrMsg(err: unknown, fallback: string): string {
   }
   if (err instanceof Error && err.message) return `${fallback} ${err.message}`;
   return fallback;
+}
+
+/**
+ * Own-property record lookup. Region-id-keyed records must not fall
+ * through to {@code Object.prototype}: valid region ids such as
+ * {@code constructor} or {@code toString} would otherwise read inherited
+ * functions instead of {@code undefined} and crash the editor (#9570
+ * review round 2).
+ */
+function ownRecordValue<T>(
+  record: Record<string, T>,
+  key: string,
+): T | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+/** Record without {@code key} (same reference when the key is absent). */
+function withoutRecordKey<T>(
+  record: Record<string, T>,
+  key: string,
+): Record<string, T> {
+  if (!Object.prototype.hasOwnProperty.call(record, key)) return record;
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+/**
+ * Record without any of {@code keys} (same reference when none is present).
+ * Used to prune region-id-keyed rename drafts/errors for every id in a
+ * removed region subtree, descendants included.
+ */
+function withoutRecordKeys<T>(
+  record: Record<string, T>,
+  keys: ReadonlySet<string>,
+): Record<string, T> {
+  let touched = false;
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(record, key)) {
+      touched = true;
+      break;
+    }
+  }
+  if (!touched) return record;
+  const next = { ...record };
+  for (const key of keys) {
+    delete next[key];
+  }
+  return next;
+}
+
+/**
+ * The single region rename between two layouts, if the transition is one:
+ * identical tree paths in both layouts with exactly one path whose region
+ * id changed. Structural edits (add/remove/reorder) change the path set
+ * or several paths and return {@code null} — crucially, a deletion redo
+ * must NOT retarget references to whichever sibling slid into the deleted
+ * region's path (#9570 review round 3). Used to reverse selection,
+ * clipboard, and control-state remaps across undo/redo of a rename only.
+ */
+function renamedRegionPair(
+  previousLayout: PageTemplateLayout,
+  nextLayout: PageTemplateLayout,
+): { readonly from: string; readonly to: string } | null {
+  const pathId = (layout: PageTemplateLayout): Map<string, string> => {
+    const byPath = new Map<string, string>([
+      [regionPathKey([]), layout.rootRegion.regionId],
+    ]);
+    for (const row of flattenRegions(layout.rootRegion)) {
+      byPath.set(regionPathKey(row.path), row.region.regionId);
+    }
+    return byPath;
+  };
+  const previous = pathId(previousLayout);
+  const next = pathId(nextLayout);
+  if (previous.size !== next.size) return null;
+  let pair: { from: string; to: string } | null = null;
+  for (const [path, from] of previous) {
+    const to = next.get(path);
+    if (to === undefined) return null;
+    if (to !== from) {
+      if (pair) return null;
+      pair = { from, to };
+    }
+  }
+  return pair;
+}
+
+/** Record with the {@code from} key moved to {@code to} (same ref if absent). */
+function remappedRecordKey<T>(
+  record: Record<string, T>,
+  from: string,
+  to: string,
+): Record<string, T> {
+  const value = ownRecordValue(record, from);
+  if (value === undefined) return record;
+  return { ...withoutRecordKey(record, from), [to]: value };
+}
+
+/**
+ * Remap pending widget-move destinations after a region rename (#9570):
+ * both the {@code `${regionId}:${index}`} keys and the destination values
+ * follow the renamed region. Same reference when nothing referenced it.
+ */
+function remappedWidgetMoveDestinations(
+  prev: Record<string, string>,
+  oldId: string,
+  newId: string,
+): Record<string, string> {
+  let touched = false;
+  const next: Record<string, string> = {};
+  for (const [key, destination] of Object.entries(prev)) {
+    const separator = key.lastIndexOf(":");
+    const keyRegionId = separator > 0 ? key.slice(0, separator) : key;
+    const nextKey =
+      keyRegionId === oldId
+        ? `${newId}${separator > 0 ? key.slice(separator) : ""}`
+        : key;
+    if (nextKey !== key || destination === oldId) touched = true;
+    next[nextKey] = destination === oldId ? newId : destination;
+  }
+  return touched ? next : prev;
+}
+
+/** Localized inline message for a structured rename issue code (#9570). */
+function regionRenameErrorMessage(
+  code: RegionRenameIssueCode,
+  oldId: string,
+  newId: string,
+): string {
+  switch (code) {
+    case "required":
+      return DESIGN_MSG.LAYOUT_REGION_RENAME_ERROR_REQUIRED;
+    case "invalid":
+      return DESIGN_MSG.LAYOUT_REGION_RENAME_ERROR_INVALID.replace(
+        "{0}",
+        newId,
+      );
+    case "duplicate":
+      return DESIGN_MSG.LAYOUT_REGION_RENAME_ERROR_DUPLICATE.replace(
+        "{0}",
+        newId,
+      );
+    case "not_found":
+      return DESIGN_MSG.LAYOUT_REGION_RENAME_ERROR_NOT_FOUND.replace(
+        "{0}",
+        oldId,
+      );
+  }
 }
 
 const inputStyle: React.CSSProperties = {
@@ -203,6 +359,7 @@ function ActionButton({
   onClick,
   children,
   danger,
+  stopPropagation = false,
 }: {
   testId: string;
   ariaLabel?: string;
@@ -210,6 +367,13 @@ function ActionButton({
   onClick: () => void;
   children: React.ReactNode;
   danger?: boolean;
+  /**
+   * Stop the click bubbling to ancestors. The region-rename commit (#9570)
+   * remaps selection to the NEW id; without this, the treeitem's bubbling
+   * onClick would re-select the region under its stale pre-rename id and
+   * immediately undo that remap.
+   */
+  stopPropagation?: boolean;
 }): React.ReactElement {
   const color = danger ? catalogColors.error : catalogColors.text;
   return (
@@ -218,7 +382,10 @@ function ActionButton({
       data-testid={testId}
       aria-label={ariaLabel}
       disabled={disabled}
-      onClick={onClick}
+      onClick={(event) => {
+        if (stopPropagation) event.stopPropagation();
+        onClick();
+      }}
       style={{
         ...buttonStyle,
         color,
@@ -320,6 +487,16 @@ export function PageTemplateLayoutEditor({
     useState<TemplatePreviewViewportId>("desktop");
   const [previewCustomWidth, setPreviewCustomWidth] = useState("1024");
   const [themePreviewEnabled, setThemePreviewEnabled] = useState(true);
+  // Region-rename drafts and per-region (by region id) validation errors
+  // (#9570): typing in a rename input only edits the draft; the layout —
+  // and undo history — change solely on an explicit commit (Rename button
+  // or Enter), so intermediate/invalid text can never half-rename a region.
+  const [regionIdDrafts, setRegionIdDrafts] = useState<Record<string, string>>(
+    {},
+  );
+  const [regionRenameErrors, setRegionRenameErrors] = useState<
+    Record<string, string>
+  >({});
   const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   // Internal widget clipboard (#9489): a deep-copied snapshot plus its
@@ -352,6 +529,8 @@ export function PageTemplateLayoutEditor({
     setPreviewViewport("desktop");
     setPreviewCustomWidth("1024");
     setThemePreviewEnabled(true);
+    setRegionIdDrafts({});
+    setRegionRenameErrors({});
     setSelectedRegionId(null);
     setSelectedWidgetId(null);
     setWidgetClipboard(null);
@@ -449,12 +628,47 @@ export function PageTemplateLayoutEditor({
     }
   }, [layout, selectedRegionId, selectedWidgetId]);
 
+  /**
+   * Prune rename drafts/errors keyed by region ids that no longer exist in
+   * {@code nextLayout} ({@code removedIds} = previous ids minus next ids, so
+   * a removed subtree contributes itself and every descendant). Centralised
+   * here so every removal path inherits it — {@link handleRemoveRegion}
+   * (canvas), the tree remove button (routed through that handler), and the
+   * Delete/Backspace key path via {@code applyKeyMutation} — and so
+   * {@code nextRegionId()} reusing a freed id ({@code region1}) can never
+   * resurrect a deleted region's stale draft or error. A refused/no-op
+   * mutation never reaches this (the {@code next === layout} guard above),
+   * and a rename prunes only the old id that {@code handleRenameRegion}
+   * already clears, so that path's behaviour is unchanged.
+   */
+  function pruneRenameStateForLayout(
+    previousLayout: PageTemplateLayout,
+    nextLayout: PageTemplateLayout,
+  ): void {
+    const idsOf = (candidate: PageTemplateLayout): Set<string> =>
+      new Set([
+        candidate.rootRegion.regionId,
+        ...flattenRegions(candidate.rootRegion).map(
+          (row) => row.region.regionId,
+        ),
+      ]);
+    const nextIds = idsOf(nextLayout);
+    const removedIds = new Set<string>();
+    for (const id of idsOf(previousLayout)) {
+      if (!nextIds.has(id)) removedIds.add(id);
+    }
+    if (removedIds.size === 0) return;
+    setRegionIdDrafts((prev) => withoutRecordKeys(prev, removedIds));
+    setRegionRenameErrors((prev) => withoutRecordKeys(prev, removedIds));
+  }
+
   function patchLayout(
     updater: (current: PageTemplateLayout) => PageTemplateLayout,
   ): void {
     if (!layout) return;
     const next = updater(layout);
     if (next === layout) return;
+    pruneRenameStateForLayout(layout, next);
     setLayout(next);
     setHistory((prev) =>
       prev ? pushLayoutHistory(prev, next) : createLayoutHistory(next),
@@ -467,6 +681,52 @@ export function PageTemplateLayoutEditor({
 
   function applyHistory(nextHistory: LayoutHistory): void {
     if (nextHistory === history) return;
+    // Undo/redo must reverse the region-id remaps a rename applied to
+    // selection/clipboard/control state (#9570 review rounds 2-3), but
+    // ONLY when the history transition is a single rename — see
+    // renamedRegionPair. A copied widget's source region thus survives
+    // rename -> undo -> paste, while deletion redo never retargets the
+    // clipboard onto whichever sibling slid into the deleted path.
+    if (layout) {
+      const pair = renamedRegionPair(layout, nextHistory.present);
+      if (pair) {
+        setWidgetClipboard((prev) =>
+          prev && prev.sourceRegionId === pair.from
+            ? { ...prev, sourceRegionId: pair.to }
+            : prev,
+        );
+        setSelectedRegionId((prev) => (prev === pair.from ? pair.to : prev));
+        setSelectedCanvas((prev) =>
+          prev && prev.regionId === pair.from
+            ? { ...prev, regionId: pair.to }
+            : prev,
+        );
+        setHoveredCanvas((prev) =>
+          prev && prev.regionId === pair.from
+            ? { ...prev, regionId: pair.to }
+            : prev,
+        );
+        setSelectedWidgetByRegion((prev) =>
+          remappedRecordKey(prev, pair.from, pair.to),
+        );
+        setWidgetMoveDestinationByWidget((prev) =>
+          remappedWidgetMoveDestinations(prev, pair.from, pair.to),
+        );
+        setRegionIdDrafts((prev) => remappedRecordKey(prev, pair.from, pair.to));
+        setRegionRenameErrors((prev) =>
+          remappedRecordKey(prev, pair.from, pair.to),
+        );
+      }
+      // Undo/redo of a structural edit (add/remove) goes through
+      // applyHistory, not patchLayout, so prune rename drafts/errors for
+      // ids present now but absent from the restored layout here too —
+      // otherwise nextRegionId reusing such an id (region1) would inherit
+      // the removed region's stale draft/error (#9585 round 3). After the
+      // remap above this is a no-op for a rename: remappedRecordKey has
+      // already moved pair.from's entry to pair.to, so pruning the now
+      // absent pair.from key leaves the remapped entry untouched.
+      pruneRenameStateForLayout(layout, nextHistory.present);
+    }
     setHistory(nextHistory);
     setLayout(nextHistory.present);
     setNotice(null);
@@ -483,6 +743,67 @@ export function PageTemplateLayoutEditor({
   function handleRedo(): void {
     if (!history || !canRedoLayoutHistory(history)) return;
     applyHistory(redoLayoutHistory(history));
+  }
+
+  /**
+   * Commit a region rename (#9570): validate the draft first and surface
+   * the issue inline (role="alert") without touching layout state; on
+   * success apply the atomic model rename as one undoable history step and
+   * remap every region-id-keyed selection/clipboard/draft reference in the
+   * same commit, then announce via the shared role="status" notice.
+   * patchLayout clears the notice, so the announcement is set after it.
+   */
+  function handleRenameRegion(row: FlatRegionRow): void {
+    if (!layout) return;
+    const oldId = row.region.regionId;
+    // Drafts/errors are keyed by REGION ID, not tree path (#9570 review):
+    // a path shifts when siblings are reordered/nested/removed, and a
+    // path-keyed draft would be inherited by whichever region lands on
+    // that path next. The id is stable across structural edits.
+    const newId = (ownRecordValue(regionIdDrafts, oldId) ?? oldId).trim();
+    if (newId === oldId) {
+      setRegionRenameErrors((prev) => withoutRecordKey(prev, oldId));
+      return;
+    }
+    const code = regionRenameIssueCode(layout, oldId, newId);
+    if (code) {
+      setRegionRenameErrors((prev) => ({
+        ...prev,
+        [oldId]: regionRenameErrorMessage(code, oldId, newId),
+      }));
+      return;
+    }
+    patchLayout((current) => renameRegion(current, oldId, newId));
+    setSelectedRegionId((prev) => (prev === oldId ? newId : prev));
+    setSelectedCanvas((prev) => renameRegionInSelection(prev, oldId, newId));
+    setHoveredCanvas((prev) => renameRegionInSelection(prev, oldId, newId));
+    setSelectedWidgetByRegion((prev) => {
+      const chosen = ownRecordValue(prev, oldId);
+      if (chosen === undefined) return prev;
+      return { ...withoutRecordKey(prev, oldId), [newId]: chosen };
+    });
+    setWidgetMoveDestinationByWidget((prev) =>
+      remappedWidgetMoveDestinations(prev, oldId, newId),
+    );
+    setWidgetClipboard((prev) =>
+      prev && prev.sourceRegionId === oldId
+        ? { ...prev, sourceRegionId: newId }
+        : prev,
+    );
+    if (regionFocusTargetRef.current?.regionId === oldId) {
+      regionFocusTargetRef.current = {
+        ...regionFocusTargetRef.current,
+        regionId: newId,
+      };
+    }
+    setRegionIdDrafts((prev) => withoutRecordKey(prev, oldId));
+    setRegionRenameErrors((prev) => withoutRecordKey(prev, oldId));
+    setNotice(
+      DESIGN_MSG.LAYOUT_REGION_RENAMED.replace("{0}", oldId).replace(
+        "{1}",
+        newId,
+      ),
+    );
   }
 
   /**
@@ -636,7 +957,10 @@ export function PageTemplateLayoutEditor({
   ]);
 
   function handleAddWidget(regionId: string): void {
-    const definitionId = selectedWidgetByRegion[regionId] || "";
+    // Own-property lookup (#9585): a prototype-named region id such as
+    // "constructor" must not read the inherited Object constructor as the
+    // chosen widget definition.
+    const definitionId = ownRecordValue(selectedWidgetByRegion, regionId) || "";
     if (!definitionId) return;
     patchLayout((current) => addWidget(current, regionId, definitionId));
     setSelectedWidgetByRegion((prev) => ({ ...prev, [regionId]: "" }));
@@ -657,6 +981,11 @@ export function PageTemplateLayoutEditor({
     patchLayout((current) => splitRegion(current, path, direction));
   }
 
+  // Shared remove wrapper for the canvas ({@code onRemoveRegion}) and the
+  // tree remove button: {@link patchLayout} prunes rename drafts/errors for
+  // every id in the removed subtree (see pruneRenameStateForLayout), and
+  // the Delete/Backspace key path reaches the same pruning via
+  // {@code applyKeyMutation} -> {@code patchLayout}.
   function handleRemoveRegion(path: readonly number[]): void {
     patchLayout((current) => removeRegion(current, path));
   }
@@ -1662,8 +1991,13 @@ export function PageTemplateLayoutEditor({
               const region = row.region;
               const widgets = widgetsForRegion(layout, region.regionId);
               const regionErrors = issuesForRegionPath(issues, row.path);
+              // Own-property lookup (#9585): renaming a region to a
+              // prototype-named id ("constructor", "toString", ...) with no
+              // widget chosen yet must not surface the inherited
+              // Object.prototype member as the selected widget (which would
+              // wrongly enable Add-widget and crash handleAddWidget).
               const selectedWidget =
-                selectedWidgetByRegion[region.regionId] || "";
+                ownRecordValue(selectedWidgetByRegion, region.regionId) || "";
               const regionSel = regionCanvasSelection(region.regionId);
               const regionSelected =
                 canvasSelectionsEqual(selectedCanvas, regionSel) ||
@@ -1672,6 +2006,13 @@ export function PageTemplateLayoutEditor({
                 hoveredCanvas,
                 regionSel,
               );
+              // Drafts/errors key by region id (see handleRenameRegion);
+              // own-property lookups keep prototype-named ids safe.
+              const renameDraft =
+                ownRecordValue(regionIdDrafts, region.regionId) ??
+                region.regionId;
+              const renameError =
+                ownRecordValue(regionRenameErrors, region.regionId) ?? null;
               const previousSibling = previousSiblingRegionPath(
                 layout,
                 row.path,
@@ -1750,6 +2091,78 @@ export function PageTemplateLayoutEditor({
                         {region.regionId}
                       </code>
                     </button>
+                  </div>
+
+                  {/* Stop rename clicks bubbling to the treeitem (#9585):
+                      its onClick calls selectRegion, which clears the
+                      widget selection/drawer before the rename can commit.
+                      The container, label, and input all stop propagation,
+                      matching the Rename button's existing stopPropagation. */}
+                  <div
+                    style={{ marginTop: 8, maxWidth: 420 }}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <label
+                      htmlFor={`design-layout-region-rename-input-${regionIndex}`}
+                      style={{ display: "block", marginBottom: 4 }}
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      {DESIGN_MSG.LAYOUT_REGION_ID}
+                    </label>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <input
+                        id={`design-layout-region-rename-input-${regionIndex}`}
+                        data-testid={`design-layout-region-rename-input-${regionIndex}`}
+                        style={inputStyle}
+                        value={renameDraft}
+                        disabled={disabled}
+                        onClick={(event) => event.stopPropagation()}
+                        aria-describedby={
+                          renameError
+                            ? `design-layout-region-rename-error-${regionIndex}`
+                            : undefined
+                        }
+                        onChange={(e) => {
+                          setRegionIdDrafts((prev) => ({
+                            ...prev,
+                            [region.regionId]: e.target.value,
+                          }));
+                          setRegionRenameErrors((prev) =>
+                            withoutRecordKey(prev, region.regionId),
+                          );
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleRenameRegion(row);
+                          }
+                        }}
+                      />
+                      <ActionButton
+                        testId={`design-layout-region-rename-${regionIndex}`}
+                        ariaLabel={DESIGN_MSG.LAYOUT_REGION_RENAME_ARIA.replace(
+                          "{0}",
+                          region.regionId,
+                        )}
+                        disabled={
+                          disabled || renameDraft.trim() === region.regionId
+                        }
+                        stopPropagation
+                        onClick={() => handleRenameRegion(row)}
+                      >
+                        {DESIGN_MSG.LAYOUT_REGION_RENAME}
+                      </ActionButton>
+                    </div>
+                    {renameError ? (
+                      <div
+                        role="alert"
+                        id={`design-layout-region-rename-error-${regionIndex}`}
+                        data-testid={`design-layout-region-rename-error-${regionIndex}`}
+                        style={{ color: catalogColors.error, marginTop: 6 }}
+                      >
+                        {renameError}
+                      </div>
+                    ) : null}
                   </div>
                   {regionErrors.length > 0 ? (
                     <div
@@ -1951,9 +2364,7 @@ export function PageTemplateLayoutEditor({
                       )}
                       disabled={disabled || !canRemoveRegion(layout, row.path)}
                       danger
-                      onClick={() =>
-                        patchLayout((current) => removeRegion(current, row.path))
-                      }
+                      onClick={() => handleRemoveRegion(row.path)}
                     >
                       {DESIGN_MSG.LAYOUT_REGION_REMOVE}
                     </ActionButton>
