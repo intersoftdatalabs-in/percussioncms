@@ -21,12 +21,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 
 /**
- * Shared store for short-lived SSO handshake state (#9533, parent #8977; slice 1/2 of #9362).
+ * Shared store for short-lived SSO handshake and session state (#9533/#9534, parent #8977;
+ * slices 1/2 and 2/2 of #9362).
  *
- * <p>Covers the two JVM-local stores that broke clustered SSO without sticky sessions:
+ * <p>Covers the JVM-local stores that broke clustered SSO without sticky sessions:
  *
  * <ul>
  *   <li>SAML assertion replay IDs — atomic {@link #insertAssertionIfAbsent} uniqueness with TTL
@@ -36,6 +38,15 @@ import java.util.Optional;
  *   <li>Pending login transactions — SAML ({@code requestId}/RelayState plus the browser
  *       correlation token) and OIDC ({@code state}/{@code nonce}/PKCE verifier) records with a
  *       fixed TTL and single-use consume semantics.
+ *   <li>Session registrations and revocation tombstones (#9534) — metadata for OIDC/SAML sessions
+ *       ({@code PSX_SSO_SESSION_REGISTRATION}) and cross-node logout tombstones ({@code
+ *       PSX_SSO_SESSION_REVOCATION}) so a back-channel logout / SLO processed on one node is
+ *       enforced on every other node and survives restarts. The live {@code HttpSession} objects
+ *       themselves stay node-local (the per-node registry maps are the local index); the shared
+ *       store carries only provider/subject/session-key metadata (subject and session key hashed)
+ *       and the CMS user name, which is what cross-node enforcement needs: tombstone checks at
+ *       sign-in completion and {@code SESSION_VERSION} bumps for users resolved from registrations
+ *       recorded on other nodes.
  * </ul>
  *
  * <p>Implementations: {@code PSSsoStateStoreDao} (database-backed default, shared across cluster
@@ -57,6 +68,47 @@ public interface IPSSsoStateStore {
 
   /** Maximum live pending login records retained per transaction kind. */
   int MAX_PENDING_LOGINS = 1024;
+
+  /** Maximum live session registration rows retained per protocol (legacy per-registry bound). */
+  int MAX_SESSION_REGISTRATIONS = 10_000;
+
+  /** Maximum live session revocation tombstones retained per protocol. */
+  int MAX_SESSION_REVOCATIONS = 10_000;
+
+  /**
+   * Revocation tombstone retention: the full pending-login lifetime ({@link
+   * IPSSsoOidcLoginService#STATE_TTL_MILLIS}, 10 minutes — both protocols share that handshake
+   * TTL) plus a buffer, so a delayed callback from a handshake started before the logout is
+   * still recognized as revoked. Registration rows are removed when their session ends; this
+   * TTL is only the tombstone bound, registration expiry is a separate backstop
+   * ({@link #SESSION_REGISTRATION_TTL_MILLIS}).
+   */
+  long SESSION_REVOCATION_TTL_MILLIS = IPSSsoOidcLoginService.STATE_TTL_MILLIS + 5L * 60_000L;
+
+  /**
+   * Registration-row retention backstop: rows are removed explicitly when the owning HTTP
+   * session ends, so this bounds only rows orphaned by a node that died without unbinding. One
+   * day comfortably exceeds any interactive session lifetime while keeping the table bounded by
+   * the {@link #MAX_SESSION_REGISTRATIONS} count cap as the hard bound.
+   */
+  long SESSION_REGISTRATION_TTL_MILLIS = 24L * 60L * 60L * 1000L;
+
+  /** SSO protocol a session registration / revocation tombstone belongs to. */
+  enum SessionProtocol {
+    OIDC,
+    SAML
+  }
+
+  /**
+   * One shared session registration as resolved for cross-node logout enforcement. Subject and
+   * session key are deliberately absent: implementations key on their hashes and callers only
+   * need the CMS user to bump {@code SESSION_VERSION} for.
+   *
+   * @param userName CMS user name recorded at sign-in (may be {@code null} for legacy SAML
+   *     registrations that predate user capture)
+   * @param createdAtEpochMs when the session was registered
+   */
+  record RegisteredSessionUser(String userName, long createdAtEpochMs) {}
 
   /**
    * Atomically records {@code assertionId} until {@code expiryEpochMs} when no live record exists.
@@ -130,7 +182,77 @@ public interface IPSSsoStateStore {
    */
   Optional<PSSsoLoginState> consumePendingOidc(String stateValue, long nowMs);
 
-  /** Deletes every expired replay and pending record as of {@code nowMs}. */
+  /**
+   * Records one SSO session registration (#9534) keyed by a caller-generated registration id
+   * (implementations persist only its SHA-256). Re-recording the same id replaces the row.
+   * Expired rows are pruned first and the oldest row of the same protocol is evicted at
+   * {@link #MAX_SESSION_REGISTRATIONS} so growth stays bounded; the owning registry removes the
+   * row when its HTTP session ends, so {@code expiryEpochMs} is only a crash backstop.
+   *
+   * @param registrationId unique id minted by the registering node for this registration
+   * @param subject IdP subject (OIDC {@code sub} / SAML NameID), may be {@code null} (hashed)
+   * @param sessionKey OIDC {@code sid} / SAML SessionIndex, may be {@code null} (hashed)
+   * @param userName CMS user name, may be {@code null}
+   */
+  void recordSessionRegistration(
+      String registrationId,
+      SessionProtocol protocol,
+      String providerId,
+      String subject,
+      String sessionKey,
+      String userName,
+      long createdAtEpochMs,
+      long expiryEpochMs);
+
+  /** Removes one session registration by its caller-generated id (no-op when absent). */
+  void removeSessionRegistration(String registrationId);
+
+  /**
+   * Finds registrations matching a verified logout identity, mirroring the session-matching
+   * predicate: provider must match and at least one of subject/sessionKey must be supplied;
+   * every supplied criterion must match the recorded (hashed) values.
+   *
+   * @return matching registrations (possibly empty, never {@code null})
+   */
+  List<RegisteredSessionUser> findSessionRegistrations(
+      SessionProtocol protocol, String providerId, String subject, String sessionKey);
+
+  /**
+   * Records one cross-node revocation tombstone for a verified back-channel logout / SLO (#9534).
+   * Expired tombstones are pruned first and the oldest tombstone of the same protocol is evicted
+   * at {@link #MAX_SESSION_REVOCATIONS} (legacy in-JVM revocation bounds). Subject/sessionKey may
+   * be {@code null}; a {@code null} criterion on the tombstone is a wildcard (see {@link
+   * #isSessionRevoked}).
+   */
+  void recordSessionRevocation(
+      SessionProtocol protocol,
+      String providerId,
+      String subject,
+      String sessionKey,
+      long recordedAtEpochMs,
+      long expiryEpochMs);
+
+  /**
+   * Whether a sign-in that started at {@code signInStartedAtEpochMs} is revoked by a live
+   * tombstone, mirroring the legacy in-JVM revocation predicate: the tombstone must have been
+   * recorded at or after the sign-in started and not yet expired, the provider must match, and
+   * every criterion the tombstone supplied must equal the sign-in's values.
+   */
+  boolean isSessionRevoked(
+      SessionProtocol protocol,
+      String providerId,
+      String subject,
+      String sessionKey,
+      long signInStartedAtEpochMs,
+      long nowMs);
+
+  /** Stored session registration count. */
+  int sessionRegistrationCount();
+
+  /** Stored session revocation tombstone count. */
+  int sessionRevocationCount();
+
+  /** Deletes every expired replay, pending, registration, and revocation record as of {@code nowMs}. */
   void pruneExpired(long nowMs);
 
   /** Live (unexpired records may linger until pruned) assertion replay record count. */

@@ -62,4 +62,23 @@ class PSSsoStateStoreDaoTest {
         IllegalStateException.class,
         () -> dao.insertAssertionIfAbsent("_assert-outage", 1_700_000_060_000L, 1_700_000_000_000L));
   }
+
+  @Test
+  void sessionRevocationOutagePropagatesForCallerToHandle() {
+    // #9534: the DAO never swallows store failures (the registries wrap these calls
+    // best-effort); a tombstone write against an unavailable database must surface.
+    PSSsoStateStoreDao dao =
+        daoFailingTransactionWith(new IllegalStateException("database unavailable"));
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            dao.recordSessionRevocation(
+                com.percussion.services.auth.sso.IPSSsoStateStore.SessionProtocol.OIDC,
+                "corp",
+                "sub-1",
+                "sid-1",
+                1_700_000_000_000L,
+                1_700_000_900_000L));
+  }
 }

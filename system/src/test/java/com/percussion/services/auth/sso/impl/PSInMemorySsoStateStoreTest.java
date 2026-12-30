@@ -168,4 +168,103 @@ class PSInMemorySsoStateStoreTest {
         SamlConsumeOutcome.FOUND,
         store.consumePendingSaml("relay-overflow", TOKEN, NOW + 1).outcome());
   }
+
+  // ---- Session registrations & revocation tombstones (#9534) ----
+
+  private static final IPSSsoStateStore.SessionProtocol OIDC = IPSSsoStateStore.SessionProtocol.OIDC;
+  private static final IPSSsoStateStore.SessionProtocol SAML = IPSSsoStateStore.SessionProtocol.SAML;
+
+  @Test
+  void sessionRegistrationOnNodeAResolvesUserOnNodeBAndRemovesById() {
+    IPSSsoStateStore nodeA = new PSInMemorySsoStateStore();
+    IPSSsoStateStore nodeB = nodeA; // second node over the same shared backing store
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+
+    nodeA.recordSessionRegistration("reg-1", OIDC, "corp", "sub-1", "sid-1", "alice", NOW, expiry);
+    nodeA.recordSessionRegistration("reg-2", OIDC, "corp", "sub-1", "sid-2", "alice", NOW, expiry);
+    nodeA.recordSessionRegistration("reg-3", SAML, "corp", "alice@idp", "sess-9", "alice", NOW, expiry);
+
+    // Sid-only lookup (account-link service cannot resolve a user from sid alone).
+    var bySid = nodeB.findSessionRegistrations(OIDC, "corp", null, "sid-1");
+    assertEquals(1, bySid.size());
+    assertEquals("alice", bySid.get(0).userName());
+    assertEquals(NOW, bySid.get(0).createdAtEpochMs());
+    // Sub+sid must both match; protocol and provider are part of the predicate.
+    assertEquals(2, nodeB.findSessionRegistrations(OIDC, "corp", "sub-1", null).size());
+    assertTrue(nodeB.findSessionRegistrations(OIDC, "corp", "sub-1", "sid-unknown").isEmpty());
+    assertTrue(nodeB.findSessionRegistrations(OIDC, "other", "sub-1", null).isEmpty());
+    assertTrue(nodeB.findSessionRegistrations(SAML, "corp", null, "sid-1").isEmpty());
+    assertEquals(1, nodeB.findSessionRegistrations(SAML, "corp", "alice@idp", "sess-9").size());
+    assertTrue(nodeB.findSessionRegistrations(OIDC, "corp", null, null).isEmpty());
+
+    nodeB.removeSessionRegistration("reg-1");
+    assertTrue(nodeB.findSessionRegistrations(OIDC, "corp", null, "sid-1").isEmpty());
+    assertEquals(1, nodeB.findSessionRegistrations(OIDC, "corp", "sub-1", null).size());
+
+    // Expired rows prune; the tombstone table is untouched by registration pruning.
+    nodeA.pruneExpired(expiry);
+    assertEquals(0, nodeA.sessionRegistrationCount());
+  }
+
+  @Test
+  void revocationTombstoneOnNodeBRevokesInFlightSignInOnNodeAOnly() {
+    IPSSsoStateStore nodeA = new PSInMemorySsoStateStore();
+    IPSSsoStateStore nodeB = nodeA;
+    long started = NOW;
+    long recorded = NOW + 60_000L;
+    long expiry = recorded + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS;
+
+    nodeB.recordSessionRevocation(OIDC, "corp", "sub-1", "sid-1", recorded, expiry);
+
+    // Sign-in started before the logout: revoked on A for the exact identity.
+    assertTrue(nodeA.isSessionRevoked(OIDC, "corp", "sub-1", "sid-1", started, recorded + 1));
+    // Different sid is a different IdP session: not revoked by a sub+sid tombstone.
+    assertFalse(nodeA.isSessionRevoked(OIDC, "corp", "sub-1", "sid-2", started, recorded + 1));
+    // A sign-in started after the logout is a fresh login: not revoked.
+    assertFalse(
+        nodeA.isSessionRevoked(OIDC, "corp", "sub-1", "sid-1", recorded + 1, recorded + 2));
+    // Other protocol/provider are outside the tombstone predicate.
+    assertFalse(nodeA.isSessionRevoked(SAML, "corp", "sub-1", "sid-1", started, recorded + 1));
+    assertFalse(nodeA.isSessionRevoked(OIDC, "other", "sub-1", "sid-1", started, recorded + 1));
+  }
+
+  @Test
+  void sidOnlyTombstoneRevokesAnySubjectForThatSessionAndExpiresByTtl() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    long recorded = NOW + 1_000L;
+    long expiry = recorded + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS;
+    store.recordSessionRevocation(OIDC, "corp", null, "sid-9", recorded, expiry);
+
+    // Tombstone wildcard: subject criterion on the tombstone is absent, sid matches.
+    assertTrue(store.isSessionRevoked(OIDC, "corp", "any-sub", "sid-9", NOW, recorded + 1));
+    assertFalse(store.isSessionRevoked(OIDC, "corp", "any-sub", "sid-8", NOW, recorded + 1));
+
+    // After TTL expiry the tombstone prunes and no longer revokes.
+    assertFalse(store.isSessionRevoked(OIDC, "corp", "any-sub", "sid-9", NOW, expiry));
+    assertEquals(0, store.sessionRevocationCount());
+  }
+
+  @Test
+  void sessionRegistrationsEvictOldestPerProtocolAtCapacity() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    for (int i = 0; i < IPSSsoStateStore.MAX_SESSION_REGISTRATIONS; i++) {
+      store.recordSessionRegistration(
+          "reg-" + i, SAML, "corp", "alice@idp", "sess-" + i, "alice", NOW, expiry);
+    }
+    store.recordSessionRegistration(
+        "reg-overflow", SAML, "corp", "alice@idp", "sess-overflow", "alice", NOW, expiry);
+
+    assertEquals(IPSSsoStateStore.MAX_SESSION_REGISTRATIONS, store.sessionRegistrationCount());
+    assertTrue(store.findSessionRegistrations(SAML, "corp", null, "sess-0").isEmpty());
+    assertEquals(
+        1, store.findSessionRegistrations(SAML, "corp", null, "sess-overflow").size());
+    // Re-recording an existing id replaces instead of growing or evicting another row.
+    store.recordSessionRegistration(
+        "reg-overflow", SAML, "corp", "alice@idp", "sess-overflow", "alice2", NOW, expiry);
+    assertEquals(IPSSsoStateStore.MAX_SESSION_REGISTRATIONS, store.sessionRegistrationCount());
+    assertEquals(
+        "alice2",
+        store.findSessionRegistrations(SAML, "corp", null, "sess-overflow").get(0).userName());
+  }
 }

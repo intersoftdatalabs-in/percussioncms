@@ -40,8 +40,35 @@ final class PSSsoSessionAttributes {
   private PSSsoSessionAttributes() {}
 
   static void stamp(HttpServletRequest request, PSSsoSessionIdentity identity) {
+    stampInternal(request, identity, null, 0L, false);
+  }
+
+  /**
+   * Stamp the SSO identity and, for SAML, register the session for cross-session SLO unless a
+   * shared revocation tombstone revokes a sign-in started at {@code signInStartedAt} (#9534;
+   * the SAML ACS path passes the pending login's creation time, or the ACS receipt time for
+   * IdP-initiated completion, plus the resolved CMS user name for cross-node resolution).
+   *
+   * @return {@code false} only when a tombstone revokes this sign-in and the caller must abort
+   *     it without finalizing a session; {@code true} in every other case (including the legacy
+   *     fail-soft path when no session is available)
+   */
+  static boolean stamp(
+      HttpServletRequest request,
+      PSSsoSessionIdentity identity,
+      String userName,
+      long signInStartedAt) {
+    return stampInternal(request, identity, userName, signInStartedAt, true);
+  }
+
+  private static boolean stampInternal(
+      HttpServletRequest request,
+      PSSsoSessionIdentity identity,
+      String userName,
+      long signInStartedAt,
+      boolean checkRevocation) {
     if (request == null || identity == null) {
-      return;
+      return true;
     }
     try {
       HttpSession session = request.getSession(true);
@@ -49,11 +76,22 @@ final class PSSsoSessionAttributes {
       // Cross-session SLO registry (#9078): SAML sessions become eligible for IdP-initiated
       // termination once an IdP-signed LogoutRequest verifies for this provider/NameID.
       if ("SAML".equalsIgnoreCase(identity.providerType())) {
+        if (checkRevocation) {
+          return PSSsoSamlSessionRegistry.registerUnlessRevoked(
+              session,
+              identity.providerId(),
+              identity.subject(),
+              identity.sessionIndex(),
+              userName,
+              signInStartedAt);
+        }
         PSSsoSamlSessionRegistry.register(
             session, identity.providerId(), identity.subject(), identity.sessionIndex());
       }
+      return true;
     } catch (RuntimeException ignored) {
       // Session unavailable (isolated tests): SLO falls back to plain local logout.
+      return true;
     }
   }
 

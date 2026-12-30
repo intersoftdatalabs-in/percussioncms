@@ -21,8 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.percussion.services.auth.sso.IPSSsoStateStore;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -165,5 +168,67 @@ class PSSsoOidcSessionRegistryTest {
 
     assertEquals(List.of("tx-evicted"), cancelled);
     assertTrue(oldest.isInvalid());
+  }
+
+  // ---- Cross-node / restart enforcement via the shared store (#9534) ----
+
+  @Test
+  void crossNodeRevocationTombstoneBlocksRegistrationOnThisNode() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoOidcSessionRegistry.setStateStoreForTest(shared);
+    long beforeLogout = System.currentTimeMillis();
+    // Node B processed the back-channel logout: only the shared tombstone knows.
+    shared.recordSessionRevocation(
+        IPSSsoStateStore.SessionProtocol.OIDC,
+        "corp",
+        "sub-x",
+        "sid-x",
+        System.currentTimeMillis(),
+        System.currentTimeMillis() + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS);
+
+    MockHttpSession raced = new MockHttpSession();
+    assertFalse(
+        PSSsoOidcSessionRegistry.registerUnlessRevoked(
+            raced, "corp", "sub-x", "sid-x", "user-x", beforeLogout),
+        "a tombstone from another node must revoke an in-flight sign-in here");
+    assertTrue(PSSsoOidcSessionRegistry.findMatching("corp", "sub-x", "sid-x").isEmpty());
+    assertEquals(0, shared.sessionRegistrationCount(), "refused sign-in leaves no shared row");
+  }
+
+  @Test
+  void revocationSurvivesLocalStateLossThroughSharedStore() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoOidcSessionRegistry.setStateStoreForTest(shared);
+    long beforeLogout = System.currentTimeMillis();
+    PSSsoOidcSessionRegistry.recordRevocationAndFindMatching("corp", "sub-r", "sid-r");
+
+    // Simulate a restart: node-local lists are gone, the shared store survives.
+    PSSsoOidcSessionRegistry.clearLocalStateForTest();
+
+    MockHttpSession raced = new MockHttpSession();
+    assertFalse(
+        PSSsoOidcSessionRegistry.registerUnlessRevoked(
+            raced, "corp", "sub-r", "sid-r", "user-r", beforeLogout),
+        "the tombstone must still revoke after local state loss");
+  }
+
+  @Test
+  void registeredUsersResolveFromSharedStoreForSidOnlyLogout() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoOidcSessionRegistry.setStateStoreForTest(shared);
+    long now = System.currentTimeMillis();
+    // Node B recorded this session's registration; this node never saw the HTTP session.
+    shared.recordSessionRegistration(
+        "node-b-reg",
+        IPSSsoStateStore.SessionProtocol.OIDC,
+        "corp",
+        "sub-b",
+        "sid-b",
+        "bob",
+        now,
+        now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS);
+
+    assertEquals(Set.of("bob"), PSSsoOidcSessionRegistry.findRegisteredUsers("corp", null, "sid-b"));
+    assertTrue(PSSsoOidcSessionRegistry.findRegisteredUsers("corp", "sub-other", "sid-b").isEmpty());
   }
 }

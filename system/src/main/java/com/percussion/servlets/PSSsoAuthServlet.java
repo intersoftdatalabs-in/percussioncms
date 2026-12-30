@@ -319,6 +319,12 @@ public class PSSsoAuthServlet extends HttpServlet {
         PSSsoOidcSessionRegistry.recordRevocationAndFindMatching(
             verified.providerId(), verified.subject(), verified.sessionId());
     Set<String> users = registryUsers(matches);
+    // Cross-node (#9534): sessions registered on other nodes are not in this node's local
+    // registry, but their shared registration rows resolve the CMS user (including sid-only
+    // logouts the account-link lookup cannot resolve) so SESSION_VERSION is bumped for them too.
+    users.addAll(
+        PSSsoOidcSessionRegistry.findRegisteredUsers(
+            verified.providerId(), verified.subject(), verified.sessionId()));
     boolean invalidationFailed = false;
     if (StringUtils.isNotBlank(verified.subject())) {
       IPSSsoAccountLinkService links = resolveLinkService();

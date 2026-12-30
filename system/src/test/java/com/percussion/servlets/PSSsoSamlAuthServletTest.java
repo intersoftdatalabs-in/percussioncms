@@ -887,6 +887,85 @@ class PSSsoSamlAuthServletTest {
   }
 
   @Test
+  void acsCallbackRevokedByCrossNodeTombstoneIssuesNoSession() throws Exception {
+    // #9534: a verified LogoutRequest processed on another node wrote a tombstone after this
+    // sign-in started (pending createdAt) — the ACS completion must abort before finalizing.
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoSamlSessionRegistry.setStateStoreForTest(shared);
+    long recordedAt = createdAt + 1_000L;
+    shared.recordSessionRevocation(
+        IPSSsoStateStore.SessionProtocol.SAML,
+        "corp",
+        "alice@idp",
+        "sess-9",
+        recordedAt,
+        recordedAt + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS);
+
+    startLogin();
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
+        .thenReturn(
+            new PSSsoSamlLoginResult("alice", List.of("Editor"), "alice@idp", "sess-9"));
+    MockHttpServletRequest req = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doPost(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    String decoded =
+        URLDecoder.decode(
+            res.getRedirectedUrl().substring(res.getRedirectedUrl().indexOf("j_error=") + 8),
+            StandardCharsets.UTF_8);
+    assertEquals("Sign-in session expired or invalid. Please try again.", decoded);
+    assertEquals(0, finalizeCalls, "revoked sign-in must never finalize a CMS session");
+    assertNull(finalizedSubject.get());
+  }
+
+  @Test
+  void verifiedIdpLogoutRequestRecordsTombstoneAndBumpsCrossNodeUser() throws Exception {
+    // #9534: the matching session lives on another node (only its shared registration row is
+    // visible here) — the verified logout must still write the tombstone and bump
+    // SESSION_VERSION for the recorded CMS user so that node's session ends on next use.
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoSamlSessionRegistry.setStateStoreForTest(shared);
+    long now = System.currentTimeMillis();
+    shared.recordSessionRegistration(
+        "node-b-reg",
+        IPSSsoStateStore.SessionProtocol.SAML,
+        "corp",
+        "alice@idp",
+        "sess-9",
+        "alice",
+        now,
+        now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS);
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    when(slo.verifySamlLogoutRequest(eq("corp"), any(), any(), any()))
+        .thenReturn(Optional.of(new PSSsoSamlLogoutIdentity("corp", "alice@idp", "sess-9")));
+    servlet.setSingleLogoutService(slo);
+    MockHttpServletRequest req = request("GET", "/saml/corp/slo");
+    req.setParameter("SAMLRequest", "x");
+    req.setSession(new MockHttpSession());
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertEquals(302, res.getStatus());
+    assertTrue(bumped.contains("alice"), "cross-node registered user must be bumped: " + bumped);
+    assertTrue(
+        shared.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.SAML,
+            "corp",
+            "alice@idp",
+            "sess-9",
+            now - 1_000L,
+            System.currentTimeMillis()),
+        "verified SLO must leave a shared tombstone for other nodes");
+  }
+
+  @Test
   void unverifiedIdpLogoutRequestNeverTerminatesOtherSessions() throws Exception {
     MockHttpSession other = registerSamlSession("corp", "alice@idp", "sess-9");
     IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);

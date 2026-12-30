@@ -559,6 +559,55 @@ class PSSsoAuthServletTest {
   }
 
   @Test
+  void backChannelLogoutSidOnlyTokenBumpsUserRegisteredOnAnotherNode() throws Exception {
+    // #9534: the session lives on another node (shared registration row only, no local
+    // HttpSession) and the logout token carries only sid — neither the local registry nor the
+    // account-link lookup can resolve the CMS user, but the shared registration can.
+    com.percussion.services.auth.sso.IPSSsoStateStore shared =
+        new com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore();
+    PSSsoOidcSessionRegistry.setStateStoreForTest(shared);
+    try {
+      long now = System.currentTimeMillis();
+      shared.recordSessionRegistration(
+          "node-b-reg",
+          com.percussion.services.auth.sso.IPSSsoStateStore.SessionProtocol.OIDC,
+          "corp",
+          "sub-b",
+          "sid-b",
+          "bob",
+          now,
+          now + com.percussion.services.auth.sso.IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS);
+
+      IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+      servlet.setSingleLogoutService(slo);
+      when(slo.verifyOidcBackChannelLogout("corp", "sid-only-token"))
+          .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", null, "sid-b")));
+      List<String> bumped = new ArrayList<>();
+      servlet.setSessionVersionBumper(bumped::add);
+
+      MockHttpServletRequest req = postRequest("/corp/backchannel-logout");
+      req.setParameter("logout_token", "sid-only-token");
+      MockHttpServletResponse res = new MockHttpServletResponse();
+      servlet.doPost(req, res);
+
+      assertEquals(200, res.getStatus());
+      assertTrue(
+          bumped.contains("bob"), "cross-node registered user must be bumped: " + bumped);
+      assertTrue(
+          shared.isSessionRevoked(
+              com.percussion.services.auth.sso.IPSSsoStateStore.SessionProtocol.OIDC,
+              "corp",
+              "any-sub",
+              "sid-b",
+              now - 1_000L,
+              System.currentTimeMillis()),
+          "verified back-channel logout must leave a shared tombstone");
+    } finally {
+      PSSsoOidcSessionRegistry.clear();
+    }
+  }
+
+  @Test
   void backChannelLogoutInvalidTokenReturns400WithNoSessionSideEffects() throws Exception {
     IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
     servlet.setSingleLogoutService(slo);

@@ -22,11 +22,14 @@ import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
 import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoLoginState;
 import com.percussion.services.auth.sso.PSSsoSamlLoginState;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import org.apache.commons.lang3.StringUtils;
 
 /**
@@ -36,8 +39,11 @@ import org.apache.commons.lang3.StringUtils;
  * cache (bounded {@link IPSSsoStateStore#MAX_ASSERTION_REPLAY_ENTRIES}, fail-closed at capacity,
  * expired records pruned on access) and the SAML servlet pending-login map (bounded
  * {@link IPSSsoStateStore#MAX_PENDING_LOGINS}, oldest evicted, single-use consume that burns the
- * RelayState on correlation mismatch or expiry). State is per-instance and lost on restart — two
- * instances sharing one store instance model two cluster nodes over the database-backed store.
+ * RelayState on correlation mismatch or expiry). Session registrations and revocation tombstones
+ * (#9534) keep the legacy per-registry bounds with oldest-first eviction per protocol and the
+ * legacy matching predicates (every supplied criterion must match; a tombstone's {@code null}
+ * criterion is a wildcard). State is per-instance and lost on restart — two instances sharing one
+ * store instance model two cluster nodes over the database-backed store.
  */
 public class PSInMemorySsoStateStore implements IPSSsoStateStore {
 
@@ -50,7 +56,30 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
   /** OIDC state value -> pending transaction. */
   private final Map<String, PSSsoLoginState> pendingOidc = new LinkedHashMap<>();
 
+  /** Registration id hash -> shared session registration (#9534). Insertion-ordered. */
+  private final Map<String, SessionRegistration> sessionRegistrations = new LinkedHashMap<>();
+
+  /** Revocation id hash -> cross-node revocation tombstone (#9534). Insertion-ordered. */
+  private final Map<String, SessionRevocation> sessionRevocations = new LinkedHashMap<>();
+
   private record PendingSaml(PSSsoSamlLoginState state, String correlationHash) {}
+
+  private record SessionRegistration(
+      SessionProtocol protocol,
+      String providerId,
+      String subjectHash,
+      String sessionKeyHash,
+      String userName,
+      long createdAtEpochMs,
+      long expiresAtEpochMs) {}
+
+  private record SessionRevocation(
+      SessionProtocol protocol,
+      String providerId,
+      String subjectHash,
+      String sessionKeyHash,
+      long recordedAtEpochMs,
+      long expiresAtEpochMs) {}
 
   @Override
   public synchronized boolean insertAssertionIfAbsent(
@@ -136,10 +165,150 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
   }
 
   @Override
+  public synchronized void recordSessionRegistration(
+      String registrationId,
+      SessionProtocol protocol,
+      String providerId,
+      String subject,
+      String sessionKey,
+      String userName,
+      long createdAtEpochMs,
+      long expiryEpochMs) {
+    Objects.requireNonNull(protocol, "protocol");
+    if (StringUtils.isBlank(registrationId)) {
+      throw new IllegalArgumentException("session registration id is required");
+    }
+    if (StringUtils.isBlank(providerId)) {
+      throw new IllegalArgumentException("session registration providerId is required");
+    }
+    pruneSessionRegistrations(createdAtEpochMs);
+    String key = sha256HexOf(registrationId);
+    if (!sessionRegistrations.containsKey(key)) {
+      evictOldestSessionRegistration(protocol);
+    }
+    sessionRegistrations.put(
+        key,
+        new SessionRegistration(
+            protocol,
+            providerId.trim(),
+            subject == null ? null : sha256HexOf(subject),
+            sessionKey == null ? null : sha256HexOf(sessionKey),
+            StringUtils.trimToNull(userName),
+            createdAtEpochMs,
+            expiryEpochMs));
+  }
+
+  @Override
+  public synchronized void removeSessionRegistration(String registrationId) {
+    if (StringUtils.isBlank(registrationId)) {
+      return;
+    }
+    sessionRegistrations.remove(sha256HexOf(registrationId));
+  }
+
+  @Override
+  public synchronized List<RegisteredSessionUser> findSessionRegistrations(
+      SessionProtocol protocol, String providerId, String subject, String sessionKey) {
+    List<RegisteredSessionUser> matches = new ArrayList<>();
+    String provider = StringUtils.trimToNull(providerId);
+    String subjectCriterion = StringUtils.trimToNull(subject);
+    String sessionCriterion = StringUtils.trimToNull(sessionKey);
+    if (protocol == null || provider == null || (subjectCriterion == null && sessionCriterion == null)) {
+      return matches;
+    }
+    String subjectHash = subjectCriterion == null ? null : sha256HexOf(subjectCriterion);
+    String sessionHash = sessionCriterion == null ? null : sha256HexOf(sessionCriterion);
+    for (SessionRegistration row : sessionRegistrations.values()) {
+      if (row.protocol() != protocol || !provider.equals(row.providerId())) {
+        continue;
+      }
+      if (subjectHash != null && !subjectHash.equals(row.subjectHash())) {
+        continue;
+      }
+      if (sessionHash != null && !sessionHash.equals(row.sessionKeyHash())) {
+        continue;
+      }
+      matches.add(new RegisteredSessionUser(row.userName(), row.createdAtEpochMs()));
+    }
+    return matches;
+  }
+
+  @Override
+  public synchronized void recordSessionRevocation(
+      SessionProtocol protocol,
+      String providerId,
+      String subject,
+      String sessionKey,
+      long recordedAtEpochMs,
+      long expiryEpochMs) {
+    Objects.requireNonNull(protocol, "protocol");
+    if (StringUtils.isBlank(providerId)) {
+      throw new IllegalArgumentException("session revocation providerId is required");
+    }
+    pruneSessionRevocations(recordedAtEpochMs);
+    evictOldestSessionRevocation(protocol);
+    sessionRevocations.put(
+        sha256HexOf(UUID.randomUUID().toString()),
+        new SessionRevocation(
+            protocol,
+            providerId.trim(),
+            subject == null ? null : sha256HexOf(subject),
+            sessionKey == null ? null : sha256HexOf(sessionKey),
+            recordedAtEpochMs,
+            expiryEpochMs));
+  }
+
+  @Override
+  public synchronized boolean isSessionRevoked(
+      SessionProtocol protocol,
+      String providerId,
+      String subject,
+      String sessionKey,
+      long signInStartedAtEpochMs,
+      long nowMs) {
+    if (protocol == null || StringUtils.isBlank(providerId)) {
+      return false;
+    }
+    pruneSessionRevocations(nowMs);
+    String provider = providerId.trim();
+    String subjectHash = subject == null ? null : sha256HexOf(subject.trim());
+    String sessionHash = sessionKey == null ? null : sha256HexOf(sessionKey.trim());
+    for (SessionRevocation tombstone : sessionRevocations.values()) {
+      if (tombstone.protocol() != protocol
+          || tombstone.recordedAtEpochMs() < signInStartedAtEpochMs
+          || !provider.equals(tombstone.providerId())) {
+        continue;
+      }
+      // Same predicate as the legacy list: every criterion the tombstone supplied must match.
+      if (tombstone.subjectHash() != null && !tombstone.subjectHash().equals(subjectHash)) {
+        continue;
+      }
+      if (tombstone.sessionKeyHash() != null
+          && !tombstone.sessionKeyHash().equals(sessionHash)) {
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  @Override
+  public synchronized int sessionRegistrationCount() {
+    return sessionRegistrations.size();
+  }
+
+  @Override
+  public synchronized int sessionRevocationCount() {
+    return sessionRevocations.size();
+  }
+
+  @Override
   public synchronized void pruneExpired(long nowMs) {
     pruneAssertionReplays(nowMs);
     prunePendingSaml(nowMs);
     prunePendingOidc(nowMs);
+    pruneSessionRegistrations(nowMs);
+    pruneSessionRevocations(nowMs);
   }
 
   @Override
@@ -162,6 +331,8 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
     assertionReplays.clear();
     pendingSaml.clear();
     pendingOidc.clear();
+    sessionRegistrations.clear();
+    sessionRevocations.clear();
   }
 
   private void pruneAssertionReplays(long nowMs) {
@@ -193,6 +364,51 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
     Iterator<String> it = pendingSaml.keySet().iterator();
     if (pendingSaml.size() >= MAX_PENDING_LOGINS && it.hasNext()) {
       pendingSaml.remove(it.next());
+    }
+  }
+
+  private void pruneSessionRegistrations(long nowMs) {
+    sessionRegistrations.entrySet().removeIf(entry -> entry.getValue().expiresAtEpochMs() <= nowMs);
+  }
+
+  private void pruneSessionRevocations(long nowMs) {
+    sessionRevocations.entrySet().removeIf(entry -> entry.getValue().expiresAtEpochMs() <= nowMs);
+  }
+
+  /** Evicts the oldest registration of {@code protocol} when that protocol is at its bound. */
+  private void evictOldestSessionRegistration(SessionProtocol protocol) {
+    long count =
+        sessionRegistrations.values().stream().filter(row -> row.protocol() == protocol).count();
+    if (count < MAX_SESSION_REGISTRATIONS) {
+      return;
+    }
+    Iterator<Map.Entry<String, SessionRegistration>> it = sessionRegistrations.entrySet().iterator();
+    while (it.hasNext()) {
+      if (it.next().getValue().protocol() == protocol) {
+        it.remove();
+        return;
+      }
+    }
+  }
+
+  /** Evicts the oldest tombstone of {@code protocol} when that protocol is at its bound. */
+  private void evictOldestSessionRevocation(SessionProtocol protocol) {
+    long count =
+        sessionRevocations.values().stream().filter(row -> row.protocol() == protocol).count();
+    while (count >= MAX_SESSION_REVOCATIONS) {
+      Iterator<Map.Entry<String, SessionRevocation>> it = sessionRevocations.entrySet().iterator();
+      boolean removed = false;
+      while (it.hasNext()) {
+        if (it.next().getValue().protocol() == protocol) {
+          it.remove();
+          removed = true;
+          break;
+        }
+      }
+      if (!removed) {
+        return;
+      }
+      count--;
     }
   }
 
