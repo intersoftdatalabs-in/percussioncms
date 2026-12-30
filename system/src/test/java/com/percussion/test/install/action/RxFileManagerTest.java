@@ -24,9 +24,13 @@ import com.percussion.util.PSOsTool;
 import java.io.File;
 import java.io.IOException;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Properties;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /***
  * Tests to cover the RxFileManager utilities.
@@ -34,25 +38,59 @@ import org.junit.jupiter.api.Test;
  * @author nate
  *
  */
+@Tag("UnitTest")
 public class RxFileManagerTest {
 
+  @TempDir Path temp;
+
+  // mkd-code-review[paths.hardcoded_sep]: adjudicated false positive (issue #9325; same class as #5927/#5898/#5910) — Windows installer-directory property fixture value, not an OS path.
+  private static final String WIN_INSTALL_DIRS = "C:\\Program Files\\Percussion\\;C:\\Percussion\\CM1";
+
+  // mkd-code-review[paths.hardcoded_sep]: adjudicated false positive (issue #9325; same class as #5927/#5898/#5910) — installer-directory property fixture value, not an OS path.
+  private static final String LINUX_INSTALL_DIR = "/home/percussion/DTS;";
+
+  private String savedProgramDir;
+  private String savedSystemInstallationPropertiesFile;
+
+  @AfterEach
+  public void restoreStatics() {
+    if (savedProgramDir != null) {
+      RxFileManager.setProgramDir(savedProgramDir);
+    } else {
+      RxFileManager.setProgramDir(System.getProperty("user.home"));
+    }
+    if (savedSystemInstallationPropertiesFile != null) {
+      RxFileManager.setSystemInstallationPropertiesFile(savedSystemInstallationPropertiesFile);
+    }
+  }
+
   @Test
-  @Disabled("Failing on Windows")
-  public void testisDTSDirValid() {
+  public void testisDTSDirValid() throws IOException {
+    Path tomcat6Root = temp.resolve("dts-tomcat6");
+    Path bin6 = tomcat6Root.resolve("Deployment").resolve("Server").resolve("bin");
+    Files.createDirectories(bin6);
+    Files.writeString(bin6.resolve("tomcat6.exe"), "");
+
+    Path tomcat7Root = temp.resolve("dts folder with spaces");
+    Path bin7 = tomcat7Root.resolve("Deployment").resolve("Server").resolve("bin");
+    Files.createDirectories(bin7);
+    Files.writeString(bin7.resolve("tomcat7.exe"), "");
+
+    Path notDts = temp.resolve("not-dts");
+    Files.createDirectories(notDts);
+
+    assertTrue(RxFileManager.isDTSDir(tomcat6Root.toString()), "Valid directory not detected.");
     assertTrue(
-        RxFileManager.isDTSDir(this.getClass().getResource(".").getPath()),
-        "Valid directory not detected.");
+        RxFileManager.isDTSDir(tomcat6Root.toString() + File.separator),
+        "Valid directory with trailing separator not detected.");
+    assertTrue(
+        RxFileManager.isDTSDir(tomcat7Root.toString()),
+        "Folder with spaces not detected as a valid DTS dir");
     assertFalse(
         RxFileManager.isDTSDir("this ain't a real directory!"),
         "Invalid DTS directory returned as valid");
     assertFalse(RxFileManager.isDTSDir(null), "Null is not a valid directory");
-    assertTrue(
-        RxFileManager.isDTSDir(this.getClass().getResource("Percussion").getPath()),
-        "Percussion not detected as a valid DTS dir");
-    assertTrue(
-        RxFileManager.isDTSDir(
-            this.getClass().getResource("New Folder").getPath().replace("%20", " ")),
-        "Folder with spaces not detected as a valid DTS dir");
+    assertFalse(RxFileManager.isDTSDir(notDts.toString()), "Empty directory returned as valid");
   }
 
   /***
@@ -149,44 +187,69 @@ public class RxFileManagerTest {
   }
 
   /***
-   * Test retrieval of DTS system properties.
+   * Test retrieval of DTS system properties for both OS layouts using hermetic temp directories
+   * (the legacy test only exercised the Windows branch and depended on classpath resource path
+   * encoding).
    * @throws IOException
    */
   @Test
-  @Disabled("Failing on Windows")
   public void testGetDTSSystemFileProperties() throws IOException {
+    savedProgramDir = tryGetProgramDir();
+    savedSystemInstallationPropertiesFile = RxFileManager.getSystemInstallationPropertiesFile();
 
-    OSEnum os = OSEnum.Linux;
+    // Windows layout: <programDir>/Percussion/dtsinstall.properties
+    Path winProgramDir = temp.resolve("Program Files");
+    Path winPercussion = winProgramDir.resolve("Percussion");
+    Files.createDirectories(winPercussion);
+    Properties winProps = new Properties();
+    winProps.setProperty(RxFileManager.INSTALL_PROP, LINUX_INSTALL_DIR);
+    RxFileManager.saveProperties(winProps, winPercussion.resolve("dtsinstall.properties").toString());
 
-    if (PSOsTool.isWindowsPlatform()) os = OSEnum.Windows;
+    RxFileManager.setProgramDir(winProgramDir.toString());
+    Properties props =
+        RxFileManager.getDTSSystemFileProperties(
+            "dtsinstall.properties", "cm1install.properties", OSEnum.Windows);
+    assertEquals(
+        LINUX_INSTALL_DIR,
+        props.getProperty(RxFileManager.INSTALL_PROP, ""),
+        "Property file value didn't match!");
 
-    // Try reading from a typical location on windows.
-    if (PSOsTool.isWindowsPlatform()) {
-      RxFileManager.setProgramDir(
-          this.getClass().getResource("Program Files").getPath().replace("%20", " "));
-      Properties props =
-          RxFileManager.getDTSSystemFileProperties(
-              "dtsinstall.properties", "cm1install.properties", os);
+    // Windows CM1 fallback: only cm1install.properties exists
+    Path winFallbackDir = temp.resolve("Program Files fallback").resolve("Percussion");
+    Files.createDirectories(winFallbackDir);
+    Properties cm1Props = new Properties();
+    cm1Props.setProperty(RxFileManager.INSTALL_PROP, WIN_INSTALL_DIRS);
+    RxFileManager.saveProperties(cm1Props, winFallbackDir.resolve("cm1install.properties").toString());
+    RxFileManager.setProgramDir(winFallbackDir.getParent().toString());
+    props =
+        RxFileManager.getDTSSystemFileProperties(
+            "dtsinstall.properties", "cm1install.properties", OSEnum.Windows);
+    assertEquals(
+        WIN_INSTALL_DIRS,
+        props.getProperty(RxFileManager.INSTALL_PROP, ""),
+        "CM1 fail over property file not matched.");
 
-      assertEquals(
-          "/home/percussion/DTS;",
-          props.getProperty(RxFileManager.INSTALL_PROP, ""),
-          "Property file value didn't match!");
+    // Linux layout: <programDir>/dtsinstall.properties
+    Path linuxProgramDir = temp.resolve("home").resolve("percussion");
+    Files.createDirectories(linuxProgramDir);
+    Properties linuxProps = new Properties();
+    linuxProps.setProperty(RxFileManager.INSTALL_PROP, "/opt/percussion/DTS;");
+    RxFileManager.saveProperties(linuxProps, linuxProgramDir.resolve("dtsinstall.properties").toString());
+    RxFileManager.setProgramDir(linuxProgramDir.toString());
+    props =
+        RxFileManager.getDTSSystemFileProperties(
+            "dtsinstall.properties", "cm1install.properties", OSEnum.Linux);
+    assertEquals(
+        "/opt/percussion/DTS;",
+        props.getProperty(RxFileManager.INSTALL_PROP, ""),
+        "Linux property file value didn't match!");
+  }
 
-      // Now lets test the CM1 fallback.
-      RxFileManager.setProgramDir(
-          this.getClass().getResource("home/percussion").getPath().replace("%20", " "));
-      props =
-          RxFileManager.getDTSSystemFileProperties(
-              "dtsinstall.properties", "cm1install.properties", os);
-
-      assertEquals(
-          "C:\\Program Files\\Percussion\\;C:\\Percussion\\CM1",
-          props.getProperty(RxFileManager.INSTALL_PROP, ""),
-          "CM1 fail over property file not matched.");
-    } else {
-      // Linux
-
+  private static String tryGetProgramDir() {
+    try {
+      return RxFileManager.getProgramDir();
+    } catch (IllegalStateException e) {
+      return null;
     }
   }
 

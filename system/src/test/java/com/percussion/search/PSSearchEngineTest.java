@@ -20,7 +20,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.percussion.testing.IPSServerBasedJunitTest;
 import com.percussion.xml.PSXmlDocumentBuilder;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -32,8 +34,31 @@ import org.w3c.dom.NodeList;
  *
  * @author paulhoward
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
+@Tag("UnitTest")
 public class PSSearchEngineTest implements IPSServerBasedJunitTest {
+
+  /**
+   * The search engine is a server-scoped singleton initialized during Rhythmyx startup. These
+   * tests exercise its live lifecycle, so skip cleanly when no engine instance is initialized in
+   * this JVM (the standalone unit-test run).
+   */
+  @BeforeAll
+  public static void requireInitializedSearchEngine() {
+    String previous = System.getProperty("com.percussion.search.init.timeout");
+    System.setProperty("com.percussion.search.init.timeout", "0");
+    try {
+      PSSearchEngine.getInstance();
+    } catch (IllegalStateException e) {
+      Assumptions.abort(
+          "Search engine not initialized — requires a live Rhythmyx server search engine");
+    } finally {
+      if (previous == null) {
+        System.clearProperty("com.percussion.search.init.timeout");
+      } else {
+        System.setProperty("com.percussion.search.init.timeout", previous);
+      }
+    }
+  }
 
   /**
    * Must be called once after all tests requiring the engine are complete.

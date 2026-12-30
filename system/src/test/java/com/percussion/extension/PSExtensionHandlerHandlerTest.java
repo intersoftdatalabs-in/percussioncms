@@ -19,34 +19,47 @@ package com.percussion.extension;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.File;
-import java.util.Date;
-import org.junit.jupiter.api.Disabled;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Unit tests for the PSExtensionHandlerHandler class. */
 @Tag("UnitTest")
 public class PSExtensionHandlerHandlerTest {
+  @TempDir Path temp;
+
   public PSExtensionHandlerHandlerTest() {}
 
-  @Disabled // TODO: Tis test needs a proper setup method that generates a temp set of directories
-  // and files to test.
   @Test
   public void testRecursiveCopy() throws Exception {
-    File dest = new File("temp/JUnitTest/recCopy_" + String.valueOf((new Date()).getTime()));
-    File source = new File("");
-    dest.mkdirs();
-    assertTrue(dest.isDirectory());
+    Path source = temp.resolve("source");
+    Path nested = source.resolve("nested");
+    Path emptyDir = source.resolve("empty");
+    Files.createDirectories(nested);
+    Files.createDirectories(emptyDir);
+    Files.writeString(source.resolve("a.txt"), "alpha");
+    Files.writeString(nested.resolve("b.txt"), "beta");
 
-    int numCopied = PSExtensionHandlerHandler.recursiveCopy(source, dest, false);
+    Path dest = temp.resolve("dest");
+    Files.createDirectories(dest);
 
-    assertTrue(numCopied > 0);
+    int numCopied =
+        PSExtensionHandlerHandler.recursiveCopy(source.toFile(), dest.toFile(), false);
+    assertEquals(2, numCopied, "first copy should copy both files");
+    assertEquals("alpha", Files.readString(dest.resolve("a.txt")));
+    assertEquals("beta", Files.readString(dest.resolve("nested").resolve("b.txt")));
+    assertTrue(Files.isDirectory(dest.resolve("empty")), "empty source dir should be created");
 
-    int numCopied2 = PSExtensionHandlerHandler.recursiveCopy(source, dest, false);
-    assertEquals(numCopied2, 0);
+    int numCopied2 =
+        PSExtensionHandlerHandler.recursiveCopy(source.toFile(), dest.toFile(), false);
+    assertEquals(0, numCopied2, "second non-overwrite copy should copy nothing");
 
-    int numCopied3 = PSExtensionHandlerHandler.recursiveCopy(source, dest, true);
-    assertEquals(numCopied, numCopied3);
+    Files.writeString(source.resolve("a.txt"), "changed");
+    int numCopied3 =
+        PSExtensionHandlerHandler.recursiveCopy(source.toFile(), dest.toFile(), true);
+    assertEquals(2, numCopied3, "overwrite copy should recopy both files");
+    assertEquals("changed", Files.readString(dest.resolve("a.txt")));
   }
 }
