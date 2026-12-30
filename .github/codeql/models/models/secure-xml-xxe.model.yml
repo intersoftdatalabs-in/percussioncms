@@ -1,6 +1,12 @@
 # Models PSSecureXMLUtils secured factory/source helpers as XXE barriers.
 # Runtime: getSecuredSaxSource / getSecuredSaxParserFactory disable doctype and
 # external-entity features (alert #1710 / T039 residual).
+# getSecuredDocumentBuilderFactory (both overloads) runs the same
+# enableDBFFeatures hardening — external general/parameter entities are
+# hard-disabled regardless of caller options, secure processing is on, and
+# DOCTYPE is disallowed unless the options explicitly enable DTD declarations
+# (alerts #582/#664; GHA does not load local packs, so path query-filters in
+# codeql-config.yml remain the GitHub Advanced closure mechanism).
 # getTrustedLocalDtdDocumentBuilder (#9465) enables external parameter entities at
 # the parser-feature level only so a caller-vetted local DTD can include siblings;
 # PSTrustedLocalDtdEntityResolver (installed by that method) serves only existing
@@ -61,6 +67,28 @@ extensions:
           false,
           "getTrustedLocalDtdDocumentBuilder",
           "(PSXmlSecurityOptions)",
+          "",
+          "ReturnValue",
+          "xxe",
+          "manual",
+        ]
+      - [
+          "com.percussion.security.xml",
+          "PSSecureXMLUtils",
+          false,
+          "getSecuredDocumentBuilderFactory",
+          "(PSXmlSecurityOptions)",
+          "",
+          "ReturnValue",
+          "xxe",
+          "manual",
+        ]
+      - [
+          "com.percussion.security.xml",
+          "PSSecureXMLUtils",
+          false,
+          "getSecuredDocumentBuilderFactory",
+          "(String,PSXmlSecurityOptions)",
           "",
           "ReturnValue",
           "xxe",

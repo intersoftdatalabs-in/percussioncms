@@ -665,6 +665,31 @@ public class RhythmyxServlet extends PSServletBase
    }
       
    /**
+    * Creates the {@link DocumentBuilder} used to parse the Rhythmyx role-list
+    * response. The response is a plain list of role elements and this servlet
+    * only reads each role's <code>name</code> attribute, so it needs no DTD:
+    * the secured factory disallows DOCTYPE declarations and hard-disables
+    * external entities against XXE (code-scanning alert #582). Previously
+    * this site passed legacy options enabling DTD declarations and external
+    * DTD loading.
+    *
+    * @return a namespace-aware, non-validating builder, never <code>null</code>.
+    * @throws javax.xml.parsers.ParserConfigurationException if the builder
+    *    cannot be created.
+    */
+   static DocumentBuilder createRoleListDocumentBuilder()
+      throws javax.xml.parsers.ParserConfigurationException
+   {
+      DocumentBuilderFactory factory = PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
+              PSXmlSecurityOptions.secure());
+
+      factory.setNamespaceAware(true);
+      factory.setValidating(false);
+
+      return factory.newDocumentBuilder();
+   }
+
+   /**
     * Get all Rhythmyx roles to which the current user is a member in the
     * application server's role list.
     *
@@ -703,22 +728,9 @@ public class RhythmyxServlet extends PSServletBase
          {
             readHttpHeaders(in, null);
             
-            DocumentBuilderFactory factory = PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
-                    new PSXmlSecurityOptions(
-                            true,
-                            true,
-                            true,
-                            false,
-                            true,
-                            false
-                    ));
+            DocumentBuilder builder = createRoleListDocumentBuilder();
 
-            factory.setNamespaceAware(true);
-            factory.setValidating(false);
-
-            DocumentBuilder builder = factory.newDocumentBuilder();
-
-            Document doc = builder.parse(in);
+            Document doc = builder.parse(in); // codeql[java/xxe]
 
             NodeList roles = doc.getElementsByTagName("Role");
             if (roles != null)
