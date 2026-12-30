@@ -5992,68 +5992,110 @@ final class ReadOnlyConfigDomains {
       return;
     }
     Element root = doc.getDocumentElement();
+    addTomcatUserRoles(root, acc);
+    List<Element> users = childElementsNamed(root, "user");
+    for (int i = 0; i < users.size(); i++) {
+      addTomcatUser(users.get(i), i, acc);
+    }
+  }
+
+  /** Emit every {@code <role>} rolename as a visible routing value (#9167 extraction). */
+  private static void addTomcatUserRoles(Element root, Accumulator acc) {
     List<Element> roles = childElementsNamed(root, "role");
     for (int i = 0; i < roles.size(); i++) {
       addRoutingValue(acc, "dts.tomcatUsers.role." + i + ".rolename",
           "DTS Tomcat role " + i + " name", CATEGORY_SECURITY, SOURCE_TOMCAT_USERS_XML,
           attrValue(roles.get(i), "rolename"));
     }
-    List<Element> users = childElementsNamed(root, "user");
-    for (int i = 0; i < users.size(); i++) {
-      Element user = users.get(i);
-      String base = "dts.tomcatUsers.user." + i;
-      // Standard Tomcat uses username=, the shipped DTS file uses name=; either identity
-      // names the user (stable label) instead of falling back to the sibling index.
-      String userName = firstNonBlank(attrValue(user, "username"), attrValue(user, "name"));
-      String label = "DTS Tomcat user " + (userName != null ? userName : String.valueOf(i));
-      for (String attribute : sortedAttributeNames(user)) {
-        String key = base + "." + camelToken(attribute, attribute);
-        if ("password".equalsIgnoreCase(attribute) || "digest".equalsIgnoreCase(attribute)) {
-          // Present-but-empty passwords still emit (secretConfigured=false downstream).
-          String value = user.getAttribute(attribute);
-          acc.add(
-              readOnlyDef(
-                  key,
-                  label + " password",
-                  "Read-only DTS Tomcat user password discovered from "
-                      + SOURCE_TOMCAT_USERS_XML
-                      + " (always masked; edit "
-                      + SOURCE_TOMCAT_USERS_XML
-                      + " and restart the Delivery Tier to change).",
-                  CATEGORY_SECURITY,
-                  SOURCE_TOMCAT_USERS_XML,
-                  "string",
-                  true,
-                  true,
-                  ConfigurationCatalog.VISIBILITY_ADMIN),
-              value == null ? "" : value);
-        } else if ("username".equalsIgnoreCase(attribute) || "name".equalsIgnoreCase(attribute)) {
-          // Visible user-name contract: bypass the generic classifier, which would mask
-          // the exact-token leaf "username" (Erlang P2, #9442). Passwords stay secret.
-          String value = attrValue(user, attribute);
-          if (value != null) {
-            acc.add(
-                readOnlyDef(
-                    key,
-                    label + " " + attribute,
-                    "Read-only DTS Tomcat user name discovered from "
-                        + SOURCE_TOMCAT_USERS_XML
-                        + " (visible per the tomcat-users contract; edit "
-                        + SOURCE_TOMCAT_USERS_XML
-                        + " and restart the Delivery Tier to change).",
-                    CATEGORY_SECURITY,
-                    SOURCE_TOMCAT_USERS_XML,
-                    dataTypeFor(value),
-                    false,
-                    true,
-                    ConfigurationCatalog.VISIBILITY_ADMIN),
-                value);
-          }
-        } else {
-          addRoutingValue(acc, key, label + " " + attribute, CATEGORY_SECURITY,
-              SOURCE_TOMCAT_USERS_XML, attrValue(user, attribute));
-        }
-      }
+  }
+
+  /**
+   * Emit one {@code <user>} element's attributes in sorted order (#9167): the label is the
+   * user name (standard {@code username=} or shipped legacy {@code name=}) instead of the
+   * sibling index when either identity attribute is present.
+   */
+  private static void addTomcatUser(Element user, int index, Accumulator acc) {
+    String base = "dts.tomcatUsers.user." + index;
+    // Standard Tomcat uses username=, the shipped DTS file uses name=; either identity
+    // names the user (stable label) instead of falling back to the sibling index.
+    String userName = firstNonBlank(attrValue(user, "username"), attrValue(user, "name"));
+    String label = "DTS Tomcat user " + (userName != null ? userName : String.valueOf(index));
+    for (String attribute : sortedAttributeNames(user)) {
+      addTomcatUserAttribute(user, base, label, attribute, acc);
+    }
+  }
+
+  /**
+   * Emit one user attribute (#9167): {@code password}/{@code digest} are force-secret,
+   * {@code username}/{@code name} stay visible per the documented contract, and every other
+   * attribute goes through the generic routing classifier.
+   */
+  private static void addTomcatUserAttribute(
+      Element user, String base, String label, String attribute, Accumulator acc) {
+    String key = base + "." + camelToken(attribute, attribute);
+    if ("password".equalsIgnoreCase(attribute) || "digest".equalsIgnoreCase(attribute)) {
+      addTomcatPassword(user, key, label, attribute, acc);
+    } else if ("username".equalsIgnoreCase(attribute) || "name".equalsIgnoreCase(attribute)) {
+      addTomcatUsername(user, key, label, attribute, acc);
+    } else {
+      addRoutingValue(acc, key, label + " " + attribute, CATEGORY_SECURITY,
+          SOURCE_TOMCAT_USERS_XML, attrValue(user, attribute));
+    }
+  }
+
+  /**
+   * Emit a user {@code password}/{@code digest} attribute as an always-masked entry (#9167);
+   * present-but-empty values still emit ({@code secretConfigured=false} downstream).
+   */
+  private static void addTomcatPassword(
+      Element user, String key, String label, String attribute, Accumulator acc) {
+    // Present-but-empty passwords still emit (secretConfigured=false downstream).
+    String value = user.getAttribute(attribute);
+    acc.add(
+        readOnlyDef(
+            key,
+            label + " password",
+            "Read-only DTS Tomcat user password discovered from "
+                + SOURCE_TOMCAT_USERS_XML
+                + " (always masked; edit "
+                + SOURCE_TOMCAT_USERS_XML
+                + " and restart the Delivery Tier to change).",
+            CATEGORY_SECURITY,
+            SOURCE_TOMCAT_USERS_XML,
+            "string",
+            true,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        value == null ? "" : value);
+  }
+
+  /**
+   * Emit a user {@code username}/{@code name} attribute as a visible entry (#9167): bypasses
+   * the generic classifier, which would mask the exact-token leaf {@code username} (Erlang
+   * P2, #9442). Passwords stay secret.
+   */
+  private static void addTomcatUsername(
+      Element user, String key, String label, String attribute, Accumulator acc) {
+    // Visible user-name contract: bypass the generic classifier, which would mask
+    // the exact-token leaf "username" (Erlang P2, #9442). Passwords stay secret.
+    String value = attrValue(user, attribute);
+    if (value != null) {
+      acc.add(
+          readOnlyDef(
+              key,
+              label + " " + attribute,
+              "Read-only DTS Tomcat user name discovered from "
+                  + SOURCE_TOMCAT_USERS_XML
+                  + " (visible per the tomcat-users contract; edit "
+                  + SOURCE_TOMCAT_USERS_XML
+                  + " and restart the Delivery Tier to change).",
+              CATEGORY_SECURITY,
+              SOURCE_TOMCAT_USERS_XML,
+              dataTypeFor(value),
+              false,
+              true,
+              ConfigurationCatalog.VISIBILITY_ADMIN),
+          value);
     }
   }
 
