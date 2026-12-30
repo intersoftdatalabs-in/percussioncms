@@ -17,6 +17,8 @@
 package com.percussion.testing.hermetic;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -25,17 +27,25 @@ import com.percussion.services.guidmgr.IPSGuidManager;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.jms.IPSQueueSender;
 import com.percussion.services.legacy.IPSCmsObjectMgr;
+import com.percussion.services.schedule.IPSSchedulingService;
+import com.percussion.services.schedule.impl.PSSchedulingService;
 import com.percussion.services.system.IPSSystemService;
 import com.percussion.services.system.impl.PSSystemService;
+import com.percussion.services.ui.IPSUiService;
+import com.percussion.services.ui.impl.PSUiService;
 import com.percussion.services.workflow.IPSWorkflowService;
 import com.percussion.utils.jdbc.IPSDatasourceManager;
 import com.percussion.utils.jdbc.PSJdbcUtils;
 import jakarta.persistence.EntityManagerFactory;
 import java.util.Map;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
 import org.h2.jdbcx.JdbcDataSource;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
+import org.quartz.impl.StdSchedulerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.init.DatabasePopulatorUtils;
@@ -140,7 +150,12 @@ public class PSHermeticH2SpringTestConfig {
   }
 
   /**
-   * GUID manager that hands out deterministic, unique shared-property ids from H2 persistence.
+   * GUID manager that hands out deterministic, unique ids from H2 persistence.
+   *
+   * <p>GUIDs carry a non-zero host id (1, the internal-use range) so {@link
+   * com.percussion.services.guidmgr.data.PSGuid#longValue()} returns the full assembled value
+   * rather than only the UUID; services such as {@code PSUiService} store the full design-GUID
+   * value and compare it against {@code longValue()} (#9451).
    *
    * @return Mockito fake with a stateful {@code createGuid(PSTypeEnum)} answer
    */
@@ -152,8 +167,24 @@ public class PSHermeticH2SpringTestConfig {
         .thenAnswer(
             invocation -> {
               PSTypeEnum type = invocation.getArgument(0);
-              return new PSGuid(type, nextId.getAndIncrement());
+              return new PSGuid(1L, type, nextId.getAndIncrement());
             });
+    when(guidManager.makeGuid(anyLong(), any(PSTypeEnum.class)))
+        .thenAnswer(
+            invocation -> {
+              long raw = invocation.getArgument(0);
+              PSTypeEnum type = invocation.getArgument(1);
+              return new PSGuid(type, raw);
+            });
+    when(guidManager.makeGuid(anyLong(), any(PSTypeEnum.class), anyBoolean()))
+        .thenAnswer(
+            invocation -> {
+              long raw = invocation.getArgument(0);
+              PSTypeEnum type = invocation.getArgument(1);
+              boolean forceType = invocation.getArgument(2);
+              return new PSGuid(type, raw, forceType);
+            });
+    when(guidManager.getHostId()).thenReturn(1L);
     return guidManager;
   }
 
@@ -205,6 +236,53 @@ public class PSHermeticH2SpringTestConfig {
       IPSWorkflowService workflowService,
       IPSCmsObjectMgr cmsObjectMgr) {
     return new PSSystemService(datasourceManager, guidManager, workflowService, cmsObjectMgr);
+  }
+
+  /**
+   * Real {@link PSUiService} bean wired to the hermetic entity manager and Spring transactions
+   * (the production bean id {@code sys_uiService}); restores the archived hierarchy-node CRUD
+   * coverage (#9451).
+   *
+   * @return transactional UI service bean
+   */
+  @Bean(name = "sys_uiService")
+  public IPSUiService uiService() {
+    return new PSUiService();
+  }
+
+  /**
+   * In-memory Quartz scheduler for the hermetic scheduling service (RAM job store, unique instance
+   * name per context so parallel test contexts never collide).
+   *
+   * @return started on demand by the scheduling service, shut down with the Spring context
+   * @throws SchedulerException if Quartz cannot initialize the in-memory scheduler
+   */
+  @Bean(destroyMethod = "shutdown")
+  public Scheduler hermeticScheduler() throws SchedulerException {
+    Properties properties = new Properties();
+    properties.setProperty(
+        "org.quartz.scheduler.instanceName",
+        "percHermetic_" + UUID.randomUUID().toString().replace("-", ""));
+    properties.setProperty("org.quartz.scheduler.instanceId", "AUTO");
+    properties.setProperty("org.quartz.threadPool.class", "org.quartz.simpl.SimpleThreadPool");
+    properties.setProperty("org.quartz.threadPool.threadCount", "1");
+    properties.setProperty("org.quartz.jobStore.class", "org.quartz.simpl.RAMJobStore");
+    return new StdSchedulerFactory(properties).getScheduler();
+  }
+
+  /**
+   * Real {@link PSSchedulingService} bean wired to the hermetic entity manager, Spring transactions
+   * and the in-memory Quartz scheduler (the production bean id {@code sys_schedulingService}).
+   * Restores the archived scheduling/notification-template/task-log CRUD coverage (#9451).
+   *
+   * @param scheduler in-memory Quartz scheduler, never {@code null}
+   * @return transactional scheduling service bean
+   */
+  @Bean(name = "sys_schedulingService")
+  public IPSSchedulingService schedulingService(Scheduler scheduler) {
+    PSSchedulingService service = new PSSchedulingService();
+    service.setScheduler(scheduler);
+    return service;
   }
 
   private static void seed(DataSource dataSource) {
