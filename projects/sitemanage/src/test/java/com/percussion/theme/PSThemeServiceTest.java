@@ -617,6 +617,36 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void mergeRegionCssComposesPendingRenamesAcrossSequentialSaves() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("MyTheme"), regionCss(cssRegion("outer", "oldInner", "color", "red")));
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    PSRegionCSSMigration first =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+    service.applyRegionCSSRename(first);
+    PSRegionCSSMigration second =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("newInner", "newerInner"), Set.of(), Set.of("outer"));
+    service.applyRegionCSSRename(second);
+    assertTrue(Files.readString(regionCssPath("MyTheme")).contains("#newerInner"));
+    var deletedList = new PSRegionCssList();
+    deletedList.setRegions(List.of(new PSRegionCSS("outer", "oldInner")));
+
+    service.mergeRegionCSS("MyTheme", "tpl", deletedList);
+
+    assertFalse(Files.readString(regionCssPath("MyTheme")).contains("#newerInner"));
+    assertFalse(Files.readString(cached).contains("#newerInner"));
+  }
+
+  @Test
   void applyRegionCSSRenameRejectsStalePlanWhenThemeCssChangedSincePlanning() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     String original =

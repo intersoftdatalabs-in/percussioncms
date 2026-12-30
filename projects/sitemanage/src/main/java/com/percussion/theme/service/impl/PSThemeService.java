@@ -618,14 +618,62 @@ public class PSThemeService implements IPSThemeService {
         // this is in unit test environment
         cssFileService.copyFile(tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
       }
-      var pending = pendingRegionRenames.remove(renameSessionThemeKey(theme));
+      var pending = takeComposedPendingRename(renameSessionThemeKey(theme));
       remapAndDeleteMergedRegions(
           deletedRegions == null ? null : deletedRegions.getRegions(), pending, tempFile, cssFile);
     }
   }
 
+  private record PendingRenameFrame(
+      Map<String, String> renames, Set<String> explicitTargetKeys) {}
+
   private record PendingRegionRename(
       Map<String, String> renames, Set<String> explicitTargetKeys) {}
+
+  private PendingRegionRename takeComposedPendingRename(String key) {
+    var frames = pendingRenameFrames.remove(key);
+    if (frames == null || frames.isEmpty()) {
+      return null;
+    }
+    PendingRegionRename composed = null;
+    for (var frame : frames) {
+      composed = composePendingRename(composed, frame);
+    }
+    return composed;
+  }
+
+  private static PendingRegionRename composePendingRename(
+      PendingRegionRename previous, PendingRenameFrame frame) {
+    if (previous == null) {
+      return new PendingRegionRename(frame.renames(), frame.explicitTargetKeys());
+    }
+    var composedRenames = new LinkedHashMap<String, String>();
+    for (var entry : previous.renames().entrySet()) {
+      var intermediate = entry.getValue();
+      composedRenames.put(entry.getKey(), frame.renames().getOrDefault(intermediate, intermediate));
+    }
+    for (var entry : frame.renames().entrySet()) {
+      composedRenames.putIfAbsent(entry.getKey(), entry.getValue());
+    }
+    var composedExplicit = new HashSet<String>();
+    for (var explicitKey : previous.explicitTargetKeys()) {
+      composedExplicit.add(mapRuleKeyThroughRenames(explicitKey, frame.renames()));
+    }
+    composedExplicit.addAll(frame.explicitTargetKeys());
+    return new PendingRegionRename(composedRenames, composedExplicit);
+  }
+
+  private static String mapRuleKeyThroughRenames(
+      String ruleKey, Map<String, String> renames) {
+    var separator = ruleKey.indexOf('\u0000');
+    if (separator < 0) {
+      return ruleKey;
+    }
+    var outer = ruleKey.substring(0, separator);
+    var region = ruleKey.substring(separator + 1);
+    return themeRuleKey(
+        renames.getOrDefault(outer, outer), renames.getOrDefault(region, region));
+  }
 
   /**
    * The legacy editor's deleted-region list is authoritative, and pending deletions may still name
@@ -709,9 +757,18 @@ public class PSThemeService implements IPSThemeService {
 
   private void removePendingRenameIfMatches(String theme, PSRegionCSSMigration migration) {
     var key = renameSessionThemeKey(theme);
-    var pending = pendingRegionRenames.get(key);
-    if (pending != null && pending.renames().equals(migration.getRenames())) {
-      pendingRegionRenames.remove(key);
+    var frames = pendingRenameFrames.get(key);
+    if (frames == null) {
+      return;
+    }
+    for (int i = frames.size() - 1; i >= 0; i--) {
+      if (frames.get(i).renames().equals(migration.getRenames())) {
+        frames.remove(i);
+        break;
+      }
+    }
+    if (frames.isEmpty()) {
+      pendingRenameFrames.remove(key);
     }
   }
 
@@ -744,7 +801,7 @@ public class PSThemeService implements IPSThemeService {
         FileUtils.deleteQuietly(sessionDir); // codeql[java/path-injection]
       }
       var sessionPrefix = safeSessionSegment(getCurrentSessionId()) + "\u0000";
-      pendingRegionRenames.keySet().removeIf(key -> key.startsWith(sessionPrefix));
+      pendingRenameFrames.keySet().removeIf(key -> key.startsWith(sessionPrefix));
     }
   }
 
@@ -941,11 +998,12 @@ public class PSThemeService implements IPSThemeService {
         log.info("Migrated cached region CSS for theme '{}' after template region rename", theme);
       }
       if (migration.hasCachedContent() && !migration.getRenames().isEmpty()) {
-        pendingRegionRenames.put(
-            renameSessionThemeKey(theme),
-            new PendingRegionRename(
-                new LinkedHashMap<>(migration.getRenames()),
-                explicitCachedTargetKeys(migration)));
+        pendingRenameFrames
+            .computeIfAbsent(renameSessionThemeKey(theme), key -> new ArrayList<>())
+            .add(
+                new PendingRenameFrame(
+                    new LinkedHashMap<>(migration.getRenames()),
+                    explicitCachedTargetKeys(migration)));
       }
     } catch (PSDataServiceException | RuntimeException e) {
       restoreAttemptedSides(migration, persistedAttempted, cachedAttempted);
@@ -1265,7 +1323,7 @@ public class PSThemeService implements IPSThemeService {
   private List<PSRichTextCustomStyle> rtCustomStyles = new ArrayList<>();
   private String customStylesFolderPath;
   private final Object regionCssIoLock = new Object();
-  private final Map<String, PendingRegionRename> pendingRegionRenames = new HashMap<>();
+  private final Map<String, List<PendingRenameFrame>> pendingRenameFrames = new HashMap<>();
 
   private PSRegionCSSFileService cssFileService = new PSRegionCSSFileService();
 
