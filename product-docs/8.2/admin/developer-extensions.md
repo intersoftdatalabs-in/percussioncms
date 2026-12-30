@@ -14,7 +14,9 @@ tags: [admin, developer, extensions]
 and runtime parameters. Admins can **create**, **update**, and **delete**
 **user** extensions (`context` `user/`) from this chrome. New registrations are
 forced under `user/`. The **name** must be a valid Java identifier and is unique
-with the handler and context (duplicate FQN is **409**).
+with the handler and context (duplicate FQN is **409**). The catalog **Category**
+filter narrows the list to **All categories**, one catalog category, or
+**Uncategorized**; the option list is derived from the loaded catalog.
 
 When editing an existing extension, the detail view uses a Workbench-style
 multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
@@ -65,7 +67,10 @@ Delete disabled.
    **name** (Java identifier — **Continue** stays disabled until it is
    valid) and the **handler** selector: **Java**, **JavaScript**, or
    **Custom** (a free-text field for any other handler name). Step
-   **2. Details and create** takes at least one **interface** (one per line),
+   **2. Details and create** takes an optional **Category** (a single
+   informational grouping token — letters, digits, underscores, and hyphens,
+   up to 100 characters; suggestions come from the loaded catalog; leave blank
+   to register uncategorized), at least one **interface** (one per line),
    plus the handler-owned field: a **class name** (`initParameters.className`)
    for Java and custom handlers, or a monospace **JavaScript body** editor
    (`initParameters.scriptBody`) for JavaScript handlers. Optional deprecated
@@ -75,13 +80,15 @@ Delete disabled.
    until those fields are valid. **Cancel** (either step, or **Escape**)
    returns to the catalog and does not create the extension.
 4. Click **Save**. A duplicate FQN is **409**. Invalid input is **400**
-   (including a Java extension without `className` and a JavaScript extension
-   without `scriptBody`). A non-Admin session is **403**. After a successful create, the name and handler
-   fields are read-only and the editor notice confirms the save. The catalog
-   lists the new extension (`GET /services/extensions/catalog` and GET by key).
+   (including a Java extension without `className`, a JavaScript extension
+   without `scriptBody`, and a category with whitespace, path separators, or
+   over 100 characters). A non-Admin session is **403**. After a successful create, the name and handler
+   fields are read-only, **Category** shows on the General metadata rows, and
+   the editor notice confirms the save. The catalog lists the new extension
+   (`GET /services/extensions/catalog` and GET by key).
 5. Optional: change interfaces, class name (Java), or script body
    (JavaScript), or deprecated and **Save** again.
-   Identity (handler / context / name) is not renamed on update.
+   Identity (handler / context / name / category) is not renamed on update.
 6. Under **Method map**, **Add method**. Enter a **method name**, optional
    **return type** (defaults to `java.lang.Object`), description, and parameter
    rows (name + type). **Save** writes the map. GET then Save round-trips those
@@ -141,7 +148,10 @@ open (#7822):
 
 ## Limits
 
-- Name and handler are immutable after create.
+- Name, handler, and category are immutable after create.
+- Category is an informational grouping token only (it does not affect runtime lookup).
+  Allowed characters are letters, digits, underscores, and hyphens, up to 100 characters;
+  blank registers uncategorized.
 - System and handler-owned extensions cannot be updated or deleted here.
 
 ## REST
@@ -152,7 +162,7 @@ The chrome calls:
 |--------|---------|
 | List | `GET /services/extensions/catalog` |
 | Load | `GET /services/extensions/catalog/item?key=` |
-| Create | `POST /services/extensions` (`extensionName` + interfaces; Java needs `className`, JavaScript needs `scriptBody`) |
+| Create | `POST /services/extensions` (`extensionName` + interfaces; Java needs `className`, JavaScript needs `scriptBody`; optional `category` token, trimmed, blank = uncategorized, invalid = **400**) |
 | Save | `PUT /services/extensions/catalog/item?key=` (mutable fields including `methods[]`, `runtimeParameters[]`, `resourceLocations[]`, `suppliedResources[]`, `requiredApplications[]`, and `restoreRequestParamsOnError`; identity not renamed). `methods` omitted keeps the current list; a blank-name entry clears (JAXB drops empty arrays). `runtimeParameters` omitted keeps the current list; a blank-name entry clears. `resourceLocations`, `suppliedResources`, and `requiredApplications` omitted keep the current list; a blank entry clears. `restoreRequestParamsOnError` omitted preserves the stored flag; invalid resource addresses or required-application references are **400**. |
 | Delete | `DELETE /services/extensions/catalog/item?key=` (`204` on success) |
 

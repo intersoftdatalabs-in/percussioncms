@@ -3927,7 +3927,10 @@ FQNs contain `/`.
 
 Register (`POST /services/extensions`) persists immediately via `IPSExtensionService.installExtension`.
 JSON body requires `extensionName` (valid Java identifier) and at least one
-`supportedInterfaces` entry. `handlerName` defaults to `Java`. Context is forced to `user/`
+`supportedInterfaces` entry. `handlerName` defaults to `Java`. Optional `category` is a
+single informational token (letters, digits, underscores, hyphens; trimmed; max 100
+characters; blank registers uncategorized); whitespace, path separators, or other characters
+are **400**. Context is forced to `user/`
 (attempting `global/percussion/...` or handler context is **409**; other non-`user/` contexts
 are **400**). For Java handlers, `initParameters.className` is required. Duplicate FQN is
 **409**. Blank / invalid names or missing interfaces are **400**. Non-Admin is **403**. The
@@ -3936,8 +3939,8 @@ appears on `GET /services/extensions/catalog`.
 
 Update (`PUT /services/extensions/catalog/item?key=`) updates mutable fields of a **user**
 extension (init parameters, interfaces, runtime parameters, resource lists, deprecated /
-restore-on-error flags, version). Identity (`handlerName` / `context` / `extensionName`) is
-not renamed on PUT — round-trip GET then PUT for boolean flags. `initParameters` omitted
+restore-on-error flags, version). Identity (`handlerName` / `context` / `extensionName` /
+`category`) is not renamed on PUT — round-trip GET then PUT for boolean flags. `initParameters` omitted
 keeps the current map; when present, the map **replaces** extra keys (omitted keys
 are deleted; **null** values also delete). `com.percussion.extension.version` is
 kept if omitted (owned by the version field). Workbench parameter-dialog parity. Unknown key is **404**. A

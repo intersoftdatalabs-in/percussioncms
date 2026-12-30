@@ -3165,6 +3165,12 @@ export const DEV_MSG_KEYS = {
   EX_NOT_FOUND: "perc.ui.developer@Extension not found.",
   EX_SYSTEM:
     "perc.ui.developer@System and handler-owned extensions cannot be updated or deleted.",
+  EX_CAT_ALL: "perc.ui.developer@All categories",
+  EX_CAT_UNCATEGORIZED: "perc.ui.developer@Uncategorized",
+  EX_CAT_INVALID:
+    "perc.ui.developer@Category may use only letters, digits, underscores, and hyphens (100 characters max).",
+  EX_CATEGORY_HINT:
+    "perc.ui.developer@Optional category set at create (immutable on update). Blank registers uncategorized.",
   RT_LOADING: "perc.ui.developer@Loading relationship types...",
   RT_EMPTY: "perc.ui.developer@No relationship types returned.",
   RT_ERROR: "perc.ui.developer@Could not load relationship types.",

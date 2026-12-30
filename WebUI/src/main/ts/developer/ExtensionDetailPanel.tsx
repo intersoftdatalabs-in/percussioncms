@@ -62,6 +62,10 @@ import {
   mergeInitParametersForWrite,
   type InitParamRow,
 } from "../api/developer/extensionInitParams";
+import {
+  isValidExtensionCategory,
+  normalizeExtensionCategory,
+} from "../api/developer/extensionCategories";
 import { ExtensionInitParamDialog } from "./ExtensionInitParamDialog";
 import type {
   ExtensionDef,
@@ -239,12 +243,15 @@ export function ExtensionDetailPanel({
   onBack,
   onSaved,
   onDeleted,
+  categorySuggestions = [],
 }: {
   /** null = create mode */
   idOrName: string | null;
   onBack: () => void;
   onSaved?: (detail: ExtensionDef) => void;
   onDeleted?: () => void;
+  /** Existing catalog categories offered as create-mode datalist suggestions (SY-01). */
+  categorySuggestions?: string[];
 }): React.ReactElement {
   const bootstrap = useSpaBootstrap();
   const [createdKey, setCreatedKey] = useState<string | null>(null);
@@ -254,6 +261,7 @@ export function ExtensionDetailPanel({
   useDeveloperDetailActive(true);
   const [detail, setDetail] = useState<ExtensionDef | null>(null);
   const [name, setName] = useState("");
+  const [category, setCategory] = useState("");
   const [handlerName, setHandlerName] = useState(DEFAULT_EXTENSION_HANDLER);
   const [customHandler, setCustomHandler] = useState(false);
   const [interfacesText, setInterfacesText] = useState("");
@@ -285,6 +293,7 @@ export function ExtensionDetailPanel({
     setLockInfo(null);
     setLockConflict(null);
     if (idOrName == null) {
+      setCategory("");
       return;
     }
     let cancelled = false;
@@ -297,6 +306,7 @@ export function ExtensionDetailPanel({
         if (cancelled) return;
         setDetail(d);
         setName(d.extensionName || idOrName);
+        setCategory(normalizeExtensionCategory(d.category));
         setHandlerName(d.handlerName || DEFAULT_EXTENSION_HANDLER);
         setCustomHandler(isCustomHandlerName(d.handlerName));
         setInterfacesText(formatExtensionInterfaces(d.supportedInterfaces));
@@ -326,6 +336,7 @@ export function ExtensionDetailPanel({
   const readOnly = immutable || busy || (!isNew && !heldLock);
   const interfaces = parseExtensionInterfaces(interfacesText);
   const loadedName = normalizeExtensionName(detail?.extensionName || idOrName || "");
+  const categoryValid = isValidExtensionCategory(category);
   const loadedHandler = detail?.handlerName || DEFAULT_EXTENSION_HANDLER;
   const loadedInterfaces = formatExtensionInterfaces(detail?.supportedInterfaces);
   const loadedClassName = extensionClassName(detail?.initParameters);
@@ -393,6 +404,7 @@ export function ExtensionDetailPanel({
     !busy &&
     dirty &&
     !listsInvalid &&
+    categoryValid &&
     !customHandlerBlank &&
     (isNew || heldLock) &&
     isExtensionWriteReady({
@@ -484,7 +496,7 @@ export function ExtensionDetailPanel({
         : detail?.extensionName || normalizeExtensionName(name),
       handlerName: isNew ? handlerName.trim() || DEFAULT_EXTENSION_HANDLER : detail?.handlerName,
       context: isNew ? USER_EXTENSION_CONTEXT : detail?.context,
-      category: detail?.category,
+      category: isNew ? normalizeExtensionCategory(category) : detail?.category,
       supportedInterfaces: interfaces,
       initParameters,
       deprecated,
@@ -547,6 +559,7 @@ export function ExtensionDetailPanel({
     );
     if (detail) {
       setName(detail.extensionName || idOrName || "");
+      setCategory(normalizeExtensionCategory(detail.category));
       setHandlerName(detail.handlerName || DEFAULT_EXTENSION_HANDLER);
       setCustomHandler(isCustomHandlerName(detail.handlerName));
       setInterfacesText(formatExtensionInterfaces(detail.supportedInterfaces));
@@ -587,6 +600,7 @@ export function ExtensionDetailPanel({
         setCreatedKey(saved.fqn || persistedName);
       }
       setName(saved.extensionName || normalizeExtensionName(name));
+      setCategory(normalizeExtensionCategory(saved.category));
       setHandlerName(saved.handlerName || DEFAULT_EXTENSION_HANDLER);
       setCustomHandler(isCustomHandlerName(saved.handlerName));
       setInterfacesText(formatExtensionInterfaces(saved.supportedInterfaces));
@@ -766,6 +780,39 @@ export function ExtensionDetailPanel({
   );
   const detailsFields = (
     <>
+      {isNew ? (
+        <div style={fieldStyle}>
+          <label htmlFor="ex-category">{DEV_MSG.EX_COL_CATEGORY}</label>
+          <input
+            id="ex-category"
+            data-testid="developer-ex-category"
+            list="developer-ex-category-options"
+            style={{ ...inputStyle, fontFamily: "monospace" }}
+            value={category}
+            disabled={readOnly}
+            onChange={(e) => setCategory(e.target.value)}
+            autoComplete="off"
+            aria-invalid={!categoryValid || undefined}
+          />
+          <datalist id="developer-ex-category-options" data-testid="developer-ex-category-options">
+            {categorySuggestions.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+          {!categoryValid ? (
+            <span
+              role="alert"
+              data-testid="developer-ex-category-invalid"
+              style={{ color: catalogColors.error, fontSize: "0.85rem" }}
+            >
+              {DEV_MSG.EX_CAT_INVALID}
+            </span>
+          ) : null}
+          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+            {DEV_MSG.EX_CATEGORY_HINT}
+          </span>
+        </div>
+      ) : null}
       <div style={fieldStyle}>
         <label htmlFor="ex-ifaces">{DEV_MSG.EX_FORM_IFACES}</label>
         <textarea
@@ -1340,6 +1387,10 @@ export function ExtensionDetailPanel({
                   <dd style={{ margin: 0, ...monoCell }}>{detail.fqn || "—"}</dd>
                   <dt>{DEV_MSG.EX_COL_CONTEXT}</dt>
                   <dd style={{ margin: 0, ...monoCell }}>{detail.context || "—"}</dd>
+                  <dt>{DEV_MSG.EX_COL_CATEGORY}</dt>
+                  <dd style={{ margin: 0 }} data-testid="developer-ex-category-value">
+                    {detail.category || "—"}
+                  </dd>
                   <dt>{DEV_MSG.EX_COL_VERSION}</dt>
                   <dd style={{ margin: 0 }}>
                     {detail.version != null ? String(detail.version) : "—"}

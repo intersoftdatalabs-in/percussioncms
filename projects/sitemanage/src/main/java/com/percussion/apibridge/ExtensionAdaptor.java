@@ -54,6 +54,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -82,6 +83,12 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
 
   /** Default method return type when the wire omits {@code returnType}. */
   static final String DEFAULT_METHOD_RETURN_TYPE = "java.lang.Object";
+
+  /** Max registration category length accepted from Admin REST create. */
+  static final int MAX_CATEGORY_LENGTH = 100;
+
+  /** Registration category token: letters, digits, underscore, or hyphen (blank = uncategorized). */
+  private static final Pattern CATEGORY_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$");
 
   private final IPSExtensionService extensionService;
   private final BooleanSupplier adminChecker;
@@ -250,16 +257,20 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
     } catch (IllegalArgumentException e) {
       return null;
     }
+    final PSExtensionRef resolved;
     try {
       // Probe existence — copyExtensionRef swallows not-found and would return a skeleton.
-      extensionService.getExtensionDef(ref);
+      // Use the loaded definition's ref so attributes absent from the FQN (category, #9588)
+      // survive a detail lookup by FQN.
+      IPSExtensionDef def = extensionService.getExtensionDef(ref);
+      resolved = def != null && def.getRef() != null ? def.getRef() : ref;
     } catch (PSNotFoundException e) {
       return null;
     } catch (PSExtensionException e) {
       log.debug("Direct extension def lookup failed for {}: {}", fqnOrFull, e.getMessage());
       return null;
     }
-    return copyExtensionRef(ref);
+    return copyExtensionRef(resolved);
   }
 
   @Override
@@ -270,7 +281,7 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
     }
     String extensionName = requireValidExtensionName(body.getExtensionName());
     String handlerName = resolveHandlerName(body.getHandlerName());
-    String category = StringUtils.defaultString(body.getCategory());
+    String category = resolveRegistrationCategory(body.getCategory());
     List<String> interfaces = requireInterfaces(body.getSupportedInterfaces());
     rejectImmutableRegistrationContext(body.getContext());
 
@@ -568,6 +579,27 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
       return true;
     }
     return c.startsWith("global/percussion/");
+  }
+
+  /**
+   * Normalize and validate the optional registration category (SY-01). Blank registers
+   * uncategorized ({@code ""}) for backward compatibility. Non-blank must be a single token up to
+   * {@link #MAX_CATEGORY_LENGTH} characters; whitespace, control characters, and path separators
+   * are 400.
+   */
+  static String resolveRegistrationCategory(String raw) {
+    if (StringUtils.isBlank(raw)) {
+      return "";
+    }
+    String category = raw.trim();
+    if (category.length() > MAX_CATEGORY_LENGTH
+        || !CATEGORY_PATTERN.matcher(category).matches()) {
+      throw new IllegalArgumentException(
+          "invalid category: use letters, digits, '_' or '-' (max "
+              + MAX_CATEGORY_LENGTH
+              + " characters)");
+    }
+    return category;
   }
 
   static String requireValidExtensionName(String raw) {
