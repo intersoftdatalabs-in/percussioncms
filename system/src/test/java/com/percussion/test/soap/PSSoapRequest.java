@@ -16,6 +16,8 @@
  */
 package com.percussion.test.soap;
 
+import com.percussion.security.xml.PSSecureXMLUtils;
+import com.percussion.security.xml.PSXmlSecurityOptions;
 import com.percussion.util.PSCharSets;
 import com.percussion.xml.PSXmlDocumentBuilder;
 import java.io.BufferedReader;
@@ -28,6 +30,8 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.Iterator;
 import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
 import org.apache.soap.Body;
 import org.apache.soap.Envelope;
 import org.apache.soap.Fault;
@@ -37,7 +41,6 @@ import org.apache.soap.encoding.SOAPMappingRegistry;
 import org.apache.soap.messaging.Message;
 import org.apache.soap.rpc.Response;
 import org.apache.soap.rpc.SOAPContext;
-import org.apache.soap.util.xml.XMLParserUtils;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.xml.sax.InputSource;
@@ -146,6 +149,27 @@ public class PSSoapRequest {
   }
 
   /**
+   * Creates the {@link DocumentBuilder} used to parse SOAP response envelopes.
+   *
+   * <p>Uses {@link PSSecureXMLUtils} with {@link PSXmlSecurityOptions#secure()}: DOCTYPE
+   * declarations are disallowed and external general/parameter entities are hard-disabled, so a
+   * hostile or compromised test-server response cannot resolve external entities (XXE, CWE-611).
+   * SOAP envelopes carry no DOCTYPE, so disallowing it does not change consumed semantics for
+   * well-formed responses. This replaces the previous {@code XMLParserUtils.getXMLDocBuilder()}
+   * shim, which enabled DTD declarations (code-scanning alert #2137). Package-private for
+   * regression testing.
+   *
+   * @return a namespace-aware secured document builder, never <code>null</code>
+   * @throws ParserConfigurationException if the secured factory cannot be configured
+   */
+  static DocumentBuilder createSecuredDocumentBuilder() throws ParserConfigurationException {
+    DocumentBuilderFactory factory =
+        PSSecureXMLUtils.getSecuredDocumentBuilderFactory(PSXmlSecurityOptions.secure());
+    factory.setNamespaceAware(true);
+    return factory.newDocumentBuilder();
+  }
+
+  /**
    * Sends the request and parses the response.
    *
    * @throws SOAPException if an error happens sending the request.
@@ -169,7 +193,7 @@ public class PSSoapRequest {
     try {
       DocumentBuilder xdb;
       try {
-        xdb = XMLParserUtils.getXMLDocBuilder();
+        xdb = createSecuredDocumentBuilder();
       } catch (Exception e) {
         throw new IOException("Failed to create XML DocumentBuilder", e);
       }
