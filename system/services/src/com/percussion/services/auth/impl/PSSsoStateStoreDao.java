@@ -132,12 +132,32 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
               });
       return Boolean.TRUE.equals(inserted);
     } catch (RuntimeException e) {
-      // Lost a primary-key race (or the flush/commit hit the unique constraint): another node
-      // recorded this assertion first. Report a replay so the caller rejects fail-closed; the
-      // assertion ID itself is never logged.
+      if (!isConstraintViolation(e)) {
+        // Genuine store failure (database unavailable, schema/query error): propagate so the
+        // caller reports the outage (CONFIG_ERROR) while still rejecting the login fail-closed,
+        // instead of misclassifying every failure as an assertion replay.
+        throw e;
+      }
+      // Lost a primary-key race: another node recorded this assertion first. Report a replay so
+      // the caller rejects fail-closed; the assertion ID itself is never logged.
       log.debug("SSO assertion replay insert rejected for a recorded assertion ID: {}", e.getMessage());
       return false;
     }
+  }
+
+  /** True when the failure chain is a unique/primary-key constraint violation (lost insert race). */
+  private static boolean isConstraintViolation(Throwable failure) {
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      if (cause instanceof org.springframework.dao.DataIntegrityViolationException
+          || cause instanceof java.sql.SQLIntegrityConstraintViolationException
+          || cause.getClass().getSimpleName().contains("ConstraintViolation")) {
+        return true;
+      }
+      if (cause == cause.getCause()) {
+        break;
+      }
+    }
+    return false;
   }
 
   @Override

@@ -968,15 +968,18 @@ replay protection survives restarts:
   new assertions fail closed (rejected) rather than evicting a live record. Expired rows are pruned
   opportunistically on each write and by store maintenance, so the table stays bounded by live
   assertion lifetimes (assertions living longer than 24 hours are rejected at sign-in).
-- **Pending login transactions** (`PSX_SSO_PENDING_LOGIN`): SAML pending logins (RelayState,
+- **Pending SAML login transactions** (`PSX_SSO_PENDING_LOGIN`): SAML pending logins (RelayState,
   AuthnRequest ID, post-login target, locale, linking user, and a hash of the browser correlation
-  token — never the raw token) and OIDC pending transactions (`state`, `nonce`, PKCE code
-  verifier, redirect URI) are stored with a 10-minute lifetime and consumed exactly once. A
-  callback that lands on a different node than the one that started the login therefore still
+  token — never the raw token) are stored with a 10-minute lifetime and consumed exactly once. A
+  SAML callback that lands on a different node than the one that started the login therefore still
   finds its pending state. At most 1,024 live pending logins per kind are retained (oldest evicted
-  first after expired rows are pruned). The PKCE verifier is a short-lived, single-use secret: it
-  is stored in this table only, never logged, and the table must be protected by the same database
-  access controls as the CMS credential tables.
+  first after expired rows are pruned). The shared store also persists OIDC pending transactions
+  (`state`, `nonce`, PKCE code verifier, redirect URI) with the same lifetime and single-use
+  semantics; the PKCE verifier is a short-lived, single-use secret stored only in this table,
+  never logged, and the table must be protected by the same database access controls as the CMS
+  credential tables. The OIDC servlet does not consume the store yet — OIDC pending state remains
+  bound to the browser HTTP session (see below), so OIDC callbacks still require session affinity
+  or session replication until that integration lands.
 
 Both tables are created by the installer/upgrade schema steps (`allowSchemaChanges`) like the
 other `PSX_AUTH_*`/`PSX_MFA_*` tables, and the Admin Auth & MFA Readiness report's schema check
