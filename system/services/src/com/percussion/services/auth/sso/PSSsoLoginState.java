@@ -20,7 +20,8 @@ package com.percussion.services.auth.sso;
 import java.io.Serializable;
 
 /**
- * Server-side pending OIDC login state stored in the caller's HTTP session (#8979).
+ * Server-side pending OIDC login state stored in the shared SSO state store (#8979, #9547;
+ * database-backed in production via {@code IPSSsoStateStore}).
  *
  * <p>Holds the CSRF {@code state}, replay-resistant {@code nonce}, PKCE {@code code_verifier},
  * redirect URI, post-login target, locale, and creation time for one in-flight authorization-code

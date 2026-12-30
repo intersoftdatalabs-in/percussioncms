@@ -19,12 +19,15 @@ package com.percussion.servlets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -37,6 +40,7 @@ import com.percussion.security.PSUserEntry;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableException;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.services.auth.sso.PSSsoLoginException.ErrorCode;
@@ -46,17 +50,16 @@ import com.percussion.services.auth.sso.PSSsoLoginState;
 import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
 import com.percussion.services.auth.sso.PSSsoProviderSummary;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.services.security.PSJaasUtils;
 import com.percussion.services.security.PSServletRequestWrapper;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.servlet.http.HttpSession;
 import java.nio.charset.StandardCharsets;
 import java.net.URLEncoder;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -81,13 +84,18 @@ class PSSsoAuthServletTest {
 
   private IPSSsoOidcLoginService service;
   private PSSsoAuthServlet.SessionFinalizer finalizer;
+  private PSSsoAuthServlet.PolicyEvaluator evaluator;
+  private PSSsoAuthServlet.MfaChallengeStarter mfaStarter;
   private AtomicReference<Subject> finalizedSubject;
   private AtomicReference<String> finalizedUser;
   private AtomicReference<String> finalizedLocale;
   private List<PSLoginPolicyDecision> mfaDecisions;
   private List<String> mfaRedirects;
   private PSLoginPolicyDecision policyDecision;
+  private IPSSsoStateStore stateStore;
   private PSSsoAuthServlet servlet;
+  /** Simulated browser cookie jar for per-handshake state-binding cookies. */
+  private List<Cookie> browserStateCookies;
 
   @BeforeEach
   void setUp() {
@@ -98,6 +106,7 @@ class PSSsoAuthServletTest {
     mfaDecisions = new ArrayList<>();
     mfaRedirects = new ArrayList<>();
     policyDecision = PSLoginPolicyDecision.ALLOW_DIRECT_SESSION;
+    browserStateCookies = new ArrayList<>();
     finalizer =
         (req, res, sub, locale) -> {
           finalizedSubject.set(sub);
@@ -105,14 +114,15 @@ class PSSsoAuthServletTest {
           finalizedLocale.set(locale);
           return req;
         };
-    PSSsoAuthServlet.PolicyEvaluator evaluator =
-        (req, res, sub, userName) -> policyDecision;
-    PSSsoAuthServlet.MfaChallengeStarter mfaStarter =
+    evaluator = (req, res, sub, userName) -> policyDecision;
+    mfaStarter =
         (req, res, sub, decision, safeRedirect, locale) -> {
           mfaDecisions.add(decision);
           mfaRedirects.add(safeRedirect);
         };
+    stateStore = new PSInMemorySsoStateStore();
     servlet = new PSSsoAuthServlet(service, finalizer, evaluator, mfaStarter);
+    servlet.setStateStore(stateStore);
   }
 
   private static PSSsoLoginState state(long createdAt) {
@@ -121,10 +131,44 @@ class PSSsoAuthServletTest {
         "http://localhost/auth/sso/corp/callback", "/cm/app/", "en-us", createdAt);
   }
 
-  private static MockHttpServletRequest request(String pathInfo) {
+  private static MockHttpServletRequest rawRequest(String pathInfo) {
     MockHttpServletRequest req = new MockHttpServletRequest("GET", "/auth/sso" + pathInfo);
     req.setPathInfo(pathInfo);
     return req;
+  }
+
+  /** New request carrying the browser's state-binding cookies (login-CSRF binding). */
+  private MockHttpServletRequest request(String pathInfo) {
+    MockHttpServletRequest req = rawRequest(pathInfo);
+    if (!browserStateCookies.isEmpty()) {
+      req.setCookies(browserStateCookies.toArray(new Cookie[0]));
+    }
+    return req;
+  }
+
+  /** Parses the per-handshake state-binding cookie from a login-start Set-Cookie header. */
+  private static Cookie stateCookie(MockHttpServletResponse res) {
+    String header = res.getHeader("Set-Cookie");
+    if (header == null || !header.startsWith(PSSsoAuthServlet.STATE_COOKIE + "_")) {
+      return null;
+    }
+    int equals = header.indexOf('=');
+    if (equals <= 0) {
+      return null;
+    }
+    int end = header.indexOf(';', equals);
+    String name = header.substring(0, equals);
+    String value = end < 0 ? header.substring(equals + 1) : header.substring(equals + 1, end);
+    return new Cookie(name, value);
+  }
+
+  private void rememberStateCookie(MockHttpServletResponse res) {
+    Cookie cookie = stateCookie(res);
+    if (cookie == null) {
+      return;
+    }
+    browserStateCookies.removeIf(existing -> existing.getName().equals(cookie.getName()));
+    browserStateCookies.add(cookie);
   }
 
   private MockHttpServletRequest startRequest() throws Exception {
@@ -136,6 +180,7 @@ class PSSsoAuthServletTest {
     MockHttpServletResponse res = new MockHttpServletResponse();
     servlet.doGet(req, res);
     assertEquals(AUTH_URL, res.getRedirectedUrl());
+    rememberStateCookie(res);
     return req;
   }
 
@@ -248,11 +293,14 @@ class PSSsoAuthServletTest {
             eq("http://localhost/auth/sso/corp/callback"),
             eq("/cm/app/spa.jsp?entry=home"),
             eq("fr-fr"));
-    HttpSession session = req.getSession(false);
-    assertNotNull(session);
-    Object pending = session.getAttribute(PSSsoAuthServlet.ATTR_PENDING_LOGINS);
-    assertTrue(pending instanceof Map);
-    assertTrue(((Map<?, ?>) pending).containsKey(STATE));
+    assertEquals(1, servlet.pendingLoginCount());
+    assertNull(req.getSession(false), "login start must not bind pending state to a node session");
+    String setCookie = res.getHeader("Set-Cookie");
+    assertNotNull(setCookie);
+    assertTrue(setCookie.startsWith(PSSsoAuthServlet.stateCookieName(STATE) + "=" + STATE));
+    assertTrue(setCookie.contains("HttpOnly"));
+    assertTrue(setCookie.contains("SameSite=Lax"));
+    assertTrue(setCookie.contains("Max-Age=600"));
   }
 
   @Test
@@ -329,12 +377,9 @@ class PSSsoAuthServletTest {
 
   @Test
   void callbackRejectsExpiredPendingState() throws Exception {
-    MockHttpServletRequest req = request("/corp/callback");
-    Map<String, PSSsoLoginState> pending = new LinkedHashMap<>();
-    pending.put(
-        STATE,
+    stateStore.storePendingOidc(
         state(System.currentTimeMillis() - IPSSsoOidcLoginService.STATE_TTL_MILLIS - 1000L));
-    req.getSession(true).setAttribute(PSSsoAuthServlet.ATTR_PENDING_LOGINS, pending);
+    MockHttpServletRequest req = request("/corp/callback");
     req.setParameter("code", "code-1");
     req.setParameter("state", STATE);
     MockHttpServletResponse res = new MockHttpServletResponse();
@@ -359,7 +404,178 @@ class PSSsoAuthServletTest {
 
     assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
     verify(service, never()).completeLogin(anyString(), anyString(), any());
-    assertNull(start.getSession().getAttribute(PSSsoAuthServlet.ATTR_PENDING_LOGINS));
+    assertEquals(0, servlet.pendingLoginCount());
+  }
+
+  @Test
+  void pendingLoginStartedOnOneNodeCompletesCallbackOnAnotherNode() throws Exception {
+    // #9547 cross-node proof: login starts on servlet A, the IdP callback lands on servlet B
+    // (no sticky session). Both share one state store, modeling the database-backed production
+    // store; B creates its own session and completes the sign-in from A's pending transaction.
+    IPSSsoStateStore sharedStore = new PSInMemorySsoStateStore();
+    PSSsoAuthServlet nodeA = new PSSsoAuthServlet(service, finalizer, evaluator, mfaStarter);
+    nodeA.setStateStore(sharedStore);
+    PSSsoAuthServlet nodeB = new PSSsoAuthServlet(service, finalizer, evaluator, mfaStarter);
+    nodeB.setStateStore(sharedStore);
+
+    when(service.startLogin(anyString(), anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginStart(AUTH_URL, state(System.currentTimeMillis())));
+    MockHttpServletRequest loginReq = rawRequest("/corp/login");
+    loginReq.setParameter("sys_redirect", "/cm/app/");
+    loginReq.setParameter("j_locale", "en-us");
+    MockHttpServletResponse loginRes = new MockHttpServletResponse();
+    nodeA.doGet(loginReq, loginRes);
+    assertEquals(AUTH_URL, loginRes.getRedirectedUrl());
+    Cookie binding = stateCookie(loginRes);
+    assertNotNull(binding);
+    assertEquals(1, nodeB.pendingLoginCount());
+
+    when(service.completeLogin(eq("corp"), eq("code-1"), any()))
+        .thenReturn(new PSSsoLoginResult("oidc-user", List.of("Editor")));
+    MockHttpServletRequest callbackReq = rawRequest("/corp/callback");
+    callbackReq.setCookies(binding);
+    callbackReq.setParameter("code", "code-1");
+    callbackReq.setParameter("state", STATE);
+    MockHttpServletResponse callbackRes = new MockHttpServletResponse();
+
+    nodeB.doGet(callbackReq, callbackRes);
+
+    assertEquals("/cm/app/", callbackRes.getRedirectedUrl());
+    assertEquals("oidc-user", finalizedUser.get());
+    assertNotNull(finalizedSubject.get());
+    assertNotNull(callbackReq.getSession(false), "callback node creates its own HTTP session");
+    assertEquals(0, sharedStore.pendingOidcCount());
+  }
+
+  @Test
+  void callbackRejectsMissingOrMismatchedBrowserStateBinding() throws Exception {
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginResult("oidc-user", List.of("Editor")));
+
+    startRequest();
+    MockHttpServletRequest missing = rawRequest("/corp/callback");
+    missing.setParameter("code", "code-1");
+    missing.setParameter("state", STATE);
+    MockHttpServletResponse missingRes = new MockHttpServletResponse();
+    servlet.doGet(missing, missingRes);
+    assertTrue(missingRes.getRedirectedUrl().startsWith("/login?j_error="));
+    assertNull(finalizedSubject.get());
+    verify(service, never()).completeLogin(anyString(), anyString(), any());
+
+    startRequest();
+    MockHttpServletRequest mismatched = rawRequest("/corp/callback");
+    mismatched.setCookies(
+        new Cookie(
+            PSSsoAuthServlet.stateCookieName(STATE),
+            "otherState0123456789ABCDEFGHIJKL"));
+    mismatched.setParameter("code", "code-1");
+    mismatched.setParameter("state", STATE);
+    MockHttpServletResponse mismatchedRes = new MockHttpServletResponse();
+    servlet.doGet(mismatched, mismatchedRes);
+    assertTrue(mismatchedRes.getRedirectedUrl().startsWith("/login?j_error="));
+    assertNull(finalizedSubject.get());
+    verify(service, never()).completeLogin(anyString(), anyString(), any());
+  }
+
+  @Test
+  void concurrentLoginStartsKeepBothStatesBoundForThisBrowser() throws Exception {
+    String stateB = "stateValueB0123456789ABCDEFGHIJK";
+    when(service.startLogin(anyString(), anyString(), anyString(), any()))
+        .thenReturn(
+            new PSSsoLoginStart(AUTH_URL, state(System.currentTimeMillis())),
+            new PSSsoLoginStart(
+                AUTH_URL,
+                new PSSsoLoginState(
+                    "corp",
+                    stateB,
+                    "nonceValueB0123456789ABCDEFGHIJK",
+                    "verifier",
+                    "http://localhost/auth/sso/corp/callback",
+                    "/cm/app/",
+                    "en-us",
+                    System.currentTimeMillis())));
+
+    MockHttpServletRequest firstLogin = rawRequest("/corp/login");
+    firstLogin.setParameter("sys_redirect", "/cm/app/");
+    firstLogin.setParameter("j_locale", "en-us");
+    MockHttpServletResponse firstRes = new MockHttpServletResponse();
+    servlet.doGet(firstLogin, firstRes);
+    Cookie cookieA = stateCookie(firstRes);
+    assertNotNull(cookieA);
+    assertEquals(STATE, cookieA.getValue());
+
+    // Second tab starts before the browser has processed the first response's cookie: both
+    // login starts read an empty cookie jar, and each response must set its own per-handshake
+    // cookie instead of overwriting a shared one.
+    MockHttpServletRequest secondLogin = rawRequest("/corp/login");
+    secondLogin.setParameter("sys_redirect", "/cm/app/");
+    secondLogin.setParameter("j_locale", "en-us");
+    MockHttpServletResponse secondRes = new MockHttpServletResponse();
+    servlet.doGet(secondLogin, secondRes);
+    Cookie cookieB = stateCookie(secondRes);
+    assertNotNull(cookieB);
+    assertEquals(stateB, cookieB.getValue());
+    assertNotEquals(cookieA.getName(), cookieB.getName());
+    assertEquals(2, servlet.pendingLoginCount());
+    browserStateCookies.add(cookieA);
+    browserStateCookies.add(cookieB);
+
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginResult("oidc-user", List.of("Editor")));
+    MockHttpServletRequest callbackB = request("/corp/callback");
+    callbackB.setParameter("code", "code-1");
+    callbackB.setParameter("state", stateB);
+    MockHttpServletResponse callbackBRes = new MockHttpServletResponse();
+    servlet.doGet(callbackB, callbackBRes);
+    assertEquals("/cm/app/", callbackBRes.getRedirectedUrl());
+    assertNotNull(finalizedSubject.get());
+    assertEquals(1, servlet.pendingLoginCount());
+
+    finalizedSubject.set(null);
+    finalizedUser.set(null);
+    MockHttpServletRequest callbackA = request("/corp/callback");
+    callbackA.setParameter("code", "code-1");
+    callbackA.setParameter("state", STATE);
+    MockHttpServletResponse callbackARes = new MockHttpServletResponse();
+    servlet.doGet(callbackA, callbackARes);
+    assertEquals("/cm/app/", callbackARes.getRedirectedUrl());
+    assertNotNull(finalizedSubject.get());
+    assertEquals(0, servlet.pendingLoginCount());
+  }
+
+  @Test
+  void loginStartFailsClosedWhenStateStoreUnavailable() throws Exception {
+    IPSSsoStateStore broken = mock(IPSSsoStateStore.class);
+    doThrow(new IllegalStateException("store down")).when(broken).storePendingOidc(any());
+    servlet.setStateStore(broken);
+    when(service.startLogin(anyString(), anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginStart(AUTH_URL, state(System.currentTimeMillis())));
+    MockHttpServletRequest req = rawRequest("/corp/login");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    assertNull(res.getHeader("Set-Cookie"));
+  }
+
+  @Test
+  void callbackFailsClosedWhenStateStoreUnavailable() throws Exception {
+    IPSSsoStateStore broken = mock(IPSSsoStateStore.class);
+    when(broken.consumePendingOidc(anyString(), anyLong()))
+        .thenThrow(new IllegalStateException("store down"));
+    servlet.setStateStore(broken);
+    MockHttpServletRequest req = rawRequest("/corp/callback");
+    req.setCookies(new Cookie(PSSsoAuthServlet.stateCookieName(STATE), STATE));
+    req.setParameter("code", "code-1");
+    req.setParameter("state", STATE);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertTrue(res.getRedirectedUrl().startsWith("/login?j_error="));
+    verify(service, never()).completeLogin(anyString(), anyString(), any());
+    assertNull(finalizedSubject.get());
   }
 
   @Test
@@ -396,8 +612,71 @@ class PSSsoAuthServletTest {
     assertEquals("en-us", finalizedLocale.get());
     assertNotNull(finalizedSubject.get());
     assertFalse(finalizedSubject.get().getPrincipals().isEmpty());
-    assertNull(req.getSession(false).getAttribute(PSSsoAuthServlet.ATTR_PENDING_LOGINS));
+    assertEquals(0, servlet.pendingLoginCount());
     assertTrue(mfaDecisions.isEmpty());
+    assertTrue(
+        res.getHeaders("Set-Cookie").stream()
+            .anyMatch(
+                h ->
+                    h.startsWith(PSSsoAuthServlet.stateCookieName(STATE) + "=;")
+                        && h.contains("Max-Age=0")),
+        "consumed handshake binding cookie must be cleared");
+  }
+
+  @Test
+  void loginStartBoundsOutstandingStateCookiesAndCallbackClearsConsumedCookie() throws Exception {
+    List<Cookie> existing = new ArrayList<>();
+    for (int i = 0; i < PSSsoAuthServlet.MAX_PENDING_LOGINS; i++) {
+      String stateValue = "stateCapValue00000000000000000" + i;
+      existing.add(new Cookie(PSSsoAuthServlet.stateCookieName(stateValue), stateValue));
+    }
+    String newState = "stateCapValue000000000000000099";
+    when(service.startLogin(anyString(), anyString(), anyString(), any()))
+        .thenReturn(
+            new PSSsoLoginStart(
+                AUTH_URL,
+                new PSSsoLoginState(
+                    "corp",
+                    newState,
+                    "nonceCapValue0000000000000000",
+                    "verifier",
+                    "http://localhost/auth/sso/corp/callback",
+                    "/cm/app/",
+                    "en-us",
+                    System.currentTimeMillis())));
+    MockHttpServletRequest login = rawRequest("/corp/login");
+    login.setCookies(existing.toArray(new Cookie[0]));
+    login.setParameter("sys_redirect", "/cm/app/");
+    login.setParameter("j_locale", "en-us");
+    MockHttpServletResponse loginRes = new MockHttpServletResponse();
+
+    servlet.doGet(login, loginRes);
+
+    assertEquals(AUTH_URL, loginRes.getRedirectedUrl());
+    List<String> loginCookies = loginRes.getHeaders("Set-Cookie");
+    assertEquals(2, loginCookies.size(), "new cookie plus one oldest-cookie deletion");
+    assertTrue(
+        loginCookies.get(0).startsWith(PSSsoAuthServlet.stateCookieName(newState) + "=" + newState));
+    assertTrue(loginCookies.get(1).startsWith(existing.get(0).getName() + "=;"));
+    assertTrue(loginCookies.get(1).contains("Max-Age=0"));
+
+    browserStateCookies.add(new Cookie(PSSsoAuthServlet.stateCookieName(newState), newState));
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginResult("oidc-user", List.of("Editor")));
+    MockHttpServletRequest callback = request("/corp/callback");
+    callback.setParameter("code", "code-1");
+    callback.setParameter("state", newState);
+    MockHttpServletResponse callbackRes = new MockHttpServletResponse();
+
+    servlet.doGet(callback, callbackRes);
+
+    assertEquals("/cm/app/", callbackRes.getRedirectedUrl());
+    assertTrue(
+        callbackRes.getHeaders("Set-Cookie").stream()
+            .anyMatch(
+                h ->
+                    h.startsWith(PSSsoAuthServlet.stateCookieName(newState) + "=;")
+                        && h.contains("Max-Age=0")));
   }
 
   @Test
@@ -508,6 +787,7 @@ class PSSsoAuthServletTest {
     MockHttpServletResponse startRes = new MockHttpServletResponse();
     servlet.doGet(start, startRes);
     assertEquals(AUTH_URL, startRes.getRedirectedUrl());
+    rememberStateCookie(startRes);
 
     MockHttpServletRequest req = request("/corp/callback");
     req.setSession(start.getSession());
@@ -519,6 +799,72 @@ class PSSsoAuthServletTest {
     verify(links).link("corp", "OIDC", "sub-123", "alice");
     assertEquals("/cm/app/spa.jsp?entry=profile", res.getRedirectedUrl());
     assertNull(finalizedSubject.get(), "linking must not finalize a claim-mapped session");
+  }
+
+  @Test
+  void linkingCallbackRejectsWhenAuthenticatedSessionIsMissingOrMismatched() throws Exception {
+    IPSSsoAccountLinkService links = mock(IPSSsoAccountLinkService.class);
+    servlet.setAccountLinkService(links);
+    PSSsoLoginState linkingState =
+        new PSSsoLoginState(
+            "corp",
+            STATE,
+            "nonceValue0123456789ABCDEFGHIJKL",
+            "verifier",
+            "http://localhost/auth/sso/corp/callback",
+            "/cm/app/",
+            "en-us",
+            System.currentTimeMillis(),
+            "alice");
+    when(service.startLogin(anyString(), anyString(), anyString(), any(), eq("alice")))
+        .thenReturn(new PSSsoLoginStart(AUTH_URL, linkingState));
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginResult("oidc-user", List.of("Editor"), "sub-123", "tok"));
+
+    MockHttpServletRequest start = rawRequest("/corp/login");
+    start.setParameter("perc_sso_link", "1");
+    start.getSession().setAttribute(PSSecurityFilter.SUBJECT, subject("alice"));
+    MockHttpServletResponse startRes = new MockHttpServletResponse();
+    servlet.doGet(start, startRes);
+    rememberStateCookie(startRes);
+
+    // The user signed out / the authenticated session expired before the IdP callback arrived.
+    MockHttpServletRequest noAuth = rawRequest("/corp/callback");
+    noAuth.setCookies(browserStateCookies.toArray(new Cookie[0]));
+    noAuth.setParameter("code", "code-1");
+    noAuth.setParameter("state", STATE);
+    MockHttpServletResponse noAuthRes = new MockHttpServletResponse();
+    servlet.doGet(noAuth, noAuthRes);
+    assertTrue(noAuthRes.getRedirectedUrl().startsWith("/login?j_error="));
+    verify(links, never()).link(anyString(), anyString(), anyString(), anyString());
+    verify(service, never()).completeLogin(anyString(), anyString(), any());
+
+    // A fresh linking handshake whose callback carries another user's authenticated session.
+    MockHttpServletRequest start2 = rawRequest("/corp/login");
+    start2.setParameter("perc_sso_link", "1");
+    start2.getSession().setAttribute(PSSecurityFilter.SUBJECT, subject("alice"));
+    MockHttpServletResponse startRes2 = new MockHttpServletResponse();
+    servlet.doGet(start2, startRes2);
+    rememberStateCookie(startRes2);
+    MockHttpSession bobSession = new MockHttpSession();
+    bobSession.setAttribute(PSSecurityFilter.SUBJECT, subject("bob"));
+    MockHttpServletRequest wrongUser = rawRequest("/corp/callback");
+    wrongUser.setSession(bobSession);
+    wrongUser.setCookies(browserStateCookies.toArray(new Cookie[0]));
+    wrongUser.setParameter("code", "code-1");
+    wrongUser.setParameter("state", STATE);
+    MockHttpServletResponse wrongUserRes = new MockHttpServletResponse();
+    servlet.doGet(wrongUser, wrongUserRes);
+    assertTrue(wrongUserRes.getRedirectedUrl().startsWith("/login?j_error="));
+    verify(links, never()).link(anyString(), anyString(), anyString(), anyString());
+    verify(service, never()).completeLogin(anyString(), anyString(), any());
+  }
+
+  private static Subject subject(String userName) {
+    PSUserEntry entry =
+        new PSUserEntry(
+            userName, 0, null, new PSRoleEntry[] {new PSRoleEntry("Editor", 0)}, null, null);
+    return PSJaasUtils.userEntryToSubject(entry, null);
   }
 
   @Test
@@ -940,6 +1286,7 @@ class PSSsoAuthServletTest {
     MockHttpServletResponse startRes = new MockHttpServletResponse();
     interleaved.doGet(start, startRes);
     assertEquals(AUTH_URL, startRes.getRedirectedUrl());
+    rememberStateCookie(startRes);
 
     MockHttpServletRequest req = request("/corp/callback");
     req.setSession(start.getSession());
@@ -1022,6 +1369,7 @@ class PSSsoAuthServletTest {
     start.setParameter("j_locale", "en-us");
     MockHttpServletResponse startRes = new MockHttpServletResponse();
     interleaved.doGet(start, startRes);
+    rememberStateCookie(startRes);
 
     MockHttpServletRequest req = request("/corp/callback");
     MockHttpSession callbackSession = (MockHttpSession) start.getSession();
