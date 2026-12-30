@@ -1073,6 +1073,16 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
           body: JSON.stringify({ AdminUserPolicyResponse: currentPolicy }),
         });
       }
+      // inspectUserFactors always fires factors + policy + sso-links (#9634):
+      // mock every companion GET or the unmocked one falls through to the
+      // real cell for fake user qa-no-mfa and logs a 404 console error.
+      if (request.method() === "GET" && url.includes("/sso-links")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
       if (request.method() === "GET" && url.includes("/factors")) {
         return route.fulfill({
           status: 200,
@@ -1184,6 +1194,17 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
               message: "SSO account link unlinked for user qa-no-mfa.",
             },
           }),
+        });
+      }
+      // inspectUserFactors always fires factors + policy + sso-links (#9634):
+      // mock every companion GET or the unmocked one falls through to the
+      // real cell for fake user qa-no-mfa and logs a 404 console error
+      // (once on inspect, again on the post-unlink refresh).
+      if (request.method() === "GET" && url.endsWith("/policy")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: mockAdminUserPolicyBody(),
         });
       }
       if (request.method() === "GET" && url.includes("/sso-links")) {
