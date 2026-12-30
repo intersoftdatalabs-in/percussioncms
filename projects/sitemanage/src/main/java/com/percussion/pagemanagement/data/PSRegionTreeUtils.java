@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.Stack;
+import java.util.regex.Pattern;
 import net.htmlparser.jericho.Attribute;
 import net.htmlparser.jericho.Source;
 import net.htmlparser.jericho.StartTag;
@@ -44,6 +45,21 @@ import org.apache.commons.text.StringEscapeUtils;
  * @author adamgent
  */
 public class PSRegionTreeUtils {
+
+  /**
+   * Allowlist for a submitted CSS class token. Submitted {@code cssClass} values are written into
+   * region start tags that end up in template source evaluated by Velocity, so a token must never
+   * be able to act as a Velocity directive ({@code #set(...)}), reference ({@code $foo}), or break
+   * out of the {@code class} attribute. Tokens using only letters, digits, {@code -} and {@code _}
+   * — the characters used by every legitimate class in the existing tests and fixtures (e.g.
+   * {@code perc-region}, {@code hspan_8}, {@code landing}) — cannot do any of those things; every
+   * other token is dropped.
+   */
+  private static final Pattern SAFE_CSS_CLASS_TOKEN = Pattern.compile("[A-Za-z0-9_-]+");
+
+  private static boolean isSafeCssClassToken(String token) {
+    return token != null && SAFE_CSS_CLASS_TOKEN.matcher(token).matches();
+  }
 
   /**
    * Will visit the nodes defined by the order of the iterator.
@@ -171,7 +187,8 @@ public class PSRegionTreeUtils {
    * @param rootNode never {@code null}.
    * @param regionCssClassOverrides region id → space-delimited CSS class tokens to merge into that
    *     region's start-tag {@code class} attribute; blank/absent entries leave the region
-   *     byte-identical. May be {@code null}.
+   *     byte-identical, and tokens that are not plain class names are dropped. May be {@code
+   *     null}.
    * @return never {@code null}.
    */
   public static String treeToString(
@@ -186,7 +203,9 @@ public class PSRegionTreeUtils {
    * Merges CSS class tokens into the opening-tag {@code class} attribute of a region start tag
    * (#9522). Existing classes are preserved; override tokens are appended once (deduplicated),
    * HTML-escaped for attribute safety, and never injected into a non-region inner docker tag.
-   * Returns the original string unchanged when no tokens are added.
+   * Submitted tokens that are not plain CSS class names (letters, digits, {@code -}, {@code _}
+   * only) are dropped, so a submitted value can never inject Velocity syntax into the template
+   * source this output feeds. Returns the original string unchanged when no tokens are added.
    *
    * @param startTag the region start tag, may be {@code null}/blank.
    * @param regionId the region id used to select the region's own opening tag, may be {@code
@@ -234,7 +253,9 @@ public class PSRegionTreeUtils {
     }
     List<String> additions = new ArrayList<>();
     for (String token : cssClass.trim().split("\\s+")) {
-      if (!token.isEmpty() && existingTokens.add(token)) {
+      // Drop unsafe tokens here, at the layer every caller funnels through, so submitted values
+      // never reach template (Velocity-evaluated) source — see SAFE_CSS_CLASS_TOKEN.
+      if (isSafeCssClassToken(token) && existingTokens.add(token)) {
         additions.add(token);
       }
     }
@@ -244,6 +265,10 @@ public class PSRegionTreeUtils {
   private static String formatEscapedClassTokens(List<String> tokens) {
     var escaped = new StringBuilder();
     for (String token : tokens) {
+      // Defense in depth: never format a token that could not have passed newClassTokens.
+      if (!isSafeCssClassToken(token)) {
+        continue;
+      }
       if (escaped.length() > 0) {
         escaped.append(' ');
       }

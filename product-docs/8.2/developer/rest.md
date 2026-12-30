@@ -102,7 +102,8 @@ override block lives here).
   rejected, and locked template regions ignore all of these fields. A saved
   unlocked-region `cssClass` is added to the region wrapper's `class`
   attribute in preview and published markup; locked template regions render
-  their template markup unchanged.
+  their template markup unchanged. Only `cssClass` tokens made of letters,
+  digits, `-` and `_` are applied — any other token is ignored.
 
 ## Pages (`/rest/pages`)
 

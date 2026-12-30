@@ -99,7 +99,7 @@ class PSRegionTreeCssClassOverrideTest {
   }
 
   @Test
-  void overrideIsAdditiveDeduplicatedAndEscaped() {
+  void overrideIsAdditiveDeduplicatedAndUnsafeTokensDropped() {
     String startTag = "<div id=\"content\" class=\"perc-region landing\">";
     assertEquals(
         "<div id=\"content\" class=\"perc-region landing hero\">",
@@ -111,17 +111,25 @@ class PSRegionTreeCssClassOverrideTest {
             .contains(CONTENT_START_TAG),
         "existing tokens only must leave the tag untouched");
 
-    String escaped =
+    // Quote-bearing tokens cannot satisfy the class-token allowlist, so they are dropped
+    // outright instead of being escaped into the attribute.
+    assertEquals(
+        "<div id=\"content\" class=\"perc-region\">",
         PSRegionTreeUtils.applyRegionCssClassOverride(
-            "<div id=\"content\" class=\"perc-region\">", "content", "x\" onclick=\"evil");
-    assertTrue(escaped.contains("class=\"perc-region x&quot; onclick=&quot;evil\""));
-    assertFalse(escaped.contains("onclick=\"evil\""));
+            "<div id=\"content\" class=\"perc-region\">", "content", "x\" onclick=\"evil"));
 
-    String singleQuoted =
+    assertEquals(
+        "<div id='content' class='perc-region'>",
         PSRegionTreeUtils.applyRegionCssClassOverride(
-            "<div id='content' class='perc-region'>", "content", "x' onclick='evil");
-    assertTrue(singleQuoted.contains("class='perc-region x&#39; onclick=&#39;evil'"));
-    assertFalse(singleQuoted.contains("onclick='evil'"));
+            "<div id='content' class='perc-region'>", "content", "x' onclick='evil"));
+
+    // Dropping is per-token: legitimate neighbours of a dropped token still render.
+    assertEquals(
+        "<div id=\"content\" class=\"perc-region landing hero\">",
+        PSRegionTreeUtils.applyRegionCssClassOverride(
+            "<div id=\"content\" class=\"perc-region\">",
+            "content",
+            "landing x\"onmouseover=\"evil hero"));
   }
 
   @Test
@@ -148,5 +156,57 @@ class PSRegionTreeCssClassOverrideTest {
     assertEquals(startTag, PSRegionTreeUtils.applyRegionCssClassOverride(startTag, "content", " "));
     assertEquals(
         "plain text", PSRegionTreeUtils.applyRegionCssClassOverride("plain text", "content", "x"));
+  }
+
+  @Test
+  void velocitySyntaxTokensNeverReachWriterOutput() {
+    // Submitted cssClass tokens are written into region start tags in template source that
+    // Velocity evaluates at render time. A token carrying Velocity syntax (#directive, $reference,
+    // quotes, parens, ...) must be dropped before it can execute there.
+    List<String> payloads =
+        List.of(
+            "#set($reviewMarker=7)",
+            "#foreach($item)",
+            "#parse(\"evil\")",
+            "$foo",
+            "a$b",
+            "${foo}",
+            "a\\b",
+            "a(b)",
+            "a=b",
+            "<evil>");
+    for (String payload : payloads) {
+      String rendered =
+          PSRegionTreeUtils.treeToString(
+              templateTree().getRootRegion(), Map.of("content", payload));
+      assertFalse(
+          rendered.contains(payload), "payload token must not reach writer output: " + payload);
+      assertTrue(
+          rendered.contains(CONTENT_START_TAG),
+          "region with no surviving tokens must stay byte-identical: " + payload);
+    }
+  }
+
+  @Test
+  void legitimateTokensAlongsideVelocityPayloadStillRender() {
+    String rendered =
+        PSRegionTreeUtils.treeToString(
+            templateTree().getRootRegion(),
+            Map.of("content", "landing #set($reviewMarker=7) hero-section_2 $foo extra-wide_9"));
+
+    assertTrue(
+        rendered.contains("vspan_4 landing hero-section_2 extra-wide_9\""),
+        "legitimate tokens must still render alongside a dropped payload");
+    assertFalse(rendered.contains("#set($reviewMarker=7)"));
+    assertFalse(rendered.contains("$reviewMarker"));
+    assertFalse(rendered.contains("$foo"));
+  }
+
+  @Test
+  void unsafeOnlyTokensDoNotCreateClassAttribute() {
+    assertEquals(
+        "<div id=\"content\">",
+        PSRegionTreeUtils.applyRegionCssClassOverride(
+            "<div id=\"content\">", "content", "#set($x=7) $foo"));
   }
 }
