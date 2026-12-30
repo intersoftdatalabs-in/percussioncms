@@ -157,6 +157,23 @@ export function ExtensionsPanel(): React.ReactElement {
 
   const categories = useMemo(() => extensionCategorySuggestions(items), [items]);
   const hasUncategorized = useMemo(() => hasUncategorizedExtensions(items), [items]);
+
+  // A reload (e.g. deleting the last extension in the filtered category) can
+  // leave categoryFilter pointing at an option that no longer exists: the
+  // controlled select shows no match and the list stays in its empty state
+  // until the user re-picks "All". Reset to "All" once the filter is stale.
+  useEffect(() => {
+    if (!items || !categoryFilter) {
+      return;
+    }
+    const stillValid =
+      categoryFilter === UNCATEGORIZED_EXTENSION_FILTER
+        ? hasUncategorized
+        : categories.some((c) => c.toLowerCase() === categoryFilter.toLowerCase());
+    if (!stillValid) {
+      setCategoryFilter("");
+    }
+  }, [items, categories, hasUncategorized, categoryFilter]);
   const filtered = useMemo(() => {
     if (!items) return [];
     return items.filter((e) => extensionMatchesCategory(e, categoryFilter));

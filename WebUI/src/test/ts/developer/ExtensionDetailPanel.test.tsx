@@ -992,14 +992,30 @@ describe("ExtensionDetailPanel", () => {
     ).map((o) => o.value);
     expect(options).toEqual(["workflow", "Field_Validators"]);
 
+    // Valid state: hint is linked, no error description, not invalid (#9604).
+    expect(categoryInput.getAttribute("aria-invalid")).toBeNull();
+    expect(categoryInput.getAttribute("aria-describedby")).toBe("ex-category-hint");
+    expect(document.getElementById("ex-category-hint")?.textContent).toBe(
+      DEV_MSG.EX_CATEGORY_HINT,
+    );
+
     fireEvent.change(categoryInput, { target: { value: "bad category" } });
     expect(screen.getByTestId("developer-ex-category-invalid").textContent).toBe(
+      DEV_MSG.EX_CAT_INVALID,
+    );
+    expect(categoryInput.getAttribute("aria-invalid")).toBe("true");
+    expect(categoryInput.getAttribute("aria-describedby")).toBe(
+      "ex-category-error ex-category-hint",
+    );
+    expect(document.getElementById("ex-category-error")?.textContent).toBe(
       DEV_MSG.EX_CAT_INVALID,
     );
     expect((screen.getByTestId("developer-ex-save") as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.change(categoryInput, { target: { value: "  Field_Validators  " } });
     expect(screen.queryByTestId("developer-ex-category-invalid")).toBeNull();
+    expect(document.getElementById("ex-category-error")).toBeNull();
+    expect(categoryInput.getAttribute("aria-describedby")).toBe("ex-category-hint");
     expect((screen.getByTestId("developer-ex-save") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByTestId("developer-ex-save"));
     await waitFor(() => {
