@@ -155,6 +155,60 @@ describe("ExtensionsPanel", () => {
     expect(screen.getByTestId("developer-ex-list-notice").textContent).toBe(DEV_MSG.EX_DELETED);
   });
 
+  it("filters by category, uncategorized, and all; passes suggestions to create", async () => {
+    const workflowExt = {
+      extensionName: "sys_wf_act",
+      handlerName: "Java",
+      context: "global/percussion/",
+      fqn: "Java/global/percussion/sys_wf_act",
+      category: "workflow",
+    };
+    const uncategorizedExt = {
+      extensionName: "sys_uncat",
+      handlerName: "Java",
+      context: "global/percussion/",
+      fqn: "Java/global/percussion/sys_uncat",
+      category: "",
+    };
+    listExtensionsMock.mockResolvedValue([sampleExtension, workflowExt, uncategorizedExt]);
+    render(<ExtensionsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-category-filter")).toBeTruthy();
+    });
+    const filter = screen.getByTestId("developer-ex-category-filter") as HTMLSelectElement;
+    expect(Array.from(filter.options).map((o) => o.value)).toEqual([
+      "",
+      "sys",
+      "workflow",
+      "(uncategorized)",
+    ]);
+    const rows = () => screen.queryAllByTestId(/^developer-ex-row-\d+$/);
+    expect(rows()).toHaveLength(3);
+
+    fireEvent.change(filter, { target: { value: "workflow" } });
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByTestId("developer-ex-table").textContent).toContain("sys_wf_act");
+    expect(screen.getByTestId("developer-ex-table").textContent).not.toContain("sys_add");
+
+    fireEvent.change(filter, { target: { value: "(uncategorized)" } });
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByTestId("developer-ex-table").textContent).toContain("sys_uncat");
+    expect(screen.getByTestId("developer-ex-table").textContent).not.toContain("sys_wf_act");
+
+    fireEvent.change(filter, { target: { value: "" } });
+    expect(rows()).toHaveLength(3);
+
+    fireEvent.click(screen.getByTestId("developer-ex-new"));
+    fireEvent.change(screen.getByTestId("developer-ex-name"), {
+      target: { value: "new_ext" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
+    const options = Array.from(
+      screen.getByTestId("developer-ex-category-options").querySelectorAll("option"),
+    ).map((o) => o.value);
+    expect(options).toEqual(["sys", "workflow"]);
+  });
+
   it("shows empty state when API returns no extensions", async () => {
     listExtensionsMock.mockResolvedValue([]);
     render(<ExtensionsPanel />);

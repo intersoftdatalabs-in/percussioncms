@@ -19,6 +19,12 @@ import {
   isImmutableExtension,
   listExtensions,
 } from "../api/developer/extensionsApi";
+import {
+  UNCATEGORIZED_EXTENSION_FILTER,
+  extensionCategorySuggestions,
+  extensionMatchesCategory,
+  hasUncategorizedExtensions,
+} from "../api/developer/extensionCategories";
 import type { ExtensionDef } from "../api/developer/types";
 import { CatalogHint, CatalogStatus, SimpleCatalogTable, type SimpleCatalogRow } from "./CatalogTable";
 import { catalogColors, monoCell, mutedCell, openButtonStyle } from "./catalogStyles";
@@ -115,6 +121,7 @@ export function ExtensionsPanel(): React.ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<SelectedExtension | null>(null);
   const [listNotice, setListNotice] = useState<string | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState("");
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -148,14 +155,19 @@ export function ExtensionsPanel(): React.ReactElement {
     void reload({ showLoading: true });
   }, [reload]);
 
-  const sorted = useMemo(() => {
+  const categories = useMemo(() => extensionCategorySuggestions(items), [items]);
+  const hasUncategorized = useMemo(() => hasUncategorizedExtensions(items), [items]);
+  const filtered = useMemo(() => {
     if (!items) return [];
-    return [...items].sort((a, b) =>
+    return items.filter((e) => extensionMatchesCategory(e, categoryFilter));
+  }, [items, categoryFilter]);
+  const sorted = useMemo(() => {
+    return [...filtered].sort((a, b) =>
       (a.extensionName || a.fqn || "").localeCompare(b.extensionName || b.fqn || "", undefined, {
         sensitivity: "base",
       }),
     );
-  }, [items]);
+  }, [filtered]);
 
   function handleDeleted(): void {
     setListNotice(DEV_MSG.EX_DELETED);
@@ -195,6 +207,7 @@ export function ExtensionsPanel(): React.ReactElement {
         onBack={() => setSelected(null)}
         onSaved={() => void reload()}
         onDeleted={handleDeleted}
+        categorySuggestions={categories}
       />
     );
   }
@@ -206,6 +219,7 @@ export function ExtensionsPanel(): React.ReactElement {
         onBack={() => setSelected(null)}
         onSaved={() => void reload()}
         onDeleted={handleDeleted}
+        categorySuggestions={categories}
       />
     );
   }
@@ -268,18 +282,63 @@ export function ExtensionsPanel(): React.ReactElement {
       {items.length === 0 ? (
         <CatalogStatus testId="developer-ex-empty">{DEV_MSG.EX_EMPTY}</CatalogStatus>
       ) : (
-        <SimpleCatalogTable
-          tableTestId="developer-ex-table"
-          rowTestId="developer-ex-row"
-          columns={[
-            DEV_MSG.EX_COL_NAME,
-            DEV_MSG.EX_COL_HANDLER,
-            DEV_MSG.EX_COL_CONTEXT,
-            DEV_MSG.EX_COL_CATEGORY,
-            DEV_MSG.EX_COL_FLAGS,
-          ]}
-          rows={sorted.map((e, index) => toExtensionCatalogRow(e, index, openExtension))}
-        />
+        <>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              marginBottom: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <label htmlFor="ex-category-filter" style={{ fontWeight: 600 }}>
+              {DEV_MSG.EX_COL_CATEGORY}
+            </label>
+            <select
+              id="ex-category-filter"
+              data-testid="developer-ex-category-filter"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              style={{
+                padding: "6px 8px",
+                border: `1px solid ${catalogColors.softBorder}`,
+                borderRadius: "4px",
+                font: "inherit",
+              }}
+            >
+              <option value="">{DEV_MSG.EX_CAT_ALL}</option>
+              {categories.map((category) => (
+                <option key={category} value={category}>
+                  {category}
+                </option>
+              ))}
+              {hasUncategorized ? (
+                <option value={UNCATEGORIZED_EXTENSION_FILTER}>
+                  {DEV_MSG.EX_CAT_UNCATEGORIZED}
+                </option>
+              ) : null}
+            </select>
+          </div>
+          {sorted.length === 0 ? (
+            <CatalogStatus testId="developer-ex-category-empty">
+              {DEV_MSG.EX_EMPTY}
+            </CatalogStatus>
+          ) : (
+            <SimpleCatalogTable
+              tableTestId="developer-ex-table"
+              rowTestId="developer-ex-row"
+              columns={[
+                DEV_MSG.EX_COL_NAME,
+                DEV_MSG.EX_COL_HANDLER,
+                DEV_MSG.EX_COL_CONTEXT,
+                DEV_MSG.EX_COL_CATEGORY,
+                DEV_MSG.EX_COL_FLAGS,
+              ]}
+              rows={sorted.map((e, index) => toExtensionCatalogRow(e, index, openExtension))}
+            />
+          )}
+        </>
       )}
     </div>
   );

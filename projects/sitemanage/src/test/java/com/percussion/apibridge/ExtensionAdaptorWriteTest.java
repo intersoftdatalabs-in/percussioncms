@@ -142,6 +142,61 @@ class ExtensionAdaptorWriteTest {
   }
 
   @Test
+  void register_persistsTrimmedCategory() throws Exception {
+    Extension body = userBody("my_user_ext");
+    body.setCategory("  Field_Validators-1  ");
+
+    Extension out = adaptor.registerExtension(BASE, body);
+
+    assertEquals("Field_Validators-1", out.getCategory());
+    ArgumentCaptor<IPSExtensionDef> cap = ArgumentCaptor.forClass(IPSExtensionDef.class);
+    verify(extensionService).installExtension(cap.capture(), any());
+    assertEquals("Field_Validators-1", cap.getValue().getRef().getCategory());
+  }
+
+  @Test
+  void register_blankOrWhitespaceCategoryStaysUncategorized() {
+    Extension omitted = userBody("my_user_ext");
+    Extension createdOmitted = adaptor.registerExtension(BASE, omitted);
+    assertEquals("", createdOmitted.getCategory());
+
+    Extension whitespace = userBody("my_user_ext_ws");
+    whitespace.setCategory("   ");
+    Extension createdWhitespace = adaptor.registerExtension(BASE, whitespace);
+    assertEquals("", createdWhitespace.getCategory());
+  }
+
+  @Test
+  void register_invalidCategoryIs400BeforeInstall() throws Exception {
+    for (String bad : List.of("has space", "a/b", "cat\nnewline", "bad@char")) {
+      Extension body = userBody("my_user_ext");
+      body.setCategory(bad);
+      IllegalArgumentException ex =
+          assertThrows(
+              IllegalArgumentException.class, () -> adaptor.registerExtension(BASE, body), bad);
+      assertTrue(ex.getMessage().contains("category"), ex.getMessage());
+    }
+    Extension tooLong = userBody("my_user_ext");
+    tooLong.setCategory("c".repeat(ExtensionAdaptor.MAX_CATEGORY_LENGTH + 1));
+    assertThrows(IllegalArgumentException.class, () -> adaptor.registerExtension(BASE, tooLong));
+    verify(extensionService, never()).installExtension(any(), any());
+  }
+
+  @Test
+  void update_doesNotRenameCategory() {
+    Extension body = userBody("my_user_ext");
+    body.setCategory("original_cat");
+    Extension created = adaptor.registerExtension(BASE, body);
+    assertEquals("original_cat", created.getCategory());
+
+    Extension rename = userBody("my_user_ext");
+    rename.setCategory("new_cat");
+    Extension updated = adaptor.updateExtension(BASE, "my_user_ext", rename);
+    assertNotNull(updated);
+    assertEquals("original_cat", updated.getCategory());
+  }
+
+  @Test
   void register_thenFindByKeyRoundTrips() {
     Extension body = userBody("my_user_ext");
     Extension created = adaptor.registerExtension(BASE, body);

@@ -42,7 +42,13 @@ public class Extension {
   @Schema(name = "extensionName", required = false, description = "The extension name")
   private String extensionName;
 
-  @Schema(name = "category", required = false, description = "The Category of the extension")
+  @Schema(
+      name = "category",
+      required = false,
+      description =
+          "Functional category of the extension (optional, informational grouping). Set at"
+              + " registration; identity is not renamed on update. Blank registers"
+              + " uncategorized.")
   private String category;
 
   @Schema(

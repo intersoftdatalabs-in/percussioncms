@@ -2549,11 +2549,12 @@ public class PSDeveloperMessagesTmxParityTest {
         "Expected at least 667 C Developer keys (573 missing-all + 96 already complete), got "
             + scope.size());
     assertEquals(
-        573,
+        574,
         resolveBatch4BackfilledScope8932(segsByTuid.keySet()).size(),
-        "Expected exactly 573 Batch 4 C backfilled keys (669 C scope minus 96 pre-existing;"
+        "Expected exactly 574 Batch 4 C backfilled keys (669 C scope minus 96 pre-existing;"
             + " 570 from #8932 plus Catalog... added complete by #9128 plus Custom properties"
-            + " hint and Could not save display format properties added complete by #9409)");
+            + " hint and Could not save display format properties added complete by #9409 plus"
+            + " Category validation hint added complete by #9588)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {
@@ -3130,13 +3131,14 @@ public class PSDeveloperMessagesTmxParityTest {
         "Expected at least 439 M-Q Developer keys (374 missing-all + 65 already complete), got "
             + scope.size());
     assertEquals(
-        378,
+        379,
         resolveBatch5BackfilledScope8933(segsByTuid.keySet()).size(),
-        "Expected exactly 378 Batch 5 M-Q backfilled keys (440 M-Q scope minus 65 pre-existing;"
+        "Expected exactly 379 Batch 5 M-Q backfilled keys (440 M-Q scope minus 65 pre-existing;"
             + " 372 from #8933 plus Parent category added complete by #9304 plus Max results"
             + " validation added complete by #9359 plus Override system jQuery, Override system"
             + " jQuery UI, and Protocol validation added complete by #9407 plus No custom"
-            + " properties added complete by #9409)");
+            + " properties added complete by #9409 plus Optional category hint added complete by"
+            + " #9588)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {
@@ -5104,10 +5106,10 @@ public class PSDeveloperMessagesTmxParityTest {
         "Expected at least 459 T-Z Developer keys (417 missing-all + 42 already complete), got "
             + scope.size());
     assertEquals(
-        417,
+        418,
         resolveBatchTzBackfilledScope8935(segsByTuid.keySet()).size(),
-        "Expected exactly 417 Batch 5 T-Z backfilled keys (416 from #8935 plus Use external"
-            + " search added complete by #9359)");
+        "Expected exactly 418 Batch 5 T-Z backfilled keys (416 from #8935 plus Use external"
+            + " search added complete by #9359 plus Uncategorized added complete by #9588)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {

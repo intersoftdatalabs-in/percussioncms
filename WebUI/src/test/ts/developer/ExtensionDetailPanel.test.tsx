@@ -962,6 +962,70 @@ describe("ExtensionDetailPanel", () => {
     ).toBe(true);
   });
 
+  it("sets and validates a create category, and shows it read-only in edit", async () => {
+    createExtensionMock.mockResolvedValue({
+      ...sampleUserDetail,
+      category: "Field_Validators",
+    });
+    render(
+      <ExtensionDetailPanel
+        idOrName={null}
+        onBack={() => undefined}
+        categorySuggestions={["workflow", "Field_Validators"]}
+      />,
+    );
+    fireEvent.change(screen.getByTestId("developer-ex-name"), {
+      target: { value: "my_user_ext" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
+    fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
+      target: { value: "com.percussion.extension.IPSUdfProcessor" },
+    });
+    fireEvent.change(screen.getByTestId("developer-ex-classname"), {
+      target: { value: "com.example.MyUserExtension" },
+    });
+    const categoryInput = screen.getByTestId("developer-ex-category") as HTMLInputElement;
+    expect(categoryInput.tagName).toBe("INPUT");
+    expect(categoryInput.getAttribute("list")).toBe("developer-ex-category-options");
+    const options = Array.from(
+      screen.getByTestId("developer-ex-category-options").querySelectorAll("option"),
+    ).map((o) => o.value);
+    expect(options).toEqual(["workflow", "Field_Validators"]);
+
+    fireEvent.change(categoryInput, { target: { value: "bad category" } });
+    expect(screen.getByTestId("developer-ex-category-invalid").textContent).toBe(
+      DEV_MSG.EX_CAT_INVALID,
+    );
+    expect((screen.getByTestId("developer-ex-save") as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(categoryInput, { target: { value: "  Field_Validators  " } });
+    expect(screen.queryByTestId("developer-ex-category-invalid")).toBeNull();
+    expect((screen.getByTestId("developer-ex-save") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-ex-save"));
+    await waitFor(() => {
+      expect(createExtensionMock).toHaveBeenCalled();
+    });
+    expect(createExtensionMock).toHaveBeenCalledWith(
+      expect.objectContaining({ category: "Field_Validators" }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-category-value").textContent).toBe(
+        "Field_Validators",
+      );
+    });
+    expect(screen.queryByTestId("developer-ex-category")).toBeNull();
+  });
+
+  it("shows the stored category in edit metadata and never edits it", async () => {
+    getExtensionDetailMock.mockResolvedValue({ ...sampleUserDetail, category: "workflow" });
+    render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-category-value")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-ex-category-value").textContent).toBe("workflow");
+    expect(screen.queryByTestId("developer-ex-category")).toBeNull();
+  });
+
   it("releases lock and offers Retry on 409 conflict", async () => {
     getExtensionDetailMock.mockResolvedValue(sampleUserDetail);
     saveExtensionMock.mockRejectedValueOnce({ status: 409, statusText: "Conflict", body: { locker: "editor2" } });
