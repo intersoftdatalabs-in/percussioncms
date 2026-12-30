@@ -640,3 +640,34 @@ query-filters:
         getSecuredDocumentBuilderFactory overloads (pack 0.0.17); GHA does
         not load local packs, so this path query-filter is the GitHub
         Advanced closure mechanism. Tests: RhythmyxServletXxeTest.
+  # --- CodeQL #664 PSCheckboxTreeModel XXE residual ---
+  # Runtime (already on main): loadModel builds its parser from
+  # PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
+  # PSXmlSecurityOptions.secure()) — DOCTYPE disallowed, external general
+  # and parameter entities hard-disabled, secure processing on. Model pack
+  # ReturnValue barriers for both getSecuredDocumentBuilderFactory overloads
+  # land in the sibling security-audit PR for alert #582 (pack 0.0.17; GHA
+  # does not load local packs), so this PR does not duplicate those edits.
+  # Short sink-line // codeql[java/xxe] is documentation only per the closure
+  # contract. Tests: PSCheckboxTreeModelXxeTest (plain tree document loads
+  # over loopback HTTP; XXE DOCTYPE rejected, secret never resolved).
+  # Do not re-edit the sink to chase IDs.
+  - exclude:
+      id: java/xxe
+      paths:
+        - "modules/perc-checkboxtree/src/main/java/com/percussion/controls/contenteditor/checkboxtree/PSCheckboxTreeModel.java"
+        - "**/checkboxtree/PSCheckboxTreeModel.java"
+      reason: >-
+        Alert #664 (security-audit tracking #9607): builder.parse(is) in
+        loadModel. Runtime is already secured on main: the builder comes
+        from PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
+        PSXmlSecurityOptions.secure()), which disallows DOCTYPE declarations
+        and hard-disables external general/parameter entities, so an XXE
+        payload served for the tree definition fails closed (wrapped
+        RuntimeException) and the external entity is never resolved. CodeQL
+        does not model the factory feature propagation through
+        PSSecureXMLUtils (same blind spot as #1710/#666); model-pack
+        ReturnValue barriers for getSecuredDocumentBuilderFactory land in
+        the sibling #582 security PR (pack 0.0.17) and GHA does not load
+        local packs, so this path query-filter is the GitHub Advanced
+        closure mechanism. Tests: PSCheckboxTreeModelXxeTest.

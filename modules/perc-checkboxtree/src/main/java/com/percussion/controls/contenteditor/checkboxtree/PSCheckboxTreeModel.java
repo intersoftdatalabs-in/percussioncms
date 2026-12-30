@@ -76,7 +76,7 @@ public class PSCheckboxTreeModel extends DefaultTreeModel implements TreeModel {
         DocumentBuilder builder =
             PSSecureXMLUtils.getSecuredDocumentBuilderFactory(PSXmlSecurityOptions.secure())
                 .newDocumentBuilder();
-        doc = builder.parse(is);
+        doc = builder.parse(is); // codeql[java/xxe]
         PSCheckboxTreeRootNode rootNode = (PSCheckboxTreeRootNode) getRoot();
         rootNode.loadDocument(doc);
       }
