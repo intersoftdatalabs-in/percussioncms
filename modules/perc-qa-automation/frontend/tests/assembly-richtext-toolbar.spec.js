@@ -27,7 +27,11 @@
  */
 
 const { test, expect } = require("@playwright/test");
-const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const {
+  loginAsAdmin,
+  adminBasicAuthHeaders,
+  BASE_URL,
+} = require("./helpers/auth");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 
 const OLD_HTML = "<p>About the site</p>";
@@ -206,9 +210,174 @@ function watchNoise(page) {
   return { blocked, consoleErrors };
 }
 
+const PATH_FOLDER = `${BASE_URL}/Rhythmyx/services/pathmanagement/path/folder`;
+
+function isAssetsFolderList(url) {
+  let decoded = String(url || "");
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    /* Keep the raw URL when a segment is not valid encoding. */
+  }
+  const path = decoded.split("?")[0].replace(/\/+$/, "");
+  // The picker lists /Assets through //Folders/$System$/Assets.
+  return /\/paginatedFolder\/(?:Folders\/\$System\$\/)?Assets$/.test(path);
+}
+
+/**
+ * Fresh-cell H2 /Assets is empty (#9635): on the long-lived warm cell where
+ * #9571 was developed, accumulated assets made {@code pickFirstAssetItem}
+ * pass, but a fresh {@code qa-up} install seeds no asset items, so the
+ * picker shows no item rows under /Assets. Follow the established peer
+ * pattern ({@code explorer-change-page-template.spec.js}
+ * {@code stubOneAssetInAssets}): stub the /Assets folder listing with one
+ * image row that reuses a real content id so selection/preview lookups
+ * resolve against a real component. Everything downstream of the pick
+ * (render-link resolve) was already stubbed hermetically in this spec.
+ *
+ * @param {import("@playwright/test").Page} page
+ * @param {string} itemId real content id backing the stubbed row
+ */
+async function stubOneAssetInAssets(page, itemId) {
+  // The picker preview pane resolves the focused stub row through the
+  // live assetViewUrl endpoint (with the backing page's id); on a fresh
+  // cell that endpoint logs Assembly XSL TransformerException ERRORs
+  // (contentEdit.xsl secure-processing, #9635). The preview is incidental
+  // chrome here — fulfill it empty so the run stays server-log clean.
+  await page.route("**/assetmanagement/asset/assetViewUrl/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/plain",
+      body: "",
+    }),
+  );
+  await page.route("**/pathmanagement/path/paginatedFolder/**", (route) => {
+    if (!isAssetsFolderList(route.request().url())) {
+      return route.continue();
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        PagedItemList: {
+          childrenCount: 1,
+          startIndex: 0,
+          childrenInPage: [
+            {
+              id: itemId,
+              name: "logo.png",
+              path: "/Assets/logo.png",
+              folderPath: "/Assets",
+              type: "percImageAsset",
+              category: "asset",
+              leaf: true,
+            },
+          ],
+        },
+      }),
+    });
+  });
+}
+
+/**
+ * Flatten a wire id (string, number, or Jackson GUID object) to a scalar,
+ * mirroring the product {@code unwrapExplorerWireId}
+ * ({@code WebUI/src/main/ts/api/contentExplorer/pathItemId.ts}).
+ *
+ * @param {unknown} raw
+ * @returns {string} scalar id text, or "" when unusable
+ */
+function unwrapWireId(raw) {
+  if (raw == null || raw === "") {
+    return "";
+  }
+  if (typeof raw === "number" || typeof raw === "string") {
+    return String(raw).trim();
+  }
+  if (typeof raw === "object") {
+    const rec = raw;
+    const stringValue = rec.stringValue ?? rec.string_value;
+    if (typeof stringValue === "string" && stringValue.trim()) {
+      return stringValue.trim();
+    }
+    if (rec.id != null) {
+      return unwrapWireId(rec.id);
+    }
+    const host = rec.hostId ?? rec.host_id;
+    const type = rec.type;
+    const uuid = rec.uuid;
+    if (host != null && type != null && uuid != null) {
+      return `${host}-${type}-${uuid}`;
+    }
+  }
+  return "";
+}
+
+/**
+ * Whether {@code text} is a content id the picker confirm path can parse:
+ * a positive numeric id, or a Percussion GUID {@code host-type-uuid} whose
+ * last segment is the content id (same rule as the product
+ * {@code parseExplorerContentId}).
+ *
+ * @param {string} text
+ * @returns {boolean}
+ */
+function isParseableContentId(text) {
+  const value = String(text || "").trim();
+  if (/^[1-9]\d*$/.test(value)) {
+    return Number(value) <= 2_147_483_647;
+  }
+  const guid = /^(\d+)-(\d+)-(\d+)$/.exec(value);
+  if (!guid) {
+    return false;
+  }
+  const contentId = Number(guid[3]);
+  return contentId >= 1 && contentId <= 2_147_483_647;
+}
+
+/**
+ * Fetch a real content id from the seeded Pages tree to back the stubbed
+ * asset row (peer pattern: reuse a real id so selection does not look up
+ * a missing component summary). Seeded listings return GUID-shaped ids
+ * ({@code host-type-uuid}), so accept any id {@code parseExplorerContentId}
+ * can parse and prefer an actual leaf item over a folder row.
+ *
+ * @param {import("@playwright/test").APIRequestContext} request
+ * @returns {Promise<string>} parseable content id, or "" when none found
+ */
+async function fetchRealContentId(request) {
+  const headers = adminBasicAuthHeaders();
+  for (const folder of ["Sites/Corporate_Investments/Pages", "Sites"]) {
+    const res = await request
+      .get(`${PATH_FOLDER}/${folder}`, { headers })
+      .catch(() => null);
+    if (!res || res.status() !== 200) {
+      continue;
+    }
+    let body = {};
+    try {
+      body = await res.json();
+    } catch {
+      /* Non-JSON body: no PathItem list to read. */
+    }
+    const raw = body?.PathItem ?? body?.pathItem ?? [];
+    const items = Array.isArray(raw) ? raw : [raw];
+    const parseable = items
+      .map((item) => ({ item, id: unwrapWireId(item?.id) }))
+      .filter(({ id }) => isParseableContentId(id));
+    const preferred =
+      parseable.find(({ item }) => item?.leaf === true) ?? parseable[0];
+    if (preferred) {
+      return preferred.id;
+    }
+  }
+  return "";
+}
+
 /**
  * Hermetic inline render-link preview for the managed browse picks
- * (#9571): the ContentBrowser tree reads the live H2 folders, but the
+ * (#9571): the ContentBrowser tree reads the live H2 folders (with the
+ * /Assets listing stubbed per {@code stubOneAssetInAssets} above), but the
  * resolved href/src + dependent ids come from this stub so assertions
  * stay deterministic. {@code ref.current} is mutable per leg.
  */
@@ -250,12 +419,36 @@ async function pickFirstAssetItem(page) {
   await expect(assetsRow, "picker Assets folder row").toBeVisible({
     timeout: 30_000,
   });
-  await assetsRow.click();
+  // Clicking a folder row reloads the list asynchronously; wait for that
+  // folder's paginatedFolder response so row counts below are read from
+  // the new folder's listing, not the stale previous one (#9635: the
+  // immediate count check raced the load and re-clicked stale rows).
+  const clickFolderAndWait = async (row) => {
+    const loaded = page
+      .waitForResponse(
+        (res) =>
+          res.url().includes("/paginatedFolder/") && res.status() === 200,
+        { timeout: 30_000 },
+      )
+      .catch(() => null);
+    await row.click();
+    await loaded;
+  };
+  await clickFolderAndWait(assetsRow);
   // Descend folder rows until item rows appear (bounded walk).
   for (let depth = 0; depth < 5; depth += 1) {
     const itemRows = dialog.locator(
       '[data-testid^="detail-row-"][data-row-kind="item"]',
     );
+    const folderRows = dialog.locator(
+      '[data-testid^="detail-row-"][data-row-kind="folder"]',
+    );
+    await expect
+      .poll(
+        async () => (await itemRows.count()) + (await folderRows.count()),
+        { timeout: 30_000 },
+      )
+      .toBeGreaterThan(0);
     if ((await itemRows.count()) > 0) {
       await itemRows.first().click();
       await expect(
@@ -263,13 +456,10 @@ async function pickFirstAssetItem(page) {
       ).toHaveText("1 selected", { timeout: 10_000 });
       return dialog;
     }
-    const folderRows = dialog.locator(
-      '[data-testid^="detail-row-"][data-row-kind="folder"]',
-    );
     await expect(folderRows.first(), "picker asset folder rows").toBeVisible({
       timeout: 30_000,
     });
-    await folderRows.first().click();
+    await clickFolderAndWait(folderRows.first());
   }
   throw new Error("no asset item rows found under /Assets within 5 levels");
 }
@@ -492,11 +682,19 @@ test.describe("assembly host rich-text toolbar", () => {
   test(
     "managed image browse inserts a picked image inline (#9571)",
     { tag: ["@assembly-richtext-toolbar", "@explorer"] },
-    async ({ page }) => {
+    async ({ page, request }) => {
       const { blocked, consoleErrors } = watchNoise(page);
       const renderLink = { current: MANAGED_IMAGE_REF };
       await installAssemblyRoutes(page, { html: { current: OLD_HTML } });
       await installRenderLinkRoute(page, renderLink);
+      // Fresh-cell /Assets is empty (#9635): stub one image row backed by
+      // a real content id (peer pattern, see stubOneAssetInAssets).
+      const assetStubId = await fetchRealContentId(request);
+      expect(
+        assetStubId,
+        "no real content id to back the stubbed asset row",
+      ).not.toEqual("");
+      await stubOneAssetInAssets(page, assetStubId);
       const { body } = await openToolbar(page);
       await selectLeadingWord(body);
 
@@ -578,11 +776,19 @@ test.describe("assembly host rich-text toolbar", () => {
   test(
     "a delayed pick landing after Cancel fields is dropped, not applied (#9571)",
     { tag: ["@assembly-richtext-toolbar", "@explorer"] },
-    async ({ page }) => {
+    async ({ page, request }) => {
       const { blocked, consoleErrors } = watchNoise(page);
       const puts = await installAssemblyRoutes(page, {
         html: { current: OLD_HTML },
       });
+      // Fresh-cell /Assets is empty (#9635): stub one image row backed by
+      // a real content id (peer pattern, see stubOneAssetInAssets).
+      const assetStubId = await fetchRealContentId(request);
+      expect(
+        assetStubId,
+        "no real content id to back the stubbed asset row",
+      ).not.toEqual("");
+      await stubOneAssetInAssets(page, assetStubId);
       // Slow render-link resolve: the insertion lands ~2.5s after confirm.
       await page.route("**/pagemanagement/renderlink/preview/**", async (route) => {
         await new Promise((resolve) => setTimeout(resolve, 2_500));
