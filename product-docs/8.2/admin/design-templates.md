@@ -504,6 +504,12 @@ Choose **Edit layout** to open the editor:
   the move is announced and focus moves to the destination region), or
   **Remove widget** to delete.
   **Duplicate widget** inserts a copy immediately after the widget.
+  Focus is preserved across these widget operations: after duplicating,
+  focus moves to the new widget; after **Move up** / **Move down**, focus
+  stays on the moved widget; and after **Remove widget**, focus moves to
+  the adjacent remaining widget in the region — or to the region itself
+  when the removal leaves the region empty — so keyboard users are never
+  stranded when a widget card is removed or reordered.
   **Copy widget** snapshots the widget (definition, name, description,
   properties, and CSS properties) onto the editor's internal clipboard, and
   **Paste widget** — on a widget card, next to a region's **Add widget**, or

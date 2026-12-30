@@ -46,6 +46,18 @@ export interface WidgetPropertiesDrawerProps {
   /** Validation messages for this widget (issuesForWidget). */
   errors: readonly string[];
   disabled: boolean;
+  /**
+   * Consulted once on mount: return true when the editor itself is
+   * restoring focus to a widget control for the mutation that opened
+   * this drawer (#9572 duplicate). The drawer then skips its initial
+   * focus grab, or the two restores race (the drawer may mount in a
+   * later commit than the editor's restore) and focus lands
+   * nondeterministically. The opener is still captured so closing the
+   * drawer restores focus normally. A callback (not a boolean prop) so
+   * the editor's pending-restore signal is consumed at mount time,
+   * whenever that commit lands.
+   */
+  shouldSuppressInitialFocus?: () => boolean;
   onClose: () => void;
   onPatch: (
     updater: (current: PageTemplateLayout) => PageTemplateLayout,
@@ -81,6 +93,7 @@ export function WidgetPropertiesDrawer({
   widgetOptions,
   errors,
   disabled,
+  shouldSuppressInitialFocus,
   onClose,
   onPatch,
 }: WidgetPropertiesDrawerProps): React.ReactElement {
@@ -90,11 +103,28 @@ export function WidgetPropertiesDrawer({
   // when the drawer closes (#9069, shared visualCanvas focus helpers).
   useEffect(() => {
     restoreFocusRef.current = captureFocusRestorer(document);
-    focusFirstFocusable(drawerRef.current);
+    if (shouldSuppressInitialFocus?.() !== true) {
+      focusFirstFocusable(drawerRef.current);
+    }
     return () => {
       const restore = restoreFocusRef.current;
       restoreFocusRef.current = null;
-      restore?.();
+      if (!restore) return;
+      // Only restore when focus is still inside (or already lost from)
+      // the drawer: an editor-side focus restore for a widget mutation
+      // (#9572 remove/move) may have legitimately moved focus elsewhere
+      // before this unmount, and yanking it back to the opener would
+      // undo that restore. Closing via the drawer Close button keeps
+      // focus inside, so the #9069 opener restore still applies.
+      const active = document.activeElement;
+      const drawer = drawerRef.current;
+      if (
+        active == null ||
+        active === document.body ||
+        (drawer != null && drawer.contains(active))
+      ) {
+        restore();
+      }
     };
   }, []);
   const option = widgetOptions.find(

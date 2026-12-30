@@ -1791,4 +1791,143 @@ test.describe("Design page template layout editor (#8395)", () => {
       }
     }
   });
+
+  test("restores focus after widget duplicate, move, and remove (#9572) @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const templateName = `qa.focus.${marker}`;
+    let templateId = null;
+    const activeTestId = () =>
+      page.evaluate(
+        () => document.activeElement?.getAttribute("data-testid") || "",
+      );
+    try {
+      const opened = await openCreatedTemplateEditor(page, templateName);
+      if (opened.skip) {
+        test.skip(true, opened.reason || "No CM1 page templates on this QA cell");
+        return;
+      }
+      templateId = opened.templateId;
+
+      // Seed a fresh region with two widgets so indices are deterministic.
+      const regionCountBefore = await page
+        .locator('[data-testid^="design-layout-region-id-"]')
+        .count();
+      await page.locator('[data-testid="design-layout-region-add-0"]').click();
+      await expect
+        .poll(
+          () => page.locator('[data-testid^="design-layout-region-id-"]').count(),
+          { timeout: 10_000 },
+        )
+        .toBe(regionCountBefore + 1);
+      const regionIndex = regionCountBefore;
+      const regionId = (
+        await page
+          .locator(`[data-testid="design-layout-region-id-${regionIndex}"]`)
+          .innerText()
+      ).trim();
+      const widgetSelect = page.locator(
+        `[data-testid="design-layout-add-widget-select-${regionIndex}"]`,
+      );
+      const widgetOptions = await widgetSelect
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => o.value).filter((v) => v));
+      if (widgetOptions.length === 0) {
+        throw new Error("Widget catalog returned no widget definitions on this QA cell");
+      }
+      await widgetSelect.selectOption(widgetOptions[0]);
+      await page.locator(`[data-testid="design-layout-add-widget-${regionIndex}"]`).click();
+      await expect(
+        page.locator(`[data-testid="design-layout-widget-${regionIndex}-0"]`),
+      ).toBeVisible({ timeout: 10_000 });
+      await widgetSelect.selectOption(widgetOptions[0]);
+      await page.locator(`[data-testid="design-layout-add-widget-${regionIndex}"]`).click();
+      await expect(
+        page.locator(`[data-testid="design-layout-widget-${regionIndex}-1"]`),
+      ).toBeVisible({ timeout: 10_000 });
+
+      // Duplicate via keyboard: focus moves to the copy's select control
+      // (inserted after the source), never to document.body (#9572).
+      const duplicateBtn = page.locator(
+        `[data-testid="design-layout-widget-duplicate-${regionIndex}-0"]`,
+      );
+      await duplicateBtn.focus();
+      await page.keyboard.press("Enter");
+      await expect(
+        page.locator(`[data-testid="design-layout-widget-${regionIndex}-2"]`),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect
+        .poll(activeTestId, { timeout: 10_000 })
+        .toBe(`design-layout-widget-select-${regionIndex}-1`);
+
+      // Live proof: focused duplicated widget card in the region tree.
+      await proofScreenshot(
+        page.locator(`[data-testid="design-layout-widget-${regionIndex}-1"]`),
+        "issue-9572-widget-focus-restoration.png",
+      );
+
+      // Move down via keyboard: focus follows the moved widget.
+      const downBtn = page.locator(
+        `[data-testid="design-layout-widget-down-${regionIndex}-0"]`,
+      );
+      await downBtn.focus();
+      await page.keyboard.press("Enter");
+      await expect
+        .poll(activeTestId, { timeout: 10_000 })
+        .toBe(`design-layout-widget-select-${regionIndex}-1`);
+
+      // Remove the last widget via keyboard: focus falls to the adjacent
+      // remaining widget (the new last one).
+      const removeLastBtn = page.locator(
+        `[data-testid="design-layout-widget-remove-${regionIndex}-2"]`,
+      );
+      await removeLastBtn.focus();
+      await page.keyboard.press("Enter");
+      await expect(
+        page.locator(`[data-testid="design-layout-widget-${regionIndex}-2"]`),
+      ).toHaveCount(0, { timeout: 10_000 });
+      await expect
+        .poll(activeTestId, { timeout: 10_000 })
+        .toBe(`design-layout-widget-select-${regionIndex}-1`);
+
+      // Remove down to empty: focus lands on the region treeitem.
+      for (const widgetIndex of [1, 0]) {
+        const removeBtn = page.locator(
+          `[data-testid="design-layout-widget-remove-${regionIndex}-${widgetIndex}"]`,
+        );
+        await removeBtn.focus();
+        await page.keyboard.press("Enter");
+        await expect(
+          page.locator(
+            `[data-testid="design-layout-widget-${regionIndex}-${widgetIndex}"]`,
+          ),
+        ).toHaveCount(0, { timeout: 10_000 });
+      }
+      await expect(
+        page.locator(`[data-testid="design-layout-widgets-empty-${regionIndex}"]`),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () => document.activeElement?.dataset?.regionId || "",
+            ),
+          { timeout: 10_000 },
+        )
+        .toBe(regionId);
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      if (templateId) {
+        await deleteTemplate(page, templateId);
+      }
+    }
+  });
 });
