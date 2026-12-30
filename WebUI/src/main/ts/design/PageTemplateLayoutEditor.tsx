@@ -60,7 +60,6 @@ import {
   canSplitRegion,
   cloneLayout,
   createLayoutHistory,
-  findRegionPathById,
   flattenRegions,
   hasFullInlineWidth,
   hasInlineWidth,
@@ -80,8 +79,8 @@ import {
   removeRegion,
   removeWidget,
   removeWidgetProperty,
+  regionPathKey,
   resolveCanvasSelection,
-  samePath,
   undoLayoutHistory,
   layoutsEqual,
   locateWidget,
@@ -159,44 +158,51 @@ function withoutRecordKey<T>(
 }
 
 /**
- * Region id occupying the same tree path in {@code nextLayout} as
- * {@code regionId} held in {@code previousLayout}, or the id unchanged
- * when it still exists (or no same-path region exists). Used to make
- * selection/clipboard remaps reversible across undo/redo of a rename:
- * the path is the stable identity of a region while its id changes.
+ * The single region rename between two layouts, if the transition is one:
+ * identical tree paths in both layouts with exactly one path whose region
+ * id changed. Structural edits (add/remove/reorder) change the path set
+ * or several paths and return {@code null} — crucially, a deletion redo
+ * must NOT retarget references to whichever sibling slid into the deleted
+ * region's path (#9570 review round 3). Used to reverse selection,
+ * clipboard, and control-state remaps across undo/redo of a rename only.
  */
-function regionIdAtSamePath(
-  regionId: string | null,
+function renamedRegionPair(
   previousLayout: PageTemplateLayout,
   nextLayout: PageTemplateLayout,
-): string | null {
-  if (!regionId) return regionId;
-  if (findRegionPathById(nextLayout.rootRegion, regionId) !== null) {
-    return regionId;
+): { readonly from: string; readonly to: string } | null {
+  const pathId = (layout: PageTemplateLayout): Map<string, string> => {
+    const byPath = new Map<string, string>([
+      [regionPathKey([]), layout.rootRegion.regionId],
+    ]);
+    for (const row of flattenRegions(layout.rootRegion)) {
+      byPath.set(regionPathKey(row.path), row.region.regionId);
+    }
+    return byPath;
+  };
+  const previous = pathId(previousLayout);
+  const next = pathId(nextLayout);
+  if (previous.size !== next.size) return null;
+  let pair: { from: string; to: string } | null = null;
+  for (const [path, from] of previous) {
+    const to = next.get(path);
+    if (to === undefined) return null;
+    if (to !== from) {
+      if (pair) return null;
+      pair = { from, to };
+    }
   }
-  const previousPath = findRegionPathById(previousLayout.rootRegion, regionId);
-  if (previousPath === null) return regionId;
-  const row = flattenRegions(nextLayout.rootRegion).find((candidate) =>
-    samePath(candidate.path, previousPath),
-  );
-  return row ? row.region.regionId : regionId;
+  return pair;
 }
 
-/** Canvas selection with its region id remapped by tree path (see above). */
-function remappedCanvasSelectionByPath(
-  selection: LayoutCanvasSelection | null,
-  previousLayout: PageTemplateLayout,
-  nextLayout: PageTemplateLayout,
-): LayoutCanvasSelection | null {
-  if (!selection) return selection;
-  const nextRegionId = regionIdAtSamePath(
-    selection.regionId,
-    previousLayout,
-    nextLayout,
-  );
-  return nextRegionId === selection.regionId
-    ? selection
-    : { ...selection, regionId: nextRegionId as string };
+/** Record with the {@code from} key moved to {@code to} (same ref if absent). */
+function remappedRecordKey<T>(
+  record: Record<string, T>,
+  from: string,
+  to: string,
+): Record<string, T> {
+  const value = ownRecordValue(record, from);
+  if (value === undefined) return record;
+  return { ...withoutRecordKey(record, from), [to]: value };
 }
 
 /**
@@ -617,33 +623,41 @@ export function PageTemplateLayoutEditor({
   function applyHistory(nextHistory: LayoutHistory): void {
     if (nextHistory === history) return;
     // Undo/redo must reverse the region-id remaps a rename applied to
-    // selection/clipboard state (#9570 review round 2): remap by tree
-    // path from the outgoing layout to the restored one, so e.g. a
-    // copied widget's source region survives rename -> undo -> paste.
+    // selection/clipboard/control state (#9570 review rounds 2-3), but
+    // ONLY when the history transition is a single rename — see
+    // renamedRegionPair. A copied widget's source region thus survives
+    // rename -> undo -> paste, while deletion redo never retargets the
+    // clipboard onto whichever sibling slid into the deleted path.
     if (layout) {
-      const previousLayout = layout;
-      const nextLayout = nextHistory.present;
-      setWidgetClipboard((prev) =>
-        prev
-          ? {
-              ...prev,
-              sourceRegionId: regionIdAtSamePath(
-                prev.sourceRegionId,
-                previousLayout,
-                nextLayout,
-              ) as string,
-            }
-          : prev,
-      );
-      setSelectedRegionId((prev) =>
-        regionIdAtSamePath(prev, previousLayout, nextLayout),
-      );
-      setSelectedCanvas((prev) =>
-        remappedCanvasSelectionByPath(prev, previousLayout, nextLayout),
-      );
-      setHoveredCanvas((prev) =>
-        remappedCanvasSelectionByPath(prev, previousLayout, nextLayout),
-      );
+      const pair = renamedRegionPair(layout, nextHistory.present);
+      if (pair) {
+        setWidgetClipboard((prev) =>
+          prev && prev.sourceRegionId === pair.from
+            ? { ...prev, sourceRegionId: pair.to }
+            : prev,
+        );
+        setSelectedRegionId((prev) => (prev === pair.from ? pair.to : prev));
+        setSelectedCanvas((prev) =>
+          prev && prev.regionId === pair.from
+            ? { ...prev, regionId: pair.to }
+            : prev,
+        );
+        setHoveredCanvas((prev) =>
+          prev && prev.regionId === pair.from
+            ? { ...prev, regionId: pair.to }
+            : prev,
+        );
+        setSelectedWidgetByRegion((prev) =>
+          remappedRecordKey(prev, pair.from, pair.to),
+        );
+        setWidgetMoveDestinationByWidget((prev) =>
+          remappedWidgetMoveDestinations(prev, pair.from, pair.to),
+        );
+        setRegionIdDrafts((prev) => remappedRecordKey(prev, pair.from, pair.to));
+        setRegionRenameErrors((prev) =>
+          remappedRecordKey(prev, pair.from, pair.to),
+        );
+      }
     }
     setHistory(nextHistory);
     setLayout(nextHistory.present);

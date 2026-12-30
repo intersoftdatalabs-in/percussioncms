@@ -496,6 +496,91 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     });
   });
 
+  it("reverses move-destination and widget-choice remaps on rename undo/redo (#9570 round 3)", async () => {
+    await openEditor();
+
+    // Choose "container" as the move destination for content widget 0,
+    // then rename container -> outer (destination must follow)...
+    const destinationSelect = screen.getByTestId(
+      "design-layout-widget-move-region-1-0",
+    ) as HTMLSelectElement;
+    fireEvent.change(destinationSelect, { target: { value: "container" } });
+    fireEvent.change(screen.getByTestId("design-layout-region-rename-input-0"), {
+      target: { value: "outer" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-rename-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-0").textContent).toBe(
+        "outer",
+      );
+    });
+    expect(destinationSelect.value).toBe("outer");
+
+    // ...undo must reverse the destination back to "container" (not leave
+    // the select blank/stale pointing at the nonexistent "outer")...
+    fireEvent.click(screen.getByTestId("design-layout-undo"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-0").textContent).toBe(
+        "container",
+      );
+    });
+    expect(destinationSelect.value).toBe("container");
+
+    // ...and redo re-applies the forward remap.
+    fireEvent.click(screen.getByTestId("design-layout-redo"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-0").textContent).toBe(
+        "outer",
+      );
+    });
+    expect(destinationSelect.value).toBe("outer");
+  });
+
+  it("does not retarget the clipboard to a sibling on deletion redo (#9570 round 3)", async () => {
+    await openEditor();
+
+    // Sibling region1 under container, then copy Hero from content
+    // (clipboard source = content).
+    fireEvent.click(screen.getByTestId("design-layout-region-add-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-2").textContent).toBe(
+        "region1",
+      );
+    });
+    fireEvent.click(screen.getByTestId("design-layout-widget-copy-1-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toContain(
+        "copied",
+      );
+    });
+
+    // Delete content (region1 slides into content's old path), undo the
+    // deletion, then redo it. The redo is a structural deletion, not a
+    // rename: the clipboard source must stay "content" (absent), so
+    // Ctrl+V is a no-op instead of pasting into region1.
+    fireEvent.click(screen.getByTestId("design-layout-region-remove-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "region1",
+      );
+    });
+    fireEvent.click(screen.getByTestId("design-layout-undo"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "content",
+      );
+    });
+    fireEvent.click(screen.getByTestId("design-layout-redo"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "region1",
+      );
+    });
+
+    fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
+    expect(screen.queryByTestId("design-layout-widget-1-0")).toBeNull();
+  });
+
   it("moves a widget to another region via the keyboard destination control (#8964 round 3)", async () => {
     await openEditor();
 
