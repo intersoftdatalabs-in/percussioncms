@@ -31,7 +31,8 @@ import java.util.List;
  * accepted on PUT, encrypted at rest by the sitemanage adaptor, and never serialized on read —
  * responses carry only the {@code *Configured} flags. On update, an absent/blank secret keeps the
  * stored value; the SP encryption keypair is removed only by an explicit {@code
- * clearEncryptionKeypair} request (#9272), never by blanking a field.
+ * clearEncryptionKeypair} request (#9272), and the primary SP signing keypair only by an
+ * explicit {@code clearSigningKeypair} request (#9485), never by blanking a field.
  */
 @XmlRootElement(name = "SsoIdpConfig")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -193,6 +194,17 @@ public class SsoIdpConfig {
   private String signingPrivateKey;
 
   private Boolean signingPrivateKeyConfigured;
+
+  /**
+   * Write-only instruction (#9485): {@code true} on a save removes the stored primary SP signing
+   * certificate and private key together. Applies to both protocols because the pair is shared
+   * (SAML AuthnRequest signing, OIDC {@code private_key_jwt}); save validation still rejects a
+   * clear that would leave an effectively {@code private_key_jwt} OIDC provider (or an OIDC
+   * provider with no client secret) without usable credentials. Blank/absent keeps the stored
+   * pair. Never persisted and never echoed on read.
+   */
+  @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+  private Boolean clearSigningKeypair;
 
   // SAML SP encryption keypair (#9272): optional; when configured, the certificate is published
   // in SP metadata as an encryption KeyDescriptor and the private key decrypts encrypted
@@ -777,8 +789,9 @@ public class SsoIdpConfig {
   @Schema(
       description =
           "SP signing private key. Write-only: encrypted at rest, never returned. Blank on update"
-              + " keeps the stored key. For OIDC providers this key signs private_key_jwt client"
-              + " assertions (#9361); for SAML providers it signs AuthnRequests.")
+              + " keeps the stored key; use clearSigningKeypair to remove the pair (#9485). For"
+              + " OIDC providers this key signs private_key_jwt client assertions (#9361); for"
+              + " SAML providers it signs AuthnRequests.")
   public String getSigningPrivateKey() {
     return signingPrivateKey;
   }
@@ -794,6 +807,20 @@ public class SsoIdpConfig {
 
   public void setSigningPrivateKeyConfigured(Boolean signingPrivateKeyConfigured) {
     this.signingPrivateKeyConfigured = signingPrivateKeyConfigured;
+  }
+
+  @Schema(
+      description =
+          "Write-only clear instruction: true removes the stored primary SP signing certificate"
+              + " and private key together (both protocols; save validation rejects a clear that"
+              + " would strand an OIDC private_key_jwt provider). Cannot be combined with new"
+              + " signing keypair material; never persisted and never returned on read (#9485).")
+  public Boolean getClearSigningKeypair() {
+    return clearSigningKeypair;
+  }
+
+  public void setClearSigningKeypair(Boolean clearSigningKeypair) {
+    this.clearSigningKeypair = clearSigningKeypair;
   }
 
   @Schema(

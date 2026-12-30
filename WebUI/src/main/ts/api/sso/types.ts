@@ -96,10 +96,10 @@ export interface SsoIdpConfig {
   // SAML
   entityId?: string;
   ssoServiceUrl?: string;
-  /** Binding of the stored SSO endpoint (metadata-derived; preserved on edit). */
+  /** Binding of the SSO endpoint: manually selectable (#9485) or metadata-derived; preserved on edit. */
   ssoServiceBinding?: SsoSamlBinding;
   sloServiceUrl?: string;
-  /** Binding of the stored SLO endpoint (metadata-derived; preserved on edit). */
+  /** Binding of the SLO endpoint: manually selectable (#9485) or metadata-derived; preserved on edit. */
   sloServiceBinding?: SsoSamlBinding;
   idpCertificate?: string;
   /** Additional trusted signing certificates for rollover (#9193). */
@@ -108,6 +108,8 @@ export interface SsoIdpConfig {
   /** Write-only: sent on PUT, never returned by reads. */
   signingPrivateKey?: string;
   signingPrivateKeyConfigured?: boolean;
+  /** Write-only clear instruction: true removes the stored primary SP signing keypair (#9485). */
+  clearSigningKeypair?: boolean;
   /** SP encryption certificate (public; published in SP metadata, #9272). */
   encryptionCertificate?: string;
   /** Write-only: sent on PUT, never returned by reads. */

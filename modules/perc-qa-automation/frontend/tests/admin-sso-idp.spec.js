@@ -41,6 +41,7 @@ const METADATA_PROVIDER_ID = `qa-sso-metadata-${Date.now() + 6}`;
 const TRANSIENT_PROVIDER_ID = `qa-sso-transient-${Date.now() + 7}`;
 const RETRY_PROVIDER_ID = `qa-sso-retry-${Date.now() + 8}`;
 const PKJWT_PROVIDER_ID = `qa-sso-pkjwt-${Date.now() + 9}`;
+const BIND_PROVIDER_ID = `qa-sso-bind-${Date.now() + 10}`;
 // Placeholder signing material (#9272 precedent): the Admin surface only
 // presence-checks the pair on save; real assertion signing is proven by the
 // Java mock-IdP tests (SsoOidcLoginServiceTest).
@@ -126,6 +127,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       TRANSIENT_PROVIDER_ID,
       RETRY_PROVIDER_ID,
       PKJWT_PROVIDER_ID,
+      BIND_PROVIDER_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
@@ -341,6 +343,92 @@ test.describe("Admin SSO Providers (#8978)", () => {
     ).toHaveCount(0);
     await expect(page.getByTestId("sso-idp-encryption-clear")).toHaveCount(0);
     await page.getByTestId("sso-idp-cancel").click();
+  });
+
+  test("selects SAML bindings manually and clears the primary signing keypair (#9485)", async ({
+    page,
+  }) => {
+    const signingKey = "qa-sso-primary-signing-key-must-not-render";
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await page.getByTestId("sso-idp-id").fill(BIND_PROVIDER_ID);
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    // Manual binding selection (#9485): no metadata import involved.
+    await expect(page.getByTestId("sso-idp-sso-binding")).toHaveValue("redirect");
+    await page.getByTestId("sso-idp-sso-binding").selectOption("post");
+    await page
+      .getByTestId("sso-idp-slo-url")
+      .fill("https://idp.example.com/saml/slo");
+    await page.getByTestId("sso-idp-slo-binding").selectOption("post");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    await page.getByTestId("sso-idp-signing-cert").fill("MIICertSp");
+    await page.getByTestId("sso-idp-signing-key").fill(signingKey);
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${BIND_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText("SAML");
+    await expect(page.getByTestId("perc-sso-idp-section")).not.toContainText(
+      signingKey,
+    );
+
+    // Edit: bindings reload as selected; signing cert prefilled, key blank with keep hint.
+    await page.getByTestId(`sso-idp-edit-${BIND_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-sso-binding")).toHaveValue("post");
+    await expect(page.getByTestId("sso-idp-slo-binding")).toHaveValue("post");
+    await expect(page.getByTestId("sso-idp-signing-cert")).toHaveValue("MIICertSp");
+    await expect(page.getByTestId("sso-idp-signing-key")).toHaveValue("");
+    await expect(page.getByTestId("sso-idp-signing-key-keep")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-signing-clear")).toBeVisible();
+
+    // Explicit clear removes cert + key together; the binding selection is untouched.
+    await page.getByTestId("sso-idp-signing-clear").check();
+    await expect(page.getByTestId("sso-idp-signing-cert")).toBeDisabled();
+    await expect(page.getByTestId("sso-idp-signing-key-keep")).toHaveCount(0);
+    await page.getByTestId("sso-idp-save").click();
+    // Await save settlement before reopening the editor: a rejected save keeps the form
+    // open with errors, and reopening before the post-save list reload lands would
+    // prefill the stale pre-clear config (observed flake, #9485 attempt 2).
+    await expect(page.getByTestId("sso-idp-form-errors")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByTestId("sso-idp-notice")).toContainText(/saved/i, {
+      timeout: 20_000,
+    });
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9485-sso-bindings-signing-clear.png",
+      ),
+    });
+
+    // Re-open: the pair is gone (no certificate, no keep hint, no clear checkbox),
+    // while the manually chosen bindings persist across the clear save.
+    await page.getByTestId(`sso-idp-edit-${BIND_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-signing-cert")).toHaveValue("");
+    await expect(page.getByTestId("sso-idp-signing-key-keep")).toHaveCount(0);
+    await expect(page.getByTestId("sso-idp-signing-clear")).toHaveCount(0);
+    await expect(page.getByTestId("sso-idp-sso-binding")).toHaveValue("post");
+    await expect(page.getByTestId("sso-idp-slo-binding")).toHaveValue("post");
+    await page.getByTestId("sso-idp-cancel").click();
+
+    // A provider without a primary signing pair is still a valid configuration.
+    await page.getByTestId(`sso-idp-test-${BIND_PROVIDER_ID}`).click();
+    const result = page.getByTestId("sso-idp-test-result");
+    await expect(result).toBeVisible({ timeout: 20_000 });
+    await expect(result).toContainText(/valid|complete/i);
   });
 
   test("previews claim mapping dry-run with configured claim overrides (#9241)", async ({

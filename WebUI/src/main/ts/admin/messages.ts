@@ -583,12 +583,16 @@ export const ADMIN_MSG = {
     "perc.ui.admin.sso@A signing certificate and private key are required for private_key_jwt.",
   SSO_FORM_ENTITY_ID: "perc.ui.admin.sso@IdP Entity ID",
   SSO_FORM_SSO_URL: "perc.ui.admin.sso@IdP SSO URL",
+  SSO_FORM_SSO_BINDING: "perc.ui.admin.sso@IdP SSO Binding",
   SSO_FORM_SLO_URL: "perc.ui.admin.sso@IdP SLO URL (optional)",
+  SSO_FORM_SLO_BINDING: "perc.ui.admin.sso@IdP SLO Binding",
   SSO_FORM_IDP_CERT: "perc.ui.admin.sso@IdP Signing Certificate",
   SSO_FORM_SIGNING_CERT: "perc.ui.admin.sso@SP Signing Certificate",
   SSO_FORM_SIGNING_KEY: "perc.ui.admin.sso@SP Signing Private Key",
   SSO_FORM_SIGNING_KEY_KEEP:
     "perc.ui.admin.sso@Leave blank to keep the stored private key.",
+  SSO_FORM_SIGNING_CLEAR:
+    "perc.ui.admin.sso@Clear the SP signing keypair on save",
   SSO_FORM_ENCRYPTION_CERT: "perc.ui.admin.sso@SP Encryption Certificate",
   SSO_FORM_ENCRYPTION_KEY: "perc.ui.admin.sso@SP Encryption Private Key",
   SSO_FORM_ENCRYPTION_KEY_KEEP:
