@@ -1,6 +1,15 @@
-# Issue #8487 batch-B slice 4 — Erlang pre-push review
+# Issue #8487 final batch-B slice — Erlang pre-push review
 
-Branch `fix/issue-8487-backfill-explorer-batch-b` vs `origin/main`. Work seat model `muse-ember-1.1` ran the review itself via the skill CLI (no nested subagent, no Ollama), per night-issue-prs Work contract.
+Branch `fix/issue-8487-explorer-batch-b-181-240` vs `origin/main` (d22643aeab). Work seat 1
+(model `muse-ember-1.1`, cycle stonemonkey-20261230T205404Z) ran the review itself via the
+skill CLI (no nested subagent, no Ollama), per night-issue-prs Work contract. This change
+absorbs the completed, previously un-PR'd work from branch
+`fix/issue-8487-explorer-batch-b-i18n` (9 commits: final all-keys backfill + takedown/staging/
+check-in semantic copy-edit rounds) by cherry-pick onto current `origin/main` in the assigned
+lane; the superseded branch remains checked out in its stale Dec-29 lane worktree for the host
+sweep to retire. The stuck cache conflict during absorption was union-resolved with
+`resolve_i18n_cache_conflicts.py` (0 collisions except 2 round-5 copy-edit keys, taken from the
+incoming side).
 
 ## mkd-code-review (machine-only, gate advisory)
 
@@ -12,7 +21,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 1 analyzed
+- Files: 4 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -29,53 +38,44 @@ approve
 
 _No issues._
 
-LLM stage skipped by `--machine-only` per operator direction (no local Ollama); the independent LLM review below was run via Codex primary.
+LLM stage skipped by `--machine-only` per operator direction (no local Ollama). Codex was
+attempted first and hit its usage limit (`codex review` exit 1, quota), so the `agy`
+(`gemini-helium-low`) fallback ran per contract.
 
-### Codex review
+### LLM review (agy / gemini-helium-low)
 
-No actionable defects were found. Added translations preserve placeholders and match the shared cache; the targeted parity tests and Maven package build passed under JDK 25.
+`no actionable regressions`
+
+### Verification summary
+- **Diff scope**: `origin/main...HEAD` (9 commits, 6 files under `modules/perc-i18n/` and `docs/ai-generated/code-reviews/issue-8487-erlang.md`).
+- **TMX & cache integrity**: [CmsUi.tmx](modules/perc-i18n/src/main/resources/i18n/CmsUi.tmx) parses as well-formed XML (6,429 `<tu>` entries); [i18n_translate.json](modules/perc-i18n/scripts/cache/i18n_translate.json) parses as valid JSON (173,580 entries); 0 placeholder mismatches found across all `perc.ui.explorer@*` TUs.
+- **Test updates**:
+  - [PSCmsUiHebrewPropertySenseTmxTest.java](modules/perc-i18n/src/test/java/com/percussion/i18n/PSCmsUiHebrewPropertySenseTmxTest.java#L73-L86): justify-documented allowlist entry for the `asset` + `properties` source string.
+  - [PSCrossNamespaceVariantTmxParityTest.java](modules/perc-i18n/src/test/java/com/percussion/i18n/PSCrossNamespaceVariantTmxParityTest.java#L102-L125): expected-count updates (`Content` `hi` 8→9, `Remove` `te`/`zh-tw` 10→11, `Removed` `hi` 2→3) match the added `perc.ui.explorer@*` segments.
+  - [PSExplorerMessagesTmxParityTest.java](modules/perc-i18n/src/test/java/com/percussion/i18n/PSExplorerMessagesTmxParityTest.java): adds semantic copy-edit sense pins and corresponding cache-agreement tests for the TMX updates.
+- **Review doc**: [issue-8487-erlang.md](docs/ai-generated/code-reviews/issue-8487-erlang.md#L50-L81) records the machine-only pre-push check (0 findings).
+
+*(No code edits made; no Maven suite re-run during this read-only diff review.)*
 
 ## Independent diff audit (Work seat)
 
-- Scope: next 60 `perc.ui.explorer@` keys in `CmsUi.tmx` document order missing `ar` after `No pages or assets were moved` (through `That site name is not valid. Use letters, digits, spaces, hyphens, or underscores.`), across the ten batch-B locales `ar, bn, he, hi, ja-jp, ru, te, uk, zh-cn, zh-tw`, via `i18n_translate_direct.py --tuid-prefix perc.ui.explorer@ --batch-size 25` per-locale doc-order limits.
-- Exactly 60 `<tu>` entries changed; +598 TUVs added (`ru` already carried `Item`/`Target site`); 0 pre-existing `<seg>` texts modified or removed (verified cell-by-cell vs base TMX).
-- Placeholder parity: 6 bn/hi engine cells initially translated placeholder names (`{details}`, `{count}`, `{names}`); restored in TMX + cache with count-checked exact replacements; final scan of all 598 new cells: 0 placeholder mismatches, 0 blanks.
-- Telugu ASCII `u200c` escape artifacts (29 occurrences in new te cells, dropped-backslash ZWNJ from engine output) converted to real U+200C in TMX + cache; `PSTmxCatalogIntegrityTest` green.
-- Interleaved doc-order extras (52 bn/hi/te/zh-tw cells for ar-complete keys such as `Schedule`/`OK`/`Removed`) were filled en route to the slice tail, then reverted to keep the slice exact (they also moved `PSCrossNamespaceVariantTmxParityTest` Removed/hi pin and shared cache entries serving other namespaces; 32 shared base cache entries restored verbatim).
-- `zh-tw` derived from `zh-cn` via OpenCC `s2tw` (60 slice cells; 4 legitimately identical-script segments); cache-seeded then inserted through the script cache path (0 engine calls for zh-tw).
-- Cache: +550 net entries vs base (598 cells; remainder cache hits); all slice TMX segments agree with cache (admin cache-agreement tests green).
-- `PSExplorerMessagesTmxParityTest` pin extended 180 -> 240 keys.
-- Full module suite (`cd modules/perc-i18n && ../../mvnw package`, JDK 25): Tests run: 349, Failures: 2, Errors: 0. Both failures proven baseline-on-main and deduped to open sibling PRs, not fixed here: `PSDesignArchitectureMessagesTmxParityTest` (read-only hint key absent at base; PR #9183) and `PSZhTwTraditionalTmxTest` (DeveloperUi.tmx `perc.ui.developer@Catalog...` identical zh-cn/zh-tw seg at origin/main; PR #9180). All other 347 tests pass, including `PSExplorerMessagesTmxParityTest` batch-B pin, `PSTmxCatalogIntegrityTest`, `PSCrossNamespaceVariantTmxParityTest`, and cache-agreement tests.
-- Remaining explorer missing after slice 4: ar 812, bn 859, he 812, hi 845, ja-jp 812, ru 811, te 857, uk 812, zh-cn 812, zh-tw 816. Issue stays open with these counts.
-# Issue #8487 final batch-B slice — Erlang pre-push review
-
-Branch `fix/issue-8487-explorer-batch-b-i18n` vs `origin/main`. Work seat model `muse-ember-1.1` ran the review itself via the skill CLI (no nested subagent, no Ollama), per night-issue-prs Work contract.
-
-## mkd-code-review (machine-only, gate advisory)
-
-## Summary
-
-Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
-
-## Scope
-
-- Base: origin/main
-- Head: HEAD
-- Files: 3 analyzed
-- Persona: erlang 0.1.1
-- Persona source: ~/.local/share/mkd/agents/erlang
-
-## Recommendation
-
-approve
-
-## Gate
-
-- Blocking bugs: 0
-- May commit/push: yes
-
-## Issues
-
-_No issues._
-
-LLM stage skipped by `--machine-only` per operator direction (no local Ollama); the independent LLM review follows after Codex/agy runs.
+- Scope: every remaining `perc.ui.explorer@` key in `CmsUi.tmx` (1,135 total) now carries
+  non-blank segments in all ten batch-B locales (ar, bn, he, hi, ja-jp, ru, te, uk, zh-cn,
+  zh-tw): 0 missing in every locale (11,350 cells checked), vs ar 812 / bn 859 / he 812 /
+  hi 845 / ja-jp 812 / ru 811 / te 857 / uk 812 / zh-cn 812 / zh-tw 816 missing before this
+  slice. Inserted via `i18n_translate_direct.py --tuid-prefix perc.ui.explorer@ --batch-size 25`
+  per locale (serialized, cache-resumable); zh-tw derived from zh-cn via OpenCC `s2tw`.
+- Placeholder parity: independent scan of all 11,350 batch-B cells — 0 blank, 0 `Ellipsis`
+  placeholder mismatches vs `en-us`. zh-tw identical to zh-cn in only 70 cells (no
+  simplified/traditional distinction); Traditional characters verified by
+  `PSZhTwTraditionalTmxTest`.
+- Tests: `PSExplorerMessagesTmxParityTest` gains full-matrix non-blank + placeholder coverage
+  for every explorer key plus semantic copy-edit sense pins with cache-agreement guards;
+  `PSCrossNamespaceVariantTmxParityTest` counts updated deliberately (Content hi 8->9,
+  Removed hi 2->3, Remove te/zh-tw 10->11); `PSCmsUiHebrewPropertySenseTmxTest` allowlist
+  attests the one explorer key whose Hebrew render uses the asset sense.
+- Build (JDK 25): `cd modules/perc-i18n && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ../../mvnw -B package`
+  → BUILD SUCCESS, Tests run: 392, Failures: 0, Errors: 0, Skipped: 0 (full module suite;
+  TMX is a shared resource so no tiering).
+- Product-docs: N/A (translation data backfill only; no behavior, screen, API, or config
+  change). C5: N/A (no WebUI/browser surface touched).
