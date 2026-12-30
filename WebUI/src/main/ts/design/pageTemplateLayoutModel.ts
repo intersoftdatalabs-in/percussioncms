@@ -2307,7 +2307,12 @@ export function isEditableKeyboardTarget(
  * fields. {@code Ctrl/Cmd+D} duplicates, {@code Ctrl/Cmd+C} copies, and
  * {@code Ctrl/Cmd+V} pastes the selected/clipboard widget;
  * {@code Ctrl/Cmd+Z} undoes, {@code Ctrl/Cmd+Shift+Z} and
- * {@code Ctrl/Cmd+Y} redo. Returns {@code null} for anything else. Callers
+ * {@code Ctrl/Cmd+Y} redo. Shift blocks {@code d}/{@code c}/{@code v}/
+ * {@code y} classification so browser chords such as
+ * {@code Ctrl/Cmd+Shift+D} (bookmark all tabs) and
+ * {@code Ctrl/Cmd+Shift+C} are never hijacked; Shift is retained only for
+ * the {@code Ctrl/Cmd+Shift+Z} redo chord. Returns {@code null} for
+ * anything else. Callers
  * must still only {@code preventDefault} when the action is currently
  * doable (a widget is selected / the clipboard resolves to a region), so
  * bare browser copy/bookmark chords are never hijacked with nothing to act
@@ -2321,11 +2326,14 @@ export function layoutWidgetShortcutAction(
   if (event.altKey) return null;
   if (isEditableKeyboardTarget(target)) return null;
   const key = (event.key ?? "").toLowerCase();
-  if (key === "d") return "duplicate";
-  if (key === "c") return "copy";
-  if (key === "v") return "paste";
+  // Shift-modified d/c/v/y chords are browser/OS chords — never hijack
+  // them (e.g. Ctrl+Shift+D bookmark-all-tabs). Only Shift+Z (redo) keeps
+  // its Shift modifier.
+  if (key === "d") return event.shiftKey ? null : "duplicate";
+  if (key === "c") return event.shiftKey ? null : "copy";
+  if (key === "v") return event.shiftKey ? null : "paste";
   if (key === "z") return event.shiftKey ? "redo" : "undo";
-  if (key === "y") return "redo";
+  if (key === "y") return event.shiftKey ? null : "redo";
   return null;
 }
 

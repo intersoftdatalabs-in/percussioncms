@@ -1697,6 +1697,60 @@ describe("pageTemplateLayoutModel drag-and-drop widget mutations (#8964)", () =>
     ).toBeNull();
   });
 
+  it("does not classify Shift-modified d/c/v/y chords as widget shortcuts (#9489)", () => {
+    const button = { tagName: "BUTTON", closest: () => null };
+    // Ctrl/Cmd+Shift+D/C/V/Y are browser/OS chords (e.g. bookmark-all-tabs,
+    // copy/paste variants, redo): Shift must block classification for
+    // d/c/v/y whether the event key arrives lower- or upper-case. The
+    // shiftKey flag — not key casing — is the guard (a Caps-Lock "C"
+    // without Shift still classifies as copy, above).
+    for (const key of ["d", "c", "v", "y"]) {
+      for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+        expect(
+          layoutWidgetShortcutAction(
+            { key, ...modifier, shiftKey: true },
+            button,
+          ),
+        ).toBeNull();
+        expect(
+          layoutWidgetShortcutAction(
+            { key: key.toUpperCase(), ...modifier, shiftKey: true },
+            button,
+          ),
+        ).toBeNull();
+      }
+    }
+    // Without Shift the same keys keep their widget actions...
+    expect(layoutWidgetShortcutAction({ key: "d", ctrlKey: true }, button)).toBe(
+      "duplicate",
+    );
+    expect(layoutWidgetShortcutAction({ key: "c", ctrlKey: true }, button)).toBe(
+      "copy",
+    );
+    expect(layoutWidgetShortcutAction({ key: "v", ctrlKey: true }, button)).toBe(
+      "paste",
+    );
+    expect(layoutWidgetShortcutAction({ key: "y", ctrlKey: true }, button)).toBe(
+      "redo",
+    );
+    // ...and Shift is retained only for the Ctrl/Cmd+Shift+Z redo chord.
+    expect(
+      layoutWidgetShortcutAction(
+        { key: "Z", ctrlKey: true, shiftKey: true },
+        button,
+      ),
+    ).toBe("redo");
+    expect(
+      layoutWidgetShortcutAction(
+        { key: "Z", metaKey: true, shiftKey: true },
+        button,
+      ),
+    ).toBe("redo");
+    expect(layoutWidgetShortcutAction({ key: "z", ctrlKey: true }, button)).toBe(
+      "undo",
+    );
+  });
+
   it("never classifies widget shortcuts from editable targets (#9489)", () => {
     const editableTargets = [
       { tagName: "INPUT" },
