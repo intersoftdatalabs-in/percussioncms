@@ -57,4 +57,13 @@ final class ScimResponses {
         .entity(new ScimError(500, null, "Internal provisioning error"))
         .build();
   }
+
+  /** {@code 304 Not Modified} with the current ETag and no body (#9486, RFC 9110 section 15.4.5). */
+  static Response notModified(String etag) {
+    Response.ResponseBuilder builder = Response.notModified();
+    if (etag != null) {
+      builder.header("ETag", etag);
+    }
+    return builder.build();
+  }
 }

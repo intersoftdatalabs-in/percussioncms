@@ -144,14 +144,19 @@ public class ScimGroupsResource {
   @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Get one SCIM group",
+      description =
+          "Accepts attributes/excludedAttributes (RFC 7644 section 3.9) and If-None-Match for "
+              + "conditional GET (304 Not Modified when the current ETag matches)",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "304", description = "Not Modified (If-None-Match matched)"),
         @ApiResponse(responseCode = "400", description = "Invalid attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "404", description = "Group not found")
       })
   public Response getGroup(
       @HeaderParam("Authorization") String authorization,
+      @HeaderParam("If-None-Match") String ifNoneMatch,
       @PathParam("id") String id,
       @QueryParam("attributes") String attributes,
       @QueryParam("excludedAttributes") String excludedAttributes) {
@@ -165,6 +170,9 @@ public class ScimGroupsResource {
       // ETag/meta are derived from the full resource first (#9275), exactly as in
       // ScimUsersResource#getUser: the projection must not change the ETag or meta.version.
       String etag = applyGroupMeta(group);
+      if (ScimPreconditions.matchesIfNoneMatch(ifNoneMatch, etag)) {
+        return ScimResponses.notModified(etag);
+      }
       projection.applyToGroup(group);
       Response.ResponseBuilder builder = Response.ok(group, ScimResponses.WIRE_JSON);
       if (etag != null) {
@@ -183,22 +191,32 @@ public class ScimGroupsResource {
   @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Create a SCIM group",
+      description =
+          "Accepts attributes/excludedAttributes (RFC 7644 section 3.9) to project the created "
+              + "representation; the ETag is computed from the full resource",
       responses = {
         @ApiResponse(responseCode = "201", description = "Created"),
-        @ApiResponse(responseCode = "400", description = "Invalid group"),
+        @ApiResponse(responseCode = "400", description = "Invalid group or attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "409", description = "Duplicate group")
       })
   public Response createGroup(
-      @HeaderParam("Authorization") String authorization, ScimGroup group) {
+      @HeaderParam("Authorization") String authorization,
+      @QueryParam("attributes") String attributes,
+      @QueryParam("excludedAttributes") String excludedAttributes,
+      ScimGroup group) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       ScimTokenPrincipal principal = a.authenticate(authorization);
       a.requireScope(principal, ScimScopes.GROUPS_WRITE);
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimGroup.SCHEMA);
       ScimGroup created = a.createGroup(group);
+      // Compute the ETag/meta from the full resource before projecting (#9275, #9486).
+      String etag = applyGroupMeta(created);
+      projection.applyToGroup(created);
       Response.ResponseBuilder builder =
           Response.status(201).entity(created).type(ScimResponses.WIRE_JSON);
-      String etag = applyGroupMeta(created);
       if (etag != null) {
         builder.header("ETag", etag);
       }
@@ -220,9 +238,12 @@ public class ScimGroupsResource {
   @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Replace a SCIM group's membership",
+      description =
+          "Accepts attributes/excludedAttributes (RFC 7644 section 3.9) to project the replaced "
+              + "representation; the ETag is computed from the full resource",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
-        @ApiResponse(responseCode = "400", description = "Invalid group"),
+        @ApiResponse(responseCode = "400", description = "Invalid group or attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "404", description = "Group not found"),
         @ApiResponse(responseCode = "412", description = "If-Match precondition failed")
@@ -231,12 +252,16 @@ public class ScimGroupsResource {
       @HeaderParam("Authorization") String authorization,
       @HeaderParam("If-Match") String ifMatch,
       @PathParam("id") String id,
+      @QueryParam("attributes") String attributes,
+      @QueryParam("excludedAttributes") String excludedAttributes,
       ScimGroup group) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       ScimTokenPrincipal principal = a.authenticate(authorization);
       a.requireScope(principal, ScimScopes.GROUPS_WRITE);
-      return okGroup(a.replaceGroup(id, group, ifMatch));
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimGroup.SCHEMA);
+      return okGroup(a.replaceGroup(id, group, ifMatch), projection);
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -250,9 +275,12 @@ public class ScimGroupsResource {
   @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Patch a SCIM group's membership",
+      description =
+          "Accepts attributes/excludedAttributes (RFC 7644 section 3.9) to project the patched "
+              + "representation; the ETag is computed from the full resource",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
-        @ApiResponse(responseCode = "400", description = "Invalid patch"),
+        @ApiResponse(responseCode = "400", description = "Invalid patch or attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "404", description = "Group not found"),
         @ApiResponse(responseCode = "412", description = "If-Match precondition failed")
@@ -261,13 +289,17 @@ public class ScimGroupsResource {
       @HeaderParam("Authorization") String authorization,
       @HeaderParam("If-Match") String ifMatch,
       @PathParam("id") String id,
+      @QueryParam("attributes") String attributes,
+      @QueryParam("excludedAttributes") String excludedAttributes,
       ScimPatchRequest body) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       ScimTokenPrincipal principal = a.authenticate(authorization);
       a.requireScope(principal, ScimScopes.GROUPS_WRITE);
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimGroup.SCHEMA);
       return okGroup(
-          a.patchGroup(id, body == null ? null : body.getOperations(), ifMatch));
+          a.patchGroup(id, body == null ? null : body.getOperations(), ifMatch), projection);
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -304,9 +336,11 @@ public class ScimGroupsResource {
     }
   }
 
-  private Response okGroup(ScimGroup group) {
-    Response.ResponseBuilder builder = Response.ok(group, ScimResponses.WIRE_JSON);
+  private Response okGroup(ScimGroup group, ScimAttributeProjection projection) {
+    // ETag/meta come from the full resource before the #9275 projection is applied.
     String etag = applyGroupMeta(group);
+    projection.applyToGroup(group);
+    Response.ResponseBuilder builder = Response.ok(group, ScimResponses.WIRE_JSON);
     if (etag != null) {
       builder.header("ETag", etag);
     }
