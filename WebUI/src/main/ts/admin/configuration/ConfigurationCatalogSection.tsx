@@ -738,6 +738,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // (#9215). Errors surface inline in the audit panel and never trigger a download.
   const handleAuditExport = useCallback(
     async (format: ConfigurationCatalogAuditExportFormat) => {
+      if (!canEdit) {
+        return;
+      }
       setAuditExportingFormat(format);
       setAuditExportError(null);
       setAuditExportSuccess(null);
@@ -761,7 +764,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         setAuditExportingFormat(null);
       }
     },
-    [appliedAuditFilters],
+    [appliedAuditFilters, canEdit],
   );
 
   const closeAudit = useCallback(() => {
@@ -969,6 +972,34 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
   }, [importOpen, closeImport, canEdit]);
 
+  // Role-aware read-only mode (#9653): if facets establish canEdit=false after mount, close any
+  // Admin-only panel a caller opened during the pre-facets loading window (Import / Audit /
+  // History) and discard stale draft/result state so no Admin-only request remains reachable.
+  useEffect(() => {
+    if (facets?.canEdit !== false) {
+      return;
+    }
+    if (importOpen) {
+      setImportOpen(false);
+      resetImportState();
+    }
+    if (auditOpen) {
+      auditLoadGen.current += 1;
+      setAuditOpen(false);
+      setAuditLoading(false);
+      setAuditError(null);
+      setAuditExportError(null);
+      setAuditExportSuccess(null);
+    }
+    if (historyOpen) {
+      historyLoadGen.current += 1;
+      setHistoryOpen(false);
+      setHistoryEntries([]);
+      setHistoryLoading(false);
+      setHistoryError(null);
+    }
+  }, [facets, importOpen, auditOpen, historyOpen, resetImportState]);
+
   const handleImportTextChange = useCallback((value: string) => {
     setImportText(value);
     // Any edit to the pasted payload invalidates the previous dry-run diff; the admin must
@@ -1011,6 +1042,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   );
 
   const previewImport = useCallback(async () => {
+    if (!canEdit) {
+      return;
+    }
     setImportPreviewing(true);
     setImportError(null);
     setImportSuccess(null);
@@ -1033,11 +1067,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setImportPreviewing(false);
     }
-  }, [submitImport]);
+  }, [submitImport, canEdit]);
 
   // Apply (#9120): explicit second confirmation; sends dryRun=false so the server rejects
   // invalid payloads, skips masked secret sentinels, backs up, and applies atomically.
   const applyImport = useCallback(async () => {
+    if (!canEdit) {
+      return;
+    }
     setImportApplying(true);
     setImportError(null);
     setImportSuccess(null);
@@ -1076,7 +1113,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setImportApplying(false);
     }
-  }, [submitImport, load, loadFacets]);
+  }, [submitImport, load, loadFacets, canEdit]);
 
   const rollbackEdit = useCallback(async () => {
     if (!selected?.key || !canEdit || selected.readOnly || writeBusy) {
@@ -1450,7 +1487,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         onToggleAudit={toggleAudit}
       />
 
-      {importOpen && (
+      {importOpen && canEdit && (
         <CatalogImportPanel
           importText={importText}
           importError={importError}
@@ -1468,7 +1505,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         />
       )}
 
-      {auditOpen && (
+      {auditOpen && canEdit && (
         <CatalogAuditPanel
           auditKeyFilter={auditKeyFilter}
           auditActorFilter={auditActorFilter}

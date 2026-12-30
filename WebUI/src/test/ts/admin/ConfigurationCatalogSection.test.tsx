@@ -3750,6 +3750,39 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     ).not.toBeNull();
   });
 
+  it("closes Admin-only panels opened before read-only facets resolve (#9653)", async () => {
+    const facets = deferred<ConfigurationCatalogFacets>();
+    mockedFacets.mockReturnValueOnce(facets.promise);
+    mockedAudit.mockResolvedValue({ entries: [], total: 0, offset: 0, limit: 25 });
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    // Before facets resolve the screen still looks editable, so a caller can open
+    // the Admin-only Import and Audit panels.
+    fireEvent.click(screen.getByTestId("config-import-button"));
+    expect(screen.getByTestId("config-import-panel")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: '{"entries":[{"key":"bindPort","currentValue":"9090"}]}' },
+    });
+    fireEvent.click(screen.getByTestId("config-audit-button"));
+    expect(screen.getByTestId("config-audit-panel")).toBeTruthy();
+
+    await act(async () => {
+      facets.resolve({ ...DEFAULT_FACETS, canEdit: false });
+    });
+    await screen.findByTestId("config-readonly-banner");
+
+    // Read-only capability closes both open panels and hides their triggers, so no
+    // Admin-only import/audit request remains reachable.
+    expect(screen.queryByTestId("config-import-panel")).toBeNull();
+    expect(screen.queryByTestId("config-audit-panel")).toBeNull();
+    expect(screen.queryByTestId("config-import-button")).toBeNull();
+    expect(screen.queryByTestId("config-audit-button")).toBeNull();
+    expect(mockedImport).not.toHaveBeenCalled();
+    expect(mockedImportProperties).not.toHaveBeenCalled();
+  });
+
   it("reconciles a filtered-out row when a save makes it match the active filter (#9482)", async () => {
     const unmodified = {
       ...PORT,
