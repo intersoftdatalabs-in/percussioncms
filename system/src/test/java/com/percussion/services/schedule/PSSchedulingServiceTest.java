@@ -279,7 +279,10 @@ public class PSSchedulingServiceTest extends PSHermeticH2SpringTestSupport {
     s2.setName(NAME2);
     assertFalse(getService().findScheduleByName(NAME2).isPresent());
     getService().saveSchedule(s2);
-    assertNotNull(getService().findScheduleByName(NAME2));
+    final PSScheduledTask sByName = getService().findScheduleByName(NAME2).orElseThrow();
+    assertEquals(s2.getId(), sByName.getId());
+    assertEquals(NAME2, sByName.getName());
+    assertTrue(EqualsBuilder.reflectionEquals(s2, sByName));
     final PSScheduledTask s3 = getService().findScheduledTaskById(s.getId()).orElseThrow();
     assertTrue(EqualsBuilder.reflectionEquals(s2, s3));
 
