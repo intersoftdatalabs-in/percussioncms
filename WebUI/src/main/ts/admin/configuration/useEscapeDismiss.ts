@@ -45,7 +45,7 @@ function onDocumentKeyDown(event: KeyboardEvent): void {
   handler();
 }
 
-function ensureListener(): void {
+function attachListener(): void {
   if (listenerInstalled || typeof document === "undefined") {
     return;
   }
@@ -53,9 +53,19 @@ function ensureListener(): void {
   listenerInstalled = true;
 }
 
+function detachListenerIfIdle(): void {
+  if (!listenerInstalled || escapeHandlers.length > 0 || typeof document === "undefined") {
+    return;
+  }
+  document.removeEventListener("keydown", onDocumentKeyDown);
+  listenerInstalled = false;
+}
+
 /**
  * Registers an Escape-key dismiss handler while `active` is true. The handler is always the
- * latest callback (via a ref) and is removed when the panel closes or unmounts.
+ * latest callback (via a ref) and is removed when the panel closes or unmounts. The shared
+ * document keydown listener is attached on the first active registration and detached again
+ * once the last active handler is removed (#9605).
  */
 export function useEscapeDismiss(active: boolean, onDismiss: EscapeDismissHandler): void {
   const dismissRef = useRef(onDismiss);
@@ -65,16 +75,17 @@ export function useEscapeDismiss(active: boolean, onDismiss: EscapeDismissHandle
     if (!active) {
       return undefined;
     }
-    ensureListener();
     const handler: EscapeDismissHandler = () => {
       dismissRef.current();
     };
     escapeHandlers.push(handler);
+    attachListener();
     return () => {
       const index = escapeHandlers.lastIndexOf(handler);
       if (index >= 0) {
         escapeHandlers.splice(index, 1);
       }
+      detachListenerIfIdle();
     };
   }, [active]);
 }
