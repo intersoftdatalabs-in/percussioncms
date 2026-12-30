@@ -421,6 +421,37 @@ class PSTemplateServiceRegionCssMigrationTest {
   }
 
   @Test
+  void sharedThemeNestedSelectorConflictRejectsRename() throws Exception {
+    var stored = templateTree("wrapper", "content");
+    var content = region("content", "content");
+    var wrapper = region("wrapper", "box", content);
+    var differentOuter = region("differentOuter", "top", wrapper);
+    var nestedRoot = region("percRoot", null, differentOuter);
+    var nestedTree = new PSRegionTree();
+    nestedTree.setRootRegion(nestedRoot);
+    var other = new PSTemplate();
+    other.setId("tpl-2");
+    other.setName("qa.nested.tpl");
+    other.setTheme("MyTheme");
+    other.setRegionTree(nestedTree);
+    when(templateDao.find("tpl-1")).thenReturn(stored);
+    when(templateDao.findAll()).thenReturn(List.of(other));
+    when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
+    stubTemplateSave();
+    String original = regionCss(cssRegion("wrapper", "content", "color", "red"));
+    Files.writeString(regionCssFile, original);
+
+    var error =
+        assertThrows(
+            DataServiceSaveException.class,
+            () -> service.save(templateTree("wrapper", "main-body"), null, null));
+
+    assertTrue(error.getMessage().contains("tpl-2"), error.getMessage());
+    verify(templateDao, never()).save(any(PSTemplate.class), any());
+    assertEquals(original, Files.readString(regionCssFile));
+  }
+
+  @Test
   void regionCssCollisionRejectsSaveBeforeAnyWrite() throws Exception {
     var stored = templateTree("wrapper", "content");
     when(templateDao.find("tpl-1")).thenReturn(stored);

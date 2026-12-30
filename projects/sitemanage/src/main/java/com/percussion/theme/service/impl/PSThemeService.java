@@ -585,6 +585,7 @@ public class PSThemeService implements IPSThemeService {
     log.debug(
         "save region CSS: " + regionCSS.getOuterRegionName() + ", " + regionCSS.getRegionName());
     synchronized (regionCssLock(theme)) {
+      touchSessionState(renameSessionThemeKey(theme));
       File cssFile = getCachedRegionCSSFile(theme, false);
       cssFileService.save(regionCSS, cssFile.getAbsolutePath());
       for (var owner :
@@ -603,9 +604,10 @@ public class PSThemeService implements IPSThemeService {
       throws PSThemeNotFoundException {
     log.debug("delete region CSS:{} , {}", outerregion, region);
     synchronized (regionCssLock(theme)) {
+      var sessionThemeKey = renameSessionThemeKey(theme);
+      touchSessionState(sessionThemeKey);
       File cssFile = getCachedRegionCSSFile(theme, false);
       cssFileService.delete(outerregion, region, cssFile.getAbsolutePath());
-      var sessionThemeKey = renameSessionThemeKey(theme);
       var ruleKey = themeRuleKey(outerregion, region);
       for (var owner : resolveActiveDeletionOwners(theme, templatename, outerregion)) {
         activeDeletionKeys
@@ -623,9 +625,10 @@ public class PSThemeService implements IPSThemeService {
       throws PSDataServiceException {
     log.debug("merge region CSS: {} {} ", theme, templateId);
     synchronized (regionCssLock(theme)) {
+      var sessionThemeKey = renameSessionThemeKey(theme);
+      touchSessionState(sessionThemeKey);
       File tempFile = getCachedRegionCSSFile(theme, false);
       File cssFile = getRegionCssFile(theme);
-      var sessionThemeKey = renameSessionThemeKey(theme);
       var activeDeletionPrefix = sessionThemeKey + "\u0000";
       var hasActiveDeletions =
           activeDeletionKeys.keySet().stream().anyMatch(key -> key.startsWith(activeDeletionPrefix));
@@ -690,13 +693,17 @@ public class PSThemeService implements IPSThemeService {
         return Set.of(templateNameOrId);
       }
       var candidateIds = new HashSet<String>();
+      var directIdMatches = new HashSet<String>();
       for (var summary : summaries) {
         if (summary == null || summary.getId() == null) {
           continue;
         }
-        if (templateNameOrId.equals(summary.getName())
-            || templateNameOrId.equals(summary.getId())) {
+        var idMatch = templateNameOrId.equals(summary.getId());
+        if (idMatch || templateNameOrId.equals(summary.getName())) {
           candidateIds.add(summary.getId());
+          if (idMatch) {
+            directIdMatches.add(summary.getId());
+          }
         }
       }
       var matchingIds = new HashSet<String>();
@@ -705,7 +712,8 @@ public class PSThemeService implements IPSThemeService {
         if (candidate == null || !theme.equals(candidate.getTheme())) {
           continue;
         }
-        if (!isBlank(outerRegion)
+        if (!directIdMatches.contains(id)
+            && !isBlank(outerRegion)
             && !templateOuterScope(candidate).contains(outerRegion)) {
           continue;
         }
@@ -969,10 +977,55 @@ public class PSThemeService implements IPSThemeService {
     return renameSessionThemeKey(theme) + "\u0000" + (templateOwner == null ? "" : templateOwner);
   }
 
+  /**
+   * Bounds and expires cron-accumulated session state (pending renames, consumed/active deletion
+   * keys) for sessions that close or expire without calling clearCacheRegionCSS. Must be called
+   * under the region CSS monitor.
+   */
+  private void touchSessionState(String sessionThemeKey) {
+    var now = System.currentTimeMillis();
+    pruneExpiredSessionStates(now);
+    sessionStateTouchedAt.put(sessionThemeKey, now);
+    if (sessionStateTouchedAt.size() > MAX_SESSION_STATES) {
+      String oldestKey = null;
+      long oldest = Long.MAX_VALUE;
+      for (var entry : sessionStateTouchedAt.entrySet()) {
+        if (entry.getValue() < oldest) {
+          oldest = entry.getValue();
+          oldestKey = entry.getKey();
+        }
+      }
+      if (oldestKey != null) {
+        removeSessionState(oldestKey);
+      }
+    }
+  }
+
+  private void pruneExpiredSessionStates(long now) {
+    var expired = new ArrayList<String>();
+    for (var entry : sessionStateTouchedAt.entrySet()) {
+      if (now - entry.getValue() > SESSION_STATE_TTL_MILLIS) {
+        expired.add(entry.getKey());
+      }
+    }
+    for (var key : expired) {
+      removeSessionState(key);
+    }
+  }
+
+  private void removeSessionState(String sessionThemeKey) {
+    var prefix = sessionThemeKey + "\u0000";
+    sessionStateTouchedAt.remove(sessionThemeKey);
+    pendingRenameFrames.keySet().removeIf(key -> key.startsWith(prefix));
+    consumedDeletionKeys.remove(sessionThemeKey);
+    activeDeletionKeys.keySet().removeIf(key -> key.startsWith(prefix));
+  }
+
   public void prepareForEditRegionCSS(String theme, String templatename)
       throws PSThemeNotFoundException {
     log.debug("prepareForEdit for '{}'", theme);
     synchronized (regionCssLock(theme)) {
+      touchSessionState(renameSessionThemeKey(theme));
       getCachedRegionCSSFile(theme, true);
       // Re-preparing the cache (for example after a layout Cancel) restores the persisted rules,
       // so client-side pending deletion entries from the discarded edit are no longer active.
@@ -1003,6 +1056,7 @@ public class PSThemeService implements IPSThemeService {
       pendingRenameFrames.keySet().removeIf(key -> key.startsWith(sessionPrefix));
       consumedDeletionKeys.keySet().removeIf(key -> key.startsWith(sessionPrefix));
       activeDeletionKeys.keySet().removeIf(key -> key.startsWith(sessionPrefix));
+      sessionStateTouchedAt.keySet().removeIf(key -> key.startsWith(sessionPrefix));
     }
   }
 
@@ -1033,6 +1087,7 @@ public class PSThemeService implements IPSThemeService {
       Set<String> ambiguousRemovedIds,
       Set<String> outerRegionScope)
       throws PSDataServiceException {
+    touchSessionState(renameSessionThemeKey(theme));
     File cssFile;
     try {
       cssFile = getRegionCssFile(theme);
@@ -1183,6 +1238,7 @@ public class PSThemeService implements IPSThemeService {
   private void applyRegionCSSRenameLocked(PSRegionCSSMigration migration)
       throws PSDataServiceException {
     var theme = migration.getTheme();
+    touchSessionState(renameSessionThemeKey(theme));
     var persistedAttempted = false;
     var cachedAttempted = false;
     try {
@@ -1264,6 +1320,7 @@ public class PSThemeService implements IPSThemeService {
   private void restoreRegionCSSLocked(PSRegionCSSMigration migration)
       throws PSDataServiceException {
     var theme = migration.getTheme();
+    touchSessionState(renameSessionThemeKey(theme));
     removePendingRenameIfMatches(theme, migration);
     DataServiceSaveException failure = null;
     if (migration.isPersistedChanged()) {
@@ -1533,6 +1590,9 @@ public class PSThemeService implements IPSThemeService {
   private final Map<String, List<PendingRenameFrame>> pendingRenameFrames = new HashMap<>();
   private final Map<String, Set<String>> consumedDeletionKeys = new HashMap<>();
   private final Map<String, Set<String>> activeDeletionKeys = new HashMap<>();
+  private final Map<String, Long> sessionStateTouchedAt = new HashMap<>();
+  private static final long SESSION_STATE_TTL_MILLIS = 30L * 60L * 1000L;
+  private static final int MAX_SESSION_STATES = 256;
 
   private PSRegionCSSFileService cssFileService = new PSRegionCSSFileService();
 
