@@ -490,9 +490,13 @@ Choose **Edit layout** to open the editor:
   Renaming a region that existing pages already use for page-placed widgets
   does not migrate those pages yet (server-side migration is tracked in
   #9582), so after saving and republishing, such page placements can drop
-  out of the assembled output until the pages are reworked. Rename is
-  safest for regions that do not yet carry page-owned content; coordinate
-  template renames with a review of pages using the template.
+  out of the assembled output until the pages are reworked. Region-specific
+  styling stored by region id in the theme's region CSS (`#regionId`
+  selectors) likewise does not follow a rename yet (#9584) — renaming a
+  region (or its outer region) can orphan those rules until they are
+  re-saved under the new id. Rename is safest for regions that do not yet
+  carry page-owned content or region-specific CSS; coordinate template
+  renames with a review of pages using the template.
 - **Region column spans** — every region has a width span of 1 to 12 columns,
   stored in the template markup as an `hspan_1` … `hspan_12` class on the
   region (for example, sidebar regions commonly use `hspan_2` next to a
