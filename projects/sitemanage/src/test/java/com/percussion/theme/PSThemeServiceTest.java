@@ -796,6 +796,63 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void mergeRegionCssKeysDeletionsByTemplateIdForDuplicateTemplateNames() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("MyTheme"),
+        regionCss(cssRegion("outerA", "inner", "color", "red")));
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    var templateService = mock(IPSTemplateService.class);
+    var summaryA = mock(com.percussion.pagemanagement.data.PSTemplateSummary.class);
+    when(summaryA.getId()).thenReturn("idA");
+    when(summaryA.getName()).thenReturn("Home");
+    var summaryB = mock(com.percussion.pagemanagement.data.PSTemplateSummary.class);
+    when(summaryB.getId()).thenReturn("idB");
+    when(summaryB.getName()).thenReturn("Home");
+    when(templateService.findAllUserTemplates()).thenReturn(List.of(summaryA, summaryB));
+
+    var treeA = mock(PSRegionTree.class);
+    when(treeA.getDescendentRegions()).thenReturn(List.of());
+    var rootA = mock(com.percussion.pagemanagement.data.PSRegion.class);
+    var childA = mock(com.percussion.pagemanagement.data.PSRegion.class);
+    when(treeA.getRootRegion()).thenReturn(rootA);
+    when(rootA.getChildren()).thenReturn(List.of(childA));
+    when(childA.getRegionId()).thenReturn("outerA");
+    var templateA = mock(PSTemplate.class);
+    when(templateA.getId()).thenReturn("idA");
+    when(templateA.getName()).thenReturn("Home");
+    when(templateA.getTheme()).thenReturn("MyTheme");
+    when(templateA.getRegionTree()).thenReturn(treeA);
+    when(templateService.load("idA")).thenReturn(templateA);
+
+    var treeB = mock(PSRegionTree.class);
+    when(treeB.getDescendentRegions()).thenReturn(List.of());
+    var rootB = mock(com.percussion.pagemanagement.data.PSRegion.class);
+    var childB = mock(com.percussion.pagemanagement.data.PSRegion.class);
+    when(treeB.getRootRegion()).thenReturn(rootB);
+    when(rootB.getChildren()).thenReturn(List.of(childB));
+    when(childB.getRegionId()).thenReturn("outerB");
+    var templateB = mock(PSTemplate.class);
+    when(templateB.getId()).thenReturn("idB");
+    when(templateB.getName()).thenReturn("Home");
+    when(templateB.getTheme()).thenReturn("MyTheme");
+    when(templateB.getRegionTree()).thenReturn(treeB);
+    when(templateService.load("idB")).thenReturn(templateB);
+    service.setTemplateService(templateService);
+
+    service.deleteRegionCSS("MyTheme", "Home", "outerA", "inner");
+    service.mergeRegionCSS("MyTheme", "idB", new PSRegionCssList());
+
+    assertTrue(
+        Files.readString(regionCssPath("MyTheme")).contains("#outerA"),
+        "same-named template B must not apply template A's active deletion");
+
+    service.mergeRegionCSS("MyTheme", "idA", new PSRegionCssList());
+
+    assertFalse(Files.readString(regionCssPath("MyTheme")).contains("#outerA"));
+  }
+
+  @Test
   void applyRegionCSSRenameRejectsStalePlanWhenThemeCssChangedSincePlanning() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     String original =

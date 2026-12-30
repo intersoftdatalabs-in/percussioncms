@@ -587,11 +587,14 @@ public class PSThemeService implements IPSThemeService {
     synchronized (regionCssLock(theme)) {
       File cssFile = getCachedRegionCSSFile(theme, false);
       cssFileService.save(regionCSS, cssFile.getAbsolutePath());
-      var activeDeletions =
-          activeDeletionKeys.get(activeDeletionKey(theme, templatename));
-      if (activeDeletions != null) {
-        activeDeletions.remove(
-            themeRuleKey(regionCSS.getOuterRegionName(), regionCSS.getRegionName()));
+      for (var owner :
+          resolveActiveDeletionOwners(
+              theme, templatename, regionCSS.getOuterRegionName())) {
+        var activeDeletions = activeDeletionKeys.get(activeDeletionKey(theme, owner));
+        if (activeDeletions != null) {
+          activeDeletions.remove(
+              themeRuleKey(regionCSS.getOuterRegionName(), regionCSS.getRegionName()));
+        }
       }
     }
   }
@@ -604,9 +607,11 @@ public class PSThemeService implements IPSThemeService {
       cssFileService.delete(outerregion, region, cssFile.getAbsolutePath());
       var sessionThemeKey = renameSessionThemeKey(theme);
       var ruleKey = themeRuleKey(outerregion, region);
-      activeDeletionKeys
-          .computeIfAbsent(activeDeletionKey(theme, templatename), key -> new HashSet<>())
-          .add(ruleKey);
+      for (var owner : resolveActiveDeletionOwners(theme, templatename, outerregion)) {
+        activeDeletionKeys
+            .computeIfAbsent(activeDeletionKey(theme, owner), key -> new HashSet<>())
+            .add(ruleKey);
+      }
       var consumed = consumedDeletionKeys.get(sessionThemeKey);
       if (consumed != null) {
         consumed.remove(ruleKey);
@@ -654,36 +659,117 @@ public class PSThemeService implements IPSThemeService {
       var pending = composedPendingRename(templateKey);
       var consumed = consumedDeletionKeys.computeIfAbsent(sessionThemeKey, key -> new HashSet<>());
       var newlyConsumed = new HashSet<String>();
+      var activeKeys =
+          activeDeletionKeyCandidates(theme, templateId, templateOwner);
       remapAndDeleteMergedRegions(
-          effectiveDeletedRegions(theme, templateOwner, deletedRegions),
+          effectiveDeletedRegions(activeKeys, deletedRegions),
           pending,
           consumed,
           newlyConsumed,
           tempFile,
           cssFile);
       consumed.addAll(newlyConsumed);
-      var activeKey = activeDeletionKey(theme, templateOwner);
-      var active = activeDeletionKeys.get(activeKey);
-      if (active != null) {
-        active.clear();
+      for (var activeKey : activeKeys) {
+        var active = activeDeletionKeys.get(activeKey);
+        if (active != null) {
+          active.clear();
+        }
       }
       pendingRenameFrames.remove(templateKey);
     }
   }
 
+  private Set<String> resolveActiveDeletionOwners(
+      String theme, String templateNameOrId, String outerRegion) {
+    if (templateService == null || isBlank(templateNameOrId)) {
+      return Set.of(templateNameOrId == null ? "" : templateNameOrId);
+    }
+    try {
+      var summaries = templateService.findAllUserTemplates();
+      if (summaries == null) {
+        return Set.of(templateNameOrId);
+      }
+      var candidateIds = new HashSet<String>();
+      for (var summary : summaries) {
+        if (summary == null || summary.getId() == null) {
+          continue;
+        }
+        if (templateNameOrId.equals(summary.getName())
+            || templateNameOrId.equals(summary.getId())) {
+          candidateIds.add(summary.getId());
+        }
+      }
+      var matchingIds = new HashSet<String>();
+      for (var id : candidateIds) {
+        var candidate = templateService.load(id);
+        if (candidate == null || !theme.equals(candidate.getTheme())) {
+          continue;
+        }
+        if (!isBlank(outerRegion)
+            && !templateOuterScope(candidate).contains(outerRegion)) {
+          continue;
+        }
+        matchingIds.add(id);
+      }
+      if (!matchingIds.isEmpty()) {
+        return matchingIds;
+      }
+    } catch (Exception e) {
+      log.debug(
+          "Could not resolve template id for '{}' in theme '{}': {}",
+          templateNameOrId,
+          theme,
+          e.getMessage());
+    }
+    return Set.of(templateNameOrId);
+  }
+
+  private static Set<String> templateOuterScope(PSTemplate template) {
+    var scope = new HashSet<String>();
+    if (template == null
+        || template.getRegionTree() == null
+        || template.getRegionTree().getRootRegion() == null
+        || template.getRegionTree().getRootRegion().getChildren() == null) {
+      return scope;
+    }
+    for (var child : template.getRegionTree().getRootRegion().getChildren()) {
+      if (child instanceof com.percussion.pagemanagement.data.PSRegion region
+          && !isBlank(region.getRegionId())) {
+        scope.add(region.getRegionId());
+      }
+    }
+    return scope;
+  }
+
+  private List<String> activeDeletionKeyCandidates(
+      String theme, String templateId, String templateOwner) {
+    var keys = new ArrayList<String>();
+    keys.add(activeDeletionKey(theme, templateId));
+    if (templateOwner != null && !templateOwner.equals(templateId)) {
+      keys.add(activeDeletionKey(theme, templateOwner));
+    }
+    return keys;
+  }
+
   private List<PSRegionCSS> effectiveDeletedRegions(
-      String theme, String templateOwner, PSRegionCssList deletedRegions) {
-    var active = activeDeletionKeys.get(activeDeletionKey(theme, templateOwner));
-    if (active != null) {
-      var effective = new ArrayList<PSRegionCSS>();
+      List<String> activeKeys, PSRegionCssList deletedRegions) {
+    var effective = new ArrayList<PSRegionCSS>();
+    var foundActive = false;
+    for (var activeKey : activeKeys) {
+      var active = activeDeletionKeys.get(activeKey);
+      if (active == null) {
+        continue;
+      }
+      foundActive = true;
       for (var key : active) {
         var separator = key.indexOf('\u0000');
         if (separator > 0 && separator + 1 < key.length()) {
           effective.add(
-              new PSRegionCSS(
-                  key.substring(0, separator), key.substring(separator + 1)));
+              new PSRegionCSS(key.substring(0, separator), key.substring(separator + 1)));
         }
       }
+    }
+    if (foundActive) {
       return effective;
     }
     return deletedRegions == null ? null : deletedRegions.getRegions();
@@ -890,8 +976,10 @@ public class PSThemeService implements IPSThemeService {
       getCachedRegionCSSFile(theme, true);
       // Re-preparing the cache (for example after a layout Cancel) restores the persisted rules,
       // so client-side pending deletion entries from the discarded edit are no longer active.
-      activeDeletionKeys.computeIfPresent(
-          activeDeletionKey(theme, templatename), (key, deletions) -> new HashSet<>());
+      for (var owner : resolveActiveDeletionOwners(theme, templatename, null)) {
+        activeDeletionKeys.computeIfPresent(
+            activeDeletionKey(theme, owner), (key, deletions) -> new HashSet<>());
+      }
     }
   }
 
