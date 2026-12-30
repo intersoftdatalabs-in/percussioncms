@@ -623,15 +623,19 @@ public class PSThemeService implements IPSThemeService {
         cssFileService.copyFile(tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
       }
       var sessionThemeKey = renameSessionThemeKey(theme);
-      var pending =
-          takeComposedPendingRename(renameSessionTemplateKey(theme, templateId));
+      var templateKey = renameSessionTemplateKey(theme, templateId);
+      var pending = composedPendingRename(templateKey);
       var consumed = consumedDeletionKeys.computeIfAbsent(sessionThemeKey, key -> new HashSet<>());
+      var newlyConsumed = new HashSet<String>();
       remapAndDeleteMergedRegions(
           deletedRegions == null ? null : deletedRegions.getRegions(),
           pending,
           consumed,
+          newlyConsumed,
           tempFile,
           cssFile);
+      consumed.addAll(newlyConsumed);
+      pendingRenameFrames.remove(templateKey);
     }
   }
 
@@ -641,8 +645,8 @@ public class PSThemeService implements IPSThemeService {
   private record PendingRegionRename(
       Map<String, String> renames, Set<String> explicitTargetKeys) {}
 
-  private PendingRegionRename takeComposedPendingRename(String key) {
-    var frames = pendingRenameFrames.remove(key);
+  private PendingRegionRename composedPendingRename(String key) {
+    var frames = pendingRenameFrames.get(key);
     if (frames == null || frames.isEmpty()) {
       return null;
     }
@@ -698,6 +702,7 @@ public class PSThemeService implements IPSThemeService {
       List<PSRegionCSS> deletedRegions,
       PendingRegionRename pending,
       Set<String> consumedDeletionKeys,
+      Set<String> newlyConsumed,
       File tempFile,
       File cssFile)
       throws PSThemeNotFoundException {
@@ -706,6 +711,7 @@ public class PSThemeService implements IPSThemeService {
     }
     var renames = pending == null ? Map.<String, String>of() : pending.renames();
     var explicitTargets = pending == null ? Set.<String>of() : pending.explicitTargetKeys();
+    var seenInRequest = new HashSet<String>();
     for (var deletedRegion : deletedRegions) {
       if (deletedRegion == null) {
         continue;
@@ -716,25 +722,22 @@ public class PSThemeService implements IPSThemeService {
         continue;
       }
       var deletionKey = themeRuleKey(outer, region);
-      if (!consumedDeletionKeys.add(deletionKey)) {
+      if (consumedDeletionKeys.contains(deletionKey) || !seenInRequest.add(deletionKey)) {
         // Stale deletion entry resubmitted by the legacy editor after an earlier merge.
         continue;
       }
       if (!explicitTargets.contains(deletionKey)) {
         deleteMergedRegionPair(outer, region, tempFile, cssFile);
       }
-      if (renames.isEmpty()) {
-        continue;
+      if (!renames.isEmpty()) {
+        var mappedOuter = renames.getOrDefault(outer, outer);
+        var mappedRegion = renames.getOrDefault(region, region);
+        if ((!mappedOuter.equals(outer) || !mappedRegion.equals(region))
+            && !explicitTargets.contains(themeRuleKey(mappedOuter, mappedRegion))) {
+          deleteMergedRegionPair(mappedOuter, mappedRegion, tempFile, cssFile);
+        }
       }
-      var mappedOuter = renames.getOrDefault(outer, outer);
-      var mappedRegion = renames.getOrDefault(region, region);
-      if (mappedOuter.equals(outer) && mappedRegion.equals(region)) {
-        continue;
-      }
-      if (explicitTargets.contains(themeRuleKey(mappedOuter, mappedRegion))) {
-        continue;
-      }
-      deleteMergedRegionPair(mappedOuter, mappedRegion, tempFile, cssFile);
+      newlyConsumed.add(deletionKey);
     }
   }
 
