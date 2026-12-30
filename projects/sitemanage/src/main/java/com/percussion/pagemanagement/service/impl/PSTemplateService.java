@@ -787,10 +787,11 @@ public class PSTemplateService implements IPSTemplateService {
   }
 
   /**
-   * Validate for save. Creates (blank id — XML import, issue #8540) normalize a blank id to {@code
-   * null} first: {@code null} passes the {@code id} bean constraint (the DAO assigns the id on
-   * save) while {@code ""}/{@code " "} would fail it. Every other constraint still applies via the
-   * full {@link #validate}.
+   * Validate for save. Creates (blank id — XML import, issue #8540)
+   * normalize a blank id to {@code null} first: {@code null} passes the
+   * {@code id} bean constraint (the DAO assigns the id on save) while
+   * {@code ""}/{@code "   "} would fail it. Every other constraint still
+   * applies via the full {@link #validate}.
    */
   private void validateForSave(PSTemplate object)
       throws PSSpringValidationException, DataServiceSaveException {

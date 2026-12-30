@@ -403,7 +403,7 @@ public final class PSRegionRenameUtils {
     if (newId != null) {
       region.setRegionId(newId);
       region.setStartTag(rewriteStartTagId(region.getStartTag(), oldId, newId));
-      changed |= applyToAttributes(region, oldId, newId);
+      applyToAttributes(region, oldId, newId);
       changed = true;
     }
     var children = region.getChildren();
