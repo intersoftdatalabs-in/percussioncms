@@ -647,6 +647,44 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void mergeRegionCssIgnoresStaleDeletionEntriesAfterRenameBack() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("MyTheme"), regionCss(cssRegion("outer", "oldInner", "color", "red")));
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    service.deleteRegionCSS("MyTheme", "tpl", "outer", "oldInner");
+    var clearDeletion = new PSRegionCssList();
+    clearDeletion.setRegions(List.of(new PSRegionCSS("outer", "oldInner")));
+    service.mergeRegionCSS("MyTheme", "tpl", clearDeletion);
+
+    var replacement = new PSRegionCSS("outer", "newInner");
+    replacement.setProperties(List.of(new PSRegionCSS.Property("color", "blue")));
+    service.saveRegionCSS("MyTheme", "tpl", replacement);
+    PSRegionCSSMigration toNew =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+    service.applyRegionCSSRename(toNew);
+    service.mergeRegionCSS("MyTheme", "tpl", clearDeletion);
+    PSRegionCSSMigration backToOld =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("newInner", "oldInner"), Set.of(), Set.of("outer"));
+    service.applyRegionCSSRename(backToOld);
+    // the legacy editor still resubmits its stale deletion for oldInner
+    service.mergeRegionCSS("MyTheme", "tpl", clearDeletion);
+
+    String persisted = Files.readString(regionCssPath("MyTheme"));
+    assertTrue(persisted.contains("#outer.perc-region #oldInner.perc-region {"), persisted);
+    assertTrue(persisted.contains("color: blue"), persisted);
+    assertTrue(Files.readString(cached).contains("color: blue"));
+  }
+
+  @Test
   void applyRegionCSSRenameRejectsStalePlanWhenThemeCssChangedSincePlanning() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     String original =
