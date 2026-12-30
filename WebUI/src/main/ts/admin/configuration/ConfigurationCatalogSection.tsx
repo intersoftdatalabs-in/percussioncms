@@ -2619,6 +2619,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
                         }
                       }}
                       onKeyDown={(e) => {
+                        // During IME composition Enter confirms the composition, it must
+                        // not add the unfinished draft as a chip (#9483 Erlang re-review).
+                        // keyCode 229 is the legacy "IME processing" marker some browsers
+                        // still report on the confirming keydown.
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                          return;
+                        }
                         if (e.key === "Enter") {
                           // Enter adds the draft as a chip (#9483) — it must not submit the form.
                           e.preventDefault();

@@ -3731,6 +3731,41 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.queryByTestId("config-list-token-1")).toBeNull();
   });
 
+  it("ignores Enter while an IME composition is in progress (#9483 Erlang re-review)", async () => {
+    mockedList.mockResolvedValue([ALLOWED_ORIGINS_LIST]);
+    mockedGet.mockResolvedValue(ALLOWED_ORIGINS_LIST);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-allowedOrigins"));
+    await screen.findByTestId("config-detail");
+
+    const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
+    fireEvent.change(draft, { target: { value: "https://ime.example.com" } });
+
+    // Enter during IME composition only confirms the composition — the unfinished
+    // draft must not be added as a chip (nor cleared).
+    fireEvent.keyDown(draft, { key: "Enter", isComposing: true });
+    expect(screen.queryByTestId("config-list-token-2")).toBeNull();
+    expect((screen.getByTestId("config-list-input") as HTMLInputElement).value).toBe(
+      "https://ime.example.com",
+    );
+    expect(screen.queryByTestId("config-list-error")).toBeNull();
+
+    // Legacy IME-processing marker (keyCode 229) gets the same skip.
+    fireEvent.keyDown(draft, { key: "Enter", keyCode: 229 });
+    expect(screen.queryByTestId("config-list-token-2")).toBeNull();
+    expect((screen.getByTestId("config-list-input") as HTMLInputElement).value).toBe(
+      "https://ime.example.com",
+    );
+
+    // A plain Enter (composition finished) still adds the chip.
+    fireEvent.keyDown(draft, { key: "Enter" });
+    expect(screen.getByTestId("config-list-token-2").textContent).toContain(
+      "https://ime.example.com",
+    );
+    expect((screen.getByTestId("config-list-input") as HTMLInputElement).value).toBe("");
+    expect(mockedUpdate).not.toHaveBeenCalled();
+  });
+
   it("shows the AAGUID format hint and folds a pending draft into the save with duplicate guard (#9483)", async () => {
     mockedList.mockResolvedValue([AAGUID_LIST]);
     mockedGet.mockResolvedValue(AAGUID_LIST);
