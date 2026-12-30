@@ -3010,17 +3010,18 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     const table = await screen.findByTestId("config-catalog-table");
     expect(table.tagName).toBe("TABLE");
     expect(screen.getByTestId("config-row-bindPort").tagName).toBe("TR");
+    // Sortable headers append an aria-hidden direction glyph (#9654); Current value does not sort.
     expect(
       screen.getAllByRole("columnheader").map((h) => h.textContent),
     ).toEqual([
-      "Key",
+      "Key ↕",
       "Current value",
-      "Category",
-      "Source",
-      "Type",
-      "Visibility",
-      "Restart",
-      "Modified",
+      "Category ↕",
+      "Source ↕",
+      "Type ↕",
+      "Visibility ↕",
+      "Restart ↕",
+      "Modified ↕",
     ]);
     // Badges and masked values survive the shared-table migration.
     expect(screen.getByTestId("config-visibility-bindPort").textContent).toMatch(/Admin/);
@@ -4361,5 +4362,38 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.click(screen.getByTestId("config-list-add-button"));
     expect(screen.getByTestId("config-list-error").textContent).toContain("must not be blank");
     expect(screen.queryByTestId("config-list-token-2")).toBeNull();
+  });
+
+  it("pages the catalog, sorts from the section header, and resets to page 1 on search change (#9654)", async () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({
+      ...PORT,
+      key: `paged-${String(i + 1).padStart(2, "0")}`,
+      displayName: `Paged ${i + 1}`,
+      modifiedFromDefault: false,
+    }));
+    mockedList.mockResolvedValue(many);
+    render(<ConfigurationCatalogSection />);
+
+    expect(await screen.findByTestId("config-page-summary")).toHaveTextContent(
+      "Showing 1–25 of 30 entries",
+    );
+
+    fireEvent.click(screen.getByTestId("config-page-next"));
+    expect(screen.getByTestId("config-page-summary")).toHaveTextContent(
+      "Showing 26–30 of 30 entries",
+    );
+
+    // Typing a new search term is a filter change: pagination restarts at page 1.
+    fireEvent.change(screen.getByTestId("config-search-input"), {
+      target: { value: "paged" },
+    });
+    expect(screen.getByTestId("config-page-summary")).toHaveTextContent(
+      "Showing 1–25 of 30 entries",
+    );
+
+    // Header sort is wired through the section table with aria-sort state.
+    fireEvent.click(screen.getByTestId("config-sort-key"));
+    expect(screen.getByTestId("config-col-key")).toHaveAttribute("aria-sort", "ascending");
+    expect(screen.getByTestId("config-row-paged-01")).not.toBeNull();
   });
 });

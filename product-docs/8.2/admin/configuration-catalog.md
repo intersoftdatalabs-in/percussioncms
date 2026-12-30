@@ -158,6 +158,17 @@ detail panel repeats it, so you can see at a glance who can see a key.
   the search text, category, source file, visibility, modified, access, and
   pending-restart filters and reloads the full catalog — it is also offered
   from the empty-results message when no rows match the current filters.
+- **Sort and page through the results (#9654).** Click a column heading —
+  **Key**, **Category**, **Source**, **Type**, **Visibility**, **Restart**, or
+  **Modified** — to sort the filtered list ascending, then descending (the
+  heading carries `aria-sort` and an arrow indicator). The table pages at
+  **25** rows by default; the page-size selector offers **25**, **50**,
+  **100**, or **All**, **Previous**/**Next** move between pages (disabled at
+  the bounds), and the summary reads *Showing X–Y of Z entries* for the
+  current filtered set. Changing any search term or filter returns
+  pagination to page 1. Sorting and paging are client-side over the
+  filtered results only — the `GET /services/configcatalog` response and
+  the filtered export are unchanged.
 - Select a key to inspect its detail: current and default values, data
   type, visibility, restart behavior, and secret state, and to edit it.
 - **Escape closes the open panel (#9562).** Press **Escape** in the detail

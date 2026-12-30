@@ -15,173 +15,336 @@
  * limitations under the License.
  */
 
-import React from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { ConfigurationCatalogEntry } from "../../api/configcatalog";
 import { message } from "../../i18n/message";
 import {
   SimpleCatalogTable,
+  type SimpleCatalogColumn,
   type SimpleCatalogRow,
 } from "../../components/CatalogTable";
 import { ADMIN_MSG } from "../messages";
 import {
+  CATALOG_DEFAULT_PAGE_SIZE,
+  CATALOG_PAGE_SIZE_OPTIONS,
+  buttonStyle,
   displayValue,
   pendingRestartDetail,
+  sortCatalogEntries,
   tdStyle,
   thStyle,
   visibilityLabel,
   yesNo,
+  type CatalogPageSize,
+  type CatalogSortColumn,
+  type CatalogSortDirection,
 } from "./configurationCatalogShared";
 
 export interface CatalogEntriesTableProps {
   entries: ConfigurationCatalogEntry[];
   detailLoading: boolean;
   onInspect: (key: string, trigger: HTMLButtonElement) => void;
+  /**
+   * Composite of the section's active browse filters/search (#9654). Changing it resets
+   * pagination to page 1; sorting and page size are local table state and survive reloads.
+   */
+  filterResetKey?: string;
 }
+
+const sortButtonStyle: React.CSSProperties = {
+  background: "none",
+  border: "none",
+  padding: 0,
+  margin: 0,
+  font: "inherit",
+  color: "inherit",
+  textAlign: "left",
+  cursor: "pointer",
+};
 
 /**
  * Browse table for the Configuration Catalog (#9029): key/current/category/source/type/
  * visibility/restart/modified columns, with the row's inspect button as the keyboard-operable
  * detail trigger. Extracted from ConfigurationCatalogSection.tsx (#9562).
+ *
+ * Client-side sorting and pagination (#9654): sortable headers (key, category, source file,
+ * type, visibility, restart-required, modified) carry `aria-sort` on the `<th>` and toggle
+ * ascending/descending; the footer pages the filtered rows at 25/50/100/All with a localized
+ * "Showing X–Y of Z entries" summary. Both operate only on the entries the parent already
+ * fetched, so the `GET /rest/configcatalog` array contract is unchanged. A new
+ * {@link CatalogEntriesTableProps.filterResetKey} (any filter/search change) resets to page 1.
  */
 export function CatalogEntriesTable({
   entries,
   detailLoading,
   onInspect,
+  filterResetKey,
 }: CatalogEntriesTableProps): React.ReactElement {
+  const [sortColumn, setSortColumn] = useState<CatalogSortColumn | null>(null);
+  const [sortDirection, setSortDirection] = useState<CatalogSortDirection>("ascending");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<CatalogPageSize>(CATALOG_DEFAULT_PAGE_SIZE);
+
+  // Any filter/search change restarts pagination at page 1 (#9654).
+  useEffect(() => {
+    setPage(1);
+  }, [filterResetKey]);
+
+  const toggleSort = useCallback(
+    (column: CatalogSortColumn) => {
+      if (column === sortColumn) {
+        setSortDirection((prev) => (prev === "ascending" ? "descending" : "ascending"));
+      } else {
+        setSortColumn(column);
+        setSortDirection("ascending");
+      }
+    },
+    [sortColumn],
+  );
+
+  const sortedEntries = useMemo(
+    () => sortCatalogEntries(entries, sortColumn, sortDirection),
+    [entries, sortColumn, sortDirection],
+  );
+
+  const total = sortedEntries.length;
+  const effectivePageSize = pageSize === "all" ? Math.max(total, 1) : pageSize;
+  const totalPages = Math.max(1, Math.ceil(total / effectivePageSize));
+  // Clamp instead of effect-syncing: a reload (or a write removing a row) can shrink the
+  // list below the current page, and the rendered page must stay in bounds.
+  const currentPage = Math.min(page, totalPages);
+  const pageStart = (currentPage - 1) * effectivePageSize;
+  const pageEntries = sortedEntries.slice(pageStart, pageStart + effectivePageSize);
+  const showingFrom = total === 0 ? 0 : pageStart + 1;
+  const showingTo = pageStart + pageEntries.length;
+
+  const sortableColumn = useCallback(
+    (column: CatalogSortColumn, label: string): SimpleCatalogColumn => {
+      const active = sortColumn === column;
+      const ariaSort = active ? sortDirection : "none";
+      return {
+        label: (
+          <button
+            type="button"
+            data-testid={`config-sort-${column}`}
+            style={sortButtonStyle}
+            onClick={() => toggleSort(column)}
+          >
+            {label}{" "}
+            <span aria-hidden="true">
+              {active ? (sortDirection === "ascending" ? "↑" : "↓") : "↕"}
+            </span>
+          </button>
+        ),
+        style: thStyle,
+        testId: `config-col-${column}`,
+        ariaSort,
+        scope: "col",
+      };
+    },
+    [sortColumn, sortDirection, toggleSort],
+  );
+
+  const handlePageSizeChange = useCallback((value: string) => {
+    const next = CATALOG_PAGE_SIZE_OPTIONS.find((option) => String(option) === value);
+    if (next) {
+      setPageSize(next);
+      setPage(1);
+    }
+  }, []);
+
   return (
-    <SimpleCatalogTable
-      tableTestId="config-catalog-table"
-      rowTestId="config-row"
-      columns={[
-        { label: message(ADMIN_MSG.CONFIG_COL_KEY), style: thStyle },
-        { label: message(ADMIN_MSG.CONFIG_COL_CURRENT), style: thStyle },
-        { label: message(ADMIN_MSG.CONFIG_COL_CATEGORY2), style: thStyle },
-        { label: message(ADMIN_MSG.CONFIG_COL_SOURCE), style: thStyle },
-        { label: message(ADMIN_MSG.CONFIG_COL_TYPE), style: thStyle },
-        { label: message(ADMIN_MSG.CONFIG_COL_VISIBILITY), style: thStyle },
-        { label: message(ADMIN_MSG.CONFIG_COL_RESTART), style: thStyle },
-        { label: message(ADMIN_MSG.CONFIG_COL_MODIFIED), style: thStyle },
-      ]}
-      rows={entries.map((entry, index): SimpleCatalogRow => {
-        const key = entry.key ?? "";
-        return {
-          key: `${key}-${index}`,
-          testId: `config-row-${key}`,
-          cells: [
-            {
-              style: tdStyle,
-              content: (
-                <>
-                  <button
-                    type="button"
-                    data-testid={`config-inspect-${key}`}
-                    aria-label={message(ADMIN_MSG.CONFIG_INSPECT, [key])}
-                    style={{
-                      background: "none",
-                      border: "none",
-                      padding: 0,
-                      color: "#0284c7",
-                      cursor: "pointer",
-                      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                      fontSize: 13,
-                      textAlign: "left",
-                    }}
-                    onClick={(e) => onInspect(key, e.currentTarget)}
-                    disabled={detailLoading}
-                  >
-                    {key}
-                  </button>
-                  {entry.displayName && (
-                    <div style={{ color: "#64748b", fontSize: 12 }}>{entry.displayName}</div>
-                  )}
-                  {entry.readOnly && (
+    <>
+      <SimpleCatalogTable
+        tableTestId="config-catalog-table"
+        rowTestId="config-row"
+        columns={[
+          sortableColumn("key", message(ADMIN_MSG.CONFIG_COL_KEY)),
+          { label: message(ADMIN_MSG.CONFIG_COL_CURRENT), style: thStyle },
+          sortableColumn("category", message(ADMIN_MSG.CONFIG_COL_CATEGORY2)),
+          sortableColumn("sourceFile", message(ADMIN_MSG.CONFIG_COL_SOURCE)),
+          sortableColumn("dataType", message(ADMIN_MSG.CONFIG_COL_TYPE)),
+          sortableColumn("visibility", message(ADMIN_MSG.CONFIG_COL_VISIBILITY)),
+          sortableColumn("restartRequired", message(ADMIN_MSG.CONFIG_COL_RESTART)),
+          sortableColumn("modifiedFromDefault", message(ADMIN_MSG.CONFIG_COL_MODIFIED)),
+        ]}
+        rows={pageEntries.map((entry, index): SimpleCatalogRow => {
+          const key = entry.key ?? "";
+          return {
+            key: `${key}-${pageStart + index}`,
+            testId: `config-row-${key}`,
+            cells: [
+              {
+                style: tdStyle,
+                content: (
+                  <>
+                    <button
+                      type="button"
+                      data-testid={`config-inspect-${key}`}
+                      aria-label={message(ADMIN_MSG.CONFIG_INSPECT, [key])}
+                      style={{
+                        background: "none",
+                        border: "none",
+                        padding: 0,
+                        color: "#0284c7",
+                        cursor: "pointer",
+                        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                        fontSize: 13,
+                        textAlign: "left",
+                      }}
+                      onClick={(e) => onInspect(key, e.currentTarget)}
+                      disabled={detailLoading}
+                    >
+                      {key}
+                    </button>
+                    {entry.displayName && (
+                      <div style={{ color: "#64748b", fontSize: 12 }}>{entry.displayName}</div>
+                    )}
+                    {entry.readOnly && (
+                      <span
+                        data-testid={`config-readonly-${key}`}
+                        style={{
+                          display: "inline-block",
+                          marginTop: 2,
+                          padding: "1px 8px",
+                          borderRadius: 999,
+                          border: "1px solid #cbd5e1",
+                          background: "#f1f5f9",
+                          color: "#475569",
+                          fontSize: 11,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {message(ADMIN_MSG.CONFIG_READ_ONLY)}
+                      </span>
+                    )}
+                  </>
+                ),
+              },
+              {
+                style: tdStyle,
+                testId: `config-current-${key}`,
+                content: displayValue(entry, entry.currentValue ?? entry.defaultValue),
+              },
+              { style: tdStyle, content: entry.category ?? "" },
+              { style: tdStyle, content: entry.sourceFile ?? "" },
+              { style: tdStyle, content: entry.dataType ?? "" },
+              {
+                style: tdStyle,
+                content: (
+                  <>
                     <span
-                      data-testid={`config-readonly-${key}`}
+                      data-testid={`config-visibility-${key}`}
                       style={{
                         display: "inline-block",
-                        marginTop: 2,
                         padding: "1px 8px",
                         borderRadius: 999,
                         border: "1px solid #cbd5e1",
-                        background: "#f1f5f9",
-                        color: "#475569",
-                        fontSize: 11,
+                        background: entry.visibility === "ADMIN" ? "#fef3c7" : "#e0f2fe",
+                        color: "#334155",
+                        fontSize: 12,
                         fontWeight: 600,
                       }}
                     >
-                      {message(ADMIN_MSG.CONFIG_READ_ONLY)}
+                      {visibilityLabel(entry.visibility)}
                     </span>
-                  )}
-                </>
-              ),
-            },
-            {
-              style: tdStyle,
-              testId: `config-current-${key}`,
-              content: displayValue(entry, entry.currentValue ?? entry.defaultValue),
-            },
-            { style: tdStyle, content: entry.category ?? "" },
-            { style: tdStyle, content: entry.sourceFile ?? "" },
-            { style: tdStyle, content: entry.dataType ?? "" },
-            {
-              style: tdStyle,
-              content: (
-                <>
-                  <span
-                    data-testid={`config-visibility-${key}`}
-                    style={{
-                      display: "inline-block",
-                      padding: "1px 8px",
-                      borderRadius: 999,
-                      border: "1px solid #cbd5e1",
-                      background: entry.visibility === "ADMIN" ? "#fef3c7" : "#e0f2fe",
-                      color: "#334155",
-                      fontSize: 12,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {visibilityLabel(entry.visibility)}
-                  </span>
-                </>
-              ),
-            },
-            {
-              style: tdStyle,
-              content: (
-                <>
-                  <span data-testid={`config-restart-${key}`}>
-                    {entry.restartRequired
-                      ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
-                      : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
-                  </span>
-                  {entry.pendingRestart && (
-                    <span
-                      data-testid={`config-pending-${key}`}
-                      style={{ display: "block", color: "#92400e", fontWeight: 600 }}
-                    >
-                      {message(ADMIN_MSG.CONFIG_PENDING_RESTART)}
-                      {pendingRestartDetail(entry) && (
-                        <span
-                          data-testid={`config-pending-detail-${key}`}
-                          style={{ display: "block", fontWeight: 400, fontSize: 12 }}
-                        >
-                          {pendingRestartDetail(entry)}
-                        </span>
-                      )}
+                  </>
+                ),
+              },
+              {
+                style: tdStyle,
+                content: (
+                  <>
+                    <span data-testid={`config-restart-${key}`}>
+                      {entry.restartRequired
+                        ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
+                        : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
                     </span>
-                  )}
-                  {!entry.restartRequired && (
-                    <span style={{ display: "block", color: "#64748b", fontSize: 12 }}>
-                      {message(ADMIN_MSG.CONFIG_LIVE_RELOAD)}
-                    </span>
-                  )}
-                </>
-              ),
-            },
-            { style: tdStyle, content: yesNo(entry.modifiedFromDefault) },
-          ],
-        };
-      })}
-    />
+                    {entry.pendingRestart && (
+                      <span
+                        data-testid={`config-pending-${key}`}
+                        style={{ display: "block", color: "#92400e", fontWeight: 600 }}
+                      >
+                        {message(ADMIN_MSG.CONFIG_PENDING_RESTART)}
+                        {pendingRestartDetail(entry) && (
+                          <span
+                            data-testid={`config-pending-detail-${key}`}
+                            style={{ display: "block", fontWeight: 400, fontSize: 12 }}
+                          >
+                            {pendingRestartDetail(entry)}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {!entry.restartRequired && (
+                      <span style={{ display: "block", color: "#64748b", fontSize: 12 }}>
+                        {message(ADMIN_MSG.CONFIG_LIVE_RELOAD)}
+                      </span>
+                    )}
+                  </>
+                ),
+              },
+              { style: tdStyle, content: yesNo(entry.modifiedFromDefault) },
+            ],
+          };
+        })}
+      />
+      <div
+        data-testid="config-catalog-pagination"
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+          flexWrap: "wrap",
+          marginTop: 8,
+        }}
+      >
+        <span data-testid="config-page-summary" role="status">
+          {message(ADMIN_MSG.CONFIG_PAGE_SUMMARY, [showingFrom, showingTo, total])}
+        </span>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          {message(ADMIN_MSG.CONFIG_PAGE_SIZE_LABEL)}
+          <select
+            data-testid="config-page-size"
+            aria-label={message(ADMIN_MSG.CONFIG_PAGE_SIZE_LABEL)}
+            style={{
+              padding: "6px 10px",
+              border: "1px solid #cbd5e1",
+              borderRadius: 6,
+              fontSize: 13,
+            }}
+            value={String(pageSize)}
+            onChange={(e) => handlePageSizeChange(e.target.value)}
+          >
+            {CATALOG_PAGE_SIZE_OPTIONS.map((option) => (
+              <option key={String(option)} value={String(option)}>
+                {option === "all" ? message(ADMIN_MSG.CONFIG_ACCESS_ALL) : option}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          data-testid="config-page-prev"
+          style={buttonStyle}
+          disabled={currentPage <= 1}
+          onClick={() => setPage(Math.max(1, currentPage - 1))}
+        >
+          {message(ADMIN_MSG.CONFIG_AUDIT_PREV)}
+        </button>
+        <span data-testid="config-page-info">
+          {currentPage} / {totalPages}
+        </span>
+        <button
+          type="button"
+          data-testid="config-page-next"
+          style={buttonStyle}
+          disabled={currentPage >= totalPages}
+          onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
+        >
+          {message(ADMIN_MSG.CONFIG_AUDIT_NEXT)}
+        </button>
+      </div>
+    </>
   );
 }
