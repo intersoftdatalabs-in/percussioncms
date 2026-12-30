@@ -119,7 +119,7 @@ public class PSAdminMessagesTmxParityTest {
    * added by #9433 ({@code perc.ui.admin.authreadiness@*} SCIM bearer token expiry hint, full
    * 21-locale parity).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 528;
+  private static final int EXPECTED_TOTAL_COUNT = 540;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
@@ -137,7 +137,7 @@ public class PSAdminMessagesTmxParityTest {
    * {@code perc.ui.admin.authreadiness@*} admin trusted-device revocation TUs (341), plus the 1
    * #9433 {@code perc.ui.admin.authreadiness@*} SCIM bearer token expiry hint TU (342).
    */
-  private static final int EXPECTED_BACKFILLED_COUNT = 342;
+  private static final int EXPECTED_BACKFILLED_COUNT = 354;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -229,6 +229,18 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.authreadiness@No trusted devices registered for this user.",
           "perc.ui.admin.authreadiness@Confirm revoke all",
           "perc.ui.admin.authreadiness@Remembered devices can skip two-step verification for this user. Revoking a device requires recent step-up verification and is written to the security audit log.",
+          "perc.ui.admin.authreadiness@Account security policy",
+          "perc.ui.admin.authreadiness@Set the account policy and MFA enforcement cohort for this user. Changes require confirmation, recent step-up verification, and are written to the security audit log.",
+          "perc.ui.admin.authreadiness@Account policy",
+          "perc.ui.admin.authreadiness@Interactive MFA required",
+          "perc.ui.admin.authreadiness@SSO external MFA",
+          "perc.ui.admin.authreadiness@Non-interactive service",
+          "perc.ui.admin.authreadiness@MFA enforcement cohort",
+          "perc.ui.admin.authreadiness@Cohort must be 1-64 characters: letters, digits, \".\", \"_\" or \"-\", starting with a letter or digit.",
+          "perc.ui.admin.authreadiness@Save policy",
+          "perc.ui.admin.authreadiness@Confirm save policy",
+          "perc.ui.admin.authreadiness@Account policy updated.",
+          "perc.ui.admin.authreadiness@System service accounts cannot have their account policy changed.",
           "perc.ui.admin.doctor@Command",
           "perc.ui.admin.doctor@Confirm & Apply",
           "perc.ui.admin.doctor@Confirm & Run",

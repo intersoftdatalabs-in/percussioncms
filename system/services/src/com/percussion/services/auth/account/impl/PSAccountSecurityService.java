@@ -23,6 +23,7 @@ import com.percussion.server.PSServer;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.IPSAuthSecurityDao;
 import com.percussion.services.auth.account.IPSAccountSecurityService;
+import com.percussion.services.auth.account.PSAccountPolicy;
 import com.percussion.services.auth.account.PSEmailChangeResult;
 import com.percussion.services.auth.account.PSEmailVerificationStatus;
 import com.percussion.services.auth.account.PSEmailVerifyResult;
@@ -82,6 +83,21 @@ public class PSAccountSecurityService implements IPSAccountSecurityService {
 
   private static final Set<String> SYSTEM_SERVICE_USERS =
       Set.of("percussionadmin", "rxserver", "internal");
+
+  /** Strict allowlist of persisted per-account security policy values (#9400). */
+  private static final Set<String> ALLOWED_ACCOUNT_POLICIES =
+      Set.of(
+          PSAccountSecurity.POLICY_INTERACTIVE_MFA_REQUIRED,
+          PSAccountSecurity.POLICY_SSO_EXTERNAL_MFA,
+          PSAccountSecurity.POLICY_NON_INTERACTIVE_SERVICE);
+
+  /**
+   * Safe cohort-name shape (#9400): 1-64 characters of letters, digits, {@code .}, {@code _}, or
+   * {@code -}, starting with a letter or digit. Rejects commas (the {@code
+   * auth.mfa.requiredCohorts} list separator), whitespace, and control characters.
+   */
+  private static final java.util.regex.Pattern COHORT_PATTERN =
+      java.util.regex.Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
 
   private final IPSAuthSecurityDao authSecurityDao;
   private final IPSAuthTokenService tokenService;
@@ -346,6 +362,70 @@ public class PSAccountSecurityService implements IPSAccountSecurityService {
       applySyncedEmail(sec, newNorm, isDirectoryUser);
     }
     authSecurityDao.saveAccountSecurity(sec);
+  }
+
+  @Override
+  public PSAccountPolicy getAccountPolicy(String userName) {
+    String cleanUser = requireUserName(userName);
+    PSAccountSecurity sec =
+        authSecurityDao
+            .findAccountSecurity(cleanUser)
+            .orElseGet(() -> newSecurityRecord(cleanUser));
+    return toAccountPolicy(cleanUser, sec);
+  }
+
+  @Override
+  public PSAccountPolicy updateAccountPolicy(
+      String userName, String accountPolicy, String mfaEnforcementCohort) {
+    String cleanUser = requireUserName(userName);
+    if (isSystemServiceUser(cleanUser)) {
+      throw new IllegalArgumentException(
+          "Account policy for system service accounts cannot be modified: " + cleanUser);
+    }
+    String cleanPolicy = validateAccountPolicy(accountPolicy);
+    String cleanCohort = validateCohort(mfaEnforcementCohort);
+    PSAccountSecurity sec = loadOrCreateSecurity(cleanUser);
+    sec.setAccountPolicy(cleanPolicy);
+    sec.setMfaEnforcementCohort(cleanCohort);
+    sec.setUpdatedAt(new Date());
+    PSAccountSecurity saved = authSecurityDao.saveAccountSecurity(sec);
+    return toAccountPolicy(cleanUser, saved != null ? saved : sec);
+  }
+
+  private PSAccountPolicy toAccountPolicy(String cleanUser, PSAccountSecurity sec) {
+    String policy =
+        sec != null && StringUtils.isNotBlank(sec.getAccountPolicy())
+            ? sec.getAccountPolicy()
+            : PSAccountSecurity.POLICY_INTERACTIVE_MFA_REQUIRED;
+    String cohort = sec != null ? sec.getMfaEnforcementCohort() : null;
+    return new PSAccountPolicy(
+        cleanUser,
+        policy,
+        StringUtils.isBlank(cohort) ? null : cohort,
+        isSystemServiceUser(cleanUser));
+  }
+
+  private static String validateAccountPolicy(String raw) {
+    String clean = raw == null ? "" : raw.trim();
+    if (!ALLOWED_ACCOUNT_POLICIES.contains(clean)) {
+      throw new IllegalArgumentException(
+          "accountPolicy must be one of INTERACTIVE_MFA_REQUIRED, SSO_EXTERNAL_MFA, or"
+              + " NON_INTERACTIVE_SERVICE");
+    }
+    return clean;
+  }
+
+  private static String validateCohort(String raw) {
+    if (StringUtils.isBlank(raw)) {
+      return null;
+    }
+    String clean = raw.trim();
+    if (!COHORT_PATTERN.matcher(clean).matches()) {
+      throw new IllegalArgumentException(
+          "mfaEnforcementCohort must be 1-64 characters of letters, digits, '.', '_' or '-',"
+              + " starting with a letter or digit");
+    }
+    return clean;
   }
 
   private PSAccountSecurity syncDirectoryViewIfChanged(

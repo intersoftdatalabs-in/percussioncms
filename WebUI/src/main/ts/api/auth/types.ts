@@ -216,3 +216,17 @@ export interface AdminUserFactorsResponse {
   trustedDeviceCount: number;
   recoveryCodesRemaining: number;
 }
+
+/** Per-user account security policy and MFA enforcement cohort (#9400). */
+export interface AdminUserPolicy {
+  userName: string;
+  accountPolicy: string;
+  mfaEnforcementCohort: string | null;
+  systemServiceUser: boolean;
+}
+
+/** Admin update draft for a user's account security policy and cohort (#9400). */
+export interface AdminUserPolicyUpdate {
+  accountPolicy: string;
+  mfaEnforcementCohort: string | null;
+}

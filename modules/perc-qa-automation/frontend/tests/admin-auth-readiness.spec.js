@@ -139,6 +139,18 @@ async function mockReadinessReport(page) {
   });
 }
 
+
+function mockAdminUserPolicyBody() {
+  return JSON.stringify({
+    AdminUserPolicyResponse: {
+      userName: "qa-no-mfa",
+      accountPolicy: "INTERACTIVE_MFA_REQUIRED",
+      mfaEnforcementCohort: null,
+      systemServiceUser: false,
+    },
+  });
+}
+
 test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
   test("Admin can open readiness report with summary, infra checks, and mail test form", async ({
     page,
@@ -628,6 +640,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
           }),
         });
       }
+      if (request.method() === "GET" && url.endsWith("/policy")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: mockAdminUserPolicyBody(),
+        });
+      }
       return route.continue();
     });
 
@@ -720,6 +739,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
           }),
         });
       }
+      if (request.method() === "GET" && url.endsWith("/policy")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: mockAdminUserPolicyBody(),
+        });
+      }
       return route.continue();
     });
 
@@ -808,6 +834,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
               recoveryCodesRemaining: 9,
             },
           }),
+        });
+      }
+      if (request.method() === "GET" && url.endsWith("/policy")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: mockAdminUserPolicyBody(),
         });
       }
       return route.continue();
@@ -930,6 +963,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
           }),
         });
       }
+      if (request.method() === "GET" && url.endsWith("/policy")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: mockAdminUserPolicyBody(),
+        });
+      }
       return route.continue();
     });
 
@@ -961,6 +1001,127 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(
       page.getByTestId("auth-factor-trusted-devices-empty"),
     ).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("factor inspector updates a user's account policy and MFA cohort after confirmation (#9400)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    await mockReadinessReport(page);
+    let savedBody = null;
+    let currentPolicy = {
+      userName: "qa-no-mfa",
+      accountPolicy: "INTERACTIVE_MFA_REQUIRED",
+      mfaEnforcementCohort: "pilot",
+      systemServiceUser: false,
+    };
+    await page.route("**/auth/admin/users/**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (request.method() === "GET" && url.endsWith("/policy")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ AdminUserPolicyResponse: currentPolicy }),
+        });
+      }
+      if (request.method() === "PUT" && url.endsWith("/policy")) {
+        savedBody = request.postDataJSON();
+        const update = savedBody?.AdminUserPolicyRequest ?? {};
+        currentPolicy = {
+          ...currentPolicy,
+          accountPolicy: update.accountPolicy ?? currentPolicy.accountPolicy,
+          mfaEnforcementCohort: update.mfaEnforcementCohort ?? null,
+        };
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ AdminUserPolicyResponse: currentPolicy }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/factors")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserFactorsResponse: {
+              userName: "qa-no-mfa",
+              providerType: "INTERNAL",
+              mfaEnrollmentState: "NONE",
+              passkeys: [],
+              totpFactors: [],
+              trustedDevices: [],
+              trustedDeviceCount: 0,
+              recoveryCodesRemaining: 0,
+            },
+          }),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId("auth-account-inspect-qa-no-mfa").click();
+    await expect(page.getByTestId("auth-policy-section")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("auth-policy-account-policy")).toHaveValue(
+      "INTERACTIVE_MFA_REQUIRED",
+    );
+    await expect(page.getByTestId("auth-policy-cohort")).toHaveValue("pilot");
+
+    // Unsafe cohort value fails inline validation without arming a save.
+    await page.getByTestId("auth-policy-cohort").fill("bad,cohort");
+    await page.getByTestId("auth-policy-save").click();
+    await expect(page.getByTestId("auth-policy-validation")).toBeVisible({
+      timeout: 15_000,
+    });
+    expect(savedBody).toBeNull();
+
+    await page.getByTestId("auth-policy-cohort").fill("vip-team");
+    await page
+      .getByTestId("auth-policy-account-policy")
+      .selectOption("SSO_EXTERNAL_MFA");
+    await page.getByTestId("auth-policy-save").click();
+    await expect(page.getByTestId("auth-policy-save-confirm")).toBeVisible({
+      timeout: 15_000,
+    });
+    expect(savedBody).toBeNull();
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9400-account-policy.png",
+      ),
+    });
+
+    await page.getByTestId("auth-policy-save-confirm").click();
+    await expect(page.getByTestId("auth-policy-status")).toContainText(
+      "Account policy updated.",
+      { timeout: 20_000 },
+    );
+    expect(savedBody).toEqual({
+      AdminUserPolicyRequest: {
+        accountPolicy: "SSO_EXTERNAL_MFA",
+        mfaEnforcementCohort: "vip-team",
+      },
+    });
+    await expect(page.getByTestId("auth-policy-account-policy")).toHaveValue(
+      "SSO_EXTERNAL_MFA",
+    );
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
     expect(consoleErrors).toEqual([]);
   });

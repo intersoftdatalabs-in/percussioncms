@@ -25,6 +25,8 @@ import com.percussion.rest.auth.AdminRecoveryRequest;
 import com.percussion.rest.auth.AdminRecoveryResponse;
 import com.percussion.rest.auth.AdminTotpFactorSummary;
 import com.percussion.rest.auth.AdminUserFactorsResponse;
+import com.percussion.rest.auth.AdminUserPolicyRequest;
+import com.percussion.rest.auth.AdminUserPolicyResponse;
 import com.percussion.rest.auth.AuthAccountReadinessItem;
 import com.percussion.rest.auth.AuthAccountReadinessSummary;
 import com.percussion.rest.auth.AuthInfraCheck;
@@ -39,6 +41,8 @@ import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.IPSAuthSecurityDao;
+import com.percussion.services.auth.account.IPSAccountSecurityService;
+import com.percussion.services.auth.account.PSAccountPolicy;
 import com.percussion.services.auth.data.PSAccountSecurity;
 import com.percussion.services.auth.data.PSMfaPasskey;
 import com.percussion.services.auth.data.PSMfaTotp;
@@ -112,6 +116,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   private final IPSUserService userService;
   private final IPSAccountRecoveryService accountRecoveryService;
   private final IPSMfaService mfaService;
+  private final IPSAccountSecurityService accountSecurityService;
   private final Supplier<List<String>> userRolesSupplier;
   private final Supplier<String> currentUserSupplier;
   private final Supplier<HttpSession> sessionSupplier;
@@ -158,7 +163,8 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
       IPSAuthSecurityDao authSecurityDao,
       IPSUserService userService,
       IPSAccountRecoveryService accountRecoveryService,
-      IPSMfaService mfaService) {
+      IPSMfaService mfaService,
+      IPSAccountSecurityService accountSecurityService) {
     this(
         readinessService,
         authMailService,
@@ -166,6 +172,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
         userService,
         accountRecoveryService,
         mfaService,
+        accountSecurityService,
         () -> getUserRoles(),
         () -> getUserName(),
         AuthMfaAdaptor::resolveCurrentSession,
@@ -185,6 +192,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
         authMailService,
         authSecurityDao,
         userService,
+        null,
         null,
         null,
         userRolesSupplier,
@@ -211,6 +219,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
         userService,
         accountRecoveryService,
         null,
+        null,
         userRolesSupplier,
         currentUserSupplier,
         sessionSupplier,
@@ -225,6 +234,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
       IPSUserService userService,
       IPSAccountRecoveryService accountRecoveryService,
       IPSMfaService mfaService,
+      IPSAccountSecurityService accountSecurityService,
       Supplier<List<String>> userRolesSupplier,
       Supplier<String> currentUserSupplier,
       Supplier<HttpSession> sessionSupplier,
@@ -235,6 +245,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     this.userService = Objects.requireNonNull(userService, "userService");
     this.accountRecoveryService = accountRecoveryService;
     this.mfaService = mfaService;
+    this.accountSecurityService = accountSecurityService;
     this.userRolesSupplier = Objects.requireNonNull(userRolesSupplier, "userRolesSupplier");
     this.currentUserSupplier = Objects.requireNonNull(currentUserSupplier, "currentUserSupplier");
     this.sessionSupplier = Objects.requireNonNull(sessionSupplier, "sessionSupplier");
@@ -504,6 +515,75 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
         true, "All trusted devices revoked for user " + cleanTarget + ".");
   }
 
+  @Override
+  public AdminUserPolicyResponse getAdminUserPolicy(String userName) {
+    requireAdmin();
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    if (accountSecurityService == null) {
+      throw new IllegalStateException("Account security service is unavailable");
+    }
+    return toAdminUserPolicyResponse(accountSecurityService.getAccountPolicy(cleanTarget));
+  }
+
+  @Override
+  @Transactional
+  public AdminUserPolicyResponse updateAdminUserPolicy(
+      String userName, AdminUserPolicyRequest request) {
+    requireAdmin();
+    if (request == null) {
+      throw new IllegalArgumentException("AdminUserPolicyRequest body is required");
+    }
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    String actor = requireNotSelfTarget(cleanTarget, "change the account policy");
+    requireAdminStepUp(actor);
+    if (accountSecurityService == null) {
+      throw new IllegalStateException("Account security service is unavailable");
+    }
+    PSAccountPolicy updated =
+        accountSecurityService.updateAccountPolicy(
+            cleanTarget, request.getAccountPolicy(), request.getMfaEnforcementCohort());
+    auditAdminPolicyAction(
+        actor, cleanTarget, updated.accountPolicy(), updated.mfaEnforcementCohort());
+    return toAdminUserPolicyResponse(updated);
+  }
+
+  private static AdminUserPolicyResponse toAdminUserPolicyResponse(PSAccountPolicy src) {
+    if (src == null) {
+      throw new IllegalStateException("Account policy snapshot is unavailable");
+    }
+    return new AdminUserPolicyResponse(
+        src.userName(),
+        src.accountPolicy(),
+        src.mfaEnforcementCohort(),
+        src.systemServiceUser());
+  }
+
+  private static void auditAdminPolicyAction(
+      String actor, String target, String accountPolicy, String cohort) {
+    try {
+      AuditContext.Builder builder =
+          AuditContext.builder()
+              .actor(actor)
+              .target(target)
+              .attribute("activity", "admin_account_policy_update")
+              .attribute("accountPolicy", accountPolicy == null ? "" : accountPolicy);
+      if (StringUtils.isNotBlank(cohort)) {
+        builder.attribute("mfaEnforcementCohort", cohort);
+      }
+      PSSystemAuditLogger.log(
+          UserManagementErrorCodes.UPDATE,
+          builder.build(),
+          AuditOutcome.SUCCESS,
+          actor,
+          target,
+          "admin_account_policy_update");
+    } catch (RuntimeException ex) {
+      log.debug("Audit emission skipped for admin_account_policy_update: {}", ex.getMessage());
+    }
+  }
+
   private PSUser requireTargetUser(String userName) {
     if (StringUtils.isBlank(userName)) {
       throw new IllegalArgumentException("userName is required");
@@ -522,10 +602,16 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   }
 
   private String requireNotSelfTarget(String cleanTarget) {
+    return requireNotSelfTarget(cleanTarget, "revoke factors");
+  }
+
+  private String requireNotSelfTarget(String cleanTarget, String action) {
     String actor = StringUtils.defaultIfBlank(currentUserSupplier.get(), "Admin");
     if (actor.equalsIgnoreCase(cleanTarget)) {
       throw new IllegalArgumentException(
-          "Administrators cannot revoke factors on their own account here; use My profile.");
+          "Administrators cannot "
+              + action
+              + " on their own account here; use My profile or ask another Administrator.");
     }
     return actor;
   }

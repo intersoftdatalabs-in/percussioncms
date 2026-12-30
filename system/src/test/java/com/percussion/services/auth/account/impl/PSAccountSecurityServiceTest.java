@@ -391,4 +391,75 @@ class PSAccountSecurityServiceTest {
         PSAccountSecurity.POLICY_NON_INTERACTIVE_SERVICE,
         savedCap.getValue().getAccountPolicy());
   }
+
+  @Test
+  void getAccountPolicyReturnsEffectiveDefaultsAndSystemFlags() {
+    when(dao.findAccountSecurity("alice")).thenReturn(Optional.empty());
+    com.percussion.services.auth.account.PSAccountPolicy defaults =
+        service.getAccountPolicy("alice");
+    assertEquals("alice", defaults.userName());
+    assertEquals(PSAccountSecurity.POLICY_INTERACTIVE_MFA_REQUIRED, defaults.accountPolicy());
+    assertNull(defaults.mfaEnforcementCohort());
+    assertFalse(defaults.systemServiceUser());
+    verify(dao, org.mockito.Mockito.never()).saveAccountSecurity(any());
+
+    when(dao.findAccountSecurity("rxserver")).thenReturn(Optional.empty());
+    com.percussion.services.auth.account.PSAccountPolicy system =
+        service.getAccountPolicy("rxserver");
+    assertEquals(PSAccountSecurity.POLICY_NON_INTERACTIVE_SERVICE, system.accountPolicy());
+    assertTrue(system.systemServiceUser());
+  }
+
+  @Test
+  void updateAccountPolicyValidatesAllowlistCohortAndGuardsSystemUsers() {
+    PSAccountSecurity existing = new PSAccountSecurity();
+    existing.setUserName("alice");
+    existing.setAccountPolicy(PSAccountSecurity.POLICY_INTERACTIVE_MFA_REQUIRED);
+    when(dao.findAccountSecurity("alice")).thenReturn(Optional.of(existing));
+
+    // Strict allowlist: unknown, blank, and mis-cased values are rejected.
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.updateAccountPolicy("alice", "SSO_BYPASS", null));
+    assertThrows(
+        IllegalArgumentException.class, () -> service.updateAccountPolicy("alice", " ", null));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.updateAccountPolicy("alice", "sso_external_mfa", null));
+    verify(dao, org.mockito.Mockito.never()).saveAccountSecurity(any());
+
+    // Safe cohort-name validation: separators, whitespace, control chars, and length are bounded.
+    for (String bad :
+        List.of("a,b", "has space", "-leading", "bad/slash", "x".repeat(65), "a\nb")) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> service.updateAccountPolicy("alice", "INTERACTIVE_MFA_REQUIRED", bad),
+          "expected cohort rejection for: " + bad);
+    }
+    verify(dao, org.mockito.Mockito.never()).saveAccountSecurity(any());
+
+    // Valid update persists and returns the effective snapshot.
+    com.percussion.services.auth.account.PSAccountPolicy updated =
+        service.updateAccountPolicy(
+            "alice", PSAccountSecurity.POLICY_SSO_EXTERNAL_MFA, "Pilot.Cohort_1-a");
+    assertEquals(PSAccountSecurity.POLICY_SSO_EXTERNAL_MFA, updated.accountPolicy());
+    assertEquals("Pilot.Cohort_1-a", updated.mfaEnforcementCohort());
+    assertEquals(PSAccountSecurity.POLICY_SSO_EXTERNAL_MFA, existing.getAccountPolicy());
+    assertEquals("Pilot.Cohort_1-a", existing.getMfaEnforcementCohort());
+
+    // Blank cohort clears a previously set value.
+    com.percussion.services.auth.account.PSAccountPolicy cleared =
+        service.updateAccountPolicy(
+            "alice", PSAccountSecurity.POLICY_NON_INTERACTIVE_SERVICE, "  ");
+    assertEquals(PSAccountSecurity.POLICY_NON_INTERACTIVE_SERVICE, cleared.accountPolicy());
+    assertNull(cleared.mfaEnforcementCohort());
+    assertNull(existing.getMfaEnforcementCohort());
+
+    // System service accounts cannot be edited.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            service.updateAccountPolicy(
+                "PercussionAdmin", PSAccountSecurity.POLICY_INTERACTIVE_MFA_REQUIRED, null));
+  }
 }

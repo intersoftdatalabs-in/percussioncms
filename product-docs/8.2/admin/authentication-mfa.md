@@ -410,8 +410,10 @@ success the panel shows the server message and recovery mode and reloads the rea
 the account counts reflect the change.
 
 The panel reads and writes through the Admin-only auth REST API: `GET
-/services/auth/admin/readiness`, `POST /services/auth/admin/mail/test`, and `POST
-/services/auth/admin/recovery`.
+/services/auth/admin/readiness`, `POST /services/auth/admin/mail/test`,
+`POST /services/auth/admin/recovery`, and — from the factor inspector user view —
+`GET`/`PUT /services/auth/admin/users/{userName}/policy` for per-user account policy and MFA
+enforcement cohort management (see **Admin passkey & MFA factor inspector** below).
 
 ## Running the Admin Auth & MFA Readiness check
 
@@ -1387,6 +1389,8 @@ Endpoints (all require the **Admin** role; `403` otherwise):
 | `DELETE` | `/services/auth/admin/users/{userName}/totp` | Reset the target user's TOTP factors. |
 | `DELETE` | `/services/auth/admin/users/{userName}/trusted-devices/{deviceId}` | Revoke exactly one trusted MFA device of the target user (#9402). |
 | `DELETE` | `/services/auth/admin/users/{userName}/trusted-devices` | Revoke all trusted MFA devices of the target user (#9402). |
+| `GET` | `/services/auth/admin/users/{userName}/policy` | Read the user's `accountPolicy` and `mfaEnforcementCohort` (#9400). |
+| `PUT` | `/services/auth/admin/users/{userName}/policy` | Update the user's `accountPolicy` and `mfaEnforcementCohort` (#9400). |
 
 The factor inspector also returns metadata-only trusted-device summaries and a count
 (`trustedDevices` / `trustedDeviceCount`) alongside passkeys and TOTP factors; raw tokens and
@@ -1418,6 +1422,36 @@ After a revocation or reset the target user re-enrolls the factor under **My pro
 (or signs in with a remaining factor). If the revoked/reset factor was the user's only factor and
 MFA is required for their cohort, the account returns to the mandatory-enrollment state at next
 sign-in; administrators who intend a full lockout recovery should still prefer break-glass recovery.
+
+### Per-user account security policy and MFA enforcement cohort (#9400)
+
+The factor inspector also shows and edits the selected user's account security policy
+(`PSX_ACCOUNT_SECURITY.ACCOUNT_POLICY`) and MFA enforcement cohort
+(`MFA_ENFORCEMENT_COHORT`):
+
+- **Account policy** is chosen from a strict allowlist: `INTERACTIVE_MFA_REQUIRED` (default for
+  interactive human accounts), `SSO_EXTERNAL_MFA` (external identity-provider MFA — for example
+  Okta or Entra ID — satisfies the interactive MFA requirement), or `NON_INTERACTIVE_SERVICE`
+  (unattended publishing/integration accounts that bypass interactive MFA). The policy takes
+  effect at the user's next sign-in evaluation; `auth.mfa.mode` and `auth.mfa.requiredCohorts`
+  still apply as documented under **Pilot cohort rollout**.
+- **MFA enforcement cohort** is an optional name used when `auth.mfa.mode=cohort` matches
+  `auth.mfa.requiredCohorts`. It must be 1–64 characters of letters, digits, `.`, `_`, or `-`,
+  starting with a letter or digit (commas, whitespace, and control characters are rejected);
+  leave the field blank to clear it.
+- **Guardrails:** platform system service accounts (`PercussionAdmin`, `rxserver`, `internal`)
+  are shown read-only and must be managed by the platform. Administrators cannot change the
+  policy on their own account through the inspector (self-lockout guardrail — ask another
+  Administrator), and every update requires the **Admin** role plus recent Admin step-up MFA
+  (HTTP `428` otherwise; the panel prompts inline).
+- **Audit:** every successful update writes a `PSSystemAuditLogger` event
+  (`admin_account_policy_update`) recording the acting administrator, target user, new policy,
+  and cohort (when set). The panel requires inline confirmation before the `PUT` is sent and
+  validates the cohort pattern before arming the save.
+- **Read-only / system-account responses:** `GET` and `PUT` return `{ userName, accountPolicy,
+  mfaEnforcementCohort, systemServiceUser }`; `systemServiceUser=true` marks accounts whose policy
+  cannot be edited. Invalid policy or cohort values return `400`, unknown targets `404`, and
+  step-up gaps `428`.
 
 ## Related
 

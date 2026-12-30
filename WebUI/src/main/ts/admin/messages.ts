@@ -313,6 +313,26 @@ export const ADMIN_MSG = {
   AUTH_FACTOR_TRUSTED_REVOKE_ALL_BTN: "perc.ui.profile.modern@Revoke all",
   AUTH_FACTOR_TRUSTED_CONFIRM_REVOKE_ALL:
     "perc.ui.admin.authreadiness@Confirm revoke all",
+  /** Admin per-user account security policy & MFA cohort management (#9400) */
+  AUTH_POLICY_TITLE: "perc.ui.admin.authreadiness@Account security policy",
+  AUTH_POLICY_DESC:
+    "perc.ui.admin.authreadiness@Set the account policy and MFA enforcement cohort for this user. Changes require confirmation, recent step-up verification, and are written to the security audit log.",
+  AUTH_POLICY_ACCOUNT_POLICY_LABEL:
+    "perc.ui.admin.authreadiness@Account policy",
+  AUTH_POLICY_OPT_INTERACTIVE:
+    "perc.ui.admin.authreadiness@Interactive MFA required",
+  AUTH_POLICY_OPT_SSO: "perc.ui.admin.authreadiness@SSO external MFA",
+  AUTH_POLICY_OPT_SERVICE:
+    "perc.ui.admin.authreadiness@Non-interactive service",
+  AUTH_POLICY_COHORT_LABEL:
+    "perc.ui.admin.authreadiness@MFA enforcement cohort",
+  AUTH_POLICY_COHORT_INVALID:
+    "perc.ui.admin.authreadiness@Cohort must be 1-64 characters: letters, digits, \".\", \"_\" or \"-\", starting with a letter or digit.",
+  AUTH_POLICY_SAVE_BTN: "perc.ui.admin.authreadiness@Save policy",
+  AUTH_POLICY_SAVE_CONFIRM: "perc.ui.admin.authreadiness@Confirm save policy",
+  AUTH_POLICY_UPDATED: "perc.ui.admin.authreadiness@Account policy updated.",
+  AUTH_POLICY_SYSTEM_USER:
+    "perc.ui.admin.authreadiness@System service accounts cannot have their account policy changed.",
 
   /** Package Manager tab & grid (#8046 / #8052) */
   TAB_PACKAGES: "perc.ui.admin@Packages",

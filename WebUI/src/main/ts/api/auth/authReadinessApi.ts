@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { del, get, isApiError, post } from "../client";
+import { del, get, isApiError, post, put } from "../client";
 import { PATHS } from "../paths";
 import { isStepUpRequiredError, unwrapMfaActionResult } from "./authMfaApi";
 import type {
@@ -22,6 +22,8 @@ import type {
   AdminRecoveryResponse,
   AdminTotpFactorSummary,
   AdminUserFactorsResponse,
+  AdminUserPolicy,
+  AdminUserPolicyUpdate,
   AuthAccountReadinessItem,
   AuthAccountReadinessSummary,
   AuthCheckStatus,
@@ -42,6 +44,7 @@ export const ADMIN_USER_FACTORS_ROOT = "AdminUserFactorsResponse";
 export const ADMIN_TOTP_FACTOR_ROOT = "AdminTotpFactorSummary";
 export const PASSKEY_SUMMARY_ROOT = "PasskeySummary";
 export const TRUSTED_DEVICE_SUMMARY_ROOT = "TrustedDeviceSummary";
+export const ADMIN_USER_POLICY_ROOT = "AdminUserPolicyResponse";
 
 export class AuthReadinessForbiddenError extends Error {
   readonly status = 403;
@@ -502,6 +505,62 @@ export async function revokeAllAdminUserTrustedDevices(
       PATHS.authAdminUserTrustedDevices(cleanUser),
     );
     return unwrapMfaActionResult(payload);
+  } catch (err) {
+    rethrowStepUpOrForbidden(err);
+  }
+}
+
+export function unwrapAdminUserPolicyResponse(payload: unknown): AdminUserPolicy {
+  const root = asRecord(payload) ?? {};
+  const wrapped = asRecord(
+    root[ADMIN_USER_POLICY_ROOT] ?? root.adminUserPolicyResponse,
+  );
+  const body =
+    wrapped && ("accountPolicy" in wrapped || "userName" in wrapped) ? wrapped : root;
+  return {
+    userName: asString(body.userName),
+    accountPolicy: asString(body.accountPolicy, "INTERACTIVE_MFA_REQUIRED"),
+    mfaEnforcementCohort: asNullableString(body.mfaEnforcementCohort),
+    systemServiceUser: Boolean(body.systemServiceUser),
+  };
+}
+
+export async function fetchAdminUserPolicy(
+  userName: string,
+): Promise<AdminUserPolicy> {
+  const cleanUser = (userName ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  try {
+    const payload = await get<unknown>(PATHS.authAdminUserPolicy(cleanUser));
+    return unwrapAdminUserPolicyResponse(payload);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+export async function updateAdminUserPolicy(
+  userName: string,
+  update: AdminUserPolicyUpdate,
+): Promise<AdminUserPolicy> {
+  const cleanUser = (userName ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  const cleanPolicy = (update?.accountPolicy ?? "").trim();
+  if (!cleanPolicy) {
+    throw new Error("Account policy is required");
+  }
+  const cleanCohort = (update?.mfaEnforcementCohort ?? "").trim();
+  try {
+    const payload = await put<unknown>(PATHS.authAdminUserPolicy(cleanUser), {
+      AdminUserPolicyRequest: {
+        accountPolicy: cleanPolicy,
+        mfaEnforcementCohort: cleanCohort ? cleanCohort : null,
+      },
+    });
+    return unwrapAdminUserPolicyResponse(payload);
   } catch (err) {
     rethrowStepUpOrForbidden(err);
   }
