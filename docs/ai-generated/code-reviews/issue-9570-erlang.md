@@ -1,13 +1,12 @@
 ## Summary
 
-Machine analysis found **1** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
+Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
 
 ## Scope
 
 - Base: origin/main
 - Head: HEAD
-- Files: 8 analyzed
-- In-diff: 1 finding(s); preexisting: 0
+- Files: 9 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -22,13 +21,4 @@ approve
 
 ## Issues
 
-### Issue 1 -- Severity: suggestion
-
-- File: WebUI/src/main/ts/design/PageTemplateLayoutEditor.tsx:496 (in-diff)
-- Rule: `complexity.cognitive`
-- Tool: `arborist-metrics`
-- Description: Function `handleRenameRegion` cognitive=29 (max 20), cyclomatic=20 (max 20)
-- Suggestion: Extract helpers, reduce nesting, use guard clauses (see CODE_STANDARDS).
-- Status: open
-
-> Tip: To suppress false positives, add `// mkd-code-review[<rule_id>] <reason>` (e.g. `// mkd-code-review[paths.hardcoded_sep] web url join`) or `// codeql[<rule_id>] <reason>` on or above the line, or add an entry in `.mkd-code-review.toml`.
+_No issues._

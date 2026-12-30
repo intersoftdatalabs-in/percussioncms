@@ -60,6 +60,7 @@ import {
   canSplitRegion,
   cloneLayout,
   createLayoutHistory,
+  findRegionPathById,
   flattenRegions,
   hasFullInlineWidth,
   hasInlineWidth,
@@ -80,6 +81,7 @@ import {
   removeWidget,
   removeWidgetProperty,
   resolveCanvasSelection,
+  samePath,
   undoLayoutHistory,
   layoutsEqual,
   locateWidget,
@@ -129,15 +131,72 @@ function editorErrMsg(err: unknown, fallback: string): string {
   return fallback;
 }
 
+/**
+ * Own-property record lookup. Region-id-keyed records must not fall
+ * through to {@code Object.prototype}: valid region ids such as
+ * {@code constructor} or {@code toString} would otherwise read inherited
+ * functions instead of {@code undefined} and crash the editor (#9570
+ * review round 2).
+ */
+function ownRecordValue<T>(
+  record: Record<string, T>,
+  key: string,
+): T | undefined {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 /** Record without {@code key} (same reference when the key is absent). */
 function withoutRecordKey<T>(
   record: Record<string, T>,
   key: string,
 ): Record<string, T> {
-  if (!(key in record)) return record;
+  if (!Object.prototype.hasOwnProperty.call(record, key)) return record;
   const next = { ...record };
   delete next[key];
   return next;
+}
+
+/**
+ * Region id occupying the same tree path in {@code nextLayout} as
+ * {@code regionId} held in {@code previousLayout}, or the id unchanged
+ * when it still exists (or no same-path region exists). Used to make
+ * selection/clipboard remaps reversible across undo/redo of a rename:
+ * the path is the stable identity of a region while its id changes.
+ */
+function regionIdAtSamePath(
+  regionId: string | null,
+  previousLayout: PageTemplateLayout,
+  nextLayout: PageTemplateLayout,
+): string | null {
+  if (!regionId) return regionId;
+  if (findRegionPathById(nextLayout.rootRegion, regionId) !== null) {
+    return regionId;
+  }
+  const previousPath = findRegionPathById(previousLayout.rootRegion, regionId);
+  if (previousPath === null) return regionId;
+  const row = flattenRegions(nextLayout.rootRegion).find((candidate) =>
+    samePath(candidate.path, previousPath),
+  );
+  return row ? row.region.regionId : regionId;
+}
+
+/** Canvas selection with its region id remapped by tree path (see above). */
+function remappedCanvasSelectionByPath(
+  selection: LayoutCanvasSelection | null,
+  previousLayout: PageTemplateLayout,
+  nextLayout: PageTemplateLayout,
+): LayoutCanvasSelection | null {
+  if (!selection) return selection;
+  const nextRegionId = regionIdAtSamePath(
+    selection.regionId,
+    previousLayout,
+    nextLayout,
+  );
+  return nextRegionId === selection.regionId
+    ? selection
+    : { ...selection, regionId: nextRegionId as string };
 }
 
 /**
@@ -557,6 +616,35 @@ export function PageTemplateLayoutEditor({
 
   function applyHistory(nextHistory: LayoutHistory): void {
     if (nextHistory === history) return;
+    // Undo/redo must reverse the region-id remaps a rename applied to
+    // selection/clipboard state (#9570 review round 2): remap by tree
+    // path from the outgoing layout to the restored one, so e.g. a
+    // copied widget's source region survives rename -> undo -> paste.
+    if (layout) {
+      const previousLayout = layout;
+      const nextLayout = nextHistory.present;
+      setWidgetClipboard((prev) =>
+        prev
+          ? {
+              ...prev,
+              sourceRegionId: regionIdAtSamePath(
+                prev.sourceRegionId,
+                previousLayout,
+                nextLayout,
+              ) as string,
+            }
+          : prev,
+      );
+      setSelectedRegionId((prev) =>
+        regionIdAtSamePath(prev, previousLayout, nextLayout),
+      );
+      setSelectedCanvas((prev) =>
+        remappedCanvasSelectionByPath(prev, previousLayout, nextLayout),
+      );
+      setHoveredCanvas((prev) =>
+        remappedCanvasSelectionByPath(prev, previousLayout, nextLayout),
+      );
+    }
     setHistory(nextHistory);
     setLayout(nextHistory.present);
     setNotice(null);
@@ -590,7 +678,7 @@ export function PageTemplateLayoutEditor({
     // a path shifts when siblings are reordered/nested/removed, and a
     // path-keyed draft would be inherited by whichever region lands on
     // that path next. The id is stable across structural edits.
-    const newId = (regionIdDrafts[oldId] ?? oldId).trim();
+    const newId = (ownRecordValue(regionIdDrafts, oldId) ?? oldId).trim();
     if (newId === oldId) {
       setRegionRenameErrors((prev) => withoutRecordKey(prev, oldId));
       return;
@@ -608,8 +696,9 @@ export function PageTemplateLayoutEditor({
     setSelectedCanvas((prev) => renameRegionInSelection(prev, oldId, newId));
     setHoveredCanvas((prev) => renameRegionInSelection(prev, oldId, newId));
     setSelectedWidgetByRegion((prev) => {
-      if (!(oldId in prev)) return prev;
-      return { ...withoutRecordKey(prev, oldId), [newId]: prev[oldId] as string };
+      const chosen = ownRecordValue(prev, oldId);
+      if (chosen === undefined) return prev;
+      return { ...withoutRecordKey(prev, oldId), [newId]: chosen };
     });
     setWidgetMoveDestinationByWidget((prev) =>
       remappedWidgetMoveDestinations(prev, oldId, newId),
@@ -1822,11 +1911,13 @@ export function PageTemplateLayoutEditor({
                 hoveredCanvas,
                 regionSel,
               );
-              // Drafts/errors key by region id (see handleRenameRegion).
+              // Drafts/errors key by region id (see handleRenameRegion);
+              // own-property lookups keep prototype-named ids safe.
               const renameDraft =
-                regionIdDrafts[region.regionId] ?? region.regionId;
+                ownRecordValue(regionIdDrafts, region.regionId) ??
+                region.regionId;
               const renameError =
-                regionRenameErrors[region.regionId] ?? null;
+                ownRecordValue(regionRenameErrors, region.regionId) ?? null;
               const previousSibling = previousSiblingRegionPath(
                 layout,
                 row.path,

@@ -430,6 +430,72 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     });
   });
 
+  it("renames a region to a prototype-named id without crashing (#9570 round 2)", async () => {
+    await openEditor();
+
+    // "constructor" is a valid region id (starts with a letter), but a
+    // plain-object draft record lookup must not fall through to
+    // Object.prototype and read the inherited constructor function.
+    fireEvent.change(screen.getByTestId("design-layout-region-rename-input-1"), {
+      target: { value: "constructor" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-rename-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "constructor",
+      );
+    });
+    expect(
+      (screen.getByTestId("design-layout-region-rename-input-1") as HTMLInputElement)
+        .value,
+    ).toBe("constructor");
+
+    fireEvent.click(screen.getByTestId("design-layout-undo"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "content",
+      );
+    });
+  });
+
+  it("pastes a copied widget after rename + undo restores its region (#9570 round 2)", async () => {
+    await openEditor();
+
+    // Copy "Hero" (content widget 0); clipboard + selection point at content.
+    fireEvent.click(screen.getByTestId("design-layout-widget-copy-1-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toContain(
+        "copied",
+      );
+    });
+
+    // Rename content -> mainContent, then undo the rename. Undo must remap
+    // the clipboard source and the selection back to "content" by tree
+    // path, otherwise Ctrl+V has no resolvable paste destination.
+    fireEvent.change(screen.getByTestId("design-layout-region-rename-input-1"), {
+      target: { value: "mainContent" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-rename-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "mainContent",
+      );
+    });
+    fireEvent.click(screen.getByTestId("design-layout-undo"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+        "content",
+      );
+    });
+    expect(screen.queryByTestId("design-layout-widget-1-2")).toBeNull();
+
+    // Ctrl+V with no re-selection: paste resolves to the restored region.
+    fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-widget-1-2")).toBeTruthy();
+    });
+  });
+
   it("moves a widget to another region via the keyboard destination control (#8964 round 3)", async () => {
     await openEditor();
 
