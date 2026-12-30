@@ -98,6 +98,26 @@ export function ssoOidcBackChannelLogoutUrl(providerId: string): string {
 }
 
 /**
+ * OIDC front-channel logout endpoint path (#9563):
+ * {@code /auth/sso/{id}/frontchannel-logout}. Admins register this URL at the IdP as its
+ * front-channel logout URI; the IdP renders it in a browser iframe with {@code iss}/{@code sid}
+ * query parameters (Front-Channel Logout 1.0).
+ */
+export function ssoOidcFrontChannelLogoutPath(providerId: string): string {
+  const encoded = encodeURIComponent(providerId);
+  return withCmsContextPrefix(`/auth/sso/${encoded}/frontchannel-logout`);
+}
+
+/** Absolute front-channel logout URL for display/copy (browser origin + context-prefixed path). */
+export function ssoOidcFrontChannelLogoutUrl(providerId: string): string {
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "";
+  return `${origin}${ssoOidcFrontChannelLogoutPath(providerId)}`;
+}
+
+/**
  * Public SP JWKS endpoint path (#9512): {@code /auth/sso/{id}/jwks}. Served without sign-in
  * (public key material only) so JWKS-URI based IdP registrations can consume it directly for
  * {@code private_key_jwt} client registration.

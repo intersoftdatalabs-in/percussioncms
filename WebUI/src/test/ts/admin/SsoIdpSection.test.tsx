@@ -742,6 +742,9 @@ describe("SsoIdpSection", () => {
     expect(panel.textContent).toContain("JWKS Diagnostics");
     const backChannel = screen.getByTestId("sso-idp-backchannel-url") as HTMLInputElement;
     expect(backChannel.value).toContain("/auth/sso/okta/backchannel-logout");
+    const frontChannel = screen.getByTestId("sso-idp-frontchannel-url") as HTMLInputElement;
+    expect(frontChannel.value).toContain("/auth/sso/okta/frontchannel-logout");
+    expect(panel.textContent).toContain("Front-channel logout endpoint");
     const details = await screen.findByTestId("sso-idp-jwks-details");
     expect(details.textContent).toContain("Cached signing keys (kid)");
     expect(screen.getByTestId("sso-idp-jwks-kids").textContent).toContain("kid-1");
@@ -777,6 +780,34 @@ describe("SsoIdpSection", () => {
       expect(screen.getByTestId("sso-idp-backchannel-copy").textContent).toContain(
         "Copied",
       ),
+    );
+  });
+
+  it("copies the front-channel logout endpoint URL to the clipboard (#9563)", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-jwks-okta"));
+    await screen.findByTestId("sso-idp-jwks-details");
+
+    fireEvent.click(screen.getByTestId("sso-idp-frontchannel-copy"));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(String(writeText.mock.calls[0][0])).toContain(
+      "/auth/sso/okta/frontchannel-logout",
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-frontchannel-copy").textContent).toContain(
+        "Copied",
+      ),
+    );
+    // The back-channel copy state stays independent.
+    expect(screen.getByTestId("sso-idp-backchannel-copy").textContent).toContain("Copy");
+    expect(screen.getByTestId("sso-idp-backchannel-copy").textContent).not.toContain(
+      "Copied",
     );
   });
 
@@ -953,6 +984,13 @@ describe("SsoIdpSection", () => {
 
     expect(screen.getByTestId("sso-idp-backchannel-copy").textContent).toContain("Copy");
     expect(screen.getByTestId("sso-idp-backchannel-copy").textContent).not.toContain("Copied");
+
+    fireEvent.click(screen.getByTestId("sso-idp-frontchannel-copy"));
+
+    expect(screen.getByTestId("sso-idp-frontchannel-copy").textContent).toContain("Copy");
+    expect(screen.getByTestId("sso-idp-frontchannel-copy").textContent).not.toContain(
+      "Copied",
+    );
   });
   function sampleSamlConfig(): SsoIdpConfig {
     return {

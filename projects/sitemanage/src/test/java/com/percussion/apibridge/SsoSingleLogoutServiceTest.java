@@ -1088,6 +1088,70 @@ class SsoSingleLogoutServiceTest {
     assertTrue(service.verifyOidcBackChannelLogout("corp", "  ").isEmpty());
   }
 
+  // ------------------------------------------------- OIDC front-channel logout (#9563)
+
+  @Test
+  void frontChannelLogoutAcceptsMatchingIssuerAndSid() {
+    saveOidc("corp", "https://idp.example.com", null);
+
+    Optional<PSSsoOidcLogoutToken> verified =
+        service.verifyOidcFrontChannelLogout("corp", "https://idp.example.com", "sid-1");
+
+    assertTrue(verified.isPresent());
+    assertEquals("corp", verified.get().providerId());
+    assertNull(verified.get().subject(), "front-channel notifications carry no sub");
+    assertEquals("sid-1", verified.get().sessionId());
+    // Trailing-slash normalization matches the back-channel issuer comparison.
+    assertTrue(
+        service
+            .verifyOidcFrontChannelLogout("corp", "https://idp.example.com/", "sid-1")
+            .isPresent());
+  }
+
+  @Test
+  void frontChannelLogoutRejectsMismatchedUnknownDisabledAndNonOidc() {
+    saveOidc("corp", "https://idp.example.com", null);
+    SsoIdpConfig disabled = new SsoIdpConfig();
+    disabled.setType(SsoProviderType.OIDC);
+    disabled.setEnabled(false);
+    disabled.setIssuer("https://idp.example.com");
+    disabled.setClientId("cms");
+    disabled.setClientSecret("secret");
+    adaptor.saveConfig("disabled", disabled);
+    saveSaml("corp-saml", "https://idp.example.com/saml/slo");
+
+    assertTrue(
+        service
+            .verifyOidcFrontChannelLogout("corp", "https://evil.example.com", "sid-1")
+            .isEmpty(),
+        "mismatched iss must be rejected");
+    assertTrue(
+        service
+            .verifyOidcFrontChannelLogout("corp", "https://idp.example.com.evil.com", "sid-1")
+            .isEmpty(),
+        "look-alike iss host must be rejected");
+    assertTrue(service.verifyOidcFrontChannelLogout("missing", "https://idp.example.com", "sid-1").isEmpty());
+    assertTrue(
+        service
+            .verifyOidcFrontChannelLogout("disabled", "https://idp.example.com", "sid-1")
+            .isEmpty(),
+        "disabled provider must be rejected");
+    assertTrue(
+        service
+            .verifyOidcFrontChannelLogout("corp-saml", "https://idp.example.com", "sid-1")
+            .isEmpty(),
+        "non-OIDC provider must be rejected");
+    assertTrue(service.verifyOidcFrontChannelLogout("corp", "  ", "sid-1").isEmpty());
+    assertTrue(service.verifyOidcFrontChannelLogout("corp", "https://idp.example.com", "  ").isEmpty());
+    assertTrue(service.verifyOidcFrontChannelLogout("corp", null, "sid-1").isEmpty());
+    assertTrue(service.verifyOidcFrontChannelLogout("corp", "https://idp.example.com", null).isEmpty());
+    assertTrue(
+        service
+            .verifyOidcFrontChannelLogout("corp", "https://idp.example.com", "x".repeat(257))
+            .isEmpty(),
+        "oversized sid must be rejected");
+  }
+
   /** Mutable UTC clock for deterministic back-channel replay/issue-time checks. */
   private static final class MutableClock extends Clock {
     private Instant now;

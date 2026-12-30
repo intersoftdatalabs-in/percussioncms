@@ -1047,7 +1047,8 @@ restarts, and a logout processed on one node is enforced on the others:
   session key — OIDC `sid` / SAML SessionIndex — plus the CMS user name; raw subject/session-key
   values are never stored). Rows are removed when the HTTP session ends, expire after 24 hours as
   a crash backstop, and at most 10,000 live rows per protocol are retained (oldest evicted first).
-  When an IdP-verified OIDC back-channel logout or SAML single-logout request is processed, the
+  When an IdP-verified OIDC back-channel logout, a validated OIDC front-channel logout
+notification, or a SAML single-logout request is processed, the
   receiving node records a **revocation tombstone** for that provider/subject/session-key identity
   (retained for the 10-minute pending-login lifetime plus 5 minutes, at most 10,000 live
   tombstones per protocol, expired rows pruned on write). Enforcement is then threefold: (1) the
@@ -1166,14 +1167,46 @@ invalid signature, wrong issuer/audience, missing `events`, nonce present, or re
 returns HTTP `400` and has **no** session side effects. `GET` on the endpoint returns HTTP `405`.
 
 Admins can inspect OIDC signing-key state from **Admin → SSO Providers → JWKS Diagnostics** on an
-OIDC provider row. The panel shows the provider's back-channel logout endpoint URL with a Copy
-button, the cached signing key ids (`kid`), the last fetch time, the next scheduled refresh, and
+OIDC provider row. The panel shows the provider's back-channel and front-channel logout endpoint
+URLs, each with a Copy button, the cached signing key ids (`kid`), the last fetch time, the next
+scheduled refresh, and
 the last JWKS fetch or token-signature error. **Refresh JWKS** performs an SSRF-safe manual
 refresh: the server re-fetches only the stored provider's issuer-origin-validated JWKS URI
 (redirects never followed, bounded timeouts and response size, no credentials sent, no response
 body echoed). The JWKS cache refreshes automatically every five minutes and once immediately when
 a token carries a newly rotated signing key; the last good key set keeps serving if a refresh
 fails.
+
+### OIDC front-channel logout
+
+OIDC providers that use browser-based logout notifications can instead (or additionally) use
+**OpenID Connect Front-Channel Logout 1.0**. Register this CMS's endpoint URL at the IdP as its
+front-channel logout URI (the copyable URL is shown, alongside the back-channel URL, in **Admin →
+SSO Providers → JWKS Diagnostics** on the OIDC provider row):
+
+```text
+GET /auth/sso/{providerId}/frontchannel-logout
+```
+
+When the user signs out at the IdP, the IdP renders this URL in a hidden iframe in the browser
+with two query parameters: `iss` (the IdP issuer identifier, required) and `sid` (the IdP session
+identifier for the session being ended). The server accepts the notification only when the
+provider is an enabled OIDC provider and `iss` matches the provider's configured Issuer URL; it
+then terminates the CMS sessions registered for that provider and `sid` and bumps the
+`SESSION_VERSION` of every resolved CMS user — including users whose sessions were registered on
+other nodes — and records a revocation so a delayed sign-in callback for the ended session cannot
+recreate it. A valid notification for a `sid` with no matching live session (for example, one
+already ended by back-channel logout) still answers HTTP `200` as a no-op. The success response
+is a minimal, non-cached page (`Cache-Control: no-store`) designed to load inside the IdP's
+iframe; no CMS session is created or exposed by the request. A mismatched `iss`, a disabled or
+unknown provider, or missing/invalid parameters return HTTP `400` with no session side effects,
+and `POST` on the endpoint returns HTTP `405`.
+
+Front-channel notifications are unsigned by design: the `iss`/`sid` query is the entire
+notification, so the server only ever acts on sessions registered for the exact `sid` supplied
+and never resolves users by subject. Treat the `sid` as a confidential, opaque session
+identifier, and prefer back-channel logout (signed `logout_token`) where your IdP supports it;
+front-channel logout complements it for IdPs that notify relying parties through the browser.
 
 ## SCIM 2.0 provisioning (`/services/scim/v2/*`)
 

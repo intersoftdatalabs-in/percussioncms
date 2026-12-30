@@ -121,6 +121,28 @@ public interface IPSSsoSingleLogoutService {
   default void releaseOidcBackChannelLogoutReplay(String providerId, String logoutToken) {}
 
   /**
+   * Verify an OpenID Connect Front-Channel Logout 1.0 notification (#9563, parent #8977 Track A)
+   * before terminating matching CMS sessions. Unlike back-channel logout there is no signed token:
+   * the IdP renders the RP's front-channel logout_uri in a browser iframe as a GET carrying the
+   * {@code iss} and {@code sid} query parameters (Front-Channel Logout 1.0 section 3). The {@code
+   * iss} must match the provider's configured issuer and the {@code sid} must be a non-blank,
+   * length-bounded IdP session id; the provider must exist, be enabled, and be OIDC. Every
+   * rejection — unknown/disabled/non-OIDC provider, mismatched issuer, missing/oversized {@code
+   * sid} — yields {@link Optional#empty()} and must have no session side effects. Callers match
+   * sessions strictly by provider + {@code sid}: a front-channel notification carries no {@code
+   * sub}, so no account-link resolution may widen its scope.
+   *
+   * @param providerId provider id from the front-channel logout endpoint path
+   * @param issuer {@code iss} query parameter supplied by the IdP
+   * @param sessionId {@code sid} query parameter supplied by the IdP
+   * @return verified logout identity (session id only, subject {@code null}), or empty when invalid
+   */
+  default Optional<PSSsoOidcLogoutToken> verifyOidcFrontChannelLogout(
+      String providerId, String issuer, String sessionId) {
+    return Optional.empty();
+  }
+
+  /**
    * Verify an IdP {@code LogoutResponse} returned to this SP's SLO endpoint after SP-initiated
    * logout (#9193). POST-binding responses must carry a valid XML signature against a trusted IdP
    * certificate (any effective rollover certificate); redirect-binding responses must carry a

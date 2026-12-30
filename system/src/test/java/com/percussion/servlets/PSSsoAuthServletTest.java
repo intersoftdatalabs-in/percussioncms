@@ -1243,6 +1243,202 @@ class PSSsoAuthServletTest {
     verify(slo, never()).releaseOidcBackChannelLogoutReplay(anyString(), anyString());
   }
 
+  // ------------------------------------------------ OIDC front-channel logout (#9563)
+
+  @Test
+  void frontChannelLogoutValidIssAndSidBumpsAndTerminatesOnlyMatchingSession() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcFrontChannelLogout("corp", "https://idp.example.com", "sid-1"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", null, "sid-1")));
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+    MockHttpSession matching = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(matching, "corp", "sub-1", "sid-1", "reg-user");
+    MockHttpSession otherSession = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(otherSession, "corp", "sub-2", "sid-2", "other-user");
+
+    MockHttpServletRequest req = request("/corp/frontchannel-logout");
+    req.setParameter("iss", "https://idp.example.com");
+    req.setParameter("sid", "sid-1");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doGet(req, res);
+
+    assertEquals(200, res.getStatus());
+    assertEquals("no-store", res.getHeader("Cache-Control"));
+    assertEquals(List.of("reg-user"), bumped);
+    assertTrue(matching.isInvalid(), "matching registered session must be invalidated");
+    assertFalse(otherSession.isInvalid(), "non-matching session must survive");
+    assertNull(req.getSession(false), "front-channel logout must not create a session");
+    assertFalse(
+        res.getContentAsString().contains("sid-1"),
+        "front-channel response must not echo request data");
+  }
+
+  @Test
+  void frontChannelLogoutMismatchedIssuerReturns400WithNoSessionSideEffects() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcFrontChannelLogout(eq("corp"), anyString(), eq("sid-1")))
+        .thenReturn(Optional.empty());
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+    MockHttpSession registered = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(registered, "corp", "sub-1", "sid-1", "reg-user");
+
+    MockHttpServletRequest req = request("/corp/frontchannel-logout");
+    req.setParameter("iss", "https://evil.example.com");
+    req.setParameter("sid", "sid-1");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doGet(req, res);
+
+    assertEquals(400, res.getStatus());
+    assertTrue(
+        res.getHeader("Cache-Control").contains("no-store"),
+        "rejections must stay non-cached");
+    assertTrue(bumped.isEmpty(), "mismatched iss must not bump SESSION_VERSION");
+    assertFalse(registered.isInvalid(), "mismatched iss must not invalidate sessions");
+  }
+
+  @Test
+  void frontChannelLogoutUnknownSidIsIdempotent200WithNoSideEffects() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcFrontChannelLogout("corp", "https://idp.example.com", "sid-unknown"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", null, "sid-unknown")));
+    List<String> bumped = new ArrayList<>();
+    servlet.setSessionVersionBumper(bumped::add);
+    MockHttpSession registered = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(registered, "corp", "sub-1", "sid-1", "reg-user");
+
+    MockHttpServletRequest req = request("/corp/frontchannel-logout");
+    req.setParameter("iss", "https://idp.example.com");
+    req.setParameter("sid", "sid-unknown");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doGet(req, res);
+
+    assertEquals(200, res.getStatus(), "already-gone sessions must answer the iframe with 200");
+    assertEquals("no-store", res.getHeader("Cache-Control"));
+    assertTrue(bumped.isEmpty(), "unknown sid must not bump any user");
+    assertFalse(registered.isInvalid(), "unknown sid must not invalidate other sessions");
+    assertNull(req.getSession(false), "front-channel logout must not create a session");
+  }
+
+  @Test
+  void frontChannelLogoutMissingParamsReturns400AndSkipsVerification() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+
+    MockHttpServletRequest noIss = request("/corp/frontchannel-logout");
+    noIss.setParameter("sid", "sid-1");
+    MockHttpServletResponse noIssRes = new MockHttpServletResponse();
+    servlet.doGet(noIss, noIssRes);
+    assertEquals(400, noIssRes.getStatus());
+
+    MockHttpServletRequest noSid = request("/corp/frontchannel-logout");
+    noSid.setParameter("iss", "https://idp.example.com");
+    MockHttpServletResponse noSidRes = new MockHttpServletResponse();
+    servlet.doGet(noSid, noSidRes);
+    assertEquals(400, noSidRes.getStatus());
+
+    MockHttpServletRequest blankSid = request("/corp/frontchannel-logout");
+    blankSid.setParameter("iss", "https://idp.example.com");
+    blankSid.setParameter("sid", "   ");
+    MockHttpServletResponse blankSidRes = new MockHttpServletResponse();
+    servlet.doGet(blankSid, blankSidRes);
+    assertEquals(400, blankSidRes.getStatus());
+
+    verify(slo, never()).verifyOidcFrontChannelLogout(anyString(), anyString(), anyString());
+  }
+
+  @Test
+  void frontChannelLogoutPostIsMethodNotAllowedAndMalformedProviderIsNotFound() throws Exception {
+    MockHttpServletRequest postReq = postRequest("/corp/frontchannel-logout");
+    MockHttpServletResponse postRes = new MockHttpServletResponse();
+    servlet.doPost(postReq, postRes);
+    assertEquals(405, postRes.getStatus());
+    assertEquals("GET", postRes.getHeader("Allow"));
+
+    MockHttpServletRequest badProvider = request("/9corp/frontchannel-logout");
+    badProvider.setParameter("iss", "https://idp.example.com");
+    badProvider.setParameter("sid", "sid-1");
+    MockHttpServletResponse badRes = new MockHttpServletResponse();
+    servlet.doGet(badProvider, badRes);
+    assertEquals(404, badRes.getStatus());
+  }
+
+  @Test
+  void frontChannelLogoutSidOnlyBumpsUserRegisteredOnAnotherNode() throws Exception {
+    // #9534 cross-node shape: shared registration row only (no local HttpSession); the sid
+    // alone must resolve the CMS user for the SESSION_VERSION bump and leave a tombstone.
+    com.percussion.services.auth.sso.IPSSsoStateStore shared =
+        new com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore();
+    PSSsoOidcSessionRegistry.setStateStoreForTest(shared);
+    try {
+      long now = System.currentTimeMillis();
+      shared.recordSessionRegistration(
+          "node-b-reg",
+          com.percussion.services.auth.sso.IPSSsoStateStore.SessionProtocol.OIDC,
+          "corp",
+          "sub-b",
+          "sid-b",
+          "bob",
+          now,
+          now + com.percussion.services.auth.sso.IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS);
+
+      IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+      servlet.setSingleLogoutService(slo);
+      when(slo.verifyOidcFrontChannelLogout("corp", "https://idp.example.com", "sid-b"))
+          .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", null, "sid-b")));
+      List<String> bumped = new ArrayList<>();
+      servlet.setSessionVersionBumper(bumped::add);
+
+      MockHttpServletRequest req = request("/corp/frontchannel-logout");
+      req.setParameter("iss", "https://idp.example.com");
+      req.setParameter("sid", "sid-b");
+      MockHttpServletResponse res = new MockHttpServletResponse();
+      servlet.doGet(req, res);
+
+      assertEquals(200, res.getStatus());
+      assertTrue(
+          bumped.contains("bob"), "cross-node registered user must be bumped: " + bumped);
+      assertTrue(
+          shared.isSessionRevoked(
+              com.percussion.services.auth.sso.IPSSsoStateStore.SessionProtocol.OIDC,
+              "corp",
+              "any-sub",
+              "sid-b",
+              now - 1_000L,
+              System.currentTimeMillis()),
+          "verified front-channel logout must leave a shared tombstone");
+    } finally {
+      PSSsoOidcSessionRegistry.clear();
+    }
+  }
+
+  @Test
+  void frontChannelLogoutBumpFailureReturns500WithoutTerminatingSession() throws Exception {
+    IPSSsoSingleLogoutService slo = mock(IPSSsoSingleLogoutService.class);
+    servlet.setSingleLogoutService(slo);
+    when(slo.verifyOidcFrontChannelLogout("corp", "https://idp.example.com", "sid-1"))
+        .thenReturn(Optional.of(new PSSsoOidcLogoutToken("corp", null, "sid-1")));
+    servlet.setSessionVersionBumper(
+        userName -> {
+          throw new IllegalStateException("database unavailable");
+        });
+    MockHttpSession registered = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(registered, "corp", "sub-1", "sid-1", "reg-user");
+
+    MockHttpServletRequest req = request("/corp/frontchannel-logout");
+    req.setParameter("iss", "https://idp.example.com");
+    req.setParameter("sid", "sid-1");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doGet(req, res);
+
+    assertEquals(500, res.getStatus(), "failed invalidation must surface as a server error");
+    assertFalse(registered.isInvalid(), "failed bump must not claim session termination");
+  }
+
   @Test
   void callbackAbortsWhenBackChannelLogoutLandsDuringPolicyEvaluation() throws Exception {
     when(service.completeLogin(anyString(), anyString(), any()))
