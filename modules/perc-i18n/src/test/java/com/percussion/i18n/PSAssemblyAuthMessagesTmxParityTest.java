@@ -53,7 +53,8 @@ import org.xml.sax.InputSource;
  * the 18 unified-session assembly keys from #9014, taking the assembly count to 139, and #9048
  * backfilled the 25 #8967 layout/style/region override keys, taking it to 164; #8969 added the
  * 23 widget-asset scope keys, taking it to 187; #9244 added the 2 live-preview viewport
- * undo/redo aria keys, taking it to 196, and #9266 raises the pin to match). This test pins the
+ * undo/redo aria keys, taking it to 196, and #9266 raises the pin to match; #9577 cataloged the
+ * #9554 review-revert-unavailable key, taking it to 208). This test pins the
  * #8833 backfill: every TU in scope must ship a non-blank segment for {@code en-us} and for each
  * of the 21 ship-matrix non-en locales (same {@code REQUIRED_NON_EN_LOCALES} contract as {@code
  * PSDesignMessagesTmxParityTest}), with message placeholders ({@code {0}}, {@code {1}})
@@ -101,12 +102,12 @@ public class PSAssemblyAuthMessagesTmxParityTest {
         segsByTuid.keySet().stream().filter(t -> t.startsWith(ASSEMBLY_PREFIX)).count();
     long authCount = segsByTuid.keySet().stream().filter(t -> t.startsWith(AUTH_PREFIX)).count();
     assertEquals(
-        207,
+        208,
         assemblyCount,
         "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197/#9244 scope; 187 -> 194"
             + " with #9197 widget-asset binary keys, 196 with #9244 viewport undo/redo keys,"
             + " 202 with #9370 widget duplicate/move keys, 207 with #9488 widget inspector"
-            + " validation keys)");
+            + " validation keys, 208 with #9577 review-revert-unavailable key)");
     assertEquals(
         81,
         authCount,
