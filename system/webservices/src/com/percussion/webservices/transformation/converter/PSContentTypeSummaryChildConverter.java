@@ -53,8 +53,12 @@ public class PSContentTypeSummaryChildConverter extends PSConverter
          PSContentTypeSummaryChild dest = new PSContentTypeSummaryChild();
          dest.setName(orig.getName());
 
+         // The JAXB ChildField is a wrapper holding the field descriptions,
+         // not the list itself (issue #9594); unwrap it before converting.
+         List<com.percussion.webservices.content.PSFieldDescription> fieldDescriptions =
+            orig.getChildField() == null ? null : orig.getChildField().getPSFieldDescription();
          Converter converter = factory.getConverter(List.class);
-         List<PSFieldDescription> target = (List<PSFieldDescription>) converter.convert(List.class, orig.getChildField());
+         List<PSFieldDescription> target = (List<PSFieldDescription>) converter.convert(List.class, fieldDescriptions);
 
          dest.setChildFields(target);
          return dest;

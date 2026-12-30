@@ -1853,9 +1853,10 @@ public class ContentSOAPImpl extends PSBaseSOAPImpl implements Content {
             newTranslationsRequest.getIds().getId().stream().map(id -> PSGuidUtils.makeGuid(id.longValue(), PSTypeEnum.ITEM)).toList();
 
          List<com.percussion.services.content.data.PSAutoTranslation> autoTranslations = null;
-         if (newTranslationsRequest.getAutoTranslations() != null)
+         var autoTranslationsElement = newTranslationsRequest.getAutoTranslations();
+         if (autoTranslationsElement != null && autoTranslationsElement.getValue() != null)
             autoTranslations = (List<com.percussion.services.content.data.PSAutoTranslation>) convert(List.class,
-               newTranslationsRequest.getAutoTranslations());
+               autoTranslationsElement.getValue().getPSAutoTranslation());
 
          String relationshipType = newTranslationsRequest.getType();
 
