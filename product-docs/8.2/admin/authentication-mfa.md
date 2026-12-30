@@ -1036,8 +1036,9 @@ restarts, and a logout processed on one node is enforced on the others:
   `state` value: the callback must present the matching cookie for the state, proving it comes
   from the browser that started the handshake (login-CSRF defense) without storing pending state
   in the HTTP session, so no session affinity is needed for the handshake. At most 8 pending
-  handshake cookies are kept per browser (the oldest is cleared when another login starts) and a
-  handshake's cookie is deleted when its callback consumes the state. The PKCE verifier is a
+  handshake cookies are kept per browser (an existing cookie is cleared when another login starts
+  at the bound) and a handshake's cookie is deleted when its callback consumes the state. The PKCE
+  verifier is a
   short-lived, single-use secret stored only in this table, never logged, and the table must be
   protected by the same database access controls as the CMS credential tables.
 - **SSO session registrations and revocation tombstones** (`PSX_SSO_SESSION_REGISTRATION`,
