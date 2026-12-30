@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, one-click reset to the shipped default (#9481), durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399), plus the read-only DTS service-webapp properties (perc-context.properties per service, perc-form-processor.properties, perc-email.properties, perc-membership-services.properties, cacheManage.properties, perc-metadata-services.properties, perc-polls-services.properties) and CMS secure-webapp conf/perc properties (perc-email.properties, perc-encryption.properties, perc-secured-sections.properties), with ENC(...)/password/secret values always masked (#9480)
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, one-click reset to the shipped default (#9481), bulk reset with multi-select and dry-run preview (#9655), durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399), plus the read-only DTS service-webapp properties (perc-context.properties per service, perc-form-processor.properties, perc-email.properties, perc-membership-services.properties, cacheManage.properties, perc-metadata-services.properties, perc-polls-services.properties) and CMS secure-webapp conf/perc properties (perc-email.properties, perc-encryption.properties, perc-secured-sections.properties), with ENC(...)/password/secret values always masked (#9480)
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -268,6 +268,28 @@ In the detail panel, set **New value** and choose **Save**:
   that would violate a cross-key rule (for example restoring the `*`
   `allowedOrigins` default while `allowCredentials` is `true`) is rejected
   with HTTP 400 and writes nothing.
+- **Bulk reset selected (#9655)** clears configuration drift across several
+  modified writable keys in one pass. Select the checkboxes on modified
+  writable rows (read-only and unmodified rows cannot be selected) or use the
+  header **select all visible** checkbox, then choose **Reset selected (N)** in
+  the toolbar. An in-app preview panel opens with a server-side dry run — one
+  row per selected key showing the current value, shipped default, status
+  (`CHANGED` / `UNCHANGED` / `UNKNOWN_KEY` / `READ_ONLY` / `INVALID`),
+  restart-required flag, and validation error — and no file is touched.
+  Unknown keys, read-only discovery keys, and resets that would violate a
+  cross-key rule (for example restoring `allowedOrigins=*` while
+  `allowCredentials` stays `true`) are reported per row and block the apply.
+  When every row is valid, choose **Apply bulk reset** and confirm in the
+  in-app dialog (no native browser confirm): the server backs up each touched
+  source file once, writes all resets atomically (rolling back prior files if a
+  write fails), audits each reset key with action `RESET` and masked values,
+  flags restart-required keys *Pending restart*, and refreshes the catalog,
+  facets, and pending-restart banner. Cancelling the preview or confirmation
+  writes nothing. Programmatic callers use `POST /services/configcatalog/reset-bulk`
+  (Admin only; non-Admins receive HTTP 403) with a JSON body
+  `{ "keys": ["bindPort", ...], "dryRun": true }` — `dryRun` defaults to `true`
+  (preview only); `dryRun=false` rejects any blocked batch with HTTP 400 and
+  writes nothing.
 - After editing a *Restart required* key, the screen shows a
   **Restart required** banner listing the pending keys and marks those rows
   *Pending restart* until the CMS is restarted. Live-reload edits apply

@@ -1155,4 +1155,82 @@ public class ConfigurationCatalogResourceTest {
         assertThrows(WebApplicationException.class, () -> unconfigured.getFacets());
     assertEquals(503, ex.getResponse().getStatus());
   }
+
+  @Test
+  public void resetBulkDelegatesRequestAndNormalizesNullCollections() {
+    ConfigurationCatalogBulkResetRequest request =
+        new ConfigurationCatalogBulkResetRequest(List.of("bindPort", "responseCloseDelay"), true);
+    ConfigurationCatalogBulkResetResult stub = new ConfigurationCatalogBulkResetResult();
+    stub.setDryRun(true);
+    stub.setApplied(false);
+    stub.setRows(null);
+    stub.setRestartRequiredKeys(null);
+    stub.setBackupFileNames(null);
+    when(adaptor.resetEntries(request)).thenReturn(stub);
+
+    ConfigurationCatalogBulkResetResult out = resource.resetBulkEntries(request);
+
+    assertTrue(out.getRows().isEmpty());
+    assertTrue(out.getRestartRequiredKeys().isEmpty());
+    assertTrue(out.getBackupFileNames().isEmpty());
+    verify(adaptor).resetEntries(request);
+  }
+
+  @Test
+  public void resetBulkInvalidRequestIs400() {
+    ConfigurationCatalogBulkResetRequest request =
+        new ConfigurationCatalogBulkResetRequest(List.of(), true);
+    when(adaptor.resetEntries(request))
+        .thenThrow(new IllegalArgumentException("At least one configuration key is required"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.resetBulkEntries(request));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void resetBulkForbiddenIs403() {
+    ConfigurationCatalogBulkResetRequest request =
+        new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), true);
+    when(adaptor.resetEntries(request))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.resetBulkEntries(request));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void resetBulkNullResultIs500() {
+    ConfigurationCatalogBulkResetRequest request =
+        new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), true);
+    when(adaptor.resetEntries(request)).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.resetBulkEntries(request));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void resetBulkUnexpectedFailureIs500() {
+    ConfigurationCatalogBulkResetRequest request =
+        new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), true);
+    when(adaptor.resetEntries(request)).thenThrow(new IllegalStateException("boom"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.resetBulkEntries(request));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void resetBulkWithoutAdaptorIs503() {
+    ConfigurationCatalogResource unconfigured = new ConfigurationCatalogResource();
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                unconfigured.resetBulkEntries(
+                    new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), true)));
+    assertEquals(503, ex.getResponse().getStatus());
+  }
 }

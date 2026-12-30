@@ -911,6 +911,26 @@ export const ADMIN_MSG = {
   CONFIG_RESET_OK: "perc.ui.admin.configcatalog@Reset to the shipped default value.",
   CONFIG_RESET_CONFIRM:
     "perc.ui.admin.configcatalog@Reset '{0}' to its shipped default value? The current file is backed up first, so this reset can be rolled back.",
+  // Bulk reset-to-default with dry-run preview and explicit apply (#9655).
+  CONFIG_BULK_RESET_SELECTED: "perc.ui.admin.configcatalog@Reset selected ({0})",
+  CONFIG_BULK_SELECT_ALL: "perc.ui.admin.configcatalog@Select all modified writable entries",
+  CONFIG_BULK_SELECT_KEY: "perc.ui.admin.configcatalog@Select {0} for bulk reset",
+  CONFIG_BULK_RESET_TITLE: "perc.ui.admin.configcatalog@Bulk reset to default",
+  CONFIG_BULK_RESET_HINT:
+    "perc.ui.admin.configcatalog@Preview the current-to-default diffs for the selected keys before resetting. Apply backs up each touched source file and records a RESET audit entry per key.",
+  CONFIG_BULK_RESET_LOADING: "perc.ui.admin.configcatalog@Loading bulk reset preview...",
+  CONFIG_BULK_RESET_SUMMARY:
+    "perc.ui.admin.configcatalog@Bulk reset preview: {0} to reset, {1} unchanged, {2} invalid",
+  CONFIG_BULK_RESET_APPLY: "perc.ui.admin.configcatalog@Apply bulk reset",
+  CONFIG_BULK_RESET_APPLYING: "perc.ui.admin.configcatalog@Applying bulk reset...",
+  CONFIG_BULK_RESET_CONFIRM:
+    "perc.ui.admin.configcatalog@Reset {0} selected keys to their shipped defaults? Each touched source file is backed up first, so the reset can be rolled back.",
+  CONFIG_BULK_RESET_APPLIED:
+    "perc.ui.admin.configcatalog@Bulk reset applied ({0} keys reset).",
+  CONFIG_BULK_RESET_ERROR: "perc.ui.admin.configcatalog@Bulk reset failed.",
+  CONFIG_BULK_RESET_CLOSE: "perc.ui.admin.configcatalog@Close bulk reset",
+  CONFIG_BULK_RESET_BLOCKED:
+    "perc.ui.admin.configcatalog@Bulk reset is blocked while any selected key is invalid, read-only, or unknown.",
   CONFIG_EDIT_FORBIDDEN:
     "perc.ui.admin.configcatalog@Admin role is required to change server configuration.",
   CONFIG_SECRET_KEEP_HINT:

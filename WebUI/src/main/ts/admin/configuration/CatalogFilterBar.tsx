@@ -43,6 +43,9 @@ export interface CatalogFilterBarProps {
   sourceFileOptions: string[];
   loading: boolean;
   exporting: boolean;
+  selectedCount: number;
+  bulkResetOpen: boolean;
+  bulkResetBusy: boolean;
   exportFormat: ConfigurationCatalogExportFormat;
   /** Caller is read-only (Designer, facets.canEdit=false, #9653): hide Admin-only actions. */
   readOnly?: boolean;
@@ -50,6 +53,7 @@ export interface CatalogFilterBarProps {
   auditOpen: boolean;
   importButtonRef: React.RefObject<HTMLButtonElement | null>;
   auditButtonRef: React.RefObject<HTMLButtonElement | null>;
+  bulkResetButtonRef: React.RefObject<HTMLButtonElement | null>;
   onQueryChange: (value: string) => void;
   onCategoryChange: (value: string) => void;
   onSourceFileChange: (value: string) => void;
@@ -61,6 +65,7 @@ export interface CatalogFilterBarProps {
   onSearchSubmit: () => void;
   onExportFormatChange: (value: ConfigurationCatalogExportFormat) => void;
   onExport: () => void;
+  onOpenBulkReset: () => void;
   onToggleImport: () => void;
   onToggleAudit: () => void;
 }
@@ -94,12 +99,16 @@ export function CatalogFilterBar({
   sourceFileOptions,
   loading,
   exporting,
+  selectedCount,
+  bulkResetOpen,
+  bulkResetBusy,
   exportFormat,
   readOnly = false,
   importOpen,
   auditOpen,
   importButtonRef,
   auditButtonRef,
+  bulkResetButtonRef,
   onQueryChange,
   onCategoryChange,
   onSourceFileChange,
@@ -111,6 +120,7 @@ export function CatalogFilterBar({
   onSearchSubmit,
   onExportFormatChange,
   onExport,
+  onOpenBulkReset,
   onToggleImport,
   onToggleAudit,
 }: CatalogFilterBarProps): React.ReactElement {
@@ -297,6 +307,21 @@ export function CatalogFilterBar({
       >
         {message(ADMIN_MSG.CONFIG_REFRESH)}
       </button>
+      {/* Bulk reset is Admin-only (#9655): hidden for read-only Designer callers (#9653),
+          mirroring the Import/Audit buttons below. */}
+      {!readOnly && (
+        <button
+          type="button"
+          data-testid="config-bulk-reset-button"
+          ref={bulkResetButtonRef}
+          style={buttonStyle}
+          aria-expanded={bulkResetOpen}
+          disabled={selectedCount === 0 || bulkResetBusy}
+          onClick={onOpenBulkReset}
+        >
+          {message(ADMIN_MSG.CONFIG_BULK_RESET_SELECTED, [String(selectedCount)])}
+        </button>
+      )}
       <div>
         <label htmlFor="perc-config-export-format" style={{ display: "block", fontSize: 12 }}>
           {message(ADMIN_MSG.CONFIG_EXPORT_FORMAT_LABEL)}

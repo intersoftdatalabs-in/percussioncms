@@ -117,6 +117,38 @@ export type ConfigurationCatalogImportRow = {
   validationError?: string;
 };
 
+/** Bulk reset row statuses emitted by {@code POST /configcatalog/reset-bulk} (#9655). */
+export const CONFIG_CATALOG_BULK_RESET_STATUS_CHANGED = "CHANGED";
+export const CONFIG_CATALOG_BULK_RESET_STATUS_UNCHANGED = "UNCHANGED";
+export const CONFIG_CATALOG_BULK_RESET_STATUS_UNKNOWN_KEY = "UNKNOWN_KEY";
+export const CONFIG_CATALOG_BULK_RESET_STATUS_READ_ONLY = "READ_ONLY";
+export const CONFIG_CATALOG_BULK_RESET_STATUS_INVALID = "INVALID";
+
+/** One per-key current-to-default diff/outcome row from {@code POST /configcatalog/reset-bulk} (#9655). */
+export type ConfigurationCatalogBulkResetRow = {
+  key?: string;
+  sourceFile?: string;
+  currentValue?: string;
+  defaultValue?: string;
+  status?: string;
+  restartRequired?: boolean;
+  validationError?: string;
+};
+
+/** Preview/apply result of {@code POST /configcatalog/reset-bulk} (#9655). */
+export type ConfigurationCatalogBulkResetResult = {
+  dryRun: boolean;
+  applied: boolean;
+  requestedCount: number;
+  changedCount: number;
+  unchangedCount: number;
+  invalidCount: number;
+  appliedCount: number;
+  restartRequiredKeys: string[];
+  backupFileNames: string[];
+  rows: ConfigurationCatalogBulkResetRow[];
+};
+
 /** Diff/apply result of {@code POST /configcatalog/import} (#9120). */
 export type ConfigurationCatalogImportResult = {
   dryRun: boolean;
@@ -732,6 +764,108 @@ export async function exportRedactedConfigurationCatalog(
     contentType: result.contentType,
     contentDisposition: result.contentDisposition,
   };
+}
+
+/** Coerce one wire row of the bulk reset result (never throws on junk). */
+function asConfigurationCatalogBulkResetRow(
+  value: unknown,
+): ConfigurationCatalogBulkResetRow | undefined {
+  const body = asRecord(value);
+  if (!body) {
+    return undefined;
+  }
+  return {
+    key: textField(body.key),
+    sourceFile: textField(body.sourceFile),
+    currentValue: textField(body.currentValue),
+    defaultValue: textField(body.defaultValue),
+    status: textField(body.status),
+    restartRequired: boolField(body.restartRequired),
+    validationError: textField(body.validationError),
+  };
+}
+
+/**
+ * Coerce a wire payload to the bulk reset result (never throws on junk). Tolerates the
+ * CXF/Jackson root wrap ({@code ConfigurationCatalogBulkResetResult}) and derives omitted counts
+ * from the rows so older/stub payloads still render a coherent preview.
+ */
+export function asConfigurationCatalogBulkResetResult(
+  value: unknown,
+): ConfigurationCatalogBulkResetResult {
+  const rec = asRecord(value);
+  const inner =
+    (rec &&
+      (asRecord(rec.ConfigurationCatalogBulkResetResult) ??
+        asRecord(rec.configurationCatalogBulkResetResult))) ??
+    rec;
+  const rawRowsValue = inner?.rows;
+  const rawRows = Array.isArray(rawRowsValue)
+    ? rawRowsValue
+    : rawRowsValue != null && typeof rawRowsValue === "object"
+      ? [rawRowsValue]
+      : [];
+  const rows = rawRows
+    .map(asConfigurationCatalogBulkResetRow)
+    .filter((r): r is ConfigurationCatalogBulkResetRow => r != null);
+  const countStatus = (status: string) =>
+    rows.filter((r) => r.status === status).length;
+  const dryRun = inner ? boolField(inner.dryRun) ?? false : false;
+  const changedCount =
+    (inner && numberField(inner.changedCount)) ??
+    countStatus(CONFIG_CATALOG_BULK_RESET_STATUS_CHANGED);
+  const unchangedCount =
+    (inner && numberField(inner.unchangedCount)) ??
+    countStatus(CONFIG_CATALOG_BULK_RESET_STATUS_UNCHANGED);
+  const invalidCount =
+    (inner && numberField(inner.invalidCount)) ??
+    rows.length - changedCount - unchangedCount;
+  return {
+    dryRun,
+    applied: (inner && boolField(inner.applied)) ?? false,
+    requestedCount: (inner && numberField(inner.requestedCount)) ?? rows.length,
+    changedCount,
+    unchangedCount,
+    invalidCount,
+    appliedCount: (inner && numberField(inner.appliedCount)) ?? 0,
+    restartRequiredKeys: inner ? stringList(inner.restartRequiredKeys) : [],
+    backupFileNames: inner ? stringList(inner.backupFileNames) : [],
+    rows,
+  };
+}
+
+/**
+ * Bulk reset-to-default with dry-run preview and explicit apply (#9655):
+ * {@code POST /services/configcatalog/reset-bulk} with the explicit key list and a
+ * {@code dryRun} flag. Admin required server-side (403 → {@link
+ * ConfigurationCatalogForbiddenError}). With {@code dryRun=true} the server returns one
+ * current-to-default diff row per key and never modifies files; with {@code dryRun=false} it
+ * rejects any blocked batch with 400 (→ {@link ConfigurationCatalogValidationError}) and writes
+ * nothing, otherwise backs up each touched source file, writes the resets atomically, audits each
+ * key with action {@code RESET}, and marks restart-required keys pending restart.
+ */
+export async function bulkResetConfigurationCatalog(
+  keys: string[],
+  dryRun: boolean,
+): Promise<ConfigurationCatalogBulkResetResult> {
+  const normalizedKeys = (keys ?? []).map((key) => (key ?? "").trim());
+  if (normalizedKeys.length === 0 || normalizedKeys.some((key) => key === "")) {
+    throw new ConfigurationCatalogValidationError(
+      "At least one configuration key is required",
+    );
+  }
+  try {
+    // Root-wrapped body: CXF/Jackson UNWRAP_ROOT_VALUE binding expects the @XmlRootElement name.
+    const wire = await post<unknown>(`${PATHS.CONFIG_CATALOG}/reset-bulk`, {
+      ConfigurationCatalogBulkResetRequest: {
+        keys: normalizedKeys,
+        dryRun,
+      },
+    });
+    return asConfigurationCatalogBulkResetResult(wire);
+  } catch (err) {
+    rethrowMapped(err);
+  }
 }
 
 /** Coerce one wire row of the import result (never throws on junk). */

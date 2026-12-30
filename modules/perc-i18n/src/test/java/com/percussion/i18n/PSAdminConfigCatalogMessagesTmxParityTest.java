@@ -131,10 +131,11 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
    * by #9358 plus 5 constraint-editor keys added by #9397 plus 4 reset-to-default keys
    * added by #9481 plus 7 list chip-editor keys added by #9483 plus 1 wildcard-free WebAuthn
    * origin hint key added by the #9483 Erlang-fix follow-up, plus 2 export-format keys added
-* by #9558, plus 1 .properties import format hint key added by #9561, plus 1 role-aware
-   * read-only mode key added by #9653, plus 2 browse-table pagination keys added by #9654.
+   * by #9558, plus 1 .properties import format hint key added by #9561, plus 1 role-aware
+   * read-only mode key added by #9653, plus 2 browse-table pagination keys added by #9654,
+   * plus 14 bulk reset-to-default keys added by #9655.
    */
-  private static final int EXPECTED_TOTAL_COUNT = 142;
+  private static final int EXPECTED_TOTAL_COUNT = 156;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

@@ -122,12 +122,14 @@ public class PSAdminMessagesTmxParityTest {
    * added by #9561 ({@code perc.ui.admin.configcatalog@*} .properties import format hint, full
    * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 3 added by
    * #9401 ({@code perc.ui.admin.authreadiness@*} admin SSO account-link inspector strings, full
-* 21-locale parity), plus 1 added by #9653 ({@code perc.ui.admin.configcatalog@*} role-aware
+   * 21-locale parity), plus 1 added by #9653 ({@code perc.ui.admin.configcatalog@*} role-aware
    * read-only mode banner for Designer callers, full 21-locale parity), plus 2 added by #9654
    * ({@code perc.ui.admin.configcatalog@*} browse-table pagination keys, full 21-locale parity
+   * pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 14 added by #9655
+   * ({@code perc.ui.admin.configcatalog@*} bulk reset-to-default keys, full 21-locale parity
    * pinned by PSAdminConfigCatalogMessagesTmxParityTest).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 549;
+  private static final int EXPECTED_TOTAL_COUNT = 563;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";

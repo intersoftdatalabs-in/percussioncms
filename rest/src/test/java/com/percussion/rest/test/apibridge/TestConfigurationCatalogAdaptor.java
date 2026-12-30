@@ -19,6 +19,9 @@ package com.percussion.rest.test.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditPage;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRequest;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetResult;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRow;
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
 import com.percussion.rest.configcatalog.ConfigurationCatalogFacets;
@@ -523,6 +526,77 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
       entry.setRestartRequiredSince("2026-01-01T00:00:00Z");
     }
     return entry;
+  }
+
+  @Override
+  public ConfigurationCatalogBulkResetResult resetEntries(
+      ConfigurationCatalogBulkResetRequest request) {
+    // Test stub (#9655): deterministic preview over the masked sample entries. Unknown keys and
+    // read-only entries are reported per row; secrets stay masked (never raw).
+    List<ConfigurationCatalogEntry> current = listEntries(null, null, null);
+    List<ConfigurationCatalogBulkResetRow> rows = new ArrayList<>();
+    if (request != null && request.getKeys() != null) {
+      for (String rawKey : request.getKeys()) {
+        String key = rawKey == null ? null : rawKey.trim();
+        ConfigurationCatalogEntry existing =
+            key == null
+                ? null
+                : current.stream().filter(e -> e.getKey().equals(key)).findFirst().orElse(null);
+        ConfigurationCatalogBulkResetRow row = new ConfigurationCatalogBulkResetRow();
+        row.setKey(key);
+        if (existing == null) {
+          row.setStatus(ConfigurationCatalogBulkResetRow.STATUS_UNKNOWN_KEY);
+          row.setValidationError("Unknown configuration key '" + key + "'");
+        } else {
+          row.setSourceFile(existing.getSourceFile());
+          row.setRestartRequired(existing.getRestartRequired());
+          row.setCurrentValue(existing.getCurrentValue());
+          row.setDefaultValue(existing.getDefaultValue());
+          if (Boolean.TRUE.equals(existing.getReadOnly())) {
+            row.setStatus(ConfigurationCatalogBulkResetRow.STATUS_READ_ONLY);
+            row.setValidationError(
+                "Configuration key '" + key + "' is read-only and cannot be reset");
+          } else if (Objects.equals(
+              existing.getCurrentValue() != null
+                  ? existing.getCurrentValue()
+                  : existing.getDefaultValue(),
+              existing.getDefaultValue())) {
+            row.setStatus(ConfigurationCatalogBulkResetRow.STATUS_UNCHANGED);
+          } else {
+            row.setStatus(ConfigurationCatalogBulkResetRow.STATUS_CHANGED);
+          }
+        }
+        rows.add(row);
+      }
+    }
+    int changed = countBulkStatus(rows, ConfigurationCatalogBulkResetRow.STATUS_CHANGED);
+    int unchanged = countBulkStatus(rows, ConfigurationCatalogBulkResetRow.STATUS_UNCHANGED);
+    int invalid = rows.size() - changed - unchanged;
+    boolean dryRun = request == null || request.isDryRunEnabled();
+    ConfigurationCatalogBulkResetResult result = new ConfigurationCatalogBulkResetResult();
+    result.setDryRun(dryRun);
+    result.setApplied(!dryRun);
+    result.setRequestedCount(rows.size());
+    result.setChangedCount(changed);
+    result.setUnchangedCount(unchanged);
+    result.setInvalidCount(invalid);
+    result.setAppliedCount(dryRun ? 0 : changed);
+    result.setRows(rows);
+    result.setRestartRequiredKeys(
+        rows.stream()
+            .filter(
+                r ->
+                    ConfigurationCatalogBulkResetRow.STATUS_CHANGED.equals(r.getStatus())
+                        && Boolean.TRUE.equals(r.getRestartRequired()))
+            .map(ConfigurationCatalogBulkResetRow::getKey)
+            .toList());
+    result.setBackupFileNames(List.of());
+    return result;
+  }
+
+  private static int countBulkStatus(
+      List<ConfigurationCatalogBulkResetRow> rows, String status) {
+    return (int) rows.stream().filter(r -> status.equals(r.getStatus())).count();
   }
 
   @Override
