@@ -23,7 +23,7 @@ Out of scope: REST/Workbench fields (#2691), product Widget XML elimination (#26
 | `PSRegion.regionId` | `PSSlotCompositionNode.slotName` (identity in v1 sketch) |
 | Nested `PSRegion` children | Nested `PSSlotCompositionNode` children |
 | `PSRegionCode` (markup) | Not a slot — stays template body between holes |
-| `PSRegion.cssClass` | Seeds `slot_styles.rootclass` on the composition node |
+| `PSRegion.cssClass` | Seeds `slot_styles.rootclass` on the composition node. Assembly applies page-branch overrides additively to unlocked region wrapper start tags (#9522); a page-aware mapper caller must resolve that override before seeding `rootclass` so the two paths stay aligned. |
 | `PSRegionWidgets` / widget items | Ordered `PSSlotCompositionItem` list on that slot |
 | Widget instance `cssProperties` | Instance `styleOverrides` |
 | Layout-ish widget `properties` | Instance `layoutOverrides` |

@@ -2842,7 +2842,7 @@ test.describe("assembly host editor modes and unified session", () => {
       await expect(heroRow).toHaveAttribute("draggable", "true");
       await expect(
         page.locator('[data-testid="assembly-region-drag-hint-Main"]'),
-      ).toHaveText("Drag to reorder");
+      ).toHaveText("Drag to reorder or move to another region");
       await expect(
         page.locator('[data-testid="assembly-region-widget-drag-handle-Main-0"]'),
       ).toBeVisible();
