@@ -180,14 +180,23 @@ class AuthReadinessAdaptorSsoLinksTest {
     // Step-up missing: nothing is removed.
     doThrow(new PSStepUpRequiredException("Step-up required"))
         .when(mfa)
-        .requireStepUpIfEnrolled("admin1", session);
+        .requireStepUp("admin1", session);
     assertThrows(
         PSStepUpRequiredException.class,
+        () -> admin.unlinkAdminUserSsoLink("alice", "corp", "sub-3"));
+    assertEquals(2, links.linksForUser("alice").size());
+
+    // Unenrolled administrator: blocked with a conflict until an MFA factor is enrolled.
+    doThrow(new IllegalStateException("Enroll an MFA factor before making this security change."))
+        .when(mfa)
+        .requireStepUp("admin1", session);
+    assertThrows(
+        IllegalStateException.class,
         () -> admin.unlinkAdminUserSsoLink("alice", "corp", "sub-1"));
     assertEquals(2, links.linksForUser("alice").size());
 
     // Step-up satisfied; self-target and invalid input are rejected before any mutation.
-    org.mockito.Mockito.doNothing().when(mfa).requireStepUpIfEnrolled("admin1", session);
+    org.mockito.Mockito.doNothing().when(mfa).requireStepUp("admin1", session);
     assertThrows(
         IllegalArgumentException.class,
         () -> admin.unlinkAdminUserSsoLink("admin1", "corp", "sub-1"));

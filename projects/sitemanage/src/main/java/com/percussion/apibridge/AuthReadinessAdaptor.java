@@ -641,7 +641,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     if (ssoAccountLinkService == null) {
       throw new IllegalStateException("SSO account-link service is unavailable");
     }
-    requireAdminStepUp(actor);
+    requireAdminVerifiedStepUp(actor);
     boolean removed =
         ssoAccountLinkService.unlinkAsAdmin(actor, cleanTarget, cleanProvider, cleanSubject);
     if (!removed) {
@@ -688,6 +688,17 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
       throw new IllegalStateException("MFA service is unavailable");
     }
     mfaService.requireStepUpIfEnrolled(actor, sessionSupplier.get());
+  }
+
+  /**
+   * Strict step-up for admin SSO force-unlink (#9401): the acting administrator must have an
+   * enrolled MFA factor and a recent MFA verification in the same session.
+   */
+  private void requireAdminVerifiedStepUp(String actor) {
+    if (mfaService == null) {
+      throw new IllegalStateException("MFA service is unavailable");
+    }
+    mfaService.requireStepUp(actor, sessionSupplier.get());
   }
 
   private void refreshEnrollmentState(String cleanTarget) {

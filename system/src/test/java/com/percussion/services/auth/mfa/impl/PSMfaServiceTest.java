@@ -121,11 +121,17 @@ class PSMfaServiceTest {
 
     // Step-up enforcement & last-factor deletion guard
     MockHttpSession session = new MockHttpSession();
+    when(policy.hasActiveFactor("carol")).thenReturn(false);
+    assertThrows(IllegalStateException.class, () -> service.requireStepUp("carol", session));
+    assertThrows(
+        SecurityException.class, () -> service.requireStepUp("  ", session));
     when(policy.hasActiveFactor("alice")).thenReturn(true);
+    assertThrows(PSStepUpRequiredException.class, () -> service.requireStepUp("alice", session));
     assertThrows(
         PSStepUpRequiredException.class, () -> service.requireStepUpIfEnrolled("alice", session));
 
     service.verifyStepUp("alice", "123456", "127.0.0.1", session);
+    service.requireStepUp("alice", session);
     service.requireStepUpIfEnrolled("alice", session);
 
     when(policy.isMfaRequiredForUser("alice", List.of("Admin"))).thenReturn(true);

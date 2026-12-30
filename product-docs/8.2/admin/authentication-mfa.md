@@ -1111,7 +1111,7 @@ own links. Links persist in `rxconfig/SsoIdp/account-links.json`. Self-service R
 `DELETE /services/sso/account-links/{providerId}?subject=...`. Administrators can inspect and
 force-unlink a target user's linked identities from **Admin → System Tools → Auth & MFA
 Readiness → Factor inspector** (see **Admin SSO account-link management** below); admin
-force-unlink requires recent Admin step-up MFA and is audited.
+force-unlink requires an enrolled MFA factor, recent Admin step-up MFA, and is audited.
 
 **Single logout (SLO).** Ending an SSO-authenticated CMS session also ends the IdP
 session when the provider offers it: OIDC providers redirect to their
@@ -1532,8 +1532,10 @@ Safety properties:
 - **Strict validation:** `providerId` must match the provider-id format (a letter followed by up
   to 63 letters, digits, `.`, `_`, or `-`), and `subject` must be non-blank and at most 512
   characters; invalid values return `400`.
-- **Recent step-up MFA required:** the acting administrator must have completed MFA verification
-  recently in the same session (HTTP `428` otherwise; the panel prompts inline).
+- **Enrolled MFA and recent step-up required:** the acting administrator must have an enrolled
+  MFA factor and have completed MFA verification recently in the same session. Administrators
+  without an enrolled factor receive HTTP `409` until they enroll one; with an enrolled factor
+  and no active step-up window the response is HTTP `428` and the panel prompts inline.
 - **No self-targeting:** administrators cannot force-unlink their own CMS account's SSO links
   through this endpoint (use **My profile → Security**); self-targets return `400`.
 - **Audited:** every successful force-unlink writes a structured `PSSystemAuditLogger` SSO audit
