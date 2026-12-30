@@ -227,6 +227,44 @@ const MANAGED_IMAGE_REF = {
   sys_dependentid: "5151",
 };
 
+/**
+ * Drive the live picker tree into /Assets and down to the first item row
+ * (the image picker only confirms asset/image rows, #9571 Codex P2).
+ */
+async function pickFirstAssetItem(page) {
+  const dialog = page.locator('[data-testid="content-browser"]');
+  await expect(dialog).toBeVisible({ timeout: 15_000 });
+  const assetsRow = dialog
+    .locator('[data-testid^="detail-row-"][data-row-kind="folder"]')
+    .filter({ hasText: "Assets" })
+    .first();
+  await expect(assetsRow, "picker Assets folder row").toBeVisible({
+    timeout: 30_000,
+  });
+  await assetsRow.click();
+  // Descend folder rows until item rows appear (bounded walk).
+  for (let depth = 0; depth < 5; depth += 1) {
+    const itemRows = dialog.locator(
+      '[data-testid^="detail-row-"][data-row-kind="item"]',
+    );
+    if ((await itemRows.count()) > 0) {
+      await itemRows.first().click();
+      await expect(
+        dialog.locator('[data-testid="content-browser-selection-summary"]'),
+      ).toHaveText("1 selected", { timeout: 10_000 });
+      return dialog;
+    }
+    const folderRows = dialog.locator(
+      '[data-testid^="detail-row-"][data-row-kind="folder"]',
+    );
+    await expect(folderRows.first(), "picker asset folder rows").toBeVisible({
+      timeout: 30_000,
+    });
+    await folderRows.first().click();
+  }
+  throw new Error("no asset item rows found under /Assets within 5 levels");
+}
+
 /** Drive the live picker tree to the first item row under Pages. */
 async function pickFirstPageItem(page) {
   const dialog = page.locator('[data-testid="content-browser"]');
@@ -425,12 +463,12 @@ test.describe("assembly host rich-text toolbar", () => {
           body.evaluate((el) => {
             const anchor = el.querySelector("a");
             return anchor
-              ? `${anchor.getAttribute("href")}|${anchor.textContent}|${anchor.getAttribute("sys_dependentid")}`
+              ? `${anchor.getAttribute("href")}|${anchor.textContent}|${anchor.getAttribute("sys_dependentid")}|${anchor.getAttribute("rxinlineslot")}|${anchor.getAttribute("inlinetype")}`
               : "";
           }),
         )
         .toBe(
-          "https://qa.example.com/managed-page|About|4242",
+          "https://qa.example.com/managed-page|About|4242|103|rxhyperlink",
         );
       // Focus returns to the edited region after the pick.
       await expect
@@ -457,7 +495,7 @@ test.describe("assembly host rich-text toolbar", () => {
       await expect(
         page.locator('[data-testid="assembly-rich-browse-dialog"]'),
       ).toBeVisible({ timeout: 10_000 });
-      const dialog = await pickFirstPageItem(page);
+      const dialog = await pickFirstAssetItem(page);
       await dialog.locator('[data-testid="content-browser-confirm"]').click();
 
       await expect(
@@ -468,11 +506,13 @@ test.describe("assembly host rich-text toolbar", () => {
           body.evaluate((el) => {
             const img = el.querySelector("img");
             return img
-              ? `${img.getAttribute("src")}|${img.getAttribute("alt")}|${img.getAttribute("sys_dependentid")}`
+              ? `${img.getAttribute("src")}|${img.getAttribute("alt")}|${img.getAttribute("sys_dependentid")}|${img.getAttribute("rxinlineslot")}|${img.getAttribute("inlinetype")}`
               : "";
           }),
         )
-        .toBe("https://qa.example.com/managed-image.png|Managed alt|5151");
+        .toBe(
+          "https://qa.example.com/managed-image.png|Managed alt|5151|104|rximage",
+        );
       assertQuiet(blocked, consoleErrors);
     },
   );

@@ -670,11 +670,28 @@ export interface RichManagedImageRef {
   jcrPath?: string;
 }
 
+/**
+ * Inline slot/type markers (#9571, Codex P1): the server
+ * ({@code PSInlineLinkField.processField}) only creates inline
+ * relationships when BOTH {@code rxinlineslot} and {@code inlinetype} are
+ * present, and {@code PSSingleValueBuilder} keys published-URL resolution
+ * on them. Values mirror the TipTap builders' defaults
+ * ({@code PERC_DEFAULT_LINK_SLOT} / {@code PERC_DEFAULT_IMAGE_SLOT}).
+ */
+const MANAGED_LINK_SLOT = "103";
+const MANAGED_IMAGE_SLOT = "104";
+const MANAGED_LINK_TYPE = "rxhyperlink";
+const MANAGED_IMAGE_TYPE = "rximage";
+
 /** Attributes a managed pick persists beside href/src (classic adv shape). */
 const MANAGED_ATTRS = [
   "sys_dependentid",
   "sys_dependentvariantid",
   "data-jcrpath",
+  "rxinlineslot",
+  "inlinetype",
+  "sys_relationshipid",
+  "rxselectedtext",
 ] as const;
 
 /**
@@ -705,6 +722,28 @@ function stampManagedLinkAttrs(anchor: Element, ref: RichManagedLinkRef): void {
   if (jcrPath) {
     anchor.setAttribute("data-jcrpath", jcrPath);
   }
+  // Inline-relationship markers the server keys on (see slot constants).
+  anchor.setAttribute("rxinlineslot", MANAGED_LINK_SLOT);
+  anchor.setAttribute("inlinetype", MANAGED_LINK_TYPE);
+  anchor.setAttribute("sys_relationshipid", "");
+  anchor.setAttribute(
+    "rxselectedtext",
+    anchor.textContent?.trim() ? anchor.textContent : ref.href,
+  );
+}
+
+/**
+ * Whether a picker row plausibly denotes an image/binary asset rather
+ * than a page (#9571, Codex P2): the row's type/category tokens must name
+ * an image or asset. Fails closed on token-less rows so a page pick can
+ * never silently become a broken {@code <img>}.
+ */
+export function isRichImagePick(item: {
+  type?: string | null;
+  category?: string | null;
+}): boolean {
+  const tokens = `${item.category ?? ""} ${item.type ?? ""}`.toLowerCase();
+  return tokens.includes("image") || tokens.includes("asset");
 }
 
 /**
@@ -775,8 +814,9 @@ function applyLinkInternal(
   target.innerHTML = "";
   const anchor = doc.createElement("a");
   anchor.setAttribute("href", href);
-  stamp(anchor);
   setInnerHtml(anchor, previous, doc);
+  // Stamp after the content lands so rxselectedtext sees the link text.
+  stamp(anchor);
   target.appendChild(anchor);
   target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
   return true;
@@ -848,6 +888,10 @@ export function insertRichImage(
   if (jcrPath) {
     img.setAttribute("data-jcrpath", jcrPath);
   }
+  // Inline-relationship markers the server keys on (see slot constants).
+  img.setAttribute("rxinlineslot", MANAGED_IMAGE_SLOT);
+  img.setAttribute("inlinetype", MANAGED_IMAGE_TYPE);
+  img.setAttribute("sys_relationshipid", "");
   const saved =
     savedRange != null && rangeNodesInside(target, savedRange)
       ? savedRange.cloneRange()

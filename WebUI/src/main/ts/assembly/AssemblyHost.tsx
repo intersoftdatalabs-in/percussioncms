@@ -450,6 +450,7 @@ import { RichTextToolbar } from "./RichTextToolbar";
 import {
   applyRichManagedLink,
   insertRichImage,
+  isRichImagePick,
   restoreRichSelection,
 } from "./richTextCommands";
 import {
@@ -2811,6 +2812,12 @@ export function AssemblyHost({
       const picked = selection.items[0];
       const contentId = picked ? parseExplorerContentId(picked.id) : null;
       if (!picked || contentId == null) {
+        failClean();
+        return;
+      }
+      // An image pick must denote an image/binary asset, never a page:
+      // inserting a page URL as <img src> would silently break (#9571).
+      if (pending.kind === "image" && !isRichImagePick(picked)) {
         failClean();
         return;
       }
@@ -11102,6 +11109,9 @@ export function AssemblyHost({
               allowItemSelect
               allowFolderSelect={false}
               enableSearch
+              allowedTypes={
+                richBrowse.kind === "image" ? ["asset", "image"] : null
+              }
               title={message(
                 richBrowse.kind === "link"
                   ? ASSEMBLY_MSG.RICH_LINK_BROWSE_TITLE

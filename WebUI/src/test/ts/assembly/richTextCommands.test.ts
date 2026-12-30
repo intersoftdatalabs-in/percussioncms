@@ -22,6 +22,7 @@ import {
   captureRichSelection,
   clearRichFormatting,
   insertRichImage,
+  isRichImagePick,
   isSafeRichUrl,
   restoreRichSelection,
   richInlineState,
@@ -480,6 +481,11 @@ describe("richTextCommands", () => {
       expect(anchor?.getAttribute("sys_dependentid")).toBe("42");
       expect(anchor?.getAttribute("sys_dependentvariantid")).toBe("7");
       expect(anchor?.getAttribute("data-jcrpath")).toBe("/Sites/Home");
+      // Inline-relationship markers the server keys on (Codex P1, #9571).
+      expect(anchor?.getAttribute("rxinlineslot")).toBe("103");
+      expect(anchor?.getAttribute("inlinetype")).toBe("rxhyperlink");
+      expect(anchor?.getAttribute("sys_relationshipid")).toBe("");
+      expect(anchor?.getAttribute("rxselectedtext")).toBe("Home");
       el.remove();
     });
 
@@ -522,6 +528,9 @@ describe("richTextCommands", () => {
       expect(relinked.getAttribute("href")).toBe("https://example.com/new");
       expect(relinked.hasAttribute("sys_dependentid")).toBe(false);
       expect(relinked.hasAttribute("data-jcrpath")).toBe(false);
+      // Markers are re-stamped on every managed application.
+      expect(relinked.getAttribute("rxinlineslot")).toBe("103");
+      expect(relinked.getAttribute("inlinetype")).toBe("rxhyperlink");
       el.remove();
     });
   });
@@ -557,6 +566,10 @@ describe("richTextCommands", () => {
       expect(img?.getAttribute("title")).toBe("Hero");
       expect(img?.getAttribute("sys_dependentid")).toBe("55");
       expect(img?.getAttribute("data-jcrpath")).toBe("/Assets/hero.png");
+      // Inline-relationship markers the server keys on (Codex P1, #9571).
+      expect(img?.getAttribute("rxinlineslot")).toBe("104");
+      expect(img?.getAttribute("inlinetype")).toBe("rximage");
+      expect(img?.getAttribute("sys_relationshipid")).toBe("");
       expect(el.textContent).toContain("Before");
       expect(el.textContent).toContain("after");
       el.remove();
@@ -596,6 +609,15 @@ describe("richTextCommands", () => {
       expect(el.innerHTML).toBe(before);
       expect(el.querySelector("img")).toBeNull();
       el.remove();
+    });
+
+    it("classifies image picks by type/category tokens, failing closed (Codex P2)", () => {
+      expect(isRichImagePick({ category: "asset", type: "percImage" })).toBe(true);
+      expect(isRichImagePick({ category: "Asset", type: "Binary" })).toBe(true);
+      expect(isRichImagePick({ type: "Image" })).toBe(true);
+      expect(isRichImagePick({ category: "page", type: "percPage" })).toBe(false);
+      expect(isRichImagePick({})).toBe(false);
+      expect(isRichImagePick({ type: null, category: null })).toBe(false);
     });
 
     it("escapes the alt text so it cannot break out of the attribute", () => {
