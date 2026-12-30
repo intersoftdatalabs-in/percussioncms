@@ -1102,8 +1102,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
       return;
     }
     const inspectedKey = selected.key;
-    // #9560 round 2: suspend panel Escape-dismiss for the whole confirm await
-    // (see resetConfirmOpen) so Escape only cancels the reset dialog.
+    // Capture gen BEFORE awaiting the confirm (#9560 round 3): an inspection
+    // that completes while the dialog is open increments inspectionGen, and
+    // this reset must not then overwrite that detail (stale guard below).
+    const gen = inspectionGen.current;
+    // #9560 round 2/3: panel Escape handlers no-op while the confirm is open
+    // (see resetConfirmOpen) so Escape only cancels the reset dialog;
+    // registrations stay in place to preserve open-order stack semantics.
     setResetConfirmOpen(true);
     let confirmed: boolean;
     try {
@@ -1116,7 +1121,6 @@ export const ConfigurationCatalogSection: React.FC = () => {
     if (!confirmed) {
       return;
     }
-    const gen = inspectionGen.current;
     setResetting(true);
     setEditError(null);
     setEditSuccess(null);
@@ -1220,7 +1224,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     closeDetail();
   }, [selected, writeBusy, resetConfirmOpen, detailDirty, closeDetail]);
 
-  useEscapeDismiss(selected != null && !resetConfirmOpen, handleDetailEscape);
+  useEscapeDismiss(selected != null, handleDetailEscape);
 
   const importDirty = importText.trim() !== "" && !importSuccess;
 
@@ -1242,7 +1246,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     closeImport,
   ]);
 
-  useEscapeDismiss(importOpen && !resetConfirmOpen, handleImportEscape);
+  useEscapeDismiss(importOpen, handleImportEscape);
 
   const handleAuditEscape = useCallback(() => {
     // #9560 round 2: the reset-confirm modal owns Escape while open.
@@ -1252,7 +1256,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     closeAudit();
   }, [auditOpen, auditLoading, resetConfirmOpen, closeAudit]);
 
-  useEscapeDismiss(auditOpen && !resetConfirmOpen, handleAuditEscape);
+  useEscapeDismiss(auditOpen, handleAuditEscape);
 
   // Audit filter apply (#9215): promote the draft inputs to the applied snapshot and restart
   // pagination at offset 0 for the new filter set.

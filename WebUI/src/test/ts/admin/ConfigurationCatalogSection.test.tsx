@@ -873,6 +873,56 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     }
   });
 
+  it("a reset confirmed after inspecting another key does not overwrite the new detail (#9560 round 3)", async () => {
+    const pendingConsole = deferred<
+      Awaited<ReturnType<typeof configApi.getConfigurationCatalogEntry>>
+    >();
+    mockedList.mockResolvedValue([PORT, CONSOLE_COLUMNS]);
+    mockedGet.mockImplementation((key) =>
+      key === "consoleColumns" ? pendingConsole.promise : Promise.resolve(PORT),
+    );
+    mockedReset.mockResolvedValue({
+      ...PORT,
+      currentValue: "9992",
+      modifiedFromDefault: false,
+      pendingRestart: true,
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+
+    // Start inspecting B and leave its load pending: A's detail is still
+    // shown and its Reset button still enabled (resetEdit captures the
+    // inspection generation before awaiting the confirm).
+    fireEvent.click(screen.getByTestId("config-inspect-consoleColumns"));
+    fireEvent.click(screen.getByTestId("config-reset-button"));
+    await screen.findByTestId("config-reset-confirm");
+
+    // B arrives while A's reset confirm is still open.
+    await act(async () => {
+      pendingConsole.resolve(CONSOLE_COLUMNS);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("110"),
+    );
+    expect(screen.getByTestId("config-reset-confirm")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("config-reset-confirm-ok"));
+
+    // A's reset still runs and updates the catalog row, but must not
+    // overwrite B's detail/editor or surface A's success in B's panel.
+    await waitFor(() => expect(mockedReset).toHaveBeenCalledWith("bindPort"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9992"),
+    );
+    expect(screen.queryByTestId("config-reset-confirm")).toBeNull();
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("110");
+    expect(screen.getByTestId("config-detail-current").textContent).not.toContain("9992");
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("110");
+    expect(screen.queryByTestId("config-edit-success")).toBeNull();
+  });
+
   it("reset is disabled for unmodified and read-only entries (#9481)", async () => {
     const readonlyModified = { ...PORT, key: "readonlyResetProbe", readOnly: true };
     mockedList.mockResolvedValue([CONSOLE_COLUMNS, readonlyModified]);
