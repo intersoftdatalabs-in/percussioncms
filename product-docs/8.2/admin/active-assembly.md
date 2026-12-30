@@ -263,7 +263,12 @@ just that field (in the preview, the field bar, and the autosave draft),
 and **Revert changes** in the drawer restores every unsaved Content
 field at once. Reverts are local only — nothing is written to the server
 until you save — and **Close review** (or Escape) leaves every edit
-untouched. Layout and Style override edits are not reverted by the
+untouched. One exception: if a changed field belongs to a snippet and
+its original value was not recorded when the page was first shown (the
+snippet node appeared after the host recorded the original values),
+per-field revert refuses and says the change was left unchanged —
+the host never guesses a restore value from the page's own field of
+the same name. Layout and Style override edits are not reverted by the
 drawer; use their panels' own save/discard flow for those. Unsaved edits are mirrored to a per-item
 autosave draft in the browser as you type: after a reload the host offers
 the draft with **Restore draft** / **Discard draft**; restoring only fills

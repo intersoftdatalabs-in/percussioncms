@@ -7043,6 +7043,10 @@ export function AssemblyHost({
    * rewrites (or clears) the stored autosave draft without the field.
    * The drawer stays open so the operator can keep reviewing; a no-op
    * while a field save is in flight, mirroring the EditorHost guard.
+   * A non-owner row whose baseline snapshot entry is missing has no
+   * safe restore value (#9473): the revert is refused with an announced
+   * reason in the review notice and the painted value is left unchanged
+   * — never the page owner's same-named stored value.
    */
   function revertReviewField(entry: AssemblyReviewEntry): void {
     if (savingFields || contentId == null) {
@@ -7056,12 +7060,21 @@ export function AssemblyHost({
     // Owner-gated stored fallback (#9474): a non-owner entry whose old
     // value is unknown resolves to undefined here, so the page owner's
     // same-named stored value is never injected into a snippet field.
+    // Refuse with an announced reason (#9473): the review notice is the
+    // always-mounted role=status region, so the refusal reaches screen
+    // readers and sighted operators alike; the drawer, the painted
+    // value, and the drafts stay untouched, and focus returns to the
+    // row's revert button so the operator can act on the reason.
     const restoreValue = resolveAssemblyRevertValue(entry, {
       baselineValue,
       ownerId,
       storedOverlayValue,
     });
     if (restoreValue === undefined) {
+      setReviewNotice(
+        message(ASSEMBLY_MSG.REVIEW_REVERT_UNAVAILABLE, [entry.label]),
+      );
+      setReviewFocusTarget({ key: entry.key });
       return;
     }
     // Metadata panel rows are controlled React fields, not overlay

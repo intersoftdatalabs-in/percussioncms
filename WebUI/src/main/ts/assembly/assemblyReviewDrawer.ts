@@ -136,9 +136,10 @@ function labelFor(
  * later-wins would drop a change the save path persists. Rows whose new
  * value equals the old value are omitted; rows with no known old value
  * stay listed (changed, with {@code oldKnown: false}) so the author still
- * sees the change. A per-field revert of a non-owner unknown-old row is a
- * no-op (no safe restore value — see {@link resolveAssemblyRevertValue});
- * bulk Cancel remains the path that repaints every overlay field.
+ * sees the change. A per-field revert of a non-owner unknown-old row is
+ * refused with an announced reason (no safe restore value — see
+ * {@link resolveAssemblyRevertValue}); bulk Cancel remains the path
+ * that repaints every overlay field.
  */
 export function buildAssemblyReviewEntries(
   input: AssemblyReviewEntriesInput,
@@ -227,8 +228,9 @@ export function assemblyRevertDraft(
  * value is unknown may the stored overlay value be used — and only for
  * the page owner's own row: a non-owner (snippet) entry with no baseline
  * must never restore the page owner's same-named stored value into the
- * snippet, so it resolves to {@code undefined} (revert is a no-op; the
- * caller returns without touching the painted node).
+ * snippet, so it resolves to {@code undefined} (the caller refuses the
+ * revert with an announced reason (#9473) and returns without touching
+ * the painted node).
  */
 export function resolveAssemblyRevertValue(
   entry: Pick<AssemblyReviewEntry, "contentId" | "oldKnown" | "oldValue">,
