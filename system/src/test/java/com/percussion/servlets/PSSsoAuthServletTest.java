@@ -614,6 +614,69 @@ class PSSsoAuthServletTest {
     assertFalse(finalizedSubject.get().getPrincipals().isEmpty());
     assertEquals(0, servlet.pendingLoginCount());
     assertTrue(mfaDecisions.isEmpty());
+    assertTrue(
+        res.getHeaders("Set-Cookie").stream()
+            .anyMatch(
+                h ->
+                    h.startsWith(PSSsoAuthServlet.stateCookieName(STATE) + "=;")
+                        && h.contains("Max-Age=0")),
+        "consumed handshake binding cookie must be cleared");
+  }
+
+  @Test
+  void loginStartBoundsOutstandingStateCookiesAndCallbackClearsConsumedCookie() throws Exception {
+    List<Cookie> existing = new ArrayList<>();
+    for (int i = 0; i < PSSsoAuthServlet.MAX_PENDING_LOGINS; i++) {
+      String stateValue = "stateCapValue00000000000000000" + i;
+      existing.add(new Cookie(PSSsoAuthServlet.stateCookieName(stateValue), stateValue));
+    }
+    String newState = "stateCapValue000000000000000099";
+    when(service.startLogin(anyString(), anyString(), anyString(), any()))
+        .thenReturn(
+            new PSSsoLoginStart(
+                AUTH_URL,
+                new PSSsoLoginState(
+                    "corp",
+                    newState,
+                    "nonceCapValue0000000000000000",
+                    "verifier",
+                    "http://localhost/auth/sso/corp/callback",
+                    "/cm/app/",
+                    "en-us",
+                    System.currentTimeMillis())));
+    MockHttpServletRequest login = rawRequest("/corp/login");
+    login.setCookies(existing.toArray(new Cookie[0]));
+    login.setParameter("sys_redirect", "/cm/app/");
+    login.setParameter("j_locale", "en-us");
+    MockHttpServletResponse loginRes = new MockHttpServletResponse();
+
+    servlet.doGet(login, loginRes);
+
+    assertEquals(AUTH_URL, loginRes.getRedirectedUrl());
+    List<String> loginCookies = loginRes.getHeaders("Set-Cookie");
+    assertEquals(2, loginCookies.size(), "new cookie plus one oldest-cookie deletion");
+    assertTrue(
+        loginCookies.get(0).startsWith(PSSsoAuthServlet.stateCookieName(newState) + "=" + newState));
+    assertTrue(loginCookies.get(1).startsWith(existing.get(0).getName() + "=;"));
+    assertTrue(loginCookies.get(1).contains("Max-Age=0"));
+
+    browserStateCookies.add(new Cookie(PSSsoAuthServlet.stateCookieName(newState), newState));
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginResult("oidc-user", List.of("Editor")));
+    MockHttpServletRequest callback = request("/corp/callback");
+    callback.setParameter("code", "code-1");
+    callback.setParameter("state", newState);
+    MockHttpServletResponse callbackRes = new MockHttpServletResponse();
+
+    servlet.doGet(callback, callbackRes);
+
+    assertEquals("/cm/app/", callbackRes.getRedirectedUrl());
+    assertTrue(
+        callbackRes.getHeaders("Set-Cookie").stream()
+            .anyMatch(
+                h ->
+                    h.startsWith(PSSsoAuthServlet.stateCookieName(newState) + "=;")
+                        && h.contains("Max-Age=0")));
   }
 
   @Test
