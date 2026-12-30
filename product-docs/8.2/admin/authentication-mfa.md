@@ -644,7 +644,9 @@ Selecting one starts an OpenID Connect Authorization Code flow with PKCE (`S256`
 2. The browser is redirected to the IdP, which returns the authorization code to
    `/auth/sso/{providerId}/callback` (register this URL — or the provider's explicit
    **Redirect URI** — with the IdP; the explicit **Redirect URI** wins when set). Pending
-   `state`/`nonce`/PKCE verifier values are held server-side for 10 minutes and are single-use.
+   `state`/`nonce`/PKCE verifier values are held server-side for 10 minutes and are single-use,
+   and the handshake is bound to the initiating browser by a short-lived cookie (see
+   [HA / clustered SSO state](#ha--clustered-sso-state-saml-replay-records-pending-logins-session-registries-and-revocations)).
 3. The server exchanges the code at the token endpoint (PKCE `code_verifier` plus client
    credentials). Client authentication is governed by the provider's **Token Endpoint Auth
    Method** setting: an explicit `client_secret_basic` (HTTP Basic `Authorization` header),
@@ -1023,18 +1025,18 @@ restarts, and a logout processed on one node is enforced on the others:
   new assertions fail closed (rejected) rather than evicting a live record. Expired rows are pruned
   opportunistically on each write and by store maintenance, so the table stays bounded by live
   assertion lifetimes (assertions living longer than 24 hours are rejected at sign-in).
-- **Pending SAML login transactions** (`PSX_SSO_PENDING_LOGIN`): SAML pending logins (RelayState,
-  AuthnRequest ID, post-login target, locale, linking user, and a hash of the browser correlation
-  token — never the raw token) are stored with a 10-minute lifetime and consumed exactly once. A
-  SAML callback that lands on a different node than the one that started the login therefore still
-  finds its pending state. At most 1,024 live pending logins per kind are retained (oldest evicted
-  first after expired rows are pruned). The shared store also persists OIDC pending transactions
-  (`state`, `nonce`, PKCE code verifier, redirect URI) with the same lifetime and single-use
-  semantics; the PKCE verifier is a short-lived, single-use secret stored only in this table,
-  never logged, and the table must be protected by the same database access controls as the CMS
-  credential tables. The OIDC servlet does not consume the store yet — OIDC pending state remains
-  bound to the browser HTTP session (see below), so OIDC callbacks still require session affinity
-  or session replication until that integration lands.
+- **Pending SAML and OIDC login transactions** (`PSX_SSO_PENDING_LOGIN`): SAML pending logins
+  (RelayState, AuthnRequest ID, post-login target, locale, linking user, and a hash of the browser
+  correlation token — never the raw token) and OIDC pending transactions (`state`, `nonce`, PKCE
+  code verifier, redirect URI, post-login target, locale, linking user) are stored with a
+  10-minute lifetime and consumed exactly once. A callback that lands on a different node than the
+  one that started the login therefore still finds its pending state. At most 1,024 live pending
+  logins per kind are retained (oldest evicted first after expired rows are pruned). OIDC callbacks
+  prove they come from the browser that started the handshake through the short-lived `HttpOnly`
+  `PERC_OIDC_STATE` cookie carrying that browser's pending state value(s) (never stored in the HTTP
+  session, so no session affinity is needed for the handshake); the PKCE verifier is a
+  short-lived, single-use secret stored only in this table, never logged, and the table must be
+  protected by the same database access controls as the CMS credential tables.
 - **SSO session registrations and revocation tombstones** (`PSX_SSO_SESSION_REGISTRATION`,
   `PSX_SSO_SESSION_REVOCATION`): when an OIDC or SAML sign-in completes, the node records a
   registration row (provider, SHA-256 hashes of the subject — OIDC `sub` / SAML NameID — and the
@@ -1061,14 +1063,15 @@ restarts, and a logout processed on one node is enforced on the others:
 All four tables are created by the installer/upgrade schema steps (`allowSchemaChanges`) like the
 other `PSX_AUTH_*`/`PSX_MFA_*` tables, and the Admin Auth & MFA Readiness report's schema check
 covers them. If the shared store is unavailable, SAML sign-in fails closed — the assertion is
-rejected and no session is issued — rather than falling back to weaker per-node state. Unit tests
-and single-node deployments without the store bean use an equivalent in-memory store with the same
-bounds and semantics; that fallback is JVM-local and loses replay records, registrations, and
-tombstones on restart, so clustered production nodes must use the database-backed store.
-OIDC handshake state additionally remains bound to the browser HTTP session at callback time in
-this release (the pending transaction itself is store-backed), so OIDC callbacks still require
-session affinity or session replication until that integration lands; SAML pending logins,
-assertion replay protection, session registrations, and revocation tombstones are fully shared.
+rejected and no session is issued — and OIDC login start/callback fail closed with the standard
+sign-in error rather than falling back to weaker per-node state. Unit tests and single-node
+deployments without the store bean use an equivalent in-memory store with the same bounds and
+semantics; that fallback is JVM-local and loses pending logins, replay records, registrations, and
+tombstones on restart, so clustered production nodes must use the database-backed store. OIDC
+pending transactions, assertion replay protection, session registrations, and revocation tombstones
+are fully shared across nodes; an OIDC callback creates/captures its own HTTP session on whichever
+node receives it (the normal servlet-container session management — sticky sessions or session
+replication — still governs subsequent requests to the authenticated session).
 
 ### Login-page SSO buttons, account linking, break-glass, and single logout
 

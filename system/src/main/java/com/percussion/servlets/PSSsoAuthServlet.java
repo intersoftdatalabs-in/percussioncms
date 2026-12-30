@@ -28,6 +28,7 @@ import com.percussion.services.auth.policy.PSLoginPolicyDecision;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableException;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.services.auth.sso.PSSsoLoginResult;
@@ -36,10 +37,12 @@ import com.percussion.services.auth.sso.PSSsoLoginState;
 import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
 import com.percussion.services.auth.sso.PSSsoProviderSummary;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.services.security.PSJaasUtils;
 import com.percussion.services.security.PSServletRequestWrapper;
 import com.percussion.system.utils.IPSHtmlParameters;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -53,6 +56,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import javax.security.auth.Subject;
 import javax.security.auth.login.LoginException;
@@ -75,10 +79,12 @@ import tools.jackson.databind.json.JsonMapper;
  *       provider's SP signing certificate only, for IdP {@code private_key_jwt} registration by
  *       JWKS URI (mirrors the SAML SP metadata publication)
  *   <li>{@code GET /auth/sso/{providerId}/login} — start authorization-code + PKCE (S256), store
- *       single-use state/nonce/verifier in the HTTP session, redirect to the IdP
- *   <li>{@code GET /auth/sso/{providerId}/callback} — validate state, exchange the code, validate
- *       the ID token (JWKS signature, iss, aud, exp, nbf, nonce), map claims to CMS user/roles,
- *       then finalize the CMS session
+ *       the single-use state/nonce/verifier in the shared SSO state store (#9547, database-backed
+ *       in production), bind the handshake to the initiating browser with the short-lived {@value
+ *       #STATE_COOKIE} cookie, and redirect to the IdP
+ *   <li>{@code GET /auth/sso/{providerId}/callback} — validate state and its browser binding,
+ *       exchange the code, validate the ID token (JWKS signature, iss, aud, exp, nbf, nonce), map
+ *       claims to CMS user/roles, then finalize the CMS session
  *   <li>{@code POST /auth/sso/{providerId}/backchannel-logout} — OpenID Connect Back-Channel
  *       Logout 1.0 endpoint (#9192): validates the signed {@code logout_token} (issuer, audience,
  *       {@code events}, {@code sid}/{@code sub}, single-use {@code jti}, signature) against the
@@ -96,7 +102,15 @@ public class PSSsoAuthServlet extends HttpServlet {
   private static final long serialVersionUID = 1L;
   private static final Logger log = LogManager.getLogger(PSSsoAuthServlet.class);
 
-  static final String ATTR_PENDING_LOGINS = "perc.sso.oidc.pending";
+  /**
+   * Browser-bound cookie holding this browser's pending OIDC {@code state} values (#9547). The
+   * pending transaction itself lives in the shared {@link IPSSsoStateStore} keyed by state; the
+   * cookie proves the callback came from the browser that started the handshake (login-CSRF),
+   * without binding the handshake to one node's HTTP session.
+   */
+  static final String STATE_COOKIE = "PERC_OIDC_STATE";
+
+  /** Maximum pending states retained in one browser's {@value #STATE_COOKIE} cookie. */
   static final int MAX_PENDING_LOGINS = 8;
 
   /** Session attribute holding the OIDC back-channel logout session-registry binding. */
@@ -187,6 +201,11 @@ public class PSSsoAuthServlet extends HttpServlet {
   private final transient SessionFinalizer sessionFinalizer;
   private final transient PolicyEvaluator policyEvaluator;
   private final transient MfaChallengeStarter mfaChallengeStarter;
+  // Pending OIDC logins live in the shared SSO state store (#9547) instead of an HTTP-session map
+  // so a callback landing on another cluster node still finds its pending transaction.
+  // Production construction swaps in the database-backed store; tests keep the per-instance
+  // in-memory fallback unless a shared store is injected.
+  private transient IPSSsoStateStore stateStore = new PSInMemorySsoStateStore();
 
   /** Production constructor: resolves the service bean lazily from the Spring context. */
   public PSSsoAuthServlet() {
@@ -197,6 +216,16 @@ public class PSSsoAuthServlet extends HttpServlet {
             PSSecurityFilter.evaluateInteractivePolicy(
                 new PSServletRequestWrapper(req, sub), userName, true);
     this.mfaChallengeStarter = PSSecurityFilter::beginMfaLoginChallenge;
+    try {
+      IPSSsoStateStore resolved = PSAuthServiceLocator.getSsoStateStore();
+      if (resolved != null) {
+        this.stateStore = resolved;
+      }
+    } catch (RuntimeException e) {
+      log.debug(
+          "SSO state store bean unavailable; keeping in-memory pending-login fallback: {}",
+          e.getMessage());
+    }
   }
 
   /** Package-visible constructor for isolated unit tests. */
@@ -707,7 +736,7 @@ public class PSSsoAuthServlet extends HttpServlet {
         redirectLoginError(request, response, MSG_LOGIN_FAILED);
         return;
       }
-      storePendingLogin(request, start.state());
+      storePendingLogin(request, response, start.state());
       response.sendRedirect(start.authorizationUrl());
     } catch (PSSsoLoginException e) {
       log.debug("SSO OIDC login start rejected for provider {}: {}", providerId, e.getErrorCode());
@@ -752,13 +781,15 @@ public class PSSsoAuthServlet extends HttpServlet {
       redirectLoginError(request, response, MSG_UNAVAILABLE);
       return;
     }
-    // Capture the browser session holding pending state BEFORE the token exchange: a
+    // Capture the browser session holding the callback BEFORE the token exchange: a
     // back-channel logout during completeLogin invalidates this exact session (or records an
     // identity revocation if not yet registered), and this callback must then abort instead of
     // stamping/creating a replacement session (#9192 P1). The sign-in chronology is the pending
     // handshake's creation time, so a logout that arrived after login started also revokes a
-    // delayed callback (#9192 Codex P1).
-    HttpSession callbackSession = request.getSession(false);
+    // delayed callback (#9192 Codex P1). The pending transaction lives in the shared state store
+    // (#9547), so the callback may land on any cluster node: create the session on this node when
+    // the browser does not already carry one here.
+    HttpSession callbackSession = request.getSession(true);
     long signInStartedAt = pending.createdAtEpochMs();
     try {
       PSSsoLoginResult result = svc.completeLogin(providerId, code, pending);
@@ -957,6 +988,17 @@ public class PSSsoAuthServlet extends HttpServlet {
     this.linkServiceOverride = linkService;
   }
 
+  /** Package-visible for tests that model two nodes sharing one store (#9547). */
+  void setStateStore(IPSSsoStateStore stateStore) {
+    if (stateStore != null) {
+      this.stateStore = stateStore;
+    }
+  }
+
+  int pendingLoginCount() {
+    return stateStore.pendingOidcCount();
+  }
+
   private static Subject buildSubject(PSSsoLoginResult result) {
     PSRoleEntry[] roleEntries =
         result.roles().stream().map(role -> new PSRoleEntry(role, 0)).toArray(PSRoleEntry[]::new);
@@ -985,74 +1027,121 @@ public class PSSsoAuthServlet extends HttpServlet {
     return safeRedirect;
   }
 
-  private static void storePendingLogin(HttpServletRequest request, PSSsoLoginState state) {
-    if (!STATE_VALUE_PATTERN.matcher(StringUtils.defaultString(state.state())).matches()) {
+  private void storePendingLogin(
+      HttpServletRequest request, HttpServletResponse response, PSSsoLoginState state) {
+    if (state == null
+        || !STATE_VALUE_PATTERN.matcher(StringUtils.defaultString(state.state())).matches()) {
       throw new IllegalStateException("SSO login state is malformed");
     }
-    HttpSession session = request.getSession(true);
-    synchronized (session) {
-      Map<String, PSSsoLoginState> pending = readPendingMap(session);
-      if (pending == null) {
-        pending = new LinkedHashMap<>();
-      }
-      pruneExpired(pending);
-      while (pending.size() >= MAX_PENDING_LOGINS) {
-        String oldestKey = pending.keySet().iterator().next();
-        pending.remove(oldestKey);
-      }
-      pending.put(state.state(), state);
-      session.setAttribute(ATTR_PENDING_LOGINS, pending);
-    }
+    // Shared store (#9547): prune/bound/evict semantics live in the store implementation. The
+    // browser-binding cookie carries this browser's pending states so the callback can prove it
+    // is the browser that started the handshake (login-CSRF) without session affinity.
+    stateStore.storePendingOidc(state);
+    rememberPendingState(request, response, state.state());
   }
 
-  private static PSSsoLoginState takePendingLogin(
-      HttpServletRequest request, String stateParam) {
+  private PSSsoLoginState takePendingLogin(HttpServletRequest request, String stateParam) {
     if (!STATE_VALUE_PATTERN.matcher(StringUtils.defaultString(stateParam)).matches()) {
       return null;
     }
-    HttpSession session = request.getSession(false);
-    if (session == null) {
+    PSSsoLoginState stored;
+    try {
+      stored = stateStore.consumePendingOidc(stateParam, System.currentTimeMillis()).orElse(null);
+    } catch (RuntimeException e) {
+      // Fail closed: a store outage rejects the callback as an invalid state instead of issuing
+      // a session.
+      log.error("SSO state store unavailable during OIDC pending-login consume", e);
       return null;
     }
-    synchronized (session) {
-      Map<String, PSSsoLoginState> pending = readPendingMap(session);
-      if (pending == null || pending.isEmpty()) {
-        return null;
-      }
-      PSSsoLoginState stored = pending.remove(stateParam);
-      if (pending.isEmpty()) {
-        session.removeAttribute(ATTR_PENDING_LOGINS);
-      } else {
-        pruneExpired(pending);
-        session.setAttribute(ATTR_PENDING_LOGINS, pending);
-      }
-      if (stored == null || !constantTimeEquals(stateParam, stored.state())) {
-        return null;
-      }
-      if (System.currentTimeMillis() - stored.createdAtEpochMs()
-          > IPSSsoOidcLoginService.STATE_TTL_MILLIS) {
-        return null;
-      }
-      return stored;
+    if (stored == null || !constantTimeEquals(stateParam, stored.state())) {
+      return null;
     }
+    if (System.currentTimeMillis() - stored.createdAtEpochMs()
+        > IPSSsoOidcLoginService.STATE_TTL_MILLIS) {
+      return null;
+    }
+    // Single-use consume already burned the record; reject a callback that does not come from a
+    // browser presenting this handshake's state binding.
+    if (!browserBoundToState(request, stateParam)) {
+      log.debug("SSO OIDC callback rejected: browser state binding missing or mismatched");
+      return null;
+    }
+    return stored;
   }
 
-  @SuppressWarnings("unchecked")
-  private static Map<String, PSSsoLoginState> readPendingMap(HttpSession session) {
-    Object raw = session.getAttribute(ATTR_PENDING_LOGINS);
-    if (raw instanceof Map<?, ?> map) {
-      return (Map<String, PSSsoLoginState>) map;
+  /** Whether this browser presents the pending state in its {@value #STATE_COOKIE} binding. */
+  private static boolean browserBoundToState(HttpServletRequest request, String stateParam) {
+    for (String bound : readBoundStates(request)) {
+      if (constantTimeEquals(bound, stateParam)) {
+        return true;
+      }
     }
-    return null;
+    return false;
   }
 
-  private static void pruneExpired(Map<String, PSSsoLoginState> pending) {
-    long now = System.currentTimeMillis();
-    pending.entrySet().removeIf(e -> {
-      PSSsoLoginState s = e.getValue();
-      return s == null
-          || now - s.createdAtEpochMs() > IPSSsoOidcLoginService.STATE_TTL_MILLIS;
-    });
+  /** Records {@code stateValue} among this browser's pending states in the binding cookie. */
+  private static void rememberPendingState(
+      HttpServletRequest request, HttpServletResponse response, String stateValue) {
+    Set<String> states = readBoundStates(request);
+    states.remove(stateValue);
+    while (states.size() >= MAX_PENDING_LOGINS) {
+      states.remove(states.iterator().next());
+    }
+    states.add(stateValue);
+    StringBuilder value = new StringBuilder();
+    for (String state : states) {
+      if (value.length() > 0) {
+        // Dot is cookie-octet-safe and absent from the base64url state alphabet.
+        value.append('.');
+      }
+      value.append(state);
+    }
+    String path = StringUtils.trimToEmpty(request.getContextPath());
+    if (path.isEmpty()) {
+      path = "/";
+    }
+    StringBuilder cookie =
+        new StringBuilder()
+            .append(STATE_COOKIE)
+            .append('=')
+            .append(value)
+            .append(";Path=")
+            .append(path)
+            .append(";Max-Age=")
+            .append(IPSSsoOidcLoginService.STATE_TTL_MILLIS / 1000L)
+            .append(";HttpOnly;SameSite=Lax");
+    if (PSSecurityFilter.isSecureTransport(request)) {
+      cookie.append(";Secure");
+    }
+    response.addHeader("Set-Cookie", cookie.toString());
+  }
+
+  /** Valid pending states carried by the browser's {@value #STATE_COOKIE}, oldest first. */
+  private static Set<String> readBoundStates(HttpServletRequest request) {
+    Set<String> states = new LinkedHashSet<>();
+    Cookie[] cookies = request == null ? null : request.getCookies();
+    if (cookies == null) {
+      return states;
+    }
+    for (Cookie cookie : cookies) {
+      if (cookie == null || !STATE_COOKIE.equals(cookie.getName())) {
+        continue;
+      }
+      String raw = StringUtils.trimToEmpty(cookie.getValue());
+      if (raw.isEmpty()) {
+        continue;
+      }
+      for (String part : raw.split("\\.")) {
+        String candidate = part.trim();
+        if (states.size() >= MAX_PENDING_LOGINS) {
+          break;
+        }
+        if (STATE_VALUE_PATTERN.matcher(candidate).matches()) {
+          states.add(candidate);
+        }
+      }
+    }
+    return states;
   }
 
   private static boolean constantTimeEquals(String a, String b) {
