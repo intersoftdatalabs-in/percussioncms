@@ -998,4 +998,9 @@ export const ADMIN_MSG = {
   CONFIG_AUDIT_EXPORT_JSON: "perc.ui.admin.configcatalog@Export JSON",
   CONFIG_AUDIT_EXPORT_OK: "perc.ui.admin.configcatalog@Audit history exported ({0} entries).",
   CONFIG_AUDIT_EXPORT_ERROR: "perc.ui.admin.configcatalog@Audit history export failed.",
+  /**
+   * Panel Escape dirty-state guard (#9562): reuses the existing cross-namespace TMX TU (no new
+   * translation unit / no configcatalog parity count change).
+   */
+  CONFIG_UNSAVED_CHANGES_CONFIRM: "perc.ui.content.viewer@Unsaved Changes Question",
 } as const;

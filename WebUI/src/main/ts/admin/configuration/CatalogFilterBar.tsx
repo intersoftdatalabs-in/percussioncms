@@ -1,0 +1,319 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import React from "react";
+import type {
+  ConfigurationCatalogFacets,
+} from "../../api/configcatalog";
+import { message } from "../../i18n/message";
+import { ADMIN_MSG } from "../messages";
+import {
+  buttonStyle,
+  inputStyle,
+  VISIBILITY_OPTIONS,
+  visibilityLabel,
+  type AccessFilter,
+} from "./configurationCatalogShared";
+
+export interface CatalogFilterBarProps {
+  query: string;
+  category: string;
+  sourceFile: string;
+  visibility: string;
+  modifiedOnly: boolean;
+  accessFilter: AccessFilter;
+  pendingRestartOnly: boolean;
+  facets: ConfigurationCatalogFacets | null;
+  categoryOptions: string[];
+  sourceFileOptions: string[];
+  loading: boolean;
+  exporting: boolean;
+  importOpen: boolean;
+  auditOpen: boolean;
+  importButtonRef: React.RefObject<HTMLButtonElement | null>;
+  auditButtonRef: React.RefObject<HTMLButtonElement | null>;
+  onQueryChange: (value: string) => void;
+  onCategoryChange: (value: string) => void;
+  onSourceFileChange: (value: string) => void;
+  onVisibilityChange: (value: string) => void;
+  onModifiedOnlyChange: (value: boolean) => void;
+  onAccessFilterChange: (value: AccessFilter) => void;
+  onPendingRestartOnlyChange: (value: boolean) => void;
+  onClearFilters: () => void;
+  onSearchSubmit: () => void;
+  onExport: () => void;
+  onToggleImport: () => void;
+  onToggleAudit: () => void;
+}
+
+/** Pill style for the Show (All/Writable/Read-only) group (#9358): pressed pill is tinted. */
+function pillStyleFor(pressed: boolean): React.CSSProperties {
+  return {
+    ...buttonStyle,
+    borderRadius: 999,
+    background: pressed ? "#e0f2fe" : "#ffffff",
+    fontWeight: pressed ? 600 : 400,
+  };
+}
+
+/**
+ * Browse filters and toolbar actions for the Configuration Catalog (#9029): search, category,
+ * source file, visibility, modified-only, Show access pills, pending-restart-only, Clear
+ * filters, Refresh, Export, Import, and Audit triggers. The import/audit trigger refs let the
+ * section restore focus to the invoking button when a panel is dismissed with Escape.
+ */
+export function CatalogFilterBar({
+  query,
+  category,
+  sourceFile,
+  visibility,
+  modifiedOnly,
+  accessFilter,
+  pendingRestartOnly,
+  facets,
+  categoryOptions,
+  sourceFileOptions,
+  loading,
+  exporting,
+  importOpen,
+  auditOpen,
+  importButtonRef,
+  auditButtonRef,
+  onQueryChange,
+  onCategoryChange,
+  onSourceFileChange,
+  onVisibilityChange,
+  onModifiedOnlyChange,
+  onAccessFilterChange,
+  onPendingRestartOnlyChange,
+  onClearFilters,
+  onSearchSubmit,
+  onExport,
+  onToggleImport,
+  onToggleAudit,
+}: CatalogFilterBarProps): React.ReactElement {
+  return (
+    <form
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        gap: 8,
+        alignItems: "end",
+        marginBottom: 12,
+      }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSearchSubmit();
+      }}
+    >
+      <div>
+        <label htmlFor="perc-config-search" style={{ display: "block", fontSize: 12 }}>
+          {message(ADMIN_MSG.CONFIG_SEARCH_LABEL)}
+        </label>
+        <input
+          id="perc-config-search"
+          data-testid="config-search-input"
+          style={{ ...inputStyle, minWidth: 260 }}
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          placeholder={message(ADMIN_MSG.CONFIG_SEARCH_PLACEHOLDER)}
+          autoComplete="off"
+        />
+      </div>
+      <div>
+        <label htmlFor="perc-config-category" style={{ display: "block", fontSize: 12 }}>
+          {message(ADMIN_MSG.CONFIG_CATEGORY_LABEL)}
+        </label>
+        <select
+          id="perc-config-category"
+          data-testid="config-category-filter"
+          style={inputStyle}
+          value={category}
+          onChange={(e) => onCategoryChange(e.target.value)}
+        >
+          <option value="">{message(ADMIN_MSG.CONFIG_CATEGORY_ALL)}</option>
+          {categoryOptions.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label htmlFor="perc-config-source" style={{ display: "block", fontSize: 12 }}>
+          {message(ADMIN_MSG.CONFIG_SOURCE_LABEL)}
+        </label>
+        <select
+          id="perc-config-source"
+          data-testid="config-source-filter"
+          style={inputStyle}
+          value={sourceFile}
+          onChange={(e) => onSourceFileChange(e.target.value)}
+        >
+          <option value="">{message(ADMIN_MSG.CONFIG_SOURCE_ALL)}</option>
+          {sourceFileOptions.map((s) => (
+            <option key={s} value={s}>
+              {s}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label htmlFor="perc-config-visibility" style={{ display: "block", fontSize: 12 }}>
+          {message(ADMIN_MSG.CONFIG_VISIBILITY_LABEL)}
+        </label>
+        <select
+          id="perc-config-visibility"
+          data-testid="config-visibility-filter"
+          style={inputStyle}
+          value={visibility}
+          onChange={(e) => onVisibilityChange(e.target.value)}
+        >
+          <option value="">{message(ADMIN_MSG.CONFIG_VISIBILITY_ALL)}</option>
+          {VISIBILITY_OPTIONS.filter(Boolean).map((v) => (
+            <option key={v} value={v}>
+              {visibilityLabel(v)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <label
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          fontSize: 13,
+          color: "#475569",
+          paddingBottom: 6,
+        }}
+      >
+        <input
+          type="checkbox"
+          data-testid="config-modified-only"
+          checked={modifiedOnly}
+          onChange={(e) => onModifiedOnlyChange(e.target.checked)}
+        />
+        {message(ADMIN_MSG.CONFIG_MODIFIED_ONLY)}
+        {facets ? ` (${facets.modifiedCount})` : ""}
+      </label>
+      <div
+        role="group"
+        aria-label={message(ADMIN_MSG.CONFIG_SHOW_LABEL)}
+        data-testid="config-access-filter"
+        style={{ display: "flex", alignItems: "center", gap: 6, paddingBottom: 6 }}
+      >
+        <span style={{ fontSize: 13, color: "#475569" }}>
+          {message(ADMIN_MSG.CONFIG_SHOW_LABEL)}
+        </span>
+        <button
+          type="button"
+          data-testid="config-access-all"
+          aria-pressed={accessFilter === "all"}
+          style={pillStyleFor(accessFilter === "all")}
+          onClick={() => onAccessFilterChange("all")}
+        >
+          {message(ADMIN_MSG.CONFIG_ACCESS_ALL)}
+          {facets ? ` (${facets.total})` : ""}
+        </button>
+        <button
+          type="button"
+          data-testid="config-access-writable"
+          aria-pressed={accessFilter === "writable"}
+          style={pillStyleFor(accessFilter === "writable")}
+          onClick={() => onAccessFilterChange("writable")}
+        >
+          {message(ADMIN_MSG.CONFIG_ACCESS_WRITABLE)}
+          {facets ? ` (${facets.writableCount})` : ""}
+        </button>
+        <button
+          type="button"
+          data-testid="config-access-readonly"
+          aria-pressed={accessFilter === "readonly"}
+          style={pillStyleFor(accessFilter === "readonly")}
+          onClick={() => onAccessFilterChange("readonly")}
+        >
+          {message(ADMIN_MSG.CONFIG_READ_ONLY)}
+          {facets ? ` (${facets.readOnlyCount})` : ""}
+        </button>
+      </div>
+      <label
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+          fontSize: 13,
+          color: "#475569",
+          paddingBottom: 6,
+        }}
+      >
+        <input
+          type="checkbox"
+          data-testid="config-pending-restart-only"
+          checked={pendingRestartOnly}
+          onChange={(e) => onPendingRestartOnlyChange(e.target.checked)}
+        />
+        {message(ADMIN_MSG.CONFIG_PENDING_RESTART_ONLY)}
+        {facets ? ` (${facets.pendingRestartCount})` : ""}
+      </label>
+      <button
+        type="button"
+        data-testid="config-clear-filters"
+        style={buttonStyle}
+        onClick={onClearFilters}
+      >
+        {message(ADMIN_MSG.CONFIG_CLEAR_FILTERS)}
+      </button>
+      <button
+        type="submit"
+        data-testid="config-refresh"
+        style={buttonStyle}
+        disabled={loading}
+      >
+        {message(ADMIN_MSG.CONFIG_REFRESH)}
+      </button>
+      <button
+        type="button"
+        data-testid="config-export-button"
+        style={buttonStyle}
+        disabled={exporting}
+        onClick={onExport}
+      >
+        {exporting ? message(ADMIN_MSG.CONFIG_EXPORTING) : message(ADMIN_MSG.CONFIG_EXPORT)}
+      </button>
+      <button
+        type="button"
+        data-testid="config-import-button"
+        ref={importButtonRef}
+        style={buttonStyle}
+        aria-expanded={importOpen}
+        onClick={onToggleImport}
+      >
+        {message(ADMIN_MSG.CONFIG_IMPORT)}
+      </button>
+      <button
+        type="button"
+        data-testid="config-audit-button"
+        ref={auditButtonRef}
+        style={buttonStyle}
+        aria-expanded={auditOpen}
+        onClick={onToggleAudit}
+      >
+        {message(ADMIN_MSG.CONFIG_AUDIT)}
+      </button>
+    </form>
+  );
+}

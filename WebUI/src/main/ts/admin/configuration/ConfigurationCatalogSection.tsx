@@ -17,11 +17,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
-  CONFIG_CATALOG_AUDIT_ACTION_RESET,
-  CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
-  CONFIG_CATALOG_AUDIT_ACTION_UPDATE,
-  CONFIG_CATALOG_MASKED_VALUE,
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogValidationError,
   exportConfigurationCatalogAudit,
@@ -47,391 +42,28 @@ import {
 } from "../../api/configcatalog";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
-import {
-  SimpleCatalogTable,
-  type SimpleCatalogRow,
-} from "../../components/CatalogTable";
 import { ADMIN_MSG } from "../messages";
-
-/**
- * Category and source-file filter options are server-driven (#9482): fetched from
- * {@code GET /services/configcatalog/facets} so adding a catalog category or discovered
- * source file on the backend automatically appears here with no TypeScript list edit.
- * When the facets request is unavailable, the options fall back to the distinct values
- * present in the rows the server returned.
- */
-
-const VISIBILITY_OPTIONS = ["", "ADMIN", "DEVELOPER"] as const;
-
-/** Distinct sorted non-blank option values (fallback when facets are unavailable). */
-function distinctSorted(values: Array<string | undefined>): string[] {
-  return Array.from(
-    new Set(values.filter((v): v is string => typeof v === "string" && v.trim() !== "")),
-  ).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-}
-
-/**
- * Writability browse filter (#9358): "all" shows every row the server returned,
- * "writable" keeps rows that can be edited, "readonly" keeps read-only discovery
- * rows. Applied client-side over the returned rows, like `modifiedOnly` and
- * `visibility` (server RBAC/visibility filtering still governs what is returned).
- */
-type AccessFilter = "all" | "writable" | "readonly";
-
-/** Audit history page size (#9190): matches a compact drawer page; server clamps its own limit. */
-const AUDIT_PAGE_SIZE = 25;
-
-/**
- * Snapshot of the audit filters that produced the currently displayed page.
- * Draft filter edits (the input values) only become the applied filters when
- * the admin submits the audit form (Apply); pagination always replays this
- * snapshot so an unapplied edit can never be sent with the previous page's
- * offset (#9215, Erlang/Codex P2).
- */
-interface AuditFilterSnapshot {
-  key: string;
-  actor: string;
-  sourceFile: string;
-  action: string;
-  since: string;
-  until: string;
-}
-
-const EMPTY_AUDIT_FILTERS: AuditFilterSnapshot = {
-  key: "",
-  actor: "",
-  sourceFile: "",
-  action: "",
-  since: "",
-  until: "",
-};
-
-/**
- * Audit action filter values (#9269; RESET added #9481): empty matches every action; tokens
- * are server enums.
- */
-const AUDIT_ACTION_OPTIONS = [
-  CONFIG_CATALOG_AUDIT_ACTION_UPDATE,
-  CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
-  CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
-  CONFIG_CATALOG_AUDIT_ACTION_RESET,
-] as const;
-
-/** Human label for a visibility value; unknown/absent values render as-is (or "Not set"). */
-function visibilityLabel(visibility: string | undefined): string {
-  if (visibility === "ADMIN") {
-    return message(ADMIN_MSG.CONFIG_VISIBILITY_ADMIN);
-  }
-  if (visibility === "DEVELOPER") {
-    return message(ADMIN_MSG.CONFIG_VISIBILITY_DEVELOPER);
-  }
-  return visibility ?? message(ADMIN_MSG.CONFIG_NOT_SET);
-}
-
-const inputStyle: React.CSSProperties = {
-  padding: "6px 10px",
-  border: "1px solid #cbd5e1",
-  borderRadius: 6,
-  fontSize: 13,
-};
-
-const chipStyle: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
-  padding: "4px 6px 4px 10px",
-  border: "1px solid #cbd5e1",
-  borderRadius: 999,
-  background: "#f1f5f9",
-  fontSize: 13,
-};
-
-const chipRemoveStyle: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  width: 20,
-  height: 20,
-  padding: 0,
-  border: "none",
-  borderRadius: 999,
-  background: "transparent",
-  color: "#475569",
-  cursor: "pointer",
-  fontSize: 14,
-  lineHeight: 1,
-};
-
-const buttonStyle: React.CSSProperties = {
-  padding: "6px 14px",
-  border: "1px solid #cbd5e1",
-  borderRadius: 6,
-  background: "#f8fafc",
-  cursor: "pointer",
-  fontSize: 13,
-};
-
-const thStyle: React.CSSProperties = {
-  textAlign: "left",
-  padding: "6px 8px",
-  borderBottom: "2px solid #e2e8f0",
-  fontSize: 12,
-  color: "#475569",
-};
-
-const tdStyle: React.CSSProperties = {
-  padding: "6px 8px",
-  borderBottom: "1px solid #f1f5f9",
-  fontSize: 13,
-  verticalAlign: "top",
-};
-
-/** Display value for a cell/detail field: secrets only ever show the mask or "Not set". */
-function displayValue(entry: ConfigurationCatalogEntry, value: string | undefined): string {
-  if (entry.secret) {
-    return value ? CONFIG_CATALOG_MASKED_VALUE : message(ADMIN_MSG.CONFIG_NOT_SET);
-  }
-  return value ?? message(ADMIN_MSG.CONFIG_NOT_SET);
-}
-
-function yesNo(value: boolean | undefined): string {
-  return value ? message(ADMIN_MSG.CONFIG_YES) : message(ADMIN_MSG.CONFIG_NO);
-}
-
-/**
- * Durable pending-restart actor/timestamp detail (#9189): server entries edited for a restart
- * carry changedBy/changedAt/restartRequiredSince (actor + ISO instant only — never a value).
- * Returns the localized detail sentence, the single available datum, or null when the server
- * sent no metadata (older payloads).
- */
-function pendingRestartDetail(entry: ConfigurationCatalogEntry): string | null {
-  if (!entry.pendingRestart) {
-    return null;
-  }
-  const when = entry.restartRequiredSince ?? entry.changedAt;
-  const by = entry.changedBy;
-  if (when && by) {
-    return message(ADMIN_MSG.CONFIG_PENDING_RESTART_DETAIL, [when, by]);
-  }
-  return when ?? by ?? null;
-}
-
-/**
- * Boolean vocab for an entry: yes/no keys keep yes/no and legacy y/n keys keep y/n (#9235) so
- * server semantics are preserved (an editor offering true/false for a yes/no or y/n consumer
- * would persist a value the server reads as the opposite setting).
- */
-function booleanOptions(entry: ConfigurationCatalogEntry): string[] {
-  const basis = (entry.currentValue ?? entry.defaultValue ?? "").toLowerCase();
-  if (basis === "y" || basis === "n") {
-    return ["y", "n"];
-  }
-  return basis === "yes" || basis === "no" ? ["yes", "no"] : ["true", "false"];
-}
-
-/**
- * True when the entry renders a schema-driven `<select>` (#9397): a closed vocabulary
- * (`allowedValues`) or any boolean key (legacy fallback when the server omits `allowedValues`).
- * Secrets always render the write-only password/text editor instead.
- */
-function isSelectEntry(entry: ConfigurationCatalogEntry): boolean {
-  if (entry.secret) {
-    return false;
-  }
-  return (
-    Boolean(entry.allowedValues && entry.allowedValues.length > 0) ||
-    entry.dataType === "boolean"
-  );
-}
-
-/**
- * Options for a schema-driven select (#9397): server-supplied `allowedValues` when present
- * (enums and vocabulary-restricted booleans), otherwise the boolean vocabulary inferred from the
- * current/default value for payloads from older servers.
- */
-function selectOptions(entry: ConfigurationCatalogEntry): string[] {
-  if (entry.allowedValues && entry.allowedValues.length > 0) {
-    return entry.allowedValues;
-  }
-  return booleanOptions(entry);
-}
-
-/** True when the entry is a bounded numeric key rendered as `<input type="number">` (#9397). */
-function isBoundedNumeric(entry: ConfigurationCatalogEntry): boolean {
-  const numeric = entry.dataType === "integer" || entry.dataType === "long";
-  return numeric && !entry.secret && (entry.minValue != null || entry.maxValue != null);
-}
-
-/** Localized inline constraint hint for a bounded numeric key (#9397); null when unconstrained. */
-function constraintHint(entry: ConfigurationCatalogEntry): string | null {
-  if (!isBoundedNumeric(entry)) {
-    return null;
-  }
-  const hasMin = entry.minValue != null;
-  const hasMax = entry.maxValue != null;
-  if (hasMin && hasMax) {
-    return message(ADMIN_MSG.CONFIG_CONSTRAINT_RANGE, [
-      String(entry.minValue),
-      String(entry.maxValue),
-    ]);
-  }
-  if (hasMin) {
-    return message(ADMIN_MSG.CONFIG_CONSTRAINT_MIN, [String(entry.minValue)]);
-  }
-  if (hasMax) {
-    return message(ADMIN_MSG.CONFIG_CONSTRAINT_MAX, [String(entry.maxValue)]);
-  }
-  return null;
-}
-
-/**
- * Client-side validation mirroring the server numeric bounds metadata (#9397): rejects a blank
- * value when the server does not allow empty, non-integers, and out-of-range bounds before any
- * request is sent. Uses BigInt so long bounds are compared exactly. Returns the localized inline
- * error, or null when the value satisfies the advertised constraints. Server validation remains
- * authoritative for rules not expressible as min/max (e.g. excluded 0, cross-key conflicts).
- */
-function numericConstraintError(
-  entry: ConfigurationCatalogEntry,
-  rawValue: string,
-): string | null {
-  if (!isBoundedNumeric(entry)) {
-    return null;
-  }
-  const trimmed = rawValue.trim();
-  if (trimmed === "") {
-    return entry.allowEmpty === true
-      ? null
-      : message(ADMIN_MSG.CONFIG_VALIDATION_WHOLE_NUMBER);
-  }
-  if (!/^-?\d+$/.test(trimmed)) {
-    return message(ADMIN_MSG.CONFIG_VALIDATION_WHOLE_NUMBER);
-  }
-  let value: bigint;
-  try {
-    value = BigInt(trimmed);
-  } catch {
-    return message(ADMIN_MSG.CONFIG_VALIDATION_WHOLE_NUMBER);
-  }
-  if (entry.minValue != null && value < BigInt(entry.minValue)) {
-    return message(ADMIN_MSG.CONFIG_CONSTRAINT_MIN_ERROR, [String(entry.minValue)]);
-  }
-  if (entry.maxValue != null && value > BigInt(entry.maxValue)) {
-    return message(ADMIN_MSG.CONFIG_CONSTRAINT_MAX_ERROR, [String(entry.maxValue)]);
-  }
-  return null;
-}
-
-/**
- * True when the entry renders the schema-driven multi-token / chip editor (#9483): the server
- * advertises {@code dataType === "list"} for comma-separated multi-value keys (CORS origins,
- * WebAuthn AAGUIDs, TLS ciphers, ...). Secrets never render their values as readable chips, so a
- * (hypothetical) secret list key keeps the write-only password editor instead.
- */
-function isListEntry(entry: ConfigurationCatalogEntry): boolean {
-  return entry.dataType === "list" && !entry.secret;
-}
-
-/** Parse a comma-separated list value into chips: trim each entry, drop blank segments (#9483). */
-function parseListValue(value: string): string[] {
-  if (!value) {
-    return [];
-  }
-  return value
-    .split(",")
-    .map((token) => token.trim())
-    .filter((token) => token !== "");
-}
-
-/** Serialize chips back to the comma-separated form the REST API expects (#9483). */
-function serializeListValue(tokens: string[]): string {
-  return tokens.join(",");
-}
-
-/**
- * True when the server matches this list key's entries case-sensitively: `noCacheTemplates`
- * template names are checked with `List.contains` in `PSVelocityAssembler.isCacheTemplateOff`
- * (and deduped the same way when loaded), so `article` and `Article` are distinct valid
- * entries there. Every other list key compares case-insensitively server-side (origins are
- * lower-cased when parsed, AAGUIDs are UUIDs, HTTP methods/headers/ciphers/cohort names are
- * matched without regard to case), so duplicates stay case-insensitive for them.
- */
-function isCaseSensitiveListEntry(entry: ConfigurationCatalogEntry): boolean {
-  return (entry.key ?? "").toLowerCase() === "nocachetemplates";
-}
-
-/**
- * Validate candidate new entries against the current chips (#9483): blank entries and duplicates
- * are rejected with a localized inline error before anything is added. Duplicate comparison is
- * case-insensitive except for keys the server matches case-sensitively (see
- * {@link isCaseSensitiveListEntry}). Returns null when every candidate may be added.
- */
-function newListTokenError(
-  entry: ConfigurationCatalogEntry,
-  existing: string[],
-  segments: string[],
-): string | null {
-  if (segments.some((segment) => segment === "")) {
-    return message(ADMIN_MSG.CONFIG_LIST_EMPTY_ERROR);
-  }
-  const normalize = isCaseSensitiveListEntry(entry)
-    ? (token: string) => token
-    : (token: string) => token.toLowerCase();
-  const seen = new Set(existing.map(normalize));
-  for (const segment of segments) {
-    if (seen.has(normalize(segment))) {
-      return message(ADMIN_MSG.CONFIG_LIST_DUPLICATE_ERROR, [segment]);
-    }
-    seen.add(normalize(segment));
-  }
-  return null;
-}
-
-/**
- * Contextual format hint under the chip editor (#9483): AAGUID UUIDs, origin URLs, else generic.
- * WebAuthn origins get a separate wildcard-free hint: unlike CORS `allowedOrigins` (where `*`
- * allows any origin), `PSWebAuthnConfigResolver.parseSingleOrigin("*")` yields no scheme/host
- * and `parseOriginsCsv` throws, so `*` must never be suggested for `auth.webauthn.allowedOrigins`.
- */
-function listFormatHint(entry: ConfigurationCatalogEntry): string {
-  const key = entry.key ?? "";
-  if (/aaguid/i.test(key)) {
-    return message(ADMIN_MSG.CONFIG_LIST_HINT_AAGUID);
-  }
-  if (/^auth\.webauthn\.allowedOrigins$/i.test(key)) {
-    return message(ADMIN_MSG.CONFIG_LIST_HINT_WEBAUTHN_ORIGIN);
-  }
-  if (/(^|\.)allowedOrigins$/i.test(key)) {
-    return message(ADMIN_MSG.CONFIG_LIST_HINT_ORIGIN);
-  }
-  return message(ADMIN_MSG.CONFIG_LIST_HINT_GENERIC);
-}
-
-/** Initial editor value: secrets start blank (keep stored); selects normalize to their vocab. */
-function initialEditValue(entry: ConfigurationCatalogEntry): string {
-  if (entry.secret) {
-    return "";
-  }
-  const raw = entry.currentValue ?? entry.defaultValue ?? "";
-  if (isListEntry(entry)) {
-    // Canonical comma-separated serialization (#9483): chips derive from this via parseListValue,
-    // so a save with no chip edits round-trips the trimmed, blank-segment-free form the server
-    // accepts (its list validation rejects blank entries).
-    return serializeListValue(parseListValue(raw));
-  }
-  if (isSelectEntry(entry)) {
-    const options = selectOptions(entry);
-    if (options.includes(raw)) {
-      return raw;
-    }
-    const match = options.find((option) => option.toLowerCase() === raw.toLowerCase());
-    if (match) {
-      return match;
-    }
-    return entry.allowEmpty === true ? "" : (options[0] ?? "");
-  }
-  return raw;
-}
+import { CatalogAuditPanel } from "./CatalogAuditPanel";
+import { CatalogDetailPanel } from "./CatalogDetailPanel";
+import { CatalogEntriesTable } from "./CatalogEntriesTable";
+import { CatalogFilterBar } from "./CatalogFilterBar";
+import { CatalogImportPanel } from "./CatalogImportPanel";
+import {
+  AUDIT_PAGE_SIZE,
+  EMPTY_AUDIT_FILTERS,
+  buttonStyle,
+  distinctSorted,
+  initialEditValue,
+  isListEntry,
+  newListTokenError,
+  numericConstraintError,
+  parseListValue,
+  pendingRestartDetail,
+  serializeListValue,
+  type AccessFilter,
+  type AuditFilterSnapshot,
+} from "./configurationCatalogShared";
+import { restoreFocusTo, useEscapeDismiss } from "./useEscapeDismiss";
 
 /**
  * Admin/Developer Configuration browser with typed edits (#9029 Slices 1–2, Server/JVM domain)
@@ -445,6 +77,10 @@ function initialEditValue(entry: ConfigurationCatalogEntry): string {
  * modifiedOnly/pendingRestart/readOnly/visibility query params, with the #9358 Show
  * (All/Writable/Read-only) pills and Clear filters reset. Category/source-file dropdown options
  * and pill counts are server-driven from `GET /services/configcatalog/facets` (#9482).
+ *
+ * The section composes focused subcomponents (CatalogFilterBar, CatalogEntriesTable,
+ * CatalogDetailPanel + ListChipEditor, CatalogImportPanel, CatalogAuditPanel) and owns
+ * Escape-to-dismiss + trigger focus restoration for the detail/import/audit panels (#9562).
  */
 export const ConfigurationCatalogSection: React.FC = () => {
   const [query, setQuery] = useState("");
@@ -510,6 +146,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [importConfirming, setImportConfirming] = useState(false);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [pendingRestartKeys, setPendingRestartKeys] = useState<string[]>([]);
+  // Panel trigger refs (#9562): Escape/close returns focus to the invoking control.
+  const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const importButtonRef = useRef<HTMLButtonElement | null>(null);
+  const auditButtonRef = useRef<HTMLButtonElement | null>(null);
   // Audit history drawer (#9190): durable change trail, Admin-only server-side.
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditKeyFilter, setAuditKeyFilter] = useState("");
@@ -855,7 +495,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   }, []);
 
   const inspect = useCallback(
-    async (key: string) => {
+    async (key: string, trigger?: HTMLButtonElement | null) => {
+      if (trigger) {
+        detailTriggerRef.current = trigger;
+      }
       setDetailLoading(true);
       setDetailError(null);
       resetHistory();
@@ -1087,21 +730,26 @@ export const ConfigurationCatalogSection: React.FC = () => {
     [appliedAuditFilters],
   );
 
+  const closeAudit = useCallback(() => {
+    auditLoadGen.current += 1;
+    setAuditOpen(false);
+    setAuditLoading(false);
+    setAuditError(null);
+    setAuditExportError(null);
+    setAuditExportSuccess(null);
+    restoreFocusTo(auditButtonRef.current);
+  }, []);
+
   const toggleAudit = useCallback(() => {
     if (auditOpen) {
-      auditLoadGen.current += 1;
-      setAuditOpen(false);
-      setAuditLoading(false);
-      setAuditError(null);
-      setAuditExportError(null);
-      setAuditExportSuccess(null);
+      closeAudit();
       return;
     }
     setAuditOpen(true);
     // Reopening reloads the applied snapshot at offset 0; unapplied draft
     // edits stay in the inputs until the admin submits the audit form.
     void loadAuditPage(0, appliedAuditFilters);
-  }, [auditOpen, loadAuditPage, appliedAuditFilters]);
+  }, [auditOpen, closeAudit, loadAuditPage, appliedAuditFilters]);
 
   // Chip editor (#9483): add the draft entry (or a comma-pasted batch of entries) as chips.
   // Blank or duplicate candidates are rejected inline with nothing added; on success the pending
@@ -1242,14 +890,19 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setImportSuccess(null);
   }, []);
 
-  const toggleImport = useCallback(() => {
-    setImportOpen((prev) => {
-      if (prev) {
-        resetImportState();
-      }
-      return !prev;
-    });
+  const closeImport = useCallback(() => {
+    setImportOpen(false);
+    resetImportState();
+    restoreFocusTo(importButtonRef.current);
   }, [resetImportState]);
+
+  const toggleImport = useCallback(() => {
+    if (importOpen) {
+      closeImport();
+    } else {
+      setImportOpen(true);
+    }
+  }, [importOpen, closeImport]);
 
   const handleImportTextChange = useCallback((value: string) => {
     setImportText(value);
@@ -1482,13 +1135,84 @@ export const ConfigurationCatalogSection: React.FC = () => {
     ],
   );
 
-  // Pill style for the Show (All/Writable/Read-only) group (#9358): pressed pill is tinted.
-  const pillStyleFor = (pressed: boolean): React.CSSProperties => ({
-    ...buttonStyle,
-    borderRadius: 999,
-    background: pressed ? "#e0f2fe" : "#ffffff",
-    fontWeight: pressed ? 600 : 400,
-  });
+  const closeDetail = useCallback(() => {
+    setSelected(null);
+    resetHistory();
+    restoreFocusTo(detailTriggerRef.current);
+  }, [resetHistory]);
+
+  // Escape-to-dismiss dirty-state guard (#9562): unsaved detail edits and unapplied import
+  // content confirm before being discarded; in-flight writes/loads ignore Escape (mirroring
+  // the disabled close buttons).
+  const detailDirty =
+    selected != null &&
+    (editValue !== initialEditValue(selected) || listDraft.trim() !== "");
+
+  const handleDetailEscape = useCallback(() => {
+    if (!selected || writeBusy) {
+      return;
+    }
+    if (detailDirty && !window.confirm(message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM))) {
+      return;
+    }
+    closeDetail();
+  }, [selected, writeBusy, detailDirty, closeDetail]);
+
+  useEscapeDismiss(selected != null, handleDetailEscape);
+
+  const importDirty = importText.trim() !== "" && !importSuccess;
+
+  const handleImportEscape = useCallback(() => {
+    if (!importOpen || importPreviewing || importApplying) {
+      return;
+    }
+    if (importDirty && !window.confirm(message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM))) {
+      return;
+    }
+    closeImport();
+  }, [importOpen, importPreviewing, importApplying, importDirty, closeImport]);
+
+  useEscapeDismiss(importOpen, handleImportEscape);
+
+  const handleAuditEscape = useCallback(() => {
+    if (!auditOpen || auditLoading) {
+      return;
+    }
+    closeAudit();
+  }, [auditOpen, auditLoading, closeAudit]);
+
+  useEscapeDismiss(auditOpen, handleAuditEscape);
+
+  // Audit filter apply (#9215): promote the draft inputs to the applied snapshot and restart
+  // pagination at offset 0 for the new filter set.
+  const applyAuditFilters = useCallback(() => {
+    const filters: AuditFilterSnapshot = {
+      key: auditKeyFilter,
+      actor: auditActorFilter,
+      sourceFile: auditSourceFilter,
+      action: auditActionFilter,
+      since: auditSinceFilter,
+      until: auditUntilFilter,
+    };
+    setAppliedAuditFilters(filters);
+    void loadAuditPage(0, filters);
+  }, [
+    auditKeyFilter,
+    auditActorFilter,
+    auditSourceFilter,
+    auditActionFilter,
+    auditSinceFilter,
+    auditUntilFilter,
+    loadAuditPage,
+  ]);
+
+  const handleAuditPrev = useCallback(() => {
+    void loadAuditPage(Math.max(0, auditOffset - AUDIT_PAGE_SIZE), appliedAuditFilters);
+  }, [auditOffset, appliedAuditFilters, loadAuditPage]);
+
+  const handleAuditNext = useCallback(() => {
+    void loadAuditPage(auditOffset + AUDIT_PAGE_SIZE, appliedAuditFilters);
+  }, [auditOffset, appliedAuditFilters, loadAuditPage]);
 
   if (forbidden) {
     return (
@@ -1551,741 +1275,99 @@ export const ConfigurationCatalogSection: React.FC = () => {
         </p>
       )}
 
-      <form
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 8,
-          alignItems: "end",
-          marginBottom: 12,
+      <CatalogFilterBar
+        query={query}
+        category={category}
+        sourceFile={sourceFile}
+        visibility={visibility}
+        modifiedOnly={modifiedOnly}
+        accessFilter={accessFilter}
+        pendingRestartOnly={pendingRestartOnly}
+        facets={facets}
+        categoryOptions={categoryOptions}
+        sourceFileOptions={sourceFileOptions}
+        loading={loading}
+        exporting={exporting}
+        importOpen={importOpen}
+        auditOpen={auditOpen}
+        importButtonRef={importButtonRef}
+        auditButtonRef={auditButtonRef}
+        onQueryChange={setQuery}
+        onCategoryChange={setCategory}
+        onSourceFileChange={setSourceFile}
+        onVisibilityChange={(nextVisibility) => {
+          setVisibility(nextVisibility);
+          void load({ visibility: nextVisibility });
         }}
-        onSubmit={(e) => {
-          e.preventDefault();
+        onModifiedOnlyChange={(nextModifiedOnly) => {
+          setModifiedOnly(nextModifiedOnly);
+          void load({ modifiedOnly: nextModifiedOnly });
+        }}
+        onAccessFilterChange={(nextAccessFilter) => {
+          setAccessFilter(nextAccessFilter);
+          void load({ accessFilter: nextAccessFilter });
+        }}
+        onPendingRestartOnlyChange={(nextPendingRestartOnly) => {
+          setPendingRestartOnly(nextPendingRestartOnly);
+          void load({ pendingRestartOnly: nextPendingRestartOnly });
+        }}
+        onClearFilters={clearFilters}
+        onSearchSubmit={() => {
           void load();
           void loadFacets();
         }}
-      >
-        <div>
-          <label htmlFor="perc-config-search" style={{ display: "block", fontSize: 12 }}>
-            {message(ADMIN_MSG.CONFIG_SEARCH_LABEL)}
-          </label>
-          <input
-            id="perc-config-search"
-            data-testid="config-search-input"
-            style={{ ...inputStyle, minWidth: 260 }}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={message(ADMIN_MSG.CONFIG_SEARCH_PLACEHOLDER)}
-            autoComplete="off"
-          />
-        </div>
-        <div>
-          <label htmlFor="perc-config-category" style={{ display: "block", fontSize: 12 }}>
-            {message(ADMIN_MSG.CONFIG_CATEGORY_LABEL)}
-          </label>
-          <select
-            id="perc-config-category"
-            data-testid="config-category-filter"
-            style={inputStyle}
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-          >
-            <option value="">{message(ADMIN_MSG.CONFIG_CATEGORY_ALL)}</option>
-            {categoryOptions.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="perc-config-source" style={{ display: "block", fontSize: 12 }}>
-            {message(ADMIN_MSG.CONFIG_SOURCE_LABEL)}
-          </label>
-          <select
-            id="perc-config-source"
-            data-testid="config-source-filter"
-            style={inputStyle}
-            value={sourceFile}
-            onChange={(e) => setSourceFile(e.target.value)}
-          >
-            <option value="">{message(ADMIN_MSG.CONFIG_SOURCE_ALL)}</option>
-            {sourceFileOptions.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="perc-config-visibility" style={{ display: "block", fontSize: 12 }}>
-            {message(ADMIN_MSG.CONFIG_VISIBILITY_LABEL)}
-          </label>
-          <select
-            id="perc-config-visibility"
-            data-testid="config-visibility-filter"
-            style={inputStyle}
-            value={visibility}
-            onChange={(e) => {
-              const nextVisibility = e.target.value;
-              setVisibility(nextVisibility);
-              void load({ visibility: nextVisibility });
-            }}
-          >
-            <option value="">{message(ADMIN_MSG.CONFIG_VISIBILITY_ALL)}</option>
-            {VISIBILITY_OPTIONS.filter(Boolean).map((v) => (
-              <option key={v} value={v}>
-                {visibilityLabel(v)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <label
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            fontSize: 13,
-            color: "#475569",
-            paddingBottom: 6,
-          }}
-        >
-          <input
-            type="checkbox"
-            data-testid="config-modified-only"
-            checked={modifiedOnly}
-            onChange={(e) => {
-              const nextModifiedOnly = e.target.checked;
-              setModifiedOnly(nextModifiedOnly);
-              void load({ modifiedOnly: nextModifiedOnly });
-            }}
-          />
-          {message(ADMIN_MSG.CONFIG_MODIFIED_ONLY)}
-          {facets ? ` (${facets.modifiedCount})` : ""}
-        </label>
-        <div
-          role="group"
-          aria-label={message(ADMIN_MSG.CONFIG_SHOW_LABEL)}
-          data-testid="config-access-filter"
-          style={{ display: "flex", alignItems: "center", gap: 6, paddingBottom: 6 }}
-        >
-          <span style={{ fontSize: 13, color: "#475569" }}>
-            {message(ADMIN_MSG.CONFIG_SHOW_LABEL)}
-          </span>
-          <button
-            type="button"
-            data-testid="config-access-all"
-            aria-pressed={accessFilter === "all"}
-            style={pillStyleFor(accessFilter === "all")}
-            onClick={() => {
-              setAccessFilter("all");
-              void load({ accessFilter: "all" });
-            }}
-          >
-            {message(ADMIN_MSG.CONFIG_ACCESS_ALL)}
-            {facets ? ` (${facets.total})` : ""}
-          </button>
-          <button
-            type="button"
-            data-testid="config-access-writable"
-            aria-pressed={accessFilter === "writable"}
-            style={pillStyleFor(accessFilter === "writable")}
-            onClick={() => {
-              setAccessFilter("writable");
-              void load({ accessFilter: "writable" });
-            }}
-          >
-            {message(ADMIN_MSG.CONFIG_ACCESS_WRITABLE)}
-            {facets ? ` (${facets.writableCount})` : ""}
-          </button>
-          <button
-            type="button"
-            data-testid="config-access-readonly"
-            aria-pressed={accessFilter === "readonly"}
-            style={pillStyleFor(accessFilter === "readonly")}
-            onClick={() => {
-              setAccessFilter("readonly");
-              void load({ accessFilter: "readonly" });
-            }}
-          >
-            {message(ADMIN_MSG.CONFIG_READ_ONLY)}
-            {facets ? ` (${facets.readOnlyCount})` : ""}
-          </button>
-        </div>
-        <label
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            fontSize: 13,
-            color: "#475569",
-            paddingBottom: 6,
-          }}
-        >
-          <input
-            type="checkbox"
-            data-testid="config-pending-restart-only"
-            checked={pendingRestartOnly}
-            onChange={(e) => {
-              const nextPendingRestartOnly = e.target.checked;
-              setPendingRestartOnly(nextPendingRestartOnly);
-              void load({ pendingRestartOnly: nextPendingRestartOnly });
-            }}
-          />
-          {message(ADMIN_MSG.CONFIG_PENDING_RESTART_ONLY)}
-          {facets ? ` (${facets.pendingRestartCount})` : ""}
-        </label>
-        <button
-          type="button"
-          data-testid="config-clear-filters"
-          style={buttonStyle}
-          onClick={clearFilters}
-        >
-          {message(ADMIN_MSG.CONFIG_CLEAR_FILTERS)}
-        </button>
-        <button
-          type="submit"
-          data-testid="config-refresh"
-          style={buttonStyle}
-          disabled={loading}
-        >
-          {message(ADMIN_MSG.CONFIG_REFRESH)}
-        </button>
-        <button
-          type="button"
-          data-testid="config-export-button"
-          style={buttonStyle}
-          disabled={exporting}
-          onClick={() => void handleExport()}
-        >
-          {exporting ? message(ADMIN_MSG.CONFIG_EXPORTING) : message(ADMIN_MSG.CONFIG_EXPORT)}
-        </button>
-        <button
-          type="button"
-          data-testid="config-import-button"
-          style={buttonStyle}
-          aria-expanded={importOpen}
-          onClick={toggleImport}
-        >
-          {message(ADMIN_MSG.CONFIG_IMPORT)}
-        </button>
-        <button
-          type="button"
-          data-testid="config-audit-button"
-          style={buttonStyle}
-          aria-expanded={auditOpen}
-          onClick={toggleAudit}
-        >
-          {message(ADMIN_MSG.CONFIG_AUDIT)}
-        </button>
-      </form>
+        onExport={() => void handleExport()}
+        onToggleImport={toggleImport}
+        onToggleAudit={toggleAudit}
+      />
 
       {importOpen && (
-        <section
-          aria-labelledby="config-import-heading"
-          data-testid="config-import-panel"
-          style={{
-            marginBottom: 12,
-            border: "1px solid #e2e8f0",
-            borderRadius: 8,
-            padding: 12,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}
-          >
-            <h3 id="config-import-heading" style={{ margin: 0 }}>
-              {message(ADMIN_MSG.CONFIG_IMPORT_TITLE)}
-            </h3>
-            <button
-              type="button"
-              data-testid="config-import-close"
-              style={buttonStyle}
-              disabled={importPreviewing || importApplying}
-              onClick={toggleImport}
-            >
-              {message(ADMIN_MSG.CONFIG_IMPORT_CLOSE)}
-            </button>
-          </div>
-          <p style={{ color: "#475569" }}>{message(ADMIN_MSG.CONFIG_IMPORT_HINT)}</p>
-          <div style={{ marginBottom: 8 }}>
-            <label htmlFor="perc-config-import-file" style={{ display: "block", fontSize: 12 }}>
-              {message(ADMIN_MSG.CONFIG_IMPORT_FILE_LABEL)}
-            </label>
-            <input
-              id="perc-config-import-file"
-              data-testid="config-import-file"
-              type="file"
-              accept=".json,application/json"
-              onChange={(e) => void handleImportFile(e)}
-              disabled={importPreviewing || importApplying}
-            />
-          </div>
-          <label htmlFor="perc-config-import-text" style={{ display: "block", fontSize: 12 }}>
-            {message(ADMIN_MSG.CONFIG_IMPORT_PASTE_LABEL)}
-          </label>
-          <textarea
-            id="perc-config-import-text"
-            data-testid="config-import-textarea"
-            value={importText}
-            onChange={(e) => handleImportTextChange(e.target.value)}
-            placeholder={message(ADMIN_MSG.CONFIG_IMPORT_PLACEHOLDER)}
-            rows={6}
-            disabled={importPreviewing || importApplying}
-            style={{
-              width: "100%",
-              boxSizing: "border-box",
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-              fontSize: 12,
-              padding: 8,
-              border: "1px solid #cbd5e1",
-              borderRadius: 6,
-            }}
-          />
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
-            <button
-              type="button"
-              data-testid="config-import-preview-button"
-              style={buttonStyle}
-              disabled={importPreviewing || importApplying || importText.trim() === ""}
-              onClick={() => void previewImport()}
-            >
-              {importPreviewing
-                ? message(ADMIN_MSG.CONFIG_IMPORT_PREVIEWING)
-                : message(ADMIN_MSG.CONFIG_IMPORT_PREVIEW)}
-            </button>
-            {importResult &&
-              importResult.dryRun &&
-              importResult.changedCount > 0 &&
-              importResult.invalidCount === 0 &&
-              !importConfirming && (
-                <button
-                  type="button"
-                  data-testid="config-import-apply-button"
-                  style={buttonStyle}
-                  disabled={importApplying || importPreviewing}
-                  onClick={() => setImportConfirming(true)}
-                >
-                  {message(ADMIN_MSG.CONFIG_IMPORT_APPLY)}
-                </button>
-              )}
-            {importConfirming && (
-              <>
-                <button
-                  type="button"
-                  data-testid="config-import-confirm-button"
-                  style={buttonStyle}
-                  disabled={importApplying}
-                  onClick={() => void applyImport()}
-                >
-                  {importApplying
-                    ? message(ADMIN_MSG.CONFIG_IMPORT_APPLYING)
-                    : message(ADMIN_MSG.CONFIG_IMPORT_CONFIRM)}
-                </button>
-                <button
-                  type="button"
-                  data-testid="config-import-cancel-button"
-                  style={buttonStyle}
-                  disabled={importApplying}
-                  onClick={() => setImportConfirming(false)}
-                >
-                  {message(ADMIN_MSG.CONFIG_IMPORT_CANCEL)}
-                </button>
-              </>
-            )}
-          </div>
-          {importConfirming && (
-            <p data-testid="config-import-confirm-hint" style={{ color: "#92400e" }}>
-              {message(ADMIN_MSG.CONFIG_IMPORT_CONFIRM_HINT)}
-            </p>
-          )}
-          {importError && (
-            <p role="alert" data-testid="config-import-error" style={{ color: "#b91c1c" }}>
-              {importError}
-            </p>
-          )}
-          {importSuccess && (
-            <p role="status" data-testid="config-import-success" style={{ color: "#15803d" }}>
-              {importSuccess}
-            </p>
-          )}
-          {importResult && (
-            <>
-              <p data-testid="config-import-summary" style={{ color: "#334155" }}>
-                {message(ADMIN_MSG.CONFIG_IMPORT_SUMMARY, [
-                  importResult.changedCount,
-                  importResult.unchangedCount,
-                  importResult.invalidCount,
-                  importResult.skippedCount,
-                ])}
-              </p>
-              {importResult.rows.length === 0 ? (
-                <p data-testid="config-import-no-rows">
-                  {message(ADMIN_MSG.CONFIG_IMPORT_NO_ROWS)}
-                </p>
-              ) : (
-                <SimpleCatalogTable
-                  tableTestId="config-import-diff-table"
-                  rowTestId="config-import-row"
-                  columns={[
-                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_KEY), style: thStyle },
-                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_SOURCE), style: thStyle },
-                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_CURRENT), style: thStyle },
-                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_PROPOSED), style: thStyle },
-                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_STATUS), style: thStyle },
-                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_RESTART), style: thStyle },
-                    { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_ERROR), style: thStyle },
-                  ]}
-                  rows={importResult.rows.map((row, index): SimpleCatalogRow => {
-                    const key = row.key ?? `row-${index}`;
-                    return {
-                      key: `${key}-${index}`,
-                      testId: `config-import-row-${key}`,
-                      cells: [
-                        { content: row.key ?? "", style: tdStyle },
-                        { content: row.sourceFile ?? "", style: tdStyle },
-                        {
-                          content: row.currentValue ?? message(ADMIN_MSG.CONFIG_NOT_SET),
-                          style: tdStyle,
-                          testId: `config-import-current-${key}`,
-                        },
-                        {
-                          content: row.proposedValue ?? message(ADMIN_MSG.CONFIG_NOT_SET),
-                          style: tdStyle,
-                          testId: `config-import-proposed-${key}`,
-                        },
-                        {
-                          content: row.status ?? "",
-                          style: tdStyle,
-                          testId: `config-import-status-${key}`,
-                        },
-                        {
-                          content: row.restartRequired
-                            ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
-                            : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED),
-                          style: tdStyle,
-                        },
-                        {
-                          content: row.validationError ?? "",
-                          style: tdStyle,
-                          testId: `config-import-validation-${key}`,
-                        },
-                      ],
-                    };
-                  })}
-                />
-              )}
-              {importResult.backupFileNames.length > 0 && (
-                <p data-testid="config-import-backups" style={{ color: "#475569", fontSize: 12 }}>
-                  {message(ADMIN_MSG.CONFIG_IMPORT_BACKUPS, [
-                    importResult.backupFileNames.join(", "),
-                  ])}
-                </p>
-              )}
-            </>
-          )}
-        </section>
+        <CatalogImportPanel
+          importText={importText}
+          importError={importError}
+          importResult={importResult}
+          importPreviewing={importPreviewing}
+          importApplying={importApplying}
+          importConfirming={importConfirming}
+          importSuccess={importSuccess}
+          onClose={closeImport}
+          onTextChange={handleImportTextChange}
+          onFileChange={(e) => void handleImportFile(e)}
+          onPreview={() => void previewImport()}
+          onApply={() => void applyImport()}
+          onConfirmingChange={setImportConfirming}
+        />
       )}
 
       {auditOpen && (
-        <section
-          aria-labelledby="config-audit-heading"
-          data-testid="config-audit-panel"
-          style={{
-            marginBottom: 12,
-            border: "1px solid #e2e8f0",
-            borderRadius: 8,
-            padding: 12,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}
-          >
-            <h3 id="config-audit-heading" style={{ margin: 0 }}>
-              {message(ADMIN_MSG.CONFIG_AUDIT_TITLE)}
-            </h3>
-            <button
-              type="button"
-              data-testid="config-audit-close"
-              style={buttonStyle}
-              disabled={auditLoading}
-              onClick={toggleAudit}
-            >
-              {message(ADMIN_MSG.CONFIG_AUDIT_CLOSE)}
-            </button>
-          </div>
-          <p style={{ color: "#475569" }}>{message(ADMIN_MSG.CONFIG_AUDIT_HINT)}</p>
-          <form
-            data-testid="config-audit-filters"
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 8,
-              alignItems: "end",
-              marginBottom: 8,
-            }}
-            onSubmit={(e) => {
-              e.preventDefault();
-              // Apply: promote the draft inputs to the applied snapshot and
-              // restart pagination at offset 0 for the new filter set (#9215).
-              const filters: AuditFilterSnapshot = {
-                key: auditKeyFilter,
-                actor: auditActorFilter,
-                sourceFile: auditSourceFilter,
-                action: auditActionFilter,
-                since: auditSinceFilter,
-                until: auditUntilFilter,
-              };
-              setAppliedAuditFilters(filters);
-              void loadAuditPage(0, filters);
-            }}
-          >
-            <div>
-              <label htmlFor="perc-config-audit-key" style={{ display: "block", fontSize: 12 }}>
-                {message(ADMIN_MSG.CONFIG_AUDIT_KEY_LABEL)}
-              </label>
-              <input
-                id="perc-config-audit-key"
-                data-testid="config-audit-filter-key"
-                style={inputStyle}
-                value={auditKeyFilter}
-                onChange={(e) => setAuditKeyFilter(e.target.value)}
-                autoComplete="off"
-                disabled={auditLoading}
-              />
-            </div>
-            <div>
-              <label htmlFor="perc-config-audit-actor" style={{ display: "block", fontSize: 12 }}>
-                {message(ADMIN_MSG.CONFIG_AUDIT_ACTOR_LABEL)}
-              </label>
-              <input
-                id="perc-config-audit-actor"
-                data-testid="config-audit-filter-actor"
-                style={inputStyle}
-                value={auditActorFilter}
-                onChange={(e) => setAuditActorFilter(e.target.value)}
-                autoComplete="off"
-                disabled={auditLoading}
-              />
-            </div>
-            <div>
-              <label htmlFor="perc-config-audit-action" style={{ display: "block", fontSize: 12 }}>
-                {message(ADMIN_MSG.CONFIG_AUDIT_COL_ACTION)}
-              </label>
-              <select
-                id="perc-config-audit-action"
-                data-testid="config-audit-filter-action"
-                style={inputStyle}
-                value={auditActionFilter}
-                onChange={(e) => setAuditActionFilter(e.target.value)}
-                disabled={auditLoading}
-              >
-                <option value="">{message(ADMIN_MSG.CONFIG_AUDIT_ACTION_ALL)}</option>
-                {AUDIT_ACTION_OPTIONS.map((action) => (
-                  <option key={action} value={action}>
-                    {action}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="perc-config-audit-source" style={{ display: "block", fontSize: 12 }}>
-                {message(ADMIN_MSG.CONFIG_AUDIT_SOURCE_LABEL)}
-              </label>
-              <select
-                id="perc-config-audit-source"
-                data-testid="config-audit-filter-source"
-                style={inputStyle}
-                value={auditSourceFilter}
-                onChange={(e) => setAuditSourceFilter(e.target.value)}
-                disabled={auditLoading}
-              >
-                <option value="">{message(ADMIN_MSG.CONFIG_SOURCE_ALL)}</option>
-                {sourceFileOptions.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="perc-config-audit-since" style={{ display: "block", fontSize: 12 }}>
-                {message(ADMIN_MSG.CONFIG_AUDIT_SINCE_LABEL)}
-              </label>
-              <input
-                id="perc-config-audit-since"
-                data-testid="config-audit-filter-since"
-                style={inputStyle}
-                value={auditSinceFilter}
-                onChange={(e) => setAuditSinceFilter(e.target.value)}
-                placeholder={message(ADMIN_MSG.CONFIG_AUDIT_SINCE_PLACEHOLDER)}
-                autoComplete="off"
-                disabled={auditLoading}
-              />
-            </div>
-            <div>
-              <label htmlFor="perc-config-audit-until" style={{ display: "block", fontSize: 12 }}>
-                {message(ADMIN_MSG.CONFIG_AUDIT_UNTIL_LABEL)}
-              </label>
-              <input
-                id="perc-config-audit-until"
-                data-testid="config-audit-filter-until"
-                style={inputStyle}
-                value={auditUntilFilter}
-                onChange={(e) => setAuditUntilFilter(e.target.value)}
-                placeholder={message(ADMIN_MSG.CONFIG_AUDIT_UNTIL_PLACEHOLDER)}
-                autoComplete="off"
-                disabled={auditLoading}
-              />
-            </div>
-            <button
-              type="submit"
-              data-testid="config-audit-apply"
-              style={buttonStyle}
-              disabled={auditLoading}
-            >
-              {message(ADMIN_MSG.CONFIG_AUDIT_APPLY)}
-            </button>
-          </form>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-            <button
-              type="button"
-              data-testid="config-audit-export-csv"
-              style={buttonStyle}
-              disabled={auditLoading || auditExportingFormat !== null}
-              onClick={() => void handleAuditExport("csv")}
-            >
-              {auditExportingFormat === "csv"
-                ? message(ADMIN_MSG.CONFIG_EXPORTING)
-                : message(ADMIN_MSG.CONFIG_AUDIT_EXPORT_CSV)}
-            </button>
-            <button
-              type="button"
-              data-testid="config-audit-export-json"
-              style={buttonStyle}
-              disabled={auditLoading || auditExportingFormat !== null}
-              onClick={() => void handleAuditExport("json")}
-            >
-              {auditExportingFormat === "json"
-                ? message(ADMIN_MSG.CONFIG_EXPORTING)
-                : message(ADMIN_MSG.CONFIG_AUDIT_EXPORT_JSON)}
-            </button>
-          </div>
-          {auditExportError && (
-            <p role="alert" data-testid="config-audit-export-error" style={{ color: "#b91c1c" }}>
-              {auditExportError}
-            </p>
-          )}
-          {auditExportSuccess && (
-            <p role="status" data-testid="config-audit-export-success" style={{ color: "#15803d" }}>
-              {auditExportSuccess}
-            </p>
-          )}
-          {auditLoading && (
-            <p data-testid="config-audit-loading" style={{ color: "#475569" }}>
-              {message(ADMIN_MSG.CONFIG_AUDIT_LOADING)}
-            </p>
-          )}
-          {auditError && (
-            <p role="alert" data-testid="config-audit-error" style={{ color: "#b91c1c" }}>
-              {auditError}
-            </p>
-          )}
-          {!auditLoading && !auditError && auditEntries.length === 0 && (
-            <p data-testid="config-audit-empty" style={{ color: "#475569" }}>
-              {message(ADMIN_MSG.CONFIG_AUDIT_EMPTY)}
-            </p>
-          )}
-          {!auditError && auditEntries.length > 0 && (
-            <SimpleCatalogTable
-              tableTestId="config-audit-table"
-              rowTestId="config-audit-row"
-              columns={[
-                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_TIMESTAMP), style: thStyle },
-                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_KEY), style: thStyle },
-                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_ACTION), style: thStyle },
-                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_ACTOR), style: thStyle },
-                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_SOURCE), style: thStyle },
-                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_BEFORE), style: thStyle },
-                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_AFTER), style: thStyle },
-                { label: message(ADMIN_MSG.CONFIG_AUDIT_COL_BACKUP), style: thStyle },
-              ]}
-              rows={auditEntries.map((entry, index): SimpleCatalogRow => {
-                const rowId = `${entry.key ?? "audit"}-${index}`;
-                return {
-                  key: `${rowId}-${entry.timestamp ?? ""}`,
-                  testId: `config-audit-row-${rowId}`,
-                  cells: [
-                    { style: tdStyle, content: entry.timestamp ?? "" },
-                    { style: tdStyle, content: entry.key ?? "" },
-                    { style: tdStyle, content: entry.action ?? "" },
-                    { style: tdStyle, content: entry.actor ?? "" },
-                    { style: tdStyle, content: entry.sourceFile ?? "" },
-                    {
-                      style: tdStyle,
-                      testId: `config-audit-before-${rowId}`,
-                      content: entry.oldValueMasked ?? message(ADMIN_MSG.CONFIG_NOT_SET),
-                    },
-                    {
-                      style: tdStyle,
-                      testId: `config-audit-after-${rowId}`,
-                      content: entry.newValueMasked ?? message(ADMIN_MSG.CONFIG_NOT_SET),
-                    },
-                    { style: tdStyle, content: entry.backupFileName ?? "" },
-                  ],
-                };
-              })}
-            />
-          )}
-          {auditPage && !auditError && (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
-              <button
-                type="button"
-                data-testid="config-audit-prev"
-                style={buttonStyle}
-                disabled={auditLoading || auditOffset <= 0}
-                onClick={() =>
-                  void loadAuditPage(
-                    Math.max(0, auditOffset - AUDIT_PAGE_SIZE),
-                    appliedAuditFilters,
-                  )
-                }
-              >
-                {message(ADMIN_MSG.CONFIG_AUDIT_PREV)}
-              </button>
-              <span data-testid="config-audit-summary" style={{ color: "#475569", fontSize: 12 }}>
-                {message(ADMIN_MSG.CONFIG_AUDIT_SUMMARY, [
-                  auditEntries.length > 0 ? auditOffset + 1 : 0,
-                  auditEntries.length > 0 ? auditOffset + auditEntries.length : 0,
-                  auditPage.total,
-                ])}
-              </span>
-              <button
-                type="button"
-                data-testid="config-audit-next"
-                style={buttonStyle}
-                disabled={
-                  auditLoading ||
-                  auditPage == null ||
-                  auditOffset + AUDIT_PAGE_SIZE >= auditPage.total
-                }
-                onClick={() =>
-                  void loadAuditPage(auditOffset + AUDIT_PAGE_SIZE, appliedAuditFilters)
-                }
-              >
-                {message(ADMIN_MSG.CONFIG_AUDIT_NEXT)}
-              </button>
-            </div>
-          )}
-        </section>
+        <CatalogAuditPanel
+          auditKeyFilter={auditKeyFilter}
+          auditActorFilter={auditActorFilter}
+          auditActionFilter={auditActionFilter}
+          auditSourceFilter={auditSourceFilter}
+          auditSinceFilter={auditSinceFilter}
+          auditUntilFilter={auditUntilFilter}
+          sourceFileOptions={sourceFileOptions}
+          auditEntries={auditEntries}
+          auditPage={auditPage}
+          auditOffset={auditOffset}
+          auditLoading={auditLoading}
+          auditError={auditError}
+          auditExportingFormat={auditExportingFormat}
+          auditExportError={auditExportError}
+          auditExportSuccess={auditExportSuccess}
+          onClose={closeAudit}
+          onKeyFilterChange={setAuditKeyFilter}
+          onActorFilterChange={setAuditActorFilter}
+          onActionFilterChange={setAuditActionFilter}
+          onSourceFilterChange={setAuditSourceFilter}
+          onSinceFilterChange={setAuditSinceFilter}
+          onUntilFilterChange={setAuditUntilFilter}
+          onApplyFilters={applyAuditFilters}
+          onExport={(format) => void handleAuditExport(format)}
+          onPrevPage={handleAuditPrev}
+          onNextPage={handleAuditNext}
+        />
       )}
 
       {exportError && (
@@ -2327,542 +1409,45 @@ export const ConfigurationCatalogSection: React.FC = () => {
           </button>
         </>
       ) : (
-        <SimpleCatalogTable
-          tableTestId="config-catalog-table"
-          rowTestId="config-row"
-          columns={[
-            { label: message(ADMIN_MSG.CONFIG_COL_KEY), style: thStyle },
-            { label: message(ADMIN_MSG.CONFIG_COL_CURRENT), style: thStyle },
-            { label: message(ADMIN_MSG.CONFIG_COL_CATEGORY2), style: thStyle },
-            { label: message(ADMIN_MSG.CONFIG_COL_SOURCE), style: thStyle },
-            { label: message(ADMIN_MSG.CONFIG_COL_TYPE), style: thStyle },
-            { label: message(ADMIN_MSG.CONFIG_COL_VISIBILITY), style: thStyle },
-            { label: message(ADMIN_MSG.CONFIG_COL_RESTART), style: thStyle },
-            { label: message(ADMIN_MSG.CONFIG_COL_MODIFIED), style: thStyle },
-          ]}
-          rows={visibleEntries.map((entry, index): SimpleCatalogRow => {
-            const key = entry.key ?? "";
-            return {
-              key: `${key}-${index}`,
-              testId: `config-row-${key}`,
-              cells: [
-                {
-                  style: tdStyle,
-                  content: (
-                    <>
-                      <button
-                        type="button"
-                        data-testid={`config-inspect-${key}`}
-                        aria-label={message(ADMIN_MSG.CONFIG_INSPECT, [key])}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          padding: 0,
-                          color: "#0284c7",
-                          cursor: "pointer",
-                          fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                          fontSize: 13,
-                          textAlign: "left",
-                        }}
-                        onClick={() => void inspect(key)}
-                        disabled={detailLoading}
-                      >
-                        {key}
-                      </button>
-                      {entry.displayName && (
-                        <div style={{ color: "#64748b", fontSize: 12 }}>{entry.displayName}</div>
-                      )}
-                      {entry.readOnly && (
-                        <span
-                          data-testid={`config-readonly-${key}`}
-                          style={{
-                            display: "inline-block",
-                            marginTop: 2,
-                            padding: "1px 8px",
-                            borderRadius: 999,
-                            border: "1px solid #cbd5e1",
-                            background: "#f1f5f9",
-                            color: "#475569",
-                            fontSize: 11,
-                            fontWeight: 600,
-                          }}
-                        >
-                          {message(ADMIN_MSG.CONFIG_READ_ONLY)}
-                        </span>
-                      )}
-                    </>
-                  ),
-                },
-                {
-                  style: tdStyle,
-                  testId: `config-current-${key}`,
-                  content: displayValue(entry, entry.currentValue ?? entry.defaultValue),
-                },
-                { style: tdStyle, content: entry.category ?? "" },
-                { style: tdStyle, content: entry.sourceFile ?? "" },
-                { style: tdStyle, content: entry.dataType ?? "" },
-                {
-                  style: tdStyle,
-                  content: (
-                    <>
-                      <span
-                        data-testid={`config-visibility-${key}`}
-                        style={{
-                          display: "inline-block",
-                          padding: "1px 8px",
-                          borderRadius: 999,
-                          border: "1px solid #cbd5e1",
-                          background: entry.visibility === "ADMIN" ? "#fef3c7" : "#e0f2fe",
-                          color: "#334155",
-                          fontSize: 12,
-                          fontWeight: 600,
-                        }}
-                      >
-                        {visibilityLabel(entry.visibility)}
-                      </span>
-                    </>
-                  ),
-                },
-                {
-                  style: tdStyle,
-                  content: (
-                    <>
-                      <span data-testid={`config-restart-${key}`}>
-                        {entry.restartRequired
-                          ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
-                          : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
-                      </span>
-                      {entry.pendingRestart && (
-                        <span
-                          data-testid={`config-pending-${key}`}
-                          style={{ display: "block", color: "#92400e", fontWeight: 600 }}
-                        >
-                          {message(ADMIN_MSG.CONFIG_PENDING_RESTART)}
-                          {pendingRestartDetail(entry) && (
-                            <span
-                              data-testid={`config-pending-detail-${key}`}
-                              style={{ display: "block", fontWeight: 400, fontSize: 12 }}
-                            >
-                              {pendingRestartDetail(entry)}
-                            </span>
-                          )}
-                        </span>
-                      )}
-                      {!entry.restartRequired && (
-                        <span style={{ display: "block", color: "#64748b", fontSize: 12 }}>
-                          {message(ADMIN_MSG.CONFIG_LIVE_RELOAD)}
-                        </span>
-                      )}
-                    </>
-                  ),
-                },
-                { style: tdStyle, content: yesNo(entry.modifiedFromDefault) },
-              ],
-            };
-          })}
+        <CatalogEntriesTable
+          entries={visibleEntries}
+          detailLoading={detailLoading}
+          onInspect={(key, trigger) => void inspect(key, trigger)}
         />
       )}
 
       {selected && (
-        <section
-          aria-labelledby="config-detail-heading"
-          data-testid="config-detail"
-          style={{
-            marginTop: 16,
-            border: "1px solid #e2e8f0",
-            borderRadius: 8,
-            padding: 12,
+        <CatalogDetailPanel
+          selected={selected}
+          editValue={editValue}
+          listDraft={listDraft}
+          listError={listError}
+          saving={saving}
+          rollingBack={rollingBack}
+          resetting={resetting}
+          historyOpen={historyOpen}
+          historyEntries={historyEntries}
+          historyLoading={historyLoading}
+          historyError={historyError}
+          rollingBackId={rollingBackId}
+          writeBusy={writeBusy}
+          detailLoading={detailLoading}
+          editError={editError}
+          editSuccess={editSuccess}
+          onClose={closeDetail}
+          onEditValueChange={setEditValue}
+          onListDraftChange={(value) => {
+            setListDraft(value);
+            setListError(null);
           }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-            }}
-          >
-            <h3 id="config-detail-heading" style={{ margin: 0 }}>
-              {message(ADMIN_MSG.CONFIG_DETAIL_TITLE)}: {selected.key}
-            </h3>
-            <button
-              type="button"
-              data-testid="config-detail-close"
-              style={buttonStyle}
-              onClick={() => {
-                setSelected(null);
-                resetHistory();
-              }}
-            >
-              {message(ADMIN_MSG.CONFIG_DETAIL_CLOSE)}
-            </button>
-          </div>
-          {selected.description && <p style={{ color: "#475569" }}>{selected.description}</p>}
-          <dl style={{ display: "grid", gridTemplateColumns: "180px 1fr", gap: "4px 12px" }}>
-            <dt>{message(ADMIN_MSG.CONFIG_FIELD_CURRENT)}</dt>
-            <dd data-testid="config-detail-current" style={{ margin: 0 }}>
-              {displayValue(selected, selected.currentValue)}
-            </dd>
-            <dt>{message(ADMIN_MSG.CONFIG_FIELD_DEFAULT)}</dt>
-            <dd style={{ margin: 0 }}>{displayValue(selected, selected.defaultValue)}</dd>
-            <dt>{message(ADMIN_MSG.CONFIG_FIELD_DATATYPE)}</dt>
-            <dd style={{ margin: 0 }}>{selected.dataType ?? ""}</dd>
-            <dt>{message(ADMIN_MSG.CONFIG_COL_CATEGORY2)}</dt>
-            <dd style={{ margin: 0 }}>{selected.category ?? ""}</dd>
-            <dt>{message(ADMIN_MSG.CONFIG_COL_SOURCE)}</dt>
-            <dd style={{ margin: 0 }}>{selected.sourceFile ?? ""}</dd>
-            <dt>{message(ADMIN_MSG.CONFIG_FIELD_VISIBILITY)}</dt>
-            <dd data-testid="config-detail-visibility" style={{ margin: 0 }}>
-              {visibilityLabel(selected.visibility)}
-            </dd>
-            <dt>{message(ADMIN_MSG.CONFIG_FIELD_READ_ONLY)}</dt>
-            <dd data-testid="config-detail-readonly" style={{ margin: 0 }}>
-              {yesNo(selected.readOnly)}
-            </dd>
-            <dt>{message(ADMIN_MSG.CONFIG_FIELD_SECRET)}</dt>
-            <dd data-testid="config-detail-secret" style={{ margin: 0 }}>
-              {selected.secret
-                ? selected.secretConfigured
-                  ? message(ADMIN_MSG.CONFIG_SECRET_CONFIGURED)
-                  : message(ADMIN_MSG.CONFIG_SECRET_NOT_CONFIGURED)
-                : yesNo(selected.secret)}
-            </dd>
-            <dt>{message(ADMIN_MSG.CONFIG_COL_RESTART)}</dt>
-            <dd style={{ margin: 0 }}>
-              {selected.restartRequired
-                ? message(ADMIN_MSG.CONFIG_RESTART_REQUIRED)
-                : message(ADMIN_MSG.CONFIG_RESTART_NOT_REQUIRED)}
-              {selected.pendingRestart && (
-                <span
-                  data-testid="config-detail-pending"
-                  style={{ display: "block", color: "#92400e", fontWeight: 600 }}
-                >
-                  {message(ADMIN_MSG.CONFIG_PENDING_RESTART)}
-                  {pendingRestartDetail(selected) && (
-                    <span
-                      data-testid="config-detail-pending-detail"
-                      style={{ display: "block", fontWeight: 400, fontSize: 12 }}
-                    >
-                      {pendingRestartDetail(selected)}
-                    </span>
-                  )}
-                </span>
-              )}
-              {!selected.restartRequired && (
-                <span style={{ display: "block", color: "#64748b", fontSize: 12 }}>
-                  {message(ADMIN_MSG.CONFIG_LIVE_RELOAD)}
-                </span>
-              )}
-            </dd>
-            <dt>{message(ADMIN_MSG.CONFIG_COL_MODIFIED)}</dt>
-            <dd style={{ margin: 0 }}>{yesNo(selected.modifiedFromDefault)}</dd>
-          </dl>
-
-          {selected.readOnly && (
-            <p data-testid="config-readonly-hint" style={{ color: "#92400e", marginTop: 8 }}>
-              {message(ADMIN_MSG.CONFIG_READ_ONLY_HINT, [selected.sourceFile ?? ""])}
-            </p>
-          )}
-          <form
-            noValidate
-            onSubmit={(e) => void saveEdit(e)}
-            style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end", marginTop: 8 }}
-          >
-            <div>
-              <label htmlFor="perc-config-edit-value" style={{ display: "block", fontSize: 12 }}>
-                {message(ADMIN_MSG.CONFIG_EDIT_VALUE_LABEL)}
-              </label>
-              {isListEntry(selected) ? (
-                <div data-testid="config-list-editor">
-                  {listTokens.length > 0 && (
-                    <ul
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        gap: 6,
-                        listStyle: "none",
-                        padding: 0,
-                        margin: "0 0 8px",
-                      }}
-                    >
-                      {listTokens.map((token, index) => (
-                        <li
-                          key={`${index}-${token}`}
-                          data-testid={`config-list-token-${index}`}
-                          style={chipStyle}
-                        >
-                          <span>{token}</span>
-                          <button
-                            type="button"
-                            data-testid={`config-list-remove-${index}`}
-                            aria-label={message(ADMIN_MSG.CONFIG_LIST_REMOVE_ENTRY, [token])}
-                            style={chipRemoveStyle}
-                            onClick={() => removeListToken(index)}
-                            disabled={selected.readOnly || writeBusy}
-                          >
-                            {"×"}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                    <input
-                      id="perc-config-edit-value"
-                      data-testid="config-list-input"
-                      style={{ ...inputStyle, minWidth: 260 }}
-                      type="text"
-                      value={listDraft}
-                      onChange={(e) => {
-                        setListDraft(e.target.value);
-                        if (listError) {
-                          setListError(null);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        // During IME composition Enter confirms the composition, it must
-                        // not add the unfinished draft as a chip (#9483 Erlang re-review).
-                        // keyCode 229 is the legacy "IME processing" marker some browsers
-                        // still report on the confirming keydown.
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) {
-                          return;
-                        }
-                        if (e.key === "Enter") {
-                          // Enter adds the draft as a chip (#9483) — it must not submit the form.
-                          e.preventDefault();
-                          addListTokens();
-                        } else if (e.key === "Backspace" && listDraft === "" && listTokens.length > 0) {
-                          removeListToken(listTokens.length - 1);
-                        }
-                      }}
-                      autoComplete="off"
-                      disabled={selected.readOnly || writeBusy}
-                    />
-                    <button
-                      type="button"
-                      data-testid="config-list-add-button"
-                      style={buttonStyle}
-                      onClick={addListTokens}
-                      disabled={selected.readOnly || writeBusy}
-                    >
-                      {message(ADMIN_MSG.CONFIG_LIST_ADD)}
-                    </button>
-                  </div>
-                  <div
-                    data-testid="config-list-hint"
-                    style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}
-                  >
-                    {listFormatHint(selected)}
-                  </div>
-                  {listError && (
-                    <p
-                      role="alert"
-                      data-testid="config-list-error"
-                      style={{ color: "#b91c1c", fontSize: 12, marginTop: 4 }}
-                    >
-                      {listError}
-                    </p>
-                  )}
-                </div>
-              ) : isSelectEntry(selected) ? (
-                <select
-                  id="perc-config-edit-value"
-                  data-testid="config-edit-input"
-                  style={inputStyle}
-                  value={editValue}
-                  onChange={(e) => setEditValue(e.target.value)}
-                  disabled={selected.readOnly}
-                >
-                  {selected.allowEmpty === true && (
-                    <option value="">{message(ADMIN_MSG.CONFIG_NOT_SET)}</option>
-                  )}
-                  {selectOptions(selected).map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <>
-                  <input
-                    id="perc-config-edit-value"
-                    data-testid="config-edit-input"
-                    style={{ ...inputStyle, minWidth: 260 }}
-                    type={
-                      selected.secret ? "password" : isBoundedNumeric(selected) ? "number" : "text"
-                    }
-                    min={isBoundedNumeric(selected) ? selected.minValue : undefined}
-                    max={isBoundedNumeric(selected) ? selected.maxValue : undefined}
-                    step={isBoundedNumeric(selected) ? 1 : undefined}
-                    inputMode={
-                      selected.dataType === "integer" || selected.dataType === "long"
-                        ? "numeric"
-                        : undefined
-                    }
-                    value={editValue}
-                    onChange={(e) => setEditValue(e.target.value)}
-                    placeholder={
-                      selected.secret
-                        ? message(
-                            selected.secretConfigured
-                              ? ADMIN_MSG.CONFIG_SECRET_CONFIGURED
-                              : ADMIN_MSG.CONFIG_SECRET_NOT_CONFIGURED,
-                          )
-                        : undefined
-                    }
-                    autoComplete="off"
-                    disabled={selected.readOnly}
-                  />
-                  {constraintHint(selected) && (
-                    <div
-                      data-testid="config-constraint-hint"
-                      style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}
-                    >
-                      {constraintHint(selected)}
-                    </div>
-                  )}
-                </>
-              )}
-              {selected.secret && !selected.readOnly && (
-                <div
-                  data-testid="config-secret-keep-hint"
-                  style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}
-                >
-                  {message(ADMIN_MSG.CONFIG_SECRET_KEEP_HINT)}
-                </div>
-              )}
-            </div>
-            <button
-              type="submit"
-              data-testid="config-save-button"
-              style={buttonStyle}
-              disabled={writeBusy || selected.readOnly}
-            >
-              {saving ? message(ADMIN_MSG.CONFIG_SAVING) : message(ADMIN_MSG.CONFIG_SAVE)}
-            </button>
-            <button
-              type="button"
-              data-testid="config-rollback-button"
-              style={buttonStyle}
-              disabled={writeBusy || selected.readOnly}
-              onClick={() => void rollbackEdit()}
-            >
-              {rollingBack
-                ? message(ADMIN_MSG.CONFIG_ROLLING_BACK)
-                : message(ADMIN_MSG.CONFIG_ROLLBACK)}
-            </button>
-            <button
-              type="button"
-              data-testid="config-reset-button"
-              style={buttonStyle}
-              disabled={writeBusy || selected.readOnly || selected.modifiedFromDefault !== true}
-              onClick={() => void resetEdit()}
-            >
-              {resetting ? message(ADMIN_MSG.CONFIG_RESETTING) : message(ADMIN_MSG.CONFIG_RESET)}
-            </button>
-            <button
-              type="button"
-              data-testid="config-history-button"
-              style={buttonStyle}
-              disabled={historyLoading || detailLoading || selected.readOnly}
-              onClick={toggleHistory}
-            >
-              {historyLoading
-                ? message(ADMIN_MSG.CONFIG_HISTORY_LOADING)
-                : message(ADMIN_MSG.CONFIG_HISTORY)}
-            </button>
-          </form>
-          {historyOpen && (
-            <div data-testid="config-history-panel" style={{ marginTop: 16 }}>
-              <h4 id="config-history-heading" style={{ margin: "0 0 8px" }}>
-                {message(ADMIN_MSG.CONFIG_HISTORY)}
-              </h4>
-              {historyLoading && (
-                <p data-testid="config-history-loading" style={{ color: "#475569" }}>
-                  {message(ADMIN_MSG.CONFIG_HISTORY_LOADING)}
-                </p>
-              )}
-              {historyError && (
-                <p role="alert" data-testid="config-history-error" style={{ color: "#b91c1c" }}>
-                  {historyError}
-                </p>
-              )}
-              {!historyLoading && !historyError && historyEntries.length === 0 && (
-                <p data-testid="config-history-empty" style={{ color: "#475569" }}>
-                  {message(ADMIN_MSG.CONFIG_HISTORY_EMPTY)}
-                </p>
-              )}
-              {!historyLoading && historyEntries.length > 0 && (
-                <SimpleCatalogTable
-                  tableTestId="config-history-table"
-                  tableAriaLabelledBy="config-history-heading"
-                  rowTestId="config-history-row"
-                  columns={[
-                    { label: message(ADMIN_MSG.CONFIG_HISTORY_TIMESTAMP), scope: "col", style: thStyle },
-                    { label: message(ADMIN_MSG.CONFIG_HISTORY_BACKUP_ID), scope: "col", style: thStyle },
-                    { label: message(ADMIN_MSG.CONFIG_HISTORY_BEFORE), scope: "col", style: thStyle },
-                    { label: message(ADMIN_MSG.CONFIG_HISTORY_AFTER), scope: "col", style: thStyle },
-                    { label: message(ADMIN_MSG.CONFIG_HISTORY_CHANGED), scope: "col", style: thStyle },
-                    { label: "", scope: "col", style: thStyle },
-                  ]}
-                  rows={historyEntries.map((entry, index): SimpleCatalogRow => {
-                    const rowId = entry.backupId ?? `history-${index}`;
-                    return {
-                      key: rowId,
-                      testId: `config-history-row-${rowId}`,
-                      cells: [
-                        { content: entry.timestamp ?? "", style: tdStyle },
-                        { content: entry.backupId ?? "", style: tdStyle },
-                        {
-                          content: displayValue(selected, entry.currentValue),
-                          testId: `config-history-current-${rowId}`,
-                          style: tdStyle,
-                        },
-                        {
-                          content: displayValue(selected, entry.backupValue),
-                          testId: `config-history-backup-${rowId}`,
-                          style: tdStyle,
-                        },
-                        { content: yesNo(entry.changed), style: tdStyle },
-                        {
-                          style: tdStyle,
-                          content: (
-                            <button
-                              type="button"
-                              data-testid={`config-history-rollback-${rowId}`}
-                              style={buttonStyle}
-                              disabled={
-                                rollingBack ||
-                                rollingBackId != null ||
-                                saving ||
-                                !entry.backupId ||
-                                selected.readOnly
-                              }
-                              onClick={() => void rollbackToBackup(entry)}
-                            >
-                              {rollingBackId === entry.backupId
-                                ? message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACKING)
-                                : message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACK)}
-                            </button>
-                          ),
-                        },
-                      ],
-                    };
-                  })}
-                />
-              )}
-            </div>
-          )}
-          {editError && (
-            <p role="alert" data-testid="config-edit-error" style={{ color: "#b91c1c" }}>
-              {editError}
-            </p>
-          )}
-          {editSuccess && (
-            <p role="status" data-testid="config-edit-success" style={{ color: "#15803d" }}>
-              {editSuccess}
-            </p>
-          )}
-        </section>
+          onAddListTokens={addListTokens}
+          onRemoveListToken={removeListToken}
+          onSave={saveEdit}
+          onRollbackEdit={() => void rollbackEdit()}
+          onResetEdit={() => void resetEdit()}
+          onToggleHistory={toggleHistory}
+          onRollbackToBackup={(entry) => void rollbackToBackup(entry)}
+        />
       )}
     </div>
   );

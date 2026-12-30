@@ -133,6 +133,14 @@ detail panel repeats it, so you can see at a glance who can see a key.
   from the empty-results message when no rows match the current filters.
 - Select a key to inspect its detail: current and default values, data
   type, visibility, restart behavior, and secret state, and to edit it.
+- **Escape closes the open panel (#9562).** Press **Escape** in the detail
+  panel, the **Import JSON** panel, or the **Audit history** panel to dismiss
+  it and return focus to the control that opened it (the row's inspect button
+  for the detail panel, or the corresponding toolbar button). If the detail
+  panel has unsaved edits or the import panel has unapplied content, a
+  confirmation asks before those edits are discarded; while a request is in
+  flight Escape is ignored. When panels are stacked, Escape closes the most
+  recently opened panel first.
 - The **Restart** column flags each key as *Restart required* or *No
   restart required* (live-reload), so an operator can plan a maintenance
   window before saving.
