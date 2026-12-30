@@ -24,6 +24,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import org.apache.poi.extractor.POITextExtractor;
+import org.apache.poi.hslf.usermodel.HSLFSlideShow;
 import org.apache.poi.sl.extractor.SlideShowExtractor;
 import org.apache.poi.xslf.usermodel.XMLSlideShow;
 
@@ -51,21 +52,17 @@ public class PSTextConverterMsPowerPoint implements IPSLuceneTextConverter {
   }
 
   private POITextExtractor getTextExtractor(String mimetype, InputStream is) throws IOException {
-    POITextExtractor extractor;
+    SlideShowExtractor<?, ?> ppext;
     if (IPSLuceneConstants.MIME_TYPE_APPLICATION_BY_MSPOWERPOINT.equalsIgnoreCase(mimetype)
         || IPSLuceneConstants.MIME_TYPE_APPLICATION_BY_VNDMSPOWERPOINT.equalsIgnoreCase(mimetype)) {
-      SlideShowExtractor ppext = new SlideShowExtractor(new XMLSlideShow(is));
-      ppext.setNotesByDefault(true);
-      ppext.setSlidesByDefault(true);
-      extractor = ppext;
+      // Legacy binary PowerPoint (.ppt) is an OLE2/HSLF compound document, not OOXML.
+      ppext = new SlideShowExtractor<>(new HSLFSlideShow(is));
     } else {
-      SlideShowExtractor ppext = new SlideShowExtractor(new XMLSlideShow(is));
-      ppext.setNotesByDefault(true);
-      ppext.setSlidesByDefault(true);
-      extractor = ppext;
+      ppext = new SlideShowExtractor<>(new XMLSlideShow(is));
     }
-
-    return extractor;
+    ppext.setNotesByDefault(true);
+    ppext.setSlidesByDefault(true);
+    return ppext;
   }
 
   /*
