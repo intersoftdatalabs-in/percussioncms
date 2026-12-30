@@ -318,6 +318,31 @@ class PSRegionCSSFileServiceTest {
   }
 
   @Test
+  void rewriteContentForRenamePreservesCommentsOtherRulesMediaAndImportantFlags()
+      throws Exception {
+    String original =
+        "/* keep this comment */\n"
+            + ".custom { padding: 2px; }\n"
+            + "#outer.perc-region #inner.perc-region {\n"
+            + "   color: red !important;\n"
+            + "}\n"
+            + "@media screen { #outer.perc-region { margin: 0; } }\n"
+            + ".unrelated { color: purple !important; }\n";
+
+    String migrated =
+        service.rewriteContentForRename(
+            original, Map.of("outer", "container", "inner", "body"), Set.of());
+
+    assertTrue(migrated.contains("#container.perc-region #body.perc-region {"), migrated);
+    assertFalse(migrated.contains("#outer.perc-region #inner.perc-region"), migrated);
+    assertEquals(
+        original,
+        migrated.replace(
+            "#container.perc-region #body.perc-region", "#outer.perc-region #inner.perc-region"),
+        "everything except the renamed selector must stay byte-identical");
+  }
+
+  @Test
   void rewriteContentForRenameLeavesNonRegionCssUntouched() throws Exception {
     String original = "/* theme region styles */\n.stuff { color: pink; }\n";
 

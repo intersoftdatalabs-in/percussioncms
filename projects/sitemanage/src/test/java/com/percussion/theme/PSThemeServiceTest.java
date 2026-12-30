@@ -298,25 +298,78 @@ class PSThemeServiceTest {
   }
 
   @Test
-  void applyRegionCSSRenameInvalidatesCachedSessionCopy() throws Exception {
+  void applyRegionCSSRenameMigratesCachedSessionCopyPreservingPendingEdits() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
-    Files.writeString(
-        regionCssPath("MyTheme"),
-        regionCss(cssRegion("outer", "inner", "margin", "0")));
+    String persistedOriginal = regionCss(cssRegion("outer", "inner", "margin", "0"));
+    Files.writeString(regionCssPath("MyTheme"), persistedOriginal);
     String cachedRelative = service.getCachedRegionCSSRelativeURL("MyTheme");
     Path cached =
-        themesTempRoot.resolve("pssession").resolve("MyTheme").resolve("perc").resolve("perc_region.css");
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
     assertTrue(cachedRelative.startsWith("pssession/"));
     assertTrue(Files.exists(cached));
+    var pendingEdit = new PSRegionCSS("outer", "inner");
+    pendingEdit.setProperties(List.of(new PSRegionCSS.Property("color", "blue")));
+    service.saveRegionCSS("MyTheme", "tpl", pendingEdit);
+    String cachedOriginal = Files.readString(cached);
+    assertTrue(cachedOriginal.contains("color: blue"));
 
     PSRegionCSSMigration plan =
         service.planRegionCSSRename("MyTheme", Map.of("outer", "container"), Set.of());
+
+    assertTrue(plan.isChanged());
+    assertTrue(plan.isPersistedChanged());
+    assertTrue(plan.isCachedChanged());
+    assertTrue(plan.getMigratedContent().contains("#container.perc-region #inner.perc-region {"));
+    assertTrue(plan.getMigratedContent().contains("margin: 0"));
+    assertTrue(
+        plan.getCachedMigratedContent().contains("#container.perc-region #inner.perc-region {"));
+    assertTrue(plan.getCachedMigratedContent().contains("color: blue"));
+
     service.applyRegionCSSRename(plan);
 
-    assertFalse(Files.exists(cached), "cached region CSS preview copy must be invalidated");
+    assertEquals(plan.getMigratedContent(), Files.readString(regionCssPath("MyTheme")));
+    assertTrue(Files.exists(cached), "cached pending edits must be preserved, not deleted");
+    assertEquals(plan.getCachedMigratedContent(), Files.readString(cached));
     PSRegionCSS migrated = service.getRegionCSS("MyTheme", "tpl", "container", "inner");
-    assertEquals("margin", migrated.getProperties().get(0).getName());
-    assertEquals("0", migrated.getProperties().get(0).getValue());
+    assertEquals("blue", migrated.getProperties().get(0).getValue());
+
+    service.restoreRegionCSS(plan);
+
+    assertEquals(persistedOriginal, Files.readString(regionCssPath("MyTheme")));
+    assertEquals(cachedOriginal, Files.readString(cached));
+  }
+
+  @Test
+  void planRegionCSSRenameMigratesCachedCopyWhenPersistedFileUnchanged() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    String persistedOriginal = regionCss(cssRegion("other", "other", "padding", "1px"));
+    Files.writeString(regionCssPath("MyTheme"), persistedOriginal);
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    Files.createDirectories(cached.getParent());
+    String cachedOriginal = regionCss(cssRegion("outer", "inner", "color", "red"));
+    Files.writeString(cached, cachedOriginal);
+
+    PSRegionCSSMigration plan =
+        service.planRegionCSSRename("MyTheme", Map.of("outer", "container"), Set.of());
+
+    assertTrue(plan.isChanged());
+    assertFalse(plan.isPersistedChanged());
+    assertTrue(plan.isCachedChanged());
+    service.applyRegionCSSRename(plan);
+    assertEquals(persistedOriginal, Files.readString(regionCssPath("MyTheme")));
+    assertTrue(
+        Files.readString(cached).contains("#container.perc-region #inner.perc-region {"));
+    service.restoreRegionCSS(plan);
+    assertEquals(cachedOriginal, Files.readString(cached));
   }
 
   @Test

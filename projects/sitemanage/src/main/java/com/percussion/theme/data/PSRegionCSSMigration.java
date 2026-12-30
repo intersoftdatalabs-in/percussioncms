@@ -19,36 +19,43 @@ package com.percussion.theme.data;
 import java.io.Serializable;
 
 /**
- * Planned migration of a theme's persisted region CSS file for a template region rename (issue
- * #9584).
+ * Planned migration of a theme's region CSS files for a template region rename (issue #9584).
  *
  * <p>The plan is computed before the template save writes anything and holds the exact original
- * and migrated file content. The save layer applies the migrated content after persisting the
- * template and restores the original bytes if a later step of the same save fails, so a template
- * save never leaves renamed regions behind stale {@code #oldId} rules.
+ * and migrated content of the theme's persisted {@code perc-region.css} and, when the current
+ * session already holds a cached region CSS preview/edit copy, of that cached copy too. The save
+ * layer applies the migrated content after persisting the template and restores the original bytes
+ * if a later step of the same save fails, so a template save never leaves renamed regions behind
+ * stale {@code #oldId} rules and never discards pending edits in the session cache.
  */
 public final class PSRegionCSSMigration implements Serializable {
   private static final long serialVersionUID = 1L;
 
   private final String theme;
-  private final boolean changed;
   private final String originalContent;
   private final String migratedContent;
+  private final String cachedOriginalContent;
+  private final String cachedMigratedContent;
 
   private PSRegionCSSMigration(
-      String theme, boolean changed, String originalContent, String migratedContent) {
+      String theme,
+      String originalContent,
+      String migratedContent,
+      String cachedOriginalContent,
+      String cachedMigratedContent) {
     this.theme = theme;
-    this.changed = changed;
     this.originalContent = originalContent;
     this.migratedContent = migratedContent;
+    this.cachedOriginalContent = cachedOriginalContent;
+    this.cachedMigratedContent = cachedMigratedContent;
   }
 
   /** Creates a plan for a theme whose region CSS needs no migration. */
   public static PSRegionCSSMigration unchanged(String theme) {
-    return new PSRegionCSSMigration(theme, false, null, null);
+    return new PSRegionCSSMigration(theme, null, null, null, null);
   }
 
-  /** Creates a plan carrying the original and migrated content of the theme's region CSS file. */
+  /** Creates a plan carrying the original and migrated content of the theme's persisted CSS. */
   public static PSRegionCSSMigration changed(
       String theme, String originalContent, String migratedContent) {
     if (theme == null || theme.isBlank()) {
@@ -57,31 +64,76 @@ public final class PSRegionCSSMigration implements Serializable {
     if (originalContent == null || migratedContent == null) {
       throw new IllegalArgumentException("region CSS content must not be null");
     }
-    return new PSRegionCSSMigration(theme, true, originalContent, migratedContent);
+    return new PSRegionCSSMigration(theme, originalContent, migratedContent, null, null);
   }
 
-  /** Name of the theme whose region CSS file the plan targets. */
+  /**
+   * Creates a plan that also carries the original and migrated content of the current session's
+   * cached region CSS copy. The persisted side may be {@code null} when the theme has no persisted
+   * region CSS file; each side is only rewritten when its original and migrated content differ.
+   */
+  public static PSRegionCSSMigration changedWithCached(
+      String theme,
+      String originalContent,
+      String migratedContent,
+      String cachedOriginalContent,
+      String cachedMigratedContent) {
+    if (theme == null || theme.isBlank()) {
+      throw new IllegalArgumentException("theme must not be blank");
+    }
+    if (cachedOriginalContent == null || cachedMigratedContent == null) {
+      throw new IllegalArgumentException("cached region CSS content must not be null");
+    }
+    return new PSRegionCSSMigration(
+        theme, originalContent, migratedContent, cachedOriginalContent, cachedMigratedContent);
+  }
+
+  /** Name of the theme whose region CSS files the plan targets. */
   public String getTheme() {
     return theme;
   }
 
-  /** {@code true} when the theme's region CSS file must be rewritten. */
+  /** {@code true} when the persisted CSS and/or the cached CSS must be rewritten. */
   public boolean isChanged() {
-    return changed;
+    return isPersistedChanged() || isCachedChanged();
   }
 
-  /** Exact content of the region CSS file before the rename, or {@code null} when unchanged. */
+  /** {@code true} when the theme's persisted region CSS content must be rewritten. */
+  public boolean isPersistedChanged() {
+    return originalContent != null
+        && migratedContent != null
+        && !originalContent.equals(migratedContent);
+  }
+
+  /** {@code true} when the current session's cached region CSS content must be rewritten. */
+  public boolean isCachedChanged() {
+    return cachedOriginalContent != null
+        && cachedMigratedContent != null
+        && !cachedOriginalContent.equals(cachedMigratedContent);
+  }
+
+  /** Exact content of the persisted region CSS before the rename, or {@code null} if absent. */
   public String getOriginalContent() {
     return originalContent;
   }
 
-  /** Content to write for the region CSS file after the rename, or {@code null} when unchanged. */
+  /** Content to write for the persisted region CSS after the rename, or {@code null} if absent. */
   public String getMigratedContent() {
     return migratedContent;
   }
 
+  /** Exact content of the cached region CSS before the rename, or {@code null} when absent. */
+  public String getCachedOriginalContent() {
+    return cachedOriginalContent;
+  }
+
+  /** Content to write for the cached region CSS after the rename, or {@code null} when absent. */
+  public String getCachedMigratedContent() {
+    return cachedMigratedContent;
+  }
+
   @Override
   public String toString() {
-    return "PSRegionCSSMigration{theme='" + theme + "', changed=" + changed + '}';
+    return "PSRegionCSSMigration{theme='" + theme + "', changed=" + isChanged() + '}';
   }
 }

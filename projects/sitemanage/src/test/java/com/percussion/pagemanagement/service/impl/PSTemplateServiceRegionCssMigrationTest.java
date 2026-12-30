@@ -250,24 +250,27 @@ class PSTemplateServiceRegionCssMigrationTest {
     when(templateDao.find("tpl-1")).thenReturn(stored);
     when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
     stubTemplateSave();
+    String customRule = ".custom { padding: 2px; }\n";
     Files.writeString(
         regionCssFile,
-        regionCss(
-            cssRegion("wrapper", "content", "color", "red"),
-            cssRegion("wrapper", "wrapper", "margin", "0"),
-            cssRegion("other", "keep", "padding", "1px")));
+        customRule
+            + regionCss(
+                cssRegion("wrapper", "content", "color", "red !important"),
+                cssRegion("wrapper", "wrapper", "margin", "0"),
+                cssRegion("other", "keep", "padding", "1px")));
 
     service.save(templateTree("wrapperMain", "main-body"), null, null);
 
     String migrated = Files.readString(regionCssFile);
     assertTrue(migrated.contains("#wrapperMain.perc-region #main-body.perc-region {"), migrated);
     assertTrue(migrated.contains("#wrapperMain.perc-region {"), migrated);
-    assertTrue(migrated.contains("   color: red;\n"), migrated);
+    assertTrue(migrated.contains("   color: red !important;\n"), migrated);
     assertTrue(migrated.contains("   margin: 0;\n"), migrated);
     assertFalse(migrated.contains("#wrapper.perc-region"), migrated);
     assertFalse(migrated.contains("#content.perc-region"), migrated);
     assertTrue(migrated.contains("#other.perc-region #keep.perc-region {"), migrated);
     assertTrue(migrated.contains("   padding: 1px;\n"), migrated);
+    assertTrue(migrated.startsWith(customRule), migrated);
   }
 
   @Test
