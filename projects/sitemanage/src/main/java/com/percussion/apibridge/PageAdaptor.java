@@ -1560,91 +1560,128 @@ public class PageAdaptor extends SiteManageAdaptorBase implements IPageAdaptor {
       Map<String, PSRelationship> assetWidgets)
       throws BackendException {
     // LOCAL ASSET
+    if (asset.getFields() == null) {
+      return;
+    }
+    HashMap<String, String> fields = localAssetFields(asset);
+    String guidString =
+        assetRels == null
+            ? resolveNewLocalAssetGuid(page, template, widget, id, assetWidgets, fields)
+            : updateExistingLocalAsset(assetRels, fields);
+    checkInLocalAsset(guidString);
+  }
 
-    HashMap<String, String> fields = null;
-    String guidString = null;
-
-    if (asset.getFields() != null) {
-
-      fields = new HashMap<>();
-      for (AssetField field : asset.getFields()) {
-        String fieldName = field.getName();
-        String fieldValue = field.getValue();
-        if (fieldName != null) {
-          fields.put(fieldName, fieldValue);
-        }
+  /** Build the submitted field map for a local asset, skipping null-named fields (#9167). */
+  private static HashMap<String, String> localAssetFields(Asset asset) {
+    HashMap<String, String> fields = new HashMap<>();
+    for (AssetField field : asset.getFields()) {
+      String fieldName = field.getName();
+      String fieldValue = field.getValue();
+      if (fieldName != null) {
+        fields.put(fieldName, fieldValue);
       }
+    }
+    return fields;
+  }
 
-      if (assetRels == null) {
-        // Duplicated local-asset widgets (#9370) clone the source
-        // asset's typed server-side fields instead of round-tripping
-        // lossy string-serialized wire fields.
-        guidString = cloneDuplicatedLocalAsset(page, widget, id, assetWidgets);
-        if (guidString == null) {
+  /**
+   * Resolve the asset guid for a widget with no existing asset relationship (#9167): clone a
+   * duplicated source asset when possible, otherwise re-associate a matching orphaned asset,
+   * otherwise create and associate a new local asset.
+   */
+  private String resolveNewLocalAssetGuid(
+      PSPage page,
+      PSTemplate template,
+      Widget widget,
+      String id,
+      Map<String, PSRelationship> assetWidgets,
+      HashMap<String, String> fields)
+      throws BackendException {
+    // Duplicated local-asset widgets (#9370) clone the source
+    // asset's typed server-side fields instead of round-tripping
+    // lossy string-serialized wire fields.
+    String guidString = cloneDuplicatedLocalAsset(page, widget, id, assetWidgets);
+    if (guidString != null) {
+      return guidString;
+    }
+    return associateOrphanedOrNewLocalAsset(page, template, widget, id, fields);
+  }
 
-        // Re Associate to unused asset if one
-        // exists with same widget name.
-        Set<PSOrphanedAssetSummary> unusedAssets =
-            PSPreviewPageUtils.getOrphanedAssetsSummaries(page, template);
-        Iterator<PSOrphanedAssetSummary> iterator = unusedAssets.iterator();
-        boolean foundOrphan = false;
+  /**
+   * Re-associate matching orphaned assets (same widget name/type), applying the submitted
+   * fields to each in iteration order (#9167), or create and associate a new local asset when
+   * none matches.
+   */
+  private String associateOrphanedOrNewLocalAsset(
+      PSPage page, PSTemplate template, Widget widget, String id, HashMap<String, String> fields)
+      throws BackendException {
+    // Re Associate to unused asset if one
+    // exists with same widget name.
+    String guidString = null;
+    Set<PSOrphanedAssetSummary> unusedAssets =
+        PSPreviewPageUtils.getOrphanedAssetsSummaries(page, template);
+    Iterator<PSOrphanedAssetSummary> iterator = unusedAssets.iterator();
+    boolean foundOrphan = false;
 
-        while (iterator.hasNext()) {
+    while (iterator.hasNext()) {
 
-          PSOrphanedAssetSummary orphan = iterator.next();
-          if (StringUtils.equals(widget.getName(), orphan.getName())
-              && StringUtils.equals(widget.getType(), orphan.getType())) {
-            foundOrphan = true;
-            PSAssetWidgetRelationship awRel =
-                new PSAssetWidgetRelationship(
-                    page.getId(),
-                    Long.parseLong(widget.getId()),
-                    widget.getType(),
-                    orphan.getId(),
-                    0);
-            try {
-              assetService.createAssetWidgetRelationship(awRel);
-
-              guidString = orphan.getId();
-              PSAsset assetItem = assetService.load(guidString, true);
-              assetItem.getFields().putAll(fields);
-              PSAsset savedAsset = assetService.save(assetItem);
-              guidString = savedAsset.getId();
-            } catch (PSDataServiceException e) {
-              throw new BackendException(e.getMessage(), e);
-            }
-          }
-        }
-
-          if (!foundOrphan) {
-            guidString =
-                createAndAssociateLocalAsset(
-                    page.getId(), id, widget.getType(), fields);
-          }
-        }
-      } else // existing asset
-      {
+      PSOrphanedAssetSummary orphan = iterator.next();
+      if (StringUtils.equals(widget.getName(), orphan.getName())
+          && StringUtils.equals(widget.getType(), orphan.getType())) {
+        foundOrphan = true;
+        PSAssetWidgetRelationship awRel =
+            new PSAssetWidgetRelationship(
+                page.getId(),
+                Long.parseLong(widget.getId()),
+                widget.getType(),
+                orphan.getId(),
+                0);
         try {
-          guidString = idMapper.getString(assetRels.getDependent());
+          assetService.createAssetWidgetRelationship(awRel);
+
+          guidString = orphan.getId();
           PSAsset assetItem = assetService.load(guidString, true);
-          itemWorkflowService.checkOut(guidString);
           assetItem.getFields().putAll(fields);
           PSAsset savedAsset = assetService.save(assetItem);
           guidString = savedAsset.getId();
-        } catch (IPSItemWorkflowService.PSItemWorkflowServiceException | PSDataServiceException e) {
-          throw new BackendException(e.getMessage(), e);
-        }
-      }
-
-      if (guidString != null) {
-        try {
-          itemWorkflowService.checkIn(guidString);
-        } catch (IPSItemWorkflowService.PSItemWorkflowServiceException e) {
+        } catch (PSDataServiceException e) {
           throw new BackendException(e.getMessage(), e);
         }
       }
     }
+
+    if (!foundOrphan) {
+      guidString = createAndAssociateLocalAsset(page.getId(), id, widget.getType(), fields);
+    }
+    return guidString;
   }
+
+  /** Update the fields of the existing local asset linked by {@code assetRels} (#9167). */
+  private String updateExistingLocalAsset(PSRelationship assetRels, HashMap<String, String> fields)
+      throws BackendException {
+    try {
+      String guidString = idMapper.getString(assetRels.getDependent());
+      PSAsset assetItem = assetService.load(guidString, true);
+      itemWorkflowService.checkOut(guidString);
+      assetItem.getFields().putAll(fields);
+      PSAsset savedAsset = assetService.save(assetItem);
+      return savedAsset.getId();
+    } catch (IPSItemWorkflowService.PSItemWorkflowServiceException | PSDataServiceException e) {
+      throw new BackendException(e.getMessage(), e);
+    }
+  }
+
+  /** Check in the updated local asset when one was resolved (#9167). */
+  private void checkInLocalAsset(String guidString) throws BackendException {
+    if (guidString != null) {
+      try {
+        itemWorkflowService.checkIn(guidString);
+      } catch (IPSItemWorkflowService.PSItemWorkflowServiceException e) {
+        throw new BackendException(e.getMessage(), e);
+      }
+    }
+  }
+
 
   private void updateSharedAsset(PSPage page, Widget widget, PSRelationship assetRels, Asset asset)
       throws BackendException {
