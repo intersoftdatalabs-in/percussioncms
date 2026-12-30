@@ -859,7 +859,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       return new ImportPlan(definition, row, null, oldRaw);
     }
     row.setProposedValue(ConfigurationCatalog.maskValue(normalized, secret));
-    String currentNormalized = oldRaw == null ? "" : oldRaw.trim();
+    // Secrets are persisted verbatim (see ConfigurationCatalog.validateAndNormalize), so compare
+    // the stored secret as-is instead of trimmed.
+    String currentNormalized = oldRaw == null ? "" : (secret ? oldRaw : oldRaw.trim());
     if (currentNormalized.equals(normalized)) {
       row.setStatus(ConfigurationCatalogImportRow.STATUS_UNCHANGED);
       return new ImportPlan(definition, row, null, oldRaw);

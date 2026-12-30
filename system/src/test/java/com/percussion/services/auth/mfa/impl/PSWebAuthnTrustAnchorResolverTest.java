@@ -19,6 +19,7 @@ package com.percussion.services.auth.mfa.impl;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,6 +28,7 @@ import com.percussion.services.auth.mfa.impl.WebAuthnAttestationTestSupport.Cert
 import com.webauthn4j.anchor.TrustAnchorRepository;
 import com.webauthn4j.data.attestation.authenticator.AAGUID;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.cert.X509Certificate;
 import java.time.Clock;
@@ -34,9 +36,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Tag;
@@ -453,6 +457,214 @@ class PSWebAuthnTrustAnchorResolverTest {
     servedBlob.set(newerRevokingBlob);
     assertTrue(resolver.resolveRepository(props).find(new AAGUID(AAGUID_ONE)).isEmpty());
     assertEquals(3, fetches.get());
+  }
+
+  @Test
+  void mdsCacheInvalidatedWhenRootCertificateReplacedOrRemoved() throws Exception {
+    CertificateMaterial mdsRoot = WebAuthnAttestationTestSupport.selfSignedCa("MDS Root");
+    CertificateMaterial otherRoot = WebAuthnAttestationTestSupport.selfSignedCa("Other Root");
+    CertificateMaterial mdsSigner =
+        WebAuthnAttestationTestSupport.signedSignerCertificate(mdsRoot, "MDS Signer");
+    CertificateMaterial attestationRoot =
+        WebAuthnAttestationTestSupport.selfSignedCa("Authenticator Root");
+    Path mdsRootPath = tempDir.resolve("mds-root.pem");
+    WebAuthnAttestationTestSupport.writeCertificatePem(mdsRootPath, mdsRoot.certificate());
+    byte[] blob =
+        WebAuthnAttestationTestSupport.mdsBlob(
+            mdsSigner, Map.of(AAGUID_ONE, List.of(attestationRoot.certificate())), false);
+    AtomicInteger fetches = new AtomicInteger();
+    PSWebAuthnTrustAnchorResolver resolver =
+        new PSWebAuthnTrustAnchorResolver(
+            new MutableClock(),
+            uri -> {
+              fetches.incrementAndGet();
+              return blob;
+            });
+    Properties props = new Properties();
+    props.setProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL, MDS_URL);
+    props.setProperty(
+        PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH, mdsRootPath.toString());
+    props.setProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_CACHE_MINUTES, "60");
+
+    assertFalse(resolver.resolveRepository(props).find(new AAGUID(AAGUID_ONE)).isEmpty());
+    assertEquals(1, fetches.get());
+
+    // Removing the root file fails closed immediately, inside the cache TTL and without a fetch:
+    // the cached anchors authenticated by the (now missing) root are not served.
+    Files.delete(mdsRootPath);
+    IllegalStateException removedEx =
+        assertThrows(IllegalStateException.class, () -> resolver.resolveRepository(props));
+    assertTrue(
+        removedEx.getMessage().contains("root certificate not found"), removedEx.getMessage());
+    assertEquals(1, fetches.get());
+
+    // Restoring the same root serves the still-valid cache again without re-fetching.
+    WebAuthnAttestationTestSupport.writeCertificatePem(mdsRootPath, mdsRoot.certificate());
+    assertFalse(resolver.resolveRepository(props).find(new AAGUID(AAGUID_ONE)).isEmpty());
+    assertEquals(1, fetches.get());
+
+    // Replacing the root file at the same path invalidates the cache: metadata is re-fetched and
+    // verified under the new root, so the BLOB signed by the old root's chain is rejected.
+    WebAuthnAttestationTestSupport.writeCertificatePem(mdsRootPath, otherRoot.certificate());
+    IllegalStateException replacedEx =
+        assertThrows(IllegalStateException.class, () -> resolver.resolveRepository(props));
+    assertTrue(replacedEx.getMessage().contains("not trusted"), replacedEx.getMessage());
+    assertEquals(2, fetches.get());
+
+    // Restoring the original root re-fetches (the stale-root entry was invalidated) and succeeds.
+    WebAuthnAttestationTestSupport.writeCertificatePem(mdsRootPath, mdsRoot.certificate());
+    assertFalse(resolver.resolveRepository(props).find(new AAGUID(AAGUID_ONE)).isEmpty());
+    assertEquals(3, fetches.get());
+  }
+
+  @Test
+  void mdsFetchFailureBacksOffWithoutServingExpiredAnchorsAndRetriesAfterWindow() throws Exception {
+    CertificateMaterial mdsRoot = WebAuthnAttestationTestSupport.selfSignedCa("MDS Root");
+    CertificateMaterial mdsSigner =
+        WebAuthnAttestationTestSupport.signedSignerCertificate(mdsRoot, "MDS Signer");
+    CertificateMaterial attestationRoot =
+        WebAuthnAttestationTestSupport.selfSignedCa("Authenticator Root");
+    Path mdsRootPath = tempDir.resolve("mds-root.pem");
+    WebAuthnAttestationTestSupport.writeCertificatePem(mdsRootPath, mdsRoot.certificate());
+    byte[] blob =
+        WebAuthnAttestationTestSupport.mdsBlob(
+            mdsSigner, Map.of(AAGUID_ONE, List.of(attestationRoot.certificate())), false);
+    MutableClock clock = new MutableClock();
+    AtomicBoolean failing = new AtomicBoolean(false);
+    AtomicInteger fetches = new AtomicInteger();
+    PSWebAuthnTrustAnchorResolver resolver =
+        new PSWebAuthnTrustAnchorResolver(
+            clock,
+            uri -> {
+              fetches.incrementAndGet();
+              if (failing.get()) {
+                throw new java.io.IOException("offline");
+              }
+              return blob;
+            });
+    Properties props = new Properties();
+    props.setProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL, MDS_URL);
+    props.setProperty(
+        PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH, mdsRootPath.toString());
+    props.setProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_CACHE_MINUTES, "5");
+
+    // Seed the cache, then let it expire while the fetcher is down.
+    assertFalse(resolver.resolveRepository(props).find(new AAGUID(AAGUID_ONE)).isEmpty());
+    assertEquals(1, fetches.get());
+    clock.advance(Duration.ofMinutes(6));
+    failing.set(true);
+
+    // The expired cache is not served on fetch failure.
+    IllegalStateException firstEx =
+        assertThrows(IllegalStateException.class, () -> resolver.resolveRepository(props));
+    assertTrue(firstEx.getMessage().contains("MDS metadata fetch failed"), firstEx.getMessage());
+    assertEquals(2, fetches.get());
+
+    // Inside the first backoff window (30s) the fetcher is not re-invoked.
+    IllegalStateException backedOffEx =
+        assertThrows(IllegalStateException.class, () -> resolver.resolveRepository(props));
+    assertTrue(backedOffEx.getMessage().contains("backing off"), backedOffEx.getMessage());
+    clock.advance(Duration.ofSeconds(29));
+    assertThrows(IllegalStateException.class, () -> resolver.resolveRepository(props));
+    assertEquals(2, fetches.get());
+
+    // After the window the fetch is retried; a second consecutive failure backs off 60s.
+    clock.advance(Duration.ofSeconds(2));
+    assertThrows(IllegalStateException.class, () -> resolver.resolveRepository(props));
+    assertEquals(3, fetches.get());
+    clock.advance(Duration.ofSeconds(30));
+    assertThrows(IllegalStateException.class, () -> resolver.resolveRepository(props));
+    assertEquals(3, fetches.get());
+
+    // After the doubled window a healthy fetch succeeds and serves anchors again.
+    failing.set(false);
+    clock.advance(Duration.ofSeconds(31));
+    assertFalse(resolver.resolveRepository(props).find(new AAGUID(AAGUID_ONE)).isEmpty());
+    assertEquals(4, fetches.get());
+  }
+
+  @Test
+  void mdsFetchRetryAfterIsHonoredBeyondExponentialBase() throws Exception {
+    CertificateMaterial mdsRoot = WebAuthnAttestationTestSupport.selfSignedCa("MDS Root");
+    CertificateMaterial mdsSigner =
+        WebAuthnAttestationTestSupport.signedSignerCertificate(mdsRoot, "MDS Signer");
+    CertificateMaterial attestationRoot =
+        WebAuthnAttestationTestSupport.selfSignedCa("Authenticator Root");
+    Path mdsRootPath = tempDir.resolve("mds-root.pem");
+    WebAuthnAttestationTestSupport.writeCertificatePem(mdsRootPath, mdsRoot.certificate());
+    byte[] blob =
+        WebAuthnAttestationTestSupport.mdsBlob(
+            mdsSigner, Map.of(AAGUID_ONE, List.of(attestationRoot.certificate())), false);
+    MutableClock clock = new MutableClock();
+    AtomicInteger fetches = new AtomicInteger();
+    PSWebAuthnTrustAnchorResolver resolver =
+        new PSWebAuthnTrustAnchorResolver(
+            clock,
+            uri -> {
+              if (fetches.incrementAndGet() == 1) {
+                throw new PSWebAuthnTrustAnchorResolver.MdsFetchException(
+                    429, Duration.ofMinutes(2), "Unexpected HTTP status 429");
+              }
+              return blob;
+            });
+    Properties props = new Properties();
+    props.setProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL, MDS_URL);
+    props.setProperty(
+        PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH, mdsRootPath.toString());
+
+    IllegalStateException firstEx =
+        assertThrows(IllegalStateException.class, () -> resolver.resolveRepository(props));
+    assertTrue(firstEx.getMessage().contains("MDS metadata fetch failed"), firstEx.getMessage());
+    assertEquals(1, fetches.get());
+
+    // Past the 30s exponential base but still inside the 2-minute Retry-After: no re-fetch.
+    clock.advance(Duration.ofSeconds(31));
+    IllegalStateException backedOffEx =
+        assertThrows(IllegalStateException.class, () -> resolver.resolveRepository(props));
+    assertTrue(backedOffEx.getMessage().contains("backing off"), backedOffEx.getMessage());
+    assertEquals(1, fetches.get());
+
+    // After Retry-After elapses the fetch is retried and succeeds.
+    clock.advance(Duration.ofSeconds(91));
+    assertFalse(resolver.resolveRepository(props).find(new AAGUID(AAGUID_ONE)).isEmpty());
+    assertEquals(2, fetches.get());
+  }
+
+  @Test
+  void retryAfterParsingAndFetchBackoffDelaysAreBounded() {
+    Instant now = Instant.parse("2026-01-01T00:00:00Z");
+    assertEquals(
+        Duration.ofSeconds(120), PSWebAuthnTrustAnchorResolver.parseRetryAfter("120", now));
+    assertEquals(
+        Duration.ofMinutes(2),
+        PSWebAuthnTrustAnchorResolver.parseRetryAfter(
+            now.plusSeconds(120)
+                .atZone(ZoneOffset.UTC)
+                .format(DateTimeFormatter.RFC_1123_DATE_TIME),
+            now));
+    assertEquals(
+        Duration.ZERO,
+        PSWebAuthnTrustAnchorResolver.parseRetryAfter(
+            now.minusSeconds(120)
+                .atZone(ZoneOffset.UTC)
+                .format(DateTimeFormatter.RFC_1123_DATE_TIME),
+            now));
+    assertNull(PSWebAuthnTrustAnchorResolver.parseRetryAfter("garbage", now));
+    assertNull(PSWebAuthnTrustAnchorResolver.parseRetryAfter("-5", now));
+    assertNull(PSWebAuthnTrustAnchorResolver.parseRetryAfter(null, now));
+
+    assertEquals(
+        Duration.ofSeconds(30), PSWebAuthnTrustAnchorResolver.mdsFetchBackoffDelay(1, null));
+    assertEquals(
+        Duration.ofSeconds(60), PSWebAuthnTrustAnchorResolver.mdsFetchBackoffDelay(2, null));
+    assertEquals(
+        Duration.ofMinutes(15), PSWebAuthnTrustAnchorResolver.mdsFetchBackoffDelay(100, null));
+    assertEquals(
+        Duration.ofMinutes(2),
+        PSWebAuthnTrustAnchorResolver.mdsFetchBackoffDelay(5, Duration.ofMinutes(2)));
+    assertEquals(
+        Duration.ofHours(1),
+        PSWebAuthnTrustAnchorResolver.mdsFetchBackoffDelay(1, Duration.ofDays(30)));
   }
 
   @Test

@@ -876,7 +876,10 @@ final class ConfigurationCatalog {
    * Booleans accept {@code true/false/yes/no} (stored lower-cased as entered, so {@code yes/no}
    * keys such as {@code communities_enabled} keep their semantics); integers are canonicalized;
    * strings/paths/lists reject CR/LF/NUL ({@code \0}, #9481) so a value can never inject extra
-   * properties lines or XML content.
+   * properties lines or XML content. Free-form secret strings are the one exception to trimming:
+   * they are preserved verbatim (still rejecting CR/LF/NUL) because consumers such as the
+   * WebAuthn trust-anchor keystore loader use the password exactly as configured — trimming a
+   * spaced password here would persist a different secret than the operator entered.
    */
   static String validateAndNormalize(Definition definition, String rawValue) {
     if (definition == null) {
@@ -890,8 +893,13 @@ final class ConfigurationCatalog {
               + definition.sourceFile()
               + ") and cannot be modified");
     }
-    String value = rawValue == null ? "" : rawValue.trim();
     String type = definition.dataType() == null ? "string" : definition.dataType().toLowerCase(Locale.ROOT);
+    // Secret free-form strings keep their whitespace verbatim (see above); enum-constrained keys
+    // are never secrets in practice and keep the trim-then-validate behavior.
+    boolean preserveSecretVerbatim =
+        "string".equals(type) && isSecret(definition) && enumRule(definition.key()) == null;
+    String value =
+        preserveSecretVerbatim ? (rawValue == null ? "" : rawValue) : (rawValue == null ? "" : rawValue.trim());
     switch (type) {
       case "integer":
         return validateInteger(definition.key(), value);

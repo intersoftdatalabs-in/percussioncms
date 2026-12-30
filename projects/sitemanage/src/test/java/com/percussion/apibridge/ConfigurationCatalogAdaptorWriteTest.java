@@ -394,6 +394,24 @@ class ConfigurationCatalogAdaptorWriteTest {
   }
 
   @Test
+  void spacedKeystorePasswordRoundTripsVerbatimThroughCatalogWrite() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    ConfigurationCatalogEntry updated =
+        adaptor.updateValue("auth.webauthn.trustAnchors.keystorePassword", " spaced pw ");
+
+    // Masked on the wire and in the audit log, but persisted (and applied live) verbatim so the
+    // keystore loader sees the exact spaced secret the operator entered.
+    assertEquals("********", updated.getCurrentValue());
+    assertTrue(updated.getSecretConfigured());
+    assertEquals(" spaced pw ", persistedProp("auth.webauthn.trustAnchors.keystorePassword"));
+    assertEquals(" spaced pw ", propsMap.get("auth.webauthn.trustAnchors.keystorePassword"));
+    assertEquals(1, audits.size());
+    assertFalse(
+        audits.get(0).toString().contains(" spaced pw "), "audit must never carry a raw secret");
+  }
+
+  @Test
   void nonAdminWriteIs403BeforeLookupAndWritesNothing() throws Exception {
     byte[] before = Files.readAllBytes(propsPath);
     ConfigurationCatalogAdaptor denied = adaptor(() -> false);

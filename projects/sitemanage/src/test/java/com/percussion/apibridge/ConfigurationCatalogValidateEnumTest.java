@@ -198,6 +198,34 @@ class ConfigurationCatalogValidateEnumTest {
   }
 
   @Test
+  void webauthnTrustAnchorKeystorePasswordPreservesSpacedSecretVerbatim() {
+    // The resolver deliberately uses the keystore password verbatim
+    // (`PSWebAuthnTrustAnchorResolver`
+    // preserves `" spaced pw "` and is tested with it), so catalog validation must not trim this
+    // secret — while non-secret strings keep trim-then-validate.
+    assertEquals(
+        " spaced pw ", validate("auth.webauthn.trustAnchors.keystorePassword", " spaced pw "));
+    assertEquals(
+        " spaced pw", validate("auth.webauthn.trustAnchors.keystorePassword", " spaced pw"));
+    assertEquals(
+        "rxconfig/trust.p12",
+        validate("auth.webauthn.trustAnchors.keystorePath", " rxconfig/trust.p12 "));
+    // Line-break injection is still rejected for the verbatim secret.
+    assertInvalid(
+        "auth.webauthn.trustAnchors.keystorePassword",
+        " spaced\npw ",
+        "must not contain line breaks");
+    assertInvalid(
+        "auth.webauthn.trustAnchors.keystorePassword",
+        " spaced\rpw ",
+        "must not contain line breaks");
+    assertInvalid(
+        "auth.webauthn.trustAnchors.keystorePassword",
+        " spaced\u0000pw ",
+        "must not contain line breaks");
+  }
+
+  @Test
   void xFrameOptionsAcceptsDenyOrSameOrigin() {
     assertValid("xFrameOptions", "DENY");
     assertValid("xFrameOptions", "sameorigin");

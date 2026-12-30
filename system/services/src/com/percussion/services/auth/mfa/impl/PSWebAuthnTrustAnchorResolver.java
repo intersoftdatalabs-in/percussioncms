@@ -30,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.security.MessageDigest;
 import java.security.Signature;
 import java.security.cert.CertPath;
 import java.security.cert.CertPathValidator;
@@ -46,9 +47,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -89,7 +93,14 @@ import tools.jackson.databind.json.JsonMapper;
  * cached in memory for {@code auth.webauthn.trustAnchors.mdsCacheMinutes}. The FIDO MDS {@code no}
  * BLOB sequence is retained per cache key: a verified BLOB with a strictly lower sequence than the
  * last accepted BLOB is rejected fail-closed, so a stale re-served BLOB cannot restore revoked
- * anchors after cache expiry (an equal re-fetch of the same BLOB is accepted). No external network
+ * anchors after cache expiry (an equal re-fetch of the same BLOB is accepted). The current root
+ * certificate is re-read and fingerprinted (SHA-256 of its encoding) before any cache hit is
+ * served, so replacing or removing the root file at the same path invalidates cached metadata
+ * immediately (fail-closed, or re-fetch verified under the new root) instead of trusting anchors
+ * authenticated by the previous root until expiry. After a fetch failure no fetch is retried until
+ * a bounded exponential-backoff deadline (base 30s, cap 15 minutes; a {@code Retry-After} carried
+ * by a 429/503 {@link MdsFetchException} is honored instead, capped at one hour): registrations
+ * fail promptly during backoff and expired cached anchors are never served. No external network
  * access happens unless an operator configures an MDS URL; tests inject an MDS fetcher.
  */
 public class PSWebAuthnTrustAnchorResolver {
@@ -110,6 +121,12 @@ public class PSWebAuthnTrustAnchorResolver {
   public static final int MAX_MDS_CACHE_MINUTES = 10080;
 
   private static final int MAX_MDS_BLOB_BYTES = 5 * 1024 * 1024;
+  /** First MDS fetch-failure backoff; doubles per consecutive fetch failure up to the cap. */
+  static final Duration MDS_FETCH_BACKOFF_BASE = Duration.ofSeconds(30);
+  /** Upper bound for the exponential MDS fetch-failure backoff. */
+  static final Duration MDS_FETCH_BACKOFF_MAX = Duration.ofMinutes(15);
+  /** Upper bound applied to a server-supplied {@code Retry-After} delay. */
+  static final Duration MDS_FETCH_RETRY_AFTER_MAX = Duration.ofHours(1);
   private static final Duration MDS_CONNECT_TIMEOUT = Duration.ofSeconds(10);
   private static final Duration MDS_REQUEST_TIMEOUT = Duration.ofSeconds(20);
   private static final Set<String> UNTRUSTED_MDS_STATUSES =
@@ -164,13 +181,47 @@ public class PSWebAuthnTrustAnchorResolver {
     }
   }
 
-  /** FIDO MDS metadata BLOB fetcher; package-visible seam so tests never touch the network. */
+  /**
+   * FIDO MDS metadata BLOB fetcher; package-visible seam so tests never touch the network. A
+   * fetcher may throw {@link MdsFetchException} for an HTTP 429/503 response to convey its {@code
+   * Retry-After} delay to the backoff logic.
+   */
   @FunctionalInterface
   public interface MdsBlobFetcher {
     byte[] fetch(URI uri) throws Exception;
   }
 
-  private record CachedMds(Map<String, Set<TrustAnchor>> anchorsByAaguid, Instant expiresAt) {}
+  /**
+   * MDS fetch failure carrying the HTTP status and optional {@code Retry-After} delay. The
+   * production HTTP fetcher throws this for 429/503 responses; any other fetch exception is
+   * backed off exponentially by the resolver.
+   */
+  public static final class MdsFetchException extends IOException {
+    private static final long serialVersionUID = 1L;
+
+    private final int statusCode;
+    private final Duration retryAfter;
+
+    public MdsFetchException(int statusCode, Duration retryAfter, String message) {
+      super(message);
+      this.statusCode = statusCode;
+      this.retryAfter = retryAfter;
+    }
+
+    public int statusCode() {
+      return statusCode;
+    }
+
+    /** Server-supplied retry delay, or {@code null} when the response carried none parseable. */
+    public Duration retryAfter() {
+      return retryAfter;
+    }
+  }
+
+  private record CachedMds(
+      Map<String, Set<TrustAnchor>> anchorsByAaguid,
+      Instant expiresAt,
+      String rootCertificateFingerprint) {}
 
   private record ParsedMdsBlob(
       Map<String, Set<TrustAnchor>> anchorsByAaguid,
@@ -182,6 +233,10 @@ public class PSWebAuthnTrustAnchorResolver {
   private final MdsBlobFetcher mdsBlobFetcher;
   private final Map<String, CachedMds> mdsCache = new ConcurrentHashMap<>();
   private final Map<String, Long> mdsHighestSequenceByCacheKey = new ConcurrentHashMap<>();
+  // Fetch-backoff state per cache key; only touched under mdsLock.
+  private final Map<String, Instant> mdsFetchRetryAtByCacheKey = new ConcurrentHashMap<>();
+  private final Map<String, Integer> mdsConsecutiveFetchFailuresByCacheKey =
+      new ConcurrentHashMap<>();
   private final Object mdsLock = new Object();
 
   public PSWebAuthnTrustAnchorResolver(Clock clock) {
@@ -316,30 +371,60 @@ public class PSWebAuthnTrustAnchorResolver {
   private Map<String, Set<TrustAnchor>> loadMdsAnchors(TrustAnchorConfig cfg) {
     String cacheKey =
         cfg.mdsMetadataUrl() + "\n" + cfg.mdsRootCertificatePath() + "\n" + cfg.mdsCacheMinutes();
+    // Load and fingerprint the current root before any cache hit is served: replacing the root
+    // file at the same path must invalidate metadata authenticated by the previous root, and
+    // removing the file must fail closed, even inside the cache TTL. The captured certificate is
+    // reused for verification after a fetch so the fingerprint-checked identity is the one the
+    // BLOB chain is verified against.
+    X509Certificate root = loadMdsRootCertificate(cfg.mdsRootCertificatePath());
+    String rootFingerprint = rootCertificateFingerprint(root);
     Instant now = clock.instant();
     CachedMds cached = mdsCache.get(cacheKey);
-    if (cached != null && cached.expiresAt().isAfter(now)) {
+    if (cached != null
+        && cached.expiresAt().isAfter(now)
+        && rootFingerprint.equals(cached.rootCertificateFingerprint())) {
       return cached.anchorsByAaguid();
     }
     synchronized (mdsLock) {
       now = clock.instant();
       cached = mdsCache.get(cacheKey);
-      if (cached != null && cached.expiresAt().isAfter(now)) {
+      if (cached != null
+          && cached.expiresAt().isAfter(now)
+          && rootFingerprint.equals(cached.rootCertificateFingerprint())) {
         return cached.anchorsByAaguid();
+      }
+      if (cached != null && !rootFingerprint.equals(cached.rootCertificateFingerprint())) {
+        // Signing root changed: metadata authenticated by the old root is never served again.
+        mdsCache.remove(cacheKey, cached);
+      }
+      Instant retryAt = mdsFetchRetryAtByCacheKey.get(cacheKey);
+      if (retryAt != null && now.isBefore(retryAt)) {
+        // Inside the fetch-failure backoff window: fail promptly, do not re-invoke the fetcher,
+        // and never serve the expired cached anchors above.
+        throw new IllegalStateException(
+            "WebAuthn MDS metadata fetch failed; backing off until "
+                + retryAt
+                + " after repeated fetch failures.");
       }
       final byte[] blob;
       try {
         blob = mdsBlobFetcher.fetch(URI.create(cfg.mdsMetadataUrl()));
       } catch (Exception ex) {
+        recordMdsFetchFailure(cacheKey, clock.instant(), retryAfterFrom(ex));
         throw new IllegalStateException("WebAuthn MDS metadata fetch failed.", ex);
       }
       if (blob == null || blob.length == 0 || blob.length > MAX_MDS_BLOB_BYTES) {
+        recordMdsFetchFailure(cacheKey, clock.instant(), null);
         throw new IllegalStateException("WebAuthn MDS metadata response is empty or too large.");
       }
+      // The fetch itself succeeded, so consecutive fetch failures reset. Verification failures
+      // below (expired/stale/invalid BLOB) deliberately do not back off: re-fetching promptly is
+      // how a corrected BLOB is picked up, and each attempt still verifies fail-closed.
+      mdsConsecutiveFetchFailuresByCacheKey.remove(cacheKey);
+      mdsFetchRetryAtByCacheKey.remove(cacheKey);
       // Re-read the clock after the network fetch: nextUpdate or a pending distrust report may
       // have become effective while the download was in flight.
       Instant validationTime = clock.instant();
-      X509Certificate root = loadMdsRootCertificate(cfg.mdsRootCertificatePath());
       ParsedMdsBlob parsed = parseAndVerifyMdsBlob(blob, root, validationTime);
       // FIDO MDS §3.2: `no` is strictly monotonic. Reject a lower sequence fail-closed so a
       // stale (but still correctly signed and unexpired) BLOB re-served after cache expiry
@@ -358,8 +443,81 @@ public class PSWebAuthnTrustAnchorResolver {
       Instant cacheExpiry = validationTime.plus(Duration.ofMinutes(cfg.mdsCacheMinutes()));
       cacheExpiry = earlierOf(cacheExpiry, parsed.nextUpdate());
       cacheExpiry = earlierOf(cacheExpiry, parsed.earliestPendingDistrust());
-      mdsCache.put(cacheKey, new CachedMds(parsed.anchorsByAaguid(), cacheExpiry));
+      mdsCache.put(
+          cacheKey, new CachedMds(parsed.anchorsByAaguid(), cacheExpiry, rootFingerprint));
       return parsed.anchorsByAaguid();
+    }
+  }
+
+  /** SHA-256 fingerprint (hex) of a certificate's encoding; identifies the signing root. */
+  private static String rootCertificateFingerprint(X509Certificate root) {
+    try {
+      return HexFormat.of()
+          .formatHex(MessageDigest.getInstance("SHA-256").digest(root.getEncoded()));
+    } catch (java.security.GeneralSecurityException ex) {
+      throw new IllegalStateException("WebAuthn MDS root certificate could not be read.", ex);
+    }
+  }
+
+  private void recordMdsFetchFailure(String cacheKey, Instant now, Duration retryAfter) {
+    int consecutiveFailures =
+        mdsConsecutiveFetchFailuresByCacheKey.merge(cacheKey, 1, Integer::sum);
+    mdsFetchRetryAtByCacheKey.put(
+        cacheKey, now.plus(mdsFetchBackoffDelay(consecutiveFailures, retryAfter)));
+  }
+
+  /**
+   * Bounded backoff delay after {@code consecutiveFailures} consecutive fetch failures: a
+   * server-supplied {@code Retry-After} delay wins (capped at {@link
+   * #MDS_FETCH_RETRY_AFTER_MAX}); otherwise exponential ({@link #MDS_FETCH_BACKOFF_BASE} doubling
+   * per failure, capped at {@link #MDS_FETCH_BACKOFF_MAX}).
+   */
+  static Duration mdsFetchBackoffDelay(int consecutiveFailures, Duration retryAfter) {
+    if (retryAfter != null && !retryAfter.isZero() && !retryAfter.isNegative()) {
+      return retryAfter.compareTo(MDS_FETCH_RETRY_AFTER_MAX) > 0
+          ? MDS_FETCH_RETRY_AFTER_MAX
+          : retryAfter;
+    }
+    int shift = Math.min(Math.max(consecutiveFailures - 1, 0), 10);
+    Duration exponential =
+        Duration.ofSeconds(MDS_FETCH_BACKOFF_BASE.toSeconds() * (1L << shift));
+    return exponential.compareTo(MDS_FETCH_BACKOFF_MAX) > 0 ? MDS_FETCH_BACKOFF_MAX : exponential;
+  }
+
+  /** First {@code Retry-After} delay carried by an {@link MdsFetchException} in the cause chain. */
+  private static Duration retryAfterFrom(Throwable ex) {
+    for (Throwable current = ex; current != null; current = current.getCause()) {
+      if (current instanceof MdsFetchException fetchEx && fetchEx.retryAfter() != null) {
+        return fetchEx.retryAfter();
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Parses an HTTP {@code Retry-After} header value: delta-seconds or an RFC 1123 HTTP-date
+   * relative to {@code now}. Returns {@code null} for blank/malformed values and {@link
+   * Duration#ZERO} for a date already in the past; callers fall back to exponential backoff when
+   * the result is null or zero.
+   */
+  static Duration parseRetryAfter(String headerValue, Instant now) {
+    if (headerValue == null || headerValue.isBlank()) {
+      return null;
+    }
+    String trimmed = headerValue.trim();
+    try {
+      long seconds = Long.parseLong(trimmed);
+      return seconds < 0 ? null : Duration.ofSeconds(seconds);
+    } catch (NumberFormatException ignored) {
+      // Fall through to the HTTP-date form.
+    }
+    try {
+      Instant retryAt =
+          ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+      Duration delay = Duration.between(now, retryAt);
+      return delay.isNegative() ? Duration.ZERO : delay;
+    } catch (DateTimeParseException ignored) {
+      return null;
     }
   }
 
@@ -780,7 +938,14 @@ public class PSWebAuthnTrustAnchorResolver {
     }
     try (InputStream body = response.body()) {
       if (response.statusCode() != 200) {
-        throw new IOException("Unexpected HTTP status " + response.statusCode());
+        int statusCode = response.statusCode();
+        Duration retryAfter =
+            statusCode == 429 || statusCode == 503
+                ? parseRetryAfter(
+                    response.headers().firstValue("Retry-After").orElse(null), Instant.now())
+                : null;
+        throw new MdsFetchException(
+            statusCode, retryAfter, "Unexpected HTTP status " + statusCode);
       }
       ExecutorService reader =
           Executors.newSingleThreadExecutor(
