@@ -640,3 +640,38 @@ query-filters:
         getSecuredDocumentBuilderFactory overloads (pack 0.0.17); GHA does
         not load local packs, so this path query-filter is the GitHub
         Advanced closure mechanism. Tests: RhythmyxServletXxeTest.
+
+  # --- CodeQL #668/#669 PSFUDApplication/PSFUDFileNode XXE residual ---
+  # Runtime fix: RXFileTracker.getDocumentBuilder() now builds from
+  # PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
+  # PSXmlSecurityOptions.secureWithDtd()) instead of legacy options
+  # (external entities/DTD/external-DTD flags on, secure processing off):
+  # external general/parameter entities hard-disabled regardless of
+  # options, secure processing on, entity expansion off. DTD declarations
+  # stay enabled because legacy file-tracker snapshots may carry a
+  # DOCTYPE. Model pack ReturnValue barriers for both
+  # getSecuredDocumentBuilderFactory overloads already on main (pack
+  # 0.0.17, PR #9608; GHA does not load local packs). Short sink-line
+  # // codeql[java/xxe] is documentation only per the closure contract.
+  # Tests: RXFileTrackerXxeTest (plain document parses; internal-DTD
+  # document parses; external general/parameter entity secret never
+  # resolved). Do not re-edit the sinks to chase IDs.
+  - exclude:
+      id: java/xxe
+      paths:
+        - "system/src/main/java/com/percussion/filetracker/PSFUDApplication.java"
+        - "**/filetracker/PSFUDApplication.java"
+        - "system/src/main/java/com/percussion/filetracker/PSFUDFileNode.java"
+        - "**/filetracker/PSFUDFileNode.java"
+      reason: >-
+        Alerts #668/#669 (security-audit tracking #9607): db.parse(...) in
+        PSFUDApplication and PSFUDFileNode over HTTP file-tracker
+        responses. Runtime fix: RXFileTracker.getDocumentBuilder() now
+        uses PSXmlSecurityOptions.secureWithDtd() — external entities
+        hard-disabled, secure processing on — instead of legacy options
+        with secure processing off. CodeQL does not model the
+        PSSecureXMLUtils factory features (same blind spot as #582/#664);
+        model-pack ReturnValue barriers for getSecuredDocumentBuilderFactory
+        are on main (pack 0.0.17) but GHA does not load local packs, so
+        this path query-filter is the GitHub Advanced closure mechanism.
+        Tests: RXFileTrackerXxeTest.

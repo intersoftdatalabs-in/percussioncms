@@ -62,9 +62,13 @@ public class RXFileTracker {
    */
   public static DocumentBuilder getDocumentBuilder() {
     try {
+      // Legacy snapshots may carry a DOCTYPE, so keep DTD declarations
+      // (secureWithDtd) rather than disallow-doctype secure(); external
+      // general/parameter entities stay hard-disabled by PSSecureXMLUtils
+      // regardless of options, and secure processing is now on (alerts
+      // #668/#669, java/xxe).
       DocumentBuilderFactory dbf =
-          PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
-              new PSXmlSecurityOptions(true, true, true, false, true, false));
+          PSSecureXMLUtils.getSecuredDocumentBuilderFactory(PSXmlSecurityOptions.secureWithDtd());
 
       dbf.setNamespaceAware(true);
       dbf.setValidating(false);
