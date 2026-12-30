@@ -64,6 +64,7 @@ import {
   isCheckinActionName,
   isCheckoutActionName,
   isForceCheckinActionName,
+  isPublishNowActionName,
   isPublishingHistoryActionName,
   isRemoveFromStagingActionName,
   isStageActionName,
@@ -597,7 +598,7 @@ function isPublishingLifecycleRestActionName(normalizedName: string): boolean {
   return (
     normalizedName === "purge" ||
     normalizedName === "restore" ||
-    normalizedName === "publish_now" ||
+    isPublishNowActionName(normalizedName) ||
     isTakedownActionName(normalizedName) ||
     isStageActionName(normalizedName) ||
     isRemoveFromStagingActionName(normalizedName) ||
@@ -3960,7 +3961,7 @@ async function handleCopyUrlAction(action: MenuAction, ctx: ActionDispatchContex
 async function handlePublishNowAction(action: MenuAction, ctx: ActionDispatchContext, seen: DispatchSeen)
 : Promise<ActionDispatchResult | undefined> {
   const { name, item } = seen;
-  if (!(name === "publish_now")) {
+  if (!isPublishNowActionName(name)) {
     return undefined;
   }
     const multi = ctx.selectedItems ?? [];

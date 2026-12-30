@@ -379,6 +379,18 @@ describe("removeRetiredCatalogActions", () => {
     ]);
   });
 
+  it("keeps the FastForward EI Publish Now alias in the catalog", () => {
+    const alias = action({
+      name: "EI_Publish_Now",
+      label: "EI Publish Now",
+      url: "../publisher/demandpublishing",
+    });
+    expect(isRetiredDataFlowCatalogAction(alias)).toBe(false);
+    expect(removeRetiredCatalogActions([alias]).map((a) => a.name)).toEqual([
+      "EI_Publish_Now",
+    ]);
+  });
+
   it("matches retired names case- and separator-blind", () => {
     expect(isRetiredCatalogActionName("aa_table_editor")).toBe(true);
     expect(isRetiredCatalogActionName("AA_Table_Editor")).toBe(true);

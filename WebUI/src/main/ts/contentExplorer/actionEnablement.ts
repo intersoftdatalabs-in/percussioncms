@@ -52,6 +52,7 @@ import {
   isCheckinActionName,
   isCheckoutActionName,
   isForceCheckinActionName,
+  isPublishNowActionName,
   isPublishingHistoryActionName,
   isRemoveFromStagingActionName,
   isStageActionName,
@@ -279,7 +280,7 @@ export function isToolbarPublishNowHidden(
   action: MenuAction,
   selectionItem: PSPathItem | null | undefined,
 ): boolean {
-  if (actionNameKey(action.name) !== "publish_now") {
+  if (!isPublishNowActionName(action.name)) {
     return false;
   }
   if (

@@ -107,6 +107,17 @@ export function resolvePublishKind(
   return "none";
 }
 
+/**
+ * Catalog / toolbar names for Explorer Publish Now. {@code EI_Publish_Now}
+ * is the FastForward sample-site twin of {@code Publish_Now} (same
+ * demand-publish URL and item/folder contract); the live CXMAIN catalog
+ * lists it as its own toolbar leaf.
+ */
+const PUBLISH_NOW_ACTION_KEYS: ReadonlySet<string> = new Set([
+  "publish_now",
+  "ei_publish_now",
+]);
+
 const TAKEDOWN_ACTION_KEYS: ReadonlySet<string> = new Set([
   "take_down",
   "takedown",
@@ -144,6 +155,13 @@ const CHECKIN_ACTION_KEYS: ReadonlySet<string> = new Set([
 
 function actionNameKey(name: string | undefined | null): string {
   return (name ?? "").replace(/[\s-]/g, "_").toLowerCase();
+}
+
+/** Catalog / toolbar names for Explorer Publish Now (incl. EI alias). */
+export function isPublishNowActionName(
+  name: string | undefined | null,
+): boolean {
+  return PUBLISH_NOW_ACTION_KEYS.has(actionNameKey(name));
 }
 
 /** Catalog / toolbar names for Explorer Take Down (Finder “Take Down”). */
