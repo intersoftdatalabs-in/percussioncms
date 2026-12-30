@@ -91,12 +91,18 @@ class PSCheckboxTreeModelXxeTest {
   void xxeDoctypeIsRejected(@TempDir Path tempDir) throws Exception {
     Path secret = tempDir.resolve("secret.txt");
     Files.writeString(secret, "XXE_SECRET_MUST_NOT_LEAK");
+    // The entity reference must sit in element content, not in an attribute
+    // value: external general entities are illegal in attribute values even
+    // for an unsecured parser, so an attribute payload would fail to parse
+    // with or without secure() hardening and prove nothing (Erlang #9609).
+    // In content this payload is well-formed and parses fine unsecured, so
+    // the rejection below can only come from secure() disallowing DOCTYPE.
     String payload =
         "<?xml version=\"1.0\"?>"
             + "<!DOCTYPE Tree [<!ENTITY xxe SYSTEM \""
             + secret.toUri()
             + "\">]>"
-            + "<Tree label=\"&xxe;\"/>";
+            + "<Tree label=\"root\">&xxe;</Tree>";
     HttpServer server = serveOnce(payload);
     try {
       RuntimeException thrown =
