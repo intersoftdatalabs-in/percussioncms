@@ -106,6 +106,15 @@ async function installAssemblyRoutes(page, options) {
   await page.route("**/itemmanagement/workflow/checkOut/**", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });
+  // Incidental page-overrides probe for fixture item 42: 404 (filtered by
+  // the console guard) instead of depending on live-cell item state.
+  await page.route("**/rest/pages/*/layout-style-overrides**", async (route) => {
+    await route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "not a page" }),
+    });
+  });
   await page.route("**/rest/editor/items/**/checkout", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });
@@ -195,6 +204,125 @@ function watchNoise(page) {
     }
   });
   return { blocked, consoleErrors };
+}
+
+/**
+ * Hermetic inline render-link preview for the managed browse picks
+ * (#9571): the ContentBrowser tree reads the live H2 folders, but the
+ * resolved href/src + dependent ids come from this stub so assertions
+ * stay deterministic. {@code ref.current} is mutable per leg.
+ */
+async function installRenderLinkRoute(page, ref) {
+  await page.route("**/pagemanagement/renderlink/preview/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ InlineRenderLink: ref.current }),
+    });
+  });
+}
+
+const MANAGED_LINK_REF = {
+  url: "https://qa.example.com/managed-page",
+  title: "Managed Page",
+  sys_dependentid: "4242",
+  sys_dependentvariantid: "7",
+};
+
+const MANAGED_IMAGE_REF = {
+  url: "https://qa.example.com/managed-image.png",
+  title: "Managed Image",
+  altText: "Managed alt",
+  sys_dependentid: "5151",
+};
+
+/**
+ * Drive the live picker tree into /Assets and down to the first item row
+ * (the image confirm guard only accepts image-kind rows, #9571).
+ */
+async function pickFirstAssetItem(page) {
+  const dialog = page.locator('[data-testid="content-browser"]');
+  await expect(dialog).toBeVisible({ timeout: 15_000 });
+  const assetsRow = dialog
+    .locator('[data-testid^="detail-row-"][data-row-kind="folder"]')
+    .filter({ hasText: "Assets" })
+    .first();
+  await expect(assetsRow, "picker Assets folder row").toBeVisible({
+    timeout: 30_000,
+  });
+  await assetsRow.click();
+  // Descend folder rows until item rows appear (bounded walk).
+  for (let depth = 0; depth < 5; depth += 1) {
+    const itemRows = dialog.locator(
+      '[data-testid^="detail-row-"][data-row-kind="item"]',
+    );
+    if ((await itemRows.count()) > 0) {
+      await itemRows.first().click();
+      await expect(
+        dialog.locator('[data-testid="content-browser-selection-summary"]'),
+      ).toHaveText("1 selected", { timeout: 10_000 });
+      return dialog;
+    }
+    const folderRows = dialog.locator(
+      '[data-testid^="detail-row-"][data-row-kind="folder"]',
+    );
+    await expect(folderRows.first(), "picker asset folder rows").toBeVisible({
+      timeout: 30_000,
+    });
+    await folderRows.first().click();
+  }
+  throw new Error("no asset item rows found under /Assets within 5 levels");
+}
+
+/** Drive the live picker tree to the first item row under Pages. */
+async function pickFirstPageItem(page) {
+  const dialog = page.locator('[data-testid="content-browser"]');
+  await expect(dialog).toBeVisible({ timeout: 15_000 });
+  for (const folderName of ["Sites", "Corporate_Investments", "Pages"]) {
+    const folderRow = dialog
+      .locator('[data-testid^="detail-row-"][data-row-kind="folder"]')
+      .filter({ hasText: folderName })
+      .first();
+    await expect(folderRow, `picker folder row ${folderName}`).toBeVisible({
+      timeout: 30_000,
+    });
+    await folderRow.click();
+  }
+  const itemRows = dialog.locator(
+    '[data-testid^="detail-row-"][data-row-kind="item"]',
+  );
+  await expect(itemRows.first(), "picker item rows under Pages").toBeVisible({
+    timeout: 30_000,
+  });
+  await itemRows.first().click();
+  await expect(
+    dialog.locator('[data-testid="content-browser-selection-summary"]'),
+  ).toHaveText("1 selected", { timeout: 10_000 });
+  return dialog;
+}
+
+/** Select the leading "About" word inside the inline rich-text region. */
+async function selectLeadingWord(body) {
+  await body.evaluate((el) => {
+    const text = el.querySelector("p").firstChild;
+    const range = el.ownerDocument.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 5);
+    const selection = el.ownerDocument.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+}
+
+async function openToolbar(page) {
+  await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+  const frame = page.frameLocator('[data-testid="assembly-preview-frame"]');
+  const body = frame.locator('[data-testid="assembly-inline-field-description"]');
+  await expect(body).toBeVisible({ timeout: 20_000 });
+  await body.locator("p").click();
+  const toolbar = page.locator('[data-testid="assembly-rich-toolbar"]');
+  await expect(toolbar).toBeVisible({ timeout: 10_000 });
+  return { frame, body, toolbar };
 }
 
 function assertQuiet(blocked, consoleErrors) {
@@ -314,6 +442,181 @@ test.describe("assembly host rich-text toolbar", () => {
         .poll(async () => body.evaluate((el) => el.innerHTML.trim()))
         .toBe(OLD_HTML);
       expect(puts, "refused link must not write").toEqual([]);
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "managed link browse inserts a picked page link at the selection (#9571)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const renderLink = { current: MANAGED_LINK_REF };
+      await installAssemblyRoutes(page, { html: { current: OLD_HTML } });
+      await installRenderLinkRoute(page, renderLink);
+      const { body } = await openToolbar(page);
+      await selectLeadingWord(body);
+
+      await page.locator('[data-testid="assembly-rich-link-browse"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-browse-dialog"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      const dialog = await pickFirstPageItem(page);
+      await dialog.locator('[data-testid="content-browser-confirm"]').click();
+
+      await expect(
+        page.locator('[data-testid="assembly-rich-browse-dialog"]'),
+      ).toHaveCount(0, { timeout: 15_000 });
+      await expect
+        .poll(async () =>
+          body.evaluate((el) => {
+            const anchor = el.querySelector("a");
+            return anchor
+              ? `${anchor.getAttribute("href")}|${anchor.textContent}|${anchor.getAttribute("sys_dependentid")}|${anchor.getAttribute("rxinlineslot")}|${anchor.getAttribute("inlinetype")}`
+              : "";
+          }),
+        )
+        .toBe(
+          "https://qa.example.com/managed-page|About|4242|103|rxhyperlink",
+        );
+      // Focus returns to the edited region after the pick.
+      await expect
+        .poll(async () =>
+          body.evaluate((el) => el.ownerDocument.activeElement === el),
+        )
+        .toBe(true);
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "managed image browse inserts a picked image inline (#9571)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const renderLink = { current: MANAGED_IMAGE_REF };
+      await installAssemblyRoutes(page, { html: { current: OLD_HTML } });
+      await installRenderLinkRoute(page, renderLink);
+      const { body } = await openToolbar(page);
+      await selectLeadingWord(body);
+
+      await page.locator('[data-testid="assembly-rich-image-browse"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-browse-dialog"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      const dialog = await pickFirstAssetItem(page);
+      await dialog.locator('[data-testid="content-browser-confirm"]').click();
+
+      await expect(
+        page.locator('[data-testid="assembly-rich-browse-dialog"]'),
+      ).toHaveCount(0, { timeout: 15_000 });
+      await expect
+        .poll(async () =>
+          body.evaluate((el) => {
+            const img = el.querySelector("img");
+            return img
+              ? `${img.getAttribute("src")}|${img.getAttribute("alt")}|${img.getAttribute("sys_dependentid")}|${img.getAttribute("rxinlineslot")}|${img.getAttribute("inlinetype")}`
+              : "";
+          }),
+        )
+        .toBe(
+          "https://qa.example.com/managed-image.png|Managed alt|5151|104|rximage",
+        );
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "canceling the browse picker restores the editor selection, and an unsafe pick is refused (#9571)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      // First leg resolves a javascript: URL, which must be refused cleanly.
+      const renderLink = {
+        current: { url: "javascript:alert(1)", sys_dependentid: "9" },
+      };
+      const puts = await installAssemblyRoutes(page, {
+        html: { current: OLD_HTML },
+      });
+      await installRenderLinkRoute(page, renderLink);
+      const { body } = await openToolbar(page);
+      await selectLeadingWord(body);
+
+      // Cancel leg: selection and focus come back untouched.
+      await page.locator('[data-testid="assembly-rich-link-browse"]').click();
+      const cancelDialog = await pickFirstPageItem(page);
+      await cancelDialog.locator('[data-testid="content-browser-cancel"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-browse-dialog"]'),
+      ).toHaveCount(0, { timeout: 15_000 });
+      await expect
+        .poll(async () =>
+          body.evaluate(
+            (el) => el.ownerDocument.getSelection()?.toString() ?? "",
+          ),
+        )
+        .toBe("About");
+
+      // Unsafe leg: the resolved javascript: URL is rejected with a notice.
+      await selectLeadingWord(body);
+      await page.locator('[data-testid="assembly-rich-link-browse"]').click();
+      const unsafeDialog = await pickFirstPageItem(page);
+      await unsafeDialog
+        .locator('[data-testid="content-browser-confirm"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-slot-notice"]'),
+      ).toContainText("cannot be inserted", { timeout: 15_000 });
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML.trim()))
+        .toBe(OLD_HTML);
+      expect(puts, "refused pick must not write").toEqual([]);
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "a delayed pick landing after Cancel fields is dropped, not applied (#9571)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const puts = await installAssemblyRoutes(page, {
+        html: { current: OLD_HTML },
+      });
+      // Slow render-link resolve: the insertion lands ~2.5s after confirm.
+      await page.route("**/pagemanagement/renderlink/preview/**", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 2_500));
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ InlineRenderLink: MANAGED_IMAGE_REF }),
+        });
+      });
+      const { body } = await openToolbar(page);
+      // Make the region dirty so Cancel has an edit to discard.
+      await page.locator('[data-testid="assembly-rich-bold"]').click();
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML))
+        .toContain("<strong>");
+      await selectLeadingWord(body);
+
+      await page.locator('[data-testid="assembly-rich-image-browse"]').click();
+      const dialog = await pickFirstAssetItem(page);
+      await dialog.locator('[data-testid="content-browser-confirm"]').click();
+
+      // Cancel while the resolve is in flight, then let it land.
+      await page.locator('[data-testid="assembly-field-cancel"]').click();
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML.trim()))
+        .toBe(OLD_HTML);
+      await page.waitForTimeout(3_500);
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML.trim()))
+        .toBe(OLD_HTML);
+      expect(
+        puts,
+        "dropped stale pick must not write",
+      ).toEqual([]);
       assertQuiet(blocked, consoleErrors);
     },
   );

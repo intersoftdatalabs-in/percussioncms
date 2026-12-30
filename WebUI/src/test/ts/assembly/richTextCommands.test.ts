@@ -18,8 +18,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   applyRichLink,
+  applyRichManagedLink,
+  captureRichSelection,
   clearRichFormatting,
+  insertRichImage,
+  isRichImageInsertable,
+  isRichImagePick,
   isSafeRichUrl,
+  restoreRichSelection,
   richInlineState,
   sanitizeRichHtml,
   toggleRichInline,
@@ -384,6 +390,287 @@ describe("richTextCommands", () => {
       clearRichFormatting(bracketed);
       expect(bracketed.textContent).toBe("(see note)");
       bracketed.remove();
+    });
+  });
+
+  describe("selection snapshot capture/restore (#9571)", () => {
+    it("restores the exact selection after it was cleared", () => {
+      const el = region("<p>Hello brave world</p>");
+      const text = el.querySelector("p")?.firstChild as Text;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.setStart(text, 6);
+      range.setEnd(text, 11);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const snapshot = captureRichSelection(el);
+      expect(snapshot).not.toBeNull();
+      clearSelection();
+      expect(restoreRichSelection(el, snapshot)).toBe(true);
+      const restored = doc.getSelection();
+      expect(restored?.rangeCount).toBe(1);
+      expect(restored?.toString()).toBe("brave");
+      el.remove();
+    });
+
+    it("captures a collapsed caret and falls back to the region end for a foreign snapshot", () => {
+      const el = region("<p>First</p>");
+      const other = region("<p>Second page</p>");
+      const text = el.querySelector("p")?.firstChild as Text;
+      const doc = el.ownerDocument;
+      const caret = doc.createRange();
+      caret.setStart(text, 2);
+      caret.collapse(true);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(caret);
+      const snapshot = captureRichSelection(el);
+      expect(snapshot?.collapsed).toBe(true);
+      // A snapshot from a different region (e.g. after a preview reload
+      // repainted a fresh node) must not be applied to this region.
+      expect(restoreRichSelection(other, snapshot)).toBe(false);
+      const after = doc.getSelection();
+      expect(after?.isCollapsed).toBe(true);
+      // Caret collapsed at the very end of the target region (past its <p>).
+      expect(after?.anchorNode).toBe(other);
+      expect(after?.anchorOffset).toBe(other.childNodes.length);
+      el.remove();
+      other.remove();
+    });
+
+    it("returns null when the selection lives outside the region", () => {
+      const el = region("<p>Inside</p>");
+      const outside = region("<p>Outside</p>");
+      selectContents(outside);
+      expect(captureRichSelection(el)).toBeNull();
+      el.remove();
+      outside.remove();
+    });
+  });
+
+  describe("applyRichManagedLink (#9571)", () => {
+    it("links the saved picker selection and stamps managed attributes", () => {
+      const el = region("<p>Go to the Home page now</p>");
+      const text = el.querySelector("p")?.firstChild as Text;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.setStart(text, 10);
+      range.setEnd(text, 14);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const snapshot = captureRichSelection(el);
+      // The picker modal steals the live selection before confirm.
+      clearSelection();
+      const ok = applyRichManagedLink(
+        el,
+        {
+          href: "/Sites/Home",
+          title: "Home",
+          dependentId: "42",
+          dependentVariantId: "7",
+          jcrPath: "/Sites/Home",
+        },
+        snapshot,
+      );
+      expect(ok).toBe(true);
+      const anchor = el.querySelector("a");
+      expect(anchor?.textContent).toBe("Home");
+      expect(anchor?.getAttribute("href")).toBe("/Sites/Home");
+      expect(anchor?.getAttribute("title")).toBe("Home");
+      expect(anchor?.getAttribute("sys_dependentid")).toBe("42");
+      expect(anchor?.getAttribute("sys_dependentvariantid")).toBe("7");
+      expect(anchor?.getAttribute("data-jcrpath")).toBe("/Sites/Home");
+      // Inline-relationship markers the server keys on (Codex P1, #9571).
+      expect(anchor?.getAttribute("rxinlineslot")).toBe("103");
+      expect(anchor?.getAttribute("inlinetype")).toBe("rxhyperlink");
+      expect(anchor?.getAttribute("sys_relationshipid")).toBe("");
+      expect(anchor?.getAttribute("rxselectedtext")).toBe("Home");
+      el.remove();
+    });
+
+    it("escapes attribute values so a hostile title cannot inject markup", () => {
+      const el = region("<p>Click here</p>");
+      selectContents(el.querySelector("p") as Element);
+      const ok = applyRichManagedLink(el, {
+        href: "https://example.com/?a=1&b=2",
+        title: 'Say "hi" <b>now</b>',
+      });
+      expect(ok).toBe(true);
+      const anchor = el.querySelector("a");
+      expect(anchor?.getAttribute("title")).toBe('Say "hi" <b>now</b>');
+      expect(anchor?.getAttribute("href")).toBe("https://example.com/?a=1&b=2");
+      expect(el.querySelectorAll("b")).toHaveLength(0);
+      expect(el.innerHTML).not.toContain("<b>now</b>");
+      el.remove();
+    });
+
+    it("rejects unsafe hrefs and clears stale managed attributes on re-link", () => {
+      const el = region("<p>Portal</p>");
+      selectContents(el.querySelector("p") as Element);
+      expect(
+        applyRichManagedLink(el, { href: "javascript:alert(1)" }),
+      ).toBe(false);
+      expect(el.querySelector("a")).toBeNull();
+      expect(
+        applyRichManagedLink(el, {
+          href: "/Sites/Old",
+          dependentId: "9",
+          jcrPath: "/Sites/Old",
+        }),
+      ).toBe(true);
+      const anchor = el.querySelector("a") as Element;
+      // Stale publishing context from the previous target (Codex round-3).
+      anchor.setAttribute("sys_siteid", "99");
+      anchor.setAttribute("sys_folderid", "/Sites/Old");
+      selectContents(anchor);
+      expect(
+        applyRichManagedLink(el, { href: "https://example.com/new" }),
+      ).toBe(true);
+      const relinked = el.querySelector("a") as Element;
+      expect(relinked.getAttribute("href")).toBe("https://example.com/new");
+      expect(relinked.hasAttribute("sys_dependentid")).toBe(false);
+      expect(relinked.hasAttribute("data-jcrpath")).toBe(false);
+      // Markers are re-stamped on every managed application.
+      expect(relinked.getAttribute("rxinlineslot")).toBe("103");
+      expect(relinked.getAttribute("inlinetype")).toBe("rxhyperlink");
+      // Stale publishing context is cleared, not inherited by the new pick.
+      expect(relinked.hasAttribute("sys_siteid")).toBe(false);
+      expect(relinked.hasAttribute("sys_folderid")).toBe(false);
+      el.remove();
+    });
+  });
+
+  describe("insertRichImage (#9571)", () => {
+    it("inserts at the saved caret with managed attributes", () => {
+      const el = region("<p>Before after</p>");
+      const text = el.querySelector("p")?.firstChild as Text;
+      const doc = el.ownerDocument;
+      const caret = doc.createRange();
+      caret.setStart(text, 7);
+      caret.collapse(true);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(caret);
+      const snapshot = captureRichSelection(el);
+      clearSelection();
+      const ok = insertRichImage(
+        el,
+        {
+          src: "/Assets/hero.png",
+          alt: "Hero image",
+          title: "Hero",
+          dependentId: "55",
+          jcrPath: "/Assets/hero.png",
+        },
+        snapshot,
+      );
+      expect(ok).toBe(true);
+      const img = el.querySelector("img");
+      expect(img?.getAttribute("src")).toBe("/Assets/hero.png");
+      expect(img?.getAttribute("alt")).toBe("Hero image");
+      expect(img?.getAttribute("title")).toBe("Hero");
+      expect(img?.getAttribute("sys_dependentid")).toBe("55");
+      expect(img?.getAttribute("data-jcrpath")).toBe("/Assets/hero.png");
+      // Inline-relationship markers the server keys on (Codex P1, #9571).
+      expect(img?.getAttribute("rxinlineslot")).toBe("104");
+      expect(img?.getAttribute("inlinetype")).toBe("rximage");
+      expect(img?.getAttribute("sys_relationshipid")).toBe("");
+      expect(el.textContent).toContain("Before");
+      expect(el.textContent).toContain("after");
+      el.remove();
+    });
+
+    it("replaces a saved non-collapsed selection", () => {
+      const el = region("<p>Replace me please</p>");
+      const text = el.querySelector("p")?.firstChild as Text;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, 10);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const snapshot = captureRichSelection(el);
+      clearSelection();
+      expect(
+        insertRichImage(el, { src: "/Assets/pic.png", alt: "Pic" }, snapshot),
+      ).toBe(true);
+      expect(el.querySelector("img")?.getAttribute("src")).toBe("/Assets/pic.png");
+      expect(el.textContent).not.toContain("Replace me");
+      el.remove();
+    });
+
+    it("rejects unsafe src values and leaves markup unchanged", () => {
+      const el = region("<p>Keep me</p>");
+      const before = el.innerHTML;
+      for (const src of [
+        "javascript:alert(1)",
+        "data:image/svg+xml,<svg onload=alert(1)>",
+        "java\tscript:alert(1)",
+        "",
+      ]) {
+        expect(insertRichImage(el, { src, alt: "x" })).toBe(false);
+      }
+      expect(el.innerHTML).toBe(before);
+      expect(el.querySelector("img")).toBeNull();
+      el.remove();
+    });
+
+    it("classifies image picks by image-kind type tokens, failing closed (Codex P2)", () => {
+      expect(isRichImagePick({ category: "asset", type: "percImage" })).toBe(true);
+      expect(isRichImagePick({ type: "Image" })).toBe(true);
+      expect(isRichImagePick({ type: "rffImage" })).toBe(true);
+      expect(isRichImagePick({ type: "customHeroImage" })).toBe(true);
+      // Bare ASSET category proves nothing: the server assigns it to
+      // files, FastForward pages, and every non-page customer type.
+      expect(isRichImagePick({ category: "ASSET", type: "percFile" })).toBe(false);
+      expect(isRichImagePick({ category: "ASSET", type: "rffHome" })).toBe(false);
+      expect(isRichImagePick({ category: "asset" })).toBe(false);
+      expect(isRichImagePick({ category: "page", type: "percPage" })).toBe(false);
+      expect(isRichImagePick({})).toBe(false);
+      expect(isRichImagePick({ type: null, category: null })).toBe(false);
+    });
+
+    it("accepts an asset row whose resolved src ends in an image extension", () => {
+      // Seeded asset rows may carry a generic type token; the resolved
+      // image URL is the content signal (#9571 Playwright diagnosis).
+      expect(
+        isRichImageInsertable(
+          { category: "ASSET", type: "percAsset" },
+          "/Assets/hero.PNG?sys_contentid=55",
+        ),
+      ).toBe(true);
+      expect(
+        isRichImageInsertable(
+          { category: "ASSET", type: "percFile" },
+          "/Assets/manual.pdf",
+        ),
+      ).toBe(false);
+      expect(
+        isRichImageInsertable(
+          { category: "page", type: "percPage" },
+          "/Sites/Home",
+        ),
+      ).toBe(false);
+      expect(
+        isRichImageInsertable({ type: "percImage" }, "/Rhythmyx/assembler/render?x=1"),
+      ).toBe(true);
+    });
+
+    it("escapes the alt text so it cannot break out of the attribute", () => {
+      const el = region("<p>Caption</p>");
+      expect(
+        insertRichImage(el, {
+          src: "/Assets/a.png",
+          alt: 'x" onerror="alert(1)',
+        }),
+      ).toBe(true);
+      const img = el.querySelector("img") as Element;
+      expect(img.getAttribute("alt")).toBe('x" onerror="alert(1)');
+      expect(img.hasAttribute("onerror")).toBe(false);
+      el.remove();
     });
   });
 });

@@ -32,6 +32,7 @@ import { message } from "../i18n/message";
 import { ASSEMBLY_MSG } from "./messages";
 import {
   applyRichLink,
+  captureRichSelection,
   clearRichFormatting,
   isSafeRichUrl,
   richInlineState,
@@ -50,6 +51,14 @@ export interface RichTextToolbarProps {
   onClose?: () => void;
   /** Fired after a command rewrites the region markup. */
   onApplied?: (html: string) => void;
+  /**
+   * Managed-link browse trigger (#9571): invoked with a snapshot of the
+   * editor selection so the host picker can restore it on confirm/cancel.
+   * The button renders only when this callback is supplied.
+   */
+  onBrowseManagedLink?: (selection: Range | null) => void;
+  /** Managed-image browse trigger; see {@link onBrowseManagedLink}. */
+  onBrowseManagedImage?: (selection: Range | null) => void;
 }
 
 export type ToolbarButtonId =
@@ -59,9 +68,12 @@ export type ToolbarButtonId =
   | "bullet"
   | "numbered"
   | "link"
+  | "linkBrowse"
+  | "imageBrowse"
   | "clear";
 
-const BUTTON_ORDER: ToolbarButtonId[] = [
+/** Base order; browse triggers slot in after the link group when present. */
+const BASE_BUTTON_ORDER: ToolbarButtonId[] = [
   "bold",
   "italic",
   "underline",
@@ -83,6 +95,18 @@ function describeFormatButton(
   id: Exclude<ToolbarButtonId, "link">,
   state: RichInlineState,
 ): FormatDescriptor {
+  if (id === "linkBrowse") {
+    return {
+      label: message(ASSEMBLY_MSG.RICH_LINK_BROWSE),
+      testId: "assembly-rich-link-browse",
+    };
+  }
+  if (id === "imageBrowse") {
+    return {
+      label: message(ASSEMBLY_MSG.RICH_IMAGE_BROWSE),
+      testId: "assembly-rich-image-browse",
+    };
+  }
   switch (id) {
     case "bold":
       return {
@@ -230,7 +254,15 @@ export function RichTextToolbar({
   fieldLabel,
   onClose,
   onApplied,
+  onBrowseManagedLink,
+  onBrowseManagedImage,
 }: RichTextToolbarProps): React.ReactElement | null {
+  const buttonOrder: ToolbarButtonId[] = [
+    ...BASE_BUTTON_ORDER.slice(0, 6),
+    ...(onBrowseManagedLink ? (["linkBrowse"] as const) : []),
+    ...(onBrowseManagedImage ? (["imageBrowse"] as const) : []),
+    "clear",
+  ];
   const [linkUrl, setLinkUrl] = useState("");
   const [linkError, setLinkError] = useState<string | null>(null);
   /** Re-render pressed states after each command. */
@@ -318,13 +350,21 @@ export function RichTextToolbar({
             applyLink(region);
           }
           break;
+        case "linkBrowse":
+          // Snapshot the editor selection before the host picker steals
+          // focus so confirm/cancel can restore it exactly (#9571).
+          onBrowseManagedLink?.(captureRichSelection(region));
+          break;
+        case "imageBrowse":
+          onBrowseManagedImage?.(captureRichSelection(region));
+          break;
         case "clear":
           clearRichFormatting(region);
           applied(region);
           break;
       }
     },
-    [applied, applyLink, linkUrl],
+    [applied, applyLink, linkUrl, onBrowseManagedImage, onBrowseManagedLink],
   );
 
   const registerRef = useCallback(
@@ -342,22 +382,22 @@ export function RichTextToolbar({
       };
       if (event.key === "ArrowRight") {
         event.preventDefault();
-        moveFocus((index + 1) % BUTTON_ORDER.length);
+        moveFocus((index + 1) % buttonOrder.length);
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
-        moveFocus((index - 1 + BUTTON_ORDER.length) % BUTTON_ORDER.length);
+        moveFocus((index - 1 + buttonOrder.length) % buttonOrder.length);
       } else if (event.key === "Home") {
         event.preventDefault();
         moveFocus(0);
       } else if (event.key === "End") {
         event.preventDefault();
-        moveFocus(BUTTON_ORDER.length - 1);
+        moveFocus(buttonOrder.length - 1);
       } else if (event.key === "Escape") {
         event.preventDefault();
         closeToTarget(region);
       }
     },
-    [closeToTarget],
+    [buttonOrder, closeToTarget],
   );
 
   const focusButton = useCallback((index: number): void => {
@@ -381,7 +421,7 @@ export function RichTextToolbar({
       <span className={styles.richToolbarLabel} data-testid="assembly-rich-toolbar-field">
         {fieldLabel}
       </span>
-      {BUTTON_ORDER.map((id, index) => (
+      {buttonOrder.map((id, index) => (
         <ToolbarButton
           key={id}
           id={id}

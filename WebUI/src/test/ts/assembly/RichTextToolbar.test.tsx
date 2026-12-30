@@ -161,6 +161,83 @@ describe("RichTextToolbar", () => {
     ).toBe("true");
   });
 
+  it("hides the browse triggers without callbacks", () => {
+    const target = makeTarget("<p>About the site</p>");
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    expect(screen.queryByTestId("assembly-rich-link-browse")).toBeNull();
+    expect(screen.queryByTestId("assembly-rich-image-browse")).toBeNull();
+  });
+
+  it("hands the selection snapshot to the browse callbacks (#9571)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onBrowseManagedLink = vi.fn();
+    const onBrowseManagedImage = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onBrowseManagedLink={onBrowseManagedLink}
+        onBrowseManagedImage={onBrowseManagedImage}
+      />,
+    );
+    // Select "About" inside the region before activating a browse trigger.
+    const text = target.querySelector("p")?.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 5);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    fireEvent.click(screen.getByTestId("assembly-rich-link-browse"));
+    expect(onBrowseManagedLink).toHaveBeenCalledTimes(1);
+    const linkSnapshot = onBrowseManagedLink.mock.calls[0][0] as Range;
+    expect(linkSnapshot).not.toBeNull();
+    expect(linkSnapshot.toString()).toBe("About");
+
+    fireEvent.click(screen.getByTestId("assembly-rich-image-browse"));
+    expect(onBrowseManagedImage).toHaveBeenCalledTimes(1);
+    const imageSnapshot = onBrowseManagedImage.mock.calls[0][0] as Range;
+    expect(imageSnapshot.toString()).toBe("About");
+
+    // Browse buttons are action buttons: no pressed state.
+    expect(
+      screen.getByTestId("assembly-rich-link-browse").hasAttribute("aria-pressed"),
+    ).toBe(false);
+    expect(
+      screen.getByTestId("assembly-rich-image-browse").hasAttribute("aria-pressed"),
+    ).toBe(false);
+    selection?.removeAllRanges();
+  });
+
+  it("keeps End/Home travel anchored on the grown button order", () => {
+    const target = makeTarget("<p>About the site</p>");
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onBrowseManagedLink={vi.fn()}
+        onBrowseManagedImage={vi.fn()}
+      />,
+    );
+    const bold = screen.getByTestId("assembly-rich-bold");
+    bold.focus();
+    fireEvent.keyDown(bold, { key: "End" });
+    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-clear"));
+    fireEvent.keyDown(screen.getByTestId("assembly-rich-clear"), {
+      key: "ArrowLeft",
+    });
+    expect(document.activeElement).toBe(
+      screen.getByTestId("assembly-rich-image-browse"),
+    );
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(
+      screen.getByTestId("assembly-rich-link-browse"),
+    );
+  });
+
   it("clears formatting on demand", () => {
     const target = makeTarget("<p><strong>Bold</strong> text</p>");
     render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);

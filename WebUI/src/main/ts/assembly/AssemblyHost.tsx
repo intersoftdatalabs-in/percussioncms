@@ -103,6 +103,8 @@ import {
   type SlotCanvas,
   type SlotRelationship,
 } from "../api/contentExplorer/slotRelationshipApi";
+import { parseExplorerContentId } from "../api/contentExplorer/pathItemId";
+import { fetchInlineRenderLink } from "../api/contentExplorer/renderLinkApi";
 import type {
   MenuAction,
   PSPathItem,
@@ -168,6 +170,10 @@ import {
   type ItemEditorFields,
 } from "../editor/itemFieldsApi";
 import { openEditorHost } from "../editor/openEditorHost";
+import {
+  resolveManagedImageRef,
+  resolveManagedLinkRef,
+} from "../editor/tiptap/tiptapContentPicker";
 import {
   editorCopyErrorReason,
   type EditorCopyKind,
@@ -441,6 +447,12 @@ import {
   type PageStyleOverrideHistory,
 } from "./pageOverrideHistory";
 import { RichTextToolbar } from "./RichTextToolbar";
+import {
+  applyRichManagedLink,
+  insertRichImage,
+  isRichImageInsertable,
+  restoreRichSelection,
+} from "./richTextCommands";
 import {
   widgetAssetBinaryFields,
   widgetAssetCheckoutUser,
@@ -2160,6 +2172,24 @@ export function AssemblyHost({
     label: string;
     element: HTMLElement;
   } | null>(null);
+  /**
+   * Managed-link/image picker session (#9571): the pick kind, the region
+   * being edited, and the toolbar's selection snapshot taken before the
+   * ContentBrowser opened, so cancel/confirm restore it exactly.
+   */
+  const [richBrowse, setRichBrowse] = useState<{
+    kind: "link" | "image";
+    element: HTMLElement;
+    selection: Range | null;
+    /** Browse-session generation; bumped on open/cancel so a slow resolve
+     * landing after a field cancel is dropped instead of applied (#9571). */
+    gen: number;
+    /** Region markup when the picker opened; a mismatch also drops it. */
+    htmlAtOpen: string;
+  } | null>(null);
+  const richBrowseRef = useRef<typeof richBrowse>(null);
+  richBrowseRef.current = richBrowse;
+  const richBrowseGenRef = useRef(0);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   /** Values read after the overlay is painted, before the author edits. */
   const fieldBaselineRef = useRef<Map<string, string>>(new Map());
@@ -2756,6 +2786,92 @@ export function AssemblyHost({
   }, [contentId, getPreviewDocument, autosaveStore]);
   const syncSessionDraftRef = useRef(syncSessionDraft);
   syncSessionDraftRef.current = syncSessionDraft;
+
+  /** Close the rich-text picker and restore focus + selection (#9571). */
+  const closeRichBrowseRestore = useCallback((): void => {
+    const pending = richBrowseRef.current;
+    richBrowseGenRef.current += 1;
+    setRichBrowse(null);
+    if (pending != null) {
+      restoreRichSelection(pending.element, pending.selection);
+    }
+  }, []);
+
+  /**
+   * Resolve a picked page/asset through the inline render-link preview
+   * (same contract as the TipTap adv dialogs) and insert the managed
+   * link/image at the snapshot selection. Unresolvable or unsafe picks
+   * are refused with a notice and the selection restored (#9571).
+   */
+  const confirmRichBrowse = useCallback(
+    async (selection: SelectionResult): Promise<void> => {
+      const pending = richBrowseRef.current;
+      setRichBrowse(null);
+      if (pending == null) {
+        return;
+      }
+      const failClean = (): void => {
+        if (pending.element.isConnected) {
+          setSlotNotice(message(ASSEMBLY_MSG.RICH_BROWSE_FAILED));
+          restoreRichSelection(pending.element, pending.selection);
+        }
+      };
+      const picked = selection.items[0];
+      const contentId = picked ? parseExplorerContentId(picked.id) : null;
+      if (!picked || contentId == null) {
+        failClean();
+        return;
+      }
+      // The image-kind guard runs after the resolve below, where the
+      // resolved src extension can also prove an image (#9571).
+      try {
+        const preview = await fetchInlineRenderLink(contentId);
+        // Stale pick: the author canceled/reverted fields (generation
+        // bump), switched to Preview Only, or the region markup changed
+        // while resolving — drop the insertion silently instead of
+        // resurrecting a canceled edit (#9571, Codex round-2/5 P2).
+        if (
+          pending.gen !== richBrowseGenRef.current ||
+          pending.element.innerHTML !== pending.htmlAtOpen ||
+          previewOnlyRef.current
+        ) {
+          return;
+        }
+        if (!pending.element.isConnected) {
+          return;
+        }
+        const applied =
+          pending.kind === "link"
+            ? (() => {
+                const ref = resolveManagedLinkRef(preview, picked.path);
+                return ref
+                  ? applyRichManagedLink(
+                      pending.element,
+                      ref,
+                      pending.selection,
+                    )
+                  : false;
+              })()
+            : (() => {
+                const ref = resolveManagedImageRef(preview, picked.path);
+                // Validate image content (kind token or image-extension
+                // src) before touching the region (#9571, Codex P2s).
+                return ref && isRichImageInsertable(picked, ref.src)
+                  ? insertRichImage(pending.element, ref, pending.selection)
+                  : false;
+              })();
+        if (!applied) {
+          failClean();
+          return;
+        }
+        syncSessionDraftRef.current(true);
+        restoreRichSelection(pending.element, null);
+      } catch {
+        failClean();
+      }
+    },
+    [],
+  );
 
   /**
    * Rebuild review-drawer entries from the painted overlay plus the
@@ -7241,6 +7357,9 @@ export function AssemblyHost({
   }
 
   function handleCancelFields(): void {
+    // Invalidate any in-flight rich-text browse insertion so a slow
+    // render-link resolve cannot resurrect canceled edits (#9571).
+    richBrowseGenRef.current += 1;
     if (contentId == null) {
       return;
     }
@@ -11001,6 +11120,31 @@ export function AssemblyHost({
           </div>
         </div>
       ) : null}
+      {richBrowse != null && richBrowse.element.isConnected ? (
+        <div className={styles.dialog} data-testid="assembly-rich-browse-dialog">
+          <div className={styles.dialogPanel}>
+            <ContentBrowser
+              mode="select"
+              allowItemSelect
+              allowFolderSelect={false}
+              enableSearch
+              // No allowedTypes token list for images: it cannot express
+              // the custom-type-aware isRichImagePick predicate, so the
+              // confirm-side guard is the single eligibility rule (#9571).
+              allowedTypes={null}
+              title={message(
+                richBrowse.kind === "link"
+                  ? ASSEMBLY_MSG.RICH_LINK_BROWSE_TITLE
+                  : ASSEMBLY_MSG.RICH_IMAGE_BROWSE_TITLE,
+              )}
+              onCancel={closeRichBrowseRestore}
+              onConfirm={(selection: SelectionResult) => {
+                void confirmRichBrowse(selection);
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
       {dialog === "create" && selectedSlotId != null && contentId != null ? (
         <SlotCreateDialog
           slotId={selectedSlotId}
@@ -11258,6 +11402,26 @@ export function AssemblyHost({
             onClose={() => setRichField(null)}
             onApplied={() => {
               syncSessionDraft(true);
+            }}
+            onBrowseManagedLink={(selection) => {
+              richBrowseGenRef.current += 1;
+              setRichBrowse({
+                kind: "link",
+                element: richField.element,
+                selection,
+                gen: richBrowseGenRef.current,
+                htmlAtOpen: richField.element.innerHTML,
+              });
+            }}
+            onBrowseManagedImage={(selection) => {
+              richBrowseGenRef.current += 1;
+              setRichBrowse({
+                kind: "image",
+                element: richField.element,
+                selection,
+                gen: richBrowseGenRef.current,
+                htmlAtOpen: richField.element.innerHTML,
+              });
             }}
           />
         ) : null}

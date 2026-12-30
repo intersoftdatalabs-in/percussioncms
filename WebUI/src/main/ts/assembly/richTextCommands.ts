@@ -172,7 +172,12 @@ function selectionRangeInside(
   }
 }
 
-function wrapRange(range: Range, doc: Document, tag: string, href?: string): boolean {
+function wrapRange(
+  range: Range,
+  doc: Document,
+  tag: string,
+  href?: string,
+): Element | null {
   const wrapper = doc.createElement(tag);
   if (href != null) {
     wrapper.setAttribute("href", href);
@@ -186,7 +191,7 @@ function wrapRange(range: Range, doc: Document, tag: string, href?: string): boo
       wrapper.appendChild(extracted);
       range.insertNode(wrapper);
     } catch {
-      return false;
+      return null;
     }
   }
   if (tag === "A") {
@@ -196,7 +201,99 @@ function wrapRange(range: Range, doc: Document, tag: string, href?: string): boo
       unwrapElement(nested);
     }
   }
-  return true;
+  return wrapper;
+}
+
+/**
+ * True when {@code candidate} still points at nodes inside {@code target}
+ * (either endpoint). Realm-safe: node containment only, no instanceof.
+ */
+function rangeNodesInside(target: HTMLElement, candidate: Range): boolean {
+  const inside = (node: Node | null): boolean =>
+    node != null && (node === target || target.contains(node));
+  return inside(candidate.startContainer) && inside(candidate.endContainer);
+}
+
+/**
+ * Snapshot the editor's current selection inside {@code target} (collapsed
+ * caret included) as a cloned range, so a modal picker can restore the
+ * exact selection after it steals focus. Returns {@code null} when no
+ * selection lives inside the region.
+ */
+export function captureRichSelection(target: HTMLElement): Range | null {
+  const doc = target.ownerDocument;
+  let selection: Selection | null = null;
+  try {
+    selection = doc.getSelection();
+  } catch {
+    return null;
+  }
+  if (selection == null || selection.rangeCount === 0) {
+    return null;
+  }
+  try {
+    const range = selection.getRangeAt(0);
+    return rangeNodesInside(target, range) ? range.cloneRange() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Collapse the region selection to its very end (fallback caret spot). */
+function caretAtRegionEnd(target: HTMLElement): boolean {
+  const doc = target.ownerDocument;
+  const selection = doc.getSelection();
+  if (selection == null) {
+    return false;
+  }
+  try {
+    const range = doc.createRange();
+    range.selectNodeContents(target);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restore focus and selection to the rich-text region: re-apply the cloned
+ * {@code snapshot} when it still points inside the region, otherwise place
+ * the caret at the region end. A {@code null} snapshot focuses the region
+ * with the caret at its end. Returns whether the snapshot itself was
+ * re-applied.
+ */
+export function restoreRichSelection(
+  target: HTMLElement,
+  snapshot: Range | null,
+): boolean {
+  try {
+    target.focus();
+  } catch {
+    // A detached region cannot take focus; selection restore below is moot.
+  }
+  if (snapshot != null && rangeNodesInside(target, snapshot)) {
+    const doc = target.ownerDocument;
+    let selection: Selection | null = null;
+    try {
+      selection = doc.getSelection();
+    } catch {
+      selection = null;
+    }
+    if (selection != null) {
+      try {
+        selection.removeAllRanges();
+        selection.addRange(snapshot.cloneRange());
+        return true;
+      } catch {
+        // Fall through to the end caret.
+      }
+    }
+  }
+  caretAtRegionEnd(target);
+  return false;
 }
 
 function wholeContentWrapped(target: HTMLElement, tags: string[]): Element | null {
@@ -278,7 +375,7 @@ export function toggleRichInline(
       target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
       return;
     }
-    if (wrapRange(range, doc, tag)) {
+    if (wrapRange(range, doc, tag) != null) {
       target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
       return;
     }
@@ -554,30 +651,195 @@ export function toggleRichList(target: HTMLElement, list: RichListTag): void {
   target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
 }
 
+/** Managed-link reference resolved from a picked CMS item (#9571). */
+export interface RichManagedLinkRef {
+  href: string;
+  title?: string;
+  dependentId?: string;
+  dependentVariantId?: string;
+  jcrPath?: string;
+}
+
+/** Managed-image reference resolved from a picked CMS item (#9571). */
+export interface RichManagedImageRef {
+  src: string;
+  alt?: string;
+  title?: string;
+  dependentId?: string;
+  dependentVariantId?: string;
+  jcrPath?: string;
+}
+
 /**
- * Apply a link to the current selection, or to the whole region when nothing
- * is selected. Unsafe URLs are refused and leave the markup unchanged.
- * Re-linking never nests anchors: a selection inside a link updates it, a
- * selection spanning links unwraps the spanned ones first, and a region that
- * already contains links repoints them instead of wrapping the region.
+ * Inline slot/type markers (#9571, Codex P1): the server
+ * ({@code PSInlineLinkField.processField}) only creates inline
+ * relationships when BOTH {@code rxinlineslot} and {@code inlinetype} are
+ * present, and {@code PSSingleValueBuilder} keys published-URL resolution
+ * on them. Values mirror the TipTap builders' defaults
+ * ({@code PERC_DEFAULT_LINK_SLOT} / {@code PERC_DEFAULT_IMAGE_SLOT}).
  */
-export function applyRichLink(target: HTMLElement, url: string): boolean {
-  const href = (url ?? "").trim();
+const MANAGED_LINK_SLOT = "103";
+const MANAGED_IMAGE_SLOT = "104";
+const MANAGED_LINK_TYPE = "rxhyperlink";
+const MANAGED_IMAGE_TYPE = "rximage";
+
+/** Attributes a managed pick persists beside href/src (classic adv shape). */
+const MANAGED_ATTRS = [
+  "sys_dependentid",
+  "sys_dependentvariantid",
+  "data-jcrpath",
+  "rxinlineslot",
+  "inlinetype",
+  "sys_relationshipid",
+  "rxselectedtext",
+  // Publishing context of a previous target: PSSingleValueBuilder renders
+  // these into markup and processInlineLink copies them into the new
+  // relationship, so a cross-site/folder re-link must drop the stale
+  // values and let the server re-derive them (Codex round-3 P2, #9571).
+  "sys_siteid",
+  "sys_folderid",
+] as const;
+
+/**
+ * Stamp the managed-link attributes on an anchor built from DOM APIs (so
+ * values are escaped by construction). Stale managed attributes from a
+ * previous pick are cleared first; {@code title} is set only when the new
+ * pick carries one.
+ */
+function stampManagedLinkAttrs(anchor: Element, ref: RichManagedLinkRef): void {
+  for (const name of MANAGED_ATTRS) {
+    anchor.removeAttribute(name);
+  }
+  const title = (ref.title ?? "").trim();
+  if (title) {
+    anchor.setAttribute("title", title);
+  } else {
+    anchor.removeAttribute("title");
+  }
+  const dependentId = (ref.dependentId ?? "").trim();
+  if (dependentId) {
+    anchor.setAttribute("sys_dependentid", dependentId);
+  }
+  const dependentVariantId = (ref.dependentVariantId ?? "").trim();
+  if (dependentVariantId) {
+    anchor.setAttribute("sys_dependentvariantid", dependentVariantId);
+  }
+  const jcrPath = (ref.jcrPath ?? "").trim();
+  if (jcrPath) {
+    anchor.setAttribute("data-jcrpath", jcrPath);
+  }
+  // Inline-relationship markers the server keys on (see slot constants).
+  anchor.setAttribute("rxinlineslot", MANAGED_LINK_SLOT);
+  anchor.setAttribute("inlinetype", MANAGED_LINK_TYPE);
+  anchor.setAttribute("sys_relationshipid", "");
+  anchor.setAttribute(
+    "rxselectedtext",
+    anchor.textContent?.trim() ? anchor.textContent : ref.href,
+  );
+}
+
+/**
+ * Stock image-kind type tokens (mirror of the image entries in
+ * {@code contentBrowser/passesFilters.ts} ASSET_KIND_ALIASES). The server
+ * assigns the {@code ASSET} category to every non-page type (files,
+ * FastForward pages, customer types), so category alone never proves an
+ * image (#9571, Codex round-2 P2).
+ */
+const RICH_IMAGE_KIND_TOKENS = new Set([
+  "image",
+  "percimage",
+  "rffimage",
+  "rffnavimage",
+]);
+
+/**
+ * Whether a picker row denotes an image (#9571): its type token must be a
+ * known image kind, or a customer type whose name contains "image".
+ * Fails closed otherwise (pages, files, token-less rows) so a non-image
+ * pick can never silently become a broken {@code <img>}.
+ */
+export function isRichImagePick(item: {
+  type?: string | null;
+  category?: string | null;
+}): boolean {
+  const type = (item.type ?? "").trim().toLowerCase();
+  if (!type) {
+    return false;
+  }
+  return RICH_IMAGE_KIND_TOKENS.has(type) || type.includes("image");
+}
+
+/** File extensions that denote raster/vector image resources. */
+const RICH_IMAGE_EXTENSIONS = [
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".svg",
+  ".webp",
+  ".bmp",
+  ".ico",
+  ".avif",
+] as const;
+
+/** True when the resolved {@code src} path ends in an image extension. */
+export function hasRichImageExtension(src: string): boolean {
+  const path = (src ?? "").trim().toLowerCase().split(/[?#]/)[0];
+  return RICH_IMAGE_EXTENSIONS.some((ext) => path.endsWith(ext));
+}
+
+/**
+ * Full image-insert eligibility (#9571): an image-kind picker row, or any
+ * row whose resolved resource URL itself ends in an image extension. The
+ * extension arm covers asset rows whose type token does not name an
+ * image kind; pages and non-image files still fail closed on both arms.
+ */
+export function isRichImageInsertable(
+  item: { type?: string | null; category?: string | null },
+  src: string,
+): boolean {
+  return isRichImagePick(item) || hasRichImageExtension(src);
+}
+
+/**
+ * Shared link application for typed and managed links. {@code ref} is null
+ * for the typed-address path (legacy behavior touches href only); a managed
+ * ref additionally stamps the dependent-id attributes. {@code savedRange}
+ * is a picker snapshot to prefer over the live (post-modal) selection.
+ */
+function applyLinkInternal(
+  target: HTMLElement,
+  href: string,
+  ref: RichManagedLinkRef | null,
+  savedRange: Range | null,
+): boolean {
   if (!isSafeRichUrl(href)) {
     return false;
   }
   const doc = target.ownerDocument;
-  const range = selectionRangeInside(target, doc);
-  if (range != null) {
+  const saved =
+    savedRange != null && rangeNodesInside(target, savedRange)
+      ? savedRange.cloneRange()
+      : null;
+  const range = saved ?? selectionRangeInside(target, doc);
+  const stamp = (anchor: Element): void => {
+    if (ref != null) {
+      stampManagedLinkAttrs(anchor, ref);
+    }
+  };
+  if (range != null && !range.collapsed) {
     // Re-linking a selection that is already linked updates the address
     // instead of nesting anchors.
     const anchored = selectedWrapper(target, range, ["A"]);
     if (anchored != null) {
       anchored.setAttribute("href", href);
+      stamp(anchored);
       target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
       return true;
     }
-    if (wrapRange(range, doc, "A", href)) {
+    const wrapper = wrapRange(range, doc, "A", href);
+    if (wrapper != null) {
+      stamp(wrapper);
       target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
       return true;
     }
@@ -588,6 +850,7 @@ export function applyRichLink(target: HTMLElement, url: string): boolean {
   const linked = wholeContentWrapped(target, ["A"]);
   if (linked != null) {
     linked.setAttribute("href", href);
+    stamp(linked);
     target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
     return true;
   }
@@ -597,6 +860,7 @@ export function applyRichLink(target: HTMLElement, url: string): boolean {
   if (anchors.length > 0) {
     for (const anchor of anchors) {
       anchor.setAttribute("href", href);
+      stamp(anchor);
     }
     target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
     return true;
@@ -606,7 +870,101 @@ export function applyRichLink(target: HTMLElement, url: string): boolean {
   const anchor = doc.createElement("a");
   anchor.setAttribute("href", href);
   setInnerHtml(anchor, previous, doc);
+  // Stamp after the content lands so rxselectedtext sees the link text.
+  stamp(anchor);
   target.appendChild(anchor);
+  target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
+  return true;
+}
+
+/**
+ * Apply a link to the current selection, or to the whole region when nothing
+ * is selected. Unsafe URLs are refused and leave the markup unchanged.
+ * Re-linking never nests anchors: a selection inside a link updates it, a
+ * selection spanning links unwraps the spanned ones first, and a region that
+ * already contains links repoints them instead of wrapping the region.
+ */
+export function applyRichLink(target: HTMLElement, url: string): boolean {
+  return applyLinkInternal(target, (url ?? "").trim(), null, null);
+}
+
+/**
+ * Apply a managed link resolved from a picked page/asset (#9571). Same
+ * selection semantics as {@link applyRichLink}, preferring the picker
+ * {@code savedRange} snapshot, and stamps the managed dependent-id
+ * attributes. Unsafe hrefs are refused with the markup unchanged.
+ */
+export function applyRichManagedLink(
+  target: HTMLElement,
+  ref: RichManagedLinkRef,
+  savedRange?: Range | null,
+): boolean {
+  return applyLinkInternal(
+    target,
+    (ref.href ?? "").trim(),
+    ref,
+    savedRange ?? null,
+  );
+}
+
+/**
+ * Insert a managed image at the saved picker selection (replacing it), at
+ * the live caret, or at the region end when neither exists (#9571). The
+ * {@code <img>} is built with DOM APIs so attribute values are escaped by
+ * construction; unsafe {@code src} values are refused with the markup
+ * unchanged. The region is sanitized afterwards like every other command.
+ */
+export function insertRichImage(
+  target: HTMLElement,
+  ref: RichManagedImageRef,
+  savedRange?: Range | null,
+): boolean {
+  const src = (ref.src ?? "").trim();
+  if (!isSafeRichUrl(src)) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const img = doc.createElement("img");
+  img.setAttribute("src", src);
+  img.setAttribute("alt", ref.alt ?? ref.title ?? "");
+  const title = (ref.title ?? "").trim();
+  if (title) {
+    img.setAttribute("title", title);
+  }
+  const dependentId = (ref.dependentId ?? "").trim();
+  if (dependentId) {
+    img.setAttribute("sys_dependentid", dependentId);
+  }
+  const dependentVariantId = (ref.dependentVariantId ?? "").trim();
+  if (dependentVariantId) {
+    img.setAttribute("sys_dependentvariantid", dependentVariantId);
+  }
+  const jcrPath = (ref.jcrPath ?? "").trim();
+  if (jcrPath) {
+    img.setAttribute("data-jcrpath", jcrPath);
+  }
+  // Inline-relationship markers the server keys on (see slot constants).
+  img.setAttribute("rxinlineslot", MANAGED_IMAGE_SLOT);
+  img.setAttribute("inlinetype", MANAGED_IMAGE_TYPE);
+  img.setAttribute("sys_relationshipid", "");
+  const saved =
+    savedRange != null && rangeNodesInside(target, savedRange)
+      ? savedRange.cloneRange()
+      : null;
+  const range = saved ?? captureRichSelection(target);
+  let inserted = false;
+  if (range != null) {
+    try {
+      range.deleteContents();
+      range.insertNode(img);
+      inserted = true;
+    } catch {
+      inserted = false;
+    }
+  }
+  if (!inserted) {
+    target.appendChild(img);
+  }
   target.innerHTML = sanitizeRichHtml(target.innerHTML, doc);
   return true;
 }
