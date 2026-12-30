@@ -97,6 +97,25 @@ export function ssoOidcBackChannelLogoutUrl(providerId: string): string {
   return `${origin}${ssoOidcBackChannelLogoutPath(providerId)}`;
 }
 
+/**
+ * Public SP JWKS endpoint path (#9512): {@code /auth/sso/{id}/jwks}. Served without sign-in
+ * (public key material only) so JWKS-URI based IdP registrations can consume it directly for
+ * {@code private_key_jwt} client registration.
+ */
+export function ssoOidcSpJwksPath(providerId: string): string {
+  const encoded = encodeURIComponent(providerId);
+  return withCmsContextPrefix(`/auth/sso/${encoded}/jwks`);
+}
+
+/** Absolute SP JWKS URL for display/copy (browser origin + context-prefixed path). */
+export function ssoOidcSpJwksUrl(providerId: string): string {
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "";
+  return `${origin}${ssoOidcSpJwksPath(providerId)}`;
+}
+
 /** Protocol login-start path: OIDC {@code /auth/sso/{id}/login}, SAML {@code /auth/saml/{id}/login}. */
 export function ssoLoginStartPath(providerId: string, providerType?: string): string {
   const encoded = encodeURIComponent(providerId);

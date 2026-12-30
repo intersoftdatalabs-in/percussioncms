@@ -128,6 +128,39 @@ public interface ISsoIdpConfigAdaptor {
   }
 
   /**
+   * Public SP JWKS document for one stored OIDC provider (#9512, residual of #9361): the JWKS
+   * built from the provider's configured SP signing certificate only (never the write-only
+   * private key), so an IdP can register this CMS for RFC 7523 {@code private_key_jwt} client
+   * authentication. Admin-only on this REST surface; the identical document is served without
+   * sign-in at {@code GET /auth/sso/{id}/jwks} for JWKS-URI based IdP registrations. Distinct
+   * from {@link #getJwksDiagnostics(String)}, which reports the <em>IdP's</em> cached JWKS keys
+   * used to verify ID tokens. The default implementation returns {@code null} so existing test
+   * stubs keep compiling; the sitemanage production adaptor overrides this method.
+   *
+   * @param id provider id
+   * @return JWKS JSON text, or {@code null} when no provider with that id is stored
+   * @throws IllegalArgumentException non-OIDC provider, invalid id, or no usable signing
+   *     certificate configured (HTTP 400)
+   */
+  default String getSpJwks(String id) {
+    return null;
+  }
+
+  /**
+   * Downloadable PEM form of one stored OIDC provider's SP signing certificate (#9512), for IdP
+   * certificate-upload registration. Admin-only. The default implementation returns {@code null}
+   * so existing test stubs keep compiling; the sitemanage production adaptor overrides it.
+   *
+   * @param id provider id
+   * @return PEM text, or {@code null} when no provider with that id is stored
+   * @throws IllegalArgumentException non-OIDC provider, invalid id, or no usable signing
+   *     certificate configured (HTTP 400)
+   */
+  default String getSpSigningCertificatePem(String id) {
+    return null;
+  }
+
+  /**
    * Import SAML 2.0 IdP metadata XML into one stored SAML provider (#9193, Admin). The XML is
    * parsed XXE-hardened; entityID, SSO/SLO URLs, and signing certificates replace the stored
    * values. The default implementation exists only so existing test stubs keep compiling; the

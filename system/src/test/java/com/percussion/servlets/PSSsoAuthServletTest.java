@@ -173,6 +173,62 @@ class PSSsoAuthServletTest {
     assertTrue(res.getContentAsString().contains("\"providers\":[]"));
   }
 
+  // ------------------------------------------------------ public SP JWKS (#9512)
+
+  @Test
+  void spJwksReturnsPublishedDocumentAsJwkSet() throws Exception {
+    String jwks = "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"thumbprint-1\"}]}";
+    when(service.buildSpJwksJson("corp")).thenReturn(jwks);
+    MockHttpServletRequest req = request("/corp/jwks");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertEquals(200, res.getStatus());
+    assertEquals(jwks, res.getContentAsString());
+    assertTrue(res.getContentType().startsWith("application/jwk-set+json"));
+    assertEquals("public, max-age=300", res.getHeader("Cache-Control"));
+    assertEquals("nosniff", res.getHeader("X-Content-Type-Options"));
+  }
+
+  @Test
+  void spJwksMapsUnknownAndUnsupportedProvidersTo404() throws Exception {
+    when(service.buildSpJwksJson("missing"))
+        .thenThrow(new PSSsoLoginException(ErrorCode.PROVIDER_NOT_FOUND, "not found"));
+    when(service.buildSpJwksJson("adfs"))
+        .thenThrow(new PSSsoLoginException(ErrorCode.PROVIDER_UNSUPPORTED, "saml"));
+    when(service.buildSpJwksJson("certless"))
+        .thenThrow(new PSSsoLoginException(ErrorCode.CONFIG_ERROR, "no cert"));
+
+    MockHttpServletResponse missingRes = new MockHttpServletResponse();
+    servlet.doGet(request("/missing/jwks"), missingRes);
+    assertEquals(404, missingRes.getStatus());
+
+    MockHttpServletResponse adfsRes = new MockHttpServletResponse();
+    servlet.doGet(request("/adfs/jwks"), adfsRes);
+    assertEquals(404, adfsRes.getStatus());
+
+    MockHttpServletResponse certlessRes = new MockHttpServletResponse();
+    servlet.doGet(request("/certless/jwks"), certlessRes);
+    assertEquals(500, certlessRes.getStatus());
+    assertFalse(certlessRes.getContentAsString().contains("no cert"));
+  }
+
+  @Test
+  void spJwksBlankPublicationIsGeneric500AndPostIs405() throws Exception {
+    when(service.buildSpJwksJson("corp")).thenReturn("  ");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doGet(request("/corp/jwks"), res);
+    assertEquals(500, res.getStatus());
+
+    MockHttpServletRequest postReq = new MockHttpServletRequest("POST", "/auth/sso/corp/jwks");
+    postReq.setPathInfo("/corp/jwks");
+    MockHttpServletResponse postRes = new MockHttpServletResponse();
+    servlet.doPost(postReq, postRes);
+    assertEquals(405, postRes.getStatus());
+    assertEquals("GET", postRes.getHeader("Allow"));
+  }
+
   @Test
   void loginStartStoresPendingStateAndRedirectsToAuthorizationEndpoint() throws Exception {
     when(service.startLogin(anyString(), anyString(), anyString(), any()))

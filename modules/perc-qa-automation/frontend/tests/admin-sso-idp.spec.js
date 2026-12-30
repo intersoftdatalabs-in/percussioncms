@@ -47,6 +47,33 @@ const BIND_PROVIDER_ID = `qa-sso-bind-${Date.now() + 10}`;
 // Java mock-IdP tests (SsoOidcLoginServiceTest).
 const PKJWT_CERT = "MIICertClientSigning";
 const PKJWT_KEY = "qa-sso-signing-key-placeholder";
+const SPJWKS_PROVIDER_ID = `qa-sso-spjwks-${Date.now() + 11}`;
+// Real parseable RSA certificate fixture (#9512): SP JWKS/PEM publication parses the
+// certificate server-side, so placeholder material (above) cannot prove downloads. The
+// certificate is public material; the matching key is intentionally NOT embedded (below).
+const SPJWKS_CERT = `-----BEGIN CERTIFICATE-----
+MIIDEDCCAfigAwIBAgIUQ49wbzwi2pOESREiYCYhU2lWzkswDQYJKoZIhvcNAQEL
+BQAwKDEmMCQGA1UEAwwdUGVyY3Vzc2lvbiBRQSBTUCBKV0tTIEZpeHR1cmUwHhcN
+MjYxMjMwMDkzNzA2WhcNMzYxMjI3MDkzNzA2WjAoMSYwJAYDVQQDDB1QZXJjdXNz
+aW9uIFFBIFNQIEpXS1MgRml4dHVyZTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCC
+AQoCggEBALsXybn0T4FNyXrbEiO1qlAIrj9BkqT2EIk/3C/VUJQHVfeEk+ykYxc2
+vIL2h1xHIGJRlRfCbbwd/eK53j1tkaHy1KZsnfOi4LfNtv5RIkxTJ7E+iJ48zKIf
+Tpbhosjo45XVcv40RhmThdgbzkqnS9f4o1k6qWnnTBnQVSqFKE0PebD2eHdrIKo/
+Jj1LnvX81XQYLt/IRytL1o/zw0325sGQFpn1ZyXHPLxO3AC8mW913ArdFkPLprxa
+V9fik3SpMbMhgLVanMkr0qLfsq6Oat9nmiXb/JZVceCeKC/CLXrm1Cd4fdHsTeDz
+QgbUEML4A0kOfQVNmu5gfl9T6bfwEScCAwEAAaMyMDAwHQYDVR0OBBYEFM/ZF8fp
+3Hhu6+wgOm3xn5aAn2erMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQAD
+ggEBAEzOg4EInQmKkx5IlG+L2hpIFvusk7/n2We4njAyp12Vx2JpBnUCRRwdUhU5
+80v685tmvUr7l4z96oCswUmU42Rh3nKvbSkuBvcOToG8RMsljDZ2K2TNOBSUHk1c
+GfmrR7hvLiOfojQrfXQRRPAenNQiezCRrikF+Qy4UdaTvvkjSEOAaFUT6OR7nG1j
+TBOyDumcN5+SAzH4gPe0Qc4L57iQfcgBToXbOmjFjITj3POxEsYtjPPze5aSxtyL
+7Eei+srWPYthvyZdTUxmnjk+c/bttZIMKxj3UEQgBlFwUB8CyAIc4w2r91zA0VBv
+3ln3xZ9yVIZIbgzbtY18Qhc4FUI=
+-----END CERTIFICATE-----`;
+// Placeholder key: the Admin save presence-checks the pair (#9361 precedent) and the
+// JWKS/PEM publication derives everything from the certificate above, so no real private
+// key material belongs in this spec (Erlang secrets.heuristic / DLP, #9512 round 2).
+const SPJWKS_KEY = "qa-sso-spjwks-key-placeholder";
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -618,6 +645,99 @@ test.describe("Admin SSO Providers (#8978)", () => {
       page.getByTestId(`sso-idp-delete-prompt-${PKJWT_PROVIDER_ID}`),
     ).toBeVisible();
     await page.getByTestId(`sso-idp-delete-confirm-${PKJWT_PROVIDER_ID}`).click();
+    await expect(row).toHaveCount(0, { timeout: 20_000 });
+  });
+
+  test("publishes SP JWKS URL and downloads from the saved signing certificate (#9512)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-id").fill(SPJWKS_PROVIDER_ID);
+    await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
+    await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
+    await page
+      .getByTestId("sso-idp-token-auth-method")
+      .selectOption("private_key_jwt");
+    await page.getByTestId("sso-idp-signing-cert").fill(SPJWKS_CERT);
+    await page.getByTestId("sso-idp-signing-key").fill(SPJWKS_KEY);
+    // No publication affordance before the provider is saved.
+    await expect(page.getByTestId("sso-idp-sp-jwks-download")).toHaveCount(0);
+    await page.getByTestId("sso-idp-save").click();
+    const row = page.getByTestId(`sso-idp-row-${SPJWKS_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Edit: the saved certificate drives the publication artifacts.
+    await page.getByTestId(`sso-idp-edit-${SPJWKS_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-sp-publication-hint")).toBeVisible();
+    const jwksUrl = await page.getByTestId("sso-idp-sp-jwks-url").inputValue();
+    expect(jwksUrl).toContain(`/auth/sso/${SPJWKS_PROVIDER_ID}/jwks`);
+    await expect(page.getByTestId("sso-idp-sp-jwks-copy")).toBeVisible();
+
+    // JWKS download: one RSA signing key, thumbprint kid, no private parameters, key never rendered.
+    const [jwksDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("sso-idp-sp-jwks-download").click(),
+    ]);
+    expect(jwksDownload.suggestedFilename()).toBe(
+      `sp-jwks-${SPJWKS_PROVIDER_ID}.json`,
+    );
+    const jwksStream = await jwksDownload.createReadStream();
+    const jwksChunks = [];
+    for await (const chunk of jwksStream) {
+      jwksChunks.push(chunk);
+    }
+    const jwksText = Buffer.concat(jwksChunks).toString("utf-8");
+    const jwks = JSON.parse(jwksText);
+    expect(jwks.keys).toHaveLength(1);
+    expect(jwks.keys[0].kty).toBe("RSA");
+    expect(typeof jwks.keys[0].kid).toBe("string");
+    expect(jwks.keys[0].kid.length).toBeGreaterThan(0);
+    for (const privateParam of ["d", "p", "q", "dp", "dq", "qi"]) {
+      expect(jwks.keys[0]).not.toHaveProperty(privateParam);
+    }
+    expect(jwksText).not.toContain(SPJWKS_KEY);
+
+    // PEM download: the saved certificate, canonically wrapped.
+    const [pemDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("sso-idp-sp-cert-download").click(),
+    ]);
+    expect(pemDownload.suggestedFilename()).toBe(
+      `sp-signing-certificate-${SPJWKS_PROVIDER_ID}.pem`,
+    );
+    const pemStream = await pemDownload.createReadStream();
+    const pemChunks = [];
+    for await (const chunk of pemStream) {
+      pemChunks.push(chunk);
+    }
+    const pemText = Buffer.concat(pemChunks).toString("utf-8");
+    expect(pemText).toContain("-----BEGIN CERTIFICATE-----");
+    expect(pemText.replace(/\s+/g, "")).toBe(SPJWKS_CERT.replace(/\s+/g, ""));
+
+    // Public endpoint: the same JWKS document is served by URL for IdP registration.
+    const publicResp = await page.request.get(jwksUrl);
+    expect(publicResp.status()).toBe(200);
+    expect(publicResp.headers()["content-type"]).toContain("jwk-set");
+    const publicJwks = await publicResp.json();
+    expect(publicJwks.keys[0].kid).toBe(jwks.keys[0].kid);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9512-sp-jwks-publication.png",
+      ),
+    });
+
+    await page.getByTestId("sso-idp-cancel").click();
+    await page.getByTestId(`sso-idp-delete-${SPJWKS_PROVIDER_ID}`).click();
+    await expect(
+      page.getByTestId(`sso-idp-delete-prompt-${SPJWKS_PROVIDER_ID}`),
+    ).toBeVisible();
+    await page.getByTestId(`sso-idp-delete-confirm-${SPJWKS_PROVIDER_ID}`).click();
     await expect(row).toHaveCount(0, { timeout: 20_000 });
   });
 

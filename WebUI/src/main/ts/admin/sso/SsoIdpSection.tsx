@@ -18,6 +18,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import {
   deleteSsoIdpConfig,
+  downloadSsoSpJwks,
+  downloadSsoSpSigningCertificate,
   fetchSsoIdpConfigs,
   fetchSsoJwksDiagnostics,
   isSsoIdpForbiddenError,
@@ -32,6 +34,7 @@ import {
 } from "../../api/sso/ssoIdpApi";
 import {
   ssoOidcBackChannelLogoutUrl,
+  ssoOidcSpJwksUrl,
   ssoSamlSpMetadataPath,
 } from "../../api/sso/ssoProviders";
 import type {
@@ -218,6 +221,7 @@ export const SsoIdpSection: React.FC = () => {
   const [jwksRefreshing, setJwksRefreshing] = useState<boolean>(false);
   const [jwksError, setJwksError] = useState<string | null>(null);
   const [backChannelCopied, setBackChannelCopied] = useState<boolean>(false);
+  const [spJwksCopied, setSpJwksCopied] = useState<boolean>(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -287,6 +291,7 @@ export const SsoIdpSection: React.FC = () => {
     }
     editorSeq.current += 1;
     authMethodDirtyRef.current = false;
+    setSpJwksCopied(false);
     setEditingId(config.id);
     setForm({
       ...config,
@@ -855,6 +860,48 @@ export const SsoIdpSection: React.FC = () => {
       setBackChannelCopied(true);
     } catch {
       setBackChannelCopied(false);
+    }
+  };
+
+  /** Copy the public SP JWKS URL (#9512); same no-Clipboard honesty rule as the back-channel copy. */
+  const onCopySpJwksUrl = async (url: string): Promise<void> => {
+    try {
+      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+        setSpJwksCopied(false);
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setSpJwksCopied(true);
+    } catch {
+      setSpJwksCopied(false);
+    }
+  };
+
+  /**
+   * Download a saved-provider SP publication artifact (#9512): the JWKS document or the PEM
+   * certificate, both built server-side from the stored signing certificate only. Downloads act
+   * on the saved provider, never on unsaved textarea edits.
+   */
+  const onDownloadSpArtifact = async (kind: "jwks" | "pem"): Promise<void> => {
+    if (editingId == null) {
+      return;
+    }
+    setError(null);
+    try {
+      if (kind === "jwks") {
+        await downloadSsoSpJwks(editingId);
+      } else {
+        await downloadSsoSpSigningCertificate(editingId);
+      }
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setError(message(ADMIN_MSG.SSO_SP_PUBLICATION_FAILED));
+      }
     }
   };
 
@@ -1804,6 +1851,56 @@ export const SsoIdpSection: React.FC = () => {
                   {message(ADMIN_MSG.SSO_FORM_SIGNING_CLEAR)}
                 </label>
               )}
+              {/* SP publication artifacts (#9512): rendered independently of the selected auth
+                  method (like the clear control above) whenever editing an OIDC provider with a
+                  certificate in the form. Downloads/URL act on the saved provider's certificate;
+                  the JWKS URL is the public no-sign-in endpoint IdPs fetch directly. */}
+              {editingId != null &&
+                form.type === "OIDC" &&
+                Boolean(cleanOptional(form.signingCertificate)) &&
+                !form.clearSigningKeypair && (
+                  <>
+                    <p data-testid="sso-idp-sp-publication-hint">
+                      {message(ADMIN_MSG.SSO_SP_JWKS_ACTIONS_HINT)}
+                    </p>
+                    <label htmlFor="sso-idp-sp-jwks-url">
+                      {message(ADMIN_MSG.SSO_SP_JWKS_URL_LABEL)}
+                    </label>
+                    <input
+                      id="sso-idp-sp-jwks-url"
+                      data-testid="sso-idp-sp-jwks-url"
+                      readOnly
+                      value={ssoOidcSpJwksUrl(editingId)}
+                    />
+                    <div>
+                      <button
+                        type="button"
+                        data-testid="sso-idp-sp-jwks-copy"
+                        onClick={() =>
+                          void onCopySpJwksUrl(ssoOidcSpJwksUrl(editingId))
+                        }
+                      >
+                        {spJwksCopied
+                          ? message(ADMIN_MSG.SSO_JWKS_COPIED)
+                          : message(ADMIN_MSG.SSO_JWKS_COPY)}
+                      </button>{" "}
+                      <button
+                        type="button"
+                        data-testid="sso-idp-sp-jwks-download"
+                        onClick={() => void onDownloadSpArtifact("jwks")}
+                      >
+                        {message(ADMIN_MSG.SSO_SP_JWKS_DOWNLOAD)}
+                      </button>{" "}
+                      <button
+                        type="button"
+                        data-testid="sso-idp-sp-cert-download"
+                        onClick={() => void onDownloadSpArtifact("pem")}
+                      >
+                        {message(ADMIN_MSG.SSO_SP_CERT_DOWNLOAD)}
+                      </button>
+                    </div>
+                  </>
+                )}
               <label htmlFor="sso-idp-scopes">{message(ADMIN_MSG.SSO_FORM_SCOPES)}</label>
               <input
                 id="sso-idp-scopes"

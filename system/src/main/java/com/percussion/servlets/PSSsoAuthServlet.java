@@ -71,6 +71,9 @@ import tools.jackson.databind.json.JsonMapper;
  *
  * <ul>
  *   <li>{@code GET /auth/sso/providers} — JSON list of enabled OIDC providers for the login page
+ *   <li>{@code GET /auth/sso/{providerId}/jwks} — public SP JWKS document (#9512) built from the
+ *       provider's SP signing certificate only, for IdP {@code private_key_jwt} registration by
+ *       JWKS URI (mirrors the SAML SP metadata publication)
  *   <li>{@code GET /auth/sso/{providerId}/login} — start authorization-code + PKCE (S256), store
  *       single-use state/nonce/verifier in the HTTP session, redirect to the IdP
  *   <li>{@code GET /auth/sso/{providerId}/callback} — validate state, exchange the code, validate
@@ -103,6 +106,7 @@ public class PSSsoAuthServlet extends HttpServlet {
   private static final String SUFFIX_LOGIN = "/login";
   private static final String SUFFIX_CALLBACK = "/callback";
   private static final String SUFFIX_BACKCHANNEL_LOGOUT = "/backchannel-logout";
+  private static final String SUFFIX_JWKS = "/jwks";
   private static final int MAX_PATH_LENGTH = 256;
   private static final int MAX_LOGOUT_TOKEN_LENGTH = 16 * 1024;
 
@@ -231,6 +235,15 @@ public class PSSsoAuthServlet extends HttpServlet {
       handleProviders(response);
       return;
     }
+    if (pathInfo.endsWith(SUFFIX_JWKS)) {
+      String providerId = providerIdFromPath(pathInfo, SUFFIX_JWKS);
+      if (providerId == null) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        return;
+      }
+      handleSpJwks(response, providerId);
+      return;
+    }
     if (pathInfo.endsWith(SUFFIX_BACKCHANNEL_LOGOUT)) {
       // The OIDC back-channel logout endpoint only accepts IdP-initiated POSTs.
       String providerId = providerIdFromPath(pathInfo, SUFFIX_BACKCHANNEL_LOGOUT);
@@ -272,12 +285,64 @@ public class PSSsoAuthServlet extends HttpServlet {
       response.sendError(HttpServletResponse.SC_NOT_FOUND);
       return;
     }
+    if (pathInfo.endsWith(SUFFIX_JWKS)) {
+      // The SP JWKS publication endpoint (#9512) is read-only.
+      String jwksProviderId = providerIdFromPath(pathInfo, SUFFIX_JWKS);
+      if (jwksProviderId == null) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        return;
+      }
+      response.setHeader("Allow", "GET");
+      response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+      return;
+    }
     String providerId = providerIdFromPath(pathInfo, SUFFIX_BACKCHANNEL_LOGOUT);
     if (providerId == null) {
       response.sendError(HttpServletResponse.SC_NOT_FOUND);
       return;
     }
     handleBackChannelLogout(request, response, providerId);
+  }
+
+  /**
+   * Public SP JWKS document (#9512): serves the JWKS built from the provider's configured SP
+   * signing certificate only (public key material; the write-only private key is never read).
+   * Unknown/non-OIDC providers answer 404 without distinguishing the two; a provider with no
+   * usable certificate or a failed publication answers a generic 500 (mirrors SAML metadata).
+   */
+  private void handleSpJwks(HttpServletResponse response, String providerId) throws IOException {
+    IPSSsoOidcLoginService svc = resolveService();
+    if (svc == null) {
+      response.sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE, "SSO is not available");
+      return;
+    }
+    try {
+      String jwksJson = svc.buildSpJwksJson(providerId);
+      if (StringUtils.isBlank(jwksJson)) {
+        response.sendError(
+            HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "SP JWKS publication unavailable");
+        return;
+      }
+      response.setStatus(HttpServletResponse.SC_OK);
+      response.setContentType("application/jwk-set+json;charset=UTF-8");
+      // Public key material only; short shared caching lets IdP fetchers reuse it briefly while
+      // key rotation still propagates promptly (overrides the servlet-wide no-store default).
+      response.setHeader("Cache-Control", "public, max-age=300");
+      response.getWriter().write(jwksJson);
+    } catch (PSSsoLoginException e) {
+      log.debug("SP JWKS publication rejected for provider {}: {}", providerId, e.getErrorCode());
+      if (e.getErrorCode() == PSSsoLoginException.ErrorCode.PROVIDER_NOT_FOUND
+          || e.getErrorCode() == PSSsoLoginException.ErrorCode.PROVIDER_UNSUPPORTED) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+      } else {
+        response.sendError(
+            HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "SP JWKS publication unavailable");
+      }
+    } catch (RuntimeException e) {
+      log.error("SP JWKS publication failed for provider {}", providerId);
+      response.sendError(
+          HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "SP JWKS publication unavailable");
+    }
   }
 
   /**

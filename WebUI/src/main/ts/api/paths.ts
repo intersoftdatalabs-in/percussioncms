@@ -1257,6 +1257,21 @@ export const PATHS = {
     return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/jwks/refresh`;
   },
   /**
+   * Public SP JWKS document for OIDC {@code private_key_jwt} registration (#9512): Admin GET of
+   * the JWKS built from the stored SP signing certificate only. The same document is served
+   * without sign-in at {@code /auth/sso/{id}/jwks} for JWKS-URI based IdP registrations.
+   */
+  ssoIdpSpJwks(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/sp-jwks`;
+  },
+  /**
+   * Downloadable PEM form of the stored SP signing certificate (#9512), for IdP
+   * certificate-upload registration. Admin GET.
+   */
+  ssoIdpSpSigningCertificate(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/sp-signing-certificate`;
+  },
+  /**
    * OIDC claim-mapping dry-run preview for one provider (#9241): `POST` with sample claims;
    * strictly read-only (no user/role/configuration mutation).
    */
