@@ -450,7 +450,7 @@ import { RichTextToolbar } from "./RichTextToolbar";
 import {
   applyRichManagedLink,
   insertRichImage,
-  isRichImagePick,
+  isRichImageInsertable,
   restoreRichSelection,
 } from "./richTextCommands";
 import {
@@ -2822,12 +2822,8 @@ export function AssemblyHost({
         failClean();
         return;
       }
-      // An image pick must denote an image/binary asset, never a page:
-      // inserting a page URL as <img src> would silently break (#9571).
-      if (pending.kind === "image" && !isRichImagePick(picked)) {
-        failClean();
-        return;
-      }
+      // The image-kind guard runs after the resolve below, where the
+      // resolved src extension can also prove an image (#9571).
       try {
         const preview = await fetchInlineRenderLink(contentId);
         // Stale pick: the author canceled/reverted fields (generation
@@ -2857,7 +2853,9 @@ export function AssemblyHost({
               })()
             : (() => {
                 const ref = resolveManagedImageRef(preview, picked.path);
-                return ref
+                // Validate image content (kind token or image-extension
+                // src) before touching the region (#9571, Codex P2s).
+                return ref && isRichImageInsertable(picked, ref.src)
                   ? insertRichImage(pending.element, ref, pending.selection)
                   : false;
               })();

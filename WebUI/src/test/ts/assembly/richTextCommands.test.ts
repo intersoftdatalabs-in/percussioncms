@@ -22,6 +22,7 @@ import {
   captureRichSelection,
   clearRichFormatting,
   insertRichImage,
+  isRichImageInsertable,
   isRichImagePick,
   isSafeRichUrl,
   restoreRichSelection,
@@ -630,6 +631,32 @@ describe("richTextCommands", () => {
       expect(isRichImagePick({ category: "page", type: "percPage" })).toBe(false);
       expect(isRichImagePick({})).toBe(false);
       expect(isRichImagePick({ type: null, category: null })).toBe(false);
+    });
+
+    it("accepts an asset row whose resolved src ends in an image extension", () => {
+      // Seeded asset rows may carry a generic type token; the resolved
+      // image URL is the content signal (#9571 Playwright diagnosis).
+      expect(
+        isRichImageInsertable(
+          { category: "ASSET", type: "percAsset" },
+          "/Assets/hero.PNG?sys_contentid=55",
+        ),
+      ).toBe(true);
+      expect(
+        isRichImageInsertable(
+          { category: "ASSET", type: "percFile" },
+          "/Assets/manual.pdf",
+        ),
+      ).toBe(false);
+      expect(
+        isRichImageInsertable(
+          { category: "page", type: "percPage" },
+          "/Sites/Home",
+        ),
+      ).toBe(false);
+      expect(
+        isRichImageInsertable({ type: "percImage" }, "/Rhythmyx/assembler/render?x=1"),
+      ).toBe(true);
     });
 
     it("escapes the alt text so it cannot break out of the attribute", () => {

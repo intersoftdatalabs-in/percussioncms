@@ -106,6 +106,15 @@ async function installAssemblyRoutes(page, options) {
   await page.route("**/itemmanagement/workflow/checkOut/**", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });
+  // Incidental page-overrides probe for fixture item 42: 404 (filtered by
+  // the console guard) instead of depending on live-cell item state.
+  await page.route("**/rest/pages/*/layout-style-overrides**", async (route) => {
+    await route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "not a page" }),
+    });
+  });
   await page.route("**/rest/editor/items/**/checkout", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });

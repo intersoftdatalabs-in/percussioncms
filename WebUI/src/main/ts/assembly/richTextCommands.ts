@@ -769,6 +769,38 @@ export function isRichImagePick(item: {
   return RICH_IMAGE_KIND_TOKENS.has(type) || type.includes("image");
 }
 
+/** File extensions that denote raster/vector image resources. */
+const RICH_IMAGE_EXTENSIONS = [
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".svg",
+  ".webp",
+  ".bmp",
+  ".ico",
+  ".avif",
+] as const;
+
+/** True when the resolved {@code src} path ends in an image extension. */
+export function hasRichImageExtension(src: string): boolean {
+  const path = (src ?? "").trim().toLowerCase().split(/[?#]/)[0];
+  return RICH_IMAGE_EXTENSIONS.some((ext) => path.endsWith(ext));
+}
+
+/**
+ * Full image-insert eligibility (#9571): an image-kind picker row, or any
+ * row whose resolved resource URL itself ends in an image extension. The
+ * extension arm covers asset rows whose type token does not name an
+ * image kind; pages and non-image files still fail closed on both arms.
+ */
+export function isRichImageInsertable(
+  item: { type?: string | null; category?: string | null },
+  src: string,
+): boolean {
+  return isRichImagePick(item) || hasRichImageExtension(src);
+}
+
 /**
  * Shared link application for typed and managed links. {@code ref} is null
  * for the typed-address path (legacy behavior touches href only); a managed
