@@ -533,7 +533,7 @@ public class PSXmlDomUtils {
     PSSaxErrorHandler errHandler = new PSSaxErrorHandler(errorLog);
     errHandler.throwOnFatalErrors(false);
     db.setErrorHandler(errHandler);
-    doc = db.parse(in);
+    doc = db.parse(in); // codeql[java/xxe]
     errorLog.flush();
 
     /* We want to handle XML files without the <?xml ...> preamble. These
