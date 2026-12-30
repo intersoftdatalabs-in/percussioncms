@@ -128,6 +128,9 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
 
   /** OIDC Back-Channel Logout 1.0 token bounds (#9192). */
   private static final int MAX_LOGOUT_TOKEN_LENGTH = 16 * 1024;
+
+  /** Length bound for a {@code sid}/{@code sub} identity value (back-channel claims, front-channel query). */
+  private static final int MAX_IDENTITY_CLAIM_LENGTH = 256;
   private static final long MAX_LOGOUT_TOKEN_AGE_MILLIS = 15L * 60L * 1000L;
   /**
    * Replay retention covers the full acceptance window: a token with {@code iat} up to {@link
@@ -1234,6 +1237,55 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
   }
 
   /**
+   * OpenID Connect Front-Channel Logout 1.0 notification validation (#9563): the unsigned
+   * {@code iss}/{@code sid} iframe query. The provider must be a usable (enabled) OIDC config,
+   * {@code iss} must match the configured issuer (trailing-slash normalized, constant-time), and
+   * {@code sid} must be present and length-bounded (same bound as a back-channel {@code sid}
+   * claim). There is no signature, audience, or expiry to check — the notification is
+   * unauthenticated by design, so the caller may only match sessions by provider + {@code sid}.
+   * Any failure yields {@link Optional#empty()} before any session state is touched.
+   */
+  @Override
+  public Optional<PSSsoOidcLogoutToken> verifyOidcFrontChannelLogout(
+      String providerId, String issuer, String sessionId) {
+    try {
+      return verifyOidcFrontChannelLogoutInternal(providerId, issuer, sessionId);
+    } catch (RuntimeException e) {
+      log.debug("OIDC front-channel logout verification failed: {}", e.getMessage());
+      return Optional.empty();
+    }
+  }
+
+  private Optional<PSSsoOidcLogoutToken> verifyOidcFrontChannelLogoutInternal(
+      String providerId, String issuer, String sessionId) {
+    String id = StringUtils.trimToNull(providerId);
+    if (id == null || !PROVIDER_ID.matcher(id).matches()) {
+      return Optional.empty();
+    }
+    String iss = StringUtils.trimToNull(issuer);
+    String sid = StringUtils.trimToNull(sessionId);
+    if (iss == null
+        || sid == null
+        || iss.length() > MAX_URL_LENGTH
+        || sid.length() > MAX_IDENTITY_CLAIM_LENGTH) {
+      return Optional.empty();
+    }
+    SsoIdpConfig cfg = findUsableOidcConfig(id);
+    if (cfg == null) {
+      return Optional.empty();
+    }
+    String configuredIssuer = StringUtils.trimToNull(cfg.getIssuer());
+    if (configuredIssuer == null || !SsoIdpConfigAdaptor.isSafeServiceUrl(configuredIssuer)) {
+      return Optional.empty();
+    }
+    if (!constantTimeEquals(
+        stripTrailingSlash(iss), stripTrailingSlash(configuredIssuer))) {
+      return Optional.empty();
+    }
+    return Optional.of(new PSSsoOidcLogoutToken(id, null, sid));
+  }
+
+  /**
    * OIDC Back-Channel Logout 1.0 §2.6 token validation (#9192): signed JWT verified against the
    * provider JWKS (with one throttled rotation refresh), {@code iss} = configured issuer, {@code
    * aud} containing the client id, fresh {@code iat}, the back-channel-logout {@code events}
@@ -1520,7 +1572,9 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     if (raw == null) {
       return true;
     }
-    return raw instanceof String value && StringUtils.isNotBlank(value) && value.trim().length() <= 256;
+    return raw instanceof String value
+        && StringUtils.isNotBlank(value)
+        && value.trim().length() <= MAX_IDENTITY_CLAIM_LENGTH;
   }
 
   private static String claimAsString(JWTClaimsSet claims, String name) {

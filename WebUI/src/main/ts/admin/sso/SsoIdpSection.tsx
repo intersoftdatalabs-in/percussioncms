@@ -34,6 +34,7 @@ import {
 } from "../../api/sso/ssoIdpApi";
 import {
   ssoOidcBackChannelLogoutUrl,
+  ssoOidcFrontChannelLogoutUrl,
   ssoOidcSpJwksUrl,
   ssoSamlSpMetadataPath,
 } from "../../api/sso/ssoProviders";
@@ -221,6 +222,7 @@ export const SsoIdpSection: React.FC = () => {
   const [jwksRefreshing, setJwksRefreshing] = useState<boolean>(false);
   const [jwksError, setJwksError] = useState<string | null>(null);
   const [backChannelCopied, setBackChannelCopied] = useState<boolean>(false);
+  const [frontChannelCopied, setFrontChannelCopied] = useState<boolean>(false);
   const [spJwksCopied, setSpJwksCopied] = useState<boolean>(false);
 
   const load = useCallback(async () => {
@@ -791,6 +793,7 @@ export const SsoIdpSection: React.FC = () => {
     setJwks(null);
     setJwksError(null);
     setBackChannelCopied(false);
+    setFrontChannelCopied(false);
     // A superseded refresh can no longer clear its own flag; reset both pending flags here.
     setJwksRefreshing(false);
     setJwksLoading(true);
@@ -860,6 +863,21 @@ export const SsoIdpSection: React.FC = () => {
       setBackChannelCopied(true);
     } catch {
       setBackChannelCopied(false);
+    }
+  };
+
+  /** Copy the front-channel logout endpoint URL (#9563); same no-Clipboard honesty rule. */
+  const onCopyFrontChannel = async (url: string): Promise<void> => {
+    try {
+      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+        // No Clipboard API (e.g. non-localhost HTTP): do not claim the copy succeeded.
+        setFrontChannelCopied(false);
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setFrontChannelCopied(true);
+    } catch {
+      setFrontChannelCopied(false);
     }
   };
 
@@ -1496,6 +1514,26 @@ export const SsoIdpSection: React.FC = () => {
             }
           >
             {backChannelCopied
+              ? message(ADMIN_MSG.SSO_JWKS_COPIED)
+              : message(ADMIN_MSG.SSO_JWKS_COPY)}
+          </button>
+          <label htmlFor="sso-idp-frontchannel-url">
+            {message(ADMIN_MSG.SSO_JWKS_FRONTCHANNEL_LABEL)}
+          </label>
+          <input
+            id="sso-idp-frontchannel-url"
+            data-testid="sso-idp-frontchannel-url"
+            readOnly
+            value={ssoOidcFrontChannelLogoutUrl(jwksProviderId)}
+          />
+          <button
+            type="button"
+            data-testid="sso-idp-frontchannel-copy"
+            onClick={() =>
+              void onCopyFrontChannel(ssoOidcFrontChannelLogoutUrl(jwksProviderId))
+            }
+          >
+            {frontChannelCopied
               ? message(ADMIN_MSG.SSO_JWKS_COPIED)
               : message(ADMIN_MSG.SSO_JWKS_COPY)}
           </button>

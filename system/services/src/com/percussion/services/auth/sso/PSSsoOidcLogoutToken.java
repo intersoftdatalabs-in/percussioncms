@@ -18,11 +18,13 @@
 package com.percussion.services.auth.sso;
 
 /**
- * Verified OpenID Connect Back-Channel Logout 1.0 logout token (#9192, parent #8977 Track A).
- * Returned only after the {@code logout_token} JWT passed signature, issuer, audience, {@code
- * events}, {@code iat}, {@code nonce}-absence, and single-use {@code jti} validation.
+ * Verified OpenID Connect logout identity. For Back-Channel Logout 1.0 (#9192, parent #8977 Track
+ * A) it is returned only after the {@code logout_token} JWT passed signature, issuer, audience,
+ * {@code events}, {@code iat}, {@code nonce}-absence, and single-use {@code jti} validation. For
+ * Front-Channel Logout 1.0 (#9563) it carries the validated {@code iss}/{@code sid} notification
+ * instead (subject always {@code null}).
  *
- * @param providerId configured SSO provider id from the back-channel endpoint path
+ * @param providerId configured SSO provider id from the logout endpoint path
  * @param subject OIDC {@code sub} claim (the IdP subject), or {@code null} when absent
  * @param sessionId OIDC {@code sid} claim (the IdP session identifier), or {@code null} when
  *     absent; at least one of {@code subject}/{@code sessionId} is always present

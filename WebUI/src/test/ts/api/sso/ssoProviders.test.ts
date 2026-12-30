@@ -21,6 +21,9 @@ import {
   normalizeSsoProviderType,
   sanitizeSsoProviders,
   ssoLoginStartPath,
+  ssoOidcBackChannelLogoutPath,
+  ssoOidcFrontChannelLogoutPath,
+  ssoOidcFrontChannelLogoutUrl,
   ssoSamlSpMetadataPath,
 } from "../../../../main/ts/api/sso/ssoProviders";
 
@@ -172,6 +175,21 @@ describe("SSO href builders (#9128 direct behavioral tests)", () => {
     expect(saml.searchParams.get("perc_sso_link")).toBe("1");
     expect(saml.searchParams.get("sys_redirect")).toBe(
       "/cm/app/spa.jsp?entry=profile",
+    );
+  });
+
+  it("builds front-channel and back-channel logout paths side by side (#9563)", () => {
+    expect(ssoOidcFrontChannelLogoutPath("okta")).toBe(
+      "/auth/sso/okta/frontchannel-logout",
+    );
+    expect(ssoOidcBackChannelLogoutPath("okta")).toBe(
+      "/auth/sso/okta/backchannel-logout",
+    );
+    expect(ssoOidcFrontChannelLogoutPath("my idp/sub")).toBe(
+      "/auth/sso/my%20idp%2Fsub/frontchannel-logout",
+    );
+    expect(ssoOidcFrontChannelLogoutUrl("okta")).toContain(
+      "/auth/sso/okta/frontchannel-logout",
     );
   });
 });

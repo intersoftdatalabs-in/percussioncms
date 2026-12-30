@@ -20,7 +20,10 @@
  * - an OIDC provider row exposes JWKS Diagnostics (back-channel logout endpoint URL with
  *   copy, cached signing keys, last fetch / next refresh, safe refresh error handling),
  * - the back-channel logout endpoint rejects an invalid/missing logout_token with HTTP 400
- *   and GET with HTTP 405.
+ *   and GET with HTTP 405,
+ * - the front-channel logout endpoint URL is shown with copy alongside (#9563), and the
+ *   endpoint answers a valid iss/sid iframe GET with a non-cached HTTP 200 while mismatched
+ *   issuers / missing sid return HTTP 400 and POST returns HTTP 405.
  *
  * The provider uses an explicit loopback mock JWKS URI on the issuer origin
  * (http://localhost:9/jwks) so the SSRF-safe manual refresh reaches the cache fetch,
@@ -38,6 +41,7 @@
  * @tag admin
  */
 
+const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
@@ -188,6 +192,28 @@ test.describe("Admin SSO JWKS diagnostics & back-channel logout (#9192)", () => 
       { timeout: 5_000 },
     );
 
+    // Front-channel logout endpoint URL + copy control (#9563), alongside back-channel.
+    const frontChannel = page.getByTestId("sso-idp-frontchannel-url");
+    await expect(frontChannel).toHaveValue(
+      new RegExp(`/auth/sso/${PROVIDER_ID}/frontchannel-logout$`),
+    );
+    await expect(panel).toContainText("Front-channel logout endpoint");
+    await page.getByTestId("sso-idp-frontchannel-copy").click();
+    await expect(page.getByTestId("sso-idp-frontchannel-copy")).toContainText(
+      "Copied",
+      { timeout: 5_000 },
+    );
+
+    // Proof capture: JWKS panel with both logout endpoint URLs visible (#9563).
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9563-frontchannel-logout.png",
+      ),
+    });
+
     // JWKS cache has not been fetched yet (no login handshake happened).
     await expect(page.getByTestId("sso-idp-jwks-no-kids")).toBeVisible();
     await expect(page.getByTestId("sso-idp-jwks-not-fetched")).toBeVisible();
@@ -248,5 +274,70 @@ test.describe("Admin SSO JWKS diagnostics & back-channel logout (#9192)", () => 
     expect(outcome.invalidStatus).toBe(400);
     expect(outcome.missingStatus).toBe(400);
     expect(outcome.getStatus).toBe(405);
+  });
+
+  test("front-channel logout endpoint validates iss/sid and stays iframe-safe (#9563)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    const created = await apiViaPage(page, "PUT", `/sso/idp-configs/${PROVIDER_ID}`, {
+      SsoIdpConfig: {
+        id: PROVIDER_ID,
+        displayName: "QA Frontchannel Provider",
+        type: "OIDC",
+        enabled: true,
+        policy: "HYBRID",
+        jitProvisioningEnabled: false,
+        issuer: "http://localhost:9",
+        clientId: "percussion-qa",
+        clientSecret: CLIENT_SECRET,
+        tokenEndpointAuthMethod: "auto",
+        claimRoleMappings: [
+          { sourceClaim: "groups", externalValue: "qa-editors", roleName: "Editor" },
+        ],
+      },
+    });
+    expect(
+      created.ok,
+      `create provider -> HTTP ${created.status} ${created.text.slice(0, 200)}`,
+    ).toBe(true);
+
+    const outcome = await page.evaluate(
+      async ({ baseUrl, providerId }) => {
+        const endpoint = `${baseUrl}/Rhythmyx/auth/sso/${providerId}/frontchannel-logout`;
+        const valid = await fetch(
+          `${endpoint}?iss=${encodeURIComponent("http://localhost:9")}&sid=qa-unknown-sid`,
+          { method: "GET", credentials: "omit" },
+        );
+        const validBody = await valid.text();
+        const mismatched = await fetch(
+          `${endpoint}?iss=${encodeURIComponent("https://evil.example.com")}&sid=qa-unknown-sid`,
+          { method: "GET", credentials: "omit" },
+        );
+        const missingSid = await fetch(
+          `${endpoint}?iss=${encodeURIComponent("http://localhost:9")}`,
+          { method: "GET", credentials: "omit" },
+        );
+        const post = await fetch(endpoint, { method: "POST", credentials: "omit" });
+        return {
+          validStatus: valid.status,
+          validCacheControl: valid.headers.get("cache-control") || "",
+          validBodyHasSid: validBody.includes("qa-unknown-sid"),
+          mismatchedStatus: mismatched.status,
+          missingSidStatus: missingSid.status,
+          postStatus: post.status,
+        };
+      },
+      { baseUrl: BASE_URL, providerId: PROVIDER_ID },
+    );
+
+    // Unknown sid with the configured issuer: idempotent iframe-safe 200, never cached, and
+    // the response must not echo the request data back.
+    expect(outcome.validStatus).toBe(200);
+    expect(outcome.validCacheControl).toContain("no-store");
+    expect(outcome.validBodyHasSid).toBe(false);
+    expect(outcome.mismatchedStatus).toBe(400);
+    expect(outcome.missingSidStatus).toBe(400);
+    expect(outcome.postStatus).toBe(405);
   });
 });

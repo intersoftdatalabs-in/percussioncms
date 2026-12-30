@@ -671,6 +671,7 @@ export const ADMIN_MSG = {
   /** OIDC back-channel logout endpoint and JWKS rotation diagnostics (#9192). */
   SSO_JWKS_ACTION: "perc.ui.admin.sso@JWKS Diagnostics",
   SSO_JWKS_BACKCHANNEL_LABEL: "perc.ui.admin.sso@Back-channel logout endpoint",
+  SSO_JWKS_FRONTCHANNEL_LABEL: "perc.ui.admin.sso@Front-channel logout endpoint",
   SSO_JWKS_COPY: "perc.ui.admin.sso@Copy",
   SSO_JWKS_COPIED: "perc.ui.admin.sso@Copied",
   SSO_JWKS_KIDS_LABEL: "perc.ui.admin.sso@Cached signing keys (kid)",

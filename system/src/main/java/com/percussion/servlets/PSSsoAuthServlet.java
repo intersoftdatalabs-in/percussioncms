@@ -91,6 +91,12 @@ import tools.jackson.databind.json.JsonMapper;
  *       provider's JWKS and, only when valid, invalidates matching CMS sessions (SESSION_VERSION
  *       bump plus registered-session termination). Invalid tokens return HTTP 400 with no session
  *       side effects.
+ *   <li>{@code GET /auth/sso/{providerId}/frontchannel-logout} — OpenID Connect Front-Channel
+ *       Logout 1.0 endpoint (#9563): the IdP renders this URL in a browser iframe with {@code iss}
+ *       and {@code sid} query parameters. Only a matching configured issuer may terminate the
+ *       sessions registered for that provider + {@code sid} (plus their {@code SESSION_VERSION}
+ *       bumps); the answer is an iframe-safe, non-cached HTTP 200 with no session created or
+ *       leaked. Mismatched issuers return HTTP 400 with no side effects.
  * </ul>
  *
  * <p>Every rejection redirects back to the login page with a fixed, user-safe error message; no
@@ -122,9 +128,19 @@ public class PSSsoAuthServlet extends HttpServlet {
   private static final String SUFFIX_LOGIN = "/login";
   private static final String SUFFIX_CALLBACK = "/callback";
   private static final String SUFFIX_BACKCHANNEL_LOGOUT = "/backchannel-logout";
+  private static final String SUFFIX_FRONTCHANNEL_LOGOUT = "/frontchannel-logout";
   private static final String SUFFIX_JWKS = "/jwks";
   private static final int MAX_PATH_LENGTH = 256;
   private static final int MAX_LOGOUT_TOKEN_LENGTH = 16 * 1024;
+
+  /** Bounds for the front-channel {@code iss}/{@code sid} query values (#9563). */
+  private static final int MAX_FRONTCHANNEL_ISSUER_LENGTH = 2048;
+
+  private static final int MAX_FRONTCHANNEL_SESSION_ID_LENGTH = 256;
+
+  /** Static iframe body for a front-channel logout; never echoes request data. */
+  private static final String FRONTCHANNEL_LOGOUT_BODY =
+      "<!DOCTYPE html><html><head><title>Logged out</title></head><body>Logged out</body></html>";
 
   /** Provider ids match the registry key contract (no separators, no traversal). */
   private static final java.util.regex.Pattern PROVIDER_ID_PATTERN =
@@ -280,6 +296,16 @@ public class PSSsoAuthServlet extends HttpServlet {
       handleSpJwks(response, providerId);
       return;
     }
+    if (pathInfo.endsWith(SUFFIX_FRONTCHANNEL_LOGOUT)) {
+      // The OIDC front-channel logout endpoint (#9563) is an IdP iframe GET (iss/sid query).
+      String providerId = providerIdFromPath(pathInfo, SUFFIX_FRONTCHANNEL_LOGOUT);
+      if (providerId == null) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        return;
+      }
+      handleFrontChannelLogout(request, response, providerId);
+      return;
+    }
     if (pathInfo.endsWith(SUFFIX_BACKCHANNEL_LOGOUT)) {
       // The OIDC back-channel logout endpoint only accepts IdP-initiated POSTs.
       String providerId = providerIdFromPath(pathInfo, SUFFIX_BACKCHANNEL_LOGOUT);
@@ -325,6 +351,17 @@ public class PSSsoAuthServlet extends HttpServlet {
       // The SP JWKS publication endpoint (#9512) is read-only.
       String jwksProviderId = providerIdFromPath(pathInfo, SUFFIX_JWKS);
       if (jwksProviderId == null) {
+        response.sendError(HttpServletResponse.SC_NOT_FOUND);
+        return;
+      }
+      response.setHeader("Allow", "GET");
+      response.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
+      return;
+    }
+    if (pathInfo.endsWith(SUFFIX_FRONTCHANNEL_LOGOUT)) {
+      // The OIDC front-channel logout endpoint (#9563) is read-only: IdP iframe GETs only.
+      String frontChannelProviderId = providerIdFromPath(pathInfo, SUFFIX_FRONTCHANNEL_LOGOUT);
+      if (frontChannelProviderId == null) {
         response.sendError(HttpServletResponse.SC_NOT_FOUND);
         return;
       }
@@ -475,6 +512,103 @@ public class PSSsoAuthServlet extends HttpServlet {
   }
 
   /**
+   * OpenID Connect Front-Channel Logout 1.0 endpoint (#9563): the IdP renders this URL in a
+   * browser iframe with {@code iss} and {@code sid} query parameters. The notification is
+   * unauthenticated by design, so it may only terminate sessions whose registered provider + {@code
+   * sid} match after the single-logout service validated {@code iss} against the provider's
+   * configured issuer (disabled/unknown/non-OIDC providers and mismatched issuers return HTTP 400
+   * with no session side effects). Users are resolved strictly from the session registry (local
+   * matches plus shared registrations, mirroring back-channel cross-node handling) — never from an
+   * account-link lookup, because the query carries no {@code sub}. A valid notification for an
+   * unknown {@code sid} is an idempotent no-op (the session may already be gone, e.g. via
+   * back-channel logout) and still answers the iframe-safe HTTP 200. No HTTP session is ever
+   * created for this request, and the success body is a fixed string (no request data echoed).
+   */
+  private void handleFrontChannelLogout(
+      HttpServletRequest request, HttpServletResponse response, String providerId)
+      throws IOException {
+    String issuer = StringUtils.trimToEmpty(request.getParameter("iss"));
+    String sessionId = StringUtils.trimToEmpty(request.getParameter("sid"));
+    if (issuer.isEmpty()
+        || sessionId.isEmpty()
+        || issuer.length() > MAX_FRONTCHANNEL_ISSUER_LENGTH
+        || sessionId.length() > MAX_FRONTCHANNEL_SESSION_ID_LENGTH) {
+      writeJsonStatus(response, HttpServletResponse.SC_BAD_REQUEST, "invalid_request");
+      return;
+    }
+    IPSSsoSingleLogoutService svc = resolveSingleLogoutService();
+    if (svc == null) {
+      // Transient service outage: signal retryability instead of claiming the notification is bad.
+      writeJsonStatus(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "service_unavailable");
+      return;
+    }
+    PSSsoOidcLogoutToken verified = verifyFrontChannelNotification(svc, providerId, issuer, sessionId);
+    if (verified == null) {
+      log.debug("OIDC front-channel logout rejected for provider {}", providerId);
+      writeJsonStatus(response, HttpServletResponse.SC_BAD_REQUEST, "invalid_request");
+      return;
+    }
+    List<PSSsoOidcSessionRegistry.Match> matches =
+        PSSsoOidcSessionRegistry.recordRevocationAndFindMatching(
+            verified.providerId(), null, verified.sessionId());
+    Set<String> users = registryUsers(matches);
+    // Cross-node (#9534): sessions registered on other nodes contribute their recorded user so
+    // SESSION_VERSION is bumped for them too; the sid is the only identity criterion available.
+    users.addAll(
+        PSSsoOidcSessionRegistry.findRegisteredUsers(
+            verified.providerId(), null, verified.sessionId()));
+    for (String userName : users) {
+      if (!bumpUserSessionVersion(userName)) {
+        log.error(
+            "OIDC front-channel logout could not complete session invalidation for provider {}",
+            verified.providerId());
+        writeJsonStatus(
+            response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "session_invalidation_failed");
+        return;
+      }
+    }
+    if (!terminateRegisteredSessions(matches)) {
+      log.error(
+          "OIDC front-channel logout could not complete session termination for provider {}",
+          verified.providerId());
+      writeJsonStatus(
+          response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "session_invalidation_failed");
+      return;
+    }
+    log.debug(
+        "OIDC front-channel logout accepted for provider {}; {} user(s), {} session(s) terminated",
+        verified.providerId(),
+        users.size(),
+        matches.size());
+    // Iframe-safe success: exact no-store (overrides the servlet-wide header set in doGet),
+    // no X-Frame-Options/CSP frame restriction is added by this servlet, and a fixed body.
+    response.setStatus(HttpServletResponse.SC_OK);
+    response.setHeader("Cache-Control", "no-store");
+    response.setContentType("text/html;charset=UTF-8");
+    response.getWriter().write(FRONTCHANNEL_LOGOUT_BODY);
+  }
+
+  /**
+   * Validate a front-channel {@code iss}/{@code sid} notification through the single-logout
+   * service. Returns {@code null} for every rejection (including a service result without a {@code
+   * sid}), so the caller answers a uniform HTTP 400 and touches no session state.
+   */
+  private PSSsoOidcLogoutToken verifyFrontChannelNotification(
+      IPSSsoSingleLogoutService svc, String providerId, String issuer, String sessionId) {
+    try {
+      PSSsoOidcLogoutToken verified =
+          svc.verifyOidcFrontChannelLogout(providerId, issuer, sessionId).orElse(null);
+      if (verified == null || StringUtils.isBlank(verified.sessionId())) {
+        return null;
+      }
+      return verified;
+    } catch (RuntimeException e) {
+      log.debug("OIDC front-channel logout verification failed: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /**
    * Retryable invalidation failure: release the single-use jti so the IdP's redelivery of this
    * valid token is not rejected as a replay, and answer 500 so the IdP retries (#9192 Codex P1).
    */
@@ -503,13 +637,13 @@ public class PSSsoAuthServlet extends HttpServlet {
         continue;
       }
       try {
-        if (!terminateBackChannelSession(match.session())) {
+        if (!terminateRegisteredSession(match.session())) {
           return false;
         }
       } catch (RuntimeException e) {
         // Unexpected termination failure: retryable so the replay record is released and the
         // remaining matches are processed on the IdP's redelivery.
-        log.error("OIDC back-channel logout session termination failed", e);
+        log.error("OIDC logout session termination failed", e);
         return false;
       }
     }
@@ -597,7 +731,7 @@ public class PSSsoAuthServlet extends HttpServlet {
             : mfaTransactionCancellerOverride::cancel);
   }
 
-  private boolean terminateBackChannelSession(HttpSession target) {
+  private boolean terminateRegisteredSession(HttpSession target) {
     if (target == null) {
       return true;
     }
@@ -619,14 +753,14 @@ public class PSSsoAuthServlet extends HttpServlet {
           }
         }
       } catch (RuntimeException e) {
-        log.debug("OIDC back-channel logout session release skipped: {}", e.getMessage());
+        log.debug("OIDC logout session release skipped: {}", e.getMessage());
       }
       try {
         target.invalidate();
       } catch (IllegalStateException ignored) {
         // Already invalidated.
       } catch (RuntimeException e) {
-        log.debug("OIDC back-channel logout session invalidation skipped: {}", e.getMessage());
+        log.debug("OIDC logout session invalidation skipped: {}", e.getMessage());
       }
     }
     return true;
