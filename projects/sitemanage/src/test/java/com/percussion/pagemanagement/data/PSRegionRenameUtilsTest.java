@@ -201,6 +201,29 @@ class PSRegionRenameUtilsTest {
   }
 
   @Test
+  void unsafeNewRegionIdIsAmbiguousAndNeverWrittenIntoMarkupCarriers() {
+    var detection =
+        PSRegionRenameUtils.detectRegionRenames(
+            templateTree("content", "sidebar"), templateTree("bad\"id", "sidebar"));
+    assertTrue(detection.getRenames().isEmpty(), detection.getRenames().toString());
+    assertEquals(Set.of("content"), detection.getAmbiguousRemovedIds());
+
+    var pageContent =
+        region("content", "hspan_8", code("#region(\"content\",\"\",\"\",\"\",\"\")"));
+    var branches = new PSRegionBranches();
+    branches.setRegions(List.of(pageContent));
+    branches.setRegionWidgetAssociations(Set.of(widgets("content", "page-w1")));
+
+    assertFalse(
+        PSRegionRenameUtils.applyRegionRenames(branches, Map.of("content", "bad\"id")));
+    assertEquals("content", pageContent.getRegionId());
+    assertTrue(pageContent.getStartTag().contains("id=\"content\""));
+    assertEquals(
+        "#region(\"content\",\"\",\"\",\"\",\"\")",
+        ((PSRegionCode) pageContent.getChildren().get(0)).getTemplateCode());
+  }
+
+  @Test
   void applyLeavesUnrelatedBranchesUntouched() {
     var pageSidebar =
         region("sidebar", "hspan_2", code("#region(\"sidebar\",\"\",\"\",\"\",\"\")"));

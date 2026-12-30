@@ -65,6 +65,19 @@ public final class PSRegionRenameUtils {
 
   private PSRegionRenameUtils() {}
 
+  /**
+   * Region-id charset the layout editor enforces ({@code /^[A-Za-z][A-Za-z0-9_.-]*$/} in
+   * {@code pageTemplateLayoutModel.ts}). A rename target outside this charset is never written
+   * into a start-tag attribute or a {@code #region(...)} macro: detection reports it as ambiguous
+   * instead, and {@link #applyRegionRenames} ignores it, so a hand-crafted save cannot inject
+   * markup/Velocity through a new region id.
+   */
+  private static final Pattern SAFE_REGION_ID = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]*");
+
+  private static boolean isSafeRegionId(String regionId) {
+    return regionId != null && SAFE_REGION_ID.matcher(regionId).matches();
+  }
+
   /** Outcome of comparing a stored template tree with the tree being saved. */
   public static final class RenameDetection {
     private final Map<String, String> renames;
@@ -161,7 +174,16 @@ public final class PSRegionRenameUtils {
         ordered.put(info.id, newId);
       }
     }
-    return new RenameDetection(ordered, removedById.keySet());
+    var ambiguous = new LinkedHashSet<>(removedById.keySet());
+    var orderedIterator = ordered.entrySet().iterator();
+    while (orderedIterator.hasNext()) {
+      var entry = orderedIterator.next();
+      if (!isSafeRegionId(entry.getValue())) {
+        orderedIterator.remove();
+        ambiguous.add(entry.getKey());
+      }
+    }
+    return new RenameDetection(ordered, ambiguous);
   }
 
   /** Pairs removed/added regions whose normalized signature matches uniquely on both sides. */
@@ -350,6 +372,19 @@ public final class PSRegionRenameUtils {
     if (branches == null || renames == null || renames.isEmpty()) {
       return false;
     }
+    // Defense in depth (detection already filters these): never write an unsafe new id into
+    // stored markup carriers.
+    var safeRenames = new LinkedHashMap<String, String>();
+    renames.forEach(
+        (oldId, newId) -> {
+          if (isSafeRegionId(newId)) {
+            safeRenames.put(oldId, newId);
+          }
+        });
+    if (safeRenames.isEmpty()) {
+      return false;
+    }
+    renames = safeRenames;
     var changed = false;
     var regions = branches.getRegions();
     if (regions != null) {
