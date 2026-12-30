@@ -397,21 +397,7 @@ public class ConfigurationCatalogResource {
       })
   public ConfigurationCatalogImportResult importCatalog(ConfigurationCatalogImportRequest request) {
     try {
-      ConfigurationCatalogImportResult result = requireAdaptor().importEntries(request);
-      if (result == null) {
-        throw new WebApplicationException(
-            "Configuration import returned no result", Response.Status.INTERNAL_SERVER_ERROR);
-      }
-      if (result.getRows() == null) {
-        result.setRows(List.of());
-      }
-      if (result.getRestartRequiredKeys() == null) {
-        result.setRestartRequiredKeys(List.of());
-      }
-      if (result.getBackupFileNames() == null) {
-        result.setBackupFileNames(List.of());
-      }
-      return result;
+      return normalizeImportResult(requireAdaptor().importEntries(request));
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {
@@ -419,6 +405,87 @@ public class ConfigurationCatalogResource {
     } catch (Exception e) {
       throw new WebApplicationException(e, 500);
     }
+  }
+
+  /**
+   * Redacted {@code .properties} import (#9561). Same {@code /import} path and pipeline as the
+   * JSON import above; the media type is the format signal — {@code Content-Type: text/plain}
+   * with a raw {@code .properties} body (one {@code key=value} line per entry, as produced by a
+   * {@code format=properties} export, #9558) instead of the JSON envelope. {@code dryRun} is a
+   * query parameter on this mode (default {@code true}); the adaptor runs the fail-closed Admin
+   * check before parsing, so non-Admin callers always receive 403 exactly as on the JSON path.
+   * Malformed or oversized payloads are 400 and never modify a file.
+   */
+  @POST
+  @Path("/import")
+  @Consumes({MediaType.TEXT_PLAIN})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Import a redacted configuration catalog .properties text (dry-run, then apply)",
+      description =
+          "Admin only. Consumes a raw .properties payload (text/plain; key=value lines, comments"
+              + " and blank lines ignored, backslash escapes per java.util.Properties) and feeds"
+              + " the identical typed diff/validation pipeline as the JSON import: per-key rows"
+              + " (key, sourceFile, currentValue, proposedValue, status, restartRequired,"
+              + " validationError), masked-secret skipping, and (only with dryRun=false) backup,"
+              + " atomic apply, masked audit, and pending-restart recording. dryRun is the"
+              + " ?dryRun= query parameter and defaults to true. Duplicate keys, CR/LF/NUL in a"
+              + " parsed key or value, malformed escapes, and oversized payloads are 400 with"
+              + " nothing written. Non-Admin callers get 403 before parsing.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK (diff rows, or applied result when dryRun=false)",
+            content =
+                @Content(
+                    schema = @Schema(implementation = ConfigurationCatalogImportResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid payload or invalid entries"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Import failed")
+      })
+  public ConfigurationCatalogImportResult importCatalogProperties(
+      @Parameter(
+              description =
+                  "true (default when absent) computes the diff without writing; false applies"
+                      + " the valid changes after backup")
+          @QueryParam("dryRun")
+          String dryRun,
+      @Parameter(description = "Raw .properties payload (key=value lines)")
+          String propertiesText) {
+    try {
+      // Strict string parsing (#9561 review): a Boolean-typed query parameter would let CXF
+      // coerce garbage such as ?dryRun=tru to false via Boolean.valueOf and silently APPLY.
+      // Only an explicit, valid false may enable writes; anything else malformed is 400 here,
+      // before the adaptor (and any write) is reached.
+      Boolean dryRunFlag = parseOptionalBoolean(dryRun, "dryRun");
+      return normalizeImportResult(requireAdaptor().importProperties(propertiesText, dryRunFlag));
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /** Null-result guard plus null-collection normalization shared by both import modes (#9561). */
+  private static ConfigurationCatalogImportResult normalizeImportResult(
+      ConfigurationCatalogImportResult result) {
+    if (result == null) {
+      throw new WebApplicationException(
+          "Configuration import returned no result", Response.Status.INTERNAL_SERVER_ERROR);
+    }
+    if (result.getRows() == null) {
+      result.setRows(List.of());
+    }
+    if (result.getRestartRequiredKeys() == null) {
+      result.setRestartRequiredKeys(List.of());
+    }
+    if (result.getBackupFileNames() == null) {
+      result.setBackupFileNames(List.of());
+    }
+    return result;
   }
 
   /**

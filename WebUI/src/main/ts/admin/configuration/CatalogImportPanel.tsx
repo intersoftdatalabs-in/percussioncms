@@ -42,7 +42,8 @@ export interface CatalogImportPanelProps {
 }
 
 /**
- * Redacted export import panel (#9120): paste or pick JSON, preview the dry-run diff table,
+ * Redacted export import panel (#9120 JSON, #9561 .properties): paste or pick JSON or
+ * .properties text, preview the dry-run diff table,
  * then apply with explicit confirmation. Extracted from ConfigurationCatalogSection.tsx (#9562).
  */
 export function CatalogImportPanel({
@@ -91,7 +92,9 @@ export function CatalogImportPanel({
           {message(ADMIN_MSG.CONFIG_IMPORT_CLOSE)}
         </button>
       </div>
-      <p style={{ color: "#475569" }}>{message(ADMIN_MSG.CONFIG_IMPORT_HINT)}</p>
+      <p style={{ color: "#475569" }}>
+        {message(ADMIN_MSG.CONFIG_IMPORT_HINT)} {message(ADMIN_MSG.CONFIG_IMPORT_FORMAT_HINT)}
+      </p>
       <div style={{ marginBottom: 8 }}>
         <label htmlFor="perc-config-import-file" style={{ display: "block", fontSize: 12 }}>
           {message(ADMIN_MSG.CONFIG_IMPORT_FILE_LABEL)}
@@ -100,7 +103,7 @@ export function CatalogImportPanel({
           id="perc-config-import-file"
           data-testid="config-import-file"
           type="file"
-          accept=".json,application/json"
+          accept=".json,.properties,application/json,text/plain"
           onChange={(e) => void onFileChange(e)}
           disabled={importPreviewing || importApplying}
         />

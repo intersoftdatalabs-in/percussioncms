@@ -365,7 +365,10 @@ default when `format` is omitted).
 ## Importing a redacted snapshot (#9120)
 
 Choose **Import JSON**, paste a redacted export (or pick the downloaded `.json` file), and choose
-**Preview diff** to safely move a configuration snapshot from another environment onto this server:
+**Preview diff** to safely move a configuration snapshot from another environment onto this server.
+A redacted `.properties` export (`format=properties`, #9558) can be pasted or chosen instead —
+the panel detects JSON vs `.properties` automatically (#9561) and both formats run through the
+identical preview/apply pipeline below:
 
 - **Preview is always a dry run.** The server validates every key against the catalog and returns a
   typed per-key diff table — key, source file, current value, proposed value, status
@@ -392,6 +395,21 @@ Choose **Import JSON**, paste a redacted export (or pick the downloaded `.json` 
   before the payload is parsed. Browsing and exporting remain Admin-or-Designer.
 - Malformed JSON, a missing `entries` array, duplicate keys, and unsupported schema versions are
   rejected cleanly (HTTP 400 / inline message) without modifying any file.
+- **`.properties` import (#9561).** `.properties` text is one `key=value` line per entry (the
+  rendering produced by `GET /services/configcatalog/export?format=properties`), with
+  `java.util.Properties` semantics: `#`/`!` comment lines and blank lines are ignored, `=`/`:`/
+  whitespace separate keys from values, and backslash escapes (`\t`, `\n`, `\r`, `\f`, `\\`,
+  `\uXXXX`, escaped spaces/separators, and backslash line continuation) are decoded. The parsed
+  entries feed the exact same dry-run diff as JSON, so unknown keys are `UNKNOWN_KEY`, differing
+  read-only values are `INVALID`, blank/masked secrets are `SKIPPED_SECRET`, and an apply backs
+  up, writes atomically, audit-logs masked changes, and marks restart-required keys pending
+  restart. Payloads are rejected with HTTP 400 before any write when they are empty
+  (comments-only), exceed 1 MiB, contain raw NUL or a line-break/control character in a parsed
+  key or value (after unescaping — catalog values never legitimately contain line breaks), repeat
+  a key, or carry a malformed `\uXXXX` escape. Error messages never echo payload values.
+  Via the REST API, send the raw text with `Content-Type: text/plain` to
+  `POST /services/configcatalog/import?dryRun=true|false` (the `dryRun` flag is a query parameter
+  in this mode; it defaults to `true`).
 
 ## Read-only logging and datasource domains (#9122)
 
@@ -1286,6 +1304,14 @@ REST (secrets masked in every response):
   (missing `entries`, duplicate keys, unsupported `schemaVersion`) are HTTP 400. Read-only
   domain rows (#9122; #9236 Jetty files; #9237 outbound files; #9270 operational/config.xml; #9271 DTS/Tomcat 11 files) that restate the discovered value are `UNCHANGED`; a differing read-only
   value is `INVALID` and blocks the apply.
+- `POST /services/configcatalog/import?dryRun=true|false` with a raw `.properties` body
+  (`Content-Type: text/plain`; #9561) — **Admin only** (HTTP 403 before parsing for non-Admins).
+  One `key=value` line per entry, as produced by `export?format=properties` (#9558); `#`/`!`
+  comment lines and blank lines are ignored and `java.util.Properties` escapes are decoded. The
+  response is the same typed diff result as the JSON mode above (`dryRun` defaults to `true` and
+  never modifies files; `dryRun=false` applies valid changes atomically after backup, skipping
+  masked secret sentinels). Empty/comments-only, oversized (> 1 MiB), duplicate-key, NUL- or
+  line-break/control-bearing, and malformed-escape payloads are HTTP 400 with nothing written.
 
 Unknown keys return 404; callers without the role return 403 before any
 key lookup.

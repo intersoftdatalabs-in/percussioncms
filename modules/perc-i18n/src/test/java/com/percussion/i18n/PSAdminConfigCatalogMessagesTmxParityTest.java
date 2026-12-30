@@ -68,8 +68,9 @@ import org.xml.sax.InputSource;
  * Erlang-fix follow-up added 1 wildcard-free WebAuthn origin hint key (the CORS origin hint's
  * `*` advice is invalid for `auth.webauthn.allowedOrigins`, which `PSWebAuthnConfigResolver`
  * rejects), bringing the namespace to 136 TUs. Issue #9558 added 2 export-format keys
- * (Export format / Export .properties), bringing the namespace to 138 TUs. This test pins
- * the #9119/#9234/#9269/#9268/#9358/#9397/#9481/#9483/#9558
+ * (Export format / Export .properties), bringing the namespace to 138 TUs. Issue #9561
+ * added 1 .properties import format hint key, bringing the namespace to 139 TUs. This test
+ * pins the #9119/#9234/#9269/#9268/#9358/#9397/#9481/#9483/#9558/#9561
  * backfill: every TU in scope
  * must ship a non-blank segment
  * for {@code en-us} and for each of the 21 ship-matrix non-en locales (same {@code
@@ -103,7 +104,9 @@ import org.xml.sax.InputSource;
  * cached wording verbatim. The #9483 Erlang-fix follow-up added the wildcard-free WebAuthn origin
  * hint in the same lockstep (136 TUs; `zh-tw` derived from `zh-cn` via OpenCC `s2tw`).
  * Issue #9558 added the 2 export-format keys in the same lockstep (138 TUs; 19 MT locales via
- * `i18n_translate_direct.py`, `zh-tw` derived from `zh-cn` via OpenCC `s2tw`).
+ * `i18n_translate_direct.py`, `zh-tw` derived from `zh-cn` via OpenCC `s2tw`). Issue #9561
+ * added 1 .properties import format hint key in the same lockstep (139 TUs; `zh-tw` derived
+ * from `zh-cn` via OpenCC `s2tw`).
  */
 public class PSAdminConfigCatalogMessagesTmxParityTest {
 
@@ -123,9 +126,9 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
    * by #9358 plus 5 constraint-editor keys added by #9397 plus 4 reset-to-default keys
    * added by #9481 plus 7 list chip-editor keys added by #9483 plus 1 wildcard-free WebAuthn
    * origin hint key added by the #9483 Erlang-fix follow-up, plus 2 export-format keys added
-   * by #9558.
+   * by #9558, plus 1 .properties import format hint key added by #9561.
    */
-  private static final int EXPECTED_TOTAL_COUNT = 138;
+  private static final int EXPECTED_TOTAL_COUNT = 139;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

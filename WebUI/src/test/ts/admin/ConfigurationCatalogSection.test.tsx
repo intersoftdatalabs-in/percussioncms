@@ -42,6 +42,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     exportConfigurationCatalogAudit: vi.fn(),
     exportRedactedConfigurationCatalog: vi.fn(),
     importConfigurationCatalog: vi.fn(),
+    importConfigurationCatalogProperties: vi.fn(),
   };
 });
 
@@ -56,6 +57,7 @@ const mockedAudit = vi.mocked(configApi.listConfigurationCatalogAudit);
 const mockedAuditExport = vi.mocked(configApi.exportConfigurationCatalogAudit);
 const mockedExport = vi.mocked(configApi.exportRedactedConfigurationCatalog);
 const mockedImport = vi.mocked(configApi.importConfigurationCatalog);
+const mockedImportProperties = vi.mocked(configApi.importConfigurationCatalogProperties);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -1793,14 +1795,17 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await screen.findByTestId("config-row-bindPort");
     fireEvent.click(screen.getByTestId("config-import-button"));
 
+    // Text opening with "{" detects as JSON (#9561 format detection), so malformed JSON still
+    // surfaces the established local error without any API call.
     fireEvent.change(screen.getByTestId("config-import-textarea"), {
-      target: { value: "not json" },
+      target: { value: "{not json" },
     });
     fireEvent.click(screen.getByTestId("config-import-preview-button"));
     await waitFor(() =>
       expect(screen.getByTestId("config-import-error").textContent).toMatch(/not valid JSON/),
     );
     expect(mockedImport).not.toHaveBeenCalled();
+    expect(mockedImportProperties).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByTestId("config-import-textarea"), {
       target: { value: IMPORT_JSON },
@@ -1811,6 +1816,103 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
     expect(screen.queryByTestId("config-import-diff-table")).toBeNull();
     expect(screen.getByTestId("config-catalog-table")).toBeDefined();
+  });
+
+  it("import of pasted .properties text routes to the properties API for preview and apply (#9561)", async () => {
+    const propertiesText =
+      "# Redacted configuration catalog export\n" +
+      "# sourceFile: server.properties\n" +
+      "bindPort=8080\n" +
+      "auth.mail.password=********\n";
+    mockedList.mockResolvedValue([PORT]);
+    mockedImportProperties
+      .mockResolvedValueOnce({
+        dryRun: true,
+        schemaVersion: "1",
+        applied: false,
+        changedCount: 1,
+        unchangedCount: 0,
+        invalidCount: 0,
+        skippedCount: 1,
+        appliedCount: 0,
+        restartRequiredKeys: ["bindPort"],
+        backupFileNames: [],
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            currentValue: "9992",
+            proposedValue: "8080",
+            status: "CHANGED",
+            restartRequired: true,
+          },
+          {
+            key: "auth.mail.password",
+            sourceFile: "server.properties",
+            currentValue: "********",
+            proposedValue: "********",
+            status: "SKIPPED_SECRET",
+            restartRequired: true,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        dryRun: false,
+        schemaVersion: "1",
+        applied: true,
+        changedCount: 1,
+        unchangedCount: 0,
+        invalidCount: 0,
+        skippedCount: 1,
+        appliedCount: 1,
+        restartRequiredKeys: ["bindPort"],
+        backupFileNames: ["server.properties.bak.20261225101530000"],
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            currentValue: "9992",
+            proposedValue: "8080",
+            status: "CHANGED",
+            restartRequired: true,
+          },
+          {
+            key: "auth.mail.password",
+            sourceFile: "server.properties",
+            currentValue: "********",
+            proposedValue: "********",
+            status: "SKIPPED_SECRET",
+            restartRequired: true,
+          },
+        ],
+      });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-import-button"));
+    expect(screen.getByTestId("config-import-file").getAttribute("accept")).toContain(
+      ".properties",
+    );
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: propertiesText },
+    });
+    fireEvent.click(screen.getByTestId("config-import-preview-button"));
+
+    await screen.findByTestId("config-import-diff-table");
+    expect(mockedImportProperties).toHaveBeenCalledWith(propertiesText, true);
+    expect(mockedImport).not.toHaveBeenCalled();
+    expect(screen.getByTestId("config-import-status-bindPort").textContent).toBe("CHANGED");
+    expect(screen.getByTestId("config-import-status-auth.mail.password").textContent).toBe(
+      "SKIPPED_SECRET",
+    );
+
+    fireEvent.click(screen.getByTestId("config-import-apply-button"));
+    fireEvent.click(screen.getByTestId("config-import-confirm-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-import-success").textContent).toMatch(/1 keys changed/),
+    );
+    expect(mockedImportProperties).toHaveBeenNthCalledWith(2, propertiesText, false);
+    expect(mockedImport).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("config-import-error")).toBeNull();
   });
 
   it("403 shows the forbidden message and no table", async () => {

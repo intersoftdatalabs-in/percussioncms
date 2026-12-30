@@ -15,7 +15,15 @@
  * limitations under the License.
  */
 
-import { extractRestErrorMessage, get, getBinary, isApiError, post, put } from "./client";
+import {
+  extractRestErrorMessage,
+  get,
+  getBinary,
+  isApiError,
+  post,
+  postText,
+  put,
+} from "./client";
 import { PATHS } from "./paths";
 
 /** Wire DTO for one configuration catalog entry (#9029 Slice 1). Secret values are masked. */
@@ -859,6 +867,114 @@ export function parseConfigurationCatalogImportJson(
     exportedAt: textField(inner.exportedAt),
     entries,
   };
+}
+
+/** Maximum accepted {@code .properties} import payload length (chars); mirrors the server guard (#9561). */
+export const CONFIG_CATALOG_PROPERTIES_MAX_LENGTH = 1_048_576;
+
+/** Import payload formats the Import panel accepts (#9120 JSON, #9561 .properties). */
+export type ConfigurationCatalogImportFormat = "json" | "properties";
+
+/**
+ * Detect the format of pasted/uploaded import text (#9561). JSON when the first non-whitespace
+ * character is {@code {} or {@code [}; otherwise {@code properties} when any non-comment,
+ * non-blank line carries a separator after a non-blank key — unescaped {@code =} or {@code :}
+ * (optionally whitespace-surrounded) or a whitespace separator with a value (the shapes a
+ * redacted {@code .properties} export and hand-written properties files emit). Anything else
+ * (a bare key with no value) falls back to {@code json} so the JSON parser produces its
+ * established local error for junk text.
+ */
+export function detectConfigurationCatalogImportFormat(
+  text: string,
+): ConfigurationCatalogImportFormat {
+  const trimmed = (text ?? "").replace(/^\uFEFF/, "").trimStart();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    return "json";
+  }
+  for (const rawLine of trimmed.split(/\r\n|\r|\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith("!")) {
+      continue;
+    }
+    if (lineHasPropertiesSeparator(line)) {
+      return "properties";
+    }
+  }
+  return "json";
+}
+
+/**
+ * Whether one non-comment line carries a separator — an unescaped {@code =} or {@code :}
+ * (possibly surrounded by whitespace, e.g. {@code bindPort = 8080}) or a whitespace separator
+ * followed by a value (e.g. {@code responseCloseDelay 25}) — the entry shapes of a {@code
+ * .properties} payload that the server parser accepts (#9561).
+ */
+function lineHasPropertiesSeparator(line: string): boolean {
+  let escaped = false;
+  let sawWhitespace = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line.charAt(i);
+    if (escaped) {
+      escaped = false;
+      if (sawWhitespace) {
+        return true;
+      }
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (ch === "=" || ch === ":") {
+      return true;
+    }
+    if (ch === " " || ch === "\t") {
+      sawWhitespace = true;
+      continue;
+    }
+    if (sawWhitespace) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Import a raw {@code .properties} configuration snapshot (#9561):
+ * {@code POST /services/configcatalog/import?dryRun=<bool>} with a {@code text/plain} body. The
+ * server parses the text (rejecting NUL/control injection, duplicate keys, malformed escapes,
+ * and oversized payloads with 400 before any write) and runs the identical diff/apply pipeline
+ * as the JSON import — masked secret sentinels are skipped server-side and unknown/read-only
+ * keys surface as typed rows. Blank, NUL-bearing, and oversized texts are rejected locally with
+ * the same messages the server produces, before any request is sent.
+ */
+export async function importConfigurationCatalogProperties(
+  text: string,
+  dryRun: boolean,
+): Promise<ConfigurationCatalogImportResult> {
+  if (!text || !text.trim()) {
+    throw new ConfigurationCatalogValidationError("Properties import payload is required");
+  }
+  if (text.length > CONFIG_CATALOG_PROPERTIES_MAX_LENGTH) {
+    throw new ConfigurationCatalogValidationError(
+      "Properties import payload exceeds the maximum size of " +
+        CONFIG_CATALOG_PROPERTIES_MAX_LENGTH +
+        " characters",
+    );
+  }
+  if (text.includes("\0")) {
+    throw new ConfigurationCatalogValidationError("Properties import payload must not contain NUL");
+  }
+  try {
+    const wire = await postText<unknown>(
+      `${PATHS.CONFIG_CATALOG}/import?dryRun=${dryRun ? "true" : "false"}`,
+      text,
+      { "Content-Type": "text/plain" },
+    );
+    return asConfigurationCatalogImportResult(wire);
+  } catch (err) {
+    rethrowMapped(err);
+  }
 }
 
 /**
