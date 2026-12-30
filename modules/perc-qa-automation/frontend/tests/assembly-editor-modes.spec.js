@@ -98,6 +98,12 @@
  * revert (painted overlay + autosave draft) and bulk revert, all
  * client-side with no fields PUT.</p>
  *
+ * <p>#9473 defines the per-field revert fallback for a non-owner
+ * (snippet) row whose baseline snapshot entry is missing (the snippet
+ * node appeared after the post-paint snapshot): the revert is refused
+ * with an announced reason and the painted value is left unchanged —
+ * never the page owner's same-named stored value.</p>
+ *
  * <p>#9488 adds the unlocked-region widget inspector in Layout mode
  * (widget name/description, key/value Properties and CSS properties,
  * and the region CSS class), saving through the scoped
@@ -1171,6 +1177,100 @@ test.describe("assembly host editor modes and unified session", () => {
         )
         .toBe("");
       expect(puts, "review reverts must not write").toEqual([]);
+
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "review drawer refuses revert of a non-owner field with no baseline snapshot (#9473)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { fieldPuts: puts } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const title = page.locator('[data-testid="assembly-overlay-field-displaytitle"]');
+      await expect(title).toBeVisible({ timeout: 15_000 });
+      // Wait until the post-paint baseline snapshot has run (the paint
+      // stamps the autosave-listeners marker on the preview document in
+      // the same synchronous pass), then simulate the race: a snippet
+      // node owned by item 77 appears only after the snapshot, so its
+      // review row has no known old value.
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const iframe = document.querySelector(
+                '[data-testid="assembly-preview-frame"]',
+              );
+              return (
+                iframe?.contentDocument?.documentElement?.getAttribute(
+                  "data-aa-autosave-listeners",
+                ) || ""
+              );
+            }),
+          { timeout: 15_000 },
+        )
+        .toBe("true");
+      await page.evaluate(() => {
+        const iframe = document.querySelector(
+          '[data-testid="assembly-preview-frame"]',
+        );
+        const doc = iframe.contentDocument;
+        const span = doc.createElement("span");
+        span.setAttribute("data-assembly-field", "displaytitle");
+        span.setAttribute("data-assembly-content-id", "77");
+        span.textContent = "Snippet edit";
+        doc.body.appendChild(span);
+        span.dispatchEvent(
+          new doc.defaultView.Event("input", { bubbles: true }),
+        );
+      });
+      await expect(page.locator('[data-testid="assembly-review-open"]')).toBeVisible({
+        timeout: 10_000,
+      });
+      await page.locator('[data-testid="assembly-review-open"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-review-row-77-displaytitle"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-review-new-77-displaytitle"]'),
+      ).toHaveText("Snippet edit");
+
+      // Per-field revert refuses with an announced reason: the notice
+      // names the field and says the change was left unchanged.
+      await page.locator('[data-testid="assembly-review-revert-77-displaytitle"]').click();
+      await expect(page.locator('[data-testid="assembly-review-notice"]')).toContainText(
+        "Could not revert",
+      );
+      await expect(page.locator('[data-testid="assembly-review-notice"]')).toContainText(
+        "left unchanged",
+      );
+      // C5 Live Proof (#9473): refusal announced, snippet row still listed.
+      await page.screenshot({
+        path: "test-results/live-proof-9473-review-revert-refused.png",
+        fullPage: true,
+      });
+      // The painted snippet value is untouched — never the page owner's
+      // same-named stored "Welcome" — and the row stays listed dirty.
+      const snippetText = await page.evaluate(() => {
+        const iframe = document.querySelector(
+          '[data-testid="assembly-preview-frame"]',
+        );
+        return (
+          iframe?.contentDocument?.querySelector(
+            '[data-assembly-content-id="77"]',
+          )?.textContent || ""
+        );
+      });
+      expect(snippetText).toBe("Snippet edit");
+      await expect(
+        page.locator('[data-testid="assembly-review-row-77-displaytitle"]'),
+      ).toBeVisible();
+      expect(puts, "refused revert must not write").toEqual([]);
 
       assertQuietConsole(consoleErrors);
     },

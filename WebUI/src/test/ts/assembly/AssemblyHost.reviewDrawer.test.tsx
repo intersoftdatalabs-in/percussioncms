@@ -325,6 +325,74 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     ).toBe("Snippet title");
   });
 
+  it("refuses per-field revert of a non-owner row with no baseline snapshot, with an announced reason (#9473)", async () => {
+    const previewDoc = document.implementation.createHTMLDocument("preview");
+    previewDoc.body.innerHTML = `<h1 data-perc-field="displaytitle">Welcome</h1>`;
+    renderHost(baseProps({ getPreviewDocument: () => previewDoc }));
+    // Wait for the overlay paint (page node stamped, baseline snapshot
+    // taken). The snippet node below appears only AFTER that snapshot,
+    // simulating the paint/snapshot race: its row has no baseline entry.
+    await waitFor(() => {
+      expect(
+        previewDoc.querySelector('[data-assembly-field="displaytitle"]'),
+      ).toBeTruthy();
+    });
+    const snippetNode = previewDoc.createElement("span");
+    snippetNode.setAttribute("data-assembly-field", "displaytitle");
+    snippetNode.setAttribute("data-assembly-content-id", "77");
+    snippetNode.textContent = "Snippet edit";
+    previewDoc.body.appendChild(snippetNode);
+    // Native dispatch (fireEvent cannot use a window-less preview
+    // document): the host's preview input listener re-syncs the session.
+    const inputEvent = previewDoc.createEvent("Event");
+    inputEvent.initEvent("input", true, false);
+    snippetNode.dispatchEvent(inputEvent);
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-review-open")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-review-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-review-revert-77-displaytitle"),
+      ).toBeTruthy();
+    });
+    // The non-owner row lists the change with no known old value...
+    expect(
+      screen.getByTestId("assembly-review-old-77-displaytitle").textContent,
+    ).toBe("");
+    expect(
+      screen.getByTestId("assembly-review-new-77-displaytitle").textContent,
+    ).toBe("Snippet edit");
+
+    fireEvent.click(
+      screen.getByTestId("assembly-review-revert-77-displaytitle"),
+    );
+
+    // ...and reverting it refuses with an announced reason instead of
+    // silently doing nothing: the always-mounted status notice names
+    // the field and says the change was left unchanged.
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-review-notice").textContent,
+      ).toContain("Could not revert Title");
+      expect(
+        screen.getByTestId("assembly-review-notice").textContent,
+      ).toContain("left unchanged");
+    });
+    // The painted snippet value is untouched (never the page owner's
+    // same-named stored "Welcome"), the row stays listed, and the
+    // session stays dirty.
+    expect(snippetNode.textContent).toBe("Snippet edit");
+    expect(screen.getByTestId("assembly-review-row-77-displaytitle")).toBeTruthy();
+    expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
+    // Focus returns to the refused row's revert button.
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute("data-testid")).toBe(
+        "assembly-review-revert-77-displaytitle",
+      );
+    });
+  });
+
   it("Escape closes the drawer, changes nothing, and restores focus to the opener", async () => {
     renderHost(baseProps());
     const title = await awaitField("displaytitle");

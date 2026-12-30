@@ -209,6 +209,8 @@ export const ASSEMBLY_MSG = {
     "perc.ui.assembly@Save or discard your Content edits before saving page overrides.",
   SESSION_DIRTY: "perc.ui.assembly@Unsaved changes",
   SESSION_CLEAN: "perc.ui.assembly@No unsaved changes",
+  REVIEW_REVERT_UNAVAILABLE:
+    "perc.ui.assembly@Could not revert {0}: its original value is unavailable, so the change was left unchanged.",
   AUTOSAVE_RESTORE_PROMPT:
     "perc.ui.assembly@An unsaved draft from {0} is available.",
   AUTOSAVE_RESTORE: "perc.ui.assembly@Restore draft",
