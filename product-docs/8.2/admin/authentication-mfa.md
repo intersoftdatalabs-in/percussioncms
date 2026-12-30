@@ -1031,10 +1031,11 @@ restarts, and a logout processed on one node is enforced on the others:
   code verifier, redirect URI, post-login target, locale, linking user) are stored with a
   10-minute lifetime and consumed exactly once. A callback that lands on a different node than the
   one that started the login therefore still finds its pending state. At most 1,024 live pending
-  logins per kind are retained (oldest evicted first after expired rows are pruned). OIDC callbacks
-  prove they come from the browser that started the handshake through the short-lived `HttpOnly`
-  `PERC_OIDC_STATE` cookie carrying that browser's pending state value(s) (never stored in the HTTP
-  session, so no session affinity is needed for the handshake); the PKCE verifier is a
+  logins per kind are retained (oldest evicted first after expired rows are pruned). Each OIDC
+  handshake also sets its own short-lived `HttpOnly` `PERC_OIDC_STATE_<hash>` cookie carrying its
+  `state` value: the callback must present the matching cookie for the state, proving it comes
+  from the browser that started the handshake (login-CSRF defense) without storing pending state
+  in the HTTP session, so no session affinity is needed for the handshake. The PKCE verifier is a
   short-lived, single-use secret stored only in this table, never logged, and the table must be
   protected by the same database access controls as the CMS credential tables.
 - **SSO session registrations and revocation tombstones** (`PSX_SSO_SESSION_REGISTRATION`,

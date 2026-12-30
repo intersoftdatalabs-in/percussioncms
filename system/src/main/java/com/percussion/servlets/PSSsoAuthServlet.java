@@ -103,15 +103,14 @@ public class PSSsoAuthServlet extends HttpServlet {
   private static final Logger log = LogManager.getLogger(PSSsoAuthServlet.class);
 
   /**
-   * Browser-bound cookie holding this browser's pending OIDC {@code state} values (#9547). The
-   * pending transaction itself lives in the shared {@link IPSSsoStateStore} keyed by state; the
-   * cookie proves the callback came from the browser that started the handshake (login-CSRF),
-   * without binding the handshake to one node's HTTP session.
+   * Prefix of the per-handshake browser-binding cookie (#9547): each pending state gets its own
+   * {@code PERC_OIDC_STATE_<hash>} cookie (name derived from the state) so concurrent sign-in
+   * starts in the same browser cannot overwrite each other's binding. The pending transaction
+   * itself lives in the shared {@link IPSSsoStateStore} keyed by state; the cookie proves the
+   * callback came from the browser that started the handshake (login-CSRF) without binding the
+   * handshake to one node's HTTP session.
    */
   static final String STATE_COOKIE = "PERC_OIDC_STATE";
-
-  /** Maximum pending states retained in one browser's {@value #STATE_COOKIE} cookie. */
-  static final int MAX_PENDING_LOGINS = 8;
 
   /** Session attribute holding the OIDC back-channel logout session-registry binding. */
   static final String ATTR_OIDC_LOGOUT_REGISTRATION = "perc.sso.oidc.logout.registration";
@@ -781,6 +780,16 @@ public class PSSsoAuthServlet extends HttpServlet {
       redirectLoginError(request, response, MSG_UNAVAILABLE);
       return;
     }
+    // Account linking must still be owned by the authenticated CMS user who started it: the
+    // shared pending transaction and browser cookie survive a sign-out/session expiry, so the
+    // link target cannot be trusted from pending state alone.
+    if (StringUtils.isNotBlank(pending.linkingUserName())
+        && !authenticatedAs(request, pending.linkingUserName())) {
+      log.debug(
+          "SSO OIDC linking callback rejected: authenticated CMS session missing or mismatched");
+      redirectLoginError(request, response, MSG_LINKING_REQUIRES_SESSION);
+      return;
+    }
     // Capture the browser session holding the callback BEFORE the token exchange: a
     // back-channel logout during completeLogin invalidates this exact session (or records an
     // identity revocation if not yet registered), and this callback must then abort instead of
@@ -951,6 +960,12 @@ public class PSSsoAuthServlet extends HttpServlet {
       PSSsoLoginResult result,
       String linkingUserName)
       throws IOException {
+    if (!authenticatedAs(request, linkingUserName)) {
+      log.debug(
+          "SSO OIDC linking callback rejected: authenticated CMS session missing or mismatched");
+      redirectLoginError(request, response, MSG_LINKING_REQUIRES_SESSION);
+      return;
+    }
     IPSSsoAccountLinkService links = resolveLinkService();
     String subject = StringUtils.trimToNull(result.subject());
     if (links == null || subject == null) {
@@ -981,6 +996,19 @@ public class PSSsoAuthServlet extends HttpServlet {
       log.debug("SSO account-link service unavailable: {}", e.getMessage());
       return null;
     }
+  }
+
+  /** Whether the current request carries an authenticated CMS session for {@code userName}. */
+  private static boolean authenticatedAs(HttpServletRequest request, String userName) {
+    String expected = StringUtils.trimToNull(userName);
+    if (expected == null) {
+      return false;
+    }
+    Optional<String> current = PSSsoSessionAttributes.authenticatedUserName(request);
+    return current
+        .map(String::trim)
+        .filter(name -> constantTimeEquals(name, expected))
+        .isPresent();
   }
 
   /** Package-visible test seam for the linking callback (#8981). */
@@ -1069,42 +1097,37 @@ public class PSSsoAuthServlet extends HttpServlet {
     return stored;
   }
 
-  /** Whether this browser presents the pending state in its {@value #STATE_COOKIE} binding. */
+  /** Whether this browser presents the pending state in its per-state {@value #STATE_COOKIE}. */
   private static boolean browserBoundToState(HttpServletRequest request, String stateParam) {
-    for (String bound : readBoundStates(request)) {
-      if (constantTimeEquals(bound, stateParam)) {
+    HttpServletRequest req = request;
+    Cookie[] cookies = req == null ? null : req.getCookies();
+    if (cookies == null) {
+      return false;
+    }
+    String expectedName = stateCookieName(stateParam);
+    for (Cookie cookie : cookies) {
+      if (cookie == null || !expectedName.equals(cookie.getName())) {
+        continue;
+      }
+      if (constantTimeEquals(cookie.getValue(), stateParam)) {
         return true;
       }
     }
     return false;
   }
 
-  /** Records {@code stateValue} among this browser's pending states in the binding cookie. */
+  /** Records {@code stateValue} in its own browser-binding cookie (per-handshake name). */
   private static void rememberPendingState(
       HttpServletRequest request, HttpServletResponse response, String stateValue) {
-    Set<String> states = readBoundStates(request);
-    states.remove(stateValue);
-    while (states.size() >= MAX_PENDING_LOGINS) {
-      states.remove(states.iterator().next());
-    }
-    states.add(stateValue);
-    StringBuilder value = new StringBuilder();
-    for (String state : states) {
-      if (value.length() > 0) {
-        // Dot is cookie-octet-safe and absent from the base64url state alphabet.
-        value.append('.');
-      }
-      value.append(state);
-    }
     String path = StringUtils.trimToEmpty(request.getContextPath());
     if (path.isEmpty()) {
       path = "/";
     }
     StringBuilder cookie =
         new StringBuilder()
-            .append(STATE_COOKIE)
+            .append(stateCookieName(stateValue))
             .append('=')
-            .append(value)
+            .append(stateValue)
             .append(";Path=")
             .append(path)
             .append(";Max-Age=")
@@ -1116,32 +1139,9 @@ public class PSSsoAuthServlet extends HttpServlet {
     response.addHeader("Set-Cookie", cookie.toString());
   }
 
-  /** Valid pending states carried by the browser's {@value #STATE_COOKIE}, oldest first. */
-  private static Set<String> readBoundStates(HttpServletRequest request) {
-    Set<String> states = new LinkedHashSet<>();
-    Cookie[] cookies = request == null ? null : request.getCookies();
-    if (cookies == null) {
-      return states;
-    }
-    for (Cookie cookie : cookies) {
-      if (cookie == null || !STATE_COOKIE.equals(cookie.getName())) {
-        continue;
-      }
-      String raw = StringUtils.trimToEmpty(cookie.getValue());
-      if (raw.isEmpty()) {
-        continue;
-      }
-      for (String part : raw.split("\\.")) {
-        String candidate = part.trim();
-        if (states.size() >= MAX_PENDING_LOGINS) {
-          break;
-        }
-        if (STATE_VALUE_PATTERN.matcher(candidate).matches()) {
-          states.add(candidate);
-        }
-      }
-    }
-    return states;
+  /** Cookie name for one pending state: prefix plus a hash of the state value. */
+  static String stateCookieName(String stateValue) {
+    return STATE_COOKIE + "_" + IPSSsoStateStore.sha256Hex(stateValue).substring(0, 32);
   }
 
   private static boolean constantTimeEquals(String a, String b) {
