@@ -18,6 +18,7 @@ package com.percussion.webservices.transformation.converter;
 
 import java.lang.reflect.Array;
 import java.util.Arrays;
+import java.util.Collection;
 
 import org.apache.commons.beanutils.BeanUtilsBean;
 
@@ -43,11 +44,27 @@ public class PSArrayToListConverter extends PSArrayConverter
       if (listType == null)
          throw new IllegalArgumentException("listType cannot be null");
 
-      if (!value.getClass().isArray())
-         throw new IllegalArgumentException("value must be of type array");
+      // JAXB generated request types expose List getters, so accept Collection
+      // sources in addition to arrays (issue #9594). Element conversion itself
+      // is delegated to PSArrayConverter via the Object[] form, mirroring
+      // PSListToArrayConverter.
+      Object valueArray;
+      if (value instanceof Collection)
+      {
+         valueArray = ((Collection<?>) value).toArray();
+      }
+      else if (value.getClass().isArray())
+      {
+         valueArray = value;
+      }
+      else
+      {
+         throw new IllegalArgumentException(
+            "value must be of type array or Collection");
+      }
 
       Class arrayType = Array.newInstance(Object.class, 0).getClass();
-      Object[] convertedArray = (Object[]) super.convert(arrayType, value);
+      Object[] convertedArray = (Object[]) super.convert(arrayType, valueArray);
       return Arrays.asList(convertedArray);
    }
 }

@@ -18,6 +18,7 @@ package com.percussion.webservices.transformation.converter;
 
 import java.lang.reflect.Array;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashSet;
 
 import org.apache.commons.beanutils.BeanUtilsBean;
@@ -44,11 +45,25 @@ public class PSArrayToSetConverter extends PSArrayConverter
       if (listType == null)
          throw new IllegalArgumentException("listType cannot be null");
 
-      if (!value.getClass().isArray())
-         throw new IllegalArgumentException("value must be of type array");
+      // Accept Collection sources in addition to arrays, mirroring
+      // PSArrayToListConverter (issue #9594).
+      Object valueArray;
+      if (value instanceof Collection)
+      {
+         valueArray = ((Collection<?>) value).toArray();
+      }
+      else if (value.getClass().isArray())
+      {
+         valueArray = value;
+      }
+      else
+      {
+         throw new IllegalArgumentException(
+            "value must be of type array or Collection");
+      }
 
       Class arrayType = Array.newInstance(Object.class, 0).getClass();
-      Object[] convertedArray = (Object[]) super.convert(arrayType, value);
+      Object[] convertedArray = (Object[]) super.convert(arrayType, valueArray);
       return new HashSet(Arrays.asList(convertedArray));
    }
 }
