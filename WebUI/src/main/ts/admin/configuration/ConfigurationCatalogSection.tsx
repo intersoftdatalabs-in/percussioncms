@@ -1353,9 +1353,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // Apply (#9655): explicit in-app confirmation, then dryRun=false. The server rejects any
   // blocked batch atomically; on success the catalog, facets, and pending-restart banner refresh.
   const applyBulkReset = useCallback(async () => {
-    if (!canEdit || !bulkResetPreview || bulkResetKeys.length === 0 || bulkResetApplying) {
+    if (!canEdit || !bulkResetPreview || bulkResetKeys.length === 0 || writeBusy) {
       return;
     }
+    const inspectedKey = selected?.key;
+    const inspectedGen = inspectionGen.current;
+    const inspectedWasReset =
+      inspectedKey != null && bulkResetKeys.includes(inspectedKey);
     setBulkResetConfirmOpen(true);
     let confirmed: boolean;
     try {
@@ -1393,6 +1397,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
           return next;
         });
       }
+      // Refresh an open detail/editor/history when its key was part of this reset (#9655
+      // Codex P2): a stale editor would otherwise let Save silently undo the reset. The
+      // inspection-generation guard skips the refresh if the operator switched/closed it.
+      if (inspectedWasReset && inspectedKey && inspectionGen.current === inspectedGen) {
+        await inspect(inspectedKey, detailTriggerRef.current);
+      }
     } catch (err) {
       if (isSessionRedirectError(err)) {
         return;
@@ -1410,8 +1420,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   }, [
     bulkResetPreview,
     bulkResetKeys,
-    bulkResetApplying,
+    writeBusy,
     bulkResetDialogs.confirm,
+    selected,
+    inspect,
     load,
     loadFacets,
     canEdit,
@@ -1765,6 +1777,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
           result={bulkResetPreview}
           loading={bulkResetLoading}
           applying={bulkResetApplying}
+          writeBlocked={
+            saving ||
+            rollingBack ||
+            resetting ||
+            rollingBackId != null ||
+            bulkResetLoading
+          }
           error={bulkResetError}
           success={bulkResetSuccess}
           onClose={closeBulkReset}

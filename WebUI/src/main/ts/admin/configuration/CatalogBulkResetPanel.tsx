@@ -30,6 +30,8 @@ export interface CatalogBulkResetPanelProps {
   result: ConfigurationCatalogBulkResetResult | null;
   loading: boolean;
   applying: boolean;
+  /** True while any competing detail write/load holds the shared write lock. */
+  writeBlocked: boolean;
   error: string | null;
   success: string | null;
   onClose: () => void;
@@ -47,6 +49,7 @@ export function CatalogBulkResetPanel({
   result,
   loading,
   applying,
+  writeBlocked,
   error,
   success,
   onClose,
@@ -57,7 +60,8 @@ export function CatalogBulkResetPanel({
     result.dryRun &&
     result.changedCount > 0 &&
     result.invalidCount === 0 &&
-    !applying;
+    !applying &&
+    !writeBlocked;
 
   return (
     <section

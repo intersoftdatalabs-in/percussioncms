@@ -1131,6 +1131,139 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     }
   });
 
+  it("bulk reset apply disabled while a competing detail write holds the write lock (#9655)", async () => {
+    const pendingSave = deferred<Awaited<ReturnType<typeof configApi.updateConfigurationCatalogEntry>>>();
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedUpdate.mockReturnValueOnce(pendingSave.promise);
+    mockedBulkReset.mockResolvedValue({
+      dryRun: true,
+      applied: false,
+      requestedCount: 1,
+      changedCount: 1,
+      unchangedCount: 0,
+      invalidCount: 0,
+      appliedCount: 0,
+      restartRequiredKeys: ["bindPort"],
+      backupFileNames: [],
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "8080",
+          defaultValue: "9992",
+          status: "CHANGED",
+          restartRequired: true,
+        },
+      ],
+    });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-select-bindPort"));
+    fireEvent.click(screen.getByTestId("config-bulk-reset-button"));
+    await screen.findByTestId("config-bulk-reset-panel");
+    await waitFor(() =>
+      expect(mockedBulkReset).toHaveBeenCalledWith(["bindPort"], true),
+    );
+    const applyButton = screen.getByTestId("config-bulk-reset-apply-button") as HTMLButtonElement;
+    expect(applyButton.disabled).toBe(false);
+
+    // Start a detail save (in flight) while the bulk preview panel stays open.
+    fireEvent.click(screen.getByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.change(screen.getByTestId("config-edit-input"), {
+      target: { value: "9090" },
+    });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
+    await waitFor(() => expect(applyButton.disabled).toBe(true));
+
+    // Clicking the disabled Apply button must not call the bulk reset API.
+    fireEvent.click(applyButton);
+    expect(mockedBulkReset).toHaveBeenCalledTimes(1);
+
+    pendingSave.resolve({ ...PORT, currentValue: "9090" });
+    await waitFor(() => expect(applyButton.disabled).toBe(false));
+    expect(screen.queryByTestId("config-bulk-reset-confirm")).toBeNull();
+  });
+
+  it("bulk reset refreshes an open detail and editor when its key was reset (#9655)", async () => {
+    const refreshed = {
+      ...PORT,
+      currentValue: "9992",
+      modifiedFromDefault: false,
+      pendingRestart: true,
+    };
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValueOnce(PORT).mockResolvedValueOnce(refreshed);
+    mockedBulkReset
+      .mockResolvedValueOnce({
+        dryRun: true,
+        applied: false,
+        requestedCount: 1,
+        changedCount: 1,
+        unchangedCount: 0,
+        invalidCount: 0,
+        appliedCount: 0,
+        restartRequiredKeys: ["bindPort"],
+        backupFileNames: [],
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            currentValue: "8080",
+            defaultValue: "9992",
+            status: "CHANGED",
+            restartRequired: true,
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        dryRun: false,
+        applied: true,
+        requestedCount: 1,
+        changedCount: 1,
+        unchangedCount: 0,
+        invalidCount: 0,
+        appliedCount: 1,
+        restartRequiredKeys: ["bindPort"],
+        backupFileNames: ["server.properties.bak.20260101000000000"],
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            currentValue: "8080",
+            defaultValue: "9992",
+            status: "CHANGED",
+            restartRequired: true,
+          },
+        ],
+      });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("8080");
+
+    fireEvent.click(screen.getByTestId("config-select-bindPort"));
+    fireEvent.click(screen.getByTestId("config-bulk-reset-button"));
+    await screen.findByTestId("config-bulk-reset-panel");
+    await screen.findByTestId("config-bulk-reset-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-bulk-reset-apply-button"));
+    await screen.findByTestId("config-bulk-reset-confirm");
+    fireEvent.click(screen.getByTestId("config-bulk-reset-confirm-ok"));
+
+    await waitFor(() =>
+      expect(mockedBulkReset).toHaveBeenCalledWith(["bindPort"], false),
+    );
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
+    );
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("9992");
+    expect(screen.getByTestId("config-detail-current").textContent).not.toContain("8080");
+  });
+
   it("bulk reset blocks apply when the preview contains invalid or unknown rows (#9655)", async () => {
     mockedList.mockResolvedValue([PORT]);
     mockedBulkReset.mockResolvedValue({
