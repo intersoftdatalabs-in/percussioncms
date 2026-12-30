@@ -16,6 +16,7 @@
 package com.percussion.xml;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -26,12 +27,15 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.w3c.dom.Attr;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -51,6 +55,38 @@ public class PSXmlDocumentBuilderTest {
   @Test
   public void testCreateBooksWithoutDtd() throws IOException, org.xml.sax.SAXException {
     internalTestBooks(false);
+  }
+
+  /**
+   * Regression test for code-scanning alert #667 ({@code java/xxe}): this utility intentionally
+   * supports DTD-bearing CMS documents (see {@link #testCreateBooksWithDtd}), but external entities
+   * must never be resolved. Builders come from {@code PSSecureXMLUtils} with {@code
+   * secureWithDtd()} (external general/parameter entities hard-disabled, entity expansion off) and a
+   * catalog-only {@code EntityResolver} (empty source for anything not in the XML catalog), so the
+   * secret file behind the external entity must not appear in the parsed document.
+   */
+  @Test
+  public void testExternalEntityIsNotResolved(@TempDir Path tempDir)
+      throws IOException, org.xml.sax.SAXException {
+    Path secret = tempDir.resolve("secret.txt");
+    Files.writeString(secret, "XXE_SECRET_MUST_NOT_LEAK");
+    String payload =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            + "<!DOCTYPE BookList ["
+            + "<!ELEMENT BookList (Book*)>"
+            + "<!ELEMENT Book (title)>"
+            + "<!ELEMENT title (#PCDATA)>"
+            + "<!ENTITY xxe SYSTEM \""
+            + secret.toUri()
+            + "\">]>"
+            + "<BookList><Book><title>&xxe;</title></Book></BookList>";
+
+    Document doc = PSXmlDocumentBuilder.createXmlDocument(new StringReader(payload), false);
+
+    assertNotNull(doc);
+    assertFalse(
+        doc.getDocumentElement().getTextContent().contains("XXE_SECRET_MUST_NOT_LEAK"),
+        "external entity must not be resolved into the parsed document");
   }
 
   protected void internalTestBooks(boolean withDtd) throws IOException, org.xml.sax.SAXException {

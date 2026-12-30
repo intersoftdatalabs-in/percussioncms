@@ -671,3 +671,42 @@ query-filters:
         the sibling #582 security PR (pack 0.0.17) and GHA does not load
         local packs, so this path query-filter is the GitHub Advanced
         closure mechanism. Tests: PSCheckboxTreeModelXxeTest.
+  # --- CodeQL #667 PSXmlDocumentBuilder XXE residual ---
+  # Runtime: getDocumentBuilderFactory builds via
+  # PSSecureXMLUtils.getSecuredDocumentBuilderFactory(secureWithDtd()) —
+  # external general/parameter entities hard-disabled, entity expansion off,
+  # secure processing on — and every builder carries PSCatalogResolver
+  # (catalog-mapped sources only; empty source otherwise). DTD declarations
+  # intentionally remain enabled: this central utility parses DTD-bearing
+  # CMS documents (testCreateBooksWithDtd), so disallow-doctype (secure())
+  # would break consumed semantics. Model pack ReturnValue barriers for
+  # PSXmlDocumentBuilder.getDocumentBuilder and both
+  # getDocumentBuilderFactory overloads (pack 0.0.17; GHA does not load
+  # local packs). Short sink-line // codeql[java/xxe] is documentation only
+  # per the closure contract. Tests: PSXmlDocumentBuilderTest.
+  # testExternalEntityIsNotResolved (secret file behind an external entity
+  # never appears in the parsed document; testCreateBooksWithDtd pins that
+  # ordinary DTD support is retained). Do not re-edit the sink to chase IDs.
+  - exclude:
+      id: java/xxe
+      paths:
+        - "modules/utils/src/main/java/com/percussion/xml/PSXmlDocumentBuilder.java"
+        - "**/xml/PSXmlDocumentBuilder.java"
+      reason: >-
+        Alert #667 (security-audit tracking #9607): db.parse(in) in
+        createXmlDocument(InputSource, boolean, PSSaxErrorHandler). The
+        builder comes from getDocumentBuilder(validate), whose factory is
+        built by PSSecureXMLUtils.getSecuredDocumentBuilderFactory with
+        PSXmlSecurityOptions.secureWithDtd(): external general and parameter
+        entities are hard-disabled regardless of options, entity expansion
+        is off, and the builder's PSCatalogResolver serves only
+        catalog-mapped sources (empty source otherwise), so an external
+        entity is never resolved — verified by
+        PSXmlDocumentBuilderTest.testExternalEntityIsNotResolved, while
+        testCreateBooksWithDtd pins the intentional DTD support this central
+        utility must retain for CMS documents (disallow-doctype would break
+        it). CodeQL does not model the PSSecureXMLUtils factory features or
+        the catalog resolver (same blind spot as #1710/#666); model-pack
+        ReturnValue barriers for getDocumentBuilder/getDocumentBuilderFactory
+        added (pack 0.0.17), and GHA does not load local packs, so this path
+        query-filter is the GitHub Advanced closure mechanism.

@@ -7,6 +7,14 @@
 # DOCTYPE is disallowed unless the options explicitly enable DTD declarations
 # (alerts #582/#664; GHA does not load local packs, so path query-filters in
 # codeql-config.yml remain the GitHub Advanced closure mechanism).
+# PSXmlDocumentBuilder.getDocumentBuilder/getDocumentBuilderFactory (alert
+# #667) build from PSSecureXMLUtils.getSecuredDocumentBuilderFactory with
+# secureWithDtd(): DTD declarations stay enabled for CMS documents, but
+# external general/parameter entities are hard-disabled and the builders
+# carry PSCatalogResolver (catalog-mapped sources only, empty source
+# otherwise), so no external entity is ever resolved from the network or
+# filesystem. GHA does not load local packs; path query-filters remain the
+# GitHub Advanced closure mechanism.
 # getTrustedLocalDtdDocumentBuilder (#9465) enables external parameter entities at
 # the parser-feature level only so a caller-vetted local DTD can include siblings;
 # PSTrustedLocalDtdEntityResolver (installed by that method) serves only existing
@@ -89,6 +97,39 @@ extensions:
           false,
           "getSecuredDocumentBuilderFactory",
           "(String,PSXmlSecurityOptions)",
+          "",
+          "ReturnValue",
+          "xxe",
+          "manual",
+        ]
+      - [
+          "com.percussion.xml",
+          "PSXmlDocumentBuilder",
+          false,
+          "getDocumentBuilder",
+          "(boolean)",
+          "",
+          "ReturnValue",
+          "xxe",
+          "manual",
+        ]
+      - [
+          "com.percussion.xml",
+          "PSXmlDocumentBuilder",
+          false,
+          "getDocumentBuilderFactory",
+          "(boolean)",
+          "",
+          "ReturnValue",
+          "xxe",
+          "manual",
+        ]
+      - [
+          "com.percussion.xml",
+          "PSXmlDocumentBuilder",
+          false,
+          "getDocumentBuilderFactory",
+          "()",
           "",
           "ReturnValue",
           "xxe",
