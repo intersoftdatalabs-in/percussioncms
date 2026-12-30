@@ -116,6 +116,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // in WebUI/src/main/ts with the shared Admin dialog (Escape/Cancel abort,
   // focus trapped, initial focus on Cancel) — same pattern as TaskLogsSection.
   const dialogs = useAdminDialogs("config-reset-confirm");
+  // Reset-confirm suspension (#9560 round 2): while the modal confirm is open,
+  // the document-level panel Escape handlers must stay suspended — a real
+  // Escape from the focused Cancel button bubbles document -> window, so an
+  // ungated detail handler would also close the detail panel (and, when dirty,
+  // open the native unsaved-changes confirm behind the modal).
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   // Backup history / diff panel (#9121): snapshots of the selected key's source file.
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyEntries, setHistoryEntries] = useState<ConfigurationCatalogHistoryEntry[]>([]);
@@ -1096,9 +1102,18 @@ export const ConfigurationCatalogSection: React.FC = () => {
       return;
     }
     const inspectedKey = selected.key;
-    if (
-      !(await dialogs.confirm(message(ADMIN_MSG.CONFIG_RESET_CONFIRM, [inspectedKey])))
-    ) {
+    // #9560 round 2: suspend panel Escape-dismiss for the whole confirm await
+    // (see resetConfirmOpen) so Escape only cancels the reset dialog.
+    setResetConfirmOpen(true);
+    let confirmed: boolean;
+    try {
+      confirmed = await dialogs.confirm(
+        message(ADMIN_MSG.CONFIG_RESET_CONFIRM, [inspectedKey]),
+      );
+    } finally {
+      setResetConfirmOpen(false);
+    }
+    if (!confirmed) {
       return;
     }
     const gen = inspectionGen.current;
@@ -1195,39 +1210,49 @@ export const ConfigurationCatalogSection: React.FC = () => {
     (editValue !== initialEditValue(selected) || listDraft.trim() !== "");
 
   const handleDetailEscape = useCallback(() => {
-    if (!selected || writeBusy) {
+    // #9560 round 2: the reset-confirm modal owns Escape while open.
+    if (!selected || writeBusy || resetConfirmOpen) {
       return;
     }
     if (detailDirty && !window.confirm(message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM))) {
       return;
     }
     closeDetail();
-  }, [selected, writeBusy, detailDirty, closeDetail]);
+  }, [selected, writeBusy, resetConfirmOpen, detailDirty, closeDetail]);
 
-  useEscapeDismiss(selected != null, handleDetailEscape);
+  useEscapeDismiss(selected != null && !resetConfirmOpen, handleDetailEscape);
 
   const importDirty = importText.trim() !== "" && !importSuccess;
 
   const handleImportEscape = useCallback(() => {
-    if (!importOpen || importPreviewing || importApplying) {
+    // #9560 round 2: the reset-confirm modal owns Escape while open.
+    if (!importOpen || importPreviewing || importApplying || resetConfirmOpen) {
       return;
     }
     if (importDirty && !window.confirm(message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM))) {
       return;
     }
     closeImport();
-  }, [importOpen, importPreviewing, importApplying, importDirty, closeImport]);
+  }, [
+    importOpen,
+    importPreviewing,
+    importApplying,
+    resetConfirmOpen,
+    importDirty,
+    closeImport,
+  ]);
 
-  useEscapeDismiss(importOpen, handleImportEscape);
+  useEscapeDismiss(importOpen && !resetConfirmOpen, handleImportEscape);
 
   const handleAuditEscape = useCallback(() => {
-    if (!auditOpen || auditLoading) {
+    // #9560 round 2: the reset-confirm modal owns Escape while open.
+    if (!auditOpen || auditLoading || resetConfirmOpen) {
       return;
     }
     closeAudit();
-  }, [auditOpen, auditLoading, closeAudit]);
+  }, [auditOpen, auditLoading, resetConfirmOpen, closeAudit]);
 
-  useEscapeDismiss(auditOpen, handleAuditEscape);
+  useEscapeDismiss(auditOpen && !resetConfirmOpen, handleAuditEscape);
 
   // Audit filter apply (#9215): promote the draft inputs to the applied snapshot and restart
   // pagination at offset 0 for the new filter set.
