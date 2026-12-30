@@ -149,14 +149,19 @@ public class ScimUsersResource {
   @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Get one SCIM user",
+      description =
+          "Accepts attributes/excludedAttributes (RFC 7644 section 3.9) and If-None-Match for "
+              + "conditional GET (304 Not Modified when the current ETag matches)",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "304", description = "Not Modified (If-None-Match matched)"),
         @ApiResponse(responseCode = "400", description = "Invalid attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "404", description = "User not found")
       })
   public Response getUser(
       @HeaderParam("Authorization") String authorization,
+      @HeaderParam("If-None-Match") String ifNoneMatch,
       @PathParam("id") String id,
       @QueryParam("attributes") String attributes,
       @QueryParam("excludedAttributes") String excludedAttributes) {
@@ -171,6 +176,9 @@ public class ScimUsersResource {
       // before this would make the ETag (and meta.version) depend on which attributes were
       // requested, breaking If-Match for clients that read with a projection.
       String etag = applyUserMeta(user);
+      if (ScimPreconditions.matchesIfNoneMatch(ifNoneMatch, etag)) {
+        return ScimResponses.notModified(etag);
+      }
       projection.applyToUser(user);
       Response.ResponseBuilder builder = Response.ok(user, ScimResponses.WIRE_JSON);
       if (etag != null) {
@@ -189,22 +197,32 @@ public class ScimUsersResource {
   @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Create a SCIM user",
+      description =
+          "Accepts attributes/excludedAttributes (RFC 7644 section 3.9) to project the created "
+              + "representation; the ETag is computed from the full resource",
       responses = {
         @ApiResponse(responseCode = "201", description = "Created"),
-        @ApiResponse(responseCode = "400", description = "Invalid user"),
+        @ApiResponse(responseCode = "400", description = "Invalid user or attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "409", description = "Duplicate userName")
       })
   public Response createUser(
-      @HeaderParam("Authorization") String authorization, ScimUser user) {
+      @HeaderParam("Authorization") String authorization,
+      @QueryParam("attributes") String attributes,
+      @QueryParam("excludedAttributes") String excludedAttributes,
+      ScimUser user) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       ScimTokenPrincipal principal = a.authenticate(authorization);
       a.requireScope(principal, ScimScopes.USERS_WRITE);
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimUser.SCHEMA);
       ScimUser created = a.createUser(user);
+      // Compute the ETag/meta from the full resource before projecting (#9275, #9486).
+      String etag = applyUserMeta(created);
+      projection.applyToUser(created);
       Response.ResponseBuilder builder =
           Response.status(201).entity(created).type(ScimResponses.WIRE_JSON);
-      String etag = applyUserMeta(created);
       if (etag != null) {
         builder.header("ETag", etag);
       }
@@ -226,9 +244,12 @@ public class ScimUsersResource {
   @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Replace a SCIM user",
+      description =
+          "Accepts attributes/excludedAttributes (RFC 7644 section 3.9) to project the replaced "
+              + "representation; the ETag is computed from the full resource",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
-        @ApiResponse(responseCode = "400", description = "Invalid user"),
+        @ApiResponse(responseCode = "400", description = "Invalid user or attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "404", description = "User not found"),
         @ApiResponse(responseCode = "412", description = "If-Match precondition failed")
@@ -237,12 +258,16 @@ public class ScimUsersResource {
       @HeaderParam("Authorization") String authorization,
       @HeaderParam("If-Match") String ifMatch,
       @PathParam("id") String id,
+      @QueryParam("attributes") String attributes,
+      @QueryParam("excludedAttributes") String excludedAttributes,
       ScimUser user) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       ScimTokenPrincipal principal = a.authenticate(authorization);
       a.requireScope(principal, ScimScopes.USERS_WRITE);
-      return okUser(a.replaceUser(id, user, ifMatch));
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimUser.SCHEMA);
+      return okUser(a.replaceUser(id, user, ifMatch), projection);
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -256,9 +281,12 @@ public class ScimUsersResource {
   @Produces({ScimResponses.SCIM_JSON, MediaType.APPLICATION_JSON})
   @Operation(
       summary = "Patch a SCIM user",
+      description =
+          "Accepts attributes/excludedAttributes (RFC 7644 section 3.9) to project the patched "
+              + "representation; the ETag is computed from the full resource",
       responses = {
         @ApiResponse(responseCode = "200", description = "OK"),
-        @ApiResponse(responseCode = "400", description = "Invalid patch"),
+        @ApiResponse(responseCode = "400", description = "Invalid patch or attributes"),
         @ApiResponse(responseCode = "401", description = "Bearer token required"),
         @ApiResponse(responseCode = "404", description = "User not found"),
         @ApiResponse(responseCode = "412", description = "If-Match precondition failed")
@@ -267,13 +295,17 @@ public class ScimUsersResource {
       @HeaderParam("Authorization") String authorization,
       @HeaderParam("If-Match") String ifMatch,
       @PathParam("id") String id,
+      @QueryParam("attributes") String attributes,
+      @QueryParam("excludedAttributes") String excludedAttributes,
       ScimPatchRequest body) {
     try {
       IScimProvisioningAdaptor a = requireAdaptor();
       ScimTokenPrincipal principal = a.authenticate(authorization);
       a.requireScope(principal, ScimScopes.USERS_WRITE);
+      ScimAttributeProjection projection =
+          ScimAttributeProjection.parse(attributes, excludedAttributes, ScimUser.SCHEMA);
       return okUser(
-          a.patchUser(id, body == null ? null : body.getOperations(), ifMatch));
+          a.patchUser(id, body == null ? null : body.getOperations(), ifMatch), projection);
     } catch (ScimException e) {
       return ScimResponses.error(e);
     } catch (RuntimeException e) {
@@ -309,9 +341,11 @@ public class ScimUsersResource {
     }
   }
 
-  private Response okUser(ScimUser user) {
-    Response.ResponseBuilder builder = Response.ok(user, ScimResponses.WIRE_JSON);
+  private Response okUser(ScimUser user, ScimAttributeProjection projection) {
+    // ETag/meta come from the full resource before the #9275 projection is applied.
     String etag = applyUserMeta(user);
+    projection.applyToUser(user);
+    Response.ResponseBuilder builder = Response.ok(user, ScimResponses.WIRE_JSON);
     if (etag != null) {
       builder.header("ETag", etag);
     }

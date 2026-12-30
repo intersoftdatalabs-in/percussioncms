@@ -1121,12 +1121,12 @@ Provisioning**.
 
 | Endpoint | Methods | Purpose |
 |---|---|---|
-| `/services/scim/v2/Users` | `GET` (list/filter/sort), `POST` | Create users; list with `filter`, `sortBy`, `sortOrder`, `startIndex`, `count`, and the `attributes`/`excludedAttributes` projection parameters. |
-| `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `GET` accepts the `attributes`/`excludedAttributes` projection parameters. `PATCH` supports `active`, `displayName`, `externalId`, `emails`, `groups`, `password`, and Enterprise User extension operations. |
+| `/services/scim/v2/Users` | `GET` (list/filter/sort), `POST` | Create users (`POST` also accepts the `attributes`/`excludedAttributes` projection parameters for its response); list with `filter`, `sortBy`, `sortOrder`, `startIndex`, `count`, and the `attributes`/`excludedAttributes` projection parameters. |
+| `/services/scim/v2/Users/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, fully replace, patch, and deprovision one user. `GET` accepts the `attributes`/`excludedAttributes` projection parameters and honors `If-None-Match` (`304 Not Modified`); `PUT` and `PATCH` also accept the projection parameters for their responses. `PATCH` supports `active`, `displayName`, `externalId`, `emails`, `groups`, `password`, and Enterprise User extension operations. |
 | `/services/scim/v2/Users/.search` | `POST` | RFC 7644 §3.4.3 search: a `SearchRequest` body (`filter`, `startIndex`, `count`, `sortBy`, `sortOrder`, `attributes`, `excludedAttributes`) returning the same `ListResponse` as `GET /Users`, for clients that cannot encode complex filters in a query string. |
 | `/services/scim/v2/Groups/.search` | `POST` | RFC 7644 §3.4.3 search for groups; same `SearchRequest` body and `ListResponse` semantics as `GET /Groups`. |
-| `/services/scim/v2/Groups` | `GET` (list/filter/sort), `POST` | Create groups; list with `filter`, `sortBy`, `sortOrder`, `startIndex`, `count`, and the `attributes`/`excludedAttributes` projection parameters. |
-| `/services/scim/v2/Groups/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, replace membership, patch `members`/`externalId`, and delete one group. |
+| `/services/scim/v2/Groups` | `GET` (list/filter/sort), `POST` | Create groups (`POST` also accepts the `attributes`/`excludedAttributes` projection parameters for its response); list with `filter`, `sortBy`, `sortOrder`, `startIndex`, `count`, and the `attributes`/`excludedAttributes` projection parameters. |
+| `/services/scim/v2/Groups/{id}` | `GET`, `PUT`, `PATCH`, `DELETE` | Read, replace membership, patch `members`/`externalId`, and delete one group. `GET` honors `If-None-Match` (`304 Not Modified`), and `GET`, `PUT`, and `PATCH` accept the `attributes`/`excludedAttributes` projection parameters for their response. |
 | `/services/scim/v2/Bulk` | `POST` | Run a bounded batch of `POST`/`PUT`/`PATCH`/`DELETE` operations on `/Users` and `/Groups` in one request (max 100 operations, max 1 MiB payload). |
 | `/services/scim/v2/ServiceProviderConfig` | `GET` | RFC 7644 discovery document describing the server's SCIM capabilities. |
 | `/services/scim/v2/ResourceTypes`, `/services/scim/v2/ResourceTypes/{id}` | `GET` | Discover the `User` and `Group` resource types (`/Users`, `/Groups`). The `User` resource type advertises the optional Enterprise User extension in `schemaExtensions` (`required: false`). |
@@ -1141,13 +1141,22 @@ listed below), `changePassword` supported, `etag` supported, `bulk` supported (`
 scheme. The **Admin → SSO Providers → SCIM Provisioning** panel displays the full discovery
 endpoint URLs alongside the SCIM base URL.
 
-**ETag and optimistic concurrency.** User and Group responses include a strong `ETag` header
-whose value matches `meta.version`; the version changes whenever the resource state changes
+**ETag, projection, and conditional requests.** User and Group responses include a strong `ETag`
+header whose value matches `meta.version`; the version changes whenever the resource state changes
 (email, active flag, group memberships, Enterprise User extension attributes, or group members).
-Clients can send the `ETag` value in an
-`If-Match` header on `PUT`, `PATCH`, and `DELETE`: a stale value returns `412 Precondition Failed`
-in the SCIM error schema without mutating state. `If-Match: *` matches any existing resource,
-and omitting `If-Match` performs the mutation unconditionally.
+`attributes` and `excludedAttributes` (RFC 7644 §3.9) are accepted on list and single-resource
+endpoints and on `POST`, `PUT`, and `PATCH` responses (for example
+`POST /services/scim/v2/Users?attributes=userName,emails`). The body contains only the requested
+attributes, while the `ETag` (and `meta.version` when `meta` is included) is always computed from
+the full resource before projection, so projection never changes the version a client must send
+back. Clients can send the `ETag` value in an `If-Match` header on `PUT`, `PATCH`, and `DELETE`: a
+stale value returns `412 Precondition Failed` in the SCIM error schema without mutating state.
+`If-Match: *` matches any existing resource, and omitting `If-Match` performs the mutation
+unconditionally. On `GET /Users/{id}` and `GET /Groups/{id}`, an `If-None-Match` header that
+matches the current `ETag` returns `304 Not Modified` with the current `ETag` header and an empty
+body (RFC 9110 §13.1.2); matching uses weak comparison (a `W/` prefix on either side is ignored)
+and accepts a comma-separated tag list or `*`. A missing or non-matching `If-None-Match` returns
+`200 OK` with the resource, any requested projection, and its `ETag`.
 
 **Mapping.** A SCIM user id is the CMS user name; `groups[].value` entries are CMS role names
 (groups must already exist as roles before users can reference them). Because CMS users must

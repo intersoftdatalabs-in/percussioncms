@@ -59,7 +59,7 @@ public class ScimGroupsResourceTest {
   public void unauthenticatedReturnsScim401() {
     doThrow(ScimException.unauthenticated()).when(adaptor).authenticate("Bearer bad");
 
-    Response response = resource.getGroup("Bearer bad", "Editors", null, null);
+    Response response = resource.getGroup("Bearer bad", null, "Editors", null, null);
 
     assertEquals(401, response.getStatus());
     assertTrue(response.getEntity() instanceof ScimError);
@@ -72,7 +72,7 @@ public class ScimGroupsResourceTest {
     when(adaptor.authenticate("Bearer tok")).thenReturn(reader);
     when(adaptor.getGroup("Editors")).thenReturn(group("Editors"));
 
-    Response read = resource.getGroup("Bearer tok", "Editors", null, null);
+    Response read = resource.getGroup("Bearer tok", null, "Editors", null, null);
     assertEquals(200, read.getStatus());
     verify(adaptor).requireScope(reader, ScimScopes.GROUPS_READ);
 
@@ -90,7 +90,8 @@ public class ScimGroupsResourceTest {
   public void createGroupReturns201AndDelete204() {
     when(adaptor.createGroup(any(ScimGroup.class))).thenReturn(group("Editors"));
 
-    assertEquals(201, resource.createGroup("Bearer tok", group("Editors")).getStatus());
+    assertEquals(
+        201, resource.createGroup("Bearer tok", null, null, group("Editors")).getStatus());
     assertEquals(204, resource.deleteGroup("Bearer tok", null, "Editors").getStatus());
 
     verify(adaptor).createGroup(any(ScimGroup.class));
@@ -113,7 +114,9 @@ public class ScimGroupsResourceTest {
             .getStatus());
     ScimPatchRequest patchBody = new ScimPatchRequest();
     patchBody.setOperations(List.of(op));
-    assertEquals(200, resource.patchGroup("Bearer tok", null, "Editors", patchBody).getStatus());
+    assertEquals(
+        200,
+        resource.patchGroup("Bearer tok", null, "Editors", null, null, patchBody).getStatus());
     verify(adaptor).listGroups(null, 1, 100, "displayName", "ascending");
     verify(adaptor).patchGroup("Editors", List.of(op), null);
   }
@@ -123,7 +126,7 @@ public class ScimGroupsResourceTest {
     ScimGroup editors = group("Editors");
     when(adaptor.getGroup("Editors")).thenReturn(editors);
 
-    Response response = resource.getGroup("Bearer tok", "Editors", null, null);
+    Response response = resource.getGroup("Bearer tok", null, "Editors", null, null);
 
     assertEquals(200, response.getStatus());
     String etag = response.getHeaderString("ETag");
@@ -156,7 +159,7 @@ public class ScimGroupsResourceTest {
     ScimGroup body = group("Editors");
     when(adaptor.replaceGroup("Editors", body, "\"g1\"")).thenReturn(group("Editors"));
 
-    Response ok = resource.replaceGroup("Bearer tok", "\"g1\"", "Editors", body);
+    Response ok = resource.replaceGroup("Bearer tok", "\"g1\"", "Editors", null, null, body);
     assertEquals(200, ok.getStatus());
     verify(adaptor).replaceGroup("Editors", body, "\"g1\"");
 
@@ -164,7 +167,8 @@ public class ScimGroupsResourceTest {
         .when(adaptor)
         .patchGroup(eq("Editors"), any(), eq("\"old\""));
     ScimPatchRequest patchBody = new ScimPatchRequest();
-    Response stalePatch = resource.patchGroup("Bearer tok", "\"old\"", "Editors", patchBody);
+    Response stalePatch =
+        resource.patchGroup("Bearer tok", "\"old\"", "Editors", null, null, patchBody);
     assertEquals(412, stalePatch.getStatus());
 
     doThrow(ScimException.preconditionFailed("stale")).when(adaptor).deleteGroup("Editors", "\"old\"");
@@ -208,7 +212,8 @@ public class ScimGroupsResourceTest {
     String expectedEtag = ScimEtag.forGroup(editors);
     when(adaptor.getGroup("Editors")).thenReturn(editors);
 
-    Response response = resource.getGroup("Bearer tok", "Editors", null, "members.$ref");
+    Response response =
+        resource.getGroup("Bearer tok", null, "Editors", null, "members.$ref");
 
     assertEquals(200, response.getStatus());
     assertEquals(expectedEtag, response.getHeaderString("ETag"));
@@ -222,7 +227,7 @@ public class ScimGroupsResourceTest {
 
   @Test
   public void invalidProjectionReturns400WithoutCallingAdaptor() {
-    Response response = resource.getGroup("Bearer tok", "Editors", "members..value", null);
+    Response response = resource.getGroup("Bearer tok", null, "Editors", "members..value", null);
 
     assertEquals(400, response.getStatus());
     assertEquals("invalidValue", ((ScimError) response.getEntity()).getScimType());
@@ -302,5 +307,136 @@ public class ScimGroupsResourceTest {
 
     assertEquals(400, response.getStatus());
     assertEquals("invalidValue", ((ScimError) response.getEntity()).getScimType());
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // If-None-Match conditional GET and mutation response projection (#9486)
+  // ---------------------------------------------------------------------------------------------
+
+  @Test
+  public void getGroupIfNoneMatchStrongMatchReturns304WithEtagAndNoBody() {
+    ScimGroup editors = fullGroup("Editors");
+    String etag = ScimEtag.forGroup(editors);
+    when(adaptor.getGroup("Editors")).thenReturn(editors);
+
+    Response response = resource.getGroup("Bearer tok", etag, "Editors", null, null);
+
+    assertEquals(304, response.getStatus());
+    assertEquals(etag, response.getHeaderString("ETag"));
+    assertNull(response.getEntity());
+  }
+
+  @Test
+  public void getGroupIfNoneMatchWeakListAndWildcardMatch() {
+    ScimGroup editors = fullGroup("Editors");
+    String etag = ScimEtag.forGroup(editors);
+    when(adaptor.getGroup("Editors")).thenReturn(editors);
+
+    Response weak = resource.getGroup("Bearer tok", "W/" + etag, "Editors", null, null);
+    assertEquals(304, weak.getStatus());
+    assertEquals(etag, weak.getHeaderString("ETag"));
+
+    Response list =
+        resource.getGroup(
+            "Bearer tok", "\"other\", W/" + etag + ", \"third\"", "Editors", null, null);
+    assertEquals(304, list.getStatus());
+    assertEquals(etag, list.getHeaderString("ETag"));
+
+    Response wildcard = resource.getGroup("Bearer tok", "*", "Editors", null, null);
+    assertEquals(304, wildcard.getStatus());
+    assertEquals(etag, wildcard.getHeaderString("ETag"));
+  }
+
+  @Test
+  public void getGroupIfNoneMatchMismatchReturns200WithProjectedBodyAndEtag() {
+    ScimGroup editors = fullGroup("Editors");
+    String etag = ScimEtag.forGroup(editors);
+    when(adaptor.getGroup("Editors")).thenReturn(editors);
+
+    Response response =
+        resource.getGroup("Bearer tok", "\"stale\"", "Editors", "displayName", null);
+
+    assertEquals(200, response.getStatus());
+    assertEquals(etag, response.getHeaderString("ETag"));
+    ScimGroup projected = (ScimGroup) response.getEntity();
+    assertEquals("Editors", projected.getDisplayName());
+    assertNull(projected.getExternalId());
+    assertTrue(projected.getMembers().isEmpty());
+  }
+
+  @Test
+  public void createGroupAppliesProjectionKeepingPreProjectionEtag() {
+    ScimGroup created = fullGroup("Editors");
+    String expectedEtag = ScimEtag.forGroup(created);
+    when(adaptor.createGroup(any(ScimGroup.class))).thenReturn(created);
+
+    Response response = resource.createGroup("Bearer tok", "displayName", null, group("Editors"));
+
+    assertEquals(201, response.getStatus());
+    assertEquals(expectedEtag, response.getHeaderString("ETag"));
+    ScimGroup projected = (ScimGroup) response.getEntity();
+    assertEquals("Editors", projected.getDisplayName());
+    assertNull(projected.getExternalId());
+    assertTrue(projected.getMembers().isEmpty());
+  }
+
+  @Test
+  public void replaceGroupAppliesExcludedAttributesKeepingPreProjectionEtag() {
+    ScimGroup replaced = fullGroup("Editors");
+    String expectedEtag = ScimEtag.forGroup(replaced);
+    when(adaptor.replaceGroup(eq("Editors"), any(ScimGroup.class), isNull()))
+        .thenReturn(replaced);
+
+    Response response =
+        resource.replaceGroup(
+            "Bearer tok", null, "Editors", null, "members", group("Editors"));
+
+    assertEquals(200, response.getStatus());
+    assertEquals(expectedEtag, response.getHeaderString("ETag"));
+    ScimGroup projected = (ScimGroup) response.getEntity();
+    assertEquals("Editors", projected.getDisplayName());
+    assertTrue(projected.getMembers().isEmpty());
+  }
+
+  @Test
+  public void patchGroupAppliesProjectionKeepingPreProjectionEtag() {
+    ScimGroup patched = fullGroup("Editors");
+    String expectedEtag = ScimEtag.forGroup(patched);
+    when(adaptor.patchGroup(eq("Editors"), any(), isNull())).thenReturn(patched);
+
+    Response response =
+        resource.patchGroup(
+            "Bearer tok", null, "Editors", "displayName,members.value", null, new ScimPatchRequest());
+
+    assertEquals(200, response.getStatus());
+    assertEquals(expectedEtag, response.getHeaderString("ETag"));
+    ScimGroup projected = (ScimGroup) response.getEntity();
+    assertEquals("Editors", projected.getDisplayName());
+    assertEquals("alice", projected.getMembers().get(0).getValue());
+    assertNull(projected.getMembers().get(0).getRef());
+    assertNull(projected.getMembers().get(0).getDisplay());
+  }
+
+  @Test
+  public void invalidProjectionOnGroupMutationsReturns400WithoutCallingAdaptor() {
+    Response create = resource.createGroup("Bearer tok", "displayName,", null, group("Editors"));
+    assertEquals(400, create.getStatus());
+    assertEquals("invalidValue", ((ScimError) create.getEntity()).getScimType());
+
+    Response replace =
+        resource.replaceGroup(
+            "Bearer tok", null, "Editors", null, "members..value", group("Editors"));
+    assertEquals(400, replace.getStatus());
+    assertEquals("invalidValue", ((ScimError) replace.getEntity()).getScimType());
+
+    Response patch =
+        resource.patchGroup(
+            "Bearer tok", null, "Editors", "members,", null, new ScimPatchRequest());
+    assertEquals(400, patch.getStatus());
+    assertEquals("invalidValue", ((ScimError) patch.getEntity()).getScimType());
+
+    verify(adaptor, never()).createGroup(any(ScimGroup.class));
+    verify(adaptor, never()).replaceGroup(any(), any(), any());
+    verify(adaptor, never()).patchGroup(any(), any(), any());
   }
 }
