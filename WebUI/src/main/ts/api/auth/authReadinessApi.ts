@@ -24,6 +24,7 @@ import type {
   AdminUserFactorsResponse,
   AdminUserPolicy,
   AdminUserPolicyUpdate,
+  AdminUserSsoLink,
   AuthAccountReadinessItem,
   AuthAccountReadinessSummary,
   AuthCheckStatus,
@@ -561,6 +562,105 @@ export async function updateAdminUserPolicy(
       },
     });
     return unwrapAdminUserPolicyResponse(payload);
+  } catch (err) {
+    rethrowStepUpOrForbidden(err);
+  }
+}
+
+function unwrapAdminSsoLinkArray(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) {
+    return raw;
+  }
+  const rec = asRecord(raw);
+  if (!rec) {
+    return [];
+  }
+  for (const key of [
+    "ArrayList",
+    "ssoLinks",
+    "items",
+    "links",
+    "SsoLinkedIdentity",
+    "ssoLinkedIdentity",
+  ]) {
+    const candidate = rec[key];
+    if (Array.isArray(candidate)) {
+      return candidate;
+    }
+  }
+  if (typeof rec.providerId === "string" || asRecord(rec.SsoLinkedIdentity)) {
+    return [raw];
+  }
+  return [];
+}
+
+function mapAdminUserSsoLink(rec: Record<string, unknown>): AdminUserSsoLink | null {
+  if (typeof rec.providerId !== "string" || !rec.providerId) {
+    return null;
+  }
+  if (typeof rec.subject !== "string") {
+    return null;
+  }
+  // Metadata only: any token/secret-shaped fields in a payload are deliberately dropped (#9401).
+  const type = rec.providerType;
+  return {
+    providerId: rec.providerId,
+    providerType: type === "SAML" || type === "OIDC" ? type : "",
+    subject: rec.subject,
+    linkedAtEpochMs:
+      typeof rec.linkedAtEpochMs === "number" ? rec.linkedAtEpochMs : null,
+  };
+}
+
+export function unwrapAdminUserSsoLinks(payload: unknown): AdminUserSsoLink[] {
+  const out: AdminUserSsoLink[] = [];
+  for (const raw of unwrapAdminSsoLinkArray(payload)) {
+    const rec = asRecord(raw);
+    if (!rec) continue;
+    const inner = asRecord(rec.SsoLinkedIdentity) ?? rec;
+    const mapped = mapAdminUserSsoLink(inner);
+    if (mapped) out.push(mapped);
+  }
+  return out;
+}
+
+export async function fetchAdminUserSsoLinks(
+  userName: string,
+): Promise<AdminUserSsoLink[]> {
+  const cleanUser = (userName ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  try {
+    const payload = await get<unknown>(PATHS.authAdminUserSsoLinks(cleanUser));
+    return unwrapAdminUserSsoLinks(payload);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+export async function unlinkAdminUserSsoLink(
+  userName: string,
+  providerId: string,
+  subject: string,
+): Promise<MfaActionResult> {
+  const cleanUser = (userName ?? "").trim();
+  const cleanProvider = (providerId ?? "").trim();
+  const cleanSubject = (subject ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  if (!cleanProvider) {
+    throw new Error("Provider id is required");
+  }
+  if (!cleanSubject) {
+    throw new Error("Identity subject is required");
+  }
+  try {
+    const payload = await del<unknown>(
+      PATHS.authAdminUserSsoLink(cleanUser, cleanProvider, cleanSubject),
+    );
+    return unwrapMfaActionResult(payload);
   } catch (err) {
     rethrowStepUpOrForbidden(err);
   }

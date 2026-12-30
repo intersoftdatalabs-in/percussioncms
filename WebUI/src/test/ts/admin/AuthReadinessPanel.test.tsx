@@ -41,10 +41,12 @@ vi.mock("../../../main/ts/api/auth/authReadinessApi", async () => {
     fetchAdminUserFactors: vi.fn(),
     fetchAdminUserPolicy: vi.fn(),
     updateAdminUserPolicy: vi.fn(),
+    fetchAdminUserSsoLinks: vi.fn(),
     revokeAdminUserPasskey: vi.fn(),
     resetAdminUserTotp: vi.fn(),
     revokeAdminUserTrustedDevice: vi.fn(),
     revokeAllAdminUserTrustedDevices: vi.fn(),
+    unlinkAdminUserSsoLink: vi.fn(),
   };
 });
 
@@ -138,6 +140,7 @@ describe("AuthReadinessPanel", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(api.fetchAdminUserPolicy).mockResolvedValue(defaultPolicy());
+    vi.mocked(api.fetchAdminUserSsoLinks).mockResolvedValue([]);
   });
 
   it("renders summary, infra checks, and filters account issues", async () => {
@@ -1248,4 +1251,270 @@ describe("AuthReadinessPanel", () => {
         .value,
     ).toBe("SSO_EXTERNAL_MFA");
   });
+
+
+  it("lists linked SSO accounts and force-unlinks only after inline confirmation (#9401)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const factors = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "ENROLLED",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 8,
+    };
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue(factors);
+    const linkOne = {
+      providerId: "corp",
+      providerType: "OIDC",
+      subject: "sub-123",
+      linkedAtEpochMs: 1767225600000,
+    };
+    const linkTwo = {
+      providerId: "acme",
+      providerType: "SAML",
+      subject: "name-id-456",
+      linkedAtEpochMs: 1767312000000,
+    };
+    vi.mocked(api.fetchAdminUserSsoLinks)
+      .mockResolvedValueOnce([linkOne, linkTwo])
+      .mockResolvedValueOnce([linkTwo]);
+    vi.mocked(api.unlinkAdminUserSsoLink).mockResolvedValue({
+      success: true,
+      message: "SSO account link unlinked for user alice.",
+    });
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-link-row-0")).toBeDefined();
+    });
+    expect(screen.getByTestId("auth-factor-sso-link-row-1")).toBeDefined();
+    const row0 = screen.getByTestId("auth-factor-sso-link-row-0").textContent;
+    expect(row0).toContain("corp");
+    expect(row0).toContain("OIDC");
+    expect(row0).toContain("sub-123");
+    expect(row0).toContain("2026-01-01T00:00:00.000Z");
+    expect(
+      screen.getByTestId("auth-factor-sso-link-row-1").textContent,
+    ).toContain("name-id-456");
+    expect(api.fetchAdminUserSsoLinks).toHaveBeenCalledWith("alice");
+
+    // First click only arms the inline confirmation; no DELETE yet.
+    fireEvent.click(screen.getByTestId("auth-factor-sso-link-unlink-0"));
+    expect(api.unlinkAdminUserSsoLink).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId("auth-factor-sso-link-unlink-confirm-0"),
+    ).toBeDefined();
+
+    fireEvent.click(
+      screen.getByTestId("auth-factor-sso-link-unlink-confirm-0"),
+    );
+    await waitFor(() => {
+      expect(api.unlinkAdminUserSsoLink).toHaveBeenCalledWith(
+        "alice",
+        "corp",
+        "sub-123",
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-status").textContent).toContain(
+        "SSO account link unlinked for user alice.",
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-link-row-0").textContent).toContain(
+        "name-id-456",
+      );
+    });
+    expect(screen.queryByTestId("auth-factor-sso-link-row-1")).toBeNull();
+  });
+
+  it("shows the empty SSO links state when a user has no linked accounts (#9401)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue({
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    });
+    vi.mocked(api.fetchAdminUserSsoLinks).mockResolvedValue([]);
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-links-empty")).toBeDefined();
+    });
+    expect(screen.queryByTestId("auth-factor-sso-link-row-0")).toBeNull();
+  });
+
+  it("prompts inline step-up before retrying an SSO force-unlink (#9401)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const factors = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "ENROLLED",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 8,
+    };
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue(factors);
+    const link = {
+      providerId: "corp",
+      providerType: "OIDC",
+      subject: "sub-123",
+      linkedAtEpochMs: 1767225600000,
+    };
+    vi.mocked(api.fetchAdminUserSsoLinks)
+      .mockResolvedValueOnce([link])
+      .mockResolvedValueOnce([]);
+    vi.mocked(api.unlinkAdminUserSsoLink)
+      .mockRejectedValueOnce(new StepUpRequiredError())
+      .mockResolvedValueOnce({
+        success: true,
+        message: "SSO account link unlinked for user alice.",
+      });
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({
+      userName: "admin1",
+      mfaMode: "optional",
+      mfaRequired: true,
+      totpEnabled: false,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 10,
+      canDisableTotp: false,
+      stepUpActive: false,
+      stepUpExpiresAt: null,
+    } as never);
+    vi.mocked(mfaApi.verifyMfaStepUp).mockResolvedValue({
+      verified: true,
+      expiresAtEpochMs: 1795065000000,
+      message: "Step-up verification succeeded.",
+    });
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-link-row-0")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-sso-link-unlink-0"));
+    fireEvent.click(
+      screen.getByTestId("auth-factor-sso-link-unlink-confirm-0"),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-stepup-input")).toBeDefined();
+    });
+    fireEvent.change(screen.getByTestId("auth-factor-stepup-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-stepup-submit"));
+    await waitFor(() => {
+      expect(api.unlinkAdminUserSsoLink).toHaveBeenCalledTimes(2);
+    });
+    expect(api.unlinkAdminUserSsoLink).toHaveBeenLastCalledWith(
+      "alice",
+      "corp",
+      "sub-123",
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-links-empty")).toBeDefined();
+    });
+  });
+
+  it("discards SSO link responses from a superseded inspection (#9401 review)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const factorsFor = (name: string) => ({
+      userName: name,
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    });
+    let resolveAliceLinks!: (value: Array<{
+      providerId: string;
+      providerType: string;
+      subject: string;
+      linkedAtEpochMs: number | null;
+    }>) => void;
+    const aliceLinksPromise = new Promise<
+      Array<{
+        providerId: string;
+        providerType: string;
+        subject: string;
+        linkedAtEpochMs: number | null;
+      }>
+    >((resolve) => {
+      resolveAliceLinks = resolve;
+    });
+    vi.mocked(api.fetchAdminUserFactors)
+      .mockResolvedValueOnce(factorsFor("alice"))
+      .mockResolvedValueOnce(factorsFor("bob"));
+    vi.mocked(api.fetchAdminUserSsoLinks)
+      .mockReturnValueOnce(aliceLinksPromise)
+      .mockResolvedValueOnce([
+        {
+          providerId: "acme",
+          providerType: "SAML",
+          subject: "bob-sub",
+          linkedAtEpochMs: 1767312000000,
+        },
+      ]);
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(api.fetchAdminUserSsoLinks).toHaveBeenCalledTimes(1);
+    });
+
+    // Switch targets while Alice's SSO links request is still pending.
+    fireEvent.click(screen.getByTestId("auth-account-inspect-bob"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-link-row-0").textContent).toContain(
+        "bob-sub",
+      );
+    });
+
+    // The late Alice response must not overwrite Bob's linked accounts.
+    resolveAliceLinks([
+      {
+        providerId: "corp",
+        providerType: "OIDC",
+        subject: "alice-sub",
+        linkedAtEpochMs: 1767225600000,
+      },
+    ]);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-link-row-0").textContent).toContain(
+        "bob-sub",
+      );
+    });
+    expect(
+      screen.getByTestId("auth-factor-sso-link-row-0").textContent,
+    ).not.toContain("alice-sub");
+  });
+
 });

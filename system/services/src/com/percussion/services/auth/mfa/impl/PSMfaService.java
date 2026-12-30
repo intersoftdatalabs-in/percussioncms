@@ -381,6 +381,22 @@ public class PSMfaService implements IPSMfaService {
   }
 
   @Override
+  public void requireStepUp(String userName, HttpSession session) {
+    if (StringUtils.isBlank(userName)) {
+      throw new SecurityException("Authenticated session required");
+    }
+    String cleanUser = userName.trim();
+    if (!authPolicyService.hasActiveFactor(cleanUser)) {
+      throw new IllegalStateException(
+          "Enroll an MFA factor before making this security change.");
+    }
+    if (readActiveStepUpExpiry(session) == null) {
+      throw new PSStepUpRequiredException(
+          "Recent multi-factor verification is required before making this security change.");
+    }
+  }
+
+  @Override
   public PSTotpEnrollmentStart startProfileTotpEnrollment(
       String userName, String label, HttpSession session) {
     String cleanUser = requireUserName(userName);

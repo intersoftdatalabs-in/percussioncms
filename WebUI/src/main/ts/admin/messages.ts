@@ -333,6 +333,16 @@ export const ADMIN_MSG = {
   AUTH_POLICY_UPDATED: "perc.ui.admin.authreadiness@Account policy updated.",
   AUTH_POLICY_SYSTEM_USER:
     "perc.ui.admin.authreadiness@System service accounts cannot have their account policy changed.",
+  /** Admin SSO account-link inspection/force-unlink (#9401) */
+  AUTH_FACTOR_SSO_LINKS_TITLE:
+    "perc.ui.admin.authreadiness@Linked SSO accounts",
+  AUTH_FACTOR_SSO_LINKS_DESC:
+    "perc.ui.admin.authreadiness@External identities linked to this user's account. Force-unlinking requires recent step-up verification and is written to the security audit log.",
+  AUTH_FACTOR_SSO_LINKS_EMPTY:
+    "perc.ui.admin.authreadiness@No linked SSO accounts for this user.",
+  AUTH_FACTOR_SSO_UNLINK_BTN: "perc.ui.profile.modern@Unlink",
+  AUTH_FACTOR_SSO_UNLINK_CONFIRM: "perc.ui.profile.modern@Confirm unlink",
+  AUTH_FACTOR_SSO_LINKED_AT: "perc.ui.profile.modern@Linked {0}",
 
   /** Package Manager tab & grid (#8046 / #8052) */
   TAB_PACKAGES: "perc.ui.admin@Packages",

@@ -55,6 +55,13 @@ public interface IPSMfaService {
 
   void requireStepUpIfEnrolled(String userName, HttpSession session);
 
+  /**
+   * Strict recent-step-up enforcement for high-impact administrative mutations (#9401): requires
+   * the user to have an enrolled MFA factor ({@link IllegalStateException} otherwise) and a
+   * currently active step-up verification window ({@link PSStepUpRequiredException} otherwise).
+   */
+  void requireStepUp(String userName, HttpSession session);
+
   PSTotpEnrollmentStart startProfileTotpEnrollment(
       String userName, String label, HttpSession session);
 

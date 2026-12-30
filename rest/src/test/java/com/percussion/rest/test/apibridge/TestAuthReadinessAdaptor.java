@@ -29,6 +29,7 @@ import com.percussion.rest.auth.IAuthReadinessAdaptor;
 import com.percussion.rest.auth.MfaActionResult;
 import com.percussion.rest.auth.PasskeySummary;
 import com.percussion.rest.auth.TrustedDeviceSummary;
+import com.percussion.rest.sso.SsoLinkedIdentity;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Component;
@@ -146,5 +147,22 @@ public class TestAuthReadinessAdaptor implements IAuthReadinessAdaptor {
             : "INTERACTIVE_MFA_REQUIRED";
     String cohort = request != null ? request.getMfaEnforcementCohort() : null;
     return new AdminUserPolicyResponse(target, policy, cohort, false);
+  }
+
+  @Override
+  public List<SsoLinkedIdentity> getAdminUserSsoLinks(String userName) {
+    SsoLinkedIdentity link = new SsoLinkedIdentity();
+    link.setProviderId("test-idp");
+    link.setProviderType(com.percussion.rest.sso.SsoProviderType.OIDC);
+    link.setSubject("test-subject");
+    link.setLinkedAtEpochMs(1_767_225_600_000L);
+    return List.of(link);
+  }
+
+  @Override
+  public MfaActionResult unlinkAdminUserSsoLink(
+      String userName, String providerId, String subject) {
+    return new MfaActionResult(
+        true, "Test stub SSO link unlinked for " + userName + " (" + providerId + ").");
   }
 }

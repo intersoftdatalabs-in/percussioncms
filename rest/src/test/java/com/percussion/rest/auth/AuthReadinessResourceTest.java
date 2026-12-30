@@ -22,9 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.JacksonContextResolver;
+import com.percussion.rest.sso.SsoLinkedIdentity;
+import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import jakarta.ws.rs.WebApplicationException;
 import java.time.Instant;
@@ -447,6 +450,173 @@ class AuthReadinessResourceTest {
     assertEquals(
         409,
         assertThrows(WebApplicationException.class, () -> resource.updateAdminUserPolicy("alice", req))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  void getAdminUserSsoLinksDelegatesAndMapsStatuses() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    SsoLinkedIdentity link = new SsoLinkedIdentity();
+    link.setProviderId("corp");
+    link.setProviderType(SsoProviderType.OIDC);
+    link.setSubject("sub-123");
+    link.setLinkedAtEpochMs(1_767_225_600_000L);
+    when(adaptor.getAdminUserSsoLinks("alice")).thenReturn(List.of(link));
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    List<SsoLinkedIdentity> links = resource.getAdminUserSsoLinks("alice");
+    assertEquals(1, links.size());
+    assertEquals("corp", links.get(0).getProviderId());
+    assertEquals("sub-123", links.get(0).getSubject());
+
+    when(adaptor.getAdminUserSsoLinks("empty")).thenReturn(null);
+    assertEquals(List.of(), resource.getAdminUserSsoLinks("empty"));
+
+    doThrow(new SecurityException("Admin role required"))
+        .when(adaptor)
+        .getAdminUserSsoLinks("alice");
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> resource.getAdminUserSsoLinks("alice"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("Target user not found: ghost"))
+        .when(adaptor)
+        .getAdminUserSsoLinks("ghost");
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class, () -> resource.getAdminUserSsoLinks("ghost"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("userName is required"))
+        .when(adaptor)
+        .getAdminUserSsoLinks("");
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class, () -> resource.getAdminUserSsoLinks(""))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new RuntimeException("boom")).when(adaptor).getAdminUserSsoLinks("error");
+    assertEquals(
+        500,
+        assertThrows(
+                WebApplicationException.class, () -> resource.getAdminUserSsoLinks("error"))
+            .getResponse()
+            .getStatus());
+
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> new AuthReadinessResource().getAdminUserSsoLinks("alice"))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  void unlinkAdminUserSsoLinkDelegatesAndMapsStatuses() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    MfaActionResult ok = new MfaActionResult(true, "SSO account link unlinked for user alice.");
+    when(adaptor.unlinkAdminUserSsoLink("alice", "corp", "sub-1")).thenReturn(ok);
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    assertSame(ok, resource.unlinkAdminUserSsoLink("alice", "corp", "sub-1"));
+    verify(adaptor).unlinkAdminUserSsoLink("alice", "corp", "sub-1");
+
+    // Blank/absent provider or subject is rejected before touching the adaptor.
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.unlinkAdminUserSsoLink("alice", "corp", " "))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.unlinkAdminUserSsoLink("alice", " ", "sub-1"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(adaptor)
+        .unlinkAdminUserSsoLink("alice", "corp", "sub-1");
+    assertEquals(
+        428,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.unlinkAdminUserSsoLink("alice", "corp", "sub-1"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new SecurityException("Admin role required"))
+        .when(adaptor)
+        .unlinkAdminUserSsoLink("alice", "corp", "sub-1");
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.unlinkAdminUserSsoLink("alice", "corp", "sub-1"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("SSO account link not found for target user: alice"))
+        .when(adaptor)
+        .unlinkAdminUserSsoLink("alice", "corp", "sub-1");
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.unlinkAdminUserSsoLink("alice", "corp", "sub-1"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("Invalid identity provider id"))
+        .when(adaptor)
+        .unlinkAdminUserSsoLink("alice", "corp", "sub-1");
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.unlinkAdminUserSsoLink("alice", "corp", "sub-1"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalStateException("SSO account-link service is unavailable"))
+        .when(adaptor)
+        .unlinkAdminUserSsoLink("alice", "corp", "sub-1");
+    assertEquals(
+        409,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.unlinkAdminUserSsoLink("alice", "corp", "sub-1"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new RuntimeException("boom"))
+        .when(adaptor)
+        .unlinkAdminUserSsoLink("alice", "corp", "sub-1");
+    assertEquals(
+        500,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.unlinkAdminUserSsoLink("alice", "corp", "sub-1"))
+            .getResponse()
+            .getStatus());
+
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> new AuthReadinessResource().unlinkAdminUserSsoLink("alice", "corp", "sub-1"))
             .getResponse()
             .getStatus());
   }

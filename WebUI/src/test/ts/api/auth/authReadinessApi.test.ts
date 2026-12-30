@@ -22,6 +22,7 @@ import {
   AuthReadinessForbiddenError,
   fetchAdminUserFactors,
   fetchAdminUserPolicy,
+  fetchAdminUserSsoLinks,
   fetchAuthReadinessReport,
   initiateAdminRecovery,
   resetAdminUserTotp,
@@ -30,9 +31,11 @@ import {
   revokeAllAdminUserTrustedDevices,
   sendAuthMailTest,
   StepUpRequiredError,
+  unlinkAdminUserSsoLink,
   unwrapAdminRecoveryResponse,
   unwrapAdminUserFactorsResponse,
   unwrapAdminUserPolicyResponse,
+  unwrapAdminUserSsoLinks,
   unwrapAuthMailTestResult,
   unwrapAuthReadinessReport,
   updateAdminUserPolicy,
@@ -432,5 +435,98 @@ describe("authReadinessApi", () => {
     });
     expect(unwrapped.systemServiceUser).toBe(true);
     expect(unwrapped.mfaEnforcementCohort).toBeNull();
+  });
+
+  it("unwraps admin SSO account-link metadata and drops token material (#9401)", () => {
+    const links = unwrapAdminUserSsoLinks({
+      ArrayList: [
+        {
+          SsoLinkedIdentity: {
+            providerId: "corp",
+            providerType: "OIDC",
+            subject: "sub-123",
+            linkedAtEpochMs: 1767225600000,
+            accessToken: "must-never-surface",
+            clientSecret: "must-never-surface",
+          },
+        },
+        {
+          SsoLinkedIdentity: {
+            providerId: "acme",
+            providerType: "SAML",
+            subject: "name-id-456",
+            linkedAtEpochMs: 1767312000000,
+          },
+        },
+      ],
+    });
+    expect(links).toHaveLength(2);
+    expect(links[0]).toEqual({
+      providerId: "corp",
+      providerType: "OIDC",
+      subject: "sub-123",
+      linkedAtEpochMs: 1767225600000,
+    });
+    expect(links[1].providerId).toBe("acme");
+    expect(JSON.stringify(links)).not.toContain("must-never-surface");
+
+    // Plain array shape (unwrapped response) is also accepted.
+    expect(
+      unwrapAdminUserSsoLinks([
+        {
+          providerId: "corp",
+          providerType: "weird",
+          subject: "s",
+          linkedAtEpochMs: "not-a-number",
+        },
+      ]),
+    ).toEqual([
+      { providerId: "corp", providerType: "", subject: "s", linkedAtEpochMs: null },
+    ]);
+  });
+
+  it("fetches and force-unlinks admin SSO account links with step-up mapping (#9401)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      ArrayList: [
+        {
+          SsoLinkedIdentity: {
+            providerId: "corp",
+            providerType: "OIDC",
+            subject: "sub-123",
+            linkedAtEpochMs: 1767225600000,
+          },
+        },
+      ],
+    });
+    const links = await fetchAdminUserSsoLinks(" alice ");
+    expect(links).toHaveLength(1);
+    expect(client.get).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/sso-links"),
+    );
+
+    vi.mocked(client.del).mockResolvedValue({
+      MfaActionResult: {
+        success: true,
+        message: "SSO account link unlinked for user alice.",
+      },
+    });
+    const result = await unlinkAdminUserSsoLink(" alice ", " corp ", " sub-123 ");
+    expect(result.success).toBe(true);
+    const deleteUrl = vi.mocked(client.del).mock.calls[0][0] as string;
+    expect(deleteUrl).toContain("/auth/admin/users/alice/sso-links/corp");
+    expect(deleteUrl).toContain("subject=sub-123");
+
+    vi.mocked(client.del).mockRejectedValueOnce({
+      status: 428,
+      statusText: "Precondition Required",
+      body: { error: "STEP_UP_REQUIRED", message: "Confirm two-step verification." },
+    });
+    await expect(
+      unlinkAdminUserSsoLink("alice", "corp", "sub-123"),
+    ).rejects.toBeInstanceOf(StepUpRequiredError);
+
+    await expect(unlinkAdminUserSsoLink("alice", " ", "sub-123")).rejects.toThrow(
+      "Provider id is required",
+    );
   });
 });
