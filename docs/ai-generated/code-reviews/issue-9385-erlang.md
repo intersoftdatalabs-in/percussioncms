@@ -46,3 +46,54 @@ Codex review unavailable (usage limit); agy fallback:
 - `[NON-BLOCKING]` [pageOverrideHistory.ts](WebUI/src/main/ts/assembly/pageOverrideHistory.ts#L254-L255): Extra blank line before `OverrideHistoryShortcutCommand`.
 
 **Verdict:** no actionable regressions.
+
+
+---
+
+## Slice 2 — `mergeWorkingPageRegions` decomposition (cycle stonemonkey-20261230T121128Z)
+
+Verify-first on current `origin/main` (`mkd-code-review analyze --pack percussion --machine-only` on the two files): `mergeWorkingPageRegions` cognitive=65/cyclomatic=25 at `pageLayoutOverrides.ts:1208` (this slice brings it and every extracted helper to <=20; file-mode after: 0 findings) and `AssemblyHost` cognitive=1218/cyclomatic=1151 at `AssemblyHost.tsx:1253` (remains tracked on #9385).
+
+### Erlang static gate (`mkd-code-review --git-base origin/main --machine-only`, sanitized)
+
+## Summary
+
+Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (machine_only_mode)
+
+## Scope
+
+- Base: origin/main
+- Head: HEAD
+- Files: 1 analyzed
+- Persona: erlang 0.1.1
+- Persona source: ~/.local/share/mkd/agents/erlang
+
+## Recommendation
+
+approve
+
+## Gate
+
+- Blocking bugs: 0
+- May commit/push: yes
+
+## Issues
+
+_No issues._
+
+### Codex review
+
+Codex unavailable — usage limit (`codex review` exit 1, "You've hit your usage limit"); agy fallback used.
+
+### LLM review (agy / gemini-helium-low)
+
+no actionable regressions
+
+Pure extraction refactor of `mergeWorkingPageRegions` in [pageLayoutOverrides.ts](WebUI/src/main/ts/assembly/pageLayoutOverrides.ts#L1208-L1422). All helper extractions preserve existing behavior:
+- `freshWidgetsById`, `uniquifyIdlessWidgetName`, `spliceFreshAssetAndScope`, `mergeWorkingWidget`, and `mergeWorkingRegion` match the prior inline logic.
+- Hoisting `freshNames` and `reservedNames` out of the `freshRegions.map(...)` loop produces identical sets without recomputing per region; `allocatedNames` remains shared across regions as before.
+- Dropping the explicit `baselineRegions != null` check in `mergeWorkingRegion` is equivalent because `baselineInspectorIndex(undefined)` yields an empty `regionByName` map.
+
+- `[NON-BLOCKING]` [pageLayoutOverrides.ts:1242](WebUI/src/main/ts/assembly/pageLayoutOverrides.ts#L1242), [pageLayoutOverrides.ts:1295](WebUI/src/main/ts/assembly/pageLayoutOverrides.ts#L1295): JSDoc uses Javadoc `{@code ...}` tags instead of TypeScript/TSDoc backticks (`` `regions` ``, `` `mergedWidget` ``).
+
+Disposition of the `[NON-BLOCKING]` JSDoc-tag nit: the file's established doc convention uses `{@code ...}` (e.g. `widgetAssetScope`, `applyBaselineInspectorFields` in the same file), so the new helper docs match surrounding style; recorded, not changed.
