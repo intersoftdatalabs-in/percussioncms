@@ -27,6 +27,8 @@ import com.percussion.services.jms.IPSQueueSender;
 import com.percussion.services.legacy.IPSCmsObjectMgr;
 import com.percussion.services.system.IPSSystemService;
 import com.percussion.services.system.impl.PSSystemService;
+import com.percussion.services.ui.IPSUiService;
+import com.percussion.services.ui.impl.PSUiService;
 import com.percussion.services.workflow.IPSWorkflowService;
 import com.percussion.utils.jdbc.IPSDatasourceManager;
 import com.percussion.utils.jdbc.PSJdbcUtils;
@@ -140,7 +142,12 @@ public class PSHermeticH2SpringTestConfig {
   }
 
   /**
-   * GUID manager that hands out deterministic, unique shared-property ids from H2 persistence.
+   * GUID manager that hands out deterministic, unique ids from H2 persistence.
+   *
+   * <p>GUIDs carry a non-zero host id (1, the internal-use range) so {@link
+   * com.percussion.services.guidmgr.data.PSGuid#longValue()} returns the full assembled value
+   * rather than only the UUID; services such as {@code PSUiService} store the full design-GUID
+   * value and compare it against {@code longValue()} (#9451).
    *
    * @return Mockito fake with a stateful {@code createGuid(PSTypeEnum)} answer
    */
@@ -152,7 +159,7 @@ public class PSHermeticH2SpringTestConfig {
         .thenAnswer(
             invocation -> {
               PSTypeEnum type = invocation.getArgument(0);
-              return new PSGuid(type, nextId.getAndIncrement());
+              return new PSGuid(1L, type, nextId.getAndIncrement());
             });
     return guidManager;
   }
@@ -205,6 +212,18 @@ public class PSHermeticH2SpringTestConfig {
       IPSWorkflowService workflowService,
       IPSCmsObjectMgr cmsObjectMgr) {
     return new PSSystemService(datasourceManager, guidManager, workflowService, cmsObjectMgr);
+  }
+
+  /**
+   * Real {@link PSUiService} bean wired to the hermetic entity manager and Spring transactions
+   * (the production bean id {@code sys_uiService}); restores the archived hierarchy-node CRUD
+   * coverage (#9451).
+   *
+   * @return transactional UI service bean
+   */
+  @Bean(name = "sys_uiService")
+  public IPSUiService uiService() {
+    return new PSUiService();
   }
 
   private static void seed(DataSource dataSource) {

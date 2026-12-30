@@ -34,10 +34,7 @@ when its hermetic replacement lands.
 | `security.loginmods.PSLoginMgrTest` | Login via backend table provider (seeded `admin1`) |
 | `sitemgr.PSSiteManagerTest` | Seeded site 301, publishing contexts and location schemes |
 | `system.PSAssignmentTypeHelperTest` | Adhoc/community assignment flows persisted via workflow/system services (pure `PSBackendRoleInfo` caching logic salvaged hermetically as `PSBackendRoleInfoTest` in `src/test/java`) |
-| `system.PSSystemServiceLocalTest` | Content-status history for seeded content 471; UI component `cmp_banner` |
-| `ui.data.PSHierarchyNodeTest` | Hierarchy-node CRUD/move/delete via UI service |
 | `utils.hibernate.PSHibernateInterceptorTest` | Filter-service + cache eviction/clear/deletion |
-| `utils.orm.PSDataCollectionHelperTest` | Temp-id-set persistence through a live Hibernate `SessionFactory` bean |
 | `workflow.PSWorkflowServiceTest` | Workflow/state/transition/role/notification CRUD and caches over seeded workflows — 2 sites (class + `testLoadWorkflowState`) |
 
 ## What #9324 restored hermetically instead (in `src/test/java`, no `@Disabled` remains)
@@ -58,3 +55,18 @@ when its hermetic replacement lands.
 - `workflow.data.PSWorkflowTest#testAll` — XML round-trip; aging transitions verified present,
   workflow `version` restored explicitly after `fromXML` because `getVersion()` is suppressed
   from XML by design (`@IPSXmlSerialization(suppress = true)`).
+
+## Restored onto the hermetic harness by #9451
+
+The following archived classes were restored hermetically on the H2/Spring harness and their
+archived copies removed:
+
+- `system.PSSystemServiceLocalTest` — content 471 status-history rows and `cmp_banner` UI component
+  property reads against seeded `CONTENTSTATUSHISTORY` / `RXSYSCOMPONENT*` tables.
+- `ui.data.PSHierarchyNodeTest` — hierarchy-node property CRUD, move, remove and recursive delete
+  through the real transactional `sys_uiService` bean over `PSX_WB_HIERARCHY_NODE*` tables (the
+  archived test never added the `grade` property it asserted; it is seeded before the first save).
+- `utils.orm.PSDataCollectionHelperTest` — temp id-set stateless inserts (including RX-11516
+  duplicates), criteria reads and HQL clearing over `PSX_TEMPIDS`.
+
+Ten archived classes remain for #9451.
