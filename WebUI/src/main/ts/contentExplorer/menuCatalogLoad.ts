@@ -363,6 +363,7 @@ const WIRED_DATA_FLOW_ACTION_NAMES = new Set([
   "purge",
   "restore",
   "publish_now",
+  "ei_publish_now",
   "create_new_item",
 ]);
 

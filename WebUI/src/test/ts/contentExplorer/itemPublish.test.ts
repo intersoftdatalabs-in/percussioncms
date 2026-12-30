@@ -32,6 +32,7 @@ import {
   describeStageBatch,
   describeTakedownBatch,
   formatTakedownConfirmBody,
+  isPublishNowActionName,
   isPublishingHistoryActionName,
   isRemoveFromStagingActionName,
   isStageActionName,
@@ -69,6 +70,19 @@ function item(overrides: Partial<PSPathItem> = {}): PSPathItem {
     ...overrides,
   };
 }
+
+describe("isPublishNowActionName", () => {
+  it("matches Publish Now and the FastForward EI alias case- and separator-blind", () => {
+    expect(isPublishNowActionName("Publish_Now")).toBe(true);
+    expect(isPublishNowActionName("publish_now")).toBe(true);
+    expect(isPublishNowActionName("publish-now")).toBe(true);
+    expect(isPublishNowActionName("EI_Publish_Now")).toBe(true);
+    expect(isPublishNowActionName("ei-publish-now")).toBe(true);
+    expect(isPublishNowActionName("Publish_Now_Extra")).toBe(false);
+    expect(isPublishNowActionName("Takedown")).toBe(false);
+    expect(isPublishNowActionName(undefined)).toBe(false);
+  });
+});
 
 describe("publishSelectedItem", () => {
   it("GETs sitemanage publish/page for a page", async () => {

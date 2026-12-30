@@ -395,6 +395,43 @@ describe("filterEnabledMenuActions", () => {
     ).toBe(true);
   });
 
+  it("hides the FastForward EI Publish Now alias until an item or folder is selected", () => {
+    const alias = leaf({ name: "EI_Publish_Now", label: "EI Publish Now" });
+    const page = {
+      id: "42",
+      name: "Home",
+      path: "/Sites/Demo/Home",
+      type: "percPage",
+      category: "page",
+      leaf: true,
+    };
+    expect(isToolbarPublishNowHidden(alias, null)).toBe(true);
+    expect(
+      isToolbarPublishNowHidden(alias, {
+        id: "1",
+        name: "Sites",
+        path: "/Sites",
+        type: "folder",
+      }),
+    ).toBe(false);
+    expect(isToolbarPublishNowHidden(alias, page)).toBe(false);
+    expect(
+      filterToolbarActions([leaf({ name: "open" }), alias], BASE, null).map(
+        (a) => a.name,
+      ),
+    ).toEqual(["open"]);
+    expect(
+      filterToolbarActions([leaf({ name: "open" }), alias], BASE, page).map(
+        (a) => a.name,
+      ),
+    ).toContain("EI_Publish_Now");
+    expect(
+      filterContextMenuActions([leaf({ name: "open" }), alias], BASE, page).map(
+        (a) => a.name,
+      ),
+    ).toContain("EI_Publish_Now");
+  });
+
   it("shows context-menu Publish Now and Stage children for a folder and a page (#4945, #6419)", () => {
     const actions: MenuAction[] = [
       leaf({ name: "open" }),

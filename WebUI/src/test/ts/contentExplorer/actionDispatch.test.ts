@@ -160,6 +160,7 @@ describe("actionDispatch", () => {
       { input: { name: "Purge" }, expected: "rest" },
       { input: { name: "Restore" }, expected: "rest" },
       { input: { name: "Publish_Now" }, expected: "rest" },
+      { input: { name: "EI_Publish_Now" }, expected: "rest" },
       { input: { name: "Take_Down" }, expected: "rest" },
       { input: { name: "Stage" }, expected: "rest" },
       { input: { name: "Remove_from_Staging" }, expected: "rest" },
@@ -1430,6 +1431,97 @@ describe("actionDispatch", () => {
     expect(confirm).toHaveBeenCalled();
     expect(onPublish).toHaveBeenCalled();
     expect(openWindow).not.toHaveBeenCalled();
+  });
+
+  it("classifies the FastForward EI Publish Now alias as rest", () => {
+    expect(
+      classifyAction(
+        action({
+          name: "EI_Publish_Now",
+          url: "../publisher/demandpublishing",
+        }),
+      ),
+    ).toBe("rest");
+  });
+
+  it("EI Publish Now confirms then publishes without legacy navigation", async () => {
+    const onPublish = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const openWindow = vi.fn();
+    const result = await dispatchAction(
+      action({
+        name: "EI_Publish_Now",
+        label: "EI Publish Now",
+        url: "../publisher/demandpublishing",
+      }),
+      { item: item(), onPublish, confirm, openWindow },
+    );
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(onPublish).toHaveBeenCalledTimes(1);
+    expect(openWindow).not.toHaveBeenCalled();
+    expect(safeNavigateMock).not.toHaveBeenCalled();
+  });
+
+  it("EI Publish Now cancel does not publish or navigate", async () => {
+    const onPublish = vi.fn();
+    const result = await dispatchAction(
+      action({
+        name: "EI_Publish_Now",
+        url: "../publisher/demandpublishing",
+      }),
+      { item: item(), onPublish, confirm: () => false },
+    );
+    expect(onPublish).not.toHaveBeenCalled();
+    expect(result.refresh).toBeUndefined();
+    expect(safeNavigateMock).not.toHaveBeenCalled();
+  });
+
+  it("EI Publish Now on a folder confirms then publishes direct children", async () => {
+    findChildren.mockResolvedValue([
+      item({ id: "42", name: "Home" }),
+      item({
+        id: "8",
+        name: "Nested",
+        path: "/Sites/Demo/Nested",
+        type: "folder",
+        leaf: false,
+      }),
+    ]);
+    vi.spyOn(global, "fetch").mockImplementation(
+      async () =>
+        new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(
+      action({
+        name: "EI_Publish_Now",
+        url: "../publisher/demandpublishing",
+      }),
+      {
+        item: item({
+          id: "7",
+          name: "News",
+          path: "/Sites/Demo/News",
+          type: "folder",
+          leaf: false,
+        }),
+        confirm,
+      },
+    );
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(findChildren).toHaveBeenCalledWith("/Sites/Demo/News");
+    expect(result.refresh).toBe(true);
+    expect(safeNavigateMock).not.toHaveBeenCalled();
+    const urls = vi
+      .mocked(global.fetch)
+      .mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("/publish/page/42"))).toBe(true);
+    expect(urls.some((url) => url.includes("/publish/page/8"))).toBe(false);
   });
 
   it("classifies Active Assembly parents and slot actions as rest", () => {
