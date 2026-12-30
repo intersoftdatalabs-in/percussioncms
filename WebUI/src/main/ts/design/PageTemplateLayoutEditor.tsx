@@ -81,9 +81,13 @@ import {
   layoutsEqual,
   locateWidget,
   MAX_REGION_COLUMN_SPAN,
+  copyWidgetToClipboard,
+  layoutWidgetShortcutAction,
   moveRegion,
   moveWidgetToRegion,
   duplicateWidget,
+  pasteWidgetFromClipboard,
+  resolveWidgetPasteRegionId,
   nestRegion,
   outdentRegion,
   previousSiblingRegionPath,
@@ -97,6 +101,7 @@ import {
   widgetsForRegion,
   type LayoutCanvasSelection,
   type LayoutHistory,
+  type WidgetClipboard,
   type RegionDropPosition,
   type RegionSplitDirection,
   type WidgetPropertyListName,
@@ -267,6 +272,17 @@ export function PageTemplateLayoutEditor({
     regionId: string;
     index: number;
   } | null>(null);
+  // True only while the focus-restore effect below programmatically focuses
+  // a region treeitem whose queued target survived the layout commit. That
+  // automatic focus must not run the treeitem's explicit-selection onFocus
+  // handler: selectRegion clears selectedWidgetId, which would close the
+  // moved widget's drawer and break the duplicate/copy shortcuts right
+  // after a keyboard move (#9543). When Delete removed the target the
+  // restore lands on a fallback region instead, and suppression is lifted
+  // (see the effect) so the fallback becomes the selection. .focus()
+  // dispatches its focus event synchronously, so the effect can bracket
+  // the call and always clear the flag afterwards.
+  const regionFocusRestoreRef = useRef(false);
   const regionTreeRef = useRef<HTMLDivElement | null>(null);
   const [history, setHistory] = useState<LayoutHistory | null>(null);
   const [selectedCanvas, setSelectedCanvas] =
@@ -279,6 +295,11 @@ export function PageTemplateLayoutEditor({
   const [themePreviewEnabled, setThemePreviewEnabled] = useState(true);
   const [selectedRegionId, setSelectedRegionId] = useState<string | null>(null);
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
+  // Internal widget clipboard (#9489): a deep-copied snapshot plus its
+  // source region (paste fallback). Cleared when a new template loads;
+  // pasting never consumes it, so Ctrl+V / Paste can repeat.
+  const [widgetClipboard, setWidgetClipboard] =
+    useState<WidgetClipboard | null>(null);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteDefinitionId, setPaletteDefinitionId] = useState("");
   // In-app dirty-back confirmation (#9126, parent #4530); replaces the last
@@ -306,6 +327,7 @@ export function PageTemplateLayoutEditor({
     setThemePreviewEnabled(true);
     setSelectedRegionId(null);
     setSelectedWidgetId(null);
+    setWidgetClipboard(null);
     setPaletteQuery("");
     setPaletteDefinitionId("");
 
@@ -336,6 +358,10 @@ export function PageTemplateLayoutEditor({
 
   const readOnly = layout?.readOnly === true;
   const disabled = busy || readOnly;
+  // While the discard confirmation is open, the focus-trapped modal owns
+  // the keyboard: background shortcuts must not mutate the layout behind
+  // it (see the shortcut effect below).
+  const confirmDialogOpen = dialogs.isOpen;
   const dirty = isLayoutDirty(layout, baseline);
   const flatRegions = useMemo(
     () => (layout ? flattenRegions(layout.rootRegion) : []),
@@ -452,6 +478,11 @@ export function PageTemplateLayoutEditor({
     setSelectedRegionId(selection.regionId);
     if (selection.kind === "widget" && selection.widgetId) {
       setSelectedWidgetId(selection.widgetId);
+    } else {
+      // A region (or id-less widget) selection must not leave a stale widget
+      // selection from another region behind (#9489): the drawer would stay
+      // open and shortcut resolution would keep targeting the old region.
+      setSelectedWidgetId(null);
     }
   }
 
@@ -505,37 +536,77 @@ export function PageTemplateLayoutEditor({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
-  // Keyboard undo/redo outside editable fields (native text undo wins inside).
+  // Keyboard undo/redo and widget duplicate/copy/paste outside editable
+  // fields (native text undo/copy/paste wins inside). Classification and the
+  // editable-target guard live in {@code layoutWidgetShortcutAction} (#9489);
+  // duplicate/copy/paste only preventDefault when they can act (a widget is
+  // selected / the clipboard resolves to a region), so bare browser
+  // bookmark/copy chords are never hijacked. The listener is fully
+  // suspended while the discard-confirmation modal is open: its Cancel
+  // button is a non-editable target, so the editable guard alone would let
+  // Ctrl+D/Ctrl+V/Ctrl+Z mutate the layout behind the modal.
   useEffect(() => {
-    if (!layout || disabled) return;
+    if (!layout || disabled || confirmDialogOpen) return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (!event.ctrlKey && !event.metaKey) return;
-      const target = event.target as HTMLElement | null;
+      const action = layoutWidgetShortcutAction(
+        event,
+        event.target as HTMLElement | null,
+      );
+      if (!action) return;
+      if (action === "undo") {
+        event.preventDefault();
+        handleUndo();
+        return;
+      }
+      if (action === "redo") {
+        event.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (action === "duplicate" || action === "copy") {
+        if (!selectedWidgetLocation) return;
+        event.preventDefault();
+        if (action === "duplicate") {
+          handleDuplicateWidget(
+            selectedWidgetLocation.regionId,
+            selectedWidgetLocation.widgetIndex,
+          );
+        } else {
+          handleCopyWidget(
+            selectedWidgetLocation.regionId,
+            selectedWidgetLocation.widgetIndex,
+          );
+        }
+        return;
+      }
+      // paste
+      if (!widgetClipboard) return;
       if (
-        target &&
-        typeof target.closest === "function" &&
-        target.closest('input, textarea, select, [contenteditable="true"]')
+        !resolveWidgetPasteRegionId(
+          layout,
+          widgetClipboard,
+          selectedWidgetLocation?.regionId ?? selectedRegionId,
+        )
       ) {
         return;
       }
-      const key = event.key.toLowerCase();
-      if (key === "z" && event.shiftKey) {
-        event.preventDefault();
-        handleRedo();
-      } else if (key === "z") {
-        event.preventDefault();
-        handleUndo();
-      } else if (key === "y") {
-        event.preventDefault();
-        handleRedo();
-      }
+      event.preventDefault();
+      handlePasteWidget();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-    // Re-subscribe when the layout/history snapshot changes so undo/redo
-    // always act on the latest present state.
+    // Re-subscribe when the layout/history/selection snapshot changes so
+    // shortcuts always act on the latest present state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layout, disabled, history]);
+  }, [
+    layout,
+    disabled,
+    confirmDialogOpen,
+    history,
+    widgetClipboard,
+    selectedWidgetLocation,
+    selectedRegionId,
+  ]);
 
   function handleAddWidget(regionId: string): void {
     const definitionId = selectedWidgetByRegion[regionId] || "";
@@ -707,8 +778,94 @@ export function PageTemplateLayoutEditor({
     );
   }
 
+  /**
+   * Copy a widget to the internal clipboard (#9489): a deep-copied snapshot
+   * (later source edits do not leak into it) plus its source region as the
+   * paste fallback. Selection stays on the source widget so the author can
+   * navigate to another region and paste there; the copy is announced via
+   * the role=status notice.
+   */
+  function handleCopyWidget(regionId: string, widgetIndex: number): void {
+    if (!layout || disabled) return;
+    const widget = widgetsForRegion(layout, regionId)[widgetIndex];
+    if (!widget) return;
+    const clipboard = copyWidgetToClipboard(layout, regionId, widgetIndex);
+    if (!clipboard) return;
+    setWidgetClipboard(clipboard);
+    setSelectedRegionId(regionId);
+    setSelectedWidgetId(widget.id ? widget.id : null);
+    setSelectedCanvas(
+      widgetCanvasSelection(
+        regionId,
+        widgetIndex,
+        widget.id ? widget.id : undefined,
+      ),
+    );
+    setNotice(
+      DESIGN_MSG.LAYOUT_WIDGET_COPIED.replace(
+        "{0}",
+        widget.name || widget.definitionId || "widget",
+      ),
+    );
+  }
+
+  /**
+   * Paste the clipboard widget (#9489) through {@code patchLayout}, so the
+   * paste is one undoable {@code LayoutHistory} step exactly like duplicate.
+   * Target resolution: the explicit {@code requestedRegionId} when given,
+   * else the selected widget's region, else the selected region, else the
+   * clipboard's source region (model fallback). The pasted copy (fresh id,
+   * uniquified name) becomes the selection and the paste is announced.
+   * Returns whether a paste actually applied so keyboard handling can decide
+   * about preventDefault.
+   */
+  function handlePasteWidget(requestedRegionId?: string): boolean {
+    if (!layout || disabled || !widgetClipboard) return false;
+    const targetRegionId = resolveWidgetPasteRegionId(
+      layout,
+      widgetClipboard,
+      requestedRegionId ??
+        selectedWidgetLocation?.regionId ??
+        selectedRegionId,
+    );
+    if (!targetRegionId) return false;
+    const next = pasteWidgetFromClipboard(
+      layout,
+      widgetClipboard,
+      targetRegionId,
+    );
+    if (next === layout) return false;
+    const pastedIndex = widgetsForRegion(next, targetRegionId).length - 1;
+    const copy = widgetsForRegion(next, targetRegionId)[pastedIndex];
+    patchLayout(() => next);
+    setSelectedRegionId(targetRegionId);
+    if (copy) {
+      setSelectedWidgetId(copy.id ? copy.id : null);
+      setSelectedCanvas(
+        widgetCanvasSelection(
+          targetRegionId,
+          pastedIndex,
+          copy.id ? copy.id : undefined,
+        ),
+      );
+    }
+    setNotice(
+      DESIGN_MSG.LAYOUT_WIDGET_PASTED.replace(
+        "{0}",
+        widgetClipboard.widget.name ||
+          widgetClipboard.widget.definitionId ||
+          "widget",
+      ).replace("{1}", targetRegionId),
+    );
+    return true;
+  }
+
   function selectRegion(regionId: string | null): void {
     setSelectedRegionId(regionId);
+    // Selecting a region replaces any widget selection (#9489): a stale
+    // selectedWidgetId would keep the properties drawer open and hijack
+    // Ctrl+V/D/C resolution (selectedWidgetLocation) back to the old region.
+    setSelectedWidgetId(null);
     setSelectedCanvas(
       regionId ? regionCanvasSelection(regionId) : null,
     );
@@ -753,7 +910,30 @@ export function PageTemplateLayoutEditor({
     );
     const element =
       byId ?? items[Math.min(target.index, items.length - 1)];
-    focusElement(element);
+    if (!element) return;
+    // Automatic focus restoration is not an explicit region selection ONLY
+    // when the queued target survived the commit: suppress the treeitem
+    // onFocus -> selectRegion side effect for this programmatic focus so
+    // any widget selection (e.g. the just-moved widget, #9543) survives
+    // the restore. When Delete removed the target, `element` is a fallback
+    // region at the clamped index: suppressing would leave it focused but
+    // unselected (the stale-selection effect clears the deleted region
+    // id), so do not suppress — onFocus selects it as on main — and also
+    // select it explicitly below rather than relying solely on the
+    // programmatic focus event being delivered.
+    const isFallbackRegion = !byId;
+    regionFocusRestoreRef.current = !isFallbackRegion;
+    try {
+      focusElement(element);
+    } finally {
+      regionFocusRestoreRef.current = false;
+    }
+    if (isFallbackRegion && element.dataset.regionId) {
+      const fallbackRegionId = element.dataset.regionId;
+      setSelectedRegionId(fallbackRegionId);
+      setSelectedWidgetId(null);
+      setSelectedCanvas(regionCanvasSelection(fallbackRegionId));
+    }
   }, [layout]);
 
   /**
@@ -1276,6 +1456,12 @@ export function PageTemplateLayoutEditor({
             onSplitRegion={handleSplitRegion}
             onRemoveRegion={handleRemoveRegion}
             onResizeRegion={handleResizeRegion}
+            onDuplicateWidget={handleDuplicateWidget}
+            onCopyWidget={handleCopyWidget}
+            onPasteWidget={(regionId) => {
+              handlePasteWidget(regionId);
+            }}
+            clipboardAvailable={widgetClipboard != null}
             hoveredRegionId={
               hoveredCanvas?.kind === "region" ? hoveredCanvas.regionId : ""
             }
@@ -1321,6 +1507,12 @@ export function PageTemplateLayoutEditor({
             >
               {DESIGN_MSG.LAYOUT_REGION_RESIZE_HINT}
             </p>
+            <p
+              data-testid="design-layout-widget-clipboard-hint"
+              style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
+            >
+              {DESIGN_MSG.LAYOUT_WIDGET_CLIPBOARD_HINT}
+            </p>
             {widgetOptions.length === 0 ? (
               <div
                 data-testid="design-layout-widget-catalog-empty"
@@ -1361,10 +1553,22 @@ export function PageTemplateLayoutEditor({
                   role="treeitem"
                   aria-level={row.depth + 1}
                   aria-selected={selectedRegionId === region.regionId}
-                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowRight Alt+ArrowLeft Alt+[ Alt+] S Delete"
+                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowRight Alt+ArrowLeft Alt+[ Alt+] S Delete Ctrl+D Ctrl+C Ctrl+V"
                   tabIndex={0}
                   data-region-id={region.regionId}
-                  onFocus={() => {
+                  onFocus={(event) => {
+                    // Only a focus on the treeitem itself selects the region.
+                    // Focus events bubble in React (focusin), so without this
+                    // guard, focusing a descendant control (region Paste
+                    // button, CSS-class input, ...) would re-select the region,
+                    // clear the widget selection, and unmount the properties
+                    // drawer mid-interaction (#9489).
+                    if (event.target !== event.currentTarget) return;
+                    // Programmatic focus restoration (post-move/mutation):
+                    // the move handler already set region + widget
+                    // selection, so re-selecting here would clear the
+                    // widget selection and close its drawer (#9543).
+                    if (regionFocusRestoreRef.current) return;
                     selectRegion(region.regionId);
                     hoverCanvas(regionSel);
                   }}
@@ -1811,6 +2015,35 @@ export function PageTemplateLayoutEditor({
                               >
                                 {DESIGN_MSG.LAYOUT_WIDGET_DUPLICATE}
                               </ActionButton>
+                              <ActionButton
+                                testId={`design-layout-widget-copy-${regionIndex}-${widgetIndex}`}
+                                ariaLabel={DESIGN_MSG.LAYOUT_WIDGET_COPY_ARIA.replace(
+                                  "{0}",
+                                  widget.name || widget.definitionId || "widget",
+                                )}
+                                disabled={disabled}
+                                onClick={() =>
+                                  handleCopyWidget(
+                                    region.regionId,
+                                    widgetIndex,
+                                  )
+                                }
+                              >
+                                {DESIGN_MSG.LAYOUT_WIDGET_COPY}
+                              </ActionButton>
+                              <ActionButton
+                                testId={`design-layout-widget-paste-${regionIndex}-${widgetIndex}`}
+                                ariaLabel={DESIGN_MSG.LAYOUT_WIDGET_PASTE_ARIA.replace(
+                                  "{0}",
+                                  region.regionId,
+                                )}
+                                disabled={disabled || !widgetClipboard}
+                                onClick={() =>
+                                  handlePasteWidget(region.regionId)
+                                }
+                              >
+                                {DESIGN_MSG.LAYOUT_WIDGET_PASTE}
+                              </ActionButton>
                             </div>
                           </div>
                           {widgetMoveTargets.length > 0 ? (
@@ -2098,6 +2331,24 @@ export function PageTemplateLayoutEditor({
                       >
                         {DESIGN_MSG.LAYOUT_WIDGET_ADD}
                       </ActionButton>
+                      {/* Stop propagation (#9489): this row sits inside the
+                          region treeitem, whose onClick calls selectRegion —
+                          without the stop, that runs after handlePasteWidget
+                          and clears the pasted widget's selection (and its
+                          properties drawer). */}
+                      <span onClick={(e) => e.stopPropagation()}>
+                        <ActionButton
+                          testId={`design-layout-widget-paste-region-${regionIndex}`}
+                          ariaLabel={DESIGN_MSG.LAYOUT_WIDGET_PASTE_ARIA.replace(
+                            "{0}",
+                            region.regionId,
+                          )}
+                          disabled={disabled || !widgetClipboard}
+                          onClick={() => handlePasteWidget(region.regionId)}
+                        >
+                          {DESIGN_MSG.LAYOUT_WIDGET_PASTE}
+                        </ActionButton>
+                      </span>
                     </div>
                   </div>
                 </div>

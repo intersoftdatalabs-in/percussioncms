@@ -384,3 +384,115 @@ describe("LayoutCanvas region resize (#9245)", () => {
     expect(onResizeRegion).not.toHaveBeenCalled();
   });
 });
+
+describe("LayoutCanvas selected-widget toolbar (#9489)", () => {
+  beforeEach(() => {
+    (window as unknown as { I18N?: { message: (k: string) => string } }).I18N = {
+      message: (key: string) => key,
+    };
+  });
+
+  function renderWithToolbar(options: {
+    selectedWidgetId?: string;
+    disabled?: boolean;
+    clipboardAvailable?: boolean;
+    withCallbacks?: boolean;
+  }) {
+    const layout = makeLayout();
+    const onDuplicate = vi.fn();
+    const onCopy = vi.fn();
+    const onPaste = vi.fn();
+    const withCallbacks = options.withCallbacks !== false;
+    return {
+      ...render(
+        <LayoutCanvas
+          layout={layout}
+          flatRegions={flattenRegions(layout.rootRegion)}
+          widgetOptions={[]}
+          selectedRegionId="content"
+          selectedWidgetId={options.selectedWidgetId ?? "957627309"}
+          disabled={options.disabled ?? false}
+          onSelectRegion={vi.fn()}
+          onSelectWidget={vi.fn()}
+          onDropRegion={vi.fn()}
+          onDropNewRegion={vi.fn()}
+          onDropWidgetDefinition={vi.fn()}
+          onDropWidgetMove={vi.fn()}
+          onSplitRegion={vi.fn()}
+          onRemoveRegion={vi.fn()}
+          onResizeRegion={vi.fn()}
+          onDuplicateWidget={withCallbacks ? onDuplicate : undefined}
+          onCopyWidget={withCallbacks ? onCopy : undefined}
+          onPasteWidget={withCallbacks ? onPaste : undefined}
+          clipboardAvailable={options.clipboardAvailable ?? false}
+        />,
+      ),
+      onDuplicate,
+      onCopy,
+      onPaste,
+    };
+  }
+
+  it("wires Duplicate, Copy, and clipboard-gated Paste on the selected widget", () => {
+    const { onDuplicate, onCopy, onPaste } = renderWithToolbar({
+      clipboardAvailable: false,
+    });
+    expect(
+      screen.getByTestId("design-layout-canvas-widget-toolbar-0"),
+    ).toBeTruthy();
+    const duplicate = screen.getByTestId(
+      "design-layout-canvas-widget-duplicate-0-1",
+    ) as HTMLButtonElement;
+    const copy = screen.getByTestId(
+      "design-layout-canvas-widget-copy-0-1",
+    ) as HTMLButtonElement;
+    const paste = screen.getByTestId(
+      "design-layout-canvas-widget-paste-0-1",
+    ) as HTMLButtonElement;
+    expect(paste.disabled).toBe(true);
+    fireEvent.click(duplicate);
+    fireEvent.click(copy);
+    fireEvent.click(paste);
+    expect(onDuplicate).toHaveBeenCalledWith("content", 1);
+    expect(onCopy).toHaveBeenCalledWith("content", 1);
+    expect(onPaste).not.toHaveBeenCalled();
+  });
+
+  it("enables Paste once a widget has been copied", () => {
+    const { onPaste } = renderWithToolbar({ clipboardAvailable: true });
+    const paste = screen.getByTestId(
+      "design-layout-canvas-widget-paste-0-1",
+    ) as HTMLButtonElement;
+    expect(paste.disabled).toBe(false);
+    fireEvent.click(paste);
+    expect(onPaste).toHaveBeenCalledWith("content");
+  });
+
+  it("omits the toolbar without callbacks or when the selection is elsewhere", () => {
+    const { unmount } = renderWithToolbar({ withCallbacks: false });
+    expect(
+      screen.queryByTestId("design-layout-canvas-widget-toolbar-0"),
+    ).toBeNull();
+    unmount();
+    renderWithToolbar({ selectedWidgetId: "missing-widget" });
+    expect(
+      screen.queryByTestId("design-layout-canvas-widget-toolbar-0"),
+    ).toBeNull();
+  });
+
+  it("disables the toolbar actions while the editor is busy or read-only", () => {
+    renderWithToolbar({ disabled: true, clipboardAvailable: true });
+    const duplicate = screen.getByTestId(
+      "design-layout-canvas-widget-duplicate-0-1",
+    ) as HTMLButtonElement;
+    const copy = screen.getByTestId(
+      "design-layout-canvas-widget-copy-0-1",
+    ) as HTMLButtonElement;
+    const paste = screen.getByTestId(
+      "design-layout-canvas-widget-paste-0-1",
+    ) as HTMLButtonElement;
+    expect(duplicate.disabled).toBe(true);
+    expect(copy.disabled).toBe(true);
+    expect(paste.disabled).toBe(true);
+  });
+});

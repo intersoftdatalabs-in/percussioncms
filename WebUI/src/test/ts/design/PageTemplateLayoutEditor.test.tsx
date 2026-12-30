@@ -296,6 +296,49 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       ),
     );
 
+    // Post-move focus restoration (#9543) must not clear the moved
+    // widget's selection: the properties drawer stays open on the moved
+    // widget in its new region, so the copy/duplicate/paste shortcuts
+    // keep acting on it instead of silently doing nothing.
+    expect(screen.getByTestId("design-layout-drawer-region").textContent).toBe(
+      "region1",
+    );
+    expect(
+      (screen.getByTestId("design-layout-drawer-name") as HTMLInputElement)
+        .value,
+    ).toBe("Hero");
+
+    fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+        DESIGN_MSG.LAYOUT_WIDGET_COPIED.replace("{0}", "Hero"),
+      );
+    });
+
+    fireEvent.keyDown(document.body, { key: "d", ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        screen.queryAllByTestId(/^design-layout-widget-def-label-2-/),
+      ).toHaveLength(2);
+    });
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_DUPLICATED.replace("{0}", "Hero"),
+    );
+
+    // Paste still resolves to the moved widget's (new) region.
+    fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        screen.queryAllByTestId(/^design-layout-widget-def-label-2-/),
+      ).toHaveLength(3);
+    });
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_PASTED.replace("{0}", "Hero").replace(
+        "{1}",
+        "region1",
+      ),
+    );
+
     const saveBtn = screen.getByTestId("design-layout-save") as HTMLButtonElement;
     expect(saveBtn.disabled).toBe(false);
     fireEvent.click(saveBtn);
@@ -363,6 +406,276 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     ]);
     expect(contentWidgets[1].id).not.toBe("957627309");
     expect(contentWidgets[1].definitionId).toBe("percWidgetOne");
+  });
+
+  it("copies and pastes a widget via its tree buttons onto undo/redo history (#9489)", async () => {
+    await openEditor();
+    const defLabels = () =>
+      screen.queryAllByTestId(/^design-layout-widget-def-label-1-/);
+    expect(defLabels()).toHaveLength(2);
+
+    const copyBtn = screen.getByTestId(
+      "design-layout-widget-copy-1-0",
+    ) as HTMLButtonElement;
+    expect(copyBtn.disabled).toBe(false);
+    expect(copyBtn.getAttribute("aria-label")).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_COPY_ARIA.replace("{0}", "Hero"),
+    );
+    fireEvent.click(copyBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+        DESIGN_MSG.LAYOUT_WIDGET_COPIED.replace("{0}", "Hero"),
+      );
+    });
+
+    const pasteBtn = screen.getByTestId(
+      "design-layout-widget-paste-1-0",
+    ) as HTMLButtonElement;
+    expect(pasteBtn.disabled).toBe(false);
+    fireEvent.click(pasteBtn);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-widget-def-label-1-2").textContent,
+      ).toContain("percWidgetOne");
+    });
+    expect(
+      (
+        screen.getByTestId(
+          "design-layout-widget-name-1-2",
+        ) as HTMLInputElement
+      ).value,
+    ).toBe("Hero 2");
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_PASTED.replace("{0}", "Hero").replace(
+        "{1}",
+        "content",
+      ),
+    );
+
+    // Paste is a single undoable LayoutHistory step.
+    fireEvent.click(screen.getByTestId("design-layout-undo"));
+    await waitFor(() => {
+      expect(defLabels()).toHaveLength(2);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-redo"));
+    await waitFor(() => {
+      expect(defLabels()).toHaveLength(3);
+    });
+  });
+
+  it("pastes a copied widget into another region from that region's Paste button (#9489)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-widget-copy-1-0"));
+    const pasteRegionBtn = screen.getByTestId(
+      "design-layout-widget-paste-region-0",
+    ) as HTMLButtonElement;
+    expect(pasteRegionBtn.disabled).toBe(false);
+    // Focusing the button bubbles focus into the region treeitem; that must
+    // not re-select the region and close the selected widget's drawer.
+    fireEvent.focus(pasteRegionBtn);
+    expect(screen.getByTestId("design-layout-drawer-region").textContent).toBe(
+      "content",
+    );
+    fireEvent.click(pasteRegionBtn);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-widget-def-label-0-0").textContent,
+      ).toContain("percWidgetOne");
+    });
+    expect(
+      (screen.getByTestId("design-layout-widget-name-0-0") as HTMLInputElement)
+        .value,
+    ).toBe("Hero 2");
+    // The pasted widget stays selected (its drawer is open) even though the
+    // click originated inside the region treeitem.
+    expect(screen.getByTestId("design-layout-drawer-region").textContent).toBe(
+      "container",
+    );
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_PASTED.replace("{0}", "Hero").replace(
+        "{1}",
+        "container",
+      ),
+    );
+    // Source region keeps its two widgets.
+    expect(
+      screen.queryAllByTestId(/^design-layout-widget-def-label-1-/),
+    ).toHaveLength(2);
+  });
+
+  it("supports Ctrl/Cmd+C, V, D shortcuts on the selected widget and guards text fields (#9489)", async () => {
+    await openEditor();
+    const contentLabels = () =>
+      screen.queryAllByTestId(/^design-layout-widget-def-label-1-/);
+    expect(contentLabels()).toHaveLength(2);
+
+    // No widget selected: copy/paste chords do nothing and stay native.
+    fireEvent.click(screen.getByTestId("design-layout-region-select-1"));
+    fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
+    expect(screen.queryByTestId("design-layout-notice")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
+    expect(contentLabels()).toHaveLength(2);
+
+    // Select Hero, copy, paste into its region, then duplicate the copy.
+    fireEvent.click(screen.getByTestId("design-layout-widget-select-1-0"));
+    fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+        DESIGN_MSG.LAYOUT_WIDGET_COPIED.replace("{0}", "Hero"),
+      );
+    });
+    fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(3);
+    });
+    fireEvent.keyDown(document.body, { key: "d", metaKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(4);
+    });
+
+    // Undo/redo still work from the chord path.
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(3);
+    });
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true, shiftKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(4);
+    });
+
+    // Inside a text field the chords keep their native meaning: no paste,
+    // no duplicate, and no layout change.
+    const nameInput = screen.getByTestId(
+      "design-layout-widget-name-1-0",
+    ) as HTMLInputElement;
+    nameInput.focus();
+    const before = contentLabels().length;
+    fireEvent.keyDown(nameInput, { key: "v", ctrlKey: true });
+    fireEvent.keyDown(nameInput, { key: "d", ctrlKey: true });
+    fireEvent.keyDown(nameInput, { key: "c", ctrlKey: true });
+    expect(contentLabels()).toHaveLength(before);
+  });
+
+  it("suspends widget shortcuts while the discard-confirmation modal is open (#9489)", async () => {
+    await openEditor();
+    const contentLabels = () =>
+      screen.queryAllByTestId(/^design-layout-widget-def-label-1-/);
+    expect(contentLabels()).toHaveLength(2);
+
+    // Select Hero, copy it (so paste can act), then duplicate once so the
+    // layout is dirty and Back opens the discard confirmation.
+    fireEvent.click(screen.getByTestId("design-layout-widget-select-1-0"));
+    fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+        DESIGN_MSG.LAYOUT_WIDGET_COPIED.replace("{0}", "Hero"),
+      );
+    });
+    fireEvent.keyDown(document.body, { key: "d", ctrlKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(3);
+    });
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+
+    // Open the discard confirmation; initial focus is on Cancel.
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    await screen.findByTestId("design-layout-confirm");
+    const cancelBtn = screen.getByTestId("design-layout-confirm-cancel");
+    expect(cancelBtn).toHaveFocus();
+
+    // While the modal is open, Ctrl+D / Ctrl+V / Ctrl+Z fired at the
+    // focused Cancel button must not mutate the layout behind the modal.
+    fireEvent.keyDown(cancelBtn, { key: "d", ctrlKey: true });
+    fireEvent.keyDown(cancelBtn, { key: "v", ctrlKey: true });
+    fireEvent.keyDown(cancelBtn, { key: "z", ctrlKey: true });
+    expect(contentLabels()).toHaveLength(3);
+    expect(screen.getByTestId("design-layout-confirm")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_DUPLICATED.replace("{0}", "Hero"),
+    );
+
+    // Cancel closes the modal and keeps the pre-modal layout untouched.
+    fireEvent.click(cancelBtn);
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-confirm")).toBeNull();
+    });
+    expect(contentLabels()).toHaveLength(3);
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+
+    // Shortcuts are live again after the modal closes.
+    fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(4);
+    });
+    fireEvent.keyDown(document.body, { key: "d", ctrlKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(5);
+    });
+  });
+
+  it("renders a selected-widget Duplicate/Copy/Paste toolbar on the canvas (#9489)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-canvas-widget-1-0"));
+    expect(
+      screen.getByTestId("design-layout-canvas-widget-toolbar-1"),
+    ).toBeTruthy();
+    const pasteBtn = screen.getByTestId(
+      "design-layout-canvas-widget-paste-1-0",
+    ) as HTMLButtonElement;
+    expect(pasteBtn.disabled).toBe(true);
+
+    fireEvent.click(screen.getByTestId("design-layout-canvas-widget-copy-1-0"));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-canvas-widget-paste-1-0",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-canvas-widget-paste-1-0"));
+    await waitFor(() => {
+      expect(
+        screen.queryAllByTestId(/^design-layout-widget-def-label-1-/),
+      ).toHaveLength(3);
+    });
+    fireEvent.click(
+      screen.getByTestId("design-layout-canvas-widget-duplicate-1-2"),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryAllByTestId(/^design-layout-widget-def-label-1-/),
+      ).toHaveLength(4);
+    });
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_DUPLICATED.replace("{0}", "Hero 2"),
+    );
+  });
+
+  it("clears a stale widget selection when a region is selected so Ctrl+V targets that region (#9489)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-widget-select-1-0"));
+    fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
+    // Select the empty container region on the canvas: widget selection and
+    // the properties drawer must clear, and paste resolves to container.
+    fireEvent.click(screen.getByTestId("design-layout-canvas-region-select-0"));
+    expect(screen.queryByTestId("design-layout-drawer")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-widget-def-label-0-0").textContent,
+      ).toContain("percWidgetOne");
+    });
+    expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+      DESIGN_MSG.LAYOUT_WIDGET_PASTED.replace("{0}", "Hero").replace(
+        "{1}",
+        "container",
+      ),
+    );
+    expect(
+      screen.queryAllByTestId(/^design-layout-widget-def-label-1-/),
+    ).toHaveLength(2);
   });
 
   it("blocks invalid layout with inline region/widget errors and preserves edits", async () => {
@@ -1060,16 +1373,53 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
     });
 
     // Delete removes content (region1 survives). Focus lands on a surviving
-    // region treeitem instead of being lost to <body>.
+    // region treeitem instead of being lost to <body>, and that fallback
+    // region becomes the selection (aria-selected), not merely the focus
+    // target (#9543).
     fireEvent.keyDown(nested(), { key: "Delete" });
     await waitFor(() => {
       expect(screen.queryByTestId("design-layout-region-2")).toBeNull();
     });
-    expect(
-      (document.activeElement as HTMLElement | null)?.dataset.regionId,
-    ).toBeTruthy();
+    await waitFor(() => {
+      const active = document.activeElement as HTMLElement | null;
+      expect(active?.dataset.regionId).toBe("region1");
+      expect(active?.getAttribute("aria-selected")).toBe("true");
+    });
     expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
       "region1",
+    );
+  });
+
+  it("selects the surviving fallback region after keyboard Delete removes the focused region (#9543)", async () => {
+    await openEditor();
+    const content = screen.getByTestId("design-layout-region-1");
+    expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+      "content",
+    );
+    content.focus();
+    await waitFor(() => {
+      expect(content.getAttribute("aria-selected")).toBe("true");
+    });
+
+    fireEvent.keyDown(content, { key: "Delete" });
+
+    // Only the container root survives. The clamped-index fallback must
+    // receive focus AND become the selected region; before the fix the
+    // suppressed restore focus left it aria-selected="false" once the
+    // stale-selection effect cleared the deleted "content" id.
+    await waitFor(() => {
+      const active = document.activeElement as HTMLElement | null;
+      expect(active?.dataset.regionId).toBe("container");
+      expect(active?.getAttribute("aria-selected")).toBe("true");
+    });
+    expect(screen.getByTestId("design-layout-region-0")).toBeTruthy();
+    expect(
+      screen
+        .getByTestId("design-layout-region-0")
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.getByTestId("design-layout-region-id-0").textContent).toBe(
+      "container",
     );
   });
 

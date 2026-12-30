@@ -84,6 +84,17 @@ export interface LayoutCanvasProps {
    * slider key press, so each resize is a single undo step.
    */
   onResizeRegion: (path: readonly number[], span: number) => void;
+  /**
+   * Selected-widget duplicate/copy/paste toolbar (#9489, extending #9370).
+   * Optional so existing canvas hosts and tests keep compiling: when no
+   * callback is supplied the toolbar does not render. The paste callback
+   * receives the selected widget's region as its target, and
+   * {@code clipboardAvailable} enables the Paste button.
+   */
+  onDuplicateWidget?: (regionId: string, widgetIndex: number) => void;
+  onCopyWidget?: (regionId: string, widgetIndex: number) => void;
+  onPasteWidget?: (regionId: string) => void;
+  clipboardAvailable?: boolean;
   /** Region id currently hovered (shared with the region tree), if any. */
   hoveredRegionId?: string;
   /** Widget id currently hovered (shared with the region tree), if any. */
@@ -153,6 +164,10 @@ export function LayoutCanvas({
   onSplitRegion,
   onRemoveRegion,
   onResizeRegion,
+  onDuplicateWidget,
+  onCopyWidget,
+  onPasteWidget,
+  clipboardAvailable = false,
   hoveredRegionId = "",
   hoveredWidgetId = "",
   onHoverRegion,
@@ -263,6 +278,24 @@ export function LayoutCanvas({
     const key = regionPathKey(path);
     const flatIndex = flatIndexByPath.get(key) ?? -1;
     const widgets = widgetsForRegion(layout, region.regionId);
+    // Selected-widget toolbar (#9489): index of the selected widget when it
+    // lives in this region, else -1. The toolbar only renders when the host
+    // wires at least one widget action callback.
+    const selectedWidgetIndex =
+      selectedWidgetId !== ""
+        ? widgets.findIndex((widget) => widget.id === selectedWidgetId)
+        : -1;
+    const selectedWidget =
+      selectedWidgetIndex >= 0 ? widgets[selectedWidgetIndex] : undefined;
+    const showWidgetToolbar = Boolean(
+      selectedWidget &&
+        (onDuplicateWidget || onCopyWidget || onPasteWidget),
+    );
+    const selectedWidgetLabel = selectedWidget
+      ? selectedWidget.name ||
+        selectedWidget.definitionId ||
+        `widget ${selectedWidgetIndex + 1}`
+      : "";
     const selected = selectedRegionId === region.regionId;
     const hovered = hoveredRegionId === region.regionId;
     const canSplit = canSplitRegion(layout, path);
@@ -578,6 +611,82 @@ export function LayoutCanvas({
               </div>
             )}
           </div>
+
+          {showWidgetToolbar && selectedWidget ? (
+            <div
+              data-testid={`design-layout-canvas-widget-toolbar-${flatIndex}`}
+              style={{
+                display: "flex",
+                gap: 6,
+                flexWrap: "wrap",
+                marginTop: 8,
+              }}
+            >
+              {onDuplicateWidget ? (
+                <button
+                  type="button"
+                  data-testid={`design-layout-canvas-widget-duplicate-${flatIndex}-${selectedWidgetIndex}`}
+                  aria-label={DESIGN_MSG.LAYOUT_WIDGET_DUPLICATE_ARIA.replace(
+                    "{0}",
+                    selectedWidgetLabel,
+                  )}
+                  disabled={disabled}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onDuplicateWidget(region.regionId, selectedWidgetIndex);
+                  }}
+                  style={{
+                    ...canvasButtonStyle,
+                    opacity: disabled ? 0.6 : 1,
+                  }}
+                >
+                  {DESIGN_MSG.LAYOUT_WIDGET_DUPLICATE}
+                </button>
+              ) : null}
+              {onCopyWidget ? (
+                <button
+                  type="button"
+                  data-testid={`design-layout-canvas-widget-copy-${flatIndex}-${selectedWidgetIndex}`}
+                  aria-label={DESIGN_MSG.LAYOUT_WIDGET_COPY_ARIA.replace(
+                    "{0}",
+                    selectedWidgetLabel,
+                  )}
+                  disabled={disabled}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onCopyWidget(region.regionId, selectedWidgetIndex);
+                  }}
+                  style={{
+                    ...canvasButtonStyle,
+                    opacity: disabled ? 0.6 : 1,
+                  }}
+                >
+                  {DESIGN_MSG.LAYOUT_WIDGET_COPY}
+                </button>
+              ) : null}
+              {onPasteWidget ? (
+                <button
+                  type="button"
+                  data-testid={`design-layout-canvas-widget-paste-${flatIndex}-${selectedWidgetIndex}`}
+                  aria-label={DESIGN_MSG.LAYOUT_WIDGET_PASTE_ARIA.replace(
+                    "{0}",
+                    region.regionId,
+                  )}
+                  disabled={disabled || !clipboardAvailable}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onPasteWidget(region.regionId);
+                  }}
+                  style={{
+                    ...canvasButtonStyle,
+                    opacity: disabled || !clipboardAvailable ? 0.6 : 1,
+                  }}
+                >
+                  {DESIGN_MSG.LAYOUT_WIDGET_PASTE}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           <div
             data-testid={`design-layout-canvas-children-${flatIndex}`}
