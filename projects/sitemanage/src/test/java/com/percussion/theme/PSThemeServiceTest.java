@@ -447,6 +447,32 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void mergeRegionCssHonorsDeletedRegionsEvenWhenMigratedCacheCarriesRule() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    String migrated = regionCss(cssRegion("outer", "newInner", "color", "red"));
+    Files.writeString(regionCssPath("MyTheme"), migrated);
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    Files.createDirectories(cached.getParent());
+    Files.writeString(cached, migrated);
+    var deletedList = new PSRegionCssList();
+    deletedList.setRegions(List.of(new PSRegionCSS("outer", "newInner")));
+
+    service.mergeRegionCSS("MyTheme", "tpl", deletedList);
+
+    assertFalse(
+        Files.readString(regionCssPath("MyTheme")).contains("#newInner"),
+        "deleted region styling must not survive the merge");
+    assertFalse(
+        Files.readString(cached).contains("#newInner"),
+        "deleted region styling must be removed from the temp cache too");
+  }
+
+  @Test
   void applyRegionCSSRenameRejectsStalePlanWhenThemeCssChangedSincePlanning() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     String original =

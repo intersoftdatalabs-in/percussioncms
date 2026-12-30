@@ -827,9 +827,11 @@ public class PSTemplateService implements IPSTemplateService {
       return;
     }
     var migrated = new ArrayList<PlannedPageMigration>();
+    var cssApplied = false;
     try {
       if (cssChanged) {
         themeService.applyRegionCSSRename(cssMigration);
+        cssApplied = true;
         log.info(
             "Migrated region CSS for theme {} after template {} region rename",
             cssMigration.getTheme(),
@@ -845,7 +847,7 @@ public class PSTemplateService implements IPSTemplateService {
             migration.renames);
       }
     } catch (Exception e) {
-      if (cssChanged) {
+      if (cssApplied) {
         restoreRegionCssQuietly(cssMigration);
       }
       compensateRegionRenameMigration(migrated, storedTemplate, siteId, e);

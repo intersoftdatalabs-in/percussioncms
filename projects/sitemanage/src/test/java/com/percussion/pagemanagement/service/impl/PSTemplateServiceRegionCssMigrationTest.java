@@ -465,7 +465,8 @@ class PSTemplateServiceRegionCssMigrationTest {
         DataServiceSaveException.class,
         () -> failingService.save(templateTree("wrapperMain", "main-body"), null, null));
 
-    verify(mockThemeService).restoreRegionCSS(migration);
+    verify(mockThemeService).applyRegionCSSRename(migration);
+    verify(mockThemeService, never()).restoreRegionCSS(any());
     var templateSaves = ArgumentCaptor.forClass(PSTemplate.class);
     verify(templateDao, times(2)).save(templateSaves.capture(), any());
     assertSame(stored, templateSaves.getAllValues().get(1));

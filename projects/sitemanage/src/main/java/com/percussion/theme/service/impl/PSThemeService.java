@@ -609,19 +609,23 @@ public class PSThemeService implements IPSThemeService {
         PSTemplate template = templateService.load(templateId);
         cssFileService.mergeFile(
             template.getRegionTree(), tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
-        // Check for deleted regions
-        for (PSRegionCSS deletedRegion : deletedRegions.getRegions()) {
-          String outerregion = deletedRegion.getOuterRegionName();
-          String region = deletedRegion.getRegionName();
-          PSRegionCSS regionCSS =
-              cssFileService.findRegionCSS(outerregion, region, tempFile.getAbsolutePath());
-          if (regionCSS == null) {
-            cssFileService.delete(outerregion, region, cssFile.getAbsolutePath());
-          }
-        }
       } else {
         // this is in unit test environment
         cssFileService.copyFile(tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
+      }
+      if (deletedRegions != null && deletedRegions.getRegions() != null) {
+        // The editor's deleted-region list is authoritative: a rename migration can carry a
+        // stale source rule under the new id in the temp cache, so drop both copies instead of
+        // letting the migrated cache rule resurrect explicitly cleared styling.
+        for (PSRegionCSS deletedRegion : deletedRegions.getRegions()) {
+          if (deletedRegion == null) {
+            continue;
+          }
+          String outerregion = deletedRegion.getOuterRegionName();
+          String region = deletedRegion.getRegionName();
+          cssFileService.delete(outerregion, region, tempFile.getAbsolutePath());
+          cssFileService.delete(outerregion, region, cssFile.getAbsolutePath());
+        }
       }
     }
   }
@@ -807,19 +811,61 @@ public class PSThemeService implements IPSThemeService {
   private void applyRegionCSSRenameLocked(PSRegionCSSMigration migration)
       throws PSDataServiceException {
     var theme = migration.getTheme();
-    if (migration.isPersistedChanged()) {
-      File cssFile = requireRegionCssFile(theme);
-      verifyRegionCssUnchanged(
-          cssFile, migration.getOriginalContent(), theme, "persisted");
-      writeRegionCssForMigration(cssFile, migration.getMigratedContent(), theme, "persisted");
-      log.info("Migrated persisted region CSS for theme '{}' after template region rename", theme);
+    var persistedApplied = false;
+    var cachedApplied = false;
+    try {
+      if (migration.isPersistedChanged()) {
+        File cssFile = requireRegionCssFile(theme);
+        verifyRegionCssUnchanged(cssFile, migration.getOriginalContent(), theme, "persisted");
+        writeRegionCssForMigration(cssFile, migration.getMigratedContent(), theme, "persisted");
+        persistedApplied = true;
+        log.info(
+            "Migrated persisted region CSS for theme '{}' after template region rename", theme);
+      }
+      if (migration.isCachedChanged()) {
+        File cachedFile = requireCachedRegionCssFile(theme);
+        verifyRegionCssUnchanged(cachedFile, migration.getCachedOriginalContent(), theme, "cached");
+        writeRegionCssForMigration(
+            cachedFile, migration.getCachedMigratedContent(), theme, "cached");
+        cachedApplied = true;
+        log.info("Migrated cached region CSS for theme '{}' after template region rename", theme);
+      }
+    } catch (PSDataServiceException | RuntimeException e) {
+      restorePartiallyAppliedSides(migration, persistedApplied, cachedApplied);
+      throw e;
     }
-    if (migration.isCachedChanged()) {
-      File cachedFile = requireCachedRegionCssFile(theme);
-      verifyRegionCssUnchanged(
-          cachedFile, migration.getCachedOriginalContent(), theme, "cached");
-      writeRegionCssForMigration(cachedFile, migration.getCachedMigratedContent(), theme, "cached");
-      log.info("Migrated cached region CSS for theme '{}' after template region rename", theme);
+  }
+
+  /**
+   * Rolls back only the region CSS sides this apply invocation already wrote (for example when
+   * the persisted file was migrated and the cached file write then fails), without touching a
+   * migration another save may own.
+   */
+  private void restorePartiallyAppliedSides(
+      PSRegionCSSMigration migration, boolean persistedApplied, boolean cachedApplied) {
+    var theme = migration.getTheme();
+    if (persistedApplied) {
+      try {
+        File cssFile = requireRegionCssFile(theme);
+        cssFileService.writeContent(cssFile.getAbsolutePath(), migration.getOriginalContent());
+      } catch (PSDataServiceException e) {
+        log.error(
+            "Failed to roll back partially applied persisted region CSS for theme '{}': {}",
+            theme,
+            e.getMessage());
+      }
+    }
+    if (cachedApplied) {
+      try {
+        File cachedFile = requireCachedRegionCssFile(theme);
+        cssFileService.writeContent(
+            cachedFile.getAbsolutePath(), migration.getCachedOriginalContent());
+      } catch (PSDataServiceException e) {
+        log.error(
+            "Failed to roll back partially applied cached region CSS for theme '{}': {}",
+            theme,
+            e.getMessage());
+      }
     }
   }
 
