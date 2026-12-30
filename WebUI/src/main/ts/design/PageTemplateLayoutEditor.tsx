@@ -273,12 +273,15 @@ export function PageTemplateLayoutEditor({
     index: number;
   } | null>(null);
   // True only while the focus-restore effect below programmatically focuses
-  // a region treeitem. That automatic focus must not run the treeitem's
-  // explicit-selection onFocus handler: selectRegion clears
-  // selectedWidgetId, which would close the moved widget's drawer and
-  // break the duplicate/copy shortcuts right after a keyboard move
-  // (#9543). .focus() dispatches its focus event synchronously, so the
-  // effect can bracket the call and always clear the flag afterwards.
+  // a region treeitem whose queued target survived the layout commit. That
+  // automatic focus must not run the treeitem's explicit-selection onFocus
+  // handler: selectRegion clears selectedWidgetId, which would close the
+  // moved widget's drawer and break the duplicate/copy shortcuts right
+  // after a keyboard move (#9543). When Delete removed the target the
+  // restore lands on a fallback region instead, and suppression is lifted
+  // (see the effect) so the fallback becomes the selection. .focus()
+  // dispatches its focus event synchronously, so the effect can bracket
+  // the call and always clear the flag afterwards.
   const regionFocusRestoreRef = useRef(false);
   const regionTreeRef = useRef<HTMLDivElement | null>(null);
   const [history, setHistory] = useState<LayoutHistory | null>(null);
@@ -907,15 +910,29 @@ export function PageTemplateLayoutEditor({
     );
     const element =
       byId ?? items[Math.min(target.index, items.length - 1)];
-    // Automatic focus restoration is not an explicit region selection:
-    // suppress the treeitem onFocus -> selectRegion side effect for this
-    // programmatic focus so any widget selection (e.g. the just-moved
-    // widget, #9543) survives the restore.
-    regionFocusRestoreRef.current = true;
+    if (!element) return;
+    // Automatic focus restoration is not an explicit region selection ONLY
+    // when the queued target survived the commit: suppress the treeitem
+    // onFocus -> selectRegion side effect for this programmatic focus so
+    // any widget selection (e.g. the just-moved widget, #9543) survives
+    // the restore. When Delete removed the target, `element` is a fallback
+    // region at the clamped index: suppressing would leave it focused but
+    // unselected (the stale-selection effect clears the deleted region
+    // id), so do not suppress — onFocus selects it as on main — and also
+    // select it explicitly below rather than relying solely on the
+    // programmatic focus event being delivered.
+    const isFallbackRegion = !byId;
+    regionFocusRestoreRef.current = !isFallbackRegion;
     try {
       focusElement(element);
     } finally {
       regionFocusRestoreRef.current = false;
+    }
+    if (isFallbackRegion && element.dataset.regionId) {
+      const fallbackRegionId = element.dataset.regionId;
+      setSelectedRegionId(fallbackRegionId);
+      setSelectedWidgetId(null);
+      setSelectedCanvas(regionCanvasSelection(fallbackRegionId));
     }
   }, [layout]);
 

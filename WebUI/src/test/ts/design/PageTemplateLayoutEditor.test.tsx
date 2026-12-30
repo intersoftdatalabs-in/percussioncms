@@ -1373,16 +1373,53 @@ describe("PageTemplateLayoutEditor drag-and-drop, palette & drawer (#8964)", () 
     });
 
     // Delete removes content (region1 survives). Focus lands on a surviving
-    // region treeitem instead of being lost to <body>.
+    // region treeitem instead of being lost to <body>, and that fallback
+    // region becomes the selection (aria-selected), not merely the focus
+    // target (#9543).
     fireEvent.keyDown(nested(), { key: "Delete" });
     await waitFor(() => {
       expect(screen.queryByTestId("design-layout-region-2")).toBeNull();
     });
-    expect(
-      (document.activeElement as HTMLElement | null)?.dataset.regionId,
-    ).toBeTruthy();
+    await waitFor(() => {
+      const active = document.activeElement as HTMLElement | null;
+      expect(active?.dataset.regionId).toBe("region1");
+      expect(active?.getAttribute("aria-selected")).toBe("true");
+    });
     expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
       "region1",
+    );
+  });
+
+  it("selects the surviving fallback region after keyboard Delete removes the focused region (#9543)", async () => {
+    await openEditor();
+    const content = screen.getByTestId("design-layout-region-1");
+    expect(screen.getByTestId("design-layout-region-id-1").textContent).toBe(
+      "content",
+    );
+    content.focus();
+    await waitFor(() => {
+      expect(content.getAttribute("aria-selected")).toBe("true");
+    });
+
+    fireEvent.keyDown(content, { key: "Delete" });
+
+    // Only the container root survives. The clamped-index fallback must
+    // receive focus AND become the selected region; before the fix the
+    // suppressed restore focus left it aria-selected="false" once the
+    // stale-selection effect cleared the deleted "content" id.
+    await waitFor(() => {
+      const active = document.activeElement as HTMLElement | null;
+      expect(active?.dataset.regionId).toBe("container");
+      expect(active?.getAttribute("aria-selected")).toBe("true");
+    });
+    expect(screen.getByTestId("design-layout-region-0")).toBeTruthy();
+    expect(
+      screen
+        .getByTestId("design-layout-region-0")
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.getByTestId("design-layout-region-id-0").textContent).toBe(
+      "container",
     );
   });
 
