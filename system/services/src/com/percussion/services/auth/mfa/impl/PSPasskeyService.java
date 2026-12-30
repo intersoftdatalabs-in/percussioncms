@@ -26,6 +26,7 @@ import com.percussion.services.auth.mfa.PSPasskeySummary;
 import com.percussion.services.auth.mfa.impl.PSWebAuthnConfigResolver.PSWebAuthnRpConfig;
 import com.percussion.system.utils.PSBaseBean;
 import com.webauthn4j.WebAuthnManager;
+import com.webauthn4j.anchor.TrustAnchorRepository;
 import com.webauthn4j.converter.exception.DataConversionException;
 import com.webauthn4j.converter.util.ObjectConverter;
 import com.webauthn4j.credential.CredentialRecord;
@@ -52,10 +53,11 @@ import com.webauthn4j.verifier.attestation.statement.none.NoneAttestationStateme
 import com.webauthn4j.verifier.attestation.statement.packed.PackedAttestationStatementVerifier;
 import com.webauthn4j.verifier.attestation.statement.tpm.TPMAttestationStatementVerifier;
 import com.webauthn4j.verifier.attestation.statement.u2f.FIDOU2FAttestationStatementVerifier;
-import com.webauthn4j.verifier.attestation.trustworthiness.certpath.NullCertPathTrustworthinessVerifier;
+import com.webauthn4j.verifier.attestation.trustworthiness.certpath.DefaultCertPathTrustworthinessVerifier;
 import com.webauthn4j.verifier.attestation.trustworthiness.self.DefaultSelfAttestationTrustworthinessVerifier;
 import com.webauthn4j.verifier.exception.VerificationException;
 import java.security.SecureRandom;
+import java.security.cert.TrustAnchor;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -106,7 +108,7 @@ public class PSPasskeyService implements IPSPasskeyService {
   private final PSWebAuthnConfigResolver configResolver;
   private final ObjectConverter objectConverter;
   private final WebAuthnManager webAuthnManager;
-  private final WebAuthnManager attestationVerifyingManager;
+  private final PSWebAuthnTrustAnchorResolver trustAnchorResolver;
   private final Clock clock;
   private final SecureRandom secureRandom = new SecureRandom();
 
@@ -126,13 +128,30 @@ public class PSPasskeyService implements IPSPasskeyService {
       PSWebAuthnConfigResolver configResolver,
       ObjectConverter objectConverter,
       Clock clock) {
+    this(
+        authSecurityDao,
+        serverPropsSupplier,
+        configResolver,
+        objectConverter,
+        clock,
+        new PSWebAuthnTrustAnchorResolver(clock));
+  }
+
+  PSPasskeyService(
+      IPSAuthSecurityDao authSecurityDao,
+      Supplier<Properties> serverPropsSupplier,
+      PSWebAuthnConfigResolver configResolver,
+      ObjectConverter objectConverter,
+      Clock clock,
+      PSWebAuthnTrustAnchorResolver trustAnchorResolver) {
     this.authSecurityDao = Objects.requireNonNull(authSecurityDao, "authSecurityDao");
     this.serverPropsSupplier =
         Objects.requireNonNull(serverPropsSupplier, "serverPropsSupplier");
     this.configResolver = Objects.requireNonNull(configResolver, "configResolver");
     this.objectConverter = Objects.requireNonNull(objectConverter, "objectConverter");
+    this.trustAnchorResolver =
+        Objects.requireNonNull(trustAnchorResolver, "trustAnchorResolver");
     this.webAuthnManager = WebAuthnManager.createNonStrictWebAuthnManager(this.objectConverter);
-    this.attestationVerifyingManager = createAttestationVerifyingManager(this.objectConverter);
     this.clock = Objects.requireNonNull(clock, "clock");
   }
 
@@ -174,7 +193,8 @@ public class PSPasskeyService implements IPSPasskeyService {
 
     PSAuthLoginTx tx = consumeCeremonyTx(challengeTxId, PSAuthLoginTx.TYPE_WEBAUTHN_REG, cleanUser);
     Map<String, Object> payload = parsePayload(tx.getPayloadJson());
-    PSWebAuthnRpConfig cfg = configResolver.resolve(serverPropsSupplier.get(), requestOrigin);
+    Properties serverProps = serverPropsSupplier.get();
+    PSWebAuthnRpConfig cfg = configResolver.resolve(serverProps, requestOrigin);
     ServerProperty serverProperty = buildServerProperty(cfg, payload, tx.getChallengeB64());
 
     RegistrationParameters params =
@@ -182,7 +202,10 @@ public class PSPasskeyService implements IPSPasskeyService {
             serverProperty, SUPPORTED_PUB_KEY_PARAMS, cfg.registrationUvRequired(), true);
     RegistrationData data =
         parseAndVerifyRegistration(
-            registrationResponseJson, params, requiresAttestationVerification(cfg));
+            registrationResponseJson,
+            params,
+            requiresAttestationVerification(cfg),
+            serverProps);
 
     AttestedCredentialData attested = data.getAttestationObject().getAuthenticatorData().getAttestedCredentialData();
     enforceAttestationAndAaguidPolicy(cfg, attested, data.getAttestationObject().getFormat());
@@ -382,12 +405,63 @@ public class PSPasskeyService implements IPSPasskeyService {
   }
 
   private RegistrationData parseAndVerifyRegistration(
-      String json, RegistrationParameters params, boolean verifyAttestationStatement) {
+      String json,
+      RegistrationParameters params,
+      boolean verifyAttestationStatement,
+      Properties serverProps) {
     try {
-      WebAuthnManager manager = verifyAttestationStatement ? attestationVerifyingManager : webAuthnManager;
+      WebAuthnManager manager =
+          verifyAttestationStatement
+              ? createAttestationVerifyingManager(
+                  objectConverter,
+                  new LazyTrustAnchorRepository(
+                      () -> trustAnchorResolver.resolveRepository(serverProps)))
+              : webAuthnManager;
       return manager.verifyRegistrationResponseJSON(json, params);
     } catch (DataConversionException | VerificationException ex) {
       throw new IllegalArgumentException("Passkey registration verification failed: " + ex.getMessage(), ex);
+    } catch (IllegalStateException ex) {
+      // Trust-anchor configuration/fetch failures are fail-closed verification failures.
+      throw new IllegalArgumentException("Passkey registration verification failed: " + ex.getMessage(), ex);
+    }
+  }
+
+  /**
+   * Defers trust-anchor resolution (keystore load / MDS fetch) until WebAuthn4J actually needs
+   * certificate-chain verification, so self-attestation and other non-certificate attestations
+   * do not depend on trust-anchor infrastructure availability (#9436).
+   */
+  private static final class LazyTrustAnchorRepository implements TrustAnchorRepository {
+
+    private final Supplier<TrustAnchorRepository> supplier;
+    private volatile TrustAnchorRepository delegate;
+
+    private LazyTrustAnchorRepository(Supplier<TrustAnchorRepository> supplier) {
+      this.supplier = Objects.requireNonNull(supplier, "supplier");
+    }
+
+    @Override
+    public Set<TrustAnchor> find(AAGUID aaguid) {
+      return resolve().find(aaguid);
+    }
+
+    @Override
+    public Set<TrustAnchor> find(byte[] subjectKeyIdentifier) {
+      return resolve().find(subjectKeyIdentifier);
+    }
+
+    private TrustAnchorRepository resolve() {
+      TrustAnchorRepository current = delegate;
+      if (current == null) {
+        synchronized (this) {
+          current = delegate;
+          if (current == null) {
+            current = Objects.requireNonNull(supplier.get(), "trustAnchorRepository");
+            delegate = current;
+          }
+        }
+      }
+      return current;
     }
   }
 
@@ -398,12 +472,12 @@ public class PSPasskeyService implements IPSPasskeyService {
    * non-strict manager is used unchanged, preserving existing enrollment behavior.
    *
    * <p>The verifying manager installs the real statement verifiers (packed, FIDO U2F,
-   * Android Key, Apple Anonymous, TPM) so a forged attestation signature is rejected, but
-   * deliberately keeps {@link NullCertPathTrustworthinessVerifier}: no manufacturer trust
-   * anchors or FIDO Metadata Service are configured, so certificate-chain trust is not
-   * established (tracked as a follow-on residual; the AAGUID remains the
-   * authenticator-reported model identifier, now bound to a valid attestation statement
-   * signature rather than to unverified self-asserted bytes).
+   * Android Key, Apple Anonymous, TPM) and a {@link DefaultCertPathTrustworthinessVerifier}
+   * backed by the configured trust-anchor repository (#9436): certificate-based attestation
+   * chains (Basic / AttCA) must anchor to a configured manufacturer root (keystore or FIDO
+   * Metadata Service metadata), and fail closed when no usable anchor matches the attestation
+   * AAGUID. Self-attestation remains verified by the credential key via the self-attestation
+   * verifier.
    */
   private static boolean requiresAttestationVerification(PSWebAuthnRpConfig cfg) {
     return PSWebAuthnConfigResolver.ATTESTATION_DIRECT.equals(cfg.attestation())
@@ -411,7 +485,8 @@ public class PSPasskeyService implements IPSPasskeyService {
         || !cfg.blockedAaguids().isEmpty();
   }
 
-  private static WebAuthnManager createAttestationVerifyingManager(ObjectConverter converter) {
+  private static WebAuthnManager createAttestationVerifyingManager(
+      ObjectConverter converter, TrustAnchorRepository trustAnchorRepository) {
     return new WebAuthnManager(
         List.of(
             new NoneAttestationStatementVerifier(),
@@ -420,7 +495,7 @@ public class PSPasskeyService implements IPSPasskeyService {
             new AndroidKeyAttestationStatementVerifier(),
             new AppleAnonymousAttestationStatementVerifier(),
             new TPMAttestationStatementVerifier()),
-        new NullCertPathTrustworthinessVerifier(),
+        new DefaultCertPathTrustworthinessVerifier(trustAnchorRepository),
         new DefaultSelfAttestationTrustworthinessVerifier(),
         converter);
   }

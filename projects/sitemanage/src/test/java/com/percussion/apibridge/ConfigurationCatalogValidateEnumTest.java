@@ -154,6 +154,78 @@ class ConfigurationCatalogValidateEnumTest {
   }
 
   @Test
+  void webauthnTrustAnchorKeystoreTypeAcceptsJksOrPkcs12() {
+    assertValid("auth.webauthn.trustAnchors.keystoreType", "JKS");
+    assertValid("auth.webauthn.trustAnchors.keystoreType", "pkcs12");
+    assertInvalid(
+        "auth.webauthn.trustAnchors.keystoreType", "BKS", "must be JKS or PKCS12");
+    assertInvalid(
+        "auth.webauthn.trustAnchors.keystoreType", "", "must be JKS or PKCS12");
+  }
+
+  @Test
+  void webauthnTrustAnchorMdsCacheMinutesBoundedOneToSevenDays() {
+    assertValid("auth.webauthn.trustAnchors.mdsCacheMinutes", "1");
+    assertValid("auth.webauthn.trustAnchors.mdsCacheMinutes", "1440");
+    assertValid("auth.webauthn.trustAnchors.mdsCacheMinutes", "10080");
+    assertInvalid(
+        "auth.webauthn.trustAnchors.mdsCacheMinutes",
+        "0",
+        "must be between 1 and 10080 minutes");
+    assertInvalid(
+        "auth.webauthn.trustAnchors.mdsCacheMinutes",
+        "10081",
+        "must be between 1 and 10080 minutes");
+  }
+
+  @Test
+  void webauthnTrustAnchorStringKeysAcceptEmptyAndRejectLineBreaks() {
+    for (String key :
+        new String[] {
+          "auth.webauthn.trustAnchors.keystorePath",
+          "auth.webauthn.trustAnchors.keystorePassword",
+          "auth.webauthn.trustAnchors.mdsMetadataUrl",
+          "auth.webauthn.trustAnchors.mdsRootCertificatePath"
+        }) {
+      assertValid(key, "");
+      assertInvalid(key, "value\ninjected", "must not contain line breaks");
+    }
+    assertValid(
+        "auth.webauthn.trustAnchors.keystorePath", "rxconfig/Server/trust-anchors.p12");
+    assertValid(
+        "auth.webauthn.trustAnchors.mdsMetadataUrl",
+        "https://mds.fidoalliance.org/v3/blob.jwt");
+  }
+
+  @Test
+  void webauthnTrustAnchorKeystorePasswordPreservesSpacedSecretVerbatim() {
+    // The resolver deliberately uses the keystore password verbatim
+    // (`PSWebAuthnTrustAnchorResolver`
+    // preserves `" spaced pw "` and is tested with it), so catalog validation must not trim this
+    // secret — while non-secret strings keep trim-then-validate.
+    assertEquals(
+        " spaced pw ", validate("auth.webauthn.trustAnchors.keystorePassword", " spaced pw "));
+    assertEquals(
+        " spaced pw", validate("auth.webauthn.trustAnchors.keystorePassword", " spaced pw"));
+    assertEquals(
+        "rxconfig/trust.p12",
+        validate("auth.webauthn.trustAnchors.keystorePath", " rxconfig/trust.p12 "));
+    // Line-break injection is still rejected for the verbatim secret.
+    assertInvalid(
+        "auth.webauthn.trustAnchors.keystorePassword",
+        " spaced\npw ",
+        "must not contain line breaks");
+    assertInvalid(
+        "auth.webauthn.trustAnchors.keystorePassword",
+        " spaced\rpw ",
+        "must not contain line breaks");
+    assertInvalid(
+        "auth.webauthn.trustAnchors.keystorePassword",
+        " spaced\u0000pw ",
+        "must not contain line breaks");
+  }
+
+  @Test
   void xFrameOptionsAcceptsDenyOrSameOrigin() {
     assertValid("xFrameOptions", "DENY");
     assertValid("xFrameOptions", "sameorigin");
