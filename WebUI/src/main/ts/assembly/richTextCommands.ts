@@ -733,17 +733,34 @@ function stampManagedLinkAttrs(anchor: Element, ref: RichManagedLinkRef): void {
 }
 
 /**
- * Whether a picker row plausibly denotes an image/binary asset rather
- * than a page (#9571, Codex P2): the row's type/category tokens must name
- * an image or asset. Fails closed on token-less rows so a page pick can
- * never silently become a broken {@code <img>}.
+ * Stock image-kind type tokens (mirror of the image entries in
+ * {@code contentBrowser/passesFilters.ts} ASSET_KIND_ALIASES). The server
+ * assigns the {@code ASSET} category to every non-page type (files,
+ * FastForward pages, customer types), so category alone never proves an
+ * image (#9571, Codex round-2 P2).
+ */
+const RICH_IMAGE_KIND_TOKENS = new Set([
+  "image",
+  "percimage",
+  "rffimage",
+  "rffnavimage",
+]);
+
+/**
+ * Whether a picker row denotes an image (#9571): its type token must be a
+ * known image kind, or a customer type whose name contains "image".
+ * Fails closed otherwise (pages, files, token-less rows) so a non-image
+ * pick can never silently become a broken {@code <img>}.
  */
 export function isRichImagePick(item: {
   type?: string | null;
   category?: string | null;
 }): boolean {
-  const tokens = `${item.category ?? ""} ${item.type ?? ""}`.toLowerCase();
-  return tokens.includes("image") || tokens.includes("asset");
+  const type = (item.type ?? "").trim().toLowerCase();
+  if (!type) {
+    return false;
+  }
+  return RICH_IMAGE_KIND_TOKENS.has(type) || type.includes("image");
 }
 
 /**

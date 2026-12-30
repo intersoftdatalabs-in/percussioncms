@@ -565,4 +565,50 @@ test.describe("assembly host rich-text toolbar", () => {
       assertQuiet(blocked, consoleErrors);
     },
   );
+
+  test(
+    "a delayed pick landing after Cancel fields is dropped, not applied (#9571)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const puts = await installAssemblyRoutes(page, {
+        html: { current: OLD_HTML },
+      });
+      // Slow render-link resolve: the insertion lands ~2.5s after confirm.
+      await page.route("**/pagemanagement/renderlink/preview/**", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 2_500));
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ InlineRenderLink: MANAGED_IMAGE_REF }),
+        });
+      });
+      const { body } = await openToolbar(page);
+      // Make the region dirty so Cancel has an edit to discard.
+      await page.locator('[data-testid="assembly-rich-bold"]').click();
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML))
+        .toContain("<strong>");
+      await selectLeadingWord(body);
+
+      await page.locator('[data-testid="assembly-rich-image-browse"]').click();
+      const dialog = await pickFirstAssetItem(page);
+      await dialog.locator('[data-testid="content-browser-confirm"]').click();
+
+      // Cancel while the resolve is in flight, then let it land.
+      await page.locator('[data-testid="assembly-field-cancel"]').click();
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML.trim()))
+        .toBe(OLD_HTML);
+      await page.waitForTimeout(3_500);
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML.trim()))
+        .toBe(OLD_HTML);
+      expect(
+        puts,
+        "dropped stale pick must not write",
+      ).toEqual([]);
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
 });

@@ -611,10 +611,16 @@ describe("richTextCommands", () => {
       el.remove();
     });
 
-    it("classifies image picks by type/category tokens, failing closed (Codex P2)", () => {
+    it("classifies image picks by image-kind type tokens, failing closed (Codex P2)", () => {
       expect(isRichImagePick({ category: "asset", type: "percImage" })).toBe(true);
-      expect(isRichImagePick({ category: "Asset", type: "Binary" })).toBe(true);
       expect(isRichImagePick({ type: "Image" })).toBe(true);
+      expect(isRichImagePick({ type: "rffImage" })).toBe(true);
+      expect(isRichImagePick({ type: "customHeroImage" })).toBe(true);
+      // Bare ASSET category proves nothing: the server assigns it to
+      // files, FastForward pages, and every non-page customer type.
+      expect(isRichImagePick({ category: "ASSET", type: "percFile" })).toBe(false);
+      expect(isRichImagePick({ category: "ASSET", type: "rffHome" })).toBe(false);
+      expect(isRichImagePick({ category: "asset" })).toBe(false);
       expect(isRichImagePick({ category: "page", type: "percPage" })).toBe(false);
       expect(isRichImagePick({})).toBe(false);
       expect(isRichImagePick({ type: null, category: null })).toBe(false);

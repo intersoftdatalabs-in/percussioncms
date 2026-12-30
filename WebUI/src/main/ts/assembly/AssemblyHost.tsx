@@ -2181,9 +2181,15 @@ export function AssemblyHost({
     kind: "link" | "image";
     element: HTMLElement;
     selection: Range | null;
+    /** Browse-session generation; bumped on open/cancel so a slow resolve
+     * landing after a field cancel is dropped instead of applied (#9571). */
+    gen: number;
+    /** Region markup when the picker opened; a mismatch also drops it. */
+    htmlAtOpen: string;
   } | null>(null);
   const richBrowseRef = useRef<typeof richBrowse>(null);
   richBrowseRef.current = richBrowse;
+  const richBrowseGenRef = useRef(0);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   /** Values read after the overlay is painted, before the author edits. */
   const fieldBaselineRef = useRef<Map<string, string>>(new Map());
@@ -2784,6 +2790,7 @@ export function AssemblyHost({
   /** Close the rich-text picker and restore focus + selection (#9571). */
   const closeRichBrowseRestore = useCallback((): void => {
     const pending = richBrowseRef.current;
+    richBrowseGenRef.current += 1;
     setRichBrowse(null);
     if (pending != null) {
       restoreRichSelection(pending.element, pending.selection);
@@ -2823,6 +2830,16 @@ export function AssemblyHost({
       }
       try {
         const preview = await fetchInlineRenderLink(contentId);
+        // Stale pick: the author canceled/reverted fields (generation
+        // bump) or the region markup changed while resolving — drop the
+        // insertion silently instead of resurrecting a canceled edit
+        // (#9571, Codex round-2 P2).
+        if (
+          pending.gen !== richBrowseGenRef.current ||
+          pending.element.innerHTML !== pending.htmlAtOpen
+        ) {
+          return;
+        }
         if (!pending.element.isConnected) {
           return;
         }
@@ -7341,6 +7358,9 @@ export function AssemblyHost({
   }
 
   function handleCancelFields(): void {
+    // Invalidate any in-flight rich-text browse insertion so a slow
+    // render-link resolve cannot resurrect canceled edits (#9571).
+    richBrowseGenRef.current += 1;
     if (contentId == null) {
       return;
     }
@@ -11110,7 +11130,9 @@ export function AssemblyHost({
               allowFolderSelect={false}
               enableSearch
               allowedTypes={
-                richBrowse.kind === "image" ? ["asset", "image"] : null
+                richBrowse.kind === "image"
+                  ? ["image", "percimage", "rffimage", "rffnavimage"]
+                  : null
               }
               title={message(
                 richBrowse.kind === "link"
@@ -11383,20 +11405,26 @@ export function AssemblyHost({
             onApplied={() => {
               syncSessionDraft(true);
             }}
-            onBrowseManagedLink={(selection) =>
+            onBrowseManagedLink={(selection) => {
+              richBrowseGenRef.current += 1;
               setRichBrowse({
                 kind: "link",
                 element: richField.element,
                 selection,
-              })
-            }
-            onBrowseManagedImage={(selection) =>
+                gen: richBrowseGenRef.current,
+                htmlAtOpen: richField.element.innerHTML,
+              });
+            }}
+            onBrowseManagedImage={(selection) => {
+              richBrowseGenRef.current += 1;
               setRichBrowse({
                 kind: "image",
                 element: richField.element,
                 selection,
-              })
-            }
+                gen: richBrowseGenRef.current,
+                htmlAtOpen: richField.element.innerHTML,
+              });
+            }}
           />
         ) : null}
         {errorKey ? (
