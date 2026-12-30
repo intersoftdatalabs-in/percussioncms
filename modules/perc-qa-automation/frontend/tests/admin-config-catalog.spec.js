@@ -102,7 +102,11 @@ function watchConsole(page) {
   page.on("pageerror", (err) => consoleErrors.push(String(err)));
   page.on("console", (msg) => {
     if (msg.type() === "error") {
-      consoleErrors.push(msg.text());
+      // Include the source URL so benign external resource probes (e.g. the
+      // Gravatar avatar fetch with d=404 for a user without an avatar) can be
+      // filtered by location in addition to message text.
+      const sourceUrl = msg.location()?.url;
+      consoleErrors.push(sourceUrl ? `${msg.text()} [${sourceUrl}]` : msg.text());
     }
   });
   return consoleErrors;
@@ -111,7 +115,7 @@ function watchConsole(page) {
 function assertQuietConsole(consoleErrors) {
   const serious = consoleErrors.filter(
     (t) =>
-      !/favicon|ResizeObserver|net::ERR|404 \(Not Found\)|status of 400|status of 403|status of 409/i.test(
+      !/favicon|ResizeObserver|net::ERR|gravatar\.com\/avatar|404 \(Not Found\)|status of 400|status of 403|status of 409/i.test(
         t,
       ),
   );
