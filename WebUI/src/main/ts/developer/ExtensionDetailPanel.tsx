@@ -793,6 +793,9 @@ export function ExtensionDetailPanel({
             onChange={(e) => setCategory(e.target.value)}
             autoComplete="off"
             aria-invalid={!categoryValid || undefined}
+            aria-describedby={
+              !categoryValid ? "ex-category-error ex-category-hint" : "ex-category-hint"
+            }
           />
           <datalist id="developer-ex-category-options" data-testid="developer-ex-category-options">
             {categorySuggestions.map((c) => (
@@ -801,6 +804,7 @@ export function ExtensionDetailPanel({
           </datalist>
           {!categoryValid ? (
             <span
+              id="ex-category-error"
               role="alert"
               data-testid="developer-ex-category-invalid"
               style={{ color: catalogColors.error, fontSize: "0.85rem" }}
@@ -808,7 +812,10 @@ export function ExtensionDetailPanel({
               {DEV_MSG.EX_CAT_INVALID}
             </span>
           ) : null}
-          <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
+          <span
+            id="ex-category-hint"
+            style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
+          >
             {DEV_MSG.EX_CATEGORY_HINT}
           </span>
         </div>

@@ -125,13 +125,22 @@ test.describe("Developer extension category (#9588 / SY-01)", () => {
       .locator('[data-testid="developer-ex-classname"]')
       .fill("com.percussion.generic.PSAdd");
 
-    // Invalid category blocks save before any mutate call.
-    await page.locator('[data-testid="developer-ex-category"]').fill("bad category");
+    // Invalid category blocks save before any mutate call (#9604: the input
+    // links the error + hint via aria-describedby and flags aria-invalid).
+    const categoryInput = page.locator('[data-testid="developer-ex-category"]');
+    await categoryInput.fill("bad category");
     await expect(page.locator('[data-testid="developer-ex-category-invalid"]')).toBeVisible();
+    await expect(categoryInput).toHaveAttribute("aria-invalid", "true");
+    await expect(categoryInput).toHaveAttribute(
+      "aria-describedby",
+      "ex-category-error ex-category-hint",
+    );
     await expect(page.locator('[data-testid="developer-ex-save"]')).toBeDisabled();
 
-    await page.locator('[data-testid="developer-ex-category"]').fill(category);
+    await categoryInput.fill(category);
     await expect(page.locator('[data-testid="developer-ex-category-invalid"]')).toHaveCount(0);
+    await expect(categoryInput).toHaveAttribute("aria-describedby", "ex-category-hint");
+    await expect(categoryInput).not.toHaveAttribute("aria-invalid", "true");
     const saveBtn = page.locator('[data-testid="developer-ex-save"]');
     await expect(saveBtn).toBeEnabled();
     await saveBtn.click();
@@ -176,7 +185,9 @@ test.describe("Developer extension category (#9588 / SY-01)", () => {
       ),
     });
 
-    await filter.selectOption("");
+    // Keep the category filter selected while deleting its only extension
+    // (#9604): the reload must reset the stale filter to "All" rather than
+    // stranding the select on a missing option in the empty filtered state.
     await createdRow(page, extName).click();
     await expect(page.locator('[data-testid="developer-ex-detail"]')).toBeVisible();
     await expect(page.locator('[data-testid="developer-ex-detail-loading"]')).toHaveCount(0, {
@@ -194,6 +205,20 @@ test.describe("Developer extension category (#9588 / SY-01)", () => {
       /deleted/i,
     );
     await expect(createdRow(page, extName)).toHaveCount(0);
+    // Stale-filter reset proof: the deleted category's option is gone, the
+    // select is back on "All" (""), and the unfiltered table is showing.
+    await expect(filter).toHaveValue("");
+    await expect(filter.locator(`option[value="${category}"]`)).toHaveCount(0);
+    await expect(page.locator('[data-testid="developer-ex-category-empty"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="developer-ex-table"]')).toBeVisible();
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9604-extension-category-stale-filter-reset.png",
+      ),
+    });
 
     assertConsoleClean(pageErrors, consoleErrors);
   });

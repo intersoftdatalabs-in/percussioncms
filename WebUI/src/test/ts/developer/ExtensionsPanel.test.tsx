@@ -209,6 +209,47 @@ describe("ExtensionsPanel", () => {
     expect(options).toEqual(["sys", "workflow"]);
   });
 
+  it("resets a stale category filter to All after reload drops the category (#9604)", async () => {
+    const workflowUserExt = { ...sampleUser, category: "workflow" };
+    listExtensionsMock
+      .mockResolvedValueOnce([sampleExtension, workflowUserExt])
+      .mockResolvedValue([sampleExtension]);
+    deleteExtensionMock.mockResolvedValue(undefined);
+    getExtensionDetailMock.mockResolvedValue(workflowUserExt);
+    render(<ExtensionsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-category-filter")).toBeTruthy();
+    });
+    const filter = screen.getByTestId("developer-ex-category-filter") as HTMLSelectElement;
+    fireEvent.change(filter, { target: { value: "workflow" } });
+    expect(screen.getByTestId("developer-ex-table").textContent).toContain("my_user_ext");
+    expect(screen.getByTestId("developer-ex-table").textContent).not.toContain("sys_add");
+
+    // Delete the only "workflow" extension while the filter is still selected.
+    fireEvent.click(screen.getByTestId("developer-ex-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-delete")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-delete"));
+    fireEvent.click(screen.getByTestId("developer-catalog-confirm-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-list-notice")).toBeTruthy();
+    });
+
+    // Reload dropped "workflow": filter resets to All instead of stranding
+    // the controlled select on a missing option with an empty filtered list.
+    await waitFor(() => {
+      const resetFilter = screen.getByTestId(
+        "developer-ex-category-filter",
+      ) as HTMLSelectElement;
+      expect(resetFilter.value).toBe("");
+    });
+    const resetFilter = screen.getByTestId("developer-ex-category-filter") as HTMLSelectElement;
+    expect(Array.from(resetFilter.options).map((o) => o.value)).toEqual(["", "sys"]);
+    expect(screen.queryByTestId("developer-ex-category-empty")).toBeNull();
+    expect(screen.getByTestId("developer-ex-table").textContent).toContain("sys_add");
+  });
+
   it("shows empty state when API returns no extensions", async () => {
     listExtensionsMock.mockResolvedValue([]);
     render(<ExtensionsPanel />);
