@@ -587,7 +587,8 @@ public class PSThemeService implements IPSThemeService {
     synchronized (regionCssLock(theme)) {
       File cssFile = getCachedRegionCSSFile(theme, false);
       cssFileService.save(regionCSS, cssFile.getAbsolutePath());
-      var activeDeletions = activeDeletionKeys.get(renameSessionThemeKey(theme));
+      var activeDeletions =
+          activeDeletionKeys.get(activeDeletionKey(theme, templatename));
       if (activeDeletions != null) {
         activeDeletions.remove(
             themeRuleKey(regionCSS.getOuterRegionName(), regionCSS.getRegionName()));
@@ -603,7 +604,9 @@ public class PSThemeService implements IPSThemeService {
       cssFileService.delete(outerregion, region, cssFile.getAbsolutePath());
       var sessionThemeKey = renameSessionThemeKey(theme);
       var ruleKey = themeRuleKey(outerregion, region);
-      activeDeletionKeys.computeIfAbsent(sessionThemeKey, key -> new HashSet<>()).add(ruleKey);
+      activeDeletionKeys
+          .computeIfAbsent(activeDeletionKey(theme, templatename), key -> new HashSet<>())
+          .add(ruleKey);
       var consumed = consumedDeletionKeys.get(sessionThemeKey);
       if (consumed != null) {
         consumed.remove(ruleKey);
@@ -617,12 +620,29 @@ public class PSThemeService implements IPSThemeService {
     synchronized (regionCssLock(theme)) {
       File tempFile = getCachedRegionCSSFile(theme, false);
       File cssFile = getRegionCssFile(theme);
+      var sessionThemeKey = renameSessionThemeKey(theme);
+      var activeDeletionPrefix = sessionThemeKey + "\u0000";
+      var hasActiveDeletions =
+          activeDeletionKeys.keySet().stream().anyMatch(key -> key.startsWith(activeDeletionPrefix));
+      PSTemplate template = null;
+      if (templateService != null && hasActiveDeletions) {
+        try {
+          template = templateService.load(templateId);
+        } catch (RuntimeException e) {
+          log.debug(
+              "Could not load template {} for region CSS merge: {}", templateId, e.getMessage());
+        }
+      }
+      var templateOwner =
+          template != null && !isBlank(template.getName()) ? template.getName() : templateId;
       if (templateService != null) {
         // this is in server environment; skip the lossy model reserialization when the cache
         // already matches the persisted theme CSS after a lossless rename migration
         if (!cssFileService.hasSameContent(
             tempFile.getAbsolutePath(), cssFile.getAbsolutePath())) {
-          PSTemplate template = templateService.load(templateId);
+          if (template == null) {
+            template = templateService.load(templateId);
+          }
           cssFileService.mergeFile(
               template.getRegionTree(), tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
         }
@@ -630,20 +650,20 @@ public class PSThemeService implements IPSThemeService {
         // this is in unit test environment
         cssFileService.copyFile(tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
       }
-      var sessionThemeKey = renameSessionThemeKey(theme);
       var templateKey = renameSessionTemplateKey(theme, templateId);
       var pending = composedPendingRename(templateKey);
       var consumed = consumedDeletionKeys.computeIfAbsent(sessionThemeKey, key -> new HashSet<>());
       var newlyConsumed = new HashSet<String>();
       remapAndDeleteMergedRegions(
-          effectiveDeletedRegions(sessionThemeKey, deletedRegions),
+          effectiveDeletedRegions(theme, templateOwner, deletedRegions),
           pending,
           consumed,
           newlyConsumed,
           tempFile,
           cssFile);
       consumed.addAll(newlyConsumed);
-      var active = activeDeletionKeys.get(sessionThemeKey);
+      var activeKey = activeDeletionKey(theme, templateOwner);
+      var active = activeDeletionKeys.get(activeKey);
       if (active != null) {
         active.clear();
       }
@@ -652,8 +672,8 @@ public class PSThemeService implements IPSThemeService {
   }
 
   private List<PSRegionCSS> effectiveDeletedRegions(
-      String sessionThemeKey, PSRegionCssList deletedRegions) {
-    var active = activeDeletionKeys.get(sessionThemeKey);
+      String theme, String templateOwner, PSRegionCssList deletedRegions) {
+    var active = activeDeletionKeys.get(activeDeletionKey(theme, templateOwner));
     if (active != null) {
       var effective = new ArrayList<PSRegionCSS>();
       for (var key : active) {
@@ -859,6 +879,10 @@ public class PSThemeService implements IPSThemeService {
     return renameSessionThemeKey(theme) + "\u0000" + (templateId == null ? "" : templateId);
   }
 
+  private String activeDeletionKey(String theme, String templateOwner) {
+    return renameSessionThemeKey(theme) + "\u0000" + (templateOwner == null ? "" : templateOwner);
+  }
+
   public void prepareForEditRegionCSS(String theme, String templatename)
       throws PSThemeNotFoundException {
     log.debug("prepareForEdit for '{}'", theme);
@@ -867,7 +891,7 @@ public class PSThemeService implements IPSThemeService {
       // Re-preparing the cache (for example after a layout Cancel) restores the persisted rules,
       // so client-side pending deletion entries from the discarded edit are no longer active.
       activeDeletionKeys.computeIfPresent(
-          renameSessionThemeKey(theme), (key, deletions) -> new HashSet<>());
+          activeDeletionKey(theme, templatename), (key, deletions) -> new HashSet<>());
     }
   }
 

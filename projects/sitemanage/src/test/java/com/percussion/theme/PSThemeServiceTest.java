@@ -26,7 +26,11 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import com.percussion.pagemanagement.data.PSRegionTree;
+import com.percussion.pagemanagement.data.PSTemplate;
+import com.percussion.pagemanagement.service.IPSTemplateService;
 import com.percussion.share.service.IPSDataService.DataServiceSaveException;
 import com.percussion.theme.data.PSRegionCSS;
 import com.percussion.theme.data.PSRegionCSSMigration;
@@ -757,6 +761,38 @@ class PSThemeServiceTest {
 
     assertTrue(Files.readString(regionCssPath("MyTheme")).contains("#oldInner"));
     assertTrue(Files.readString(cached).contains("#oldInner"));
+  }
+
+  @Test
+  void mergeRegionCssScopesActiveDeletionsToOwningTemplate() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("MyTheme"), regionCss(cssRegion("outer", "oldInner", "color", "red")));
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    var templateService = mock(IPSTemplateService.class);
+    var tree = mock(PSRegionTree.class);
+    when(tree.getDescendentRegions()).thenReturn(List.of());
+    var templateB = mock(PSTemplate.class);
+    when(templateB.getName()).thenReturn("tplB");
+    when(templateB.getRegionTree()).thenReturn(tree);
+    when(templateService.load("idB")).thenReturn(templateB);
+    service.setTemplateService(templateService);
+    service.deleteRegionCSS("MyTheme", "tplA", "outer", "oldInner");
+
+    service.mergeRegionCSS("MyTheme", "idB", new PSRegionCssList());
+
+    assertTrue(
+        Files.readString(regionCssPath("MyTheme")).contains("#oldInner"),
+        "saving template B must not apply template A's pending deletion");
+
+    var templateA = mock(PSTemplate.class);
+    when(templateA.getName()).thenReturn("tplA");
+    when(templateA.getRegionTree()).thenReturn(tree);
+    when(templateService.load("idA")).thenReturn(templateA);
+
+    service.mergeRegionCSS("MyTheme", "idA", new PSRegionCssList());
+
+    assertFalse(Files.readString(regionCssPath("MyTheme")).contains("#oldInner"));
   }
 
   @Test
