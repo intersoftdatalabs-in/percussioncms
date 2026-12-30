@@ -422,11 +422,17 @@ appears for that region:
 | Bold, Italic, Underline | Toggle inline emphasis on the selection |
 | Bulleted list, Numbered list | Toggle list formatting |
 | Link | Applies the typed address; only `http`, `https`, `mailto`, or a site path is accepted — anything else shows **That link address cannot be used** |
+| Browse managed link | Opens the content picker; picking a managed page or asset links the current selection to it (with its dependent-id reference) without leaving the editor |
+| Insert image | Opens the content picker; picking a managed image inserts it at the cursor/selection with its alt text and dependent-id reference |
 | Clear formatting | Removes inline formatting from the selection |
 
 The toolbar is one Tab stop with arrow-key travel; toggle buttons report
 their pressed state, **Escape** returns focus to the edited region, and
 applying a link with an empty address moves focus to the address field.
+Closing or canceling a browse picker restores focus and the text
+selection to the region; a picked item whose resolved address uses an
+unsafe scheme (`javascript:`, `data:`, …) is refused with a notice and
+leaves the region markup unchanged.
 Formatting edits the region markup in place, so the normal **Save
 fields** persists it and it is still there after reload. (The full
 TipTap toolbar with text/highlight color and bookmarks lives in the

@@ -130,6 +130,17 @@ export const ASSEMBLY_MSG = {
   RICH_LINK_PLACEHOLDER: "perc.ui.assembly@https://example.com",
   RICH_LINK_INVALID:
     "perc.ui.assembly@That link address cannot be used. Use http, https, mailto, or a site path.",
+  /**
+   * Managed page/asset browse triggers + picker titles + failure notice
+   * (#9571): the toolbar buttons open the host ContentBrowser; the titles
+   * label that picker per kind; the failure copy covers unresolvable or
+   * unsafe-scheme picks. Full 21-locale segments ship in CmsUi.tmx.
+   */
+  RICH_LINK_BROWSE: "perc.ui.assembly@Browse managed link",
+  RICH_IMAGE_BROWSE: "perc.ui.assembly@Insert image",
+  RICH_LINK_BROWSE_TITLE: "perc.ui.assembly@Link to a page or asset",
+  RICH_IMAGE_BROWSE_TITLE: "perc.ui.assembly@Insert an image",
+  RICH_BROWSE_FAILED: "perc.ui.assembly@That page or asset cannot be inserted here.",
   RICH_CLEAR: "perc.ui.assembly@Clear formatting",
   COMPARE_TITLE: "perc.ui.assembly@Compare revisions",
   COMPARE_TAB_FIELDS: "perc.ui.assembly@Fields",

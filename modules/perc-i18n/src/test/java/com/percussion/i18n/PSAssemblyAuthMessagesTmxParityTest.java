@@ -102,12 +102,21 @@ public class PSAssemblyAuthMessagesTmxParityTest {
         segsByTuid.keySet().stream().filter(t -> t.startsWith(ASSEMBLY_PREFIX)).count();
     long authCount = segsByTuid.keySet().stream().filter(t -> t.startsWith(AUTH_PREFIX)).count();
     assertEquals(
+<<<<<<< HEAD
         208,
+=======
+        213,
+>>>>>>> 786cb003ee (feat(WebUI): managed page/asset link & image insertion in assembly rich-text toolbar)
         assemblyCount,
         "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197/#9244 scope; 187 -> 194"
             + " with #9197 widget-asset binary keys, 196 with #9244 viewport undo/redo keys,"
             + " 202 with #9370 widget duplicate/move keys, 207 with #9488 widget inspector"
+<<<<<<< HEAD
             + " validation keys, 208 with #9577 review-revert-unavailable key)");
+=======
+            + " validation keys, 213 with #9571 rich-text managed browse keys plus the #9577"
+            + " revert TU)");
+>>>>>>> 786cb003ee (feat(WebUI): managed page/asset link & image insertion in assembly rich-text toolbar)
     assertEquals(
         81,
         authCount,
