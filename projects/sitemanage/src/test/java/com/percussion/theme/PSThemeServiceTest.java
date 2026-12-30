@@ -410,6 +410,43 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void applyRegionCSSRenameRejectsStalePlanWhenThemeCssChangedSincePlanning() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    String original =
+        regionCss(
+            cssRegion("outerA", "x", "color", "red"),
+            cssRegion("outerB", "x", "color", "blue"));
+    Files.writeString(regionCssPath("MyTheme"), original);
+    PSRegionCSSMigration planA =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("outerA", "outerA2"), Set.of(), Set.of("outerA"));
+    PSRegionCSSMigration planB =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("outerB", "outerB2"), Set.of(), Set.of("outerB"));
+    assertTrue(planA.isChanged());
+    assertTrue(planB.isChanged());
+
+    service.applyRegionCSSRename(planA);
+
+    var error =
+        assertThrows(
+            DataServiceSaveException.class, () -> service.applyRegionCSSRename(planB));
+    assertTrue(error.getMessage().contains("changed"), error.getMessage());
+    String afterFirst = Files.readString(regionCssPath("MyTheme"));
+    assertTrue(afterFirst.contains("#outerA2.perc-region #x.perc-region {"), afterFirst);
+    assertTrue(afterFirst.contains("#outerB.perc-region #x.perc-region {"), afterFirst);
+    assertFalse(afterFirst.contains("#outerB2.perc-region"), afterFirst);
+
+    String external = regionCss(cssRegion("external", "external", "color", "green"));
+    Files.writeString(regionCssPath("MyTheme"), external);
+    var restoreError =
+        assertThrows(
+            DataServiceSaveException.class, () -> service.restoreRegionCSS(planA));
+    assertTrue(restoreError.getMessage().contains("changed"), restoreError.getMessage());
+    assertEquals(external, Files.readString(regionCssPath("MyTheme")));
+  }
+
+  @Test
   void planRegionCSSRenameRejectsCollisionBeforeWriting() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     String original =

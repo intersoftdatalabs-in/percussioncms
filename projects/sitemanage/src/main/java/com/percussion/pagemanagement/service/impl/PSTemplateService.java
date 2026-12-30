@@ -431,11 +431,115 @@ public class PSTemplateService implements IPSTemplateService {
     if (isBlank(theme)) {
       return null;
     }
+    var scope = outerRegionScope(storedTemplate);
+    rejectSharedThemeRegionRename(theme, detection.getRenames().keySet(), scope, toSave);
     return themeService.planRegionCSSRename(
-        theme,
-        detection.getRenames(),
-        detection.getAmbiguousRemovedIds(),
-        outerRegionScope(storedTemplate));
+        theme, detection.getRenames(), detection.getAmbiguousRemovedIds(), scope);
+  }
+
+  /**
+   * Rejects a rename migration when another template using the same theme still shares this
+   * template's outer region scope and references any renamed old region id (for example a cloned
+   * template preserving the same theme and region ids). Moving the shared theme rule would remove
+   * styling from the unchanged template, so fail before writing anything and name the conflicting
+   * templates.
+   */
+  private void rejectSharedThemeRegionRename(
+      String theme, Set<String> renamedOldIds, Set<String> outerScope, PSTemplate toSave)
+      throws PSDataServiceException {
+    if (renamedOldIds == null
+        || renamedOldIds.isEmpty()
+        || outerScope == null
+        || outerScope.isEmpty()) {
+      return;
+    }
+    var templates = new ArrayList<PSTemplate>();
+    try {
+      var normal = templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL);
+      if (normal != null) {
+        templates.addAll(normal);
+      }
+      var unassigned = templateDao.findUserTemplatesByType(PSTemplateTypeEnum.UNASSIGNED);
+      if (unassigned != null) {
+        templates.addAll(unassigned);
+      }
+    } catch (IPSTemplateService.PSTemplateException e) {
+      throw new DataServiceSaveException(
+          "Cannot verify other templates using theme '"
+              + theme
+              + "' before migrating renamed region CSS",
+          e);
+    }
+    var savedId = toSave == null ? null : toSave.getId();
+    var seenIds = new HashSet<String>();
+    var conflicts = new ArrayList<String>();
+    for (var other : templates) {
+      if (other == null) {
+        continue;
+      }
+      var otherId = other.getId();
+      if (StringUtils.equals(otherId, savedId) || !seenIds.add(otherId)) {
+        continue;
+      }
+      if (!StringUtils.equals(other.getTheme(), theme)) {
+        continue;
+      }
+      if (Collections.disjoint(outerRegionScope(other), outerScope)) {
+        continue;
+      }
+      var otherRegionIds = templateRegionIds(other);
+      var shared = new LinkedHashSet<String>();
+      for (var oldId : renamedOldIds) {
+        if (otherRegionIds.contains(oldId)) {
+          shared.add(oldId);
+        }
+      }
+      if (!shared.isEmpty()) {
+        conflicts.add(
+            "template '"
+                + StringUtils.defaultString(other.getName(), otherId)
+                + "' ("
+                + otherId
+                + ") still uses region(s) "
+                + shared);
+      }
+    }
+    if (!conflicts.isEmpty()) {
+      throw new DataServiceSaveException(
+          "Cannot rename regions of template '"
+              + StringUtils.defaultString(toSave == null ? null : toSave.getName(), savedId)
+              + "' because theme '"
+              + theme
+              + "' region CSS is shared with template(s) that still reference the old region ids: "
+              + StringUtils.join(conflicts, "; ")
+              + ". No changes were saved. Update or rename those templates first, use a separate"
+              + " theme, or rename the region back, then save again.");
+    }
+  }
+
+  private static Set<String> templateRegionIds(PSTemplate template) {
+    var ids = new LinkedHashSet<String>();
+    if (template == null || template.getRegionTree() == null) {
+      return ids;
+    }
+    collectRegionIds(template.getRegionTree().getRootRegion(), ids);
+    return ids;
+  }
+
+  private static void collectRegionIds(PSRegion region, Set<String> ids) {
+    if (region == null) {
+      return;
+    }
+    if (isNotBlank(region.getRegionId())) {
+      ids.add(region.getRegionId());
+    }
+    if (region.getChildren() != null) {
+      for (var child : region.getChildren()) {
+        if (child instanceof PSRegion childRegion) {
+          collectRegionIds(childRegion, ids);
+        }
+      }
+    }
   }
 
   /**

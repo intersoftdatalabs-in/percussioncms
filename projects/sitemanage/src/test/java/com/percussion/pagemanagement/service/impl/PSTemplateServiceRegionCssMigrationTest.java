@@ -46,6 +46,7 @@ import com.percussion.pagemanagement.data.PSRegionNode;
 import com.percussion.pagemanagement.data.PSRegionTree;
 import com.percussion.pagemanagement.data.PSRegionWidgets;
 import com.percussion.pagemanagement.data.PSTemplate;
+import com.percussion.pagemanagement.data.PSTemplate.PSTemplateTypeEnum;
 import com.percussion.pagemanagement.data.PSWidgetItem;
 import com.percussion.pagemanagement.service.IPSWidgetService;
 import com.percussion.services.assembly.IPSAssemblyService;
@@ -302,6 +303,56 @@ class PSTemplateServiceRegionCssMigrationTest {
     service.save(templateTree("wrapperMain", "main-body"), null, null);
 
     assertEquals(original, Files.readString(regionCssFile));
+  }
+
+  @Test
+  void sharedThemeCloneReferencingRenamedRegionRejectsSaveBeforeWriting() throws Exception {
+    var stored = templateTree("wrapper", "content");
+    var clone = templateTree("wrapper", "content");
+    clone.setId("tpl-2");
+    clone.setName("qa.clone.tpl");
+    when(templateDao.find("tpl-1")).thenReturn(stored);
+    when(templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL))
+        .thenReturn(List.of(clone));
+    when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
+    stubTemplateSave();
+    String original = regionCss(cssRegion("wrapper", "content", "color", "red"));
+    Files.writeString(regionCssFile, original);
+
+    var error =
+        assertThrows(
+            DataServiceSaveException.class,
+            () -> service.save(templateTree("wrapperMain", "main-body"), null, null));
+
+    assertTrue(error.getMessage().contains("tpl-2"), error.getMessage());
+    assertTrue(error.getMessage().contains("MyTheme"), error.getMessage());
+    verify(templateDao, never()).save(any(PSTemplate.class), any());
+    assertEquals(original, Files.readString(regionCssFile));
+  }
+
+  @Test
+  void sharedThemeTemplateWithDifferentOuterScopeDoesNotBlockMigration() throws Exception {
+    var stored = templateTree("wrapper", "content");
+    var other = templateTree("otherWrapper", "content");
+    other.setId("tpl-2");
+    other.setName("qa.other.tpl");
+    when(templateDao.find("tpl-1")).thenReturn(stored);
+    when(templateDao.findUserTemplatesByType(PSTemplateTypeEnum.NORMAL))
+        .thenReturn(List.of(other));
+    when(pageDaoHelper.findPageIdsByTemplateInRecentRevision("tpl-1")).thenReturn(List.of());
+    stubTemplateSave();
+    Files.writeString(
+        regionCssFile,
+        regionCss(
+            cssRegion("wrapper", "content", "color", "red"),
+            cssRegion("otherWrapper", "content", "color", "blue")));
+
+    service.save(templateTree("wrapperMain", "main-body"), null, null);
+
+    String migrated = Files.readString(regionCssFile);
+    assertTrue(migrated.contains("#wrapperMain.perc-region #main-body.perc-region {"), migrated);
+    assertTrue(migrated.contains("#otherWrapper.perc-region #content.perc-region {"), migrated);
+    assertTrue(migrated.contains("   color: blue;\n"), migrated);
   }
 
   @Test

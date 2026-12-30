@@ -768,11 +768,15 @@ public class PSThemeService implements IPSThemeService {
     var theme = migration.getTheme();
     if (migration.isPersistedChanged()) {
       File cssFile = requireRegionCssFile(theme);
+      verifyRegionCssUnchanged(
+          cssFile, migration.getOriginalContent(), theme, "persisted");
       writeRegionCssForMigration(cssFile, migration.getMigratedContent(), theme, "persisted");
       log.info("Migrated persisted region CSS for theme '{}' after template region rename", theme);
     }
     if (migration.isCachedChanged()) {
       File cachedFile = requireCachedRegionCssFile(theme);
+      verifyRegionCssUnchanged(
+          cachedFile, migration.getCachedOriginalContent(), theme, "cached");
       writeRegionCssForMigration(cachedFile, migration.getCachedMigratedContent(), theme, "cached");
       log.info("Migrated cached region CSS for theme '{}' after template region rename", theme);
     }
@@ -784,16 +788,67 @@ public class PSThemeService implements IPSThemeService {
       return;
     }
     var theme = migration.getTheme();
+    DataServiceSaveException failure = null;
     if (migration.isPersistedChanged()) {
-      File cssFile = requireRegionCssFile(theme);
-      writeRegionCssForMigration(cssFile, migration.getOriginalContent(), theme, "persisted");
-      log.info("Restored persisted region CSS for theme '{}' after rename rollback", theme);
+      try {
+        File cssFile = requireRegionCssFile(theme);
+        verifyRegionCssUnchanged(
+            cssFile, migration.getMigratedContent(), theme, "persisted");
+        writeRegionCssForMigration(cssFile, migration.getOriginalContent(), theme, "persisted");
+        log.info("Restored persisted region CSS for theme '{}' after rename rollback", theme);
+      } catch (DataServiceSaveException e) {
+        failure = e;
+        log.error("Could not restore persisted region CSS for theme '{}': {}", theme, e.getMessage());
+      }
     }
     if (migration.isCachedChanged()) {
-      File cachedFile = requireCachedRegionCssFile(theme);
-      writeRegionCssForMigration(
-          cachedFile, migration.getCachedOriginalContent(), theme, "cached");
-      log.info("Restored cached region CSS for theme '{}' after rename rollback", theme);
+      try {
+        File cachedFile = requireCachedRegionCssFile(theme);
+        verifyRegionCssUnchanged(
+            cachedFile, migration.getCachedMigratedContent(), theme, "cached");
+        writeRegionCssForMigration(
+            cachedFile, migration.getCachedOriginalContent(), theme, "cached");
+        log.info("Restored cached region CSS for theme '{}' after rename rollback", theme);
+      } catch (DataServiceSaveException e) {
+        if (failure == null) {
+          failure = e;
+        }
+        log.error("Could not restore cached region CSS for theme '{}': {}", theme, e.getMessage());
+      }
+    }
+    if (failure != null) {
+      throw failure;
+    }
+  }
+
+  /**
+   * Conflict check before writing a migration or restoring a snapshot: the file must still contain
+   * exactly the content the plan expected (its original content for apply, or its migrated content
+   * for restore). If another template save changed the shared theme CSS in the meantime, fail
+   * instead of overwriting that newer migration.
+   */
+  private void verifyRegionCssUnchanged(
+      File file, String expectedContent, String theme, String scope) throws PSDataServiceException {
+    String current;
+    try {
+      current = cssFileService.getContentFromFile(file.getAbsolutePath());
+    } catch (PSThemeNotFoundException e) {
+      throw new DataServiceSaveException(
+          "Failed to read "
+              + scope
+              + " region CSS for theme '"
+              + theme
+              + "' before writing the rename migration",
+          e);
+    }
+    if (!java.util.Objects.equals(current, expectedContent)) {
+      throw new DataServiceSaveException(
+          "Theme '"
+              + theme
+              + "' "
+              + scope
+              + " region CSS changed after the template region rename migration was planned."
+              + " No CSS was overwritten; save the template again.");
     }
   }
 
