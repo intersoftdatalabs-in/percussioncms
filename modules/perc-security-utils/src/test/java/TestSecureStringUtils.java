@@ -24,13 +24,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.percussion.security.PSEncryptionException;
 import com.percussion.security.PSEncryptor;
 import com.percussion.security.SecureStringUtils;
+import java.io.File;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.apache.commons.text.StringEscapeUtils;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 public class TestSecureStringUtils {
@@ -120,19 +120,24 @@ public class TestSecureStringUtils {
     assertNull(testPath);
   }
 
+  /**
+   * Hermetic round-trip (#9329): the original disabled body decrypted a hard-coded cipher text
+   * with key files staged by hand under a Windows-only {@code c:/test/secure/} directory. Instead,
+   * encrypt with a fresh key generated into the per-test temp directory and decrypt it back;
+   * {@link PSEncryptor} creates the {@code .key} file there on first use. The secure-dir string
+   * must end with the platform separator because the encryptor derives the key path by string
+   * concatenation ({@code secureDir + ".key"}).
+   */
   @Test
-  @Disabled
-  public void testPwdDecryption() {
-    String encPwd = "Qhmee/8dNs2SL0+499RqMv/1hoNxdAgdnyIOewLB7xrt5A==";
-    // Add .key and .legacyKey in this dir to get decrypted pwd.
-    String secureDir = "c:/test/secure/";
-    try {
-      String pwd = PSEncryptor.decryptString(secureDir, encPwd);
-      assertTrue("mypass".equals(pwd));
-      System.out.println(pwd);
-    } catch (PSEncryptionException e) {
-      assertNull(e);
-    }
+  public void testPwdDecryption() throws PSEncryptionException {
+    String secureDir = tempDir.toAbsolutePath().toString() + File.separator;
+    String encPwd = PSEncryptor.encryptString(secureDir, "mypass");
+    assertNotNull(encPwd);
+    assertFalse(encPwd.contains("mypass"), "cipher text must not contain the plaintext");
+    assertTrue(
+        Files.isRegularFile(tempDir.resolve(".key")),
+        "encryptor must generate its .key file in the temp secure dir");
+    assertEquals("mypass", PSEncryptor.decryptString(secureDir, encPwd));
   }
 
   @Test
