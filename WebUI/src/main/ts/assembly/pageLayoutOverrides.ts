@@ -1205,17 +1205,27 @@ function applyBaselineInspectorFields(
   }
 }
 
-export function mergeWorkingPageRegions(
+/** Shared lookups and name-allocation state for one working-region merge. */
+interface MergeWorkingRegionContext {
+  freshById: Map<string, PageWidgetWire>;
+  baselineWidgetById: Map<string, PageWidgetWire>;
+  baselineRegionByName: Map<string, PageRegionWire>;
+  freshNames: Set<string>;
+  reservedNames: Set<string>;
+  allocatedNames: Set<string>;
+}
+
+/**
+ * Page-wide fresh widget index by trimmed server id (first occurrence
+ * wins; #9370 cross-region moves): a widget moved to another region
+ * keeps its server id, so fresh asset/scope lookup falls back to this
+ * index when the destination region has no match — otherwise a stale
+ * working asset snapshot would be resubmitted and overwrite newer
+ * content on save.
+ */
+function freshWidgetsById(
   freshRegions: readonly PageRegionWire[],
-  workingRegions: readonly PageRegionWire[],
-  baselineRegions?: readonly PageRegionWire[],
-): PageRegionWire[] {
-  const workingByName = new Map(workingRegions.map((row) => [row.name, row]));
-  // Cross-region moves (#9370): a widget moved to another region keeps
-  // its server id, so fresh asset/scope lookup falls back to a
-  // page-wide id index when the destination region has no match —
-  // otherwise a stale working asset snapshot would be resubmitted and
-  // overwrite newer content on save.
+): Map<string, PageWidgetWire> {
   const freshById = new Map<string, PageWidgetWire>();
   for (const freshRegion of freshRegions) {
     for (const freshWidget of freshRegion.widgets) {
@@ -1225,15 +1235,182 @@ export function mergeWorkingPageRegions(
       }
     }
   }
+  return freshById;
+}
+
+/**
+ * Lower-cased widget names across {@code regions} (trimmed, blanks
+ * skipped), matching the server's page-wide by-name asset lookup
+ * (#9370).
+ */
+function normalizedWidgetNameSet(
+  regions: readonly PageRegionWire[],
+): Set<string> {
+  const names = new Set<string>();
+  for (const region of regions) {
+    for (const row of region.widgets) {
+      const name = (row.name ?? "").trim().toLowerCase();
+      if (name) {
+        names.add(name);
+      }
+    }
+  }
+  return names;
+}
+
+/**
+ * Renames an id-less working widget whose name collides with a
+ * persisted fresh name (#9370): id-less widgets are always newly
+ * added/duplicated, so the server must create a fresh instance
+ * instead of reusing the namesake (and never adopt a same-name fresh
+ * widget's asset). Allocation is stem-based against persisted plus
+ * working names and names already allocated by this merge, so two
+ * renames in one merge cannot collide with each other or any row
+ * (a colliding "Hero 2" becomes "Hero 3", not "Hero 2 2"). Widgets
+ * without a collision keep their identity.
+ */
+function uniquifyIdlessWidgetName(
+  widget: PageWidgetWire,
+  context: MergeWorkingRegionContext,
+): PageWidgetWire {
+  const name = (widget.name ?? "").trim();
+  if (!name || !context.freshNames.has(name.toLowerCase())) {
+    return widget;
+  }
+  const stem = name.replace(/ \d+$/, "");
+  let candidate = stem;
+  let suffix = 2;
+  while (
+    context.reservedNames.has(candidate.toLowerCase()) ||
+    context.allocatedNames.has(candidate.toLowerCase())
+  ) {
+    candidate = `${stem} ${suffix}`;
+    suffix += 1;
+  }
+  context.allocatedNames.add(candidate.toLowerCase());
+  return { ...widget, name: candidate };
+}
+
+/**
+ * Splices the fresh asset/scope onto {@code mergedWidget}: fresh
+ * values are authoritative for existing widgets, and when the fresh
+ * widget carries none (removed server-side since load) the stale
+ * working value is deleted, not retained.
+ */
+function spliceFreshAssetAndScope(
+  mergedWidget: PageWidgetWire,
+  match: PageWidgetWire,
+): void {
+  if (match.asset === undefined) {
+    delete mergedWidget.asset;
+  } else {
+    mergedWidget.asset = match.asset;
+  }
+  if (match.scope === undefined) {
+    delete mergedWidget.scope;
+  } else {
+    mergedWidget.scope = match.scope;
+  }
+}
+
+/**
+ * Merges one working widget onto the fresh document: id-less widgets
+ * only get the rename collision guard; widgets with a server id take
+ * the fresh asset/scope (matched in-region first, then page-wide by
+ * id for cross-region moves) plus any baseline-untouched inspector
+ * fields. Identity matching mirrors the server: id when the working
+ * widget carries one, else name.
+ */
+function mergeWorkingWidget(
+  widget: PageWidgetWire,
+  fresh: PageRegionWire,
+  context: MergeWorkingRegionContext,
+): PageWidgetWire {
+  if (!widget.id) {
+    return uniquifyIdlessWidgetName(widget, context);
+  }
+  const match =
+    fresh.widgets.find((row) => row.id === widget.id) ??
+    context.freshById.get(widget.id);
+  if (match == null) {
+    return widget;
+  }
+  const mergedWidget: PageWidgetWire = { ...widget };
+  spliceFreshAssetAndScope(mergedWidget, match);
+  // Untouched inspector fields take the fresh values (baseline-aware
+  // merge, #9488 codex round 4); edited fields keep working values.
+  applyBaselineInspectorFields(
+    mergedWidget,
+    match,
+    context.baselineWidgetById.get((widget.id ?? "").trim()),
+    widget,
+  );
+  return mergedWidget;
+}
+
+/**
+ * Merges one unlocked region: the working copy (widget order/content)
+ * with fresh widget assets spliced back in, plus the baseline-aware
+ * region cssClass (#9488): when the author never touched the class
+ * (working == baseline) the fresh server value wins.
+ */
+function mergeWorkingRegion(
+  fresh: PageRegionWire,
+  working: PageRegionWire,
+  context: MergeWorkingRegionContext,
+): PageRegionWire {
+  const widgets = working.widgets.map((widget) =>
+    mergeWorkingWidget(widget, fresh, context),
+  );
+  const mergedRegion: PageRegionWire = { ...working, widgets };
+  const baselineRegion = context.baselineRegionByName.get(fresh.name);
+  if (
+    baselineRegion != null &&
+    (baselineRegion.cssClass ?? "") === (working.cssClass ?? "")
+  ) {
+    if (fresh.cssClass === undefined) {
+      delete mergedRegion.cssClass;
+    } else {
+      mergedRegion.cssClass = fresh.cssClass;
+    }
+  }
+  return mergedRegion;
+}
+
+export function mergeWorkingPageRegions(
+  freshRegions: readonly PageRegionWire[],
+  workingRegions: readonly PageRegionWire[],
+  baselineRegions?: readonly PageRegionWire[],
+): PageRegionWire[] {
+  const workingByName = new Map(workingRegions.map((row) => [row.name, row]));
   // Baseline-aware inspector merge (#9488 codex round 4): when the
   // caller passes the saved baseline, inspector fields the author never
   // touched (working == baseline, matched by server id) take the fresh
   // server values, so an unrelated reorder save from a stale tab cannot
   // silently overwrite another tab's newer name/description/properties.
-  // Fields the author actually edited keep the working values.
+  // Fields the author actually edited keep the working values. Without
+  // a baseline the index is empty, so every lookup below is a no-op.
   const baseline = baselineInspectorIndex(baselineRegions);
-  const allocatedNames = new Set<string>();
-  const merged = freshRegions.map((fresh) => {
+  const freshNames = normalizedWidgetNameSet(freshRegions);
+  const reservedNames = normalizedWidgetNameSet(workingRegions);
+  for (const name of freshNames) {
+    reservedNames.add(name);
+  }
+  const context: MergeWorkingRegionContext = {
+    freshById: freshWidgetsById(freshRegions),
+    baselineWidgetById: baseline.byId,
+    baselineRegionByName: baseline.regionByName,
+    freshNames,
+    reservedNames,
+    allocatedNames: new Set<string>(),
+  };
+  // Fresh locked regions always win (template content is server-owned);
+  // unlocked regions take the working copy; fresh-only regions are
+  // preserved; working-only regions (deleted server-side meanwhile)
+  // are dropped — PageAdaptor.updateAssetInfo dereferences every
+  // submitted region in the merged tree and would fail the save after
+  // page persistence if an unknown region rode along (Codex P2).
+  return freshRegions.map((fresh) => {
     if (isPageRegionLocked(fresh)) {
       return fresh;
     }
@@ -1241,108 +1418,8 @@ export function mergeWorkingPageRegions(
     if (working == null) {
       return fresh;
     }
-    // Untouched-by-layout-edit state stays fresh: widget assets (and
-    // their server-derived scope) of widgets that already exist on the
-    // server come from the fresh document, so a reorder-only save
-    // cannot resubmit stale asset fields for the server to write back
-    // (Codex P1). Identity matching mirrors the server: id when the
-    // working widget carries one, else name.
-    // Names a renamed id-less widget must avoid: every persisted name
-    // plus every working name on the page (case-insensitive, matching
-    // the server's page-wide by-name asset lookup, #9370), so two
-    // renames in one merge cannot collide with each other or any row.
-    const freshNames = new Set<string>();
-    for (const freshRegion of freshRegions) {
-      for (const row of freshRegion.widgets) {
-        const n = (row.name ?? "").trim().toLowerCase();
-        if (n) freshNames.add(n);
-      }
-    }
-    const reservedNames = new Set<string>(freshNames);
-    for (const workingRegion of workingRegions) {
-      for (const row of workingRegion.widgets) {
-        const n = (row.name ?? "").trim().toLowerCase();
-        if (n) reservedNames.add(n);
-      }
-    }
-    const widgets = working.widgets.map((widget) => {
-      if (!widget.id) {
-        // Id-less working widgets are always newly added/duplicated:
-        // never adopt a same-name fresh widget's asset (that instance
-        // may be one the author removed), and uniquify the name against
-        // the persisted region so the server creates a fresh instance
-        // instead of reusing the namesake (#9370).
-        const name = (widget.name ?? "").trim();
-        if (name && freshNames.has(name.toLowerCase())) {
-          // Allocate against persisted + working names (stem-based so a
-          // colliding "Hero 2" becomes "Hero 3", not "Hero 2 2").
-          const stem = name.replace(/ \d+$/, "");
-          let candidate = stem;
-          let suffix = 2;
-          while (
-            reservedNames.has(candidate.toLowerCase()) ||
-            allocatedNames.has(candidate.toLowerCase())
-          ) {
-            candidate = `${stem} ${suffix}`;
-            suffix += 1;
-          }
-          allocatedNames.add(candidate.toLowerCase());
-          return { ...widget, name: candidate };
-        }
-        return widget;
-      }
-      const match =
-        fresh.widgets.find((row) => row.id === widget.id) ??
-        freshById.get(widget.id);
-      if (match == null) {
-        return widget;
-      }
-      // Fresh asset/scope are authoritative for existing widgets: when
-      // the fresh widget carries none (asset removed server-side since
-      // load), the stale working asset must be dropped, not retained.
-      const mergedWidget: PageWidgetWire = { ...widget };
-      if (match.asset === undefined) {
-        delete mergedWidget.asset;
-      } else {
-        mergedWidget.asset = match.asset;
-      }
-      if (match.scope === undefined) {
-        delete mergedWidget.scope;
-      } else {
-        mergedWidget.scope = match.scope;
-      }
-      // Untouched inspector fields take the fresh values (baseline-aware
-      // merge, #9488 codex round 4); edited fields keep working values.
-      applyBaselineInspectorFields(
-        mergedWidget,
-        match,
-        baseline.byId.get((widget.id ?? "").trim()),
-        widget,
-      );
-      return mergedWidget;
-    });
-    const mergedRegion: PageRegionWire = { ...working, widgets };
-    if (baselineRegions != null) {
-      const baselineRegion = baseline.regionByName.get(fresh.name);
-      if (
-        baselineRegion != null &&
-        (baselineRegion.cssClass ?? "") === (working.cssClass ?? "")
-      ) {
-        if (fresh.cssClass === undefined) {
-          delete mergedRegion.cssClass;
-        } else {
-          mergedRegion.cssClass = fresh.cssClass;
-        }
-      }
-    }
-    return mergedRegion;
+    return mergeWorkingRegion(fresh, working, context);
   });
-  // Working-only regions (removed server-side while the editor was
-  // open) are DROPPED, never submitted: PageAdaptor.updateAssetInfo
-  // dereferences every submitted region in the merged tree and would
-  // fail the save after page persistence if an unknown region rode
-  // along (Codex P2).
-  return merged;
 }
 
 /**
