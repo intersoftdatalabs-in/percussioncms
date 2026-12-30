@@ -27,6 +27,7 @@ import {
   isSafeRichUrl,
   restoreRichSelection,
   richInlineState,
+  sanitizeRichDom,
   sanitizeRichHtml,
   toggleRichInline,
   toggleRichList,
@@ -350,6 +351,52 @@ describe("richTextCommands", () => {
       const before = el.innerHTML;
       expect(applyRichLink(el, "javascript:alert(1)")).toBe(false);
       expect(el.innerHTML).toBe(before);
+      el.remove();
+    });
+
+    // Alerts #2141-#2144 (js/xss-through-dom): link application used to
+    // round-trip target.innerHTML through sanitizeRichHtml. It now
+    // sanitizes the live DOM in place; these pin the same stripping
+    // contract on the wrap-whole-region and repoint paths.
+    it("strips hostile markup already in the region when wrapping it", () => {
+      const el = region(
+        '<p onclick="evil()">Keep <b>this</b></p><script>alert(1)</script>',
+      );
+      clearSelection();
+      expect(applyRichLink(el, "https://example.com")).toBe(true);
+      expect(el.querySelector("script")).toBeNull();
+      expect(el.querySelector("p")?.getAttribute("onclick")).toBeNull();
+      expect(el.textContent).toContain("Keep");
+      expect(el.querySelector("a")?.getAttribute("href")).toBe(
+        "https://example.com",
+      );
+      el.remove();
+    });
+
+    it("strips hostile markup already in the region when repointing", () => {
+      const el = region(
+        '<p><a href="https://old.example" onclick="evil()">Home</a><iframe src="https://evil.example"></iframe></p>',
+      );
+      clearSelection();
+      expect(applyRichLink(el, "https://new.example")).toBe(true);
+      expect(el.querySelector("iframe")).toBeNull();
+      const anchor = el.querySelector("a");
+      expect(anchor?.getAttribute("onclick")).toBeNull();
+      expect(anchor?.getAttribute("href")).toBe("https://new.example");
+      expect(el.querySelectorAll("a")).toHaveLength(1);
+      el.remove();
+    });
+  });
+
+  describe("sanitizeRichDom", () => {
+    it("removes unsafe elements/attributes from a live subtree in place", () => {
+      const el = region(
+        '<p onmouseover="evil()">text</p><style>.x{color:red}</style>',
+      );
+      sanitizeRichDom(el);
+      expect(el.querySelector("style")).toBeNull();
+      expect(el.querySelector("p")?.getAttribute("onmouseover")).toBeNull();
+      expect(el.textContent).toContain("text");
       el.remove();
     });
   });
