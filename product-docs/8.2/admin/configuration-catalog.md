@@ -19,7 +19,14 @@ default?", and "will changing this require a restart?".
 > **Editing requires the Admin role.** Anyone with Admin or Designer role can
 > browse the catalog, but visibility is enforced by the server: Admins see
 > both Admin-visible and Developer-visible entries, while Designer-only
-> callers see **Developer entries only**. Only Admins can save changes. Every save is validated
+> callers see **Developer entries only**. Only Admins can save changes. The
+> screen is role-aware (#9653): a Designer caller opens the Configuration
+> Catalog read-only — a read-only banner is shown, the **Admin** visibility
+> option, **Import**, **Audit**, **Save**, **Roll back last change**, **Reset
+> to default**, and **Backup history** controls are hidden or disabled, and
+> the editor inputs are disabled — so the lack of Admin rights is clear before
+> any request is attempted. Server-side 403 enforcement remains as
+> defense-in-depth. Every save is validated
 > against the key's declared type before anything is written, the prior file
 > is backed up first, and the change is audit-logged. Keys marked *Restart
 > required* apply fully only after a CMS restart (the screen flags them
@@ -84,6 +91,26 @@ Viewing the catalog requires the **Admin** or **Designer** (Developer)
 role. The server enforces this on every request (HTTP 403 otherwise) —
 the UI gate is convenience only. Non-privileged users cannot learn
 whether a given key exists from the API.
+
+A **Designer** caller can open the Configuration Catalog screen directly
+(`/cm/app/admin/configuration`, or the deep link
+`/cm/app/spa.jsp?entry=admin&tab=configuration`). The Admin shell shows
+that caller only the **Configuration** tab; every other Admin tab remains
+Admin-only. The screen reads the caller's write capability from the
+catalog facets (`GET /services/configcatalog/facets` returns
+`canEdit: false` for a Designer-only caller and `canEdit: true` for an
+Admin, #9653) and renders the read-only state:
+
+- A read-only notice is displayed above the catalog.
+- The **Admin** option is omitted from the **Visibility** filter (a
+  Designer only ever sees Developer-visible entries anyway).
+- **Import** and **Audit history** toolbar actions are hidden.
+- In the detail panel, the editor inputs and **Save**, **Roll back last
+  change**, **Reset to default**, and **Backup history** controls are
+  disabled.
+- Browsing, searching, filtering, and the redacted **Export** remain
+  available; the server still enforces the same rules (write/history/audit
+  endpoints return HTTP 403 for Designer callers).
 
 Visibility is enforced server-side as well (#9067):
 
@@ -1217,10 +1244,13 @@ REST (secrets masked in every response):
   required. Returns the server-driven browse facets for the caller's visible
   catalog: `categories` (distinct visible categories sorted
   case-insensitively), `sourceFiles` (distinct visible source files sorted
-  case-insensitively), and summary counts `total`, `modifiedCount`,
+  case-insensitively), summary counts `total`, `modifiedCount`,
   `pendingRestartCount`, `readOnlyCount`, and `writableCount` over the full
-  visible catalog (not narrowed by browse filters). A Designer-only caller's
-  facets are derived only from `DEVELOPER`-visibility entries.
+  visible catalog (not narrowed by browse filters), and `canEdit` (#9653 —
+  `true` when the caller is Admin and may write, `false` for read-only
+  Designer callers, derived from the same fail-closed Admin check used for
+  writes). A Designer-only caller's facets are derived only from
+  `DEVELOPER`-visibility entries.
 - `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml>`&modifiedOnly=<true|false>&pendingRestart=<true|false>&readOnly=<true|false>&visibility=<ADMIN|DEVELOPER>&format=<json|csv|properties>`
   — **redacted download** of the filtered catalog for auditing/environment diffing (#9068;
   browse-filter parity and CSV/`.properties` formats #9558). `format=json` (the default) returns

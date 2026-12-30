@@ -971,6 +971,9 @@ export const ADMIN_MSG = {
   CONFIG_READ_ONLY: "perc.ui.admin.configcatalog@Read-only",
   CONFIG_READ_ONLY_HINT:
     "perc.ui.admin.configcatalog@Read-only — discovered from {0}; edit that file and restart to change this value.",
+  // Role-aware read-only mode for Designer callers (#9653): canEdit=false from facets.
+  CONFIG_READ_ONLY_CALLER:
+    "perc.ui.admin.configcatalog@Read-only mode: Designer role can browse the configuration catalog but cannot make changes.",
   CONFIG_FIELD_READ_ONLY: "perc.ui.admin.configcatalog@Read-only",
   CONFIG_HISTORY: "perc.ui.admin.configcatalog@Backup history",
   CONFIG_HISTORY_LOADING: "perc.ui.admin.configcatalog@Loading backup history...",

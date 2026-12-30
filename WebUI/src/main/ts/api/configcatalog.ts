@@ -256,6 +256,11 @@ export type ConfigurationCatalogFacets = {
   pendingRestartCount: number;
   readOnlyCount: number;
   writableCount: number;
+  /**
+   * True when the calling role may edit catalog values (Admin); false for read-only Designer
+   * callers (#9653). Absent on legacy payloads — callers treat absent as editable.
+   */
+  canEdit?: boolean;
 };
 
 /** Thrown when a typed write value fails server validation (HTTP 400; nothing was written). */
@@ -478,6 +483,7 @@ export function asConfigurationCatalogFacets(value: unknown): ConfigurationCatal
     pendingRestartCount: countField(body.pendingRestartCount),
     readOnlyCount: countField(body.readOnlyCount),
     writableCount: countField(body.writableCount),
+    canEdit: boolField(body.canEdit),
   };
 }
 

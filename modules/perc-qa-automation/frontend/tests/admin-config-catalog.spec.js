@@ -238,6 +238,7 @@ const FACETS_PAYLOAD = {
   pendingRestartCount: 0,
   readOnlyCount: 1,
   writableCount: 2,
+  canEdit: true,
 };
 
 const SECRET_ENTRY = {
@@ -3586,6 +3587,107 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       // End the Designer session before deleting its user: deleting a user whose
       // session is still live makes follow-up session lookups log
       // "ERROR [Security] User not found" in server.log, which qa-health rejects.
+      await page
+        .goto(`${BASE_URL}/logout`, { timeout: 10_000 })
+        .catch(() => undefined);
+      await page.context().clearCookies();
+      await request.delete(deleteUrl, { headers: adminBasicAuthHeaders() });
+    }
+  });
+
+  test("Designer caller sees read-only Configuration Catalog UI and facets canEdit=false (#9653)", async ({
+    page,
+    request,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    const designerName = `p9653d${Date.now() % 100000}`;
+    const designerPassword = "Perc9653!DesignerXyz";
+    const createUrl = `${BASE_URL}/Rhythmyx/services/user/user/create`;
+    const deleteUrl = `${BASE_URL}/Rhythmyx/services/user/user/delete/${designerName}`;
+    const catalogUrl = `${BASE_URL}/Rhythmyx/services/configcatalog`;
+    const unwrapFacets = (body) =>
+      body.ConfigurationCatalogFacets ?? body.configurationCatalogFacets ?? body;
+    try {
+      // Acceptance 1 (Admin side): facets report canEdit=true for an Admin caller.
+      const adminFacetsResp = await request.get(`${catalogUrl}/facets`, {
+        headers: adminBasicAuthHeaders(),
+      });
+      expect(
+        adminFacetsResp.ok(),
+        `admin facets failed: ${adminFacetsResp.status()} ${await adminFacetsResp.text()}`,
+      ).toBeTruthy();
+      expect(unwrapFacets(await adminFacetsResp.json()).canEdit).toBe(true);
+
+      const create = await request.post(createUrl, {
+        headers: adminBasicAuthHeaders(),
+        data: {
+          User: {
+            name: designerName,
+            password: designerPassword,
+            email: `${designerName}@example.com`,
+            roles: ["Designer"],
+          },
+        },
+      });
+      expect(
+        create.ok(),
+        `create designer user failed: ${create.status()} ${await create.text()}`,
+      ).toBeTruthy();
+
+      await login(page, designerName, designerPassword);
+
+      // Acceptance 1 (Designer side): facets report canEdit=false for the Designer session.
+      const designerFacetsResp = await page.request.get(`${catalogUrl}/facets`);
+      expect(
+        designerFacetsResp.ok(),
+        `designer facets failed: ${designerFacetsResp.status()} ${await designerFacetsResp.text()}`,
+      ).toBeTruthy();
+      expect(unwrapFacets(await designerFacetsResp.json()).canEdit).toBe(false);
+
+      // Acceptance 2: Designer sees the Configuration Catalog read-only UI.
+      await page.goto(adminConfigurationUrl(), { waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("perc-spa-app")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("perc-admin-shell")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("perc-configuration-section")).toBeVisible({
+        timeout: 20_000,
+      });
+      await settleConfigurationCatalogNetwork(page);
+
+      // Only the Configuration tab is offered to Designer callers.
+      await expect(page.getByTestId("tab-configuration")).toBeVisible();
+      await expect(page.getByTestId("tab-users")).toHaveCount(0);
+      await expect(page.getByTestId("tab-tools")).toHaveCount(0);
+      // Read-only banner, no ADMIN visibility option, no Admin-only Import/Audit actions.
+      await expect(page.getByTestId("config-readonly-banner")).toBeVisible();
+      await expect(page.locator('#perc-config-visibility option[value="ADMIN"]')).toHaveCount(0);
+      await expect(page.locator('#perc-config-visibility option[value="DEVELOPER"]')).toHaveCount(
+        1,
+      );
+      await expect(page.getByTestId("config-import-button")).toHaveCount(0);
+      await expect(page.getByTestId("config-audit-button")).toHaveCount(0);
+
+      // Inspecting a Developer-visible key shows disabled edit/rollback/reset/history controls.
+      await expect(page.getByTestId("config-inspect-consoleColumns")).toBeVisible({
+        timeout: 20_000,
+      });
+      await page.getByTestId("config-inspect-consoleColumns").click();
+      await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId("config-edit-input")).toBeDisabled();
+      await expect(page.getByTestId("config-save-button")).toBeDisabled();
+      await expect(page.getByTestId("config-rollback-button")).toBeDisabled();
+      await expect(page.getByTestId("config-reset-button")).toBeDisabled();
+      await expect(page.getByTestId("config-history-button")).toBeDisabled();
+
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9653-designer-readonly.png",
+        ),
+      });
+      assertQuietConsole(consoleErrors);
+    } finally {
       await page
         .goto(`${BASE_URL}/logout`, { timeout: 10_000 })
         .catch(() => undefined);

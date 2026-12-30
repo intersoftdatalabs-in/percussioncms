@@ -164,7 +164,8 @@ public class ConfigurationCatalogResource {
    * filtering as the list endpoint, so a Designer-only caller's facets never reflect ADMIN-only
    * entries. Categories and source files are distinct visible values sorted case-insensitively;
    * summary counts (total, modifiedCount, pendingRestartCount, readOnlyCount, writableCount)
-   * summarize the full visible catalog.
+   * summarize the full visible catalog. {@code canEdit} reports the caller's write capability
+   * (true for Admin, false for read-only Designer callers, #9653).
    */
   @GET
   @Path("/facets")
@@ -175,8 +176,9 @@ public class ConfigurationCatalogResource {
           "Returns the server-driven browse facets for the configuration catalog: distinct"
               + " visible categories and source files plus summary counts (total, modifiedCount,"
               + " pendingRestartCount, readOnlyCount, writableCount) over the entries visible to"
-              + " the caller. Read requires Admin or Designer role; Designer-only callers never"
-              + " see facets derived from ADMIN-visibility entries.",
+              + " the caller, plus canEdit (true when the caller is Admin and may write, false for"
+              + " read-only Designer callers). Read requires Admin or Designer role;"
+              + " Designer-only callers never see facets derived from ADMIN-visibility entries.",
       responses = {
         @ApiResponse(
             responseCode = "200",

@@ -482,7 +482,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
    * Server-driven facets (#9482): distinct visible categories and source files plus summary
    * counts over the full visible catalog. RBAC and visibility apply exactly as on {@link
    * #listEntries(String, String, String, Boolean, Boolean, Boolean, String)} — a Designer-only
-   * caller's facets are derived solely from DEVELOPER entries.
+   * caller's facets are derived solely from DEVELOPER entries. {@code canEdit} reflects the same
+   * fail-closed Admin check used for writes ({@code true} for Admin, {@code false} for read-only
+   * Designer callers, #9653).
    */
   @Override
   public ConfigurationCatalogFacets facets() {
@@ -518,6 +520,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getPendingRestart())).count());
     facets.setReadOnlyCount(readOnlyCount);
     facets.setWritableCount(entries.size() - readOnlyCount);
+    // Caller write capability (#9653): same fail-closed Admin check as requireWriteAccess, so the
+    // UI renders the read-only state for Designer callers before any write is attempted.
+    facets.setCanEdit(admin);
     return facets;
   }
 

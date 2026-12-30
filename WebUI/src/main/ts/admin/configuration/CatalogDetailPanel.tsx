@@ -58,6 +58,8 @@ export interface CatalogDetailPanelProps {
   historyError: string | null;
   rollingBackId: string | null;
   writeBusy: boolean;
+  /** Caller is read-only (Designer, facets.canEdit=false, #9653): disable every write control. */
+  readOnly?: boolean;
   detailLoading: boolean;
   editError: string | null;
   editSuccess: string | null;
@@ -93,6 +95,7 @@ export function CatalogDetailPanel({
   historyError,
   rollingBackId,
   writeBusy,
+  readOnly = false,
   detailLoading,
   editError,
   editSuccess,
@@ -110,6 +113,9 @@ export function CatalogDetailPanel({
   // Chips shown by the list editor (#9483): derived from the pending comma-separated value so
   // adds/removes (state updates through editValue) re-render the chip row immediately.
   const listTokens = isListEntry(selected) ? parseListValue(editValue) : [];
+  // Effective read-only: either the discovered entry is read-only, or the caller role cannot
+  // write (Designer with facets.canEdit=false, #9653).
+  const entryReadOnly = selected.readOnly === true || readOnly === true;
 
   return (
     <section
@@ -222,7 +228,7 @@ export function CatalogDetailPanel({
               tokens={listTokens}
               draft={listDraft}
               error={listError}
-              disabled={selected.readOnly || writeBusy}
+              disabled={entryReadOnly || writeBusy}
               onDraftChange={onListDraftChange}
               onAdd={onAddListTokens}
               onRemove={onRemoveListToken}
@@ -234,7 +240,7 @@ export function CatalogDetailPanel({
               style={inputStyle}
               value={editValue}
               onChange={(e) => onEditValueChange(e.target.value)}
-              disabled={selected.readOnly}
+              disabled={entryReadOnly}
             >
               {selected.allowEmpty === true && (
                 <option value="">{message(ADMIN_MSG.CONFIG_NOT_SET)}</option>
@@ -274,7 +280,7 @@ export function CatalogDetailPanel({
                     : undefined
                 }
                 autoComplete="off"
-                disabled={selected.readOnly}
+                disabled={entryReadOnly}
               />
               {constraintHint(selected) && (
                 <div
@@ -286,7 +292,7 @@ export function CatalogDetailPanel({
               )}
             </>
           )}
-          {selected.secret && !selected.readOnly && (
+          {selected.secret && !entryReadOnly && (
             <div
               data-testid="config-secret-keep-hint"
               style={{ color: "#64748b", fontSize: 12, marginTop: 4 }}
@@ -299,7 +305,7 @@ export function CatalogDetailPanel({
           type="submit"
           data-testid="config-save-button"
           style={buttonStyle}
-          disabled={writeBusy || selected.readOnly}
+          disabled={writeBusy || entryReadOnly}
         >
           {saving ? message(ADMIN_MSG.CONFIG_SAVING) : message(ADMIN_MSG.CONFIG_SAVE)}
         </button>
@@ -307,7 +313,7 @@ export function CatalogDetailPanel({
           type="button"
           data-testid="config-rollback-button"
           style={buttonStyle}
-          disabled={writeBusy || selected.readOnly}
+          disabled={writeBusy || entryReadOnly}
           onClick={onRollbackEdit}
         >
           {rollingBack
@@ -318,7 +324,7 @@ export function CatalogDetailPanel({
           type="button"
           data-testid="config-reset-button"
           style={buttonStyle}
-          disabled={writeBusy || selected.readOnly || selected.modifiedFromDefault !== true}
+          disabled={writeBusy || entryReadOnly || selected.modifiedFromDefault !== true}
           onClick={onResetEdit}
         >
           {resetting ? message(ADMIN_MSG.CONFIG_RESETTING) : message(ADMIN_MSG.CONFIG_RESET)}
@@ -327,7 +333,7 @@ export function CatalogDetailPanel({
           type="button"
           data-testid="config-history-button"
           style={buttonStyle}
-          disabled={historyLoading || detailLoading || selected.readOnly}
+          disabled={historyLoading || detailLoading || entryReadOnly}
           onClick={onToggleHistory}
         >
           {historyLoading
@@ -399,7 +405,7 @@ export function CatalogDetailPanel({
                             rollingBackId != null ||
                             saving ||
                             !entry.backupId ||
-                            selected.readOnly
+                            entryReadOnly
                           }
                           onClick={() => onRollbackToBackup(entry)}
                         >

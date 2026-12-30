@@ -16,6 +16,7 @@
 
 import React, { useState } from "react";
 import { message } from "../i18n/message";
+import { useSpaBootstrap } from "../app/bootstrap/BootstrapContext";
 import { ADMIN_MSG } from "./messages";
 import { WF_ADMIN_MSG } from "../workflowAdmin/messages";
 import { TasksSection } from "./TasksSection";
@@ -67,6 +68,40 @@ const ADMIN_TABS: readonly AdminTab[] = [
   "configuration",
 ];
 
+/**
+ * Tabs a non-Admin (Designer) caller may see: only the Configuration Catalog, which is
+ * role-aware read-only (#9653). Every other Admin tab remains Admin-only.
+ */
+const DESIGNER_ADMIN_TABS: readonly AdminTab[] = ["configuration"];
+
+function adminTabLabel(tab: AdminTab): string {
+  switch (tab) {
+    case "tasks":
+      return message(ADMIN_MSG.TAB_TASKS);
+    case "logs":
+      return message(ADMIN_MSG.TAB_LOGS);
+    case "notifications":
+      return message(ADMIN_MSG.TAB_NOTIFICATIONS);
+    case "tools":
+      return message(ADMIN_MSG.TAB_TOOLS);
+    case "packages":
+      return message(ADMIN_MSG.TAB_PACKAGES);
+    case "workflow":
+      return message(WF_ADMIN_MSG.TAB_WORKFLOW);
+    case "roles":
+      return message(WF_ADMIN_MSG.TAB_ROLES);
+    case "users":
+      return message(WF_ADMIN_MSG.TAB_USERS);
+    case "categories":
+      return message(WF_ADMIN_MSG.TAB_CATEGORIES);
+    case "sso":
+      return message(ADMIN_MSG.TAB_SSO);
+    case "configuration":
+    default:
+      return message(ADMIN_MSG.TAB_CONFIGURATION);
+  }
+}
+
 export function normalizeAdminShellTab(
   raw: string | null | undefined,
 ): AdminTab {
@@ -100,9 +135,14 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   initialTab = "tasks",
   initialTool = "security-audit",
 }) => {
-  const [activeTab, setActiveTab] = useState<AdminTab>(() =>
-    normalizeAdminShellTab(initialTab),
-  );
+  // Role-aware tab visibility (#9653): Designer callers reach the Admin shell only for the
+  // read-only Configuration Catalog; all other Admin tabs stay Admin-only.
+  const { isAdmin } = useSpaBootstrap();
+  const visibleTabs: readonly AdminTab[] = isAdmin ? ADMIN_TABS : DESIGNER_ADMIN_TABS;
+  const [activeTab, setActiveTab] = useState<AdminTab>(() => {
+    const requested = normalizeAdminShellTab(initialTab);
+    return visibleTabs.includes(requested) ? requested : visibleTabs[0];
+  });
 
   const tabClass = (tab: AdminTab): string =>
     activeTab === tab ? `${styles.tab} ${styles.tabActive}` : styles.tab;
@@ -125,148 +165,21 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         role="tablist"
         data-testid="perc-admin-tablist"
       >
-        <button
-          type="button"
-          role="tab"
-          id="tab-tasks"
-          aria-selected={activeTab === "tasks"}
-          aria-controls="panel-tasks"
-          onClick={() => setActiveTab("tasks")}
-          className={tabClass("tasks")}
-          data-testid="tab-tasks"
-        >
-          {message(ADMIN_MSG.TAB_TASKS)}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-logs"
-          aria-selected={activeTab === "logs"}
-          aria-controls="panel-logs"
-          onClick={() => setActiveTab("logs")}
-          className={tabClass("logs")}
-          data-testid="tab-logs"
-        >
-          {message(ADMIN_MSG.TAB_LOGS)}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-notifications"
-          aria-selected={activeTab === "notifications"}
-          aria-controls="panel-notifications"
-          onClick={() => setActiveTab("notifications")}
-          className={tabClass("notifications")}
-          data-testid="tab-notifications"
-        >
-          {message(ADMIN_MSG.TAB_NOTIFICATIONS)}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-tools"
-          aria-selected={activeTab === "tools"}
-          aria-controls="panel-tools"
-          onClick={() => setActiveTab("tools")}
-          className={tabClass("tools")}
-          data-testid="tab-tools"
-        >
-          {message(ADMIN_MSG.TAB_TOOLS)}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-packages"
-          aria-selected={activeTab === "packages"}
-          aria-controls="panel-packages"
-          onClick={() => setActiveTab("packages")}
-          className={tabClass("packages")}
-          data-testid="tab-packages"
-        >
-          {message(ADMIN_MSG.TAB_PACKAGES)}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-workflow"
-          aria-selected={activeTab === "workflow"}
-          aria-controls="panel-workflow"
-          onClick={() => setActiveTab("workflow")}
-          className={tabClass("workflow")}
-          data-testid="tab-workflow"
-        >
-          {message(WF_ADMIN_MSG.TAB_WORKFLOW)}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-roles"
-          aria-selected={activeTab === "roles"}
-          aria-controls="panel-roles"
-          onClick={() => setActiveTab("roles")}
-          className={tabClass("roles")}
-          data-testid="tab-roles"
-        >
-          {message(WF_ADMIN_MSG.TAB_ROLES)}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-users"
-          aria-selected={activeTab === "users"}
-          aria-controls="panel-users"
-          onClick={() => setActiveTab("users")}
-          className={tabClass("users")}
-          data-testid="tab-users"
-        >
-          {message(WF_ADMIN_MSG.TAB_USERS)}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-categories"
-          aria-selected={activeTab === "categories"}
-          aria-controls="panel-categories"
-          onClick={() => setActiveTab("categories")}
-          className={tabClass("categories")}
-          data-testid="tab-categories"
-        >
-          {message(WF_ADMIN_MSG.TAB_CATEGORIES)}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-sso"
-          aria-selected={activeTab === "sso"}
-          aria-controls="panel-sso"
-          onClick={() => setActiveTab("sso")}
-          className={tabClass("sso")}
-          data-testid="tab-sso"
-        >
-          {message(ADMIN_MSG.TAB_SSO)}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          id="tab-configuration"
-          aria-selected={activeTab === "configuration"}
-          aria-controls="panel-configuration"
-          onClick={() => setActiveTab("configuration")}
-          className={tabClass("configuration")}
-          data-testid="tab-configuration"
-        >
-          {message(ADMIN_MSG.TAB_CONFIGURATION)}
-        </button>
+        {visibleTabs.map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            id={`tab-${tab}`}
+            aria-selected={activeTab === tab}
+            aria-controls={`panel-${tab}`}
+            onClick={() => setActiveTab(tab)}
+            className={tabClass(tab)}
+            data-testid={`tab-${tab}`}
+          >
+            {adminTabLabel(tab)}
+          </button>
+        ))}
       </nav>
 
       <main

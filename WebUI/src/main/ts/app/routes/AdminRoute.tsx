@@ -27,24 +27,29 @@ const AdminShellLazy = lazy(() =>
 );
 
 /**
- * SPA Admin route — Admin only.
- * Unified shell: tasks, logs, notifications, tools, workflow, roles, users,
- * categories (#3088). The tools tab accepts a validated ?tool= deep-link
- * (e.g. server-console, #8266); unknown values fall back to the default.
+ * SPA Admin route. Every Admin tab is Admin-only except the Configuration Catalog, which
+ * Designer callers may also open read-only (#9653: role-aware UI, server emits facets.canEdit).
+ * Unified shell: tasks, logs, notifications, tools, workflow, roles, users, categories (#3088).
+ * The tools tab accepts a validated ?tool= deep-link (e.g. server-console, #8266); unknown
+ * values fall back to the default.
  */
 export function AdminRoute(): React.ReactElement {
   const { tab } = useParams();
   const [searchParams] = useSearchParams();
+  const normalizedTab = normalizeAdminTab(tab);
+  // #9653: only the Configuration Catalog admits Designer callers (read-only); all other
+  // Admin tabs stay Admin-only and redirect non-admins home via RequireRole.
+  const gate = normalizedTab === "configuration" ? "adminOrDesigner" : "admin";
   // Mirror parseEntryQuery.buildAdminEntry: ?tool= only applies on the
   // tools tab, so a direct /admin/tasks?tool= visit does not leak a
   // preselect into a later tab switch.
   const initialTool =
-    normalizeAdminTab(tab) === "tools"
+    normalizedTab === "tools"
       ? normalizeAdminToolParam(searchParams.get("tool"))
       : undefined;
 
   return (
-    <RequireRole gate="admin">
+    <RequireRole gate={gate}>
       <LazyRouteFrame
         label="Admin"
         fallback={

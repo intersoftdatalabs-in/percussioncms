@@ -22,6 +22,17 @@ import {
   AdminSectionErrorBoundary,
   AdminShell,
 } from "../../../main/ts/admin/AdminShell";
+import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
+
+const ADMIN_BOOTSTRAP = {
+  userName: "Admin",
+  locale: "en-us",
+  entry: "admin",
+  isAdmin: true,
+  isDesigner: false,
+  isWidgetBuilderActive: false,
+  allowExternalAvatarFetch: true,
+};
 
 // Mock child components
 vi.mock("../../../main/ts/admin/TasksSection", () => ({
@@ -86,12 +97,50 @@ vi.mock(
 function renderShell(ui: React.ReactElement) {
   return render(
     <MemoryRouter basename="/cm/app" initialEntries={["/cm/app/admin"]}>
-      {ui}
+      <BootstrapProvider value={ADMIN_BOOTSTRAP}>{ui}</BootstrapProvider>
     </MemoryRouter>,
   );
 }
 
 describe("AdminShell", () => {
+  it("shows only the read-only Configuration tab to Designer callers (#9653)", () => {
+    render(
+      <MemoryRouter basename="/cm/app" initialEntries={["/cm/app/admin/configuration"]}>
+        <BootstrapProvider
+          value={{ ...ADMIN_BOOTSTRAP, isAdmin: false, isDesigner: true }}
+        >
+          <AdminShell initialTab="configuration" />
+        </BootstrapProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("perc-admin-shell")).toBeDefined();
+    expect(screen.getByTestId("tab-configuration")).toBeDefined();
+    expect(screen.getByTestId("tab-configuration").getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("perc-configuration-section")).toBeDefined();
+    expect(screen.queryByTestId("tab-tasks")).toBeNull();
+    expect(screen.queryByTestId("tab-tools")).toBeNull();
+    expect(screen.queryByTestId("tab-users")).toBeNull();
+  });
+
+  it("forces Designer callers onto the Configuration tab when another tab is requested (#9653)", () => {
+    render(
+      <MemoryRouter basename="/cm/app" initialEntries={["/cm/app/admin/users"]}>
+        <BootstrapProvider
+          value={{ ...ADMIN_BOOTSTRAP, isAdmin: false, isDesigner: true }}
+        >
+          <AdminShell initialTab="users" />
+        </BootstrapProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("tab-configuration").getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("perc-configuration-section")).toBeDefined();
+    expect(screen.queryByTestId("tab-users")).toBeNull();
+    expect(screen.queryByTestId("perc-users-section")).toBeNull();
+  });
   it("renders unified Admin title without sibling Workflow link (#3088 / #3340)", () => {
     renderShell(<AdminShell />);
     expect(screen.getByTestId("perc-admin-shell")).toBeDefined();

@@ -132,6 +132,8 @@ class ConfigurationCatalogFacetsTest {
     assertEquals(
         facets.getSourceFiles().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList(),
         facets.getSourceFiles());
+    // Admin caller can edit (#9653): canEdit true from the fail-closed Admin check.
+    assertEquals(Boolean.TRUE, facets.getCanEdit());
   }
 
   @Test
@@ -149,11 +151,37 @@ class ConfigurationCatalogFacetsTest {
     assertFalse(facets.getSourceFiles().contains(READ_ONLY_SOURCE));
     assertEquals(0, facets.getReadOnlyCount());
     assertEquals((int) expectedDeveloperEntries, facets.getWritableCount());
+    // Designer-only caller is read-only (#9653): canEdit false.
+    assertEquals(Boolean.FALSE, facets.getCanEdit());
   }
 
   @Test
-  void facetsRequireReadRole() {
-    ConfigurationCatalogAdaptor forbidden =
+  void facetsCanEditFailsClosedWhenAdminCheckThrows() {
+    ConfigurationCatalogAdaptor adaptor =
+        new ConfigurationCatalogAdaptor(
+            () -> true,
+            () -> {
+              throw new IllegalStateException("role lookup unavailable");
+            },
+            props::get,
+            Map::of,
+            () -> tempDir.resolve("server.properties"),
+            () -> tempDir.resolve("config.xml"),
+            null,
+            change -> {},
+            () -> "designerUser",
+            Clock.fixed(BOOT, ZoneOffset.UTC),
+            () -> discovery,
+            () -> sidecar,
+            () -> BOOT,
+            () -> "boot-1",
+            () -> "node-a");
+    ConfigurationCatalogFacets facets = adaptor.facets();
+    assertEquals(Boolean.FALSE, facets.getCanEdit());
+  }
+
+  @Test
+  void facetsRequireReadRole() {    ConfigurationCatalogAdaptor forbidden =
         new ConfigurationCatalogAdaptor(
             () -> false,
             () -> true,
