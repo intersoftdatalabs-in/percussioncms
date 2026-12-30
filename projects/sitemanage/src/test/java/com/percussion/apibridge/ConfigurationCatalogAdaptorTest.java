@@ -322,6 +322,35 @@ class ConfigurationCatalogAdaptorTest {
   }
 
   @Test
+  void catalogCoversWebAuthnTrustAnchorKeysWithAccurateMetadata9436() {
+    List<ConfigurationCatalogEntry> all = adaptor(Map.of()).listEntries(null, null, null);
+    String[][] expected = {
+      {"auth.webauthn.trustAnchors.keystorePath", "string", "", "false"},
+      {"auth.webauthn.trustAnchors.keystorePassword", "string", "", "true"},
+      {"auth.webauthn.trustAnchors.keystoreType", "string", "JKS", "false"},
+      {"auth.webauthn.trustAnchors.mdsMetadataUrl", "string", "", "false"},
+      {"auth.webauthn.trustAnchors.mdsRootCertificatePath", "string", "", "false"},
+      {"auth.webauthn.trustAnchors.mdsCacheMinutes", "integer", "1440", "false"},
+    };
+    for (String[] row : expected) {
+      ConfigurationCatalogEntry entry = byKey(all, row[0]);
+      assertEquals(row[1], entry.getDataType(), row[0] + " dataType");
+      if (Boolean.parseBoolean(row[3])) {
+        // Secrets are masked in catalog output, including their default value.
+        org.junit.jupiter.api.Assertions.assertNull(
+            entry.getDefaultValue(), row[0] + " secret defaultValue must be masked");
+      } else {
+        assertEquals(row[2], entry.getDefaultValue(), row[0] + " defaultValue");
+      }
+      assertEquals("server.properties", entry.getSourceFile(), row[0] + " sourceFile");
+      assertEquals(Boolean.valueOf(row[3]), entry.getSecret(), row[0] + " secret");
+      assertEquals(Boolean.FALSE, entry.getRestartRequired(), row[0] + " restartRequired");
+      assertEquals("ADMIN", entry.getVisibility(), row[0] + " visibility");
+      assertEquals("Security", entry.getCategory(), row[0] + " category");
+    }
+  }
+
+  @Test
   void catalogCoversRemainingServerKeysWithAccurateMetadata9175() {
     // #9175: the last 32 shipped server.properties keys, absent from the catalog at the
     // #9119 baseline, pinned against the shipped values in system/config/server.properties.

@@ -394,6 +394,24 @@ final class ConfigurationCatalog {
           def("auth.webauthn.blockedAaguids", "WebAuthn blocked authenticator AAGUIDs",
               "Comma-separated authenticator AAGUID UUIDs denied at passkey registration, even when also allowlisted; empty blocks none.",
               "Security", SOURCE_SERVER_PROPERTIES, "list", "", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.trustAnchors.keystorePath", "WebAuthn attestation trust-anchor keystore path",
+              "Path to a JKS/PKCS12 keystore containing manufacturer attestation root CA certificates used for direct/AAGUID certificate-chain trust; empty disables keystore trust anchors.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.trustAnchors.keystorePassword", "WebAuthn trust-anchor keystore password",
+              "Password for the WebAuthn attestation trust-anchor keystore.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "", true, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.trustAnchors.keystoreType", "WebAuthn trust-anchor keystore type",
+              "Keystore format for the WebAuthn attestation trust-anchor keystore: JKS (default) or PKCS12.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "JKS", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.trustAnchors.mdsMetadataUrl", "WebAuthn MDS metadata URL",
+              "Optional https:// URL of a FIDO Metadata Service (MDS) metadata BLOB used for AAGUID-scoped attestation trust anchors; empty disables MDS fetching.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.trustAnchors.mdsRootCertificatePath", "WebAuthn MDS root certificate path",
+              "Path to the PEM/DER root certificate that verifies the FIDO MDS metadata BLOB signing chain; required when mdsMetadataUrl is set.",
+              "Security", SOURCE_SERVER_PROPERTIES, "string", "", false, false, VISIBILITY_ADMIN),
+          def("auth.webauthn.trustAnchors.mdsCacheMinutes", "WebAuthn MDS metadata cache (minutes)",
+              "Minutes fetched FIDO MDS metadata anchors are cached in memory before re-fetching (1 to 10080).",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "1440", false, false, VISIBILITY_ADMIN),
           def("auth.sso.breakGlassLocalAdminEnabled", "Break-glass local admin override",
               "Emergency override of the per-provider break-glass flags: true/false wins over every provider flag, empty defers to the provider flags (stored default true).",
               "Security", SOURCE_SERVER_PROPERTIES, "boolean", null, false, false, VISIBILITY_ADMIN),
@@ -1021,6 +1039,10 @@ final class ConfigurationCatalog {
           Map.entry(
               "auth.mfa.rememberDeviceDays",
               NumericRule.range(0, 90, "must be 0 (disabled) to 90 days")),
+          // 1..10080 minutes (7 days)
+          Map.entry(
+              "auth.webauthn.trustAnchors.mdsCacheMinutes",
+              NumericRule.range(1, 10080, "must be between 1 and 10080 minutes")),
           // At least 10 ms
           Map.entry("responseCloseDelay", NumericRule.min(10, "must be at least 10")),
           // 0 or greater
@@ -1371,6 +1393,10 @@ final class ConfigurationCatalog {
           Map.entry(
               "auth.webauthn.attestation",
               new EnumRule(Set.of("none", "direct"), "must be none or direct", false, true)),
+          Map.entry(
+              "auth.webauthn.trustAnchors.keystoreType",
+              new EnumRule(
+                  Set.of("JKS", "PKCS12"), "must be JKS or PKCS12", false, false)),
           Map.entry(
               "xFrameOptions",
               new EnumRule(

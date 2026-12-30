@@ -42,10 +42,13 @@ import com.webauthn4j.data.attestation.authenticator.EC2COSEKey;
 import com.webauthn4j.data.attestation.statement.COSEAlgorithmIdentifier;
 import com.webauthn4j.data.attestation.statement.NoneAttestationStatement;
 import com.webauthn4j.data.attestation.statement.PackedAttestationStatement;
+import com.webauthn4j.data.attestation.statement.AttestationCertificatePath;
 import com.webauthn4j.data.extension.authenticator.AuthenticationExtensionAuthenticatorOutput;
 import com.webauthn4j.data.extension.authenticator.RegistrationExtensionAuthenticatorOutput;
 import com.webauthn4j.util.Base64UrlUtil;
+import com.percussion.services.auth.mfa.impl.WebAuthnAttestationTestSupport.CertificateMaterial;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
@@ -63,6 +66,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -74,6 +78,8 @@ class PSPasskeyServiceTest {
   private static final String ORIGIN = "https://cms.example.com";
   private static final String RP_ID = "cms.example.com";
 
+  @TempDir Path tempDir;
+
   private record TestFixture(
       IPSAuthSecurityDao dao,
       Map<String, PSMfaPasskey> passkeysById,
@@ -84,6 +90,10 @@ class PSPasskeyServiceTest {
       Properties props) {}
 
   private TestFixture createFixture() {
+    return createFixture(null);
+  }
+
+  private TestFixture createFixture(PSWebAuthnTrustAnchorResolver trustAnchorResolver) {
     IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
     Map<String, PSMfaPasskey> passkeys = new ConcurrentHashMap<>();
     Map<String, PSAuthLoginTx> txStore = new ConcurrentHashMap<>();
@@ -186,7 +196,10 @@ class PSPasskeyServiceTest {
 
     ObjectConverter oc = new ObjectConverter();
     PSPasskeyService svc =
-        new PSPasskeyService(dao, () -> props, new PSWebAuthnConfigResolver(), oc, clock);
+        trustAnchorResolver == null
+            ? new PSPasskeyService(dao, () -> props, new PSWebAuthnConfigResolver(), oc, clock)
+            : new PSPasskeyService(
+                dao, () -> props, new PSWebAuthnConfigResolver(), oc, clock, trustAnchorResolver);
     return new TestFixture(dao, passkeys, txStore, svc, oc, clock, props);
   }
 
@@ -280,6 +293,57 @@ class PSPasskeyServiceTest {
                     "clientDataJSON", Base64UrlUtil.encodeToString(clientDataBytes),
                     "attestationObject", Base64UrlUtil.encodeToString(attObjBytes),
                     "transports", List.of("internal")),
+            "clientExtensionResults", Map.of()));
+  }
+
+  private String buildBasicPackedRegistrationResponse(
+      ObjectConverter oc,
+      String rpId,
+      String origin,
+      String challenge,
+      byte[] credId,
+      KeyPair credentialKp,
+      AAGUID aaguid,
+      CertificateMaterial attestation)
+      throws Exception {
+    byte[] clientDataBytes =
+        JSON.writeValueAsString(
+                Map.of("type", "webauthn.create", "challenge", challenge, "origin", origin, "crossOrigin", false))
+            .getBytes(StandardCharsets.UTF_8);
+    byte[] rpIdHash = MessageDigest.getInstance("SHA-256").digest(rpId.getBytes(StandardCharsets.UTF_8));
+    EC2COSEKey coseKey = EC2COSEKey.create(credentialKp, COSEAlgorithmIdentifier.ES256);
+    AttestedCredentialData attested = new AttestedCredentialData(aaguid, credId, coseKey);
+    byte registrationFlags =
+        (byte) (AuthenticatorData.BIT_UP | AuthenticatorData.BIT_UV | AuthenticatorData.BIT_AT);
+    AuthenticatorData<RegistrationExtensionAuthenticatorOutput> authData =
+        new AuthenticatorData<>(rpIdHash, registrationFlags, 0L, attested);
+    byte[] authDataBytes = new AuthenticatorDataConverter(oc).convert(authData);
+    byte[] clientDataHash = MessageDigest.getInstance("SHA-256").digest(clientDataBytes);
+    // Packed Basic attestation: the attestation certificate key signs authData || clientDataHash.
+    Signature signer = Signature.getInstance("SHA256withECDSA");
+    signer.initSign((ECPrivateKey) attestation.keyPair().getPrivate());
+    signer.update(authDataBytes);
+    signer.update(clientDataHash);
+    byte[] sig = signer.sign();
+    PackedAttestationStatement attestationStatement =
+        new PackedAttestationStatement(
+            COSEAlgorithmIdentifier.ES256,
+            sig,
+            new AttestationCertificatePath(List.of(attestation.certificate())));
+    AttestationObject attObj = new AttestationObject(authData, attestationStatement);
+    byte[] attObjBytes = new AttestationObjectConverter(oc).convertToBytes(attObj);
+
+    String credIdB64Url = Base64UrlUtil.encodeToString(credId);
+    return JSON.writeValueAsString(
+        Map.of(
+            "id", credIdB64Url,
+            "rawId", credIdB64Url,
+            "type", "public-key",
+            "response",
+                Map.of(
+                    "clientDataJSON", Base64UrlUtil.encodeToString(clientDataBytes),
+                    "attestationObject", Base64UrlUtil.encodeToString(attObjBytes),
+                    "transports", List.of("usb")),
             "clientExtensionResults", Map.of()));
   }
 
@@ -565,6 +629,182 @@ class PSPasskeyServiceTest {
             () -> attemptRegistration(f, kp, (byte) 27, allowedAaguid, true, true));
     assertTrue(corruptSig.getMessage().contains("Passkey registration verification failed"));
     assertEquals(2, f.service().listPasskeys("alice").size());
+  }
+
+  @Test
+  void attestationCertificateChainRequiresConfiguredTrustAnchorAndFailsClosed()
+      throws Exception {
+    TestFixture f = createFixture();
+    KeyPair credentialKp = generateEcKeyPair();
+    String aaguid = "adce0002-0356-4696-b27c-304a822c693c";
+
+    CertificateMaterial configuredRoot = WebAuthnAttestationTestSupport.selfSignedCa("Configured Root");
+    CertificateMaterial anchoredLeaf =
+        WebAuthnAttestationTestSupport.signedAttestationCertificate(
+            configuredRoot, "Anchored Authenticator", java.util.UUID.fromString(aaguid));
+    CertificateMaterial forgedRoot = WebAuthnAttestationTestSupport.selfSignedCa("Forged Root");
+    CertificateMaterial forgedLeaf =
+        WebAuthnAttestationTestSupport.signedAttestationCertificate(
+            forgedRoot, "Forged Authenticator", java.util.UUID.fromString(aaguid));
+    Path keystore = tempDir.resolve("trust-anchors.p12");
+    WebAuthnAttestationTestSupport.writeKeystore(
+        keystore, "PKCS12", "changeit", Map.of("root", configuredRoot.certificate()));
+
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_ATTESTATION, "direct");
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS, aaguid);
+    f.props().setProperty(PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_PATH, keystore.toString());
+    f.props().setProperty(PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_PASSWORD, "changeit");
+    f.props().setProperty(PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_TYPE, "PKCS12");
+
+    // Packed Basic attestation whose chain anchors to the configured manufacturer root passes.
+    PSPasskeyRegisterOutcome anchored =
+        attemptBasicRegistration(f, credentialKp, (byte) 51, aaguid, anchoredLeaf);
+    assertTrue(anchored.registered());
+    assertEquals(aaguid, anchored.passkey().aaguid());
+    assertEquals(1, f.service().listPasskeys("alice").size());
+
+    // An unanchored/forged chain for the same AAGUID is rejected fail closed.
+    IllegalArgumentException forged =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                attemptBasicRegistration(f, credentialKp, (byte) 52, aaguid, forgedLeaf));
+    assertTrue(forged.getMessage().contains("Passkey registration verification failed"));
+    assertTrue(f.service().listPasskeys("alice").size() == 1);
+
+    // With the policy configured but no usable trust anchor, a Basic chain fails closed.
+    f.props().remove(PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_PATH);
+    IllegalArgumentException noAnchor =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                attemptBasicRegistration(f, credentialKp, (byte) 53, aaguid, anchoredLeaf));
+    assertTrue(noAnchor.getMessage().contains("Passkey registration verification failed"));
+    assertTrue(f.service().listPasskeys("alice").size() == 1);
+
+    // Self-attestation (no x5c) still passes under the AAGUID allowlist policy.
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_ATTESTATION, "none");
+    PSPasskeyRegisterOutcome selfAttested =
+        attemptRegistration(f, credentialKp, (byte) 54, aaguid, true);
+    assertTrue(selfAttested.registered());
+    assertEquals(2, f.service().listPasskeys("alice").size());
+  }
+
+  @Test
+  void attestationTrustAnchorsFromVerifiedMdsMetadataAreAaguidScoped() throws Exception {
+    String aaguidOne = "adce0002-0356-4696-b27c-304a822c693c";
+    String aaguidTwo = "f1d0ec00-2356-4696-b27c-304a822c693d";
+    CertificateMaterial mdsRoot = WebAuthnAttestationTestSupport.selfSignedCa("MDS Root");
+    CertificateMaterial mdsSigner =
+        WebAuthnAttestationTestSupport.signedSignerCertificate(mdsRoot, "MDS Signer");
+    CertificateMaterial authenticatorRoot =
+        WebAuthnAttestationTestSupport.selfSignedCa("Authenticator Root One");
+    CertificateMaterial authenticatorRootTwo =
+        WebAuthnAttestationTestSupport.selfSignedCa("Authenticator Root Two");
+    CertificateMaterial leafOne =
+        WebAuthnAttestationTestSupport.signedAttestationCertificate(
+            authenticatorRoot, "Authenticator One", java.util.UUID.fromString(aaguidOne));
+    CertificateMaterial leafTwo =
+        WebAuthnAttestationTestSupport.signedAttestationCertificate(
+            authenticatorRootTwo, "Authenticator Two", java.util.UUID.fromString(aaguidTwo));
+    Path mdsRootPath = tempDir.resolve("mds-root.pem");
+    WebAuthnAttestationTestSupport.writeCertificatePem(mdsRootPath, mdsRoot.certificate());
+    byte[] mdsBlob =
+        WebAuthnAttestationTestSupport.mdsBlob(
+            mdsSigner,
+            Map.of(aaguidOne, List.of(authenticatorRoot.certificate())),
+            false);
+    PSWebAuthnTrustAnchorResolver resolver =
+        new PSWebAuthnTrustAnchorResolver(Clock.systemUTC(), uri -> mdsBlob);
+    TestFixture f = createFixture(resolver);
+    KeyPair credentialKp = generateEcKeyPair();
+
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_ATTESTATION, "direct");
+    f.props().setProperty(
+        PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS, aaguidOne + ", " + aaguidTwo);
+    f.props().setProperty(
+        PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL,
+        "https://mds.example.test/v3/blob.jwt");
+    f.props().setProperty(
+        PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH, mdsRootPath.toString());
+
+    PSPasskeyRegisterOutcome accepted =
+        attemptBasicRegistration(f, credentialKp, (byte) 61, aaguidOne, leafOne);
+    assertTrue(accepted.registered());
+    assertEquals(1, f.service().listPasskeys("alice").size());
+
+    // AAGUID two is allowlisted, but its chain root is not published for that AAGUID in MDS.
+    IllegalArgumentException notAnchored =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                attemptBasicRegistration(f, credentialKp, (byte) 62, aaguidTwo, leafTwo));
+    assertTrue(notAnchored.getMessage().contains("Passkey registration verification failed"));
+    assertEquals(1, f.service().listPasskeys("alice").size());
+  }
+
+  @Test
+  void selfAttestationDoesNotDependOnAvailableTrustAnchorInfrastructure() throws Exception {
+    String aaguid = "adce0002-0356-4696-b27c-304a822c693c";
+    CertificateMaterial root = WebAuthnAttestationTestSupport.selfSignedCa("Configured Root");
+    CertificateMaterial anchoredLeaf =
+        WebAuthnAttestationTestSupport.signedAttestationCertificate(
+            root, "Anchored Authenticator", java.util.UUID.fromString(aaguid));
+    PSWebAuthnTrustAnchorResolver resolver =
+        new PSWebAuthnTrustAnchorResolver(
+            Clock.systemUTC(),
+            uri -> {
+              throw new java.io.IOException("MDS offline");
+            });
+    TestFixture f = createFixture(resolver);
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_ATTESTATION, "direct");
+    f.props().setProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS, aaguid);
+    f.props().setProperty(
+        PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL,
+        "https://mds.example.test/v3/blob.jwt");
+    f.props().setProperty(
+        PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH,
+        tempDir.resolve("mds-root.pem").toString());
+    KeyPair credentialKp = generateEcKeyPair();
+
+    // Self-attestation (no x5c) needs no trust anchor, so an MDS outage does not reject it.
+    PSPasskeyRegisterOutcome selfAttested =
+        attemptRegistration(f, credentialKp, (byte) 71, aaguid, true);
+    assertTrue(selfAttested.registered());
+    assertEquals(1, f.service().listPasskeys("alice").size());
+
+    // Certificate-based attestation still fails closed while MDS is unavailable.
+    IllegalArgumentException basicRejected =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                attemptBasicRegistration(f, credentialKp, (byte) 72, aaguid, anchoredLeaf));
+    assertTrue(basicRejected.getMessage().contains("Passkey registration verification failed"));
+    assertEquals(1, f.service().listPasskeys("alice").size());
+  }
+
+  private PSPasskeyRegisterOutcome attemptBasicRegistration(
+      TestFixture f,
+      KeyPair credentialKp,
+      byte credIdSeed,
+      String aaguid,
+      CertificateMaterial attestation)
+      throws Exception {
+    byte[] credId = new byte[16];
+    Arrays.fill(credId, credIdSeed);
+    PSPasskeyOptions regOpts = f.service().startRegistration("alice", "Alice", "Laptop", ORIGIN);
+    String regChallenge = (String) JSON.readValue(regOpts.optionsJson(), MAP_TYPE).get("challenge");
+    String regResp =
+        buildBasicPackedRegistrationResponse(
+            f.objectConverter(),
+            RP_ID,
+            ORIGIN,
+            regChallenge,
+            credId,
+            credentialKp,
+            new AAGUID(aaguid),
+            attestation);
+    return f.service().finishRegistration("alice", regOpts.challengeTxId(), "Laptop", regResp, ORIGIN);
   }
 
   private String registrationAttestation(TestFixture f) throws Exception {
