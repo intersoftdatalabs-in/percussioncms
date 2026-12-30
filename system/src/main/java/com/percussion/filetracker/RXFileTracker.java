@@ -62,9 +62,17 @@ public class RXFileTracker {
    */
   public static DocumentBuilder getDocumentBuilder() {
     try {
+      // CodeQL #668/#669 (java/xxe): request secure defaults instead of the legacy
+      // permissive options (external entities/parameter entities requested, secure
+      // processing off), which only stayed safe because PSSecureXMLUtils overrides
+      // them downstream. DTD declarations and external-DTD references are retained
+      // (secureWithDtd) because the documents this desktop client parses — the
+      // remote content list served by the legacy server application, plus the
+      // local snapshot/config round-trips — have no DOCTYPE-free fixture in this
+      // repo (same rationale as PSXmlDocumentBuilder). External general and
+      // parameter entities remain hard-disabled by PSSecureXMLUtils regardless.
       DocumentBuilderFactory dbf =
-          PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
-              new PSXmlSecurityOptions(true, true, true, false, true, false));
+          PSSecureXMLUtils.getSecuredDocumentBuilderFactory(PSXmlSecurityOptions.secureWithDtd());
 
       dbf.setNamespaceAware(true);
       dbf.setValidating(false);
