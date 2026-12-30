@@ -2827,12 +2827,13 @@ export function AssemblyHost({
       try {
         const preview = await fetchInlineRenderLink(contentId);
         // Stale pick: the author canceled/reverted fields (generation
-        // bump) or the region markup changed while resolving — drop the
-        // insertion silently instead of resurrecting a canceled edit
-        // (#9571, Codex round-2 P2).
+        // bump), switched to Preview Only, or the region markup changed
+        // while resolving — drop the insertion silently instead of
+        // resurrecting a canceled edit (#9571, Codex round-2/5 P2).
         if (
           pending.gen !== richBrowseGenRef.current ||
-          pending.element.innerHTML !== pending.htmlAtOpen
+          pending.element.innerHTML !== pending.htmlAtOpen ||
+          previewOnlyRef.current
         ) {
           return;
         }
