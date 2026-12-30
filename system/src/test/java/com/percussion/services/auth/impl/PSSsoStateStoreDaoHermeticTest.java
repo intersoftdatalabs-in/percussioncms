@@ -24,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.services.auth.data.PSSsoAssertionReplay;
 import com.percussion.services.auth.data.PSSsoPendingLogin;
+import com.percussion.services.auth.data.PSSsoSessionRegistration;
+import com.percussion.services.auth.data.PSSsoSessionRevocation;
 import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.IPSSsoStateStore.SamlConsumeOutcome;
 import com.percussion.services.auth.sso.PSSsoLoginState;
@@ -37,10 +39,12 @@ import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.transaction.PlatformTransactionManager;
 
 /**
- * Hermetic H2 proof of the database-backed SSO state store (#9533): two DAO instances over one
- * database model two cluster nodes. An assertion recorded on node A is rejected as a replay on
- * node B and by a fresh DAO instance (restart), pending logins consume single-use across
- * instances, and expired rows prune without touching live records.
+ * Hermetic H2 proof of the database-backed SSO state store (#9533/#9534): two DAO instances over
+ * one database model two cluster nodes. An assertion recorded on node A is rejected as a replay
+ * on node B and by a fresh DAO instance (restart), pending logins consume single-use across
+ * instances, expired rows prune without touching live records, a session registration recorded
+ * on A resolves its user on B, and a revocation tombstone written on B revokes an in-flight
+ * sign-in checked on A (and by a fresh DAO after restart).
  */
 public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSupport {
 
@@ -67,6 +71,8 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
     EntityManagerFactory emf = bean(EntityManagerFactory.class);
     assertNotNull(emf.getMetamodel().entity(PSSsoAssertionReplay.class));
     assertNotNull(emf.getMetamodel().entity(PSSsoPendingLogin.class));
+    assertNotNull(emf.getMetamodel().entity(PSSsoSessionRegistration.class));
+    assertNotNull(emf.getMetamodel().entity(PSSsoSessionRevocation.class));
   }
 
   @Test
@@ -164,5 +170,150 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
     assertEquals("pkce-verifier-value", consumed.codeVerifier());
     assertEquals("alice", consumed.linkingUserName());
     assertTrue(nodeB.consumePendingOidc(stateValue, NOW + 1_000L).isEmpty());
+  }
+
+  @Test
+  public void sessionRegistrationOnNodeAResolvesUserOnNodeBAndAfterRestart() {
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    String registrationId = "reg-" + UUID.randomUUID();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+
+    nodeA.recordSessionRegistration(
+        registrationId, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-1", "alice",
+        NOW, expiry);
+    nodeA.recordSessionRegistration(
+        registrationId + "-saml",
+        IPSSsoStateStore.SessionProtocol.SAML,
+        "corp",
+        "alice@idp",
+        "sess-9",
+        "alice",
+        NOW,
+        expiry);
+
+    // Sid-only resolution on B (the account-link service cannot do this cross-node).
+    var bySid =
+        nodeB.findSessionRegistrations(IPSSsoStateStore.SessionProtocol.OIDC, "corp", null, "sid-1");
+    assertEquals(1, bySid.size());
+    assertEquals("alice", bySid.get(0).userName());
+    assertEquals(NOW, bySid.get(0).createdAtEpochMs());
+    assertTrue(
+        nodeB
+            .findSessionRegistrations(
+                IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-other")
+            .isEmpty());
+    assertEquals(
+        1,
+        newNode()
+            .findSessionRegistrations(
+                IPSSsoStateStore.SessionProtocol.SAML, "corp", "alice@idp", "sess-9")
+            .size());
+
+    nodeB.removeSessionRegistration(registrationId);
+    assertTrue(
+        nodeB
+            .findSessionRegistrations(IPSSsoStateStore.SessionProtocol.OIDC, "corp", null, "sid-1")
+            .isEmpty());
+  }
+
+  @Test
+  public void revocationOnNodeBIsEnforcedOnNodeAAndAfterRestart() {
+    // #9534 core proof: a back-channel logout processed on B revokes the in-flight sign-in
+    // completing on A, and a fresh DAO instance (restart) still enforces the tombstone.
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    long started = NOW;
+    long recorded = NOW + 60_000L;
+    long expiry = recorded + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS;
+
+    nodeB.recordSessionRevocation(
+        IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-1", recorded, expiry);
+
+    assertTrue(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-1", started, recorded + 1));
+    assertTrue(
+        newNode()
+            .isSessionRevoked(
+                IPSSsoStateStore.SessionProtocol.OIDC,
+                "corp",
+                "sub-1",
+                "sid-1",
+                started,
+                recorded + 1));
+    // A different IdP session, a fresh sign-in after the logout, and the SAML protocol are
+    // outside this tombstone's predicate.
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-1", "sid-2", started, recorded + 1));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC,
+            "corp",
+            "sub-1",
+            "sid-1",
+            recorded + 1,
+            recorded + 2));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.SAML, "corp", "sub-1", "sid-1", started, recorded + 1));
+  }
+
+  @Test
+  public void expiredRegistrationAndTombstoneRowsPruneWithoutTouchingLiveOnes() {
+    PSSsoStateStoreDao dao = newNode();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS;
+    dao.recordSessionRegistration(
+        "reg-prune-old",
+        IPSSsoStateStore.SessionProtocol.SAML,
+        "corp",
+        "alice@idp",
+        "sess-old",
+        "alice",
+        NOW,
+        NOW + 1_000L);
+    dao.recordSessionRegistration(
+        "reg-prune-live",
+        IPSSsoStateStore.SessionProtocol.SAML,
+        "corp",
+        "alice@idp",
+        "sess-live",
+        "alice",
+        NOW,
+        expiry);
+    dao.recordSessionRevocation(
+        IPSSsoStateStore.SessionProtocol.SAML, "corp", "alice@idp", "sess-old", NOW, NOW + 1_000L);
+    dao.recordSessionRevocation(
+        IPSSsoStateStore.SessionProtocol.SAML, "corp", "alice@idp", "sess-live", NOW, expiry);
+
+    dao.pruneExpired(NOW + 2_000L);
+
+    // Identity-scoped assertions (the hermetic database is shared across this class's tests).
+    assertTrue(
+        dao.findSessionRegistrations(
+                IPSSsoStateStore.SessionProtocol.SAML, "corp", null, "sess-old")
+            .isEmpty());
+    assertEquals(
+        1,
+        dao.findSessionRegistrations(
+                IPSSsoStateStore.SessionProtocol.SAML, "corp", null, "sess-live")
+            .size());
+    assertFalse(
+        dao.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.SAML,
+            "corp",
+            "alice@idp",
+            "sess-old",
+            NOW - 1,
+            NOW + 2_000L));
+    assertTrue(
+        dao.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.SAML,
+            "corp",
+            "alice@idp",
+            "sess-live",
+            NOW - 1,
+            NOW + 2_000L));
   }
 }

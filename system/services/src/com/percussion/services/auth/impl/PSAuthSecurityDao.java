@@ -25,6 +25,8 @@ import com.percussion.services.auth.data.PSMfaTotp;
 import com.percussion.services.auth.data.PSMfaTrustedDevice;
 import com.percussion.services.auth.data.PSSsoAssertionReplay;
 import com.percussion.services.auth.data.PSSsoPendingLogin;
+import com.percussion.services.auth.data.PSSsoSessionRegistration;
+import com.percussion.services.auth.data.PSSsoSessionRevocation;
 import com.percussion.system.utils.PSBaseBean;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -75,9 +77,13 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
     queries.put("PSX_AUTH_LOGIN_TX", "SELECT COUNT(e) FROM PSAuthLoginTx e");
     queries.put(
         "PSX_MFA_TRUSTED_DEVICE", "SELECT COUNT(e) FROM PSMfaTrustedDevice e");
-    // Shared SSO state store (#9533): replay cache + pending logins backing clustered SSO.
+    // Shared SSO state store (#9533/#9534): replay cache + pending logins + session
+    // registrations/revocation tombstones backing clustered SSO.
     queries.put("PSX_SSO_ASSERTION_REPLAY", "SELECT COUNT(e) FROM PSSsoAssertionReplay e");
     queries.put("PSX_SSO_PENDING_LOGIN", "SELECT COUNT(e) FROM PSSsoPendingLogin e");
+    queries.put(
+        "PSX_SSO_SESSION_REGISTRATION", "SELECT COUNT(e) FROM PSSsoSessionRegistration e");
+    queries.put("PSX_SSO_SESSION_REVOCATION", "SELECT COUNT(e) FROM PSSsoSessionRevocation e");
     return Map.copyOf(queries);
   }
 

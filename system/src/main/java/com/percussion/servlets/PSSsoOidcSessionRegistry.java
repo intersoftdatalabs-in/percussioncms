@@ -21,6 +21,8 @@ import com.percussion.server.PSUserSession;
 import com.percussion.server.PSUserSessionManager;
 import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.system.utils.IPSHtmlParameters;
 import jakarta.servlet.http.HttpSession;
 import jakarta.servlet.http.HttpSessionBindingEvent;
@@ -28,16 +30,19 @@ import jakarta.servlet.http.HttpSessionBindingListener;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 /**
- * In-memory OIDC session registry for OpenID Connect Back-Channel Logout (#9192, parent #8977
- * Track A).
+ * OIDC session registry for OpenID Connect Back-Channel Logout (#9192, parent #8977 Track A;
+ * shared-store migration #9534).
  *
  * <p>Maps active CMS HTTP sessions authenticated through OIDC to their provider, {@code sub},
  * {@code sid}, and CMS user name so an IdP-verified {@code logout_token} can terminate matching
@@ -45,6 +50,17 @@ import org.apache.logging.log4j.Logger;
  * verifyOidcBackChannelLogout} validated the signed token — an invalid or replayed token never
  * performs a registry lookup and has no session side effects. Entries are bounded and removed
  * automatically when their HTTP session is invalidated/expired.
+ *
+ * <p>HA shape (#9534): the {@code HttpSession} objects themselves can only live on their owning
+ * node, so the local map remains the node-local index of live session handles. The cross-node
+ * state — registration metadata (provider/subject-hash/sid-hash/user) and revocation tombstones —
+ * lives in the shared {@link IPSSsoStateStore} (database-backed in production): a logout on node
+ * B writes a tombstone that {@link #registerUnlessRevoked} on node A enforces for in-flight
+ * sign-ins (including after A's restart), and B resolves CMS users for sessions registered on A
+ * from the shared rows to bump {@code SESSION_VERSION}. Store calls are best-effort wrappers
+ * around the always-available local state: if the shared store is unreachable the local registry
+ * still enforces same-node logout, and the {@code SESSION_VERSION} bump (same database) remains
+ * the cross-node backstop for already-established sessions.
  *
  * <p>At capacity the oldest registered session is <em>terminated</em> as its mapping is dropped
  * (rather than leaving an active session without a back-channel logout mapping), so no live
@@ -71,11 +87,12 @@ final class PSSsoOidcSessionRegistry {
    * Retain revocations for the full pending-login state lifetime ({@link
    * IPSSsoOidcLoginService#STATE_TTL_MILLIS}, 10 minutes) plus a buffer, so a delayed callback
    * from a handshake started before the logout is still recognized as revoked (#9192 Codex P1).
+   * The same bound now lives on the shared store ({@link
+   * IPSSsoStateStore#SESSION_REVOCATION_TTL_MILLIS}) for cross-node tombstones (#9534).
    */
-  private static final long REVOCATION_TTL_MILLIS =
-      IPSSsoOidcLoginService.STATE_TTL_MILLIS + 5L * 60_000L;
+  private static final long REVOCATION_TTL_MILLIS = IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS;
 
-  private static final int MAX_REVOCATIONS = 10_000;
+  private static final int MAX_REVOCATIONS = IPSSsoStateStore.MAX_SESSION_REVOCATIONS;
 
   /**
    * Verified back-channel logout identities. An in-flight OIDC sign-in that started before one of
@@ -89,8 +106,49 @@ final class PSSsoOidcSessionRegistry {
 
   private PSSsoOidcSessionRegistry() {}
 
+  /** Process-wide in-memory fallback when no shared-store bean is resolvable (tests/single-node). */
+  private static final IPSSsoStateStore FALLBACK_STORE = new PSInMemorySsoStateStore();
+
+  /** Test-only store override (models one shared store behind several simulated nodes). */
+  private static volatile IPSSsoStateStore testStoreOverride;
+
+  /** Lazily resolved production store bean; retried until the Spring context can provide it. */
+  private static volatile IPSSsoStateStore resolvedStore;
+
+  /**
+   * The shared store backing cross-node registrations/revocations: test override, else the
+   * {@code sys_ssoStateStore} bean, else the process-wide in-memory fallback (which preserves
+   * the legacy JVM-local semantics exactly for single-node/test deployments).
+   */
+  static IPSSsoStateStore stateStore() {
+    IPSSsoStateStore override = testStoreOverride;
+    if (override != null) {
+      return override;
+    }
+    IPSSsoStateStore resolved = resolvedStore;
+    if (resolved != null) {
+      return resolved;
+    }
+    try {
+      IPSSsoStateStore bean = PSAuthServiceLocator.getSsoStateStore();
+      if (bean != null) {
+        resolvedStore = bean;
+        return bean;
+      }
+    } catch (RuntimeException ignored) {
+      // No Spring context (isolated unit tests): in-memory fallback below.
+    }
+    return FALLBACK_STORE;
+  }
+
+  /** Package-visible test seam: inject the shared store (two simulated nodes share one instance). */
+  static void setStateStoreForTest(IPSSsoStateStore store) {
+    testStoreOverride = store;
+  }
+
   private record Entry(
       long id,
+      String registrationId,
       String providerId,
       String subject,
       String sessionId,
@@ -212,12 +270,29 @@ final class PSSsoOidcSessionRegistry {
     if (session == null || StringUtils.isBlank(providerId)) {
       return true;
     }
+    // Fast abort on a cross-node tombstone already visible before mutating local state; the
+    // authoritative check is the post-insert re-check below (see there).
+    if (callbackStartedAt != null
+        && storeIsRevoked(providerId, subject, sessionId, callbackStartedAt)) {
+      return false;
+    }
     List<Entry> evicted = new ArrayList<>();
+    List<Entry> replaced = new ArrayList<>();
     // Serialize registration for the same session across the map update and listener binding so
     // concurrent callbacks cannot install bindings in reverse order and let a stale listener drop
     // the newest entry (#9192 Codex P2). Lock order is always session -> ENTRIES.
     synchronized (session) {
       long id = IDS.incrementAndGet();
+      String registrationId = UUID.randomUUID().toString();
+      Entry newEntry =
+          new Entry(
+              id,
+              registrationId,
+              providerId.trim(),
+              StringUtils.trimToNull(subject),
+              StringUtils.trimToNull(sessionId),
+              StringUtils.trimToNull(userName),
+              session);
       synchronized (ENTRIES) {
         if (callbackStartedAt != null) {
           pruneRevocationsLocked(System.currentTimeMillis());
@@ -225,7 +300,7 @@ final class PSSsoOidcSessionRegistry {
             return false;
           }
         }
-        removeLocked(session, false);
+        replaced.addAll(removeLocked(session, false));
         while (ENTRIES.size() >= MAX_ENTRIES) {
           Iterator<Map.Entry<Long, Entry>> it = ENTRIES.entrySet().iterator();
           if (!it.hasNext()) {
@@ -234,26 +309,96 @@ final class PSSsoOidcSessionRegistry {
           evicted.add(it.next().getValue());
           it.remove();
         }
-        ENTRIES.put(
-            id,
-            new Entry(
-                id,
-                providerId.trim(),
-                StringUtils.trimToNull(subject),
-                StringUtils.trimToNull(sessionId),
-                StringUtils.trimToNull(userName),
-                session));
+        ENTRIES.put(id, newEntry);
       }
       try {
         session.setAttribute(PSSsoAuthServlet.ATTR_OIDC_LOGOUT_REGISTRATION, new Registration(id));
       } catch (RuntimeException ignored) {
         // Session unavailable; invalidation will leave a bounded stale entry.
       }
+      // Shared registration row, written outside the ENTRIES lock (still under the session
+      // monitor that serializes competing registrations for this session). Writing the row
+      // before the tombstone re-check is what closes the cross-node race: a revoking node
+      // writes its tombstone before it queries registrations, so either it sees this row (and
+      // bumps SESSION_VERSION for the user) or its tombstone predates the re-check (and this
+      // registration aborts). See #9534.
+      for (Entry replacedEntry : replaced) {
+        storeRemoveRegistration(replacedEntry.registrationId());
+      }
+      storeRecordRegistration(newEntry);
+      if (callbackStartedAt != null
+          && storeIsRevoked(providerId, subject, sessionId, callbackStartedAt)) {
+        synchronized (ENTRIES) {
+          ENTRIES.remove(newEntry.id());
+        }
+        storeRemoveRegistration(registrationId);
+        try {
+          session.removeAttribute(PSSsoAuthServlet.ATTR_OIDC_LOGOUT_REGISTRATION);
+        } catch (RuntimeException ignored) {
+          // Session already invalid.
+        }
+        return false;
+      }
     }
     for (Entry entry : evicted) {
+      storeRemoveRegistration(entry.registrationId());
       terminateEvicted(entry);
     }
     return true;
+  }
+
+  /** Best-effort shared registration write; local registration already succeeded. */
+  private static void storeRecordRegistration(Entry entry) {
+    try {
+      long now = System.currentTimeMillis();
+      stateStore()
+          .recordSessionRegistration(
+              entry.registrationId(),
+              IPSSsoStateStore.SessionProtocol.OIDC,
+              entry.providerId(),
+              entry.subject(),
+              entry.sessionId(),
+              entry.userName(),
+              now,
+              now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS);
+    } catch (RuntimeException e) {
+      log.debug("OIDC session registration shared-store write skipped: {}", e.getMessage());
+    }
+  }
+
+  /** Best-effort shared registration removal; unknown ids are no-ops in the store. */
+  private static void storeRemoveRegistration(String registrationId) {
+    if (StringUtils.isBlank(registrationId)) {
+      return;
+    }
+    try {
+      stateStore().removeSessionRegistration(registrationId);
+    } catch (RuntimeException e) {
+      log.debug("OIDC session registration shared-store removal skipped: {}", e.getMessage());
+    }
+  }
+
+  /**
+   * Cross-node tombstone check; {@code false} when the shared store cannot answer (the local
+   * revocation list inside {@code ENTRIES} remains the same-node authority, and the {@code
+   * SESSION_VERSION} bump shares the store's database so an outage there already fails the
+   * logout retryably upstream).
+   */
+  private static boolean storeIsRevoked(
+      String providerId, String subject, String sessionId, long callbackStartedAt) {
+    try {
+      return stateStore()
+          .isSessionRevoked(
+              IPSSsoStateStore.SessionProtocol.OIDC,
+              providerId,
+              subject,
+              sessionId,
+              callbackStartedAt,
+              System.currentTimeMillis());
+    } catch (RuntimeException e) {
+      log.debug("OIDC shared revocation check skipped: {}", e.getMessage());
+      return false;
+    }
   }
 
   /**
@@ -269,15 +414,62 @@ final class PSSsoOidcSessionRegistry {
     if (provider == null || (sub == null && sid == null)) {
       return new ArrayList<>();
     }
+    long now = System.currentTimeMillis();
+    List<Match> matches;
     synchronized (ENTRIES) {
-      long now = System.currentTimeMillis();
       pruneRevocationsLocked(now);
       if (REVOCATIONS.size() >= MAX_REVOCATIONS) {
         REVOCATIONS.remove(0);
       }
       REVOCATIONS.add(new Revocation(provider, sub, sid, now));
-      return findMatchingLocked(provider, sub, sid);
+      matches = findMatchingLocked(provider, sub, sid);
     }
+    // Cross-node tombstone (#9534): written after the local record so same-node matching above
+    // stays atomic under ENTRIES, and before the caller resolves users from shared
+    // registrations (the ordering the registration-side re-check relies on). Best-effort: the
+    // caller's SESSION_VERSION bump shares this database, so a store outage already surfaces
+    // there as a retryable failure with the logout token released for redelivery.
+    try {
+      stateStore()
+          .recordSessionRevocation(
+              IPSSsoStateStore.SessionProtocol.OIDC,
+              provider,
+              sub,
+              sid,
+              now,
+              now + REVOCATION_TTL_MILLIS);
+    } catch (RuntimeException e) {
+      log.debug("OIDC revocation tombstone shared-store write skipped: {}", e.getMessage());
+    }
+    return matches;
+  }
+
+  /**
+   * CMS user names for a verified logout identity across this node <em>and</em> the shared store
+   * (#9534): sessions registered on other nodes (including sid-only logouts, whose user the
+   * account-link lookup cannot resolve) contribute their recorded user so the caller can bump
+   * {@code SESSION_VERSION} for them. Best-effort on the shared-store half.
+   */
+  static Set<String> findRegisteredUsers(String providerId, String subject, String sessionId) {
+    Set<String> users = new LinkedHashSet<>();
+    for (Match match : findMatching(providerId, subject, sessionId)) {
+      if (StringUtils.isNotBlank(match.userName())) {
+        users.add(match.userName().trim());
+      }
+    }
+    try {
+      for (IPSSsoStateStore.RegisteredSessionUser registered :
+          stateStore()
+              .findSessionRegistrations(
+                  IPSSsoStateStore.SessionProtocol.OIDC, providerId, subject, sessionId)) {
+        if (StringUtils.isNotBlank(registered.userName())) {
+          users.add(registered.userName().trim());
+        }
+      }
+    } catch (RuntimeException e) {
+      log.debug("OIDC shared session-user lookup skipped: {}", e.getMessage());
+    }
+    return users;
   }
 
   private static void pruneRevocationsLocked(long now) {
@@ -428,22 +620,32 @@ final class PSSsoOidcSessionRegistry {
     if (session == null) {
       return;
     }
+    List<Entry> removed;
     synchronized (ENTRIES) {
-      removeLocked(session, true);
+      removed = removeLocked(session, true);
+    }
+    for (Entry entry : removed) {
+      storeRemoveRegistration(entry.registrationId());
     }
   }
 
   private static void remove(long id) {
+    Entry removed;
     synchronized (ENTRIES) {
-      ENTRIES.remove(id);
+      removed = ENTRIES.remove(id);
+    }
+    if (removed != null) {
+      storeRemoveRegistration(removed.registrationId());
     }
   }
 
-  private static void removeLocked(HttpSession session, boolean notify) {
+  private static List<Entry> removeLocked(HttpSession session, boolean notify) {
+    List<Entry> removed = new ArrayList<>();
     Iterator<Map.Entry<Long, Entry>> it = ENTRIES.entrySet().iterator();
     while (it.hasNext()) {
       Map.Entry<Long, Entry> mapEntry = it.next();
       if (mapEntry.getValue().session() == session) {
+        removed.add(mapEntry.getValue());
         it.remove();
       }
     }
@@ -454,10 +656,11 @@ final class PSSsoOidcSessionRegistry {
         // Session already invalid.
       }
     }
+    return removed;
   }
 
-  /** Test-only reset. */
-  static void clear() {
+  /** Test-only: drop node-local state only; the shared store survives (models a node restart). */
+  static void clearLocalStateForTest() {
     synchronized (ENTRIES) {
       ENTRIES.clear();
       REVOCATIONS.clear();
@@ -466,5 +669,15 @@ final class PSSsoOidcSessionRegistry {
       LOGGED_OUT_SESSIONS.clear();
     }
     testPendingMfaCanceller = null;
+  }
+
+  /** Test-only reset: node-local state plus the fallback/test shared store, so tests stay isolated. */
+  static void clear() {
+    clearLocalStateForTest();
+    IPSSsoStateStore active = stateStore();
+    testStoreOverride = null;
+    if (active instanceof PSInMemorySsoStateStore inMemory) {
+      inMemory.clear();
+    }
   }
 }

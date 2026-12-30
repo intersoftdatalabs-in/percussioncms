@@ -991,11 +991,11 @@ are created only when **Provision new users on first SSO sign-in (JIT)** is enab
 one CMS role maps. Break-glass local administrator sign-in remains governed by the provider's
 policy toggle.
 
-### HA / clustered SSO state (SAML replay records and pending logins)
+### HA / clustered SSO state (SAML replay records, pending logins, session registries and revocations)
 
-In a multi-node (HA/clustered) deployment every node shares one CMS database, and two kinds of
-short-lived SSO handshake state are stored there so sign-in works without sticky sessions and
-replay protection survives restarts:
+In a multi-node (HA/clustered) deployment every node shares one CMS database, and short-lived SSO
+state is stored there so sign-in works without sticky sessions, replay protection survives
+restarts, and a logout processed on one node is enforced on the others:
 
 - **SAML assertion replay records** (`PSX_SSO_ASSERTION_REPLAY`): when a node accepts a SAML
   assertion it records the assertion ID (as a SHA-256 hash — the raw ID is never stored) until the
@@ -1017,19 +1017,40 @@ replay protection survives restarts:
   credential tables. The OIDC servlet does not consume the store yet — OIDC pending state remains
   bound to the browser HTTP session (see below), so OIDC callbacks still require session affinity
   or session replication until that integration lands.
+- **SSO session registrations and revocation tombstones** (`PSX_SSO_SESSION_REGISTRATION`,
+  `PSX_SSO_SESSION_REVOCATION`): when an OIDC or SAML sign-in completes, the node records a
+  registration row (provider, SHA-256 hashes of the subject — OIDC `sub` / SAML NameID — and the
+  session key — OIDC `sid` / SAML SessionIndex — plus the CMS user name; raw subject/session-key
+  values are never stored). Rows are removed when the HTTP session ends, expire after 24 hours as
+  a crash backstop, and at most 10,000 live rows per protocol are retained (oldest evicted first).
+  When an IdP-verified OIDC back-channel logout or SAML single-logout request is processed, the
+  receiving node records a **revocation tombstone** for that provider/subject/session-key identity
+  (retained for the 10-minute pending-login lifetime plus 5 minutes, at most 10,000 live
+  tombstones per protocol, expired rows pruned on write). Enforcement is then threefold: (1) the
+  receiving node terminates its own matching sessions immediately; (2) it bumps the CMS
+  `SESSION_VERSION` for every user the identity resolves to — including users whose sessions were
+  registered on other nodes, resolved from the shared registration rows (this is what lets even a
+  sid-only OIDC logout terminate sessions it cannot map through account linking) — so those
+  sessions end on their next request on whichever node they live; and (3) any sign-in that
+  started before the logout but completes afterwards on another node, or after a restart, is
+  recognized by the tombstone and aborted before a CMS session is issued. A sign-in started
+  after the logout is a fresh login and is not affected. The live HTTP session objects themselves
+  necessarily stay on their owning node — only the registration metadata and tombstones are
+  shared — and because the `SESSION_VERSION` bump and the tombstones live in the same database, a
+  database outage makes logout processing fail retryably (the IdP can redeliver) rather than
+  silently succeeding on one node only.
 
-Both tables are created by the installer/upgrade schema steps (`allowSchemaChanges`) like the
+All four tables are created by the installer/upgrade schema steps (`allowSchemaChanges`) like the
 other `PSX_AUTH_*`/`PSX_MFA_*` tables, and the Admin Auth & MFA Readiness report's schema check
 covers them. If the shared store is unavailable, SAML sign-in fails closed — the assertion is
 rejected and no session is issued — rather than falling back to weaker per-node state. Unit tests
 and single-node deployments without the store bean use an equivalent in-memory store with the same
-bounds and semantics; that fallback is JVM-local and loses replay records on restart, so clustered
-production nodes must use the database-backed store.
+bounds and semantics; that fallback is JVM-local and loses replay records, registrations, and
+tombstones on restart, so clustered production nodes must use the database-backed store.
 OIDC handshake state additionally remains bound to the browser HTTP session at callback time in
-this release (the pending transaction itself is store-backed), and the OIDC/SAML session
-registries used for back-channel logout and single logout are still JVM-local per node; cross-node
-revocation enforcement for those registries follows in a later slice, so until then do not rely on
-logout initiated on one node terminating SSO sessions on another.
+this release (the pending transaction itself is store-backed), so OIDC callbacks still require
+session affinity or session replication until that integration lands; SAML pending logins,
+assertion replay protection, session registrations, and revocation tombstones are fully shared.
 
 ### Login-page SSO buttons, account linking, break-glass, and single logout
 

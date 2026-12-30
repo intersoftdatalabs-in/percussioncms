@@ -19,6 +19,8 @@ package com.percussion.services.auth.impl;
 
 import com.percussion.services.auth.data.PSSsoAssertionReplay;
 import com.percussion.services.auth.data.PSSsoPendingLogin;
+import com.percussion.services.auth.data.PSSsoSessionRegistration;
+import com.percussion.services.auth.data.PSSsoSessionRevocation;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
 import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
 import com.percussion.services.auth.sso.IPSSsoStateStore;
@@ -27,10 +29,12 @@ import com.percussion.services.auth.sso.PSSsoSamlLoginState;
 import com.percussion.system.utils.PSBaseBean;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -40,8 +44,9 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Database-backed {@link IPSSsoStateStore} (#9533) over {@code PSX_SSO_ASSERTION_REPLAY} and
- * {@code PSX_SSO_PENDING_LOGIN}; the production default shared by every cluster node.
+ * Database-backed {@link IPSSsoStateStore} (#9533/#9534) over {@code PSX_SSO_ASSERTION_REPLAY},
+ * {@code PSX_SSO_PENDING_LOGIN}, {@code PSX_SSO_SESSION_REGISTRATION}, and {@code
+ * PSX_SSO_SESSION_REVOCATION}; the production default shared by every cluster node.
  *
  * <p>Assertion replay uniqueness is enforced by the {@code ASSERTION_ID_HASH} primary key: the
  * check-then-insert runs in one transaction, expired rows are pruned first, and a concurrent
@@ -300,6 +305,212 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
   }
 
   @Override
+  public void recordSessionRegistration(
+      String registrationId,
+      SessionProtocol protocol,
+      String providerId,
+      String subject,
+      String sessionKey,
+      String userName,
+      long createdAtEpochMs,
+      long expiryEpochMs) {
+    Objects.requireNonNull(protocol, "protocol");
+    if (StringUtils.isBlank(registrationId)) {
+      throw new IllegalArgumentException("session registration id is required");
+    }
+    if (StringUtils.isBlank(providerId)) {
+      throw new IllegalArgumentException("session registration providerId is required");
+    }
+    requireReady();
+    String idHash = IPSSsoStateStore.sha256Hex(registrationId);
+    Date created = new Date(createdAtEpochMs);
+    writeTransactionTemplate.executeWithoutResult(
+        status -> {
+          deleteExpiredSessionRegistrations(created);
+          evictOldestSessionRegistrations(protocol.name(), idHash);
+          PSSsoSessionRegistration row = new PSSsoSessionRegistration();
+          row.setRegistrationIdHash(idHash);
+          row.setProtocol(protocol.name());
+          row.setProviderId(providerId.trim());
+          row.setSubjectHash(hashOrNull(subject));
+          row.setSessionKeyHash(hashOrNull(sessionKey));
+          row.setUserName(StringUtils.trimToNull(userName));
+          row.setCreatedAt(created);
+          row.setExpiresAt(new Date(expiryEpochMs));
+          entityManager.merge(row);
+          entityManager.flush();
+        });
+  }
+
+  @Override
+  public void removeSessionRegistration(String registrationId) {
+    if (StringUtils.isBlank(registrationId)) {
+      return;
+    }
+    requireReady();
+    String idHash = IPSSsoStateStore.sha256Hex(registrationId);
+    writeTransactionTemplate.executeWithoutResult(
+        status ->
+            entityManager
+                .createQuery("DELETE FROM PSSsoSessionRegistration r WHERE r.registrationIdHash = :id")
+                .setParameter("id", idHash)
+                .executeUpdate());
+  }
+
+  @Override
+  public List<RegisteredSessionUser> findSessionRegistrations(
+      SessionProtocol protocol, String providerId, String subject, String sessionKey) {
+    String provider = StringUtils.trimToNull(providerId);
+    String subjectCriterion = StringUtils.trimToNull(subject);
+    String sessionCriterion = StringUtils.trimToNull(sessionKey);
+    if (protocol == null || provider == null || (subjectCriterion == null && sessionCriterion == null)) {
+      return new ArrayList<>();
+    }
+    requireReady();
+    String subjectHash =
+        subjectCriterion == null ? null : IPSSsoStateStore.sha256Hex(subjectCriterion);
+    String sessionHash =
+        sessionCriterion == null ? null : IPSSsoStateStore.sha256Hex(sessionCriterion);
+    return readTransactionTemplate.execute(
+        status -> {
+          // Build only the predicates for supplied criteria (avoids null-parameter IS NULL
+          // portability differences across JPA providers).
+          StringBuilder jpql =
+              new StringBuilder(
+                  "SELECT r FROM PSSsoSessionRegistration r WHERE r.protocol = :protocol"
+                      + " AND r.providerId = :provider");
+          if (subjectHash != null) {
+            jpql.append(" AND r.subjectHash = :subjectHash");
+          }
+          if (sessionHash != null) {
+            jpql.append(" AND r.sessionKeyHash = :sessionHash");
+          }
+          var query =
+              entityManager
+                  .createQuery(jpql.toString(), PSSsoSessionRegistration.class)
+                  .setParameter("protocol", protocol.name())
+                  .setParameter("provider", provider);
+          if (subjectHash != null) {
+            query.setParameter("subjectHash", subjectHash);
+          }
+          if (sessionHash != null) {
+            query.setParameter("sessionHash", sessionHash);
+          }
+          List<RegisteredSessionUser> matches = new ArrayList<>();
+          for (PSSsoSessionRegistration row : query.getResultList()) {
+            long createdMs = row.getCreatedAt() == null ? 0L : row.getCreatedAt().getTime();
+            matches.add(new RegisteredSessionUser(row.getUserName(), createdMs));
+          }
+          return matches;
+        });
+  }
+
+  @Override
+  public void recordSessionRevocation(
+      SessionProtocol protocol,
+      String providerId,
+      String subject,
+      String sessionKey,
+      long recordedAtEpochMs,
+      long expiryEpochMs) {
+    Objects.requireNonNull(protocol, "protocol");
+    if (StringUtils.isBlank(providerId)) {
+      throw new IllegalArgumentException("session revocation providerId is required");
+    }
+    requireReady();
+    Date recorded = new Date(recordedAtEpochMs);
+    writeTransactionTemplate.executeWithoutResult(
+        status -> {
+          deleteExpiredSessionRevocations(recorded);
+          evictOldestSessionRevocations(protocol.name());
+          PSSsoSessionRevocation row = new PSSsoSessionRevocation();
+          row.setRevocationIdHash(IPSSsoStateStore.sha256Hex(UUID.randomUUID().toString()));
+          row.setProtocol(protocol.name());
+          row.setProviderId(providerId.trim());
+          row.setSubjectHash(hashOrNull(subject));
+          row.setSessionKeyHash(hashOrNull(sessionKey));
+          row.setRecordedAt(recorded);
+          row.setExpiresAt(new Date(expiryEpochMs));
+          entityManager.persist(row);
+          entityManager.flush();
+        });
+  }
+
+  @Override
+  public boolean isSessionRevoked(
+      SessionProtocol protocol,
+      String providerId,
+      String subject,
+      String sessionKey,
+      long signInStartedAtEpochMs,
+      long nowMs) {
+    if (protocol == null || StringUtils.isBlank(providerId)) {
+      return false;
+    }
+    requireReady();
+    String provider = providerId.trim();
+    String subjectHash = hashOrNull(subject);
+    String sessionHash = hashOrNull(sessionKey);
+    Boolean revoked =
+        writeTransactionTemplate.execute(
+            status -> {
+              // Write transaction: expired tombstones are pruned on read like every other
+              // store read-before-decide path in this DAO.
+              deleteExpiredSessionRevocations(new Date(nowMs));
+              List<PSSsoSessionRevocation> candidates =
+                  entityManager
+                      .createQuery(
+                          "SELECT v FROM PSSsoSessionRevocation v WHERE v.protocol = :protocol"
+                              + " AND v.providerId = :provider AND v.recordedAt >= :started"
+                              + " AND v.expiresAt > :now",
+                          PSSsoSessionRevocation.class)
+                      .setParameter("protocol", protocol.name())
+                      .setParameter("provider", provider)
+                      .setParameter("started", new Date(signInStartedAtEpochMs))
+                      .setParameter("now", new Date(nowMs))
+                      .getResultList();
+              for (PSSsoSessionRevocation tombstone : candidates) {
+                // Same predicate as the legacy list: every supplied criterion must match.
+                if (tombstone.getSubjectHash() != null
+                    && !tombstone.getSubjectHash().equals(subjectHash)) {
+                  continue;
+                }
+                if (tombstone.getSessionKeyHash() != null
+                    && !tombstone.getSessionKeyHash().equals(sessionHash)) {
+                  continue;
+                }
+                return true;
+              }
+              return false;
+            });
+    return Boolean.TRUE.equals(revoked);
+  }
+
+  @Override
+  public int sessionRegistrationCount() {
+    requireReady();
+    Long count =
+        readTransactionTemplate.execute(
+            status ->
+                entityManager
+                    .createQuery("SELECT COUNT(r) FROM PSSsoSessionRegistration r", Long.class)
+                    .getSingleResult());
+    return count == null ? 0 : count.intValue();
+  }
+
+  @Override
+  public int sessionRevocationCount() {
+    requireReady();
+    Long count =
+        readTransactionTemplate.execute(
+            status ->
+                entityManager
+                    .createQuery("SELECT COUNT(v) FROM PSSsoSessionRevocation v", Long.class)
+                    .getSingleResult());
+    return count == null ? 0 : count.intValue();
+  }
+
+  @Override
   public void pruneExpired(long nowMs) {
     requireReady();
     Date now = new Date(nowMs);
@@ -307,6 +518,8 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
         status -> {
           deleteExpiredAssertions(now);
           deleteExpiredPending(now);
+          deleteExpiredSessionRegistrations(now);
+          deleteExpiredSessionRevocations(now);
         });
   }
 
@@ -363,6 +576,85 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
         .executeUpdate();
   }
 
+  private void deleteExpiredSessionRegistrations(Date now) {
+    entityManager
+        .createQuery("DELETE FROM PSSsoSessionRegistration r WHERE r.expiresAt <= :now")
+        .setParameter("now", now)
+        .executeUpdate();
+  }
+
+  private void deleteExpiredSessionRevocations(Date now) {
+    entityManager
+        .createQuery("DELETE FROM PSSsoSessionRevocation v WHERE v.expiresAt <= :now")
+        .setParameter("now", now)
+        .executeUpdate();
+  }
+
+  /** Evicts oldest registration rows of {@code protocol} so storing one more stays in bound. */
+  private void evictOldestSessionRegistrations(String protocol, String incomingIdHash) {
+    Long count =
+        entityManager
+            .createQuery(
+                "SELECT COUNT(r) FROM PSSsoSessionRegistration r WHERE r.protocol = :protocol",
+                Long.class)
+            .setParameter("protocol", protocol)
+            .getSingleResult();
+    long excess = (count == null ? 0L : count) - MAX_SESSION_REGISTRATIONS + 1L;
+    if (excess <= 0) {
+      return;
+    }
+    List<PSSsoSessionRegistration> oldest =
+        entityManager
+            .createQuery(
+                "SELECT r FROM PSSsoSessionRegistration r WHERE r.protocol = :protocol"
+                    + " ORDER BY r.createdAt ASC",
+                PSSsoSessionRegistration.class)
+            .setParameter("protocol", protocol)
+            .setMaxResults((int) Math.min(excess + 1, Integer.MAX_VALUE))
+            .getResultList();
+    long removed = 0;
+    for (PSSsoSessionRegistration row : oldest) {
+      if (removed >= excess) {
+        break;
+      }
+      if (row.getRegistrationIdHash() != null
+          && row.getRegistrationIdHash().equals(incomingIdHash)) {
+        continue;
+      }
+      entityManager.remove(row);
+      removed++;
+    }
+    entityManager.flush();
+  }
+
+  /** Evicts oldest revocation tombstones of {@code protocol} so storing one more stays in bound. */
+  private void evictOldestSessionRevocations(String protocol) {
+    Long count =
+        entityManager
+            .createQuery(
+                "SELECT COUNT(v) FROM PSSsoSessionRevocation v WHERE v.protocol = :protocol",
+                Long.class)
+            .setParameter("protocol", protocol)
+            .getSingleResult();
+    long excess = (count == null ? 0L : count) - MAX_SESSION_REVOCATIONS + 1L;
+    if (excess <= 0) {
+      return;
+    }
+    List<PSSsoSessionRevocation> oldest =
+        entityManager
+            .createQuery(
+                "SELECT v FROM PSSsoSessionRevocation v WHERE v.protocol = :protocol"
+                    + " ORDER BY v.recordedAt ASC",
+                PSSsoSessionRevocation.class)
+            .setParameter("protocol", protocol)
+            .setMaxResults((int) Math.min(excess, Integer.MAX_VALUE))
+            .getResultList();
+    for (PSSsoSessionRevocation row : oldest) {
+      entityManager.remove(row);
+    }
+    entityManager.flush();
+  }
+
   private void deleteExpiredPending(Date now) {
     entityManager
         .createQuery("DELETE FROM PSSsoPendingLogin p WHERE p.expiresAt <= :now")
@@ -402,6 +694,16 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
       removed++;
     }
     entityManager.flush();
+  }
+
+  /**
+   * Hashes a subject/session-key criterion exactly as lookups do: values are trimmed first and
+   * blank is treated as absent ({@code null}), so record and query paths cannot drift apart on
+   * whitespace.
+   */
+  private static String hashOrNull(String value) {
+    String trimmed = StringUtils.trimToNull(value);
+    return trimmed == null ? null : IPSSsoStateStore.sha256Hex(trimmed);
   }
 
   private void requireReady() {

@@ -1,0 +1,137 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.percussion.servlets;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.percussion.services.auth.sso.IPSSsoStateStore;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
+import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpSession;
+
+/**
+ * SAML session registry contract (#9078) plus cross-node revocation enforcement (#9534): a
+ * verified LogoutRequest on one node writes a shared tombstone that blocks an in-flight sign-in
+ * completing on another node (and survives a restart), and shared registrations resolve CMS
+ * users for SESSION_VERSION bumps on the revoking node.
+ */
+@Tag("UnitTest")
+class PSSsoSamlSessionRegistryTest {
+
+  @AfterEach
+  void clearRegistry() {
+    PSSsoSamlSessionRegistry.clear();
+  }
+
+  @Test
+  void crossNodeTombstoneBlocksInFlightRegistrationAndAllowsLaterLogin() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoSamlSessionRegistry.setStateStoreForTest(shared);
+    long signInStartedAt = System.currentTimeMillis();
+    // Node B processed the verified LogoutRequest: only the shared tombstone knows.
+    shared.recordSessionRevocation(
+        IPSSsoStateStore.SessionProtocol.SAML,
+        "corp",
+        "alice@idp",
+        "sess-9",
+        System.currentTimeMillis(),
+        System.currentTimeMillis() + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS);
+
+    MockHttpSession raced = new MockHttpSession();
+    assertFalse(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            raced, "corp", "alice@idp", "sess-9", "alice", signInStartedAt),
+        "a sign-in started before the logout must be revoked cross-node");
+    assertTrue(PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-9").isEmpty());
+    assertEquals(0, shared.sessionRegistrationCount(), "refused sign-in leaves no shared row");
+
+    // A fresh sign-in started after the logout is a new login, not a revival.
+    MockHttpSession fresh = new MockHttpSession();
+    assertTrue(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            fresh,
+            "corp",
+            "alice@idp",
+            "sess-9",
+            "alice",
+            System.currentTimeMillis() + 60_000L));
+    assertEquals(1, PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-9").size());
+  }
+
+  @Test
+  void tombstoneSurvivesLocalStateLossThroughSharedStore() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoSamlSessionRegistry.setStateStoreForTest(shared);
+    long signInStartedAt = System.currentTimeMillis();
+    PSSsoSamlSessionRegistry.recordRevocation("corp", "alice@idp", "sess-9");
+
+    // Simulate a restart: node-local entries are gone, the shared store survives.
+    PSSsoSamlSessionRegistry.clearLocalStateForTest();
+
+    assertFalse(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            new MockHttpSession(), "corp", "alice@idp", "sess-9", "alice", signInStartedAt));
+  }
+
+  @Test
+  void registeredUsersResolveLocallyAndFromSharedStore() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoSamlSessionRegistry.setStateStoreForTest(shared);
+    long now = System.currentTimeMillis();
+    // Node B's registration row (this node never saw that HTTP session).
+    shared.recordSessionRegistration(
+        "node-b-reg",
+        IPSSsoStateStore.SessionProtocol.SAML,
+        "corp",
+        "alice@idp",
+        "sess-9",
+        "alice",
+        now,
+        now + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS);
+    // This node's own session, registered with its CMS user.
+    PSSsoSamlSessionRegistry.registerUnlessRevoked(
+        new MockHttpSession(), "corp", "alice@idp", "sess-2", "alice", now - 1_000L);
+
+    assertEquals(
+        Set.of("alice"), PSSsoSamlSessionRegistry.findRegisteredUsers("corp", "alice@idp", null));
+    assertEquals(
+        Set.of("alice"), PSSsoSamlSessionRegistry.findRegisteredUsers("corp", null, "sess-9"));
+    assertTrue(PSSsoSamlSessionRegistry.findRegisteredUsers("corp", "bob@idp", null).isEmpty());
+  }
+
+  @Test
+  void removeSessionAlsoRemovesSharedRegistrationRow() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoSamlSessionRegistry.setStateStoreForTest(shared);
+    MockHttpSession session = new MockHttpSession();
+    assertTrue(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            session, "corp", "alice@idp", "sess-9", "alice", System.currentTimeMillis() - 1_000L));
+    assertEquals(1, shared.sessionRegistrationCount());
+
+    PSSsoSamlSessionRegistry.removeSession(session);
+
+    assertEquals(0, shared.sessionRegistrationCount());
+    assertTrue(PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-9").isEmpty());
+  }
+}

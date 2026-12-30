@@ -26,6 +26,7 @@ import com.percussion.server.PSUserSession;
 import com.percussion.server.PSUserSessionManager;
 import com.percussion.services.PSBaseServiceLocator;
 import com.percussion.services.audit.PSSystemAuditLogger;
+import com.percussion.services.auth.IPSAuthSecurityDao;
 import com.percussion.services.auth.policy.PSLoginPolicyDecision;
 import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
@@ -55,7 +56,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import javax.security.auth.Subject;
 import javax.security.auth.login.LoginException;
 import org.apache.commons.lang3.StringUtils;
@@ -156,9 +159,16 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         throws IOException;
   }
 
+  /** Invalidates a CMS user's live sessions via a SESSION_VERSION bump (cross-node SLO, #9534). */
+  @FunctionalInterface
+  interface SessionVersionBumper {
+    void bump(String userName);
+  }
+
   private final transient IPSSsoSamlLoginService service;
   private transient IPSSsoAccountLinkService linkServiceOverride;
   private transient IPSSsoSingleLogoutService singleLogoutServiceOverride;
+  private transient SessionVersionBumper sessionVersionBumperOverride;
   private final transient SessionFinalizer sessionFinalizer;
   private final transient PolicyEvaluator policyEvaluator;
   private final transient MfaChallengeStarter mfaChallengeStarter;
@@ -493,16 +503,33 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
       handleLinkingCallback(request, response, providerId, result, pending.linkingUserName());
       return;
     }
-    PSSsoSessionAttributes.stamp(
-        request,
-        new PSSsoSessionIdentity(
-            providerId,
-            "SAML",
-            StringUtils.defaultIfBlank(result.subject(), result.userName()),
-            result.sessionIndex(),
-            null,
-            result.nameIdFormat(),
-            result.idpInitiated()));
+    // Cross-node revocation enforcement (#9534): a verified LogoutRequest processed on another
+    // node (or before a restart of this node) wrote a tombstone; a sign-in whose handshake
+    // started before that tombstone must abort here, before any session is finalized. SP-
+    // initiated sign-ins use the pending login's creation time as the start chronology;
+    // IdP-initiated completions have no pending login, so their start is the ACS receipt.
+    long signInStartedAt =
+        pending != null ? pending.createdAtEpochMs() : System.currentTimeMillis();
+    boolean registered =
+        PSSsoSessionAttributes.stamp(
+            request,
+            new PSSsoSessionIdentity(
+                providerId,
+                "SAML",
+                StringUtils.defaultIfBlank(result.subject(), result.userName()),
+                result.sessionIndex(),
+                null,
+                result.nameIdFormat(),
+                result.idpInitiated()),
+            result.userName(),
+            signInStartedAt);
+    if (!registered) {
+      log.debug(
+          "SAML ACS callback revoked by a cross-node logout tombstone for provider {}", providerId);
+      PSSsoSessionAttributes.clear(request);
+      redirectLoginError(request, response, MSG_INVALID_STATE);
+      return;
+    }
     Subject subject = buildSubject(result);
     PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
     String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
@@ -689,9 +716,18 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     }
   }
 
-  /** Terminate other registered sessions matching a verified IdP logout identity. */
+  /**
+   * Terminate other registered sessions matching a verified IdP logout identity, and enforce
+   * the logout on other cluster nodes (#9534): first record the shared revocation tombstone
+   * (before any user resolution, the ordering registrations on other nodes rely on), terminate
+   * this node's matching sessions, then bump {@code SESSION_VERSION} for every CMS user the
+   * identity resolves to — locally, from shared registrations recorded on other nodes, or via
+   * the account-link service — so sessions on other nodes end on their next request.
+   */
   private void terminateVerifiedSessions(
       PSSsoSamlLogoutIdentity verified, HttpSession currentSession) {
+    PSSsoSamlSessionRegistry.recordRevocation(
+        verified.providerId(), verified.nameId(), verified.sessionIndex());
     List<HttpSession> targets =
         PSSsoSamlSessionRegistry.findMatching(
             verified.providerId(), verified.nameId(), verified.sessionIndex());
@@ -719,6 +755,63 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
         log.debug("SAML SLO cross-session invalidation skipped: {}", e.getMessage());
       }
     }
+    bumpSessionVersionsForVerifiedIdentity(verified);
+  }
+
+  /**
+   * Bump {@code SESSION_VERSION} for every CMS user a verified logout identity resolves to
+   * (#9534): users of sessions registered locally or on other nodes (shared registrations) plus
+   * the account-linked user for the NameID. Best-effort like the rest of this best-effort SLO
+   * redirect flow — failures are logged, never surfaced to the browser — but the tombstone
+   * recorded above still blocks in-flight sign-ins for the identity on every node.
+   */
+  private void bumpSessionVersionsForVerifiedIdentity(PSSsoSamlLogoutIdentity verified) {
+    Set<String> users =
+        new LinkedHashSet<>(
+            PSSsoSamlSessionRegistry.findRegisteredUsers(
+                verified.providerId(), verified.nameId(), verified.sessionIndex()));
+    if (StringUtils.isNotBlank(verified.nameId())) {
+      IPSSsoAccountLinkService links = resolveLinkService();
+      if (links != null) {
+        try {
+          links
+              .resolveLinkedUserName(verified.providerId(), verified.nameId().trim())
+              .filter(StringUtils::isNotBlank)
+              .map(String::trim)
+              .ifPresent(users::add);
+        } catch (RuntimeException e) {
+          log.debug("SAML SLO account-link lookup skipped: {}", e.getMessage());
+        }
+      }
+    }
+    for (String userName : users) {
+      bumpUserSessionVersion(userName);
+    }
+  }
+
+  private void bumpUserSessionVersion(String userName) {
+    if (StringUtils.isBlank(userName)) {
+      return;
+    }
+    try {
+      if (sessionVersionBumperOverride != null) {
+        sessionVersionBumperOverride.bump(userName);
+        return;
+      }
+      IPSAuthSecurityDao dao = PSAuthServiceLocator.getAuthSecurityDao();
+      if (dao == null) {
+        log.debug("SAML SLO: auth security DAO unavailable; SESSION_VERSION bump skipped");
+        return;
+      }
+      dao.incrementSessionVersion(userName);
+    } catch (RuntimeException e) {
+      log.debug("SAML SLO SESSION_VERSION bump skipped: {}", e.getMessage());
+    }
+  }
+
+  /** Package-visible test seam for the cross-node SLO SESSION_VERSION bump (#9534). */
+  void setSessionVersionBumper(SessionVersionBumper bumper) {
+    this.sessionVersionBumperOverride = bumper;
   }
 
   private IPSSsoSingleLogoutService resolveSingleLogoutService() {

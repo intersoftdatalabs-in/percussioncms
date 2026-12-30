@@ -6410,6 +6410,107 @@
             </index>
         </indexdefinitions>
     </table>
+    <table name="PSX_SSO_SESSION_REGISTRATION" allowSchemaChanges="y" alter="y" delolddata="n" isView="n">
+        <row>
+            <column name="REGISTRATION_ID_HASH">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="PROTOCOL">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>16</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="PROVIDER_ID">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="SUBJECT_HASH">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="SESSION_KEY_HASH">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="USER_NAME">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>255</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="CREATED_AT">
+                <jdbctype>TIMESTAMP</jdbctype>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="EXPIRES_AT">
+                <jdbctype>TIMESTAMP</jdbctype>
+                <allowsnull>no</allowsnull>
+            </column>
+        </row>
+        <primarykey>
+            <name>REGISTRATION_ID_HASH</name>
+        </primarykey>
+        <indexdefinitions>
+            <index name="IX_SSO_REG_PROV" isUnique="n">
+                <name>PROVIDER_ID</name>
+            </index>
+            <index name="IX_SSO_REG_EXP" isUnique="n">
+                <name>EXPIRES_AT</name>
+            </index>
+        </indexdefinitions>
+    </table>
+    <table name="PSX_SSO_SESSION_REVOCATION" allowSchemaChanges="y" alter="y" delolddata="n" isView="n">
+        <row>
+            <column name="REVOCATION_ID_HASH">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="PROTOCOL">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>16</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="PROVIDER_ID">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="SUBJECT_HASH">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="SESSION_KEY_HASH">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>yes</allowsnull>
+            </column>
+            <column name="RECORDED_AT">
+                <jdbctype>TIMESTAMP</jdbctype>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="EXPIRES_AT">
+                <jdbctype>TIMESTAMP</jdbctype>
+                <allowsnull>no</allowsnull>
+            </column>
+        </row>
+        <primarykey>
+            <name>REVOCATION_ID_HASH</name>
+        </primarykey>
+        <indexdefinitions>
+            <index name="IX_SSO_REV_PROV" isUnique="n">
+                <name>PROVIDER_ID</name>
+            </index>
+            <index name="IX_SSO_REV_EXP" isUnique="n">
+                <name>EXPIRES_AT</name>
+            </index>
+        </indexdefinitions>
+    </table>
     <table name="PSX_BINARY" allowSchemaChanges="y" alter="y"  delolddata="n" isView="n">
         <row>
             <column name="ID">

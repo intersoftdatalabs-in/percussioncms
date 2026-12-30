@@ -23,6 +23,8 @@
     <class>com.percussion.services.schedule.data.PSScheduledTaskLog</class>
     <class>com.percussion.services.auth.data.PSSsoAssertionReplay</class>
     <class>com.percussion.services.auth.data.PSSsoPendingLogin</class>
+    <class>com.percussion.services.auth.data.PSSsoSessionRegistration</class>
+    <class>com.percussion.services.auth.data.PSSsoSessionRevocation</class>
     <exclude-unlisted-classes>true</exclude-unlisted-classes>
   </persistence-unit>
 </persistence>

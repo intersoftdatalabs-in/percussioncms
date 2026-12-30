@@ -186,9 +186,11 @@ class PSAuthSecurityDaoTest {
     PSAuthSecurityDao dao = createDao(em);
     Map<String, Boolean> status = dao.checkSchemaTablesPresent();
 
-    assertEquals(9, status.size());
+    assertEquals(11, status.size());
     assertTrue(status.get("PSX_SSO_ASSERTION_REPLAY"));
     assertTrue(status.get("PSX_SSO_PENDING_LOGIN"));
+    assertTrue(status.get("PSX_SSO_SESSION_REGISTRATION"));
+    assertTrue(status.get("PSX_SSO_SESSION_REVOCATION"));
     assertTrue(status.get("PSX_MFA_TRUSTED_DEVICE"));
     assertTrue(status.get("PSX_ACCOUNT_SECURITY"));
     assertTrue(status.get("PSX_MFA_TOTP"));
