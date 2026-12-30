@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.w3c.dom.Document;
 import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
 
 /**
  * Regression test for code-scanning alerts #668/#669 ({@code java/xxe}):
@@ -93,4 +94,35 @@ class RXFileTrackerXxeTest {
         doc.getDocumentElement().getTextContent().contains("XXE_SECRET_MUST_NOT_LEAK"),
         "external entity must not be resolved into the parsed document");
   }
+
+  @Test
+  void externalParameterEntityIsNeverResolved(@TempDir Path tempDir) throws Exception {
+    Path dtd =
+        tempDir.resolve("evil.dtd");
+    Files.writeString(
+        dtd, "<!ENTITY xxe \"XXE_SECRET_MUST_NOT_LEAK\">");
+    // The document references &xxe;, which only the external DTD declares:
+    // if the parameter entity were loaded, the canary would land in the
+    // parsed text; with external parameter entities disabled the parse
+    // either fails closed or leaves the value empty — canary absent either way.
+    String payload =
+        "<?xml version=\"1.0\" standalone=\"yes\"?>"
+            + "<!DOCTYPE Size [<!ENTITY % pe SYSTEM \""
+            + dtd.toUri()
+            + "\"> %pe;]>"
+            + "<Size><Value>&xxe;</Value></Size>";
+
+    DocumentBuilder builder = RXFileTracker.getDocumentBuilder();
+    try {
+      Document doc = builder.parse(new InputSource(new StringReader(payload)));
+      assertFalse(
+          doc.getDocumentElement().getTextContent().contains("XXE_SECRET_MUST_NOT_LEAK"),
+          "external parameter entity must never be loaded");
+    } catch (SAXException e) {
+      assertFalse(
+          String.valueOf(e.getMessage()).contains("XXE_SECRET_MUST_NOT_LEAK"),
+          "external parameter entity content must never leak via the parse error");
+    }
+  }
+
 }

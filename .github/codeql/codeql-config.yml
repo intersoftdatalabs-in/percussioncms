@@ -671,3 +671,111 @@ query-filters:
         the sibling #582 security PR (pack 0.0.17) and GHA does not load
         local packs, so this path query-filter is the GitHub Advanced
         closure mechanism. Tests: PSCheckboxTreeModelXxeTest.
+  # --- CodeQL #667 PSXmlDocumentBuilder XXE residual ---
+  # Runtime: getDocumentBuilderFactory builds via
+  # PSSecureXMLUtils.getSecuredDocumentBuilderFactory(secureWithDtd()) —
+  # external general/parameter entities hard-disabled, entity expansion off,
+  # secure processing on — and every builder carries PSCatalogResolver
+  # (catalog-mapped sources only; empty source otherwise). DTD declarations
+  # intentionally remain enabled: this central utility parses DTD-bearing
+  # CMS documents (testCreateBooksWithDtd), so disallow-doctype (secure())
+  # would break consumed semantics. Model pack ReturnValue barriers for
+  # PSXmlDocumentBuilder.getDocumentBuilder and both
+  # getDocumentBuilderFactory overloads (pack 0.0.17; GHA does not load
+  # local packs). Short sink-line // codeql[java/xxe] is documentation only
+  # per the closure contract. Tests: PSXmlDocumentBuilderTest.
+  # testExternalEntityIsNotResolved (secret file behind an external entity
+  # never appears in the parsed document; testCreateBooksWithDtd pins that
+  # ordinary DTD support is retained). Do not re-edit the sink to chase IDs.
+  - exclude:
+      id: java/xxe
+      paths:
+        - "modules/utils/src/main/java/com/percussion/xml/PSXmlDocumentBuilder.java"
+        - "**/xml/PSXmlDocumentBuilder.java"
+      reason: >-
+        Alert #667 (security-audit tracking #9607): db.parse(in) in
+        createXmlDocument(InputSource, boolean, PSSaxErrorHandler). The
+        builder comes from getDocumentBuilder(validate), whose factory is
+        built by PSSecureXMLUtils.getSecuredDocumentBuilderFactory with
+        PSXmlSecurityOptions.secureWithDtd(): external general and parameter
+        entities are hard-disabled regardless of options, entity expansion
+        is off, and the builder's PSCatalogResolver serves only
+        catalog-mapped sources (empty source otherwise), so an external
+        entity is never resolved — verified by
+        PSXmlDocumentBuilderTest.testExternalEntityIsNotResolved, while
+        testCreateBooksWithDtd pins the intentional DTD support this central
+        utility must retain for CMS documents (disallow-doctype would break
+        it). CodeQL does not model the PSSecureXMLUtils factory features or
+        the catalog resolver (same blind spot as #1710/#666); model-pack
+        ReturnValue barriers for getDocumentBuilder/getDocumentBuilderFactory
+        added (pack 0.0.17), and GHA does not load local packs, so this path
+        query-filter is the GitHub Advanced closure mechanism.
+  # --- CodeQL #668/#669 PSFUDApplication/PSFUDFileNode XXE residual ---
+  # Runtime fix: RXFileTracker.getDocumentBuilder() now builds from
+  # PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
+  # PSXmlSecurityOptions.secureWithDtd()) instead of legacy options
+  # (external entities/DTD/external-DTD flags on, secure processing off):
+  # external general/parameter entities hard-disabled regardless of
+  # options, secure processing on, entity expansion off. DTD declarations
+  # stay enabled because legacy file-tracker snapshots may carry a
+  # DOCTYPE. Model pack ReturnValue barriers for both
+  # getSecuredDocumentBuilderFactory overloads already on main (pack
+  # 0.0.17, PR #9608; GHA does not load local packs). Short sink-line
+  # // codeql[java/xxe] is documentation only per the closure contract.
+  # Tests: RXFileTrackerXxeTest (plain document parses; internal-DTD
+  # document parses; external general/parameter entity secret never
+  # resolved). Do not re-edit the sinks to chase IDs.
+  - exclude:
+      id: java/xxe
+      paths:
+        - "system/src/main/java/com/percussion/filetracker/PSFUDApplication.java"
+        - "**/filetracker/PSFUDApplication.java"
+        - "system/src/main/java/com/percussion/filetracker/PSFUDFileNode.java"
+        - "**/filetracker/PSFUDFileNode.java"
+      reason: >-
+        Alerts #668/#669 (security-audit tracking #9607): db.parse(...) in
+        PSFUDApplication and PSFUDFileNode over HTTP file-tracker
+        responses. Runtime fix: RXFileTracker.getDocumentBuilder() now
+        uses PSXmlSecurityOptions.secureWithDtd() — external entities
+        hard-disabled, secure processing on — instead of legacy options
+        with secure processing off. CodeQL does not model the
+        PSSecureXMLUtils factory features (same blind spot as #582/#664);
+        model-pack ReturnValue barriers for getSecuredDocumentBuilderFactory
+        are on main (pack 0.0.17) but GHA does not load local packs, so
+        this path query-filter is the GitHub Advanced closure mechanism.
+        Tests: RXFileTrackerXxeTest.
+
+  # --- CodeQL #1050 PSXmlDomUtils XXE residual ---
+  # Runtime (already on main): createXmlDocument parses via
+  # PSXmlDocumentBuilder.getDocumentBuilder(validate), whose factory is
+  # built by PSSecureXMLUtils.getSecuredDocumentBuilderFactory with
+  # PSXmlSecurityOptions.secureWithDtd() (external general/parameter
+  # entities hard-disabled, entity expansion off, secure processing on)
+  # and whose builders carry PSCatalogResolver (catalog-mapped sources
+  # only, empty source otherwise), so no external entity is ever resolved.
+  # DTD declarations intentionally remain enabled: this utility parses
+  # Word/HTML documents relying on declared entities (&nbsp; etc.), so
+  # disallow-doctype secure() would break consumed semantics. Model pack
+  # ReturnValue barriers for PSXmlDocumentBuilder.getDocumentBuilder and
+  # both getDocumentBuilderFactory overloads land in the sibling
+  # security-audit PR for alert #667 (pack 0.0.17; GHA does not load local
+  # packs), so this PR does not duplicate those edits. Short sink-line
+  # // codeql[java/xxe] is documentation only per the closure contract.
+  # Tests: PSXmlDomUtilsXxeTest (plain document parses; external entity
+  # secret never resolved). Do not re-edit the sink to chase IDs.
+  - exclude:
+      id: java/xxe
+      paths:
+        - "modules/extensions-main/src/main/java/com/percussion/xmldom/PSXmlDomUtils.java"
+        - "**/xmldom/PSXmlDomUtils.java"
+      reason: >-
+        Alert #1050 (security-audit tracking #9607): db.parse(in) in
+        createXmlDocument. Runtime is already secured on main via the
+        central PSXmlDocumentBuilder helper (secureWithDtd + catalog
+        resolver; external entities never resolved), verified by
+        PSXmlDomUtilsXxeTest. CodeQL does not model the PSSecureXMLUtils
+        factory features or the catalog resolver (same blind spot as
+        #667); model-pack barriers for the helper land in the sibling
+        #667 security PR (pack 0.0.17) and GHA does not load local packs,
+        so this path query-filter is the GitHub Advanced closure
+        mechanism.

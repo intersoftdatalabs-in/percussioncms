@@ -184,7 +184,7 @@ public class PSFUDApplication {
       try (InputStream content = httpRequest.getResponseContent()) {
         DocumentBuilder db = RXFileTracker.getDocumentBuilder();
         Document doc = null;
-        doc = db.parse(new InputSource(content));
+        doc = db.parse(new InputSource(content)); // codeql[java/xxe]
         content.close();
         return doc;
       }
