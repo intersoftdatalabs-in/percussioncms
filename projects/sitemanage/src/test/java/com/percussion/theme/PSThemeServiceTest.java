@@ -22,6 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.percussion.share.service.IPSDataService.DataServiceSaveException;
 import com.percussion.theme.data.PSRegionCSS;
@@ -555,6 +559,61 @@ class PSThemeServiceTest {
     String persisted = Files.readString(regionCssPath("MyTheme"));
     assertTrue(persisted.contains("#outer.perc-region #newInner.perc-region {"), persisted);
     assertTrue(persisted.contains("color: blue"), persisted);
+  }
+
+  @Test
+  void planRegionCSSRenameReconcilesCachedRuleUnderRenamedOuterNamespace() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("MyTheme"), regionCss(cssRegion("oldOuter", "oldInner", "color", "red")));
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    Files.writeString(
+        cached, regionCss(cssRegion("newOuter", "oldInner", "color", "blue")));
+
+    PSRegionCSSMigration plan =
+        service.planRegionCSSRename(
+            "MyTheme",
+            Map.of("oldOuter", "newOuter", "oldInner", "newInner"),
+            Set.of(),
+            Set.of("oldOuter"));
+
+    assertTrue(plan.isCachedChanged());
+    assertTrue(
+        plan.getCachedMigratedContent()
+            .contains("#newOuter.perc-region #newInner.perc-region {"));
+    assertTrue(plan.getCachedMigratedContent().contains("color: blue"));
+    assertFalse(plan.getCachedMigratedContent().contains("#oldOuter"));
+  }
+
+  @Test
+  void mergeRegionCssSkipsLossyReserializationWhenCacheMatchesMigratedPersisted() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    String original =
+        "/* keep comment */\n"
+            + ".custom { padding: 2px; }\n"
+            + regionCss(cssRegion("outer", "oldInner", "color", "red !important"));
+    Files.writeString(regionCssPath("MyTheme"), original);
+    assertTrue(service.getCachedRegionCSSRelativeURL("MyTheme").startsWith("pssession/"));
+    PSRegionCSSMigration plan =
+        service.planRegionCSSRename(
+            "MyTheme", Map.of("oldInner", "newInner"), Set.of(), Set.of("outer"));
+    service.applyRegionCSSRename(plan);
+    String migrated = Files.readString(regionCssPath("MyTheme"));
+    assertTrue(migrated.contains("color: red !important"), migrated);
+    assertTrue(migrated.contains(".custom { padding: 2px; }"), migrated);
+    var templateService = mock(com.percussion.pagemanagement.service.IPSTemplateService.class);
+    service.setTemplateService(templateService);
+
+    service.mergeRegionCSS("MyTheme", "tpl", new PSRegionCssList());
+
+    assertEquals(migrated, Files.readString(regionCssPath("MyTheme")));
+    verify(templateService, never()).load(anyString());
   }
 
   @Test

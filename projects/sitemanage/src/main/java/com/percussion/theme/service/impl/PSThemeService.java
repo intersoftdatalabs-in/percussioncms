@@ -606,10 +606,14 @@ public class PSThemeService implements IPSThemeService {
       File tempFile = getCachedRegionCSSFile(theme, false);
       File cssFile = getRegionCssFile(theme);
       if (templateService != null) {
-        // this is in server environment
-        PSTemplate template = templateService.load(templateId);
-        cssFileService.mergeFile(
-            template.getRegionTree(), tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
+        // this is in server environment; skip the lossy model reserialization when the cache
+        // already matches the persisted theme CSS after a lossless rename migration
+        if (!cssFileService.hasSameContent(
+            tempFile.getAbsolutePath(), cssFile.getAbsolutePath())) {
+          PSTemplate template = templateService.load(templateId);
+          cssFileService.mergeFile(
+              template.getRegionTree(), tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
+        }
       } else {
         // this is in unit test environment
         cssFileService.copyFile(tempFile.getAbsolutePath(), cssFile.getAbsolutePath());
@@ -799,7 +803,7 @@ public class PSThemeService implements IPSThemeService {
                 cachedOriginal,
                 renames,
                 ambiguousRemovedIds,
-                outerRegionScope,
+                expandedOuterScope(outerRegionScope, renames),
                 true,
                 theme,
                 "cached");
@@ -826,6 +830,18 @@ public class PSThemeService implements IPSThemeService {
     }
     return PSRegionCSSMigration.changed(
         theme, persistedOriginal, persistedMigrated, renameMap);
+  }
+
+  private static Set<String> expandedOuterScope(
+      Set<String> outerScope, Map<String, String> renames) {
+    if (outerScope == null || outerScope.isEmpty() || renames == null || renames.isEmpty()) {
+      return outerScope;
+    }
+    var scope = new LinkedHashSet<>(outerScope);
+    for (var outer : outerScope) {
+      scope.add(renames.getOrDefault(outer, outer));
+    }
+    return scope;
   }
 
   private String readRegionCssForMigration(File cssFile, String theme, String scope)

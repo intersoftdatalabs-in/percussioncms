@@ -749,6 +749,19 @@ public class PSRegionCSSFileService {
   }
 
   /**
+   * Returns {@code true} when both files hold the same content (including both missing). Used by
+   * the legacy merge path to skip a lossy reserialization when the session cache already matches
+   * the persisted theme CSS after a lossless rename migration.
+   */
+  public boolean hasSameContent(String pathA, String pathB) throws PSThemeNotFoundException {
+    notEmpty(pathA);
+    notEmpty(pathB);
+    validatePath(pathA);
+    validatePath(pathB);
+    return java.util.Objects.equals(getContentFromFile(pathA), getContentFromFile(pathB));
+  }
+
+  /**
    * Merge the specified source file to the specified target file. The merge process overrides the
    * region-css from source to target for those regions that exist in the specified region tree.
    *

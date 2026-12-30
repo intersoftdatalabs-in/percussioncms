@@ -396,6 +396,27 @@ class PSRegionCSSFileServiceTest {
   }
 
   @Test
+  void rewriteContentForRenameReconcilesOuterAndInnerRenamePendingTarget() throws Exception {
+    String original =
+        region("oldOuter", "oldInner", prop("color", "red")).getAsCSSString()
+            + region("newOuter", "oldInner", prop("color", "blue")).getAsCSSString();
+    Map<String, String> renames = Map.of("oldOuter", "newOuter", "oldInner", "newInner");
+    Set<String> scope = Set.of("oldOuter", "newOuter");
+
+    String migrated =
+        service.rewriteContentForRename(original, renames, Set.of(), scope, true);
+
+    var targetSelector = "#newOuter.perc-region #newInner.perc-region {";
+    assertEquals(
+        migrated.indexOf(targetSelector),
+        migrated.lastIndexOf(targetSelector),
+        "mixed outer/inner rename must produce one edited target rule: " + migrated);
+    assertTrue(migrated.contains("color: blue"), migrated);
+    assertFalse(migrated.contains("color: red"), migrated);
+    assertFalse(migrated.contains("#oldOuter"), migrated);
+  }
+
+  @Test
   void rewriteContentForRenameOnlyRewritesRulesInOuterRegionScope() throws Exception {
     String original =
         region("outerA", "inner", prop("color", "red")).getAsCSSString()
