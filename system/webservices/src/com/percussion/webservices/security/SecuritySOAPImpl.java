@@ -18,6 +18,7 @@
 package com.percussion.webservices.security;
 
 import com.percussion.data.PSInternalRequestCallException;
+import com.percussion.services.guidmgr.PSGuidUtils;
 import com.percussion.services.guidmgr.data.PSDesignGuid;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.webservices.faults.PSContractViolationFault;
@@ -278,13 +279,11 @@ public class SecuritySOAPImpl extends PSBaseSOAPImpl implements com.percussion.w
 
             var filteredGuids = service.filterByRuntimeVisibility(guidList);
             // Return complete design GUID values (UUID, type and host), as the SOAP contract expects
-            var filteredIdsLong = filteredGuids.stream()
-                .map(guid -> new PSDesignGuid(guid).getValue())
-                .toList();
+            var filteredIdsLong = PSGuidUtils.toLongArray(filteredGuids);
 
             FilterByRuntimeVisibilityResponse resp = new FilterByRuntimeVisibilityResponse();
             FilterByRuntimeVisibilityResponse.Ids idWrapper = new FilterByRuntimeVisibilityResponse.Ids();
-            idWrapper.getId().addAll(filteredIdsLong);
+            idWrapper.getId().addAll(java.util.Arrays.asList(filteredIdsLong));
             resp.setIds(idWrapper);
 
             logger.debug("Filtered {} IDs down to {} visible IDs", inputCount, idWrapper.getId().size());

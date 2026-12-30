@@ -21,7 +21,6 @@ import com.percussion.services.catalog.IPSCatalogSummary;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.guidmgr.data.PSDesignGuid;
 import com.percussion.services.guidmgr.data.PSGuid;
-import com.percussion.services.guidmgr.data.PSLegacyGuid;
 import com.percussion.utils.guid.IPSGuid;
 
 import java.util.Arrays;
@@ -167,18 +166,27 @@ public final class PSGuidUtils {
     }
 
     /**
-     * Transform the supplied GUID collection into a Long array using Stream API.
+     * Transform the supplied GUID collection into a Long array of complete
+     * GUID values (UUID, type ID and host ID), matching the pre-Java 11
+     * {@code toLongArray(List<IPSGuid>)} contract.
+     *
+     * <p>Unlike {@link #toLongArray(IPSGuid[])}, which uses
+     * {@link IPSGuid#longValue()} and therefore drops type/host bits for
+     * host-0 GUIDs, every element here is converted with
+     * {@link #toFullLong(IPSGuid)} so design GUID callers (SOAP responses in
+     * particular) receive the full packed value. GUIDs without a usable type
+     * fall back to {@link IPSGuid#longValue()}.
      *
      * @param ids the GUIDs to be transformed, not {@code null}, may be empty
-     * @return an array of Long values for the supplied GUIDs,
+     * @return an array of complete Long GUID values for the supplied GUIDs,
      *         never {@code null}, may be empty
-     * @throws IllegalArgumentException if ids is null
+     * @throws NullPointerException if ids is null
      */
     public static Long[] toLongArray(Collection<IPSGuid> ids) {
         Objects.requireNonNull(ids, "ids cannot be null");
 
         return ids.stream()
-            .map(IPSGuid::longValue)
+            .map(PSGuidUtils::toFullLong)
             .toArray(Long[]::new);
     }
 
@@ -396,7 +404,22 @@ public final class PSGuidUtils {
     }
 
     /**
-     * Convert a primitive long[] of legacy ids into a list of legacy guids.
+     * Convert a primitive long[] of design GUID values into a list of
+     * {@link PSDesignGuid}s, preserving each id's embedded object type
+     * (pre-Java 11 contract).
+     *
+     * <p>This is the inverse of {@link #toLongArray(Collection)} for design
+     * GUIDs. Each id must contain a valid embedded type; raw UUID-only or
+     * unknown-type longs are rejected with {@link IllegalArgumentException}
+     * rather than being coerced to legacy GUIDs. Callers that genuinely hold
+     * legacy GUID longs should construct {@code PSLegacyGuid} instances
+     * directly.
+     *
+     * @param ids the complete design GUID values, may be {@code null} or empty
+     * @return a list of design GUIDs in the same order, never {@code null},
+     *         may be empty
+     * @throws IllegalArgumentException if any id does not specify a valid
+     *         GUID type
      */
     public static java.util.List<IPSGuid> toGuidList(long[] ids)
     {
@@ -404,7 +427,7 @@ public final class PSGuidUtils {
             return java.util.List.of();
         java.util.List<IPSGuid> rval = new java.util.ArrayList<>(ids.length);
         for (long id : ids)
-            rval.add(new PSLegacyGuid(id));
+            rval.add(new PSDesignGuid(id));
         return java.util.List.copyOf(rval);
     }
 }
