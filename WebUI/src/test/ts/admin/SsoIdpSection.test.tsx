@@ -1112,6 +1112,91 @@ describe("SsoIdpSection", () => {
     expect(payload.clearEncryptionKeypair).toBeUndefined();
   });
 
+  it("shows the OIDC signing clear under a client-secret method when a stored pair exists and submits it on switch-then-tick (#9485)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "client_secret_basic",
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    // The cert/key fields stay private_key_jwt-only, but the clear control must remain
+    // reachable after switching to a client-secret method (the only valid clear path).
+    expect(screen.queryByTestId("sso-idp-signing-cert")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-signing-key")).toBeNull();
+    expect(screen.getByTestId("sso-idp-signing-clear")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("sso-idp-signing-clear"));
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.tokenEndpointAuthMethod).toBe("client_secret_basic");
+    expect(payload.clearSigningKeypair).toBe(true);
+    expect(payload.signingCertificate).toBeUndefined();
+    expect(payload.signingPrivateKey).toBeUndefined();
+  });
+
+  it("keeps the ticked OIDC signing clear when switching from private_key_jwt to a client-secret method (#9485)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "private_key_jwt",
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    // Tick under private_key_jwt (fields disabled while ticked), then switch methods:
+    // the destructive selection must survive the switch instead of being hidden with it.
+    fireEvent.click(screen.getByTestId("sso-idp-signing-clear"));
+    const signingCert = screen.getByTestId(
+      "sso-idp-signing-cert",
+    ) as HTMLTextAreaElement;
+    expect(signingCert.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "client_secret_post" },
+    });
+    expect(screen.queryByTestId("sso-idp-signing-cert")).toBeNull();
+    const clear = screen.getByTestId(
+      "sso-idp-signing-clear",
+    ) as HTMLInputElement;
+    expect(clear.checked).toBe(true);
+
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.tokenEndpointAuthMethod).toBe("client_secret_post");
+    expect(payload.clearSigningKeypair).toBe(true);
+    expect(payload.signingCertificate).toBeUndefined();
+    expect(payload.signingPrivateKey).toBeUndefined();
+  });
+
+  it("shows no OIDC signing clear when nothing is stored (#9485)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "client_secret_basic",
+        signingPrivateKeyConfigured: false,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    expect(screen.queryByTestId("sso-idp-signing-clear")).toBeNull();
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "private_key_jwt" },
+    });
+    expect(screen.queryByTestId("sso-idp-signing-clear")).toBeNull();
+  });
+
   it("imports IdP metadata XML and repopulates the edited form (#9193)", async () => {
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
     const imported: SsoIdpConfig = {

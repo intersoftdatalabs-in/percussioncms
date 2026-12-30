@@ -1780,23 +1780,29 @@ export const SsoIdpSection: React.FC = () => {
                         {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
                       </p>
                     )}
-                  {editingId != null && form.signingPrivateKeyConfigured && (
-                    <label>
-                      <input
-                        type="checkbox"
-                        data-testid="sso-idp-signing-clear"
-                        checked={Boolean(form.clearSigningKeypair)}
-                        onChange={(e) => {
-                          // Do NOT blank the fields here (#9485, #9272 pattern): unchecking
-                          // must restore the administrator's cert/key exactly. The inputs are
-                          // disabled while ticked and payload construction omits them.
-                          setForm({ ...form, clearSigningKeypair: e.target.checked });
-                        }}
-                      />{" "}
-                      {message(ADMIN_MSG.SSO_FORM_SIGNING_CLEAR)}
-                    </label>
-                  )}
                 </>
+              )}
+              {/* Clear control (#9485): rendered independently of the selected auth method
+                  whenever a stored signing key exists. The server rejects a clear while
+                  private_key_jwt remains selected, so the documented workflow — switch to a
+                  client-secret method first, then tick clear (or tick, then switch) in the
+                  same edit — must not hide the checkbox once the method changes. The
+                  cert/key fields above stay private_key_jwt-only and disabled while ticked. */}
+              {editingId != null && form.signingPrivateKeyConfigured && (
+                <label>
+                  <input
+                    type="checkbox"
+                    data-testid="sso-idp-signing-clear"
+                    checked={Boolean(form.clearSigningKeypair)}
+                    onChange={(e) => {
+                      // Do NOT blank the fields here (#9485, #9272 pattern): unchecking
+                      // must restore the administrator's cert/key exactly. The inputs are
+                      // disabled while ticked and payload construction omits them.
+                      setForm({ ...form, clearSigningKeypair: e.target.checked });
+                    }}
+                  />{" "}
+                  {message(ADMIN_MSG.SSO_FORM_SIGNING_CLEAR)}
+                </label>
               )}
               <label htmlFor="sso-idp-scopes">{message(ADMIN_MSG.SSO_FORM_SCOPES)}</label>
               <input
