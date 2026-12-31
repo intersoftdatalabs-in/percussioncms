@@ -33,6 +33,10 @@ const fs = require("fs");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { filterConsoleNoise } = require("./helpers/design-spa-surface");
+const {
+  findAddedRegionRow,
+  parseRegionIndexFromTestId,
+} = require("./helpers/design-layout-regions");
 const { trackNativeDialogs } = require("./helpers/native-dialogs");
 const { proofScreenshot } = require("./helpers/proof-shot");
 
@@ -216,6 +220,48 @@ async function openCreatedTemplateEditor(page, templateName) {
   return { templateId: fixture.templateId };
 }
 
+async function readRegionRows(page) {
+  return page
+    .locator('[data-testid^="design-layout-region-id-"]')
+    .evaluateAll((els) =>
+      els.map((el) => ({
+        testId: el.getAttribute("data-testid") || "",
+        id: (el.textContent || "").trim(),
+      })),
+    );
+}
+
+/**
+ * Click the add-child-region control and locate the new region by diffing
+ * the rendered region ids before/after insertion (#9616) instead of assuming
+ * it is the last flattened row (`regionCount - 1`) or lands at the previous
+ * count index. Returns the added row's flattened index and region id.
+ */
+async function addRegionAndFindAdded(page) {
+  const beforeRows = await readRegionRows(page);
+  await page.locator('[data-testid="design-layout-region-add-0"]').click();
+  let added = null;
+  await expect
+    .poll(
+      async () => {
+        added = findAddedRegionRow(beforeRows, await readRegionRows(page));
+        return added ? added.id : "";
+      },
+      { timeout: 10_000 },
+    )
+    .not.toBe("");
+  if (!added) {
+    throw new Error(
+      "Region add did not yield exactly one newly appeared region id",
+    );
+  }
+  const index = parseRegionIndexFromTestId(added.testId);
+  if (index < 0) {
+    throw new Error(`Added region row has unexpected test id: ${added.testId}`);
+  }
+  return { index, id: added.id, countBefore: beforeRows.length };
+}
+
 test.describe("Design page template layout editor (#8395)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(180_000);
@@ -279,10 +325,6 @@ test.describe("Design page template layout editor (#8395)", () => {
       await expect(page.locator('[data-testid="design-layout-region-0"]')).toBeVisible({
         timeout: 20_000,
       });
-      const regionCountBefore = await page
-        .locator('[data-testid^="design-layout-region-id-"]')
-        .count();
-      expect(regionCountBefore).toBeGreaterThan(0);
 
       // Choose a theme different from the current one when available.
       const themeSelect = page.locator('[data-testid="design-layout-theme"]');
@@ -302,21 +344,12 @@ test.describe("Design page template layout editor (#8395)", () => {
         .locator('[data-testid="design-layout-region-cssclass-0"]')
         .fill(regionClassMarker);
 
-      // Add a child region under the first rendered region.
-      await page.locator('[data-testid="design-layout-region-add-0"]').click();
-      await expect
-        .poll(
-          () => page.locator('[data-testid^="design-layout-region-id-"]').count(),
-          { timeout: 10_000 },
-        )
-        .toBeGreaterThan(regionCountBefore);
-      const regionCountAfter = await page
-        .locator('[data-testid^="design-layout-region-id-"]')
-        .count();
-      const newRegionIndex = regionCountAfter - 1;
-      const newRegionId = (
-        await page.locator(`[data-testid="design-layout-region-id-${newRegionIndex}"]`).innerText()
-      ).trim();
+      // Add a child region under the first rendered region; the newly
+      // appeared row is located by id diff, not by its flattened position.
+      const addedRegion = await addRegionAndFindAdded(page);
+      expect(addedRegion.countBefore).toBeGreaterThan(0);
+      const newRegionIndex = addedRegion.index;
+      const newRegionId = addedRegion.id;
       expect(newRegionId).toMatch(/^region\d+$/);
 
       // Add a widget to the new region and configure it.
@@ -697,18 +730,10 @@ test.describe("Design page template layout editor (#8395)", () => {
       await expect.poll(previewRegionPaddingTop).toBe("8px");
 
       // Create/edit region and drop a widget (add) so the saved layout and
-      // the preview sketch both carry the new region.
-      const regionCountBefore = await page
-        .locator('[data-testid^="design-layout-region-id-"]')
-        .count();
-      await page.locator('[data-testid="design-layout-region-add-0"]').click();
-      await expect
-        .poll(() => page.locator('[data-testid^="design-layout-region-id-"]').count(), {
-          timeout: 10_000,
-        })
-        .toBeGreaterThan(regionCountBefore);
-      const newRegionIndex =
-        (await page.locator('[data-testid^="design-layout-region-id-"]').count()) - 1;
+      // the preview sketch both carry the new region. Locate the new row by
+      // id diff, not by assuming it is the last flattened row (#9616).
+      const addedRegion = await addRegionAndFindAdded(page);
+      const newRegionIndex = addedRegion.index;
       const widgetSelect = page.locator(
         `[data-testid="design-layout-add-widget-select-${newRegionIndex}"]`,
       );
@@ -1025,24 +1050,11 @@ test.describe("Design page template layout editor (#8395)", () => {
         .toBeGreaterThan(0);
 
       // Accessible keyboard equivalent: add a child region, then press "s" on
-      // the focused region tree item to split it.
-      const regionCountBefore = await page
-        .locator('[data-testid^="design-layout-region-id-"]')
-        .count();
-      await page.locator('[data-testid="design-layout-region-add-0"]').click();
-      await expect
-        .poll(
-          () =>
-            page.locator('[data-testid^="design-layout-region-id-"]').count(),
-          { timeout: 10_000 },
-        )
-        .toBe(regionCountBefore + 1);
-      const addedRegionIndex = regionCountBefore;
-      const addedRegionId = (
-        await page
-          .locator(`[data-testid="design-layout-region-id-${addedRegionIndex}"]`)
-          .innerText()
-      ).trim();
+      // the focused region tree item to split it. Locate the new row by id
+      // diff, not by assuming it lands at the previous count index (#9616).
+      const addedRegion = await addRegionAndFindAdded(page);
+      const addedRegionIndex = addedRegion.index;
+      const addedRegionId = addedRegion.id;
       await page.locator(`[data-testid="design-layout-region-${addedRegionIndex}"]`).focus();
       await page.keyboard.press("s");
       await expect
@@ -1051,7 +1063,7 @@ test.describe("Design page template layout editor (#8395)", () => {
             page.locator('[data-testid^="design-layout-region-id-"]').count(),
           { timeout: 10_000 },
         )
-        .toBe(regionCountBefore + 2);
+        .toBe(addedRegion.countBefore + 2);
       // Focus follows the split region after the commit (not lost to body).
       await expect
         .poll(
@@ -1898,23 +1910,11 @@ test.describe("Design page template layout editor (#8395)", () => {
       }
       templateId = opened.templateId;
 
-      // Seed a fresh region with two widgets so indices are deterministic.
-      const regionCountBefore = await page
-        .locator('[data-testid^="design-layout-region-id-"]')
-        .count();
-      await page.locator('[data-testid="design-layout-region-add-0"]').click();
-      await expect
-        .poll(
-          () => page.locator('[data-testid^="design-layout-region-id-"]').count(),
-          { timeout: 10_000 },
-        )
-        .toBe(regionCountBefore + 1);
-      const regionIndex = regionCountBefore;
-      const regionId = (
-        await page
-          .locator(`[data-testid="design-layout-region-id-${regionIndex}"]`)
-          .innerText()
-      ).trim();
+      // Seed a fresh region with two widgets; locate it by id diff so the
+      // index is deterministic regardless of where the row renders (#9616).
+      const addedRegion = await addRegionAndFindAdded(page);
+      const regionIndex = addedRegion.index;
+      const regionId = addedRegion.id;
       const widgetSelect = page.locator(
         `[data-testid="design-layout-add-widget-select-${regionIndex}"]`,
       );
@@ -2035,29 +2035,14 @@ test.describe("Design page template layout editor (#8395)", () => {
 
       // Deterministic target: add a generated child region (regionN) under
       // region 0, then rename THAT region. Its generated id is known and
-      // collision-free, and region 0's id is the collision probe.
+      // collision-free, and region 0's id is the collision probe. Select the
+      // new region by id diff rather than as the last flattened row (#9616).
       const firstRegionId = (
         await page.locator('[data-testid="design-layout-region-id-0"]').innerText()
       ).trim();
-      const regionCountBefore = await page
-        .locator('[data-testid^="design-layout-region-id-"]')
-        .count();
-      await page.locator('[data-testid="design-layout-region-add-0"]').click();
-      await expect
-        .poll(
-          () => page.locator('[data-testid^="design-layout-region-id-"]').count(),
-          { timeout: 10_000 },
-        )
-        .toBe(regionCountBefore + 1);
-      const regionCount = await page
-        .locator('[data-testid^="design-layout-region-id-"]')
-        .count();
-      const targetIndex = regionCount - 1;
-      const generatedId = (
-        await page
-          .locator(`[data-testid="design-layout-region-id-${targetIndex}"]`)
-          .innerText()
-      ).trim();
+      const addedRegion = await addRegionAndFindAdded(page);
+      const targetIndex = addedRegion.index;
+      const generatedId = addedRegion.id;
       expect(generatedId).toMatch(/^region\d+$/);
 
       const renameInput = page.locator(
