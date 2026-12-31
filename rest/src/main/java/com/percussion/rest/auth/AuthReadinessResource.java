@@ -48,6 +48,7 @@ import org.springframework.beans.factory.annotation.Autowired;
  *
  * <pre>
  *   GET    /Rhythmyx/services/auth/admin/readiness
+ *   GET    /Rhythmyx/services/auth/admin/readiness/export?format=json|csv
  *   POST   /Rhythmyx/services/auth/admin/mail/test
  *   POST   /Rhythmyx/services/auth/admin/recovery
  *   GET    /Rhythmyx/services/auth/admin/users/{userName}/factors
@@ -113,6 +114,70 @@ public class AuthReadinessResource {
     } catch (Exception e) {
       log.error("Failed to evaluate auth readiness report", e);
       throw new WebApplicationException("Failed to evaluate auth readiness report", e, 500);
+    }
+  }
+
+  /**
+   * Admin-only readiness report download (#9566). {@code format=json} (default) returns a
+   * secret-redacted JSON envelope; {@code format=csv} returns an RFC 4180 table with
+   * spreadsheet-formula neutralization. RBAC runs inside the adaptor before format validation, so
+   * a non-Admin caller always receives 403 rather than a 400 validation oracle. The attachment
+   * filename is a fixed constant chosen from the normalized format — never caller input — and the
+   * response is marked {@code Cache-Control: no-store} so exported reports are not cached.
+   */
+  @GET
+  @Path("/readiness/export")
+  @Produces({MediaType.APPLICATION_JSON, AuthReadinessExport.MEDIA_TYPE_CSV})
+  @Operation(
+      summary = "Download the secret-redacted authentication readiness report (JSON or CSV)",
+      description =
+          "Admin-only point-in-time readiness report export. format=json (default) returns a"
+              + " redacted JSON snapshot; format=csv returns an RFC 4180 CSV table with"
+              + " spreadsheet-formula neutralization. No secrets, tokens, or raw keys are ever"
+              + " emitted. Sets Content-Disposition: attachment with a fixed safe filename,"
+              + " Cache-Control: no-store, and X-Content-Type-Options: nosniff. Unknown formats"
+              + " are 400 after the Admin RBAC check.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK (readiness report download)",
+            content = {
+              @Content(mediaType = MediaType.APPLICATION_JSON),
+              @Content(mediaType = AuthReadinessExport.MEDIA_TYPE_CSV)
+            }),
+        @ApiResponse(responseCode = "400", description = "Invalid format (json or csv expected)"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public Response exportReadinessReport(@QueryParam("format") String format) {
+    try {
+      AuthReadinessExport export = requireAdaptor().exportReadinessReport(format);
+      if (export == null) {
+        throw new WebApplicationException(
+            "Readiness report export was empty", Response.Status.INTERNAL_SERVER_ERROR);
+      }
+      boolean csv = AuthReadinessExport.FORMAT_CSV.equalsIgnoreCase(export.getFormat());
+      // Fixed, whitelisted filename derived only from the normalized format — never caller
+      // input, so no header or path injection is possible.
+      String filename = csv ? "auth-readiness-report.csv" : "auth-readiness-report.json";
+      String contentType =
+          csv ? AuthReadinessExport.MEDIA_TYPE_CSV : AuthReadinessExport.MEDIA_TYPE_JSON;
+      String body = export.getBody() == null ? "" : export.getBody();
+      return Response.ok(body, contentType)
+          .header("Content-Disposition", "attachment; filename=\"" + filename + "\"")
+          .header("Cache-Control", "no-store")
+          .header("X-Content-Type-Options", "nosniff")
+          .build();
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.BAD_REQUEST);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to export auth readiness report", e);
+      throw new WebApplicationException("Failed to export auth readiness report", e, 500);
     }
   }
 

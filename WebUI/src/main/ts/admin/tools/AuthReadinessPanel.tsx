@@ -17,6 +17,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AuthReadinessForbiddenError,
+  downloadAuthReadinessExport,
+  exportAuthReadiness,
   fetchAdminUserFactors,
   fetchAdminUserPolicy,
   fetchAdminUserSsoLinks,
@@ -38,6 +40,7 @@ import {
   type AdminUserSsoLink,
   type AuthCheckStatus,
   type AuthMailTestResult,
+  type AuthReadinessExportFormat,
   type AuthReadinessReport,
   type MfaActionResult,
 } from "../../api/auth";
@@ -120,6 +123,8 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [issueFilter, setIssueFilter] = useState<string>("ALL");
+  const [exporting, setExporting] = useState<AuthReadinessExportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const [recipient, setRecipient] = useState<string>("");
   const [sendingTest, setSendingTest] = useState<boolean>(false);
@@ -237,6 +242,32 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
   useEffect(() => {
     void loadReport();
   }, [loadReport]);
+
+  const onExport = useCallback(
+    async (format: AuthReadinessExportFormat): Promise<void> => {
+      if (exporting) {
+        return;
+      }
+      setExporting(format);
+      setExportError(null);
+      try {
+        const result = await exportAuthReadiness(format);
+        downloadAuthReadinessExport(result);
+      } catch (err) {
+        if (isSessionRedirectError(err)) {
+          return;
+        }
+        if (err instanceof AuthReadinessForbiddenError) {
+          setExportError(message(ADMIN_MSG.AUTH_READINESS_FORBIDDEN));
+        } else {
+          setExportError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+        }
+      } finally {
+        setExporting(null);
+      }
+    },
+    [exporting],
+  );
 
   const onSendTestEmail = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
@@ -682,16 +713,59 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
             {message(ADMIN_MSG.AUTH_READINESS_DESCRIPTION)}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadReport()}
-          disabled={loading}
-          data-testid="auth-readiness-refresh"
-          style={buttonStyle}
-        >
-          {message(ADMIN_MSG.AUTH_READINESS_REFRESH)}
-        </button>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          <button
+            type="button"
+            onClick={() => void loadReport()}
+            disabled={loading}
+            data-testid="auth-readiness-refresh"
+            style={buttonStyle}
+          >
+            {message(ADMIN_MSG.AUTH_READINESS_REFRESH)}
+          </button>
+          <button
+            type="button"
+            onClick={() => void onExport("json")}
+            disabled={loading || exporting !== null}
+            aria-busy={exporting === "json"}
+            data-testid="auth-readiness-export-json"
+            style={secondaryButtonStyle}
+          >
+            {exporting === "json"
+              ? message(ADMIN_MSG.AUTH_READINESS_EXPORTING)
+              : message(ADMIN_MSG.AUTH_READINESS_EXPORT_JSON)}
+          </button>
+          <button
+            type="button"
+            onClick={() => void onExport("csv")}
+            disabled={loading || exporting !== null}
+            aria-busy={exporting === "csv"}
+            data-testid="auth-readiness-export-csv"
+            style={secondaryButtonStyle}
+          >
+            {exporting === "csv"
+              ? message(ADMIN_MSG.AUTH_READINESS_EXPORTING)
+              : message(ADMIN_MSG.AUTH_READINESS_EXPORT_CSV)}
+          </button>
+        </div>
       </header>
+
+      {exportError && (
+        <div
+          role="alert"
+          data-testid="auth-readiness-export-error"
+          style={{
+            padding: 12,
+            marginBottom: 16,
+            borderRadius: 6,
+            background: "#fef2f2",
+            border: "1px solid #fecaca",
+            color: "#991b1b",
+          }}
+        >
+          {exportError}
+        </div>
+      )}
 
       {error && (
         <div

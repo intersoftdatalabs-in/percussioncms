@@ -23,6 +23,14 @@ public interface IAuthReadinessAdaptor {
 
   AuthReadinessReport getReadinessReport();
 
+  /**
+   * Admin-only report export (#9566): renders the current readiness report as a secret-redacted
+   * JSON envelope ({@code format=json}, default) or an RFC 4180 CSV table with spreadsheet-formula
+   * neutralization ({@code format=csv}). Unknown formats are rejected with {@link
+   * IllegalArgumentException} after the Admin RBAC check so non-admins always receive 403.
+   */
+  AuthReadinessExport exportReadinessReport(String format);
+
   AuthMailTestResult sendTestEmail(AuthMailTestRequest request);
 
   AdminRecoveryResponse initiateAdminRecovery(AdminRecoveryRequest request);

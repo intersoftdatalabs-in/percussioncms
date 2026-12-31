@@ -47,6 +47,8 @@ vi.mock("../../../main/ts/api/auth/authReadinessApi", async () => {
     revokeAdminUserTrustedDevice: vi.fn(),
     revokeAllAdminUserTrustedDevices: vi.fn(),
     unlinkAdminUserSsoLink: vi.fn(),
+    exportAuthReadiness: vi.fn(),
+    downloadAuthReadinessExport: vi.fn(),
   };
 });
 
@@ -1517,4 +1519,65 @@ describe("AuthReadinessPanel", () => {
     ).not.toContain("alice-sub");
   });
 
+  it("downloads the readiness report as CSV and JSON with error feedback (#9566)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const csvResult = {
+      bytes: new TextEncoder().encode("section,item,field,value\r\n"),
+      contentType: "text/csv",
+      contentDisposition: 'attachment; filename="auth-readiness-report.csv"',
+      format: "csv" as const,
+    };
+    vi.mocked(api.exportAuthReadiness).mockResolvedValue(csvResult);
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-readiness-summary")).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByTestId("auth-readiness-export-csv"));
+    await waitFor(() => {
+      expect(api.exportAuthReadiness).toHaveBeenCalledWith("csv");
+    });
+    expect(api.downloadAuthReadinessExport).toHaveBeenCalledWith(csvResult);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("auth-readiness-export-json") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    vi.mocked(api.downloadAuthReadinessExport).mockClear();
+    const jsonResult = {
+      bytes: new TextEncoder().encode('{"schemaVersion":1}'),
+      contentType: "application/json",
+      contentDisposition: 'attachment; filename="auth-readiness-report.json"',
+      format: "json" as const,
+    };
+    vi.mocked(api.exportAuthReadiness).mockResolvedValueOnce(jsonResult);
+    fireEvent.click(screen.getByTestId("auth-readiness-export-json"));
+    await waitFor(() => {
+      expect(api.exportAuthReadiness).toHaveBeenCalledWith("json");
+    });
+    expect(api.downloadAuthReadinessExport).toHaveBeenCalledWith(jsonResult);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("auth-readiness-export-csv") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    // A forbidden/failed export shows inline feedback and never triggers a download.
+    vi.mocked(api.downloadAuthReadinessExport).mockClear();
+    vi.mocked(api.exportAuthReadiness).mockRejectedValueOnce(
+      new AuthReadinessForbiddenError(),
+    );
+    fireEvent.click(screen.getByTestId("auth-readiness-export-csv"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-readiness-export-error")).toBeDefined();
+    });
+    expect(
+      screen.getByTestId("auth-readiness-export-error").textContent,
+    ).toContain("Admin role is required");
+    expect(api.downloadAuthReadinessExport).not.toHaveBeenCalled();
+  });
 });

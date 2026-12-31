@@ -18,13 +18,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ADMIN_USER_POLICY_ROOT,
   AUTH_MAIL_TEST_RESULT_ROOT,
+  AUTH_READINESS_EXPORT_DEFAULT_FILENAME,
   AUTH_READINESS_REPORT_ROOT,
   AuthReadinessForbiddenError,
+  buildAuthReadinessExportQueryString,
+  downloadAuthReadinessExport,
+  exportAuthReadiness,
   fetchAdminUserFactors,
   fetchAdminUserPolicy,
   fetchAdminUserSsoLinks,
   fetchAuthReadinessReport,
   initiateAdminRecovery,
+  normalizeAuthReadinessExportFormat,
+  parseAuthReadinessExportFilename,
   resetAdminUserTotp,
   revokeAdminUserPasskey,
   revokeAdminUserTrustedDevice,
@@ -52,6 +58,7 @@ vi.mock("../../../../main/ts/api/client", async () => {
     post: vi.fn(),
     put: vi.fn(),
     del: vi.fn(),
+    getBinary: vi.fn(),
   };
 });
 
@@ -528,5 +535,88 @@ describe("authReadinessApi", () => {
     await expect(unlinkAdminUserSsoLink("alice", " ", "sub-123")).rejects.toThrow(
       "Provider id is required",
     );
+  });
+
+  it("normalizes readiness export formats and builds the export query string (#9566)", () => {
+    expect(normalizeAuthReadinessExportFormat(undefined)).toBe("json");
+    expect(normalizeAuthReadinessExportFormat("")).toBe("json");
+    expect(normalizeAuthReadinessExportFormat(" CSV ")).toBe("csv");
+    expect(normalizeAuthReadinessExportFormat("xml")).toBe("json");
+    expect(buildAuthReadinessExportQueryString("csv")).toBe("?format=csv");
+    expect(buildAuthReadinessExportQueryString(null)).toBe("?format=json");
+  });
+
+  it("downloads the admin readiness export via getBinary and maps 403 to forbidden (#9566)", async () => {
+    vi.mocked(client.getBinary).mockResolvedValue({
+      bytes: new TextEncoder().encode("section,item,field,value\r\n"),
+      contentType: "text/csv",
+      contentDisposition: 'attachment; filename="auth-readiness-report.csv"',
+      status: 200,
+    });
+    const result = await exportAuthReadiness("csv");
+    expect(result.format).toBe("csv");
+    expect(result.contentType).toBe("text/csv");
+    expect(result.contentDisposition).toContain("auth-readiness-report.csv");
+    expect(client.getBinary).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/readiness/export?format=csv"),
+    );
+
+    vi.mocked(client.getBinary).mockRejectedValue({
+      status: 403,
+      statusText: "Forbidden",
+      body: "Admin role required",
+    });
+    await expect(exportAuthReadiness("json")).rejects.toBeInstanceOf(
+      AuthReadinessForbiddenError,
+    );
+  });
+
+  it("parses readiness export filenames and anchors a browser download (#9566)", () => {
+    expect(
+      parseAuthReadinessExportFilename(
+        'attachment; filename="auth-readiness-report.csv"',
+        "csv",
+      ),
+    ).toBe("auth-readiness-report.csv");
+    expect(
+      parseAuthReadinessExportFilename(
+        "attachment; filename*=UTF-8''auth%20readiness.json",
+        "json",
+      ),
+    ).toBe("auth readiness.json");
+    expect(parseAuthReadinessExportFilename("", "json")).toBe(
+      AUTH_READINESS_EXPORT_DEFAULT_FILENAME.json,
+    );
+    expect(parseAuthReadinessExportFilename(null, "csv")).toBe(
+      "auth-readiness-report.csv",
+    );
+
+    const clicks: string[] = [];
+    const anchor = {
+      href: "",
+      download: "",
+      rel: "",
+      style: { display: "" },
+      click: () => {
+        clicks.push(anchor.download);
+      },
+      remove: () => {},
+    };
+    vi.stubGlobal("document", {
+      createElement: () => anchor,
+      body: { appendChild: () => {} },
+    } as unknown as Document);
+    const createObjectURL = vi.fn(() => "blob:readiness-export");
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
+
+    downloadAuthReadinessExport({
+      bytes: new TextEncoder().encode("section,item,field,value\r\n"),
+      contentType: "text/csv",
+      contentDisposition: 'attachment; filename="auth-readiness-report.csv"',
+      format: "csv",
+    });
+    expect(clicks).toEqual(["auth-readiness-report.csv"]);
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 });

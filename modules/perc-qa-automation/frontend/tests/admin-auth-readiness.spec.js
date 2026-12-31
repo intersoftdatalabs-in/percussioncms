@@ -1302,4 +1302,90 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
     expect(consoleErrors).toEqual([]);
   });
+
+  test("Admin downloads the readiness report as CSV and JSON (#9566)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+
+    const exportRequests = [];
+    await mockReadinessReport(page);
+    await page.route("**/auth/admin/readiness/export**", async (route) => {
+      const url = route.request().url();
+      exportRequests.push(url);
+      if (url.includes("format=csv")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "text/csv",
+          headers: {
+            "Content-Disposition":
+              'attachment; filename="auth-readiness-report.csv"',
+            "Cache-Control": "no-store",
+          },
+          body: "section,item,field,value\r\nreport,,overallStatus,WARN\r\n",
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: {
+          "Content-Disposition":
+            'attachment; filename="auth-readiness-report.json"',
+          "Cache-Control": "no-store",
+        },
+        body: JSON.stringify({
+          schemaVersion: 1,
+          report: { overallStatus: "WARN" },
+        }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("auth-readiness-export-json")).toBeVisible();
+    await expect(page.getByTestId("auth-readiness-export-csv")).toBeVisible();
+
+    // CSV download: request carries format=csv and the attachment filename.
+    const csvDownloadPromise = page.waitForEvent("download");
+    await page.getByTestId("auth-readiness-export-csv").click();
+    const csvDownload = await csvDownloadPromise;
+    expect(csvDownload.suggestedFilename()).toBe("auth-readiness-report.csv");
+    expect(
+      exportRequests.some((u) =>
+        /\/auth\/admin\/readiness\/export\?format=csv$/.test(u),
+      ),
+    ).toBe(true);
+
+    // JSON download: request carries format=json and the attachment filename.
+    const jsonDownloadPromise = page.waitForEvent("download");
+    await page.getByTestId("auth-readiness-export-json").click();
+    const jsonDownload = await jsonDownloadPromise;
+    expect(jsonDownload.suggestedFilename()).toBe("auth-readiness-report.json");
+    expect(
+      exportRequests.some((u) =>
+        /\/auth\/admin\/readiness\/export\?format=json$/.test(u),
+      ),
+    ).toBe(true);
+
+    await expect(page.getByTestId("auth-readiness-export-error")).toHaveCount(0);
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+
+    // Proof capture: readiness panel with the Download JSON / Download CSV controls.
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9566-readiness-export.png",
+      ),
+    });
+  });
 });

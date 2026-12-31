@@ -32,6 +32,7 @@ import com.percussion.rest.auth.AuthAccountReadinessSummary;
 import com.percussion.rest.auth.AuthInfraCheck;
 import com.percussion.rest.auth.AuthMailTestRequest;
 import com.percussion.rest.auth.AuthMailTestResult;
+import com.percussion.rest.auth.AuthReadinessExport;
 import com.percussion.rest.auth.AuthReadinessReport;
 import com.percussion.rest.auth.IAuthReadinessAdaptor;
 import com.percussion.rest.auth.MfaActionResult;
@@ -331,6 +332,25 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
       report.setOverallStatus(PSAuthCheckStatus.PASS.name());
     }
     return report;
+  }
+
+  @Override
+  public AuthReadinessExport exportReadinessReport(String format) {
+    // Admin RBAC first so a non-privileged caller always receives 403, never a 400 format
+    // validation oracle (mirrors the catalog/audit export endpoints).
+    requireAdmin();
+    String normalizedFormat = AuthReadinessExportFormatter.normalizeFormat(format);
+    AuthReadinessReport report = getReadinessReport();
+    if (AuthReadinessExport.FORMAT_CSV.equals(normalizedFormat)) {
+      return new AuthReadinessExport(
+          AuthReadinessExport.FORMAT_CSV,
+          AuthReadinessExport.MEDIA_TYPE_CSV,
+          AuthReadinessExportFormatter.toCsv(report));
+    }
+    return new AuthReadinessExport(
+        AuthReadinessExport.FORMAT_JSON,
+        AuthReadinessExport.MEDIA_TYPE_JSON,
+        AuthReadinessExportFormatter.toJson(report));
   }
 
   @Override

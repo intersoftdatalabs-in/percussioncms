@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { del, get, isApiError, post, put } from "../client";
+import { del, get, getBinary, isApiError, post, put } from "../client";
 import { PATHS } from "../paths";
 import { isStepUpRequiredError, unwrapMfaActionResult } from "./authMfaApi";
 import type {
@@ -250,6 +250,145 @@ export async function fetchAuthReadinessReport(): Promise<AuthReadinessReport> {
     return unwrapAuthReadinessReport(payload);
   } catch (err) {
     rethrowIfForbidden(err);
+  }
+}
+
+/** Download format for {@code GET /services/auth/admin/readiness/export} (#9566). */
+export type AuthReadinessExportFormat = "json" | "csv";
+
+/** Raw export payload with transport metadata for the download helper. */
+export interface AuthReadinessExportResult {
+  bytes: Uint8Array<ArrayBuffer>;
+  contentType: string;
+  contentDisposition: string;
+  format: AuthReadinessExportFormat;
+}
+
+/** Fallback attachment filenames (fixed server-side, mirrored for offline parsing). */
+export const AUTH_READINESS_EXPORT_DEFAULT_FILENAME: Record<
+  AuthReadinessExportFormat,
+  string
+> = {
+  json: "auth-readiness-report.json",
+  csv: "auth-readiness-report.csv",
+};
+
+/** Normalize a caller-supplied format to {@code json} or {@code csv} (default json). */
+export function normalizeAuthReadinessExportFormat(
+  value: string | null | undefined,
+): AuthReadinessExportFormat {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase() === "csv"
+    ? "csv"
+    : "json";
+}
+
+/** Build the query string (including leading {@code ?}) for the export endpoint. */
+export function buildAuthReadinessExportQueryString(
+  format: string | null | undefined,
+): string {
+  return `?format=${normalizeAuthReadinessExportFormat(format)}`;
+}
+
+/**
+ * Download the secret-redacted auth readiness report as JSON or CSV.
+ *
+ * <p>Admin-only on the server; 403 maps to {@link AuthReadinessForbiddenError}. The response is
+ * an attachment with {@code Cache-Control: no-store}.
+ */
+export async function exportAuthReadiness(
+  format: string | null | undefined = "json",
+): Promise<AuthReadinessExportResult> {
+  const normalized = normalizeAuthReadinessExportFormat(format);
+  try {
+    const res = await getBinary(
+      `${PATHS.AUTH_ADMIN_READINESS_EXPORT}${buildAuthReadinessExportQueryString(normalized)}`,
+    );
+    return {
+      bytes: res.bytes,
+      contentType: res.contentType,
+      contentDisposition: res.contentDisposition,
+      format: normalized,
+    };
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * Filename from a {@code Content-Disposition} header. Prefers RFC 5987 {@code filename*};
+ * falls back to the fixed default filename for the format. Never a filesystem path.
+ */
+export function parseAuthReadinessExportFilename(
+  header: string | null | undefined,
+  format: AuthReadinessExportFormat,
+): string {
+  const raw = header == null ? "" : String(header);
+  if (raw.trim()) {
+    const star = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(raw);
+    if (star) {
+      try {
+        const decoded = decodeURIComponent(star[1].trim().replace(/^"+|"+$/g, ""));
+        if (decoded.trim()) {
+          return decoded.trim();
+        }
+      } catch {
+        const fallback = star[1].trim().replace(/^"+|"+$/g, "");
+        if (fallback) {
+          return fallback;
+        }
+      }
+    }
+    const quoted = /filename\s*=\s*"([^"]+)"/i.exec(raw);
+    if (quoted?.[1]?.trim()) {
+      return quoted[1].trim();
+    }
+    const unquoted = /filename\s*=\s*([^;]+)/i.exec(raw);
+    if (unquoted?.[1]?.trim()) {
+      return unquoted[1].trim().replace(/^"+|"+$/g, "");
+    }
+  }
+  return AUTH_READINESS_EXPORT_DEFAULT_FILENAME[format];
+}
+
+/**
+ * Trigger a browser download of an exported readiness report. Prefers an object URL and falls
+ * back to a data URI; revocation is deferred so Firefox can start the download. No-op outside
+ * a DOM runtime. Not a filesystem write.
+ */
+export function downloadAuthReadinessExport(result: AuthReadinessExportResult): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const filename = parseAuthReadinessExportFilename(
+    result.contentDisposition,
+    result.format,
+  );
+  const mime =
+    result.format === "csv" ? "text/csv;charset=utf-8" : "application/json";
+  const blob = new Blob([result.bytes as BlobPart], { type: mime });
+  let href: string;
+  let objectUrl: string | null = null;
+  if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    objectUrl = URL.createObjectURL(blob);
+    href = objectUrl;
+  } else {
+    href = `data:${mime},${encodeURIComponent(new TextDecoder().decode(result.bytes))}`;
+  }
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  if (objectUrl && typeof URL.revokeObjectURL === "function") {
+    const toRevoke = objectUrl;
+    globalThis.setTimeout(() => {
+      URL.revokeObjectURL(toRevoke);
+    }, 1000);
   }
 }
 
