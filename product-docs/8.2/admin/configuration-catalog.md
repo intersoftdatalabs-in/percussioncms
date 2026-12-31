@@ -271,8 +271,11 @@ In the detail panel, set **New value** and choose **Save**:
 - **Bulk reset selected (#9655)** clears configuration drift across several
   modified writable keys in one pass. Select the checkboxes on modified
   writable rows (read-only and unmodified rows cannot be selected) or use the
-  header **select all visible** checkbox, then choose **Reset selected (N)** in
-  the toolbar. An in-app preview panel opens with a server-side dry run — one
+  header **select all visible** checkbox (on paginated tables it toggles only
+  the rows on the current page), then choose **Reset selected (N)** in the
+  toolbar. Bulk reset is Admin-only in the UI as well as on the server:
+  read-only Designer callers (#9653) do not see the toolbar button and their
+  selection checkboxes are disabled. An in-app preview panel opens with a server-side dry run — one
   row per selected key showing the current value, shipped default, status
   (`CHANGED` / `UNCHANGED` / `UNKNOWN_KEY` / `READ_ONLY` / `INVALID`),
   restart-required flag, and validation error — and no file is touched.

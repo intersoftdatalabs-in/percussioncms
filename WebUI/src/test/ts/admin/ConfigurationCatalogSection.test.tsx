@@ -4294,6 +4294,75 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(mockedImportProperties).not.toHaveBeenCalled();
   });
 
+  it("hides bulk reset and disables selection for read-only Designer callers (#9653/#9655)", async () => {
+    mockedFacets.mockResolvedValue({ ...DEFAULT_FACETS, canEdit: false });
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    // Designer callers browse read-only: no bulk-reset affordance is usable even on a
+    // modified writable row, and selection checkboxes (row + select-all) are disabled.
+    expect(screen.queryByTestId("config-bulk-reset-button")).toBeNull();
+    expect(
+      (screen.getByTestId("config-select-bindPort") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("config-select-bindPort") as HTMLInputElement).checked,
+    ).toBe(false);
+    expect((screen.getByTestId("config-select-all") as HTMLInputElement).disabled).toBe(true);
+    expect(mockedBulkReset).not.toHaveBeenCalled();
+  });
+
+  it("closes an open bulk-reset preview when read-only facets resolve (#9653/#9655)", async () => {
+    const facets = deferred<ConfigurationCatalogFacets>();
+    mockedFacets.mockReturnValueOnce(facets.promise);
+    mockedList.mockResolvedValue([PORT]);
+    mockedBulkReset.mockResolvedValue({
+      dryRun: true,
+      applied: false,
+      requestedCount: 1,
+      changedCount: 1,
+      unchangedCount: 0,
+      invalidCount: 0,
+      appliedCount: 0,
+      restartRequiredKeys: ["bindPort"],
+      backupFileNames: [],
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "8080",
+          defaultValue: "9992",
+          status: "CHANGED",
+          restartRequired: true,
+        },
+      ],
+    });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    // Before facets resolve the screen looks editable: select the row and open the
+    // dry-run preview (the only bulk-reset request made in this test).
+    fireEvent.click(screen.getByTestId("config-select-bindPort"));
+    fireEvent.click(screen.getByTestId("config-bulk-reset-button"));
+    expect(await screen.findByTestId("config-bulk-reset-panel")).toBeDefined();
+    expect(mockedBulkReset).toHaveBeenCalledWith(["bindPort"], true);
+
+    await act(async () => {
+      facets.resolve({ ...DEFAULT_FACETS, canEdit: false });
+    });
+    await screen.findByTestId("config-readonly-banner");
+
+    // Read-only capability closes the preview, hides the trigger, and clears the
+    // selection so no apply remains reachable; the preview request stays the only call.
+    expect(screen.queryByTestId("config-bulk-reset-panel")).toBeNull();
+    expect(screen.queryByTestId("config-bulk-reset-button")).toBeNull();
+    expect(
+      (screen.getByTestId("config-select-bindPort") as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(mockedBulkReset).toHaveBeenCalledTimes(1);
+  });
+
   it("reconciles a filtered-out row when a save makes it match the active filter (#9482)", async () => {
     const unmodified = {
       ...PORT,
