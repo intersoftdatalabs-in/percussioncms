@@ -1,0 +1,493 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Persisted page-template switching in the visual editor (#9661,
+ * parent #8960): the Change page template dialog is distinct from the
+ * preview-only selector, warns about saved page-owned overrides that
+ * may not map onto the target (named when the target layout is known,
+ * generic with the override list when it is not), refuses while the
+ * session is dirty or preview-only, cancel never writes, and a
+ * confirmed switch writes through changeTemplate then refreshes
+ * fields, overrides, and the preview template. A switch completing
+ * after an item switch never lands on the new item (epoch guard).
+ */
+
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AssemblyHost, type PageOverrideContext } from "../../../main/ts/assembly/AssemblyHost";
+import type { PageLayoutStyleOverridesWire } from "../../../main/ts/api/pages/pagesApi";
+import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
+import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
+
+const pageFields: ItemEditorFields = {
+  contentId: "42",
+  contentType: "percPage",
+  name: "Home",
+  checkoutUser: "Admin",
+  revision: 3,
+  fields: [
+    { name: "displaytitle", value: "Welcome" },
+    { name: "templateid", value: "7" },
+  ],
+};
+
+const pageSchema: ContentTypeFieldSummary[] = [
+  { name: "displaytitle", label: "Title", control: "sys_EditBox" },
+];
+
+function pageDocument(
+  templateName = "Generic",
+): PageLayoutStyleOverridesWire {
+  return {
+    id: "42",
+    name: "Home",
+    siteName: "SiteA",
+    folderPath: "/About/",
+    templateName,
+    head: '<meta name="generator" content="perc">',
+    body: [
+      {
+        name: "Header",
+        type: "TEMPLATE",
+        editable: false,
+        widgets: [{ id: "w1", name: "Nav", type: "nav", editable: false }],
+      },
+      {
+        name: "Main",
+        type: "PAGE",
+        editable: true,
+        widgets: [
+          { id: "w2", name: "Hero", type: "hero", editable: true },
+          { id: "w3", name: "Text", type: "text", editable: true },
+        ],
+      },
+      {
+        name: "Sidebar",
+        type: "PAGE",
+        editable: true,
+        widgets: [{ id: "w5", name: "Side", type: "side", editable: true }],
+      },
+    ],
+  };
+}
+
+function context(templateName = "Generic"): PageOverrideContext {
+  return { page: pageDocument(templateName), theme: "perc-default" };
+}
+
+function baseProps(
+  overrides: React.ComponentProps<typeof AssemblyHost> = {},
+): React.ComponentProps<typeof AssemblyHost> {
+  return {
+    fetchPreview: vi.fn().mockResolvedValue({
+      previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+      contentId: 42,
+      templateId: 7,
+      revision: 1,
+    }),
+    loadTemplates: vi.fn().mockResolvedValue([
+      {
+        name: "rffPgGeneric",
+        label: "Generic Page",
+        url: "../assembler/render?sys_template=7",
+        sortRank: 0,
+        menuType: "MENUITEM",
+      },
+      {
+        name: "rffPgLanding",
+        label: "Landing Page",
+        url: "../assembler/render?sys_template=9",
+        sortRank: 1,
+        menuType: "MENUITEM",
+      },
+    ]),
+    checkout: vi.fn().mockResolvedValue(undefined),
+    loadFields: vi.fn(async (id: string) => ({
+      ...pageFields,
+      contentId: id,
+    })),
+    loadType: vi.fn().mockResolvedValue({ fields: pageSchema }),
+    loadCanvas: vi.fn().mockResolvedValue({ ownerId: 42, templateId: 7, slots: [] }),
+    loadTransitions: vi.fn().mockResolvedValue({
+      stateName: "Draft",
+      transitionTriggers: [],
+    }),
+    loadPageOverrides: vi.fn().mockResolvedValue(context()),
+    loadLayoutWidgets: vi.fn().mockResolvedValue([]),
+    loadPersistedPageTemplates: vi.fn().mockResolvedValue([
+      { id: "7", name: "Generic Page" },
+      { id: "9", name: "Landing Page" },
+    ]),
+    changePersistedPageTemplate: vi.fn().mockResolvedValue(undefined),
+    loadPageTemplateRegionNames: vi
+      .fn()
+      .mockResolvedValue(["Header", "Main"]),
+    getPreviewDocument: () => null,
+    ...overrides,
+  };
+}
+
+function renderHost(
+  search: string,
+  props: React.ComponentProps<typeof AssemblyHost>,
+): { unmount: () => void } {
+  return render(
+    <MemoryRouter initialEntries={[`/assembly${search}`]}>
+      <Routes>
+        <Route path="/assembly" element={<AssemblyHost {...props} />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+async function awaitHost(): Promise<void> {
+  await waitFor(() => {
+    expect(screen.getByTestId("assembly-overlay")).toBeTruthy();
+    expect(screen.getByTestId("assembly-change-page-template")).toBeTruthy();
+  });
+  // Let the mount override read settle so the switch warning sees the
+  // saved baseline regions.
+  await flushAsync();
+  await flushAsync();
+}
+
+async function openSwitchDialog(): Promise<void> {
+  fireEvent.click(screen.getByTestId("assembly-change-page-template"));
+  await waitFor(() => {
+    expect(
+      screen.getByTestId("assembly-page-template-switch-dialog"),
+    ).toBeTruthy();
+  });
+}
+
+function NavProbe(): React.ReactElement {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      data-testid="nav-probe"
+      onClick={() => navigate("/assembly?contentId=43&templateId=7")}
+    >
+      Navigate to another item
+    </button>
+  );
+}
+
+async function flushAsync(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+describe("AssemblyHost persisted page-template switching (#9661)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("is distinct from the preview selector and warns about unmapped overrides; cancel writes nothing", async () => {
+    const changePersistedPageTemplate = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ changePersistedPageTemplate }),
+    );
+    await awaitHost();
+
+    // The existing selector is preview-only, now labeled as such; the
+    // persisted control is a separate button.
+    expect(
+      screen
+        .getByTestId("assembly-template-select")
+        .getAttribute("aria-label"),
+    ).toBe("Preview template");
+    expect(
+      screen.getByTestId("assembly-change-page-template").textContent,
+    ).toBe("Change page template");
+
+    await openSwitchDialog();
+    expect(
+      screen
+        .getByTestId("assembly-page-template-switch-current")
+        .textContent,
+    ).toContain("Generic Page");
+
+    // Sidebar is a saved page-owned override missing from the target
+    // layout; Main maps; locked Header is never an override.
+    await waitFor(() => {
+      const warning = screen.getByTestId(
+        "assembly-page-template-switch-warning",
+      );
+      expect(warning.getAttribute("data-warning-target-known")).toBe("true");
+      expect(warning.getAttribute("data-at-risk-regions")).toBe("Sidebar");
+      expect(warning.textContent).toContain("Sidebar");
+      expect(warning.textContent).toContain("may not map");
+    });
+
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-cancel"),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("assembly-page-template-switch-dialog"),
+      ).toBeNull();
+    });
+    expect(changePersistedPageTemplate).not.toHaveBeenCalled();
+  });
+
+  it("warns generically with every override when the target layout is unknown", async () => {
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadPageTemplateRegionNames: vi
+          .fn()
+          .mockResolvedValue(null),
+      }),
+    );
+    await awaitHost();
+    await openSwitchDialog();
+    await waitFor(() => {
+      const warning = screen.getByTestId(
+        "assembly-page-template-switch-warning",
+      );
+      expect(warning.getAttribute("data-warning-target-known")).toBe("false");
+      expect(warning.getAttribute("data-at-risk-regions")).toBe(
+        "Main,Sidebar",
+      );
+      expect(warning.textContent).toContain("could not be checked");
+    });
+  });
+
+  it("persists the switch and refreshes fields, overrides, and preview", async () => {
+    const changePersistedPageTemplate = vi.fn().mockResolvedValue(undefined);
+    const fetchPreview = vi.fn().mockResolvedValue({
+      previewUrl: "/assembler/render?sys_contentid=42&sys_template=9",
+      contentId: 42,
+      templateId: 9,
+      revision: 4,
+    });
+    let loadCount = 0;
+    const loadFields = vi.fn(async (id: string) => {
+      loadCount += 1;
+      // Mount reads see the persisted template 7; the post-switch
+      // refresh reads the server's new templateid 9.
+      return {
+        ...pageFields,
+        contentId: id,
+        revision: loadCount > 1 ? 4 : 3,
+        fields: [
+          { name: "displaytitle", value: "Welcome" },
+          { name: "templateid", value: loadCount > 1 ? "9" : "7" },
+        ],
+      };
+    });
+    const loadPageOverrides = vi
+      .fn()
+      .mockResolvedValueOnce(context("Generic"))
+      .mockResolvedValue(context("Landing"));
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        changePersistedPageTemplate,
+        fetchPreview,
+        loadFields,
+        loadPageOverrides,
+      }),
+    );
+    await awaitHost();
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/Page template saved/);
+    });
+    expect(changePersistedPageTemplate).toHaveBeenCalledTimes(1);
+    expect(changePersistedPageTemplate).toHaveBeenCalledWith("42", "9");
+    expect(
+      screen.queryByTestId("assembly-page-template-switch-dialog"),
+    ).toBeNull();
+    // Refresh legs: fields reloaded, overrides re-read for the new
+    // template, preview re-fetched on the numeric menu template.
+    expect(loadFields).toHaveBeenCalledTimes(2);
+    expect(loadPageOverrides).toHaveBeenCalledWith(42);
+    expect(loadPageOverrides.mock.calls.length).toBeGreaterThanOrEqual(2);
+    await waitFor(() => {
+      expect(fetchPreview).toHaveBeenCalledWith(42, 9);
+    });
+    expect(
+      (
+        screen.getByTestId(
+          "assembly-template-select",
+        ) as HTMLSelectElement
+      ).value,
+    ).toBe("9");
+  });
+
+  it("keeps the dialog open with an error when the PUT fails", async () => {
+    const changePersistedPageTemplate = vi
+      .fn()
+      .mockRejectedValue(new Error("boom"));
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ changePersistedPageTemplate }),
+    );
+    await awaitHost();
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-error")
+          .textContent,
+      ).toMatch(/Could not change the page template/);
+    });
+    expect(changePersistedPageTemplate).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByTestId("assembly-page-template-switch-dialog"),
+    ).toBeTruthy();
+  });
+
+  it("refuses to open while the session is dirty", async () => {
+    const changePersistedPageTemplate = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ changePersistedPageTemplate }),
+    );
+    await awaitHost();
+
+    // Dirty the Layout overrides (proven harness move), then try the
+    // persisted switch: it must refuse with the dirty notice and
+    // never open the dialog or write.
+    fireEvent.click(screen.getByTestId("assembly-mode-tab-layout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-page-regions")).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-region-widget-move-up-Main-1"),
+    );
+    await flushAsync();
+
+    fireEvent.click(screen.getByTestId("assembly-change-page-template"));
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/Save or discard your edits before changing the page template/);
+    });
+    expect(
+      screen.queryByTestId("assembly-page-template-switch-dialog"),
+    ).toBeNull();
+    expect(changePersistedPageTemplate).not.toHaveBeenCalled();
+  });
+
+  it("hides the persisted switch in Preview only", async () => {
+    renderHost("?contentId=42&templateId=7", baseProps());
+    await awaitHost();
+    fireEvent.click(screen.getByTestId("assembly-preview-only-toggle"));
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("assembly-change-page-template"),
+      ).toBeNull();
+    });
+  });
+
+  it("drops a late switch completion after navigating to another item", async () => {
+    let releaseChange: ((value: void) => void) | null = null;
+    const changeGate = new Promise<void>((resolve) => {
+      releaseChange = resolve;
+    });
+    const changePersistedPageTemplate = vi
+      .fn()
+      .mockImplementation(() => changeGate);
+    const loadFields = vi.fn(async (id: string) => ({
+      ...pageFields,
+      contentId: id,
+    }));
+    render(
+      <MemoryRouter initialEntries={["/assembly?contentId=42&templateId=7"]}>
+        <Routes>
+          <Route
+            path="/assembly"
+            element={
+              <>
+                <NavProbe />
+                <AssemblyHost
+                  {...baseProps({
+                    changePersistedPageTemplate,
+                    loadFields,
+                  })}
+                />
+              </>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await awaitHost();
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+    await waitFor(() => {
+      expect(changePersistedPageTemplate).toHaveBeenCalledTimes(1);
+    });
+
+    // Navigate away while the PUT is in flight, then let it land:
+    // the epoch guard must drop the refresh/notice for item 42.
+    fireEvent.click(screen.getByTestId("nav-probe"));
+    await flushAsync();
+    releaseChange?.();
+    await flushAsync();
+
+    expect(
+      screen.getByTestId("assembly-page-template-switch-notice").textContent,
+    ).toBe("");
+    expect(
+      screen.queryByTestId("assembly-page-template-switch-dialog"),
+    ).toBeNull();
+    // Fields were only loaded for the initial item-42 mount (the
+    // refresh leg was dropped as stale), never for a phantom switch.
+    expect(loadFields.mock.calls.filter(([id]) => id === "43").length).toBe(
+      1,
+    );
+  });
+});

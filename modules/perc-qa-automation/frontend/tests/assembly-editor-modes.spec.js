@@ -110,6 +110,13 @@
  * layout-style-overrides PUT while locked template regions stay
  * read-only.</p>
  *
+ * <p>#9661 adds persisted page-template switching from the visual
+ * editor: the Change page template dialog (distinct from the
+ * preview-only selector) warns about saved page-owned overrides that
+ * may not map onto the target, cancel writes nothing, and confirm
+ * persists through changeTemplate with fields/overrides/preview
+ * refresh (route-mocked catalog, fields, layout XML, and PUT).</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -980,6 +987,112 @@ async function installAssemblyLifecycleRoutes(page) {
     });
   });
   return lifecycle;
+}
+
+/**
+ * Persisted page-template switch route mocks (#9661): the percPage
+ * content-type catalog gains allowed templates 7 (Generic, current)
+ * and 9 (Landing), the item fields carry the persisted
+ * {@code templateid} (flipped by the changeTemplate PUT), the PUT
+ * itself is captured, and the target template layout XML carries
+ * regions Header + Main (so the saved Sidebar override is at risk).
+ * Registered after {@link installAssemblyRoutes} so these handlers
+ * win (Playwright matches routes last-registered first).
+ */
+async function installPageTemplateSwitchRoutes(page) {
+  const state = {
+    templateId: "7",
+    templateChangeUrls: [],
+  };
+  await page.route("**/services/contenttypes/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        name: "percPage",
+        fields: [
+          { name: "displaytitle", label: "Display title", control: "sys_EditBox" },
+          { name: "heroImage", label: "Hero image", control: "sys_Image", required: true },
+          { name: "heroImage_alt", label: "Hero image", control: "sys_EditBox" },
+          { name: "layoutKind", label: "Layout", control: "sys_DropDownSingle" },
+          { name: "sys_title", label: "Title", control: "sys_EditBox", required: true },
+          { name: "page_title", label: "Browser title", control: "sys_EditBox", required: true },
+          { name: "page_description", label: "Description", control: "sys_TextArea" },
+          { name: "page_noindex", label: "No index", control: "sys_SingleCheckBox", dataType: "boolean" },
+        ],
+        allowedTemplates: [
+          {
+            guid: { stringValue: "7" },
+            name: "Generic",
+            label: "Generic Page",
+          },
+          {
+            guid: { stringValue: "9" },
+            name: "Landing",
+            label: "Landing Page",
+          },
+        ],
+      }),
+    });
+  });
+  await page.route("**/itemmanagement/item/fields/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        ...fieldsBody(),
+        fields: [
+          ...fieldsBody().fields,
+          { name: "templateid", value: state.templateId },
+        ],
+      }),
+    });
+  });
+  // Folder resolution may consult the pathmanagement lookup when the
+  // override document has not landed yet; keep it off the real server
+  // (which 500s for the route-mocked item id and poisons the console).
+  await page.route("**/pathmanagement/path/item/id/**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        PathItem: {
+          id: "42",
+          path: "//Sites/SiteA/Home",
+          name: "Home",
+          type: "percPage",
+        },
+      }),
+    });
+  });
+  await page.route("**/changeTemplate/**", async (route) => {
+    const url = route.request().url();
+    state.templateChangeUrls.push(url);
+    const segments = url.split("?")[0].split("/").filter(Boolean);
+    state.templateId = decodeURIComponent(segments[segments.length - 1] || "7");
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({}),
+    });
+  });
+  await page.route("**/pagemanagement/template/9**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/xml",
+      body:
+        "<Template><id>9</id><name>Landing</name><label>Landing Page</label>" +
+        "<theme></theme><readOnly>false</readOnly><regionTree>" +
+        "<rootRegion><regionId>percRoot</regionId>" +
+        "<startTag>&lt;div&gt;</startTag><children>" +
+        "<region><regionId>Header</regionId></region>" +
+        "<region><regionId>Main</regionId></region>" +
+        "</children><endTag>&lt;/div&gt;</endTag></rootRegion>" +
+        "<regionWidgetAssociations></regionWidgetAssociations>" +
+        "</regionTree></Template>",
+    });
+  });
+  return state;
 }
 
 function watchConsole(page) {
@@ -3323,6 +3436,95 @@ test.describe("assembly host editor modes and unified session", () => {
       assertQuietConsole(consoleErrors);
     },
   );
+  test(
+    "Persisted page template switch warns about unmapped overrides, cancel writes nothing, confirm persists (#9661)",
+    { tag: ["@assembly-editor-modes", "@explorer-active-assembly"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      await installAssemblyRoutes(page);
+      const switchState = await installPageTemplateSwitchRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      // The header selector is the preview-only template; the
+      // persisted switch is the separate Change page template button.
+      await expect(
+        page.locator('[data-testid="assembly-template-select"]'),
+      ).toHaveAttribute("aria-label", "Preview template");
+      await expect(
+        page.locator('[data-testid="assembly-change-page-template"]'),
+      ).toBeVisible();
+
+      await page.locator('[data-testid="assembly-change-page-template"]').click();
+      const dialog = page.locator(
+        '[data-testid="assembly-page-template-switch-dialog"]',
+      );
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-page-template-switch-current"]'),
+      ).toContainText("Generic Page");
+      await expect(
+        page.locator('[data-testid="assembly-page-template-switch-select"]'),
+      ).toHaveValue("9");
+
+      // Saved Sidebar override has no counterpart on the target
+      // (Header/Main only); Main maps and locked Header never counts.
+      const warning = page.locator(
+        '[data-testid="assembly-page-template-switch-warning"]',
+      );
+      await expect(warning).toBeVisible({ timeout: 10_000 });
+      await expect(warning).toHaveAttribute(
+        "data-warning-target-known",
+        "true",
+      );
+      await expect(warning).toHaveAttribute(
+        "data-at-risk-regions",
+        "Sidebar",
+      );
+      await expect(warning).toContainText("may not map");
+
+      // Cancel closes without any changeTemplate PUT.
+      await page
+        .locator('[data-testid="assembly-page-template-switch-cancel"]')
+        .click();
+      await expect(dialog).toBeHidden();
+      expect(switchState.templateChangeUrls).toHaveLength(0);
+      expect(switchState.templateId).toBe("7");
+
+      // Reopen and confirm: the persisted templateid is written, the
+      // dialog closes on the saved notice.
+      await page.locator('[data-testid="assembly-change-page-template"]').click();
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-page-template-switch-warning"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="assembly-page-template-switch-confirm"]')
+        .click();
+      await expect(dialog).toBeHidden({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="assembly-page-template-switch-notice"]'),
+      ).toContainText("Page template saved");
+      await expect.poll(() => switchState.templateChangeUrls.length).toBe(1);
+      expect(switchState.templateChangeUrls[0]).toContain(
+        "/changeTemplate/42/9",
+      );
+      expect(switchState.templateId).toBe("9");
+
+      // C5 Live Proof (#9661): committed copy under
+      // docs/ai-generated/proofs/issue-9661-page-template-switch.png
+      await page.screenshot({
+        path: "test-results/live-proof-9661-page-template-switch.png",
+        fullPage: true,
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
 });
 
 test.describe("assembly host author layout/style overrides (non-admin)", () => {
@@ -3953,4 +4155,5 @@ test.describe("assembly host author layout/style overrides (non-admin)", () => {
       assertQuietConsole(consoleErrors);
     },
   );
+
 });
