@@ -193,6 +193,16 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     );
     expect(await page.getByTestId("scim-token-table").textContent()).not.toContain(readToken);
 
+    // #9569: the token table is a CatalogTable with a localized accessible name and
+    // column-scoped headers (all six columns, including the revoke-action column).
+    const tokenTable = page.getByTestId("scim-token-table");
+    await expect(tokenTable).toHaveAttribute("aria-label", "SCIM bearer tokens");
+    const tokenHeaders = tokenTable.locator("thead th");
+    await expect(tokenHeaders).toHaveCount(6);
+    for (const header of await tokenHeaders.all()) {
+      await expect(header).toHaveAttribute("scope", "col");
+    }
+
     // Enable provisioning so the token authenticates against the live SCIM endpoints.
     const enabled = page.getByTestId("scim-enabled");
     if (!(await enabled.isChecked())) {

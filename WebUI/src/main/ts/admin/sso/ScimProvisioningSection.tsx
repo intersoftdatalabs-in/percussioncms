@@ -403,58 +403,73 @@ export const ScimProvisioningSection: React.FC = () => {
           </p>
 
           {tokens.length > 0 && (
-            <table data-testid="scim-token-table">
-              <thead>
-                <tr>
-                  <th>{message(ADMIN_MSG.SSO_COL_NAME)}</th>
-                  <th>{message(ADMIN_MSG.SCIM_SCOPES)}</th>
-                  <th>{message(ADMIN_MSG.AUTH_FACTOR_COL_CREATED)}</th>
-                  <th>{message(ADMIN_MSG.SCIM_EXPIRES_COL)}</th>
-                  <th>{message(ADMIN_MSG.AUTH_FACTOR_COL_LAST_USED)}</th>
-                  <th aria-hidden="true" />
-                </tr>
-              </thead>
-              <tbody>
-                {tokens.map((token) => {
-                  const expiryMs = token.expiresAt ? Date.parse(token.expiresAt) : Number.NaN;
-                  const tokenExpired = !Number.isNaN(expiryMs) && expiryMs <= nowMs;
-                  const tokenExpiringSoon =
-                    !Number.isNaN(expiryMs) &&
-                    !tokenExpired &&
-                    expiryMs - nowMs <= EXPIRING_SOON_MS;
-                  return (
-                    <tr key={token.id} data-testid={`scim-token-row-${token.id}`}>
-                      <td data-testid={`scim-token-name-${token.id}`}>{token.name}</td>
-                      <td data-testid={`scim-token-scopes-${token.id}`}>
-                        {token.scopes.join(", ")}
-                      </td>
-                      <td data-testid={`scim-token-created-${token.id}`}>
-                        {token.createdAt ?? "—"}
-                      </td>
-                      <td data-testid={`scim-token-expires-${token.id}`}>
-                        {token.expiresAt ?? message(ADMIN_MSG.SCIM_NEVER)}
-                        {tokenExpired && (
-                          <>
-                            {" "}
-                            <span role="alert" data-testid={`scim-token-expired-${token.id}`}>
-                              {message(ADMIN_MSG.SCIM_TOKEN_EXPIRED)}
-                            </span>
-                          </>
-                        )}
-                        {tokenExpiringSoon && (
-                          <>
-                            {" "}
-                            <span role="alert" data-testid={`scim-token-expiring-${token.id}`}>
-                              {message(ADMIN_MSG.SCIM_TOKEN_EXPIRING_SOON)}
-                            </span>
-                          </>
-                        )}
-                      </td>
-                      <td data-testid={`scim-token-last-used-${token.id}`}>
-                        {token.lastUsedAt ?? message(ADMIN_MSG.SCIM_NEVER)}
-                      </td>
-                      <td>
-                        {pendingRevokeId === token.id ? (
+            <SimpleCatalogTable
+              tableTestId="scim-token-table"
+              tableAriaLabel={message(ADMIN_MSG.SCIM_TOKEN_TABLE)}
+              rowTestId="scim-token-row"
+              columns={[
+                { label: message(ADMIN_MSG.SSO_COL_NAME), scope: "col" },
+                { label: message(ADMIN_MSG.SCIM_SCOPES), scope: "col" },
+                { label: message(ADMIN_MSG.AUTH_FACTOR_COL_CREATED), scope: "col" },
+                { label: message(ADMIN_MSG.SCIM_EXPIRES_COL), scope: "col" },
+                { label: message(ADMIN_MSG.AUTH_FACTOR_COL_LAST_USED), scope: "col" },
+                {
+                  label: "",
+                  ariaLabel: message(ADMIN_MSG.SCIM_REVOKE_TOKEN),
+                  scope: "col",
+                },
+              ]}
+              rows={tokens.map((token): SimpleCatalogRow => {
+                const expiryMs = token.expiresAt ? Date.parse(token.expiresAt) : Number.NaN;
+                const tokenExpired = !Number.isNaN(expiryMs) && expiryMs <= nowMs;
+                const tokenExpiringSoon =
+                  !Number.isNaN(expiryMs) &&
+                  !tokenExpired &&
+                  expiryMs - nowMs <= EXPIRING_SOON_MS;
+                return {
+                  key: token.id,
+                  testId: `scim-token-row-${token.id}`,
+                  cells: [
+                    { content: token.name, testId: `scim-token-name-${token.id}` },
+                    {
+                      content: token.scopes.join(", "),
+                      testId: `scim-token-scopes-${token.id}`,
+                    },
+                    {
+                      content: token.createdAt ?? "—",
+                      testId: `scim-token-created-${token.id}`,
+                    },
+                    {
+                      testId: `scim-token-expires-${token.id}`,
+                      content: (
+                        <>
+                          {token.expiresAt ?? message(ADMIN_MSG.SCIM_NEVER)}
+                          {tokenExpired && (
+                            <>
+                              {" "}
+                              <span role="alert" data-testid={`scim-token-expired-${token.id}`}>
+                                {message(ADMIN_MSG.SCIM_TOKEN_EXPIRED)}
+                              </span>
+                            </>
+                          )}
+                          {tokenExpiringSoon && (
+                            <>
+                              {" "}
+                              <span role="alert" data-testid={`scim-token-expiring-${token.id}`}>
+                                {message(ADMIN_MSG.SCIM_TOKEN_EXPIRING_SOON)}
+                              </span>
+                            </>
+                          )}
+                        </>
+                      ),
+                    },
+                    {
+                      content: token.lastUsedAt ?? message(ADMIN_MSG.SCIM_NEVER),
+                      testId: `scim-token-last-used-${token.id}`,
+                    },
+                    {
+                      content:
+                        pendingRevokeId === token.id ? (
                           <>
                             <span data-testid={`scim-revoke-prompt-${token.id}`}>
                               {fillPlaceholders(message(ADMIN_MSG.SCIM_REVOKE_NAMED_PROMPT), [
@@ -486,13 +501,12 @@ export const ScimProvisioningSection: React.FC = () => {
                           >
                             {message(ADMIN_MSG.SCIM_REVOKE_TOKEN)}
                           </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        ),
+                    },
+                  ],
+                };
+              })}
+            />
           )}
         </>
       )}

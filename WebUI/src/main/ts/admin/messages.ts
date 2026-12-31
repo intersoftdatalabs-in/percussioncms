@@ -810,6 +810,7 @@ export const ADMIN_MSG = {
   SCIM_BASE_URL: "perc.ui.admin.scim@SCIM base URL",
   SCIM_DISCOVERY_ENDPOINTS: "perc.ui.admin.scim@Discovery endpoints",
   SCIM_TOKEN_STATUS: "perc.ui.admin.scim@Bearer token",
+  SCIM_TOKEN_TABLE: "perc.ui.admin.scim@SCIM bearer tokens",
   SCIM_TOKEN_CONFIGURED: "perc.ui.admin.scim@Configured",
   SCIM_TOKEN_MISSING: "perc.ui.admin.scim@Not configured",
   SCIM_TOKEN_CREATED: "perc.ui.admin.scim@Created {0}",
