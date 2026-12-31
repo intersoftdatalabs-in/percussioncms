@@ -17,6 +17,7 @@
 
 package com.percussion.apibridge;
 
+import com.intsof.percussioncms.auditlog.codes.WebserviceErrorCodes;
 import com.percussion.cms.objectstore.PSActionParameter;
 import com.percussion.cms.objectstore.PSActionParameters;
 import com.percussion.cms.objectstore.PSActionProperties;
@@ -41,6 +42,7 @@ import com.percussion.rest.actions.ActionMenuVisibilityContext;
 import com.percussion.rest.actions.IActionMenuAdaptor;
 import com.percussion.services.catalog.IPSCatalogSummary;
 import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.error.PSNotFoundException;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.legacy.IPSCmsObjectMgr;
 import com.percussion.services.legacy.PSCmsObjectMgrLocator;
@@ -78,7 +80,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -139,6 +143,7 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
   private final Supplier<List<PSActionMenu>> contentTypeMenusSupplier;
   private final Function<Integer, PSComponentSummary> componentSummaryLoader;
   private final IntFunction<Set<String>> communityContentTypeNames;
+  private final BiFunction<Integer, Boolean, List<PSActionMenu>> templateMenusSupplier;
 
   /**
    * How long a bulk-loaded id to uiContexts snapshot stays valid. Explorer calls
@@ -255,6 +260,36 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
       Supplier<List<PSActionMenu>> contentTypeMenusSupplier,
       Function<Integer, PSComponentSummary> componentSummaryLoader,
       IntFunction<Set<String>> communityContentTypeNames) {
+    this(
+        service,
+        adminChecker,
+        hibernateMenus,
+        uiContextsCacheTtlMillis,
+        workflowServiceSupplier,
+        userRolesSupplier,
+        communityIdSupplier,
+        contentTypeMenusSupplier,
+        componentSummaryLoader,
+        communityContentTypeNames,
+        null);
+  }
+
+  /**
+   * Package-visible for unit tests covering {@link #findAllowedTemplates} without a live
+   * template action-menu helper.
+   */
+  ActionMenuAdaptor(
+      IPSUiDesignWs service,
+      BooleanSupplier adminChecker,
+      Supplier<List<PSActionMenu>> hibernateMenus,
+      long uiContextsCacheTtlMillis,
+      Supplier<IPSWorkflowService> workflowServiceSupplier,
+      Supplier<List<String>> userRolesSupplier,
+      IntSupplier communityIdSupplier,
+      Supplier<List<PSActionMenu>> contentTypeMenusSupplier,
+      Function<Integer, PSComponentSummary> componentSummaryLoader,
+      IntFunction<Set<String>> communityContentTypeNames,
+      BiFunction<Integer, Boolean, List<PSActionMenu>> templateMenusSupplier) {
     this.service = service;
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.hibernateMenus = hibernateMenus != null ? hibernateMenus : this::loadHibernateMenus;
@@ -281,6 +316,11 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
         communityContentTypeNames != null
             ? communityContentTypeNames
             : ActionMenuAdaptor::visibleContentTypeNames;
+    this.templateMenusSupplier =
+        templateMenusSupplier != null
+            ? templateMenusSupplier
+            : (contentId, isAA) ->
+                PSTemplateActionMenuHelper.getInstance().getTemplateMenus(contentId, isAA, null);
   }
 
   /**
@@ -746,15 +786,57 @@ public class ActionMenuAdaptor implements IActionMenuAdaptor {
       if (contentId == null || contentId <= 0) {
         return Collections.emptyList();
       }
-      return ApiUtils.convertPSActionMenuList(
-          PSTemplateActionMenuHelper.getInstance().getTemplateMenus(contentId, isAA, null));
+      return ApiUtils.convertPSActionMenuList(templateMenusSupplier.apply(contentId, isAA));
     } catch (RuntimeException e) {
-      log.error(
-          "Error finding allowed templates for contentId {}: {}", contentId, e.getMessage(), e);
+      if (isUnknownContentIdFailure(e)) {
+        // Unknown/deleted content id is a routine miss: the endpoint contract is
+        // HTTP 200 with an empty list, so keep the log at DEBUG instead of
+        // polluting server.log ERROR windows (#9755).
+        log.debug(
+            "No allowed templates for unknown contentId {}: {}", contentId, e.getMessage());
+      } else {
+        log.error(
+            "Error finding allowed templates for contentId {}: {}", contentId, e.getMessage(), e);
+      }
       return Collections.emptyList();
     } finally {
       clearRequestHibernateIndex();
     }
+  }
+
+  /**
+   * Classifies the routine failures raised when {@link #findAllowedTemplates} is asked for a
+   * content id that does not exist (deleted/stale row, fixture probe): the content-type lookup
+   * yields no row (an empty-set iterator throws {@link NoSuchElementException}) or the summary
+   * loader reports {@code OBJECT_NOT_FOUND} / "for id N does not exist". Unexpected service or
+   * database failures return {@code false} so they keep the ERROR log. Package-visible for unit
+   * tests.
+   */
+  static boolean isUnknownContentIdFailure(Throwable failure) {
+    Throwable t = failure;
+    // Bounded walk so a cyclic cause chain cannot loop forever.
+    for (int hops = 0; t != null && hops < 16; hops++) {
+      if (t instanceof NoSuchElementException || t instanceof PSNotFoundException) {
+        return true;
+      }
+      if (t instanceof PSErrorException pe
+          && pe.getCode() == WebserviceErrorCodes.OBJECT_NOT_FOUND.numericCode()) {
+        return true;
+      }
+      String message = t.getMessage();
+      if (message != null) {
+        String lower = message.toLowerCase(Locale.ROOT);
+        // Only the content lookup miss shape ("PSComponentSummary for id 42 does
+        // not exist"); unrelated not-found errors (missing config, SQL table) must
+        // keep the ERROR log.
+        if (lower.contains("for id") && lower.contains("does not exist")) {
+          return true;
+        }
+      }
+      Throwable cause = t.getCause();
+      t = (cause == t) ? null : cause;
+    }
+    return false;
   }
 
   @Override
