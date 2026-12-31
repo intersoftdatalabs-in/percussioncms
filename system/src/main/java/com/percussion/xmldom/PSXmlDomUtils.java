@@ -431,6 +431,9 @@ public class PSXmlDomUtils {
     if (stylesheetName.startsWith("../")) {
       return "file:" + stylesheetName.substring(3); // skip the "../"
     } else {
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9680,
+      // same as #9642/#9090/#6145) — '/' joins a file: URI stylesheet spec (URIs always
+      // use '/'), not an OS filesystem path; downstream new File(rxDir, spec) accepts '/' on Windows.
       return "file:" + appName + "/" + stylesheetName;
     }
   }
