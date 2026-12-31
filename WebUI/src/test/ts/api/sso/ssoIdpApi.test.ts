@@ -506,6 +506,41 @@ describe("collapsed single-element lists (#9241 live wire shape)", () => {
     expect(out.mappings?.[0]?.claimValues).toEqual(["qa-editors"]);
     expect(out.rolesCanonicalized).toBe(true);
   });
+
+  it("POSTs SAML sample attributes, NameID, and stableAttribute and maps display name (#9564)", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      SsoClaimMappingPreviewResult: {
+        id: "adfs",
+        type: "SAML",
+        resolvedUserName: "preview.user",
+        userNameSource: "stableAttribute",
+        resolvedEmail: "preview.user@example.com",
+        resolvedDisplayName: "Preview User",
+        effectiveStableAttribute: "uid",
+        matchedRoles: "Editor",
+        unmatchedRoles: [],
+        rolesCanonicalized: true,
+      },
+    });
+    const out = await previewSsoClaimMapping("adfs", {
+      samlAttributesJson: JSON.stringify({ uid: "preview.user", groups: ["cms-editors"] }),
+      nameId: "opaque-id",
+      stableAttribute: "",
+    });
+    const [url, body] = vi.mocked(client.post).mock.calls[0] as unknown as [
+      string,
+      Record<string, Record<string, unknown>>,
+    ];
+    expect(url).toContain("/sso/idp-configs/adfs/claim-mapping/preview");
+    const sent = body.SsoClaimMappingPreviewRequest ?? {};
+    expect(String(sent.samlAttributesJson)).toContain("preview.user");
+    expect(sent.nameId).toBe("opaque-id");
+    expect(sent.stableAttribute).toBe("");
+    expect(out.type).toBe("SAML");
+    expect(out.resolvedDisplayName).toBe("Preview User");
+    expect(out.effectiveStableAttribute).toBe("uid");
+    expect(out.matchedRoles).toEqual(["Editor"]);
+  });
 });
 
 describe("SP JWKS / certificate publication (#9512)", () => {

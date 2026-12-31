@@ -65,8 +65,9 @@ import org.xml.sax.InputSource;
  * the pin to 168 TUs, plus the front-channel logout endpoint label key under #9563, taking
  * the pin to 169 TUs, plus the 3 display-order keys under #9567, taking the pin to 172 TUs,
  * plus the 2 OIDC private_key_jwt rollover keys under #9659, taking the pin to 174 TUs, plus the
- * 16 configuration bundle export/import keys under #9568, taking the pin to 190 TUs): every TU
- * in scope must ship
+ * 16 configuration bundle export/import keys under #9568, taking the pin to 190 TUs, plus the 6
+ * SAML claim-mapping dry-run preview hint/result keys under #9564, taking the pin to 196 TUs):
+ * every TU in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
  * message placeholders ({@code {0}}) preserved exactly, with embedded executable/identity
@@ -105,9 +106,10 @@ public class PSAdminSsoMessagesTmxParityTest {
    * manual-binding/primary-signing-clear keys at #9485, plus the 5 SP JWKS publication keys at
    * #9512, plus the front-channel logout endpoint label key at #9563, plus the 3 display-order
    * keys at #9567, plus the 2 OIDC private_key_jwt rollover keys at #9659, plus the 16
-   * configuration bundle export/import keys at #9568; 190 total).
+   * configuration bundle export/import keys at #9568, plus the 6 SAML claim-mapping dry-run
+   * preview hint/result keys at #9564; 196 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 190;
+  private static final int EXPECTED_TOTAL_COUNT = 196;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");
@@ -362,6 +364,62 @@ public class PSAdminSsoMessagesTmxParityTest {
     assertTrue(
         offenders.isEmpty(),
         "CmsUi.tmx perc.ui.admin.sso translations drop or invent placeholders (#9013): " + offenders);
+  }
+
+  /**
+   * #9564 SAML claim-mapping preview keys: the protocol token {@code NameID} (and {@code SAML} /
+   * {@code JSON} where the source uses them) is a technical identifier administrators match
+   * against IdP configuration, so machine translation must never rewrite or drop it. Counts are
+   * pinned against the {@code en-us} source in every ship-matrix locale.
+   */
+  @Test
+  public void adminSsoSamlPreviewKeys_preserveProtocolTokensInEveryLocale() throws Exception {
+    Map<String, Map<String, String>> segsByTuid = loadSsoSegsByTuid();
+    List<String> newKeys =
+        List.of(
+            "perc.ui.admin.sso@Sample SAML Attributes JSON",
+            "perc.ui.admin.sso@Sample NameID (optional)",
+            "perc.ui.admin.sso@Enter sample SAML attributes as a JSON object (attribute name to a"
+                + " string or array of strings) and an optional NameID. Preview resolves the user"
+                + " name from the stable attribute when configured, otherwise the NameID, and maps"
+                + " roles from the listed attributes.",
+            "perc.ui.admin.sso@Sample SAML attributes must be a valid JSON object.",
+            "perc.ui.admin.sso@Resolved display name",
+            "perc.ui.admin.sso@No user name could be resolved from the sample NameID or stable"
+                + " attribute.");
+    List<String> tokens = List.of("SAML", "JSON", "NameID");
+    List<String> offenders = new ArrayList<>();
+    for (String tuid : newKeys) {
+      Map<String, String> segs = segsByTuid.get(tuid);
+      if (segs == null) {
+        offenders.add(tuid + " missing");
+        continue;
+      }
+      String en = segs.get("en-us");
+      if (en == null || en.isBlank()) {
+        offenders.add(tuid + " [en-us] blank");
+        continue;
+      }
+      for (String token : tokens) {
+        int expected = countOccurrences(en, token);
+        if (expected == 0) {
+          continue;
+        }
+        for (String lang : REQUIRED_NON_EN_LOCALES) {
+          String seg = segs.get(lang);
+          if (seg == null || seg.isBlank()) {
+            continue;
+          }
+          if (countOccurrences(seg, token) != expected) {
+            offenders.add(
+                tuid + " [" + lang + "] token '" + token + "' dropped or duplicated: " + seg);
+          }
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "CmsUi.tmx #9564 SAML preview keys rewrite protocol tokens (#9564): " + offenders);
   }
 
   @Test

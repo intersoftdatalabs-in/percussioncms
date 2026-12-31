@@ -637,14 +637,18 @@ public class SsoIdpConfigsResource {
   @Consumes({MediaType.APPLICATION_JSON})
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
-      summary = "Dry-run preview sample OIDC claims against one provider's claim mapping",
+      summary = "Dry-run preview sample OIDC claims or SAML attributes against one provider's claim mapping",
       description =
-          "Admin. Evaluates sample claim JSON against the provider's claim-role mappings and"
-              + " configured username/email claim overrides (blank preserves the defaults:"
-              + " preferred_username, then a verified email, then sub), reporting the resolved"
-              + " user name/email and matched/unmatched roles exactly as sign-in would. Strictly"
-              + " read-only: no user, role, or configuration state is mutated. Optional request"
-              + " overrides preview unsaved editor values without saving.",
+          "Admin. Evaluates sample claim/attribute JSON against the provider's claim-role"
+              + " mappings exactly as sign-in would. OIDC: sample claims JSON plus configured"
+              + " username/email/groups claim overrides (blank preserves the defaults:"
+              + " preferred_username, then a verified email, then sub). SAML: sample assertion"
+              + " attributes JSON (attribute name to string or array of strings) and an optional"
+              + " NameID, resolving the account selector from the stable attribute when"
+              + " configured, otherwise the NameID. Reports the resolved user name, email, and"
+              + " matched/unmatched roles. Strictly read-only: no user, role, or configuration"
+              + " state is mutated. Optional request overrides preview unsaved editor values"
+              + " without saving.",
       responses = {
         @ApiResponse(
             responseCode = "200",

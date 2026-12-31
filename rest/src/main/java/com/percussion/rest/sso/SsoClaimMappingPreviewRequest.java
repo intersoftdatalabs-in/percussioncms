@@ -21,11 +21,14 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 /**
- * Sample-claims input for the OIDC claim-mapping dry-run preview (#9241, parent #8977).
+ * Sample-claims / sample-attributes input for the claim-mapping dry-run preview (#9241, #9564,
+ * parent #8977). OIDC providers preview sample claims JSON through {@code claimsJson}; SAML
+ * providers preview sample assertion attributes JSON through {@code samlAttributesJson}
+ * (plus an optional sample {@code nameId}).
  *
- * <p>The preview is strictly read-only: it evaluates the sample claims against claim-role
- * mappings and the username/email claim resolution and mutates no user, role, or configuration
- * state.
+ * <p>The preview is strictly read-only: it evaluates the sample claims/attributes against
+ * claim-role mappings and the username/email resolution and mutates no user, role, or
+ * configuration state.
  *
  * <p>Sample claims and per-preview mappings travel as raw JSON <em>strings</em> ({@code
  * claimsJson}, {@code claimRoleMappingsJson}) rather than bound map/list fields: the production
@@ -44,10 +47,13 @@ import jakarta.xml.bind.annotation.XmlRootElement;
  */
 @XmlRootElement(name = "SsoClaimMappingPreviewRequest")
 @JsonInclude(JsonInclude.Include.NON_NULL)
-@Schema(description = "Sample OIDC claims for a claim-mapping dry-run preview")
+@Schema(description = "Sample OIDC claims or SAML attributes for a claim-mapping dry-run preview")
 public class SsoClaimMappingPreviewRequest {
 
   private String claimsJson;
+  private String samlAttributesJson;
+  private String nameId;
+  private String stableAttribute;
   private String usernameClaim;
   private String emailClaim;
   private String groupsClaim;
@@ -69,8 +75,47 @@ public class SsoClaimMappingPreviewRequest {
 
   @Schema(
       description =
-          "Optional per-preview username claim override. Null uses the stored provider value;"
-              + " blank restores the preferred_username default.")
+          "SAML providers only: sample assertion attributes as a JSON object string mapping an"
+              + " attribute name to a string value or an array of string values (multi-valued"
+              + " attributes are evaluated exactly as at sign-in)")
+  public String getSamlAttributesJson() {
+    return samlAttributesJson;
+  }
+
+  public void setSamlAttributesJson(String samlAttributesJson) {
+    this.samlAttributesJson = samlAttributesJson;
+  }
+
+  @Schema(
+      description =
+          "SAML providers only: optional sample NameID. Used as the account selector when no"
+              + " stable attribute is configured; blank or absent resolves only through the"
+              + " stable attribute.")
+  public String getNameId() {
+    return nameId;
+  }
+
+  public void setNameId(String nameId) {
+    this.nameId = nameId;
+  }
+
+  @Schema(
+      description =
+          "SAML providers only: optional per-preview stable-attribute override. Null uses the"
+              + " stored provider value; a supplied value (including blank, which restores the"
+              + " NameID mapping) previews unsaved editor edits for this call only.")
+  public String getStableAttribute() {
+    return stableAttribute;
+  }
+
+  public void setStableAttribute(String stableAttribute) {
+    this.stableAttribute = stableAttribute;
+  }
+
+  @Schema(
+      description =
+          "OIDC only: optional per-preview username claim override. Null uses the stored"
+              + " provider value; blank restores the preferred_username default.")
   public String getUsernameClaim() {
     return usernameClaim;
   }
@@ -81,8 +126,8 @@ public class SsoClaimMappingPreviewRequest {
 
   @Schema(
       description =
-          "Optional per-preview email claim override. Null uses the stored provider value;"
-              + " blank restores the email default.")
+          "OIDC only: optional per-preview email claim override. Null uses the stored provider"
+              + " value; blank restores the email default.")
   public String getEmailClaim() {
     return emailClaim;
   }
@@ -93,8 +138,8 @@ public class SsoClaimMappingPreviewRequest {
 
   @Schema(
       description =
-          "Optional per-preview groups claim override. Null uses the stored provider value;"
-              + " blank restores the groups default.")
+          "OIDC only: optional per-preview groups claim override. Null uses the stored provider"
+              + " value; blank restores the groups default.")
   public String getGroupsClaim() {
     return groupsClaim;
   }

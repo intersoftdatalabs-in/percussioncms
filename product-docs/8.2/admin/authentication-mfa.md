@@ -548,18 +548,29 @@ never echoes credential or response-body content in its result messages. For sav
 **Download SP Metadata** on the provider row downloads this CMS's SP metadata XML
 (`GET /auth/saml/{providerId}/metadata`) for import into the IdP.
 
-**Claim mapping dry-run preview (OIDC).** Before enabling a provider — and before switching it to
-**SSO only** — administrators can test how sample IdP claims would map at sign-in. Open a saved
-OIDC provider for editing, paste sample claims JSON (for example the claims an IdP administrator
-exported for a test user) into **Sample Claims JSON**, and choose **Run Dry-Run Preview**. The
-panel reports the resolved CMS user name and email, the values of the configured groups claim,
-and the matched and unmatched CMS roles, evaluating the claim-role mappings and claim overrides
-exactly as sign-in does — including using the form's current, unsaved edits. The preview is
-strictly read-only (`POST /services/sso/idp-configs/{providerId}/claim-mapping/preview`): no
-users are created, no roles are assigned, and nothing is saved or audited, so it is safe to run
-against production-shaped sample claims. Blank claim overrides in the preview restore the
-historical defaults (`preferred_username`, then a verified `email`, then `sub`); an unverified
-email is never used to resolve a user name, in the preview or at sign-in.
+**Claim mapping dry-run preview (OIDC and SAML).** Before enabling a provider — and before
+switching it to **SSO only** — administrators can test how sample IdP claims or SAML assertion
+attributes would map at sign-in. Open a saved provider for editing, supply the sample data, and
+choose **Run Dry-Run Preview**. The preview is strictly read-only
+(`POST /services/sso/idp-configs/{providerId}/claim-mapping/preview`): no users are created, no
+roles are assigned, and nothing is saved or audited, so it is safe to run against
+production-shaped samples. All previews evaluate the claim-role mappings and overrides exactly as
+sign-in does — including using the form's current, unsaved edits.
+
+- **OIDC providers:** paste sample claims JSON (for example the claims an IdP administrator
+  exported for a test user) into **Sample Claims JSON**. The panel reports the resolved CMS user
+  name and email, the values of the configured groups claim, and the matched and unmatched CMS
+  roles. Blank claim overrides in the preview restore the historical defaults
+  (`preferred_username`, then a verified `email`, then `sub`); an unverified email is never used
+  to resolve a user name, in the preview or at sign-in.
+- **SAML providers:** paste sample assertion attributes as a JSON object mapping each attribute
+  name to a string or an array of strings (multi-valued attributes are supported) into **Sample
+  SAML Attributes JSON**, and optionally supply a **Sample NameID**. The preview resolves the CMS
+  user name the same way sign-in does — the configured **Stable Attribute**'s single usable value
+  when one is set, otherwise the NameID — and reports the resolved email and display name
+  (from the standard assertion attributes), the matched and unmatched CMS roles, and warnings for
+  rejected outcomes (a stable attribute that is an email attribute, missing, ambiguous, or
+  unusable; an opaque account selector that is not linked to a CMS account).
 
 **SSO role sync modes (additive and authoritative).** The **SSO Role Sync Mode** field decides
 how a successful sign-in reconciles a pre-provisioned user's existing CMS roles with the roles
@@ -848,7 +859,8 @@ providers are likewise offered as live sign-in handshakes — see
 Admin-only JSON endpoints: `GET` list/get one (secrets redacted, `…Configured` flags only),
 `PUT /{id}` create or replace (secrets accepted once and encrypted at rest), `DELETE /{id}`,
 `POST /{id}/test` for the local configuration test, `POST /{id}/claim-mapping/preview` for the
-read-only claim-mapping dry-run preview described above, and `POST /{id}/test?live=true` to also
+read-only claim-mapping dry-run preview described above (OIDC sample claims or SAML sample
+assertion attributes plus an optional NameID), and `POST /{id}/test?live=true` to also
 run the SSRF-safe live IdP reachability probe described above (the result's `live` flag marks
 live-mode outcomes). OIDC providers also expose `GET /{id}/jwks` (cached JWKS diagnostics: key
 ids, last fetch time, next refresh time, last fetch/signature error; reads the in-memory cache

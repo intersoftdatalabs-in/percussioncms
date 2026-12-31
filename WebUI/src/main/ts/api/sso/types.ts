@@ -179,17 +179,35 @@ export interface SsoIdpConfigTestResult {
   messages?: string[];
 }
 
-/** Sample-claims input for the OIDC claim-mapping dry-run preview (#9241). */
+/** Sample-claims or SAML-attributes input for the claim-mapping dry-run preview (#9241, #9564). */
 export interface SsoClaimMappingPreviewRequest {
   /**
-   * Sample IdP claims as a raw JSON-object string. A string (not a bound map) because the
-   * production CXF provider does not bind Map fields reliably (#9241 live verification).
+   * OIDC providers: sample IdP claims as a raw JSON-object string. A string (not a bound map)
+   * because the production CXF provider does not bind Map fields reliably (#9241 live
+   * verification).
    */
-  claimsJson: string;
+  claimsJson?: string;
   /**
-   * Per-preview claim-name overrides. Absent (`undefined`) uses the stored provider value;
-   * an explicitly supplied value — including `""`, which restores the default — is used for
-   * this preview only.
+   * SAML providers (#9564): sample assertion attributes as a raw JSON-object string mapping an
+   * attribute name to a string or an array of strings (multi-valued attributes are evaluated as
+   * at sign-in).
+   */
+  samlAttributesJson?: string;
+  /**
+   * SAML providers (#9564): optional sample NameID; used as the account selector when no
+   * stable attribute is configured.
+   */
+  nameId?: string;
+  /**
+   * SAML providers (#9564): optional per-preview stable-attribute override. Absent uses the
+   * stored provider value; supplied (including `""`, which restores the NameID mapping) previews
+   * unsaved editor edits for this call only.
+   */
+  stableAttribute?: string;
+  /**
+   * OIDC providers: per-preview claim-name overrides. Absent (`undefined`) uses the stored
+   * provider value; an explicitly supplied value — including `""`, which restores the default —
+   * is used for this preview only.
    */
   usernameClaim?: string;
   emailClaim?: string;
@@ -213,18 +231,22 @@ export interface SsoClaimMappingOutcome {
   reasonCode?: string;
 }
 
-/** Dry-run outcome for sample OIDC claims against one stored provider (#9241). */
+/** Dry-run outcome for sample OIDC claims or SAML attributes against one stored provider (#9241, #9564). */
 export interface SsoClaimMappingPreviewResult {
   id: string;
   type?: SsoProviderType;
   resolvedUserName?: string;
-  /** usernameClaim | preferred_username | verifiedEmail | sub */
+  /** OIDC: usernameClaim | preferred_username | verifiedEmail | sub; SAML: stableAttribute | nameId */
   userNameSource?: string;
   resolvedEmail?: string;
+  /** SAML only: display name sign-in would store for JIT provisioning (#9564). */
+  resolvedDisplayName?: string;
   emailVerified?: boolean;
   effectiveUsernameClaim?: string;
   effectiveEmailClaim?: string;
   effectiveGroupsClaim?: string;
+  /** SAML only: effective stable account-selection attribute used by the preview (#9564). */
+  effectiveStableAttribute?: string;
   groupValues?: string[];
   matchedRoles?: string[];
   unmatchedRoles?: string[];

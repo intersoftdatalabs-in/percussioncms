@@ -3181,14 +3181,19 @@ class SsoIdpConfigAdaptorTest {
 
     assertEquals(registryBefore, Files.readString(registryFile.get(), StandardCharsets.UTF_8));
     assertNull(previewing.previewClaimMapping("missing", previewRequest(java.util.Map.of())));
-    assertThrows(
-        IllegalArgumentException.class,
-        () -> previewing.previewClaimMapping("adfs", previewRequest(java.util.Map.of())));
+    // SAML providers need sample attributes JSON (an OIDC-style claims body is rejected).
+    IllegalArgumentException samlNoAttrs =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> previewing.previewClaimMapping("adfs", previewRequest(java.util.Map.of())));
+    assertTrue(samlNoAttrs.getMessage().contains("samlAttributesJson"), samlNoAttrs.getMessage());
     assertThrows(
         IllegalArgumentException.class,
         () -> previewing.previewClaimMapping("okta", previewRequest(null)));
     assertThrows(
         IllegalArgumentException.class, () -> previewing.previewClaimMapping("okta", null));
+    assertThrows(
+        IllegalArgumentException.class, () -> previewing.previewClaimMapping("adfs", null));
 
     SsoIdpConfigAdaptor denied =
         new SsoIdpConfigAdaptor(
@@ -3202,6 +3207,231 @@ class SsoIdpConfigAdaptorTest {
             WebApplicationException.class,
             () -> denied.previewClaimMapping("okta", previewRequest(java.util.Map.of())));
     assertEquals(403, forbidden.getResponse().getStatus());
+  }
+
+  // ---------------------------------------- SAML claim-mapping dry-run preview (#9564)
+
+  private static SsoClaimMappingPreviewRequest samlPreviewRequest(
+      java.util.Map<String, Object> attributes, String nameId) {
+    SsoClaimMappingPreviewRequest request = new SsoClaimMappingPreviewRequest();
+    request.setSamlAttributesJson(
+        attributes == null
+            ? null
+            : tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(attributes));
+    request.setNameId(nameId);
+    return request;
+  }
+
+  @Test
+  void previewSamlUsesNameIdFallbackAndResolvesProfileAndRoleMappings() throws Exception {
+    SsoIdpConfig body = samlBody();
+    body.setClaimRoleMappings(
+        List.of(
+            new ClaimRoleMapping("groups", "cms-editors", "Editor"),
+            new ClaimRoleMapping("roles", "cms-admins", "Admin")));
+    adaptor.saveConfig("adfs", body);
+    String registryBefore = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+
+    SsoClaimMappingPreviewResult result =
+        previewAdaptor()
+            .previewClaimMapping(
+                "adfs",
+                samlPreviewRequest(
+                    java.util.Map.of(
+                        "email", "jdoe@example.com",
+                        "displayName", "Jane Doe",
+                        "groups", List.of("other", "cms-editors"),
+                        "roles", List.of("cms-admins")),
+                    "jdoe"));
+
+    assertEquals("adfs", result.getId());
+    assertEquals(SsoProviderType.SAML, result.getType());
+    assertEquals("jdoe", result.getResolvedUserName());
+    assertEquals("nameId", result.getUserNameSource());
+    assertNull(result.getEffectiveStableAttribute());
+    assertEquals("jdoe@example.com", result.getResolvedEmail());
+    assertEquals("Jane Doe", result.getResolvedDisplayName());
+    assertNull(result.getEmailVerified());
+    assertEquals(List.of("Editor", "Admin"), result.getMatchedRoles());
+    assertTrue(result.getUnmatchedRoles().isEmpty(), result.getUnmatchedRoles().toString());
+    assertEquals(2, result.getMappings().size());
+    assertTrue(result.getMappings().get(0).getMatched());
+    assertEquals(
+        List.of("other", "cms-editors"), result.getMappings().get(0).getClaimValues());
+    assertEquals(Boolean.TRUE, result.getRolesCanonicalized());
+    assertTrue(
+        result.getMessages().stream().anyMatch(m -> m.contains("Dry-run preview only")),
+        result.getMessages().toString());
+    // Strictly read-only: preview never mutates the registry.
+    assertEquals(registryBefore, Files.readString(registryFile.get(), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void previewSamlStableAttributeWinsOverNameIdAndRejectsAmbiguousValues() {
+    SsoIdpConfig body = samlBody();
+    body.setStableAttribute("uid");
+    body.setClaimRoleMappings(List.of(new ClaimRoleMapping("groups", "cms-editors", "Editor")));
+    adaptor.saveConfig("adfs", body);
+
+    SsoClaimMappingPreviewResult selected =
+        previewAdaptor()
+            .previewClaimMapping(
+                "adfs",
+                samlPreviewRequest(
+                    java.util.Map.of("uid", List.of("jdoe"), "groups", List.of("cms-editors")),
+                    "opaque-NameID-123"));
+    assertEquals("jdoe", selected.getResolvedUserName());
+    assertEquals("stableAttribute", selected.getUserNameSource());
+    assertEquals("uid", selected.getEffectiveStableAttribute());
+    assertEquals(List.of("Editor"), selected.getMatchedRoles());
+
+    SsoClaimMappingPreviewResult ambiguous =
+        previewAdaptor()
+            .previewClaimMapping(
+                "adfs",
+                samlPreviewRequest(
+                    java.util.Map.of("uid", List.of("one", "two"), "groups", List.of("cms-editors")),
+                    "opaque-NameID-123"));
+    assertNull(ambiguous.getResolvedUserName());
+    assertEquals("uid", ambiguous.getEffectiveStableAttribute());
+    assertTrue(
+        ambiguous.getMessages().stream().anyMatch(m -> m.contains("missing or ambiguous")),
+        ambiguous.getMessages().toString());
+    // Mapping evaluation still reports the matched role even when account selection failed.
+    assertEquals(List.of("Editor"), ambiguous.getMatchedRoles());
+
+    // Unsaved editor edits: a blank stableAttribute override restores NameID for this preview.
+    SsoClaimMappingPreviewRequest cleared = samlPreviewRequest(
+        java.util.Map.of("uid", List.of("jdoe"), "groups", List.of("cms-editors")), "jdoe");
+    cleared.setStableAttribute("");
+    SsoClaimMappingPreviewResult fromNameId = previewAdaptor().previewClaimMapping("adfs", cleared);
+    assertEquals("jdoe", fromNameId.getResolvedUserName());
+    assertEquals("nameId", fromNameId.getUserNameSource());
+    assertNull(fromNameId.getEffectiveStableAttribute());
+
+    // A stableAttribute override sends a different attribute for this preview only.
+    SsoClaimMappingPreviewRequest override = samlPreviewRequest(
+        java.util.Map.of("employeeNumber", List.of("jdoe"), "groups", List.of("cms-editors")),
+        "ignored");
+    override.setStableAttribute("employeeNumber");
+    SsoClaimMappingPreviewResult overridden =
+        previewAdaptor().previewClaimMapping("adfs", override);
+    assertEquals("jdoe", overridden.getResolvedUserName());
+    assertEquals("employeeNumber", overridden.getEffectiveStableAttribute());
+  }
+
+  @Test
+  void previewSamlReportsOpaqueSelectorUnknownRoleAndMissingRoleDirectory() {
+    SsoIdpConfig body = samlBody();
+    body.setClaimRoleMappings(List.of(new ClaimRoleMapping("groups", "cms-editors", "editor")));
+    adaptor.saveConfig("adfs", body);
+
+    SsoClaimMappingPreviewResult opaque =
+        previewAdaptor()
+            .previewClaimMapping(
+                "adfs",
+                samlPreviewRequest(
+                    java.util.Map.of("groups", List.of("cms-editors")), "opaque=name/id"));
+    assertNull(opaque.getResolvedUserName());
+    assertTrue(
+        opaque.getMessages().stream().anyMatch(m -> m.contains("not usable as a CMS user")),
+        opaque.getMessages().toString());
+
+    SsoClaimMappingPreviewRequest unknownRole =
+        samlPreviewRequest(java.util.Map.of("groups", List.of("cms-editors")), "jdoe");
+    unknownRole.setClaimRoleMappingsJson(
+        "[{\"sourceClaim\":\"groups\",\"externalValue\":\"cms-editors\",\"roleName\":\"GhostRole\"}]");
+    SsoClaimMappingPreviewResult unknown = previewAdaptor().previewClaimMapping("adfs", unknownRole);
+    assertTrue(unknown.getMatchedRoles().isEmpty(), unknown.getMatchedRoles().toString());
+    assertEquals(List.of("GhostRole"), unknown.getUnmatchedRoles());
+    assertEquals("UNKNOWN_ROLE", unknown.getMappings().get(0).getReasonCode());
+
+    SsoIdpConfigAdaptor noDirectory =
+        new SsoIdpConfigAdaptor(
+            registryFile::get,
+            () -> true,
+            FAKE_CIPHER,
+            SsoLiveIdpProbe.defaultFetcher(),
+            () -> {
+              throw new IllegalStateException("role directory offline");
+            });
+    SsoClaimMappingPreviewResult unavailable =
+        noDirectory.previewClaimMapping(
+            "adfs", samlPreviewRequest(java.util.Map.of("groups", List.of("cms-editors")), "jdoe"));
+    assertEquals(Boolean.FALSE, unavailable.getRolesCanonicalized());
+    assertEquals(List.of("editor"), unavailable.getMatchedRoles());
+    assertTrue(
+        unavailable.getMessages().stream().anyMatch(m -> m.contains("role directory is unavailable")),
+        unavailable.getMessages().toString());
+  }
+
+  @Test
+  void previewSamlRejectsInvalidAttributesAndNameIdInputs() {
+    adaptor.saveConfig("adfs", samlBody());
+
+    IllegalArgumentException malformed =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> {
+              SsoClaimMappingPreviewRequest bad = new SsoClaimMappingPreviewRequest();
+              bad.setSamlAttributesJson("{not json");
+              previewAdaptor().previewClaimMapping("adfs", bad);
+            });
+    assertTrue(malformed.getMessage().contains("valid JSON object"), malformed.getMessage());
+
+    IllegalArgumentException notObject =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> {
+              SsoClaimMappingPreviewRequest bad = new SsoClaimMappingPreviewRequest();
+              bad.setSamlAttributesJson("[\"a\"]");
+              previewAdaptor().previewClaimMapping("adfs", bad);
+            });
+    assertTrue(notObject.getMessage().contains("JSON object"), notObject.getMessage());
+
+    IllegalArgumentException nonString =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> {
+              SsoClaimMappingPreviewRequest bad = new SsoClaimMappingPreviewRequest();
+              bad.setSamlAttributesJson("{\"uid\":123}");
+              previewAdaptor().previewClaimMapping("adfs", bad);
+            });
+    assertTrue(
+        nonString.getMessage().contains("strings or arrays of strings"), nonString.getMessage());
+
+    IllegalArgumentException nonStringElement =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> {
+              SsoClaimMappingPreviewRequest bad = new SsoClaimMappingPreviewRequest();
+              bad.setSamlAttributesJson("{\"uid\":[\"ok\",7]}");
+              previewAdaptor().previewClaimMapping("adfs", bad);
+            });
+    assertTrue(
+        nonStringElement.getMessage().contains("strings or arrays of strings"),
+        nonStringElement.getMessage());
+
+    IllegalArgumentException badNameId =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> {
+              SsoClaimMappingPreviewRequest bad = new SsoClaimMappingPreviewRequest();
+              bad.setSamlAttributesJson("{\"uid\":\"jdoe\"}");
+              bad.setNameId("bad" + (char) 7 + "name");
+              previewAdaptor().previewClaimMapping("adfs", bad);
+            });
+    assertTrue(badNameId.getMessage().contains("nameId"), badNameId.getMessage());
+
+    // A sample with neither NameID nor attributes values resolves no user name but is not a 400.
+    SsoClaimMappingPreviewResult empty =
+        previewAdaptor()
+            .previewClaimMapping(
+                "adfs", samlPreviewRequest(java.util.Map.of(), null));
+    assertNull(empty.getResolvedUserName());
+    assertTrue(
+        empty.getMessages().stream().anyMatch(m -> m.contains("No CMS user name could be resolved")),
+        empty.getMessages().toString());
   }
 
   // ------------------------------- OIDC discovery auto-import / refresh (#9273)

@@ -750,6 +750,16 @@ export const ADMIN_MSG = {
     "perc.ui.admin.sso@Dry-run preview only: no users, roles, or configuration were changed.",
   SSO_CLAIM_PREVIEW_ROLES_UNAVAILABLE:
     "perc.ui.admin.sso@CMS role directory is unavailable; role names are shown as configured without canonicalization.",
+  /** SAML claim-mapping dry-run preview (#9564): sample attribute/NameID hint and result copy. */
+  SSO_CLAIM_PREVIEW_SAML_LABEL: "perc.ui.admin.sso@Sample SAML Attributes JSON",
+  SSO_CLAIM_PREVIEW_SAML_NAMEID: "perc.ui.admin.sso@Sample NameID (optional)",
+  SSO_CLAIM_PREVIEW_SAML_HINT:
+    "perc.ui.admin.sso@Enter sample SAML attributes as a JSON object (attribute name to a string or array of strings) and an optional NameID. Preview resolves the user name from the stable attribute when configured, otherwise the NameID, and maps roles from the listed attributes.",
+  SSO_CLAIM_PREVIEW_SAML_INVALID_JSON:
+    "perc.ui.admin.sso@Sample SAML attributes must be a valid JSON object.",
+  SSO_CLAIM_PREVIEW_DISPLAY_NAME: "perc.ui.admin.sso@Resolved display name",
+  SSO_CLAIM_PREVIEW_SAML_UNRESOLVED:
+    "perc.ui.admin.sso@No user name could be resolved from the sample NameID or stable attribute.",
   SSO_CLAIM_REASON_ABSENT:
     "perc.ui.admin.sso@Claim {0} is absent or empty in the sample claims",
   SSO_CLAIM_REASON_VALUE_MISMATCH:

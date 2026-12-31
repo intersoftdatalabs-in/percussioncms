@@ -36,6 +36,7 @@ const PROVIDER_ID = `qa-sso-${Date.now()}`;
 const SAML_PROVIDER_ID = `qa-sso-saml-${Date.now() + 1}`;
 const ENC_PROVIDER_ID = `qa-sso-enc-${Date.now() + 2}`;
 const PREVIEW_PROVIDER_ID = `qa-sso-preview-${Date.now() + 3}`;
+const SAML_PREVIEW_PROVIDER_ID = `qa-sso-saml-preview-${Date.now() + 12}`;
 const POLICY_PROVIDER_ID = `qa-sso-policy-${Date.now() + 4}`;
 const PROTO_PROVIDER_ID = `qa-sso-proto-${Date.now() + 5}`;
 const METADATA_PROVIDER_ID = `qa-sso-metadata-${Date.now() + 6}`;
@@ -179,6 +180,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       SAML_PROVIDER_ID,
       ENC_PROVIDER_ID,
       PREVIEW_PROVIDER_ID,
+      SAML_PREVIEW_PROVIDER_ID,
       POLICY_PROVIDER_ID,
       PROTO_PROVIDER_ID,
       METADATA_PROVIDER_ID,
@@ -515,7 +517,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
     const row = page.getByTestId(`sso-idp-row-${PREVIEW_PROVIDER_ID}`);
     await expect(row).toBeVisible({ timeout: 20_000 });
 
-    // Edit: overrides prefilled; the dry-run panel appears only for saved OIDC providers.
+    // Edit: overrides prefilled; the dry-run panel appears for saved OIDC and SAML providers.
     await page.getByTestId(`sso-idp-edit-${PREVIEW_PROVIDER_ID}`).click();
     await expect(page.getByTestId("sso-idp-username-claim")).toHaveValue("upn");
     await expect(page.getByTestId("sso-idp-email-claim")).toHaveValue("mail");
@@ -565,6 +567,82 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await page.getByTestId(`sso-idp-edit-${PREVIEW_PROVIDER_ID}`).click();
     await expect(page.getByTestId("sso-idp-username-claim")).toHaveValue("upn");
     await page.getByTestId("sso-idp-cancel").click();
+  });
+
+  test("previews SAML claim mapping dry-run with sample attributes and NameID (#9564)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-id").fill(SAML_PREVIEW_PROVIDER_ID);
+    await page.getByTestId("sso-idp-display-name").fill("QA SAML Preview");
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await expect(page.getByTestId("sso-idp-entity-id")).toBeVisible();
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    await page.getByTestId("sso-idp-stable-attribute").fill("uid");
+    await page.getByTestId("sso-idp-mapping-claim-0").fill("groups");
+    await page.getByTestId("sso-idp-mapping-value-0").fill("qa-editors");
+    await page.getByTestId("sso-idp-mapping-role-0").fill("Editor");
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${SAML_PREVIEW_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId(`sso-idp-edit-${SAML_PREVIEW_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-claim-preview-panel")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-claim-preview-saml-hint")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-claim-preview-claims")).toHaveCount(0);
+
+    // Invalid SAML attributes JSON is rejected locally without a save.
+    await page
+      .getByTestId("sso-idp-claim-preview-saml-attributes")
+      .fill("[\"not-an-object\"]");
+    await page.getByTestId("sso-idp-claim-preview-run").click();
+    await expect(page.getByTestId("sso-idp-claim-preview-error")).toBeVisible();
+
+    // Multi-valued attributes resolve through the configured stable attribute; Editor matches.
+    await page
+      .getByTestId("sso-idp-claim-preview-saml-attributes")
+      .fill(
+        JSON.stringify({
+          uid: ["qa.preview"],
+          mail: "qa.preview@example.com",
+          displayName: "QA Preview",
+          groups: ["other", "qa-editors"],
+        }),
+      );
+    await page.getByTestId("sso-idp-claim-preview-nameid").fill("opaque-name-id");
+    await page.getByTestId("sso-idp-claim-preview-run").click();
+    const preview = page.getByTestId("sso-idp-claim-preview-result");
+    await expect(preview).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("sso-idp-claim-preview-username")).toContainText(
+      "qa.preview",
+    );
+    await expect(
+      page.getByTestId("sso-idp-claim-preview-display-name"),
+    ).toContainText("QA Preview");
+    await expect(page.getByTestId("sso-idp-claim-preview-email")).toContainText(
+      "qa.preview@example.com",
+    );
+    await expect(page.getByTestId("sso-idp-claim-preview-matched")).toContainText("Editor");
+    await expect(page.getByTestId("sso-idp-claim-preview-unmatched")).toContainText("None");
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9564-saml-claim-preview.png",
+      ),
+    });
+
+    // The preview mutated nothing: cancelling leaves the stored provider untouched.
+    await page.getByTestId("sso-idp-cancel").click();
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
   });
 
   test("round-trips OIDC prompt/acr/max_age policy controls (#9318)", async ({ page }) => {
