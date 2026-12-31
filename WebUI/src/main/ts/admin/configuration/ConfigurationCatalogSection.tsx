@@ -1579,6 +1579,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
           entries={visibleEntries}
           detailLoading={detailLoading}
           onInspect={(key, trigger) => void inspect(key, trigger)}
+          // Any browse-filter/search change resets table pagination to page 1 (#9654).
+          filterResetKey={[
+            query,
+            category,
+            sourceFile,
+            modifiedOnly ? "1" : "0",
+            visibility,
+            accessFilter,
+            pendingRestartOnly ? "1" : "0",
+          ].join("|")}
         />
       )}
 

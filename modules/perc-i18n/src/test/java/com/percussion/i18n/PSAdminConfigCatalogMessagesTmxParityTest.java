@@ -69,8 +69,11 @@ import org.xml.sax.InputSource;
  * `*` advice is invalid for `auth.webauthn.allowedOrigins`, which `PSWebAuthnConfigResolver`
  * rejects), bringing the namespace to 136 TUs. Issue #9558 added 2 export-format keys
  * (Export format / Export .properties), bringing the namespace to 138 TUs. Issue #9561
- * added 1 .properties import format hint key, bringing the namespace to 139 TUs. This test
- * pins the #9119/#9234/#9269/#9268/#9358/#9397/#9481/#9483/#9558/#9561
+ * added 1 .properties import format hint key, bringing the namespace to 139 TUs. Issue #9653
+ * added 1 role-aware read-only mode key for Designer callers (canEdit=false), bringing the
+ * namespace to 140 TUs. Issue #9654 added 2 browse-table pagination keys (result-count summary
+ * / entries-per-page label; Previous/Next reuse the audit keys), bringing the namespace to 142
+ * TUs. This test pins the #9119/#9234/#9269/#9268/#9358/#9397/#9481/#9483/#9558/#9561/#9653/#9654
  * backfill: every TU in scope
  * must ship a non-blank segment
  * for {@code en-us} and for each of the 21 ship-matrix non-en locales (same {@code
@@ -107,7 +110,8 @@ import org.xml.sax.InputSource;
  * `i18n_translate_direct.py`, `zh-tw` derived from `zh-cn` via OpenCC `s2tw`). Issue #9561
  * added 1 .properties import format hint key in the same lockstep (139 TUs; `zh-tw` derived
  * from `zh-cn` via OpenCC `s2tw`). Issue #9653 added 1 role-aware read-only mode key for Designer
- * callers (canEdit=false), bringing the namespace to 140 TUs in the same lockstep.
+ * callers (canEdit=false), bringing the namespace to 140 TUs in the same lockstep. Issue #9654
+ * added 2 browse-table pagination keys in the same lockstep (142 TUs).
  */
 public class PSAdminConfigCatalogMessagesTmxParityTest {
 
@@ -127,10 +131,10 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
    * by #9358 plus 5 constraint-editor keys added by #9397 plus 4 reset-to-default keys
    * added by #9481 plus 7 list chip-editor keys added by #9483 plus 1 wildcard-free WebAuthn
    * origin hint key added by the #9483 Erlang-fix follow-up, plus 2 export-format keys added
-   * by #9558, plus 1 .properties import format hint key added by #9561, plus 1 role-aware
-   * read-only mode key added by #9653.
+* by #9558, plus 1 .properties import format hint key added by #9561, plus 1 role-aware
+   * read-only mode key added by #9653, plus 2 browse-table pagination keys added by #9654.
    */
-  private static final int EXPECTED_TOTAL_COUNT = 140;
+  private static final int EXPECTED_TOTAL_COUNT = 142;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

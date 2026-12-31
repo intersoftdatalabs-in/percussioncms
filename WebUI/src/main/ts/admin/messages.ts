@@ -926,6 +926,11 @@ export const ADMIN_MSG = {
   CONFIG_VISIBILITY_ADMIN: "perc.ui.admin.configcatalog@Admin",
   CONFIG_VISIBILITY_DEVELOPER: "perc.ui.admin.configcatalog@Developer",
   CONFIG_COL_VISIBILITY: "perc.ui.admin.configcatalog@Visibility",
+  // Browse-table pagination (#9654): result-count summary + page-size selector label.
+  // Previous/Next reuse CONFIG_AUDIT_PREV / CONFIG_AUDIT_NEXT (same precedent as
+  // CONFIG_EXPORT_CSV reusing the audit export key).
+  CONFIG_PAGE_SUMMARY: "perc.ui.admin.configcatalog@Showing {0}–{1} of {2} entries",
+  CONFIG_PAGE_SIZE_LABEL: "perc.ui.admin.configcatalog@Entries per page",
   CONFIG_EXPORT: "perc.ui.admin.configcatalog@Export redacted JSON",
   CONFIG_EXPORT_FORMAT_LABEL: "perc.ui.admin.configcatalog@Export format",
   // Same TMX key as CONFIG_AUDIT_EXPORT_CSV (#9558): the catalog CSV button shares its text.

@@ -5856,4 +5856,107 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await settleConfigurationCatalogNetwork(page);
     assertQuietConsole(consoleErrors);
   });
+
+  test("catalog table sorts, paginates, and resets to page 1 on search change (#9654)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    // 30 reversed-order entries: proves client-side sorting/pagination over the
+    // filtered list without depending on the live catalog size.
+    const entries = Array.from({ length: 30 }, (_, i) => ({
+      ...PORT_ENTRY,
+      key: `paged-${String(30 - i).padStart(2, "0")}`,
+      displayName: `Paged ${30 - i}`,
+    }));
+    await page.route("**/configcatalog**", async (route) => {
+      const url = route.request().url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            categories: ["Server"],
+            sourceFiles: ["server.properties"],
+            total: 30,
+            modifiedCount: 0,
+            pendingRestartCount: 0,
+            readOnlyCount: 0,
+            writableCount: 30,
+          }),
+        });
+      }
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Default page size 25: first page summary + bounded pager.
+    await expect(page.getByTestId("config-page-summary")).toContainText(
+      "Showing 1–25 of 30 entries",
+      { timeout: 20_000 },
+    );
+    await expect(page.locator("[data-testid^='config-row-paged-']")).toHaveCount(25);
+    await expect(page.getByTestId("config-page-prev")).toBeDisabled();
+    await expect(page.getByTestId("config-page-next")).toBeEnabled();
+
+    await page.getByTestId("config-page-next").click();
+    await expect(page.getByTestId("config-page-summary")).toContainText(
+      "Showing 26–30 of 30 entries",
+    );
+    await expect(page.locator("[data-testid^='config-row-paged-']")).toHaveCount(5);
+    await expect(page.getByTestId("config-page-next")).toBeDisabled();
+
+    // Back to page 1, then sort by key: ascending puts paged-01 first (aria-sort on <th>),
+    // a second click flips to descending with paged-30 first.
+    await page.getByTestId("config-page-prev").click();
+    await page.getByTestId("config-sort-key").click();
+    await expect(page.getByTestId("config-col-key")).toHaveAttribute("aria-sort", "ascending");
+    await expect(page.locator("[data-testid^='config-row-paged-']").first()).toHaveAttribute(
+      "data-testid",
+      "config-row-paged-01",
+    );
+    await page.getByTestId("config-sort-key").click();
+    await expect(page.getByTestId("config-col-key")).toHaveAttribute("aria-sort", "descending");
+    await expect(page.locator("[data-testid^='config-row-paged-']").first()).toHaveAttribute(
+      "data-testid",
+      "config-row-paged-30",
+    );
+
+    // Page-size selector: All shows every filtered row in one page.
+    await page.getByTestId("config-page-size").selectOption("all");
+    await expect(page.getByTestId("config-page-summary")).toContainText(
+      "Showing 1–30 of 30 entries",
+    );
+    await expect(page.locator("[data-testid^='config-row-paged-']")).toHaveCount(30);
+
+    // Switching back to 25 and paging forward, then changing the search term resets to page 1.
+    await page.getByTestId("config-page-size").selectOption("25");
+    await page.getByTestId("config-page-next").click();
+    await expect(page.getByTestId("config-page-summary")).toContainText(
+      "Showing 26–30 of 30 entries",
+    );
+    await page.getByTestId("config-search-input").fill("paged");
+    await expect(page.getByTestId("config-page-summary")).toContainText(
+      "Showing 1–25 of 30 entries",
+    );
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9654-config-catalog-pagination.png",
+      ),
+    });
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
 });

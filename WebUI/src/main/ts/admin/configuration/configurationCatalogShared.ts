@@ -62,6 +62,89 @@ export type AccessFilter = "all" | "writable" | "readonly";
 export const AUDIT_PAGE_SIZE = 25;
 
 /**
+ * Browse-table sorting (#9654): client-side over the already-filtered entry list, so the
+ * `GET /rest/configcatalog` JSON-array contract (and filtered-export parity, #9558) is
+ * untouched. Only the sortable columns from the issue scope are listed; the Current-value
+ * column stays unsorted.
+ */
+export type CatalogSortColumn =
+  | "key"
+  | "category"
+  | "sourceFile"
+  | "dataType"
+  | "visibility"
+  | "restartRequired"
+  | "modifiedFromDefault";
+
+export type CatalogSortDirection = "ascending" | "descending";
+
+/** Page-size choices offered by the browse table (#9654); `all` shows every filtered row. */
+export const CATALOG_PAGE_SIZE_OPTIONS = [25, 50, 100, "all"] as const;
+export type CatalogPageSize = (typeof CATALOG_PAGE_SIZE_OPTIONS)[number];
+
+/** Default browse-table page size (#9654). */
+export const CATALOG_DEFAULT_PAGE_SIZE: CatalogPageSize = 25;
+
+function compareCatalogStrings(a: string | undefined, b: string | undefined): number {
+  return (a ?? "").localeCompare(b ?? "", undefined, {
+    sensitivity: "base",
+    numeric: true,
+  });
+}
+
+function compareCatalogBooleans(a: boolean | undefined, b: boolean | undefined): number {
+  return Number(a === true) - Number(b === true);
+}
+
+/**
+ * Compare two entries for one sortable column (#9654). String columns compare their
+ * displayed text case-insensitively (visibility via its localized label); boolean columns
+ * order false before true, which also matches their displayed No/Yes and
+ * No-restart/Restart-required order. Absent values sort as empty/false.
+ */
+export function compareCatalogEntries(
+  a: ConfigurationCatalogEntry,
+  b: ConfigurationCatalogEntry,
+  column: CatalogSortColumn,
+): number {
+  switch (column) {
+    case "key":
+      return compareCatalogStrings(a.key, b.key);
+    case "category":
+      return compareCatalogStrings(a.category, b.category);
+    case "sourceFile":
+      return compareCatalogStrings(a.sourceFile, b.sourceFile);
+    case "dataType":
+      return compareCatalogStrings(a.dataType, b.dataType);
+    case "visibility":
+      return compareCatalogStrings(visibilityLabel(a.visibility), visibilityLabel(b.visibility));
+    case "restartRequired":
+      return compareCatalogBooleans(a.restartRequired, b.restartRequired);
+    case "modifiedFromDefault":
+      return compareCatalogBooleans(a.modifiedFromDefault, b.modifiedFromDefault);
+  }
+}
+
+/**
+ * Stable-sorted copy of the entries (#9654): a null column preserves the server order;
+ * ties keep their relative filtered order in both directions (the comparator result is
+ * negated for descending, never the array reversed).
+ */
+export function sortCatalogEntries(
+  entries: ConfigurationCatalogEntry[],
+  column: CatalogSortColumn | null,
+  direction: CatalogSortDirection,
+): ConfigurationCatalogEntry[] {
+  if (column == null) {
+    return [...entries];
+  }
+  const factor = direction === "descending" ? -1 : 1;
+  return [...entries].sort(
+    (a, b) => factor * compareCatalogEntries(a, b, column),
+  );
+}
+
+/**
  * Snapshot of the audit filters that produced the currently displayed page.
  * Draft filter edits (the input values) only become the applied filters when
  * the admin submits the audit form (Apply); pagination always replays this
