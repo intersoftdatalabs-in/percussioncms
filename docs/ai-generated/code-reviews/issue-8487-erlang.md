@@ -120,3 +120,43 @@ rebased `fix/issue-8487-explorer-batch-b-181-240` onto fresh `origin/main` `44cd
   0 blocking bugs, approve** (5 files analyzed). Codex dual review on `origin/main..HEAD`:
   "No actionable regressions found. TMX keys and existing translations are preserved except
   for intentional copy edits; added translations retain English interpolation placeholders."
+
+## Erlang-fix2 addendum (cycle stonemonkey-20261230T205404Z, PR #9671)
+
+Erlang re-review BLOCK (review `pullrequestreview-6570390372` on head `e6c41ca36d`):
+two Codex [P2] semantic mistranslations in PR-added batch-B cells, plus main had moved
+to `38c057e92b82` (#9690 batch-A slice 6) leaving the PR CONFLICTING. Fix2 seat
+(erlang-fix, `muse-ember-1.1`) in a disposable worktree:
+
+- **Rebase**: replayed all 13 PR commits onto fresh `origin/main` `38c057e92b82`.
+  TMX resolved with `resolve_tmx_conflicts.py` + TU-chunk union for structural hunks
+  (0 same-language collisions); cache with `resolve_i18n_cache_conflicts.py` union
+  (copy-edit collisions taken from the replayed-commit side). Result: 6,460 TUs =
+  main exactly (0 main TUs missing, dead `Custom URL views cannot be run from Explorer`
+  stays deleted, 0 extra); rebased TMX cells = old-head cells ∪ main cells (0 missing
+  either way); cache 176,039 keys = union of main (168,474) and old head (173,980/-overlap),
+  0 missing from either side. Parity pins match the live union unmodified
+  (PSCrossNamespaceVariant / PSCmsUiHebrewPropertySense / PSExplorerMessagesTmxParityTest
+  targeted run green).
+- **Round-8 semantic copy-edits** (TMX + shared cache together via
+  `i18n_translate_direct.cache_key`, pinned by
+  `PSExplorerMessagesTmxParityTest.semanticCopyEdit8487Round8_*`): bulk force-check-in
+  ar/he payment senses → checkout stems of the single-item key (ar سحبهم, he
+  הצ'ק-אאוט שלהם, plus دخول/נשלחות clause coherence); Hebrew take-down dialog
+  download senses → unpublish/remove stems (`בטל פרסום של פריטים נבחרים`,
+  `פריטים לביטול פרסום:`, `תוצאות ביטול הפרסום`) and the remaining same-family
+  he download-stem cells (`להסיר`, `ההסרה נכשלה`, הוסר…); bounded-audit extras —
+  cash-register/exit-sense `Loading checkout owner` (he קופה, ar الخروج), log-out-sense
+  ar `Checked out to {user}`, log-in-sense ar optional-comment cell (editor twin aligned,
+  same cache key). 17 TMX cells (16 explorer + 1 editor twin), 16 cache keys.
+  Reviewed-not-changed: ar إنزال take-down cells (bring-down sense, not download تنزيل);
+  pre-existing main he `not taken down` = לא הורידו (not PR-added).
+- **Independent scan** on the rebased+fixed tip: 1,136 explorer TUs × 10 batch-B
+  locales = 11,360 cells, **0 missing, 0 blank, 0 placeholder mismatches**; no
+  payment/download stems remain in PR-added family cells.
+- **Full suite**: `cd modules/perc-i18n && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ../../mvnw -B clean package`
+  → **BUILD SUCCESS, Tests run: 398, Failures: 0, Errors: 0, Skipped: 0** (394 pre-fix2
+  + 2 round-8 tests + main-side additions; 11 pre-existing javadoc warnings, none new).
+- **Pre-push review**: `mkd-code-review analyze --pack percussion --format markdown
+  --gate advisory --git-base origin/main --machine-only` → **0 findings, 0 blocking
+  bugs, approve** (5 files analyzed).
