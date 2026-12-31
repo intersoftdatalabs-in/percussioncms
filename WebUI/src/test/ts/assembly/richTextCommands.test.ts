@@ -866,6 +866,24 @@ describe("richTextCommands", () => {
       el.remove();
     });
 
+    it("wraps bare text inside a wrapper div holding the caret (Erlang round-3 BLOCK)", () => {
+      const el = region("<div>before<p>middle</p>after</div>");
+      const bareText = el.querySelector("div")?.firstChild as Text;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.setStart(bareText, 2);
+      range.collapse(true);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(setRichBlockFormat(el, "H2")).toBe(true);
+      expect(el.innerHTML).toBe(
+        "<div><h2>before</h2><p>middle</p>after</div>",
+      );
+      clearSelection();
+      el.remove();
+    });
+
     it("wraps each phrasing run in place without reordering (Codex P2)", () => {
       const el = region("before<ul><li>middle</li></ul>after");
       expect(setRichBlockFormat(el, "H2")).toBe(true);
@@ -954,6 +972,49 @@ describe("richTextCommands", () => {
       el.remove();
     });
 
+    it("quotes bare text inside a wrapper div holding the caret (Erlang round-3 BLOCK)", () => {
+      const el = region("<div>before<p>middle</p>after</div>");
+      const bareText = el.querySelector("div")?.firstChild as Text;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.setStart(bareText, 2);
+      range.collapse(true);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(toggleRichBlockquote(el)).toBe(true);
+      expect(el.innerHTML).toBe(
+        "<div><blockquote>before</blockquote><p>middle</p>after</div>",
+      );
+      clearSelection();
+      el.remove();
+    });
+
+    it("quotes the unquoted tail on select-all instead of unquoting (Erlang round-3 BLOCK)", () => {
+      const el = region("<blockquote><p>one</p></blockquote>tail");
+      selectContents(el);
+      expect(toggleRichBlockquote(el)).toBe(true);
+      // The already-quoted block stays quoted; only the bare tail gains a quote.
+      expect(el.querySelector("blockquote p")?.textContent).toBe("one");
+      expect(el.innerHTML).toContain("<blockquote>tail</blockquote>");
+      expect(el.querySelectorAll("blockquote")).toHaveLength(2);
+      clearSelection();
+      el.remove();
+    });
+
+    it("does not nest a quote around already-quoted bare runs on select-all", () => {
+      const el = region(
+        "<blockquote>before<p>one</p>after</blockquote>tail",
+      );
+      selectContents(el);
+      expect(toggleRichBlockquote(el)).toBe(true);
+      expect(el.querySelector("blockquote p")?.textContent).toBe("one");
+      expect(el.querySelectorAll("blockquote blockquote")).toHaveLength(0);
+      expect(el.innerHTML).toContain("<blockquote>tail</blockquote>");
+      clearSelection();
+      el.remove();
+    });
+
     it("preserves the inner heading format inside the quote", () => {
       const el = region("<h3>Headed quote</h3>");
       expect(toggleRichBlockquote(el)).toBe(true);
@@ -1011,6 +1072,29 @@ describe("richTextCommands", () => {
       expect(richInlineState(el).linked).toBe(false);
       expect(removeRichLink(el)).toBe(false);
       expect(el.querySelector("a")).not.toBeNull();
+      clearSelection();
+      el.remove();
+    });
+
+    it("preserves the caret across unlink so the next block command stays targeted (Erlang round-3 BLOCK)", () => {
+      const el = region(
+        '<p>See <a href="https://example.com">link</a> now</p><p>Second</p>',
+      );
+      placeCaret(el.querySelector("a") as HTMLElement, 2);
+      expect(removeRichLink(el)).toBe(true);
+      expect(el.querySelector("a")).toBeNull();
+      // The caret must still live in the (now unlinked) first paragraph at
+      // the same text offset, not collapse to the region element — a
+      // region-anchored caret would retarget the next command region-wide.
+      const snapshot = captureRichSelection(el);
+      expect(snapshot).not.toBeNull();
+      expect(snapshot?.startContainer.textContent).toBe("link");
+      expect(snapshot?.startOffset).toBe(2);
+      expect(snapshot?.startContainer.parentElement?.tagName).toBe("P");
+      expect(setRichBlockFormat(el, "H2")).toBe(true);
+      expect(el.querySelector("h2")?.textContent).toBe("See link now");
+      expect(el.querySelectorAll("p")).toHaveLength(1);
+      expect(el.querySelector("p")?.textContent).toBe("Second");
       clearSelection();
       el.remove();
     });

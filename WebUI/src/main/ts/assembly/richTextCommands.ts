@@ -1176,27 +1176,50 @@ function isPhrasingNode(node: Node): boolean {
   return !BLOCK_TAGS.has((node as Element).tagName);
 }
 
-/** Contiguous top-level phrasing runs, in document order. */
-function topLevelPhrasingRuns(target: HTMLElement): Node[][] {
+/**
+ * Contiguous phrasing runs, in document order, at every mixed-content
+ * level: the region itself and any wrapper block (DIV/SECTION/BLOCKQUOTE/
+ * …) carrying block children. A caret in bare text inside
+ * {@code <div>before<p>middle</p>after</div>} therefore still finds its
+ * run instead of no-opping against the wrapper (Erlang round-3 BLOCK).
+ * Leaf format blocks are not descended into (they are retagged/quoted as
+ * blocks themselves) and list/table parts never yield runs.
+ */
+function collectPhrasingRuns(target: HTMLElement): Node[][] {
   const runs: Node[][] = [];
-  let currentRun: Node[] = [];
-  for (const child of [...target.childNodes]) {
-    if (isPhrasingNode(child)) {
-      currentRun.push(child);
-    } else {
+  const walk = (container: Node): void => {
+    let currentRun: Node[] = [];
+    const flush = (): void => {
       if (currentRun.length > 0) {
         runs.push(currentRun);
         currentRun = [];
       }
+    };
+    for (const child of [...container.childNodes]) {
+      if (isPhrasingNode(child)) {
+        currentRun.push(child);
+      } else {
+        flush();
+        if (
+          child.nodeType === 1 &&
+          FORMAT_BLOCK_TAGS.has((child as Element).tagName) &&
+          hasBlockChild(child as Element)
+        ) {
+          walk(child);
+        }
+      }
     }
-  }
-  if (currentRun.length > 0) {
-    runs.push(currentRun);
-  }
+    flush();
+  };
+  walk(target);
   return runs;
 }
 
-/** Wrap each recorded run in a fresh {@code tag} element (DOM moves only). */
+/**
+ * Wrap each recorded run in a fresh {@code tag} element in the run's own
+ * parent (DOM moves only) — a wrapper-interior run wraps inside its DIV/
+ * BLOCKQUOTE wrapper, not at the region root.
+ */
 function wrapPhrasingRuns(
   target: HTMLElement,
   doc: Document,
@@ -1208,15 +1231,28 @@ function wrapPhrasingRuns(
   }
   for (const run of runs) {
     const wrapper = doc.createElement(tag);
-    // Insert before moving the run: appendChild detaches each node from the
-    // region, so the first-run anchor must be consumed while it still sits
+    // Insert before moving the run: appendChild detaches each node from its
+    // parent, so the first-run anchor must be consumed while it still sits
     // there.
-    target.insertBefore(wrapper, run[0]);
+    const parent = run[0].parentNode ?? target;
+    parent.insertBefore(wrapper, run[0]);
     for (const node of run) {
       wrapper.appendChild(node);
     }
   }
   return true;
+}
+
+/** Runs a selection touches; a null range means the whole region. */
+function intersectingPhrasingRuns(
+  range: Range | null,
+  runs: Node[][],
+): Node[][] {
+  return range == null
+    ? runs
+    : runs.filter((run) =>
+        run.some((node) => rangeIntersectsNode(range, node)),
+      );
 }
 
 /**
@@ -1233,11 +1269,7 @@ function wrapIntersectingPhrasingRuns(
   range: Range | null,
   runs: Node[][],
 ): boolean {
-  const picked =
-    range == null
-      ? runs
-      : runs.filter((run) => run.some((node) => rangeIntersectsNode(range, node)));
-  return wrapPhrasingRuns(target, doc, tag, picked);
+  return wrapPhrasingRuns(target, doc, tag, intersectingPhrasingRuns(range, runs));
 }
 
 /**
@@ -1350,7 +1382,7 @@ export function setRichBlockFormat(
   const range = captureRichSelection(target);
   const points = recordSelectionPoints(range);
   const blocks = affectedFormatBlocks(target, range);
-  const phrasingRuns = topLevelPhrasingRuns(target);
+  const phrasingRuns = collectPhrasingRuns(target);
   let changed = false;
   for (const block of blocks) {
     const held = retagBlock(doc, block, tag);
@@ -1383,9 +1415,9 @@ export function setRichBlockFormat(
   return true;
 }
 
-/** Nearest blockquote wrapping (or being) a block, inside the region. */
-function quoteAncestorOf(target: HTMLElement, block: Element): Element | null {
-  let el: Element | null = block;
+/** Nearest blockquote wrapping (or being) a node, inside the region. */
+function quoteAncestorOf(target: HTMLElement, node: Node): Element | null {
+  let el: Element | null = hostElementOf(node);
   while (el != null && el !== target) {
     if (el.tagName === "BLOCKQUOTE") {
       return el;
@@ -1397,45 +1429,56 @@ function quoteAncestorOf(target: HTMLElement, block: Element): Element | null {
 
 /**
  * Toggle a blockquote around the block(s) touched by the selection/caret
- * (#9665). When every affected block already sits in a blockquote, that
- * quote unwraps (its blocks take its place); otherwise each unquoted block
- * gains a blockquote wrapper, so a heading inside the quote keeps its
- * format. With no selection the outermost format blocks form the set, and
- * bare inline content wraps as one quoted run. DOM moves only, sanitized
- * in place (#9619). Returns whether anything changed.
+ * (#9665). When every affected block — and every bare phrasing run the
+ * selection touches — already sits in a blockquote, that quote unwraps
+ * (its blocks take its place); otherwise each unquoted block/run gains a
+ * blockquote wrapper, so a heading inside the quote keeps its format and
+ * a select-all over mixed quoted+bare content quotes the bare remainder
+ * instead of unquoting the quoted part (Erlang round-3 BLOCK). With no
+ * selection the outermost format blocks form the set, and bare inline
+ * content wraps as one quoted run. DOM moves only, sanitized in place
+ * (#9619). Returns whether anything changed.
  */
 export function toggleRichBlockquote(target: HTMLElement): boolean {
   const doc = target.ownerDocument;
   const range = captureRichSelection(target);
   const points = recordSelectionPoints(range);
   const blocks = affectedFormatBlocks(target, range);
-  const phrasingRuns = topLevelPhrasingRuns(target);
+  const touchedRuns = intersectingPhrasingRuns(range, collectPhrasingRuns(target));
+  const blockQuotes = blocks.map((block) => quoteAncestorOf(target, block));
+  const runQuotes = touchedRuns.map((run) => quoteAncestorOf(target, run[0]));
   let changed = false;
-  if (blocks.length > 0) {
-    const quotes = blocks.map((block) => quoteAncestorOf(target, block));
-    if (quotes.every((quote) => quote != null)) {
-      for (const quote of new Set(quotes as Element[])) {
-        unwrapElement(quote);
-        changed = true;
+  const everyTouchedQuoted =
+    (blocks.length > 0 || touchedRuns.length > 0) &&
+    blockQuotes.every((quote) => quote != null) &&
+    runQuotes.every((quote) => quote != null);
+  if (everyTouchedQuoted) {
+    const quotes = new Set<Element>();
+    for (const quote of [...blockQuotes, ...runQuotes]) {
+      if (quote != null) {
+        quotes.add(quote);
       }
-    } else {
-      for (const [index, block] of blocks.entries()) {
-        if (quotes[index] != null) {
-          continue;
-        }
-        const quote = doc.createElement("blockquote");
-        block.replaceWith(quote);
-        quote.appendChild(block);
-        changed = true;
-      }
-      // Bare runs the selection touches quote alongside the blocks
-      // (#9665 review round 2, same omission as the format command).
-      changed =
-        wrapIntersectingPhrasingRuns(target, doc, "blockquote", range, phrasingRuns) ||
-        changed;
+    }
+    for (const quote of quotes) {
+      unwrapElement(quote);
+      changed = true;
     }
   } else {
-    changed = wrapIntersectingPhrasingRuns(target, doc, "blockquote", range, phrasingRuns);
+    for (const [index, block] of blocks.entries()) {
+      if (blockQuotes[index] != null) {
+        continue;
+      }
+      const quote = doc.createElement("blockquote");
+      block.replaceWith(quote);
+      quote.appendChild(block);
+      changed = true;
+    }
+    // Unquoted bare runs the selection touches quote alongside the blocks
+    // (already-quoted runs stay put — never nested quotes).
+    const unquotedRuns = touchedRuns.filter(
+      (_, index) => runQuotes[index] == null,
+    );
+    changed = wrapPhrasingRuns(target, doc, "blockquote", unquotedRuns) || changed;
   }
   if (!changed) {
     return false;
@@ -1450,11 +1493,15 @@ export function toggleRichBlockquote(target: HTMLElement): boolean {
  * intersects (a collapsed caret inside a link counts) unwrap in place,
  * keeping their children and any inline formatting on the text. With no
  * selection every anchor in the region unwraps, mirroring the whole-region
- * fallback of {@link applyRichLink}. Returns false when there is no anchor
- * to remove, leaving the markup untouched.
+ * fallback of {@link applyRichLink}. The selection is recorded and restored
+ * around the unwrap like the sibling block commands, so the caret stays
+ * with its text instead of collapsing to the region (Erlang round-3 BLOCK).
+ * Returns false when there is no anchor to remove, leaving the markup
+ * untouched.
  */
 export function removeRichLink(target: HTMLElement): boolean {
   const range = captureRichSelection(target);
+  const points = recordSelectionPoints(range);
   const anchors = [...target.querySelectorAll("a")].filter(
     (anchor) => range == null || rangeIntersectsNode(range, anchor),
   );
@@ -1467,6 +1514,7 @@ export function removeRichLink(target: HTMLElement): boolean {
     }
   }
   sanitizeRichDom(target);
+  restoreSnapshotSelection(target, points);
   return true;
 }
 
