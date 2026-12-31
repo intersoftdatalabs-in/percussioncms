@@ -21,8 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import jakarta.ws.rs.WebApplicationException;
+import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class ExplorerListColumnsResourceTest {
 
@@ -94,6 +96,76 @@ class ExplorerListColumnsResourceTest {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.saveColumns(null));
     assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void resetClearsCustomOverlayAndReturnsEmptyColumns() {
+    ExplorerListColumnsResource resource = resource("Admin");
+    resource.saveColumns(new ExplorerListColumns("//Sites/Demo", List.of("sys_title", "sys_workflow")));
+
+    ExplorerListColumns reset = resource.resetColumns("//Sites/Demo");
+
+    assertEquals("//Sites/Demo", reset.getFolderPath());
+    assertTrue(reset.getColumns().isEmpty());
+    assertTrue(resource.getColumns("//Sites/Demo").getColumns().isEmpty());
+  }
+
+  @Test
+  void resetWhenNothingSavedIsIdempotent200() {
+    ExplorerListColumnsResource resource = resource("Admin");
+    ExplorerListColumns reset = resource.resetColumns("//Sites/Demo");
+    assertEquals("//Sites/Demo", reset.getFolderPath());
+    assertTrue(reset.getColumns().isEmpty());
+  }
+
+  @Test
+  void resetDoesNotClearOtherUsersOverlay() {
+    ExplorerListColumnStore store = new ExplorerListColumnStore();
+    ExplorerListColumnsResource admin = new ExplorerListColumnsResource(store, () -> "Admin");
+    admin.saveColumns(new ExplorerListColumns("//Sites/Demo", List.of("sys_title", "sys_workflow")));
+    ExplorerListColumnsResource other = new ExplorerListColumnsResource(store, () -> "Editor");
+    other.saveColumns(new ExplorerListColumns("//Sites/Demo", List.of("sys_title", "sys_statename")));
+
+    admin.resetColumns("//Sites/Demo");
+
+    assertTrue(admin.getColumns("//Sites/Demo").getColumns().isEmpty());
+    assertEquals(
+        List.of("sys_title", "sys_statename"), other.getColumns("//Sites/Demo").getColumns());
+  }
+
+  @Test
+  void resetTraversalPathIs400() {
+    ExplorerListColumnsResource resource = resource("Admin");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.resetColumns("//Sites/../etc"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void resetMissingUserIs403() {
+    ExplorerListColumnsResource resource = resource("  ");
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.resetColumns("//Sites/Demo"));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  void savedColumnsSurviveRestartAndResetPersists(@TempDir Path tempDir) {
+    Path file = tempDir.resolve("explorer-list-columns.json");
+    ExplorerListColumnsResource before =
+        new ExplorerListColumnsResource(new ExplorerListColumnStore(file), () -> "Admin");
+    before.saveColumns(new ExplorerListColumns("//Sites/Demo", List.of("sys_title", "sys_workflow")));
+
+    // Re-instantiated store + resource over the same file = server restart seam (#9712).
+    ExplorerListColumnsResource afterRestart =
+        new ExplorerListColumnsResource(new ExplorerListColumnStore(file), () -> "Admin");
+    assertEquals(
+        List.of("sys_title", "sys_workflow"), afterRestart.getColumns("//Sites/Demo").getColumns());
+
+    afterRestart.resetColumns("//Sites/Demo");
+    ExplorerListColumnsResource afterReset =
+        new ExplorerListColumnsResource(new ExplorerListColumnStore(file), () -> "Admin");
+    assertTrue(afterReset.getColumns("//Sites/Demo").getColumns().isEmpty());
   }
 
   private static ExplorerListColumnsResource resource(String user) {

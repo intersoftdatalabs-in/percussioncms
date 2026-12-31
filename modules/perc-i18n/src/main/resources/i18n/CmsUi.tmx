@@ -32210,6 +32210,15 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Could not save list columns">
       <tuv xml:lang="en-us"><seg>Could not save list columns</seg></tuv>
     <tuv xml:lang="lou"><seg>Could pa sové list columns</seg></tuv><tuv xml:lang="de"><seg>Listenspalten konnten nicht gespeichert werden</seg></tuv><tuv xml:lang="es"><seg>No se pudieron guardar las columnas de la lista</seg></tuv><tuv xml:lang="fr"><seg>Impossible d'enregistrer les colonnes de la liste</seg></tuv><tuv xml:lang="it"><seg>Impossibile salvare le colonne dell'elenco</seg></tuv><tuv xml:lang="nl"><seg>Kan lijstkolommen niet opslaan</seg></tuv><tuv xml:lang="pt"><seg>Não foi possível salvar as colunas da lista</seg></tuv><tuv xml:lang="sv"><seg>Det gick inte att spara listkolumner</seg></tuv><tuv xml:lang="nb"><seg>Kunne ikke lagre listekolonner</seg></tuv><tuv xml:lang="pl"><seg>Nie można zapisać kolumn listy</seg></tuv><tuv xml:lang="tr"><seg>Liste sütunları kaydedilemedi</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Reset to default">
+      <tuv xml:lang="en-us"><seg>Reset to default</seg></tuv>
+    <tuv xml:lang="lou"><seg>Réinitializé nan défò</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Reset your custom columns for this folder to the default columns?">
+      <tuv xml:lang="en-us"><seg>Reset your custom columns for this folder to the default columns?</seg></tuv>
+    <tuv xml:lang="lou"><seg>Réinitializé kolòn pèsonalizé ou yo pou dosye sa-a nan kolòn défò yo?</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Could not reset list columns">
+      <tuv xml:lang="en-us"><seg>Could not reset list columns</seg></tuv>
+    <tuv xml:lang="lou"><seg>Pa t kapab réinitializé kolòn lis yo</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Server actions">
       <tuv xml:lang="en-us"><seg>Server actions</seg></tuv>
     <tuv xml:lang="lou"><seg>Sèrvé aksyon</seg></tuv><tuv xml:lang="de"><seg>Serveraktionen</seg></tuv><tuv xml:lang="es"><seg>Acciones del servidor</seg></tuv><tuv xml:lang="fr"><seg>Actions du serveur</seg></tuv><tuv xml:lang="it"><seg>Azioni del server</seg></tuv><tuv xml:lang="nl"><seg>Serveracties</seg></tuv><tuv xml:lang="pt"><seg>Ações do servidor</seg></tuv><tuv xml:lang="sv"><seg>Serveråtgärder</seg></tuv><tuv xml:lang="nb"><seg>Serverhandlinger</seg></tuv><tuv xml:lang="pl"><seg>Działania serwera</seg></tuv><tuv xml:lang="tr"><seg>Sunucu eylemleri</seg></tuv></tu>

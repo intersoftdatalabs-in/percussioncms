@@ -19,7 +19,7 @@ package com.percussion.rest.explorer;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Session column overlay for one Explorer folder list (#4722). */
+/** Durable per-user column overlay for one Explorer folder list (#4722, #9712). */
 public class ExplorerListColumns {
 
   private String folderPath;

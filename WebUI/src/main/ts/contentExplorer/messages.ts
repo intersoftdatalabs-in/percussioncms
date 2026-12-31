@@ -915,6 +915,16 @@ export const EXPLORER_MSG = {
   LIST_COLUMNS_NEED_FOLDER: "perc.ui.explorer@Select a folder before changing columns (HTTP 400)",
   LIST_COLUMNS_SAVE_ERROR: "perc.ui.explorer@Could not save list columns",
   /**
+   * Reset-to-default for the durable per-user column overlay (#9712,
+   * parent #4530). The reset button appears only while custom columns
+   * are active; activating it asks for in-app confirmation before the
+   * DELETE clears the overlay and the default columns reload.
+   */
+  LIST_COLUMNS_RESET: "perc.ui.explorer@Reset to default",
+  LIST_COLUMNS_RESET_CONFIRM:
+    "perc.ui.explorer@Reset your custom columns for this folder to the default columns?",
+  LIST_COLUMNS_RESET_ERROR: "perc.ui.explorer@Could not reset list columns",
+  /**
    * Session column-order controls (#8115, parent #4530). The ordered
    * selected-columns list renders the draft in save order with
    * accessible move-up / move-down buttons per column; Apply persists
