@@ -45,6 +45,8 @@ import com.percussion.rest.scim.ScimTokenPrincipal;
 import com.percussion.rest.scim.ScimUser;
 import com.percussion.role.data.PSRole;
 import com.percussion.role.service.impl.PSRoleService;
+import com.percussion.services.auth.ratelimit.IPSAuthRateLimiter;
+import com.percussion.services.auth.ratelimit.impl.PSAuthRateLimiter;
 import com.percussion.share.data.PSStringWrapper;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.user.data.PSRoleList;
@@ -59,6 +61,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -68,6 +71,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -444,6 +450,140 @@ class ScimProvisioningAdaptorTest {
         assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer revoked-token"))
             .getHttpStatus());
     assertNotNull(adaptor.authenticate("Bearer live-token"));
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Rate limiting (#9708)
+  // -------------------------------------------------------------------------------------------
+
+  private static ScimRequestRateLimiter limiterFor(
+      IPSAuthRateLimiter buckets, Properties props, String ip, Supplier<String> path) {
+    return new ScimRequestRateLimiter(
+        () -> buckets, () -> props, () -> ip, path);
+  }
+
+  @Test
+  void failedAuthFloodFromOneIpIsThrottledWith429AndRetryAfter() {
+    Properties props = new Properties();
+    props.setProperty(ScimRequestRateLimiter.PROP_FAILED_AUTH_PER_IP, "2");
+    IPSAuthRateLimiter buckets = new PSAuthRateLimiter();
+    adaptor.setRequestRateLimiter(
+        limiterFor(buckets, props, "203.0.113.7", () -> "/Rhythmyx/services/scim/v2/Users"));
+
+    assertEquals(
+        401,
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer wrong"))
+            .getHttpStatus());
+    assertEquals(
+        401,
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer good-token-typo"))
+            .getHttpStatus());
+    ScimException throttled =
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer wrong"));
+    assertEquals(429, throttled.getHttpStatus());
+    assertEquals(60L, throttled.getRetryAfterSeconds());
+    assertTrue(throttled.getMessage().contains("failed SCIM authentication"));
+    assertNotNull(throttled.toError().getStatus());
+    assertEquals("429", throttled.toError().getStatus());
+
+    // A different source IP has its own failed-auth budget and still authenticates.
+    adaptor.setRequestRateLimiter(
+        limiterFor(buckets, props, "198.51.100.4", () -> "/Rhythmyx/services/scim/v2/Users"));
+    assertNotNull(adaptor.authenticate("Bearer good-token"));
+  }
+
+  @Test
+  void validTokenRequestsAreThrottledPerTokenWith429() {
+    store.save(
+        new ScimConfigStore.Config(
+            true,
+            List.of(
+                new ScimConfigStore.Token(
+                    "tok-a",
+                    "IdP A",
+                    ScimScopes.ALL,
+                    ScimConfigStore.sha256Hex("token-a"),
+                    "2026-01-01T00:00:00Z",
+                    null,
+                    null),
+                new ScimConfigStore.Token(
+                    "tok-b",
+                    "IdP B",
+                    ScimScopes.ALL,
+                    ScimConfigStore.sha256Hex("token-b"),
+                    "2026-01-01T00:00:00Z",
+                    null,
+                    null))));
+    Properties props = new Properties();
+    props.setProperty(ScimRequestRateLimiter.PROP_REQUESTS_PER_TOKEN, "2");
+    IPSAuthRateLimiter buckets = new PSAuthRateLimiter();
+    adaptor.setRequestRateLimiter(
+        limiterFor(buckets, props, "203.0.113.7", () -> "/Rhythmyx/services/scim/v2/Users"));
+
+    assertNotNull(adaptor.authenticate("Bearer token-a"));
+    assertNotNull(adaptor.authenticate("Bearer token-a"));
+    ScimException throttled =
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer token-a"));
+    assertEquals(429, throttled.getHttpStatus());
+    assertEquals(60L, throttled.getRetryAfterSeconds());
+    assertTrue(throttled.getMessage().contains("rate limit"));
+    // A second bearer token keeps its own throughput budget.
+    assertNotNull(adaptor.authenticate("Bearer token-b"));
+  }
+
+  @Test
+  void bulkRequestsUseStricterPerTokenBudget() {
+    Properties props = new Properties();
+    props.setProperty(ScimRequestRateLimiter.PROP_REQUESTS_PER_TOKEN, "100");
+    props.setProperty(ScimRequestRateLimiter.PROP_BULK_PER_TOKEN, "1");
+    IPSAuthRateLimiter buckets = new PSAuthRateLimiter();
+    AtomicReference<String> path = new AtomicReference<>("/Rhythmyx/services/scim/v2/Bulk");
+    adaptor.setRequestRateLimiter(limiterFor(buckets, props, "203.0.113.7", path::get));
+
+    assertNotNull(adaptor.authenticate("Bearer good-token"));
+    ScimException throttled =
+        assertThrows(ScimException.class, () -> adaptor.authenticate("Bearer good-token"));
+    assertEquals(429, throttled.getHttpStatus());
+    assertEquals(60L, throttled.getRetryAfterSeconds());
+    assertTrue(throttled.getMessage().contains("bulk"));
+
+    // Non-bulk requests with the same token still draw from the general budget.
+    path.set("/Rhythmyx/services/scim/v2/Users");
+    assertNotNull(adaptor.authenticate("Bearer good-token"));
+  }
+
+  @Test
+  void authenticateLoadsScimConfigOncePerRequest() throws Exception {
+    CountingStore counting = new CountingStore(() -> tempDir.resolve("scim-config.json"));
+    counting.save(
+        new ScimConfigStore.Config(
+            true, ScimConfigStore.sha256Hex("good-token"), "2026-01-01T00:00:00Z"));
+    ScimProvisioningAdaptor countingAdaptor =
+        new ScimProvisioningAdaptor(counting, fakeUserService(), fakeRoleService(), bumped::add);
+
+    assertNotNull(countingAdaptor.authenticate("Bearer good-token"));
+    assertEquals(1, counting.loads.get(), "one registry load per authenticated request");
+
+    assertNotNull(countingAdaptor.authenticate("Bearer good-token"));
+    assertEquals(2, counting.loads.get());
+
+    assertThrows(ScimException.class, () -> countingAdaptor.authenticate("Bearer wrong"));
+    assertEquals(3, counting.loads.get(), "failed authentication also loads once");
+  }
+
+  /** Config store wrapper counting every registry snapshot read. */
+  private static final class CountingStore extends ScimConfigStore {
+    private final AtomicInteger loads = new AtomicInteger();
+
+    CountingStore(Supplier<Path> registryFile) {
+      super(registryFile);
+    }
+
+    @Override
+    ScimConfigStore.Config load() {
+      loads.incrementAndGet();
+      return super.load();
+    }
   }
 
   // -------------------------------------------------------------------------------------------

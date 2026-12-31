@@ -372,6 +372,19 @@ final class ConfigurationCatalog {
           def("auth.rateLimit.passwordResetPerAccountPerHour", "Password-reset limit per account per hour",
               "Maximum password-reset requests per account per hour; must be at least 1.",
               "Security", SOURCE_SERVER_PROPERTIES, "integer", "5", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: SCIM rate limits (#9708) ---
+          def("auth.scim.rateLimit.failedAuthPerIpPerMinute", "SCIM failed-auth limit per IP per minute",
+              "Maximum failed SCIM bearer authentication attempts per source IP per minute"
+                  + " (HTTP 429 + Retry-After above threshold); must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "20", false, false, VISIBILITY_ADMIN),
+          def("auth.scim.rateLimit.requestsPerTokenPerMinute", "SCIM request limit per token per minute",
+              "Maximum valid SCIM bearer requests per token per minute"
+                  + " (HTTP 429 + Retry-After above threshold); must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "600", false, false, VISIBILITY_ADMIN),
+          def("auth.scim.rateLimit.bulkPerTokenPerMinute", "SCIM bulk limit per token per minute",
+              "Maximum valid POST /scim/v2/Bulk requests per token per minute"
+                  + " (HTTP 429 + Retry-After above threshold); must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "60", false, false, VISIBILITY_ADMIN),
           // --- server.properties: auth WebAuthn + SSO break-glass override (#9119) ---
           def("auth.webauthn.rpId", "WebAuthn relying party ID",
               "Explicit WebAuthn RP ID; empty derives it from the public base URL or the request host.",
@@ -1039,6 +1052,14 @@ final class ConfigurationCatalog {
               NumericRule.min(1, AT_LEAST_ONE_RULE)),
           Map.entry(
               "auth.rateLimit.passwordResetPerIpPerHour", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.scim.rateLimit.failedAuthPerIpPerMinute",
+              NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.scim.rateLimit.requestsPerTokenPerMinute",
+              NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.scim.rateLimit.bulkPerTokenPerMinute", NumericRule.min(1, AT_LEAST_ONE_RULE)),
           // 1..128 (password minimum length)
           Map.entry(
               "auth.password.minLength",

@@ -63,7 +63,7 @@ import tools.jackson.databind.node.ObjectNode;
  * expiry-less previous token outright, so migrating one would silently upgrade a dead grace
  * credential into a permanent full-scope token (fail-open).
  */
-final class ScimConfigStore {
+class ScimConfigStore {
 
   private static final Logger log = LogManager.getLogger(ScimConfigStore.class);
 
@@ -508,7 +508,18 @@ final class ScimConfigStore {
     if (plaintextToken == null || plaintextToken.isBlank() || now == null) {
       return null;
     }
-    Config config = load();
+    return authenticate(load(), plaintextToken, now);
+  }
+
+  /**
+   * Resolve the named token matching {@code plaintextToken} against an already-loaded {@code
+   * config} snapshot (no second registry read), or {@code null} when the candidate does not match
+   * any stored unexpired token.
+   */
+  Token authenticate(Config config, String plaintextToken, Instant now) {
+    if (config == null || plaintextToken == null || plaintextToken.isBlank() || now == null) {
+      return null;
+    }
     byte[] candidate = sha256(plaintextToken);
     Token matched = null;
     for (Token token : config.tokens()) {
@@ -518,6 +529,96 @@ final class ScimConfigStore {
       }
     }
     return matched;
+  }
+
+  /**
+   * Single-snapshot request authentication (#9708): resolves the matching token against one
+   * loaded registry snapshot, requires provisioning to be enabled with at least one configured
+   * token, and persists the throttled {@code lastUsedAt} bookkeeping. File-backed registries
+   * persist under the shared per-file lock; DB-backed registries (#9772) persist through {@link
+   * #markUsedDb} optimistic-locking semantics so the update reaches the shared database and is
+   * visible on every cluster node (never a node-local JSON file). A last-used write failure is
+   * logged at debug and never fails the authenticated request.
+   *
+   * @return the matched token, or {@code null} when provisioning is disabled/unconfigured or no
+   *     token matches
+   */
+  Token authenticateForRequest(String plaintextToken, Instant now) {
+    if (plaintextToken == null || plaintextToken.isBlank() || now == null) {
+      return null;
+    }
+    if (dbStore != null) {
+      return authenticateForRequestDb(plaintextToken, now);
+    }
+    Path file = registryFile.get();
+    synchronized (lockFor(file)) {
+      Config config = load();
+      if (!config.enabled() || config.tokens().isEmpty()) {
+        return null;
+      }
+      Token matched = authenticate(config, plaintextToken, now);
+      if (matched == null) {
+        return null;
+      }
+      Config updated = withLastUsed(config, matched.id(), now);
+      if (updated != null) {
+        try {
+          saveLocked(file, updated);
+        } catch (RuntimeException e) {
+          log.debug("Unable to record SCIM token last-used timestamp: {}", e.getMessage());
+        }
+      }
+      return matched;
+    }
+  }
+
+  /**
+   * DB-backed {@code authenticateForRequest}: the loaded snapshot alone decides authentication,
+   * and {@code withLastUsed} on that snapshot is the throttle pre-check, so the common
+   * (throttled) request performs no write. When a write is due, {@link #markUsedDb} re-reads the
+   * token by id under optimistic locking (a concurrent revocation on another node is never
+   * resurrected) and persists {@code lastUsedAt} to the shared database.
+   */
+  private Token authenticateForRequestDb(String plaintextToken, Instant now) {
+    Config config = load();
+    if (!config.enabled() || config.tokens().isEmpty()) {
+      return null;
+    }
+    Token matched = authenticate(config, plaintextToken, now);
+    if (matched == null) {
+      return null;
+    }
+    if (withLastUsed(config, matched.id(), now) != null) {
+      try {
+        markUsedDb(matched.id(), now);
+      } catch (RuntimeException e) {
+        log.debug("Unable to record SCIM token last-used timestamp: {}", e.getMessage());
+      }
+    }
+    return matched;
+  }
+
+  /**
+   * Copy of {@code config} with the token's {@code lastUsedAt} set to {@code now}, or {@code null}
+   * when the token is absent or its last-used timestamp is already inside the write throttle
+   * window.
+   */
+  private static Config withLastUsed(Config config, String tokenId, Instant now) {
+    List<Token> tokens = new ArrayList<>(config.tokens());
+    for (int i = 0; i < tokens.size(); i++) {
+      Token token = tokens.get(i);
+      if (!tokenId.equals(token.id())) {
+        continue;
+      }
+      Instant previous = parseInstantOrNull(token.lastUsedAt());
+      if (previous != null
+          && !now.isAfter(previous.plusSeconds(LAST_USED_THROTTLE_SECONDS))) {
+        return null;
+      }
+      tokens.set(i, token.withLastUsedAt(now.toString()));
+      return new Config(config.enabled(), tokens);
+    }
+    return null;
   }
 
   /**
@@ -537,25 +638,9 @@ final class ScimConfigStore {
     }
     Path file = registryFile.get();
     synchronized (lockFor(file)) {
-      Config config = load();
-      List<Token> tokens = new ArrayList<>(config.tokens());
-      boolean changed = false;
-      for (int i = 0; i < tokens.size(); i++) {
-        Token token = tokens.get(i);
-        if (!tokenId.equals(token.id())) {
-          continue;
-        }
-        Instant previous = parseInstantOrNull(token.lastUsedAt());
-        if (previous != null
-            && !now.isAfter(previous.plusSeconds(LAST_USED_THROTTLE_SECONDS))) {
-          return;
-        }
-        tokens.set(i, token.withLastUsedAt(now.toString()));
-        changed = true;
-        break;
-      }
-      if (changed) {
-        save(new Config(config.enabled(), tokens));
+      Config updated = withLastUsed(load(), tokenId, now);
+      if (updated != null) {
+        saveLocked(file, updated);
       }
     }
   }

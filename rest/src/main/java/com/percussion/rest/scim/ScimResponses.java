@@ -47,6 +47,9 @@ final class ScimResponses {
     if (e.getHttpStatus() == 401) {
       builder.header("WWW-Authenticate", "Bearer");
     }
+    if (e.getHttpStatus() == 429 && e.getRetryAfterSeconds() > 0) {
+      builder.header("Retry-After", Long.toString(e.getRetryAfterSeconds()));
+    }
     return builder.build();
   }
 

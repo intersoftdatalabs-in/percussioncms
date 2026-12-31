@@ -68,11 +68,31 @@ public class ScimUsersResourceTest {
 
     assertEquals(401, response.getStatus());
     assertEquals("Bearer", response.getHeaderString("WWW-Authenticate"));
+    assertNull(response.getHeaderString("Retry-After"));
     Object entity = response.getEntity();
     assertTrue(entity instanceof ScimError);
     ScimError error = (ScimError) entity;
     assertEquals("401", error.getStatus());
     assertEquals(ScimError.SCHEMA, error.getSchemas().get(0));
+  }
+
+  @Test
+  public void rateLimitedReturnsScim429WithRetryAfter() {
+    doThrow(ScimException.rateLimited(60, "Too many failed SCIM authentication attempts"))
+        .when(adaptor)
+        .authenticate("Bearer tok");
+
+    Response response = resource.listUsers("Bearer tok", null, 1, 100, null, null, null, null);
+
+    assertEquals(429, response.getStatus());
+    assertEquals("60", response.getHeaderString("Retry-After"));
+    Object entity = response.getEntity();
+    assertTrue(entity instanceof ScimError);
+    ScimError error = (ScimError) entity;
+    assertEquals("429", error.getStatus());
+    assertEquals(ScimError.SCHEMA, error.getSchemas().get(0));
+    assertEquals("Too many failed SCIM authentication attempts", error.getDetail());
+    verify(adaptor).authenticate("Bearer tok");
   }
 
   @Test

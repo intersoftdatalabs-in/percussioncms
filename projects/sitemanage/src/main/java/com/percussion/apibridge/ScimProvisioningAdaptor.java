@@ -78,7 +78,11 @@ import org.springframework.context.annotation.Lazy;
  * SCIM user id is the CMS user name; a SCIM group is a CMS role (id/displayName = role name,
  * members = role user names). Authentication is the Admin-issued bearer token (SHA-256 hashed at
  * rest in {@link ScimConfigStore}, constant-time compared); disabled or unconfigured provisioning
- * rejects every request with SCIM 401.
+ * rejects every request with SCIM 401. A request loads the token registry once
+ * ({@link ScimConfigStore#authenticateForRequest(String, Instant)}) and {@link
+ * ScimRequestRateLimiter} enforces the per-IP failed-auth and per-token request budgets
+ * ({@code server.properties} {@code auth.scim.rateLimit.*}), answering HTTP 429 with a {@code
+ * Retry-After} header when a budget is exhausted (#9708).
  *
  * <p>Deactivation ({@code active=false} on create/replace/patch) and deletion bump the target
  * user's {@code SESSION_VERSION} via {@link IPSAuthSecurityDao#incrementSessionVersion(String)},
@@ -131,6 +135,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
   private final ScimResourceMetadataStore metadata;
   private final Consumer<String> sessionVersionBumper;
   private final Supplier<Instant> clock;
+  private ScimRequestRateLimiter requestRateLimiter;
 
   @Autowired private IPSUserService userService;
   @Autowired private PSRoleService roleService;
@@ -143,7 +148,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         null,
         null,
         null,
-        null);
+        null,
+        ScimRequestRateLimiter.production());
   }
 
   ScimProvisioningAdaptor(
@@ -156,7 +162,8 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         userService,
         roleService,
         sessionVersionBumper,
-        null);
+        null,
+        ScimRequestRateLimiter.inMemory());
   }
 
   ScimProvisioningAdaptor(
@@ -178,13 +185,15 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         userService,
         roleService,
         sessionVersionBumper,
-        clock);
+        clock,
+        ScimRequestRateLimiter.inMemory());
   }
 
   ScimProvisioningAdaptor(
       ScimConfigStore store, ScimDeactivationStore deactivations,
       ScimResourceMetadataStore metadata, IPSUserService userService, PSRoleService roleService,
-      Consumer<String> sessionVersionBumper, Supplier<Instant> clock) {
+      Consumer<String> sessionVersionBumper, Supplier<Instant> clock,
+      ScimRequestRateLimiter requestRateLimiter) {
     this.store = store != null ? store : ScimConfigStore.production();
     this.deactivations =
         deactivations != null ? deactivations : ScimDeactivationStore.production();
@@ -194,6 +203,14 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
     this.sessionVersionBumper =
         sessionVersionBumper != null ? sessionVersionBumper : ScimProvisioningAdaptor::bumpSessionVersion;
     this.clock = clock != null ? clock : Instant::now;
+    this.requestRateLimiter =
+        requestRateLimiter != null ? requestRateLimiter : ScimRequestRateLimiter.inMemory();
+  }
+
+  /** Replace the SCIM request rate limiter (unit-test seam; production uses the shared bean). */
+  void setRequestRateLimiter(ScimRequestRateLimiter requestRateLimiter) {
+    this.requestRateLimiter =
+        requestRateLimiter != null ? requestRateLimiter : ScimRequestRateLimiter.inMemory();
   }
 
   /** Derive the deactivation registry beside the SCIM config file (same {@code rxconfig/Scim}). */
@@ -224,24 +241,23 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
 
   @Override
   public ScimTokenPrincipal authenticate(String authorizationHeader) {
-    ScimConfigStore.Config config = store.load();
-    if (!config.enabled() || config.tokens().isEmpty()) {
-      throw ScimException.unauthenticated();
-    }
     Matcher matcher =
         authorizationHeader == null ? null : BEARER_RE.matcher(authorizationHeader.trim());
     if (matcher == null || !matcher.matches()) {
+      requestRateLimiter.recordFailedAuth();
       throw ScimException.unauthenticated();
     }
     Instant now = clock.get();
-    // Named-token lookup (#9366): expired/revoked/unknown tokens fail here with the same
+    // Named-token lookup (#9366) and last-used bookkeeping share one registry snapshot (#9708):
+    // expired/revoked/unknown tokens and disabled provisioning fail here with the same
     // peer-consistent 401. Comparison is constant-time over the stored SHA-256 hashes inside
     // ScimConfigStore; the token is never logged.
-    ScimConfigStore.Token token = store.authenticate(matcher.group(1), now);
+    ScimConfigStore.Token token = store.authenticateForRequest(matcher.group(1), now);
     if (token == null) {
+      requestRateLimiter.recordFailedAuth();
       throw ScimException.unauthenticated();
     }
-    recordTokenUseQuietly(token.id(), now);
+    requestRateLimiter.checkTokenRequest(token.id());
     return new ScimTokenPrincipal(token.id(), token.name(), token.scopes());
   }
 
@@ -263,18 +279,6 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
             + " requiredScope="
             + requiredScope);
     throw ScimException.forbiddenScope(requiredScope);
-  }
-
-  /**
-   * Persist last-used metadata after a successful authentication. Failure to write bookkeeping is
-   * logged at debug and never turns an authenticated request into an error.
-   */
-  private void recordTokenUseQuietly(String tokenId, Instant now) {
-    try {
-      store.markUsed(tokenId, now);
-    } catch (RuntimeException e) {
-      log.debug("Unable to record SCIM token last-used timestamp: {}", e.getMessage());
-    }
   }
 
   // ---------------------------------------------------------------------------------------------

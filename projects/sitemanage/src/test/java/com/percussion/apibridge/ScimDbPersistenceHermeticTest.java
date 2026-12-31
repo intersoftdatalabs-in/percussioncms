@@ -128,6 +128,40 @@ class ScimDbPersistenceHermeticTest extends PSHermeticH2SpringTestSupport {
     assertTrue(new ScimConfigStore(newNode()).load().tokens().isEmpty());
   }
 
+  /**
+   * {@code authenticateForRequest} (#9708) in DB mode must persist {@code lastUsedAt} through the
+   * shared database store (visible on another node), never to a node-local JSON registry file
+   * that no other node reads. Regression for the #9776 rebase onto the DB-backed store (#9772).
+   */
+  @Test
+  void authenticateForRequestPersistsLastUsedAcrossNodesInDbMode() {
+    ScimConfigStore nodeA = new ScimConfigStore(newNode());
+    ScimConfigStore nodeB = new ScimConfigStore(newNode());
+
+    nodeA.update(current -> configWithToken("tok-1", "secret-token-value"));
+
+    ScimConfigStore.Token matched = nodeA.authenticateForRequest("secret-token-value", NOW);
+    assertNotNull(matched);
+    assertEquals("tok-1", matched.id());
+    assertEquals(NOW.toString(), nodeB.load().tokens().get(0).lastUsedAt());
+
+    // Throttled repeat authentication succeeds without rewriting the timestamp.
+    assertNotNull(nodeA.authenticateForRequest("secret-token-value", NOW.plusSeconds(5)));
+    assertEquals(NOW.toString(), nodeB.load().tokens().get(0).lastUsedAt());
+
+    // Failed authentication writes nothing.
+    assertNull(nodeA.authenticateForRequest("not-the-token", NOW.plusSeconds(3600)));
+    assertEquals(NOW.toString(), nodeB.load().tokens().get(0).lastUsedAt());
+
+    // A fresh store instance (another node / restart) authenticates against the same DB-backed
+    // registry and its later last-used write is again visible cross-node.
+    assertNotNull(
+        new ScimConfigStore(newNode())
+            .authenticateForRequest("secret-token-value", NOW.plusSeconds(3600)));
+    assertEquals(
+        NOW.plusSeconds(3600).toString(), nodeB.load().tokens().get(0).lastUsedAt());
+  }
+
   @Test
   void deactivationWrittenOnNodeAIsVisibleThroughNodeBAdminAdaptor() {
     ScimDeactivationStore nodeADeactivations = new ScimDeactivationStore(newNode());
