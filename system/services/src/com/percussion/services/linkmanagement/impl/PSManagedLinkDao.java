@@ -128,7 +128,13 @@ public class PSManagedLinkDao implements IPSManagedLinkDao
         Session session = getSession();
         try
         {
-            session.remove(link);
+            // The caller commonly supplies an entity loaded in an earlier transaction;
+            // remove the managed instance for its id rather than the detached copy.
+            PSManagedLink managed = findManagedLink(session, link);
+            if (managed != null)
+            {
+                session.remove(managed);
+            }
         }
         catch (HibernateException e)
         {
@@ -151,8 +157,16 @@ public class PSManagedLinkDao implements IPSManagedLinkDao
         {
             for (PSManagedLink link : links)
             {
+                if (link == null)
+                {
+                    continue;
+                }
                 log.debug("Deleting managed link with id: " + link.getLinkId());
-                session.remove(link);
+                PSManagedLink managed = findManagedLink(session, link);
+                if (managed != null)
+                {
+                    session.remove(managed);
+                }
             }
         }
         catch (HibernateException e)
@@ -164,6 +178,22 @@ public class PSManagedLinkDao implements IPSManagedLinkDao
         {
             session.flush();
         }
+    }
+
+    /**
+     * Resolve the persistence-context instance for the supplied link id.
+     *
+     * @param session the current session, assumed not <code>null</code>.
+     * @param link the supplied link, assumed not <code>null</code>.
+     * @return the managed link, or <code>null</code> when the link is transient or already gone.
+     */
+    private PSManagedLink findManagedLink(Session session, PSManagedLink link)
+    {
+        if (link.getLinkId() == -1)
+        {
+            return null;
+        }
+        return session.get(PSManagedLink.class, link.getLinkId());
     }
 
     @Transactional(readOnly=false,propagation=Propagation.REQUIRES_NEW)
