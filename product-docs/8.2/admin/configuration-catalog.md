@@ -262,7 +262,11 @@ In the detail panel, set **New value** and choose **Save**:
   **Escape** aborts with no request). On confirm, every key in the file whose
   value actually changes gets its live value refreshed, is flagged *Pending
   restart* when restart-required, and is audit-logged (`ROLLBACK`, masked
-  values) — not only the requested key. Concurrent writes to the same source
+  values) — not only the requested key. The catalog reloads after a confirmed
+  rollback, so sibling rows — and an affected entry whose editor is open —
+  show the restored values immediately, with no manual refresh needed; a stale
+  editor therefore cannot resurrect a reverted sibling value on Save.
+  Concurrent writes to the same source
   file are serialized with a per-file lock, so simultaneous Admin edits
   cannot interleave and clobber each other.
 - **Reset to default** (#9481) restores the key's shipped catalog default in

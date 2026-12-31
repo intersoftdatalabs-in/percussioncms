@@ -1249,6 +1249,12 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-edit-input")).toHaveValue(initial, {
       timeout: 20_000,
     });
+    // The catalog row reloads with the restored value too (#9702): no manual
+    // Refresh click must be needed for the table to stop showing the
+    // pre-rollback value a stale Save could resurrect.
+    await expect(page.getByTestId("config-current-responseCloseDelay")).toContainText(initial, {
+      timeout: 20_000,
+    });
   });
 
   test("Admin sees schema-driven enum selects and bounded number editors with constraint metadata (#9397)", async ({

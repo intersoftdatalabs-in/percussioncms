@@ -1307,6 +1307,24 @@ export const ConfigurationCatalogSection: React.FC = () => {
         inspectedKey,
         pending.backupId,
       );
+      // File-wide restore (#9702): the server reverts every key in the source
+      // file, not just the requested one, so the single returned entry cannot
+      // reconcile the catalog. Reload the rows with the latest applied filters
+      // (peer pattern: bulk-reset apply / import apply) so sibling rows show
+      // the restored values and modified/pending state, then reconcile the
+      // detail that is open now.
+      const affectedKeys = new Set<string>();
+      for (const row of pending.diff.rows) {
+        if (row.key) {
+          affectedKeys.add(row.key);
+        }
+      }
+      affectedKeys.add(inspectedKey);
+      if (updated.key) {
+        affectedKeys.add(updated.key);
+      }
+      await load({ ...appliedCatalogFilters.current });
+      void loadFacets();
       // #9172: same stale-completion guard as save — catalog row always
       // updates; detail/editor/history only for the still-current inspection.
       if (inspectionGen.current === gen) {
@@ -1325,6 +1343,28 @@ export const ConfigurationCatalogSection: React.FC = () => {
         }
       } else {
         applyUpdatedEntryToCatalog(updated);
+        // A sibling detail opened while the rollback was in flight holds a
+        // pre-rollback snapshot: when its key was restored, refetch it and
+        // reset its editor so Save cannot resurrect the pre-rollback value
+        // (peer pattern: bulk-reset open-detail refresh, #9655). A sibling
+        // whose key was not restored keeps its editor state exactly (#9172).
+        const refreshKey = selectedKeyRef.current;
+        if (refreshKey && refreshKey !== inspectedKey && affectedKeys.has(refreshKey)) {
+          const refreshGen = inspectionGen.current;
+          try {
+            const refreshed = await getConfigurationCatalogEntry(refreshKey);
+            if (inspectionGen.current === refreshGen) {
+              applyUpdatedEntry(refreshed);
+              if (historyOpen) {
+                void loadHistoryFor(refreshed.key ?? refreshKey);
+              }
+            }
+          } catch (err) {
+            if (!isSessionRedirectError(err) && inspectionGen.current === refreshGen) {
+              handleEditFailure(err);
+            }
+          }
+        }
       }
     } catch (err) {
       if (inspectionGen.current === gen) {
@@ -1344,6 +1384,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
     handleEditFailure,
     historyOpen,
     loadHistoryFor,
+    load,
+    loadFacets,
   ]);
 
   // Cancel/Escape (#9702): zero API writes — the preview fetch was read-only.

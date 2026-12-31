@@ -817,6 +817,154 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
   });
 
+  it("file-wide rollback refreshes sibling catalog rows without a manual reload (#9702)", async () => {
+    const siblingStale = { ...CONSOLE_COLUMNS, currentValue: "115", modifiedFromDefault: true };
+    const siblingRestored = { ...CONSOLE_COLUMNS, currentValue: "110", modifiedFromDefault: false };
+    const portRestored = { ...PORT, currentValue: "9992", modifiedFromDefault: true };
+    // Initial browse shows the pre-rollback sibling value; the post-rollback
+    // reload must surface the restored sibling row on its own.
+    mockedList
+      .mockResolvedValueOnce([PORT, siblingStale])
+      .mockResolvedValue([portRestored, siblingRestored]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedRollback.mockResolvedValue({ ...portRestored, pendingRestart: true });
+    mockedRollbackDiff.mockResolvedValue({
+      key: "bindPort",
+      sourceFile: "server.properties",
+      backupId: ROLLBACK_DIFF_BACKUP_ID,
+      timestamp: "2026-01-01T00:00:00Z",
+      changedCount: 2,
+      siblingChangedCount: 1,
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "8080",
+          backupValue: "9992",
+          secret: false,
+          restartRequired: true,
+        },
+        {
+          key: "consoleColumns",
+          sourceFile: "server.properties",
+          currentValue: "115",
+          backupValue: "110",
+          secret: false,
+          restartRequired: false,
+        },
+      ],
+    });
+    render(<ConfigurationCatalogSection />);
+    expect(await screen.findByTestId("config-row-consoleColumns")).toBeDefined();
+    expect(screen.getByTestId("config-current-consoleColumns").textContent?.trim()).toBe("115");
+
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-rollback-button"));
+    await confirmRollbackDialog();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
+    );
+    // Sibling row reflects the restored value immediately (no Refresh click).
+    await waitFor(() =>
+      expect(screen.getByTestId("config-current-consoleColumns").textContent?.trim()).toBe("110"),
+    );
+    expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9992");
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("9992");
+    expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
+  });
+
+  it("rollback refreshes a stale sibling editor opened during the rollback (#9702)", async () => {
+    const siblingStale = { ...CONSOLE_COLUMNS, currentValue: "115", modifiedFromDefault: true };
+    const siblingRestored = { ...CONSOLE_COLUMNS, currentValue: "110", modifiedFromDefault: false };
+    const portRestored = { ...PORT, currentValue: "9992", modifiedFromDefault: true };
+    const pendingRollback = deferred<
+      Awaited<ReturnType<typeof configApi.rollbackConfigurationCatalogEntry>>
+    >();
+    mockedList
+      .mockResolvedValueOnce([PORT, siblingStale])
+      .mockResolvedValue([portRestored, siblingRestored]);
+    // bindPort inspect, then the sibling inspect during the rollback flight
+    // (pre-rollback snapshot), then the post-rollback refetch (restored).
+    mockedGet
+      .mockResolvedValueOnce(PORT)
+      .mockResolvedValueOnce(siblingStale)
+      .mockResolvedValue(siblingRestored);
+    mockedRollback.mockImplementation(() => pendingRollback.promise);
+    mockedUpdate.mockResolvedValue(siblingRestored);
+    mockedRollbackDiff.mockResolvedValue({
+      key: "bindPort",
+      sourceFile: "server.properties",
+      backupId: ROLLBACK_DIFF_BACKUP_ID,
+      timestamp: "2026-01-01T00:00:00Z",
+      changedCount: 2,
+      siblingChangedCount: 1,
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "8080",
+          backupValue: "9992",
+          secret: false,
+          restartRequired: true,
+        },
+        {
+          key: "consoleColumns",
+          sourceFile: "server.properties",
+          currentValue: "115",
+          backupValue: "110",
+          secret: false,
+          restartRequired: false,
+        },
+      ],
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-rollback-button"));
+    await confirmRollbackDialog();
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+
+    // Inspect the sibling while the rollback is still in flight: its editor
+    // holds the pre-rollback snapshot, and a stale edit is typed into it.
+    fireEvent.click(screen.getByTestId("config-inspect-consoleColumns"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("115"),
+    );
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "120" } });
+
+    await act(async () => {
+      pendingRollback.resolve({ ...portRestored, pendingRestart: true });
+    });
+
+    // The open sibling editor is reconciled to the restored value; the stale
+    // typed value cannot survive into a Save.
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("110"),
+    );
+    await waitFor(() =>
+      expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("110"),
+    );
+    expect(screen.getByTestId("config-detail-current").textContent).not.toContain("115");
+    expect(screen.getByTestId("config-current-consoleColumns").textContent?.trim()).toBe("110");
+    expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9992");
+    await waitFor(() =>
+      expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
+    expect(mockedUpdate).toHaveBeenCalledWith("consoleColumns", "110");
+    expect(mockedUpdate).not.toHaveBeenCalledWith("consoleColumns", "120");
+  });
+
   it("Escape cancels the rollback confirmation with zero writes and keeps the detail (#9702)", async () => {
     mockedList.mockResolvedValue([PORT]);
     mockedGet.mockResolvedValue(PORT);
