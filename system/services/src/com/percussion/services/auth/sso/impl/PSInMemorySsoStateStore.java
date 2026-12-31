@@ -255,7 +255,7 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
     }
     for (Map.Entry<String, SessionRegistration> entry : sessionRegistrations.entrySet()) {
       SessionRegistration row = entry.getValue();
-      if (!user.equals(row.userName()) || row.expiresAtEpochMs() <= nowMs) {
+      if (!user.equalsIgnoreCase(row.userName()) || row.expiresAtEpochMs() <= nowMs) {
         continue;
       }
       matches.add(
@@ -281,7 +281,7 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
     Iterator<Map.Entry<String, SessionRegistration>> it = sessionRegistrations.entrySet().iterator();
     while (it.hasNext()) {
       SessionRegistration row = it.next().getValue();
-      if (user.equals(row.userName())) {
+      if (user.equalsIgnoreCase(row.userName())) {
         removed.add(row);
         it.remove();
       }

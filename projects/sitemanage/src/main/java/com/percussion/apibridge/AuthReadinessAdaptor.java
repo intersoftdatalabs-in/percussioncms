@@ -807,8 +807,12 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   }
 
   @Override
-  @Transactional
   public MfaActionResult revokeAllAdminUserSsoSessions(String userName) {
+    // Deliberately NOT @Transactional (#9657 Codex round-2 P1): each shared-store step commits
+    // before this node's local session monitors are acquired. Holding the registration-deletion
+    // row locks across terminateLocalSsoSessions would invert lock order against a concurrent
+    // OIDC/SAML callback that holds its session monitor while writing a registration row, which
+    // could stall both requests until a database timeout.
     requireAdmin();
     PSUser targetUser = requireTargetUser(userName);
     String cleanTarget = targetUser.getName();
@@ -831,7 +835,9 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     // pending MFA/passkey login transactions (shared PSX_AUTH_LOGIN_TX state, so a challenge
     // already in progress on another node cannot complete afterwards), then the SESSION_VERSION
     // bump that ends every remaining session on its next request everywhere, then this node's
-    // local SSO sessions immediately.
+    // local SSO sessions immediately. Each shared-store step is its own committed transaction
+    // (see the method note), so no database row lock is held while local session monitors are
+    // acquired.
     int removed = store.removeSessionRegistrationsByUser(cleanTarget, System.currentTimeMillis());
     int pendingCancelled = cancelPendingLoginTx(cleanTarget);
     authSecurityDao.incrementSessionVersion(cleanTarget);

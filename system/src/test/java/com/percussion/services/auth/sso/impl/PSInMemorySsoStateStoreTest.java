@@ -458,4 +458,17 @@ class PSInMemorySsoStateStoreTest {
         store.recordAccountSessionRevocation("erin", NOW + 1_000L, NOW + 61_000L));
     assertTrue(store.isAccountSessionRevoked(SAML, "erin", NOW, NOW + 2_000L));
   }
+
+  @Test
+  void sessionInspectionAndRemovalMatchUserNamesCaseInsensitively() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    store.recordSessionRegistration(
+        "reg-case", OIDC, "corp", "sub-case", "sid-case", "CaseUser", NOW, expiry);
+
+    assertEquals(1, store.findSessionRegistrationsByUser("caseuser", NOW + 1_000L).size());
+    assertEquals(1, store.findSessionRegistrationsByUser(" CASEUSER ", NOW + 1_000L).size());
+    assertEquals(1, store.removeSessionRegistrationsByUser("CASEUSER", NOW + 2_000L));
+    assertTrue(store.findSessionRegistrationsByUser("CaseUser", NOW + 3_000L).isEmpty());
+  }
 }

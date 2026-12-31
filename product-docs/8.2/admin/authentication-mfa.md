@@ -1842,15 +1842,18 @@ Safety properties:
 - **No self-targeting, no system accounts:** administrators cannot force sign-out their own
   account through this endpoint, and system service accounts are refused (both HTTP `400`) —
   their sessions are not interactive SSO sessions.
-- **Everywhere, immediately:** registrations are removed from the shared store on every node,
-  subject-scoped revocation tombstones block sign-ins that were already in flight on any node,
-  this node's registered OIDC/SAML sessions are terminated at once, and the `SESSION_VERSION`
-  bump ends every remaining session (SSO or not) at its next request. The user can sign in
-  again normally afterwards.
+- **Everywhere, immediately:** registrations are removed from the shared store on every node
+  (user-name matching is case-insensitive, so IdP-supplied casing cannot hide a session),
+  subject-scoped and account-scoped revocation tombstones block sign-ins that were already in
+  flight on any node — including a handshake that had no registration row yet — every pending
+  MFA/passkey login transaction for the target user is cancelled in the shared database, this
+  node's registered OIDC/SAML sessions are terminated at once, and the `SESSION_VERSION` bump
+  ends every remaining session (SSO or not) at its next request. The user can sign in again
+  normally afterwards.
 - **Audited:** every successful force sign-out writes a structured `PSSystemAuditLogger` SSO
   audit event (`SSO-2012`, `SESSIONS_REVOKED`) with the acting administrator as `actor`, the
   target user as `target`, and counts only in the detail
-  (`registrationsRemoved=<n> localSessionsTerminated=<n>`).
+  (`registrationsRemoved=<n> localSessionsTerminated=<n> pendingLoginTxCancelled=<n>`).
 
 ## Related
 

@@ -259,9 +259,11 @@ public interface IPSSsoStateStore {
 
   /**
    * Finds the live (unexpired as of {@code nowMs}) session registrations recorded for one CMS user
-   * (#9657), oldest first, for admin session inspection. Matching is exact on the trimmed user
-   * name recorded at sign-in (callers pass the canonical account name). Expired rows are excluded
-   * but not deleted. A blank user name yields an empty list.
+   * (#9657), oldest first, for admin session inspection. Matching is case-insensitive on the
+   * trimmed user name (the registries capture the IdP-supplied casing verbatim while the CMS
+   * account name is canonical, so both sides are compared ignoring case, mirroring the local
+   * terminators). Expired rows are excluded but not deleted. A blank user name yields an empty
+   * list.
    *
    * @return metadata-only summaries (possibly empty, never {@code null})
    */
@@ -269,7 +271,9 @@ public interface IPSSsoStateStore {
 
   /**
    * Removes every session registration recorded for one CMS user (#9657) — the shared-store half
-   * of an administrator force sign-out — and returns how many rows were removed. For each removed
+   * of an administrator force sign-out — matching the trimmed user name case-insensitively (IdP
+   * casing can differ from the canonical account name), and returns how many rows were removed.
+   * For each removed
    * row that recorded a subject hash, a subject-only revocation tombstone is recorded as of {@code
    * nowMs} (see {@link #recordSessionRevocation}) so an in-flight sign-in started before the
    * forced sign-out cannot complete on any node afterwards, while a fresh sign-in started after

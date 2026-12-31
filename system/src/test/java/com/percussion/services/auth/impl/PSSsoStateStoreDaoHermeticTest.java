@@ -505,4 +505,25 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
     assertFalse(nodeA.isAccountSessionRevoked(
         IPSSsoStateStore.SessionProtocol.OIDC, "  ", NOW, forcedAt + 1));
   }
+
+  @Test
+  public void sessionInspectionAndRemovalMatchUserNamesCaseInsensitively() {
+    PSSsoStateStoreDao nodeA = newNode();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    String reg = "reg-case-" + UUID.randomUUID();
+    nodeA.recordSessionRegistration(
+        reg,
+        IPSSsoStateStore.SessionProtocol.OIDC,
+        "corp",
+        "sub-case",
+        "sid-case",
+        "CaseUser9657",
+        NOW,
+        expiry);
+
+    assertEquals(1, nodeA.findSessionRegistrationsByUser("caseuser9657", NOW + 1_000L).size());
+    assertEquals(1, nodeA.findSessionRegistrationsByUser(" CASEUSER9657 ", NOW + 1_000L).size());
+    assertEquals(1, nodeA.removeSessionRegistrationsByUser("CASEUSER9657", NOW + 2_000L));
+    assertTrue(newNode().findSessionRegistrationsByUser("CaseUser9657", NOW + 3_000L).isEmpty());
+  }
 }

@@ -32,6 +32,7 @@ import jakarta.persistence.PersistenceContext;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -421,10 +422,10 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
           List<PSSsoSessionRegistration> rows =
               entityManager
                   .createQuery(
-                      "SELECT r FROM PSSsoSessionRegistration r WHERE r.userName = :user"
+                      "SELECT r FROM PSSsoSessionRegistration r WHERE LOWER(r.userName) = :user"
                           + " AND r.expiresAt > :now ORDER BY r.createdAt ASC",
                       PSSsoSessionRegistration.class)
-                  .setParameter("user", user)
+                  .setParameter("user", user.toLowerCase(Locale.ROOT))
                   .setParameter("now", new Date(nowMs))
                   .getResultList();
           List<SessionRegistrationSummary> matches = new ArrayList<>();
@@ -458,9 +459,9 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
               List<PSSsoSessionRegistration> rows =
                   entityManager
                       .createQuery(
-                          "SELECT r FROM PSSsoSessionRegistration r WHERE r.userName = :user",
+                          "SELECT r FROM PSSsoSessionRegistration r WHERE LOWER(r.userName) = :user",
                           PSSsoSessionRegistration.class)
-                      .setParameter("user", user)
+                      .setParameter("user", user.toLowerCase(Locale.ROOT))
                       .getResultList();
               // Subject-only tombstone per removed row (#9657): blocks in-flight sign-ins for
               // the same subject that started before now on every node, reusing the stored
