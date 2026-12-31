@@ -245,6 +245,122 @@ describe("AssemblyCompareHost", () => {
     expect(right.getAttribute("src")).toContain("sys_revision=2");
   });
 
+  it("sizes both rendered preview panes identically with the viewport preset (#9710)", async () => {
+    renderHost("?contentId=42&mode=compare&rev1=1&rev2=2", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare: vi.fn((id, template, rev1, rev2) =>
+        Promise.resolve(comparePayload(rev1, rev2)),
+      ),
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-fields")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("assembly-compare-tab-rendered"));
+    const bar = screen.getByTestId("assembly-compare-viewport-bar");
+    expect(bar.querySelectorAll('[role="radio"]').length).toBe(4);
+    const left = screen.getByTestId("assembly-compare-frame-left");
+    const right = screen.getByTestId("assembly-compare-frame-right");
+    // Desktop preset by default: 1280x800 on both frames.
+    expect(left.getAttribute("data-viewport-width")).toBe("1280");
+    expect(right.getAttribute("data-viewport-width")).toBe("1280");
+    expect(left.getAttribute("data-viewport-height")).toBe("800");
+    expect((left as HTMLIFrameElement).style.width).toBe("1280px");
+
+    fireEvent.click(screen.getByTestId("assembly-compare-viewport-tablet"));
+    expect(screen.getByTestId("assembly-compare-viewport-tablet").getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(left.getAttribute("data-viewport-width")).toBe("768");
+    expect(right.getAttribute("data-viewport-width")).toBe("768");
+    expect(left.getAttribute("data-viewport-height")).toBe("1024");
+
+    fireEvent.click(screen.getByTestId("assembly-compare-viewport-mobile"));
+    expect(left.getAttribute("data-viewport-width")).toBe("375");
+    expect(right.getAttribute("data-viewport-width")).toBe("375");
+    expect(left.getAttribute("data-viewport-height")).toBe("812");
+
+    fireEvent.click(screen.getByTestId("assembly-compare-viewport-custom"));
+    const input = screen.getByTestId("assembly-compare-viewport-custom-width");
+    fireEvent.change(input, { target: { value: "900" } });
+    expect(left.getAttribute("data-viewport-width")).toBe("900");
+    expect(right.getAttribute("data-viewport-width")).toBe("900");
+    expect(left.getAttribute("data-viewport-height")).toBe("");
+
+    // An invalid custom width keeps the last valid frame width and alerts.
+    fireEvent.change(input, { target: { value: "12" } });
+    expect(screen.getByTestId("assembly-compare-viewport-invalid")).toBeTruthy();
+    expect(left.getAttribute("data-viewport-width")).toBe("900");
+    expect(right.getAttribute("data-viewport-width")).toBe("900");
+    expect(screen.getByTestId("assembly-compare-rendered-frames").getAttribute("data-viewport-width")).toBe(
+      "900",
+    );
+  });
+
+  it("renders inline token diff safely and toggles back to raw strings (#9710)", async () => {
+    const payload = comparePayload(1, 2);
+    payload.fields = [
+      {
+        name: "sys_title",
+        label: "sys_title",
+        leftValue: "Title <b>one</b>",
+        rightValue: "Title <img src=x onerror=alert(1)> two",
+        changed: true,
+      },
+      {
+        name: "body",
+        label: "body",
+        leftValue: "same",
+        rightValue: "same",
+        changed: false,
+      },
+    ];
+    renderHost("?contentId=42&mode=compare&rev1=1&rev2=2", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2])),
+      loadCompare: vi.fn(() => Promise.resolve(payload)),
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-fields")).toBeTruthy();
+    });
+    const left = screen.getByTestId("assembly-compare-field-sys_title-left");
+    const right = screen.getByTestId("assembly-compare-field-sys_title-right");
+    expect(left.getAttribute("data-diff-mode")).toBe("diff");
+    expect(left.querySelectorAll("del").length).toBeGreaterThan(0);
+    expect(right.querySelectorAll("ins").length).toBeGreaterThan(0);
+    // Markup in the field value stays inert text: no injected elements.
+    expect(left.querySelector("b")).toBeNull();
+    expect(right.querySelector("img")).toBeNull();
+    expect(left.textContent).toBe("Title <b>one</b>");
+    expect(right.textContent).toBe("Title <img src=x onerror=alert(1)> two");
+    // Unchanged rows stay raw even in diff mode.
+    expect(screen.getByTestId("assembly-compare-field-body-left").getAttribute("data-diff-mode")).toBe(
+      "raw",
+    );
+    expect(screen.getByTestId("assembly-compare-field-body-left").querySelectorAll("del").length).toBe(
+      0,
+    );
+
+    fireEvent.click(screen.getByTestId("assembly-compare-value-mode-raw"));
+    expect(screen.getByTestId("assembly-compare-field-sys_title-left").getAttribute("data-diff-mode")).toBe(
+      "raw",
+    );
+    expect(screen.getByTestId("assembly-compare-field-sys_title-left").querySelectorAll("del").length).toBe(
+      0,
+    );
+    expect(screen.getByTestId("assembly-compare-field-sys_title-right").querySelectorAll("ins").length).toBe(
+      0,
+    );
+    expect(screen.getByTestId("assembly-compare-field-sys_title-right").textContent).toBe(
+      "Title <img src=x onerror=alert(1)> two",
+    );
+
+    fireEvent.click(screen.getByTestId("assembly-compare-value-mode-diff"));
+    expect(screen.getByTestId("assembly-compare-field-sys_title-right").querySelectorAll("ins").length).toBeGreaterThan(
+      0,
+    );
+  });
+
   it("keeps a compare failure in the view instead of showing a diff", async () => {
     renderHost("?contentId=42&mode=compare", {
       loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),

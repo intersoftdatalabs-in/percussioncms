@@ -28,6 +28,10 @@
  * Assembly Compare view, the view renders field and slot differences from
  * {@code GET /services/assembly/revision-compare}, and neither the retired
  * {@code compare.jsp} nor the Data Flow compare app is requested.</p>
+ *
+ * <p>#9710 (parent #8960) adds the Fields-tab inline token diff / Raw
+ * toggle (XSS-safe text segments) and the Rendered-tab responsive viewport
+ * switcher (Desktop/Tablet/Mobile/Custom sizing both preview panes).</p>
  */
 
 const { test, expect } = require("@playwright/test");
@@ -365,6 +369,100 @@ test.describe("React Assembly Compare (#8117)", () => {
       await expect(
         popup.locator('[data-testid="assembly-compare-frame-right"]'),
       ).toHaveAttribute("src", /sys_revision=2/, { timeout: 10_000 });
+      expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
+    "fields tab shows inline token diff and toggles to raw strings (#9710)",
+    { tag: ["@assembly-compare", "@assembly"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err));
+      });
+      await stubExplorerWithCompare(page);
+
+      const popup = await openCompareFromExplorer(page);
+      popup.on("pageerror", (err) => {
+        pageErrors.push(String(err));
+      });
+      const left = popup.locator(
+        '[data-testid="assembly-compare-field-sys_title-left"]',
+      );
+      const right = popup.locator(
+        '[data-testid="assembly-compare-field-sys_title-right"]',
+      );
+      await expect(left).toHaveAttribute("data-diff-mode", "diff");
+      await expect(left.locator('del[data-diff="removed"]')).toHaveText("Old");
+      await expect(right.locator('ins[data-diff="added"]')).toHaveText("New");
+      await expect(left).toHaveText("Old title");
+      await expect(right).toHaveText("New title");
+
+      await popup.locator('[data-testid="assembly-compare-value-mode-raw"]').click();
+      await expect(left).toHaveAttribute("data-diff-mode", "raw");
+      await expect(left.locator("del")).toHaveCount(0);
+      await expect(right.locator("ins")).toHaveCount(0);
+      await expect(left).toHaveText("Old title");
+      await expect(right).toHaveText("New title");
+
+      await popup.locator('[data-testid="assembly-compare-value-mode-diff"]').click();
+      await expect(left.locator('del[data-diff="removed"]')).toHaveText("Old");
+      await expect(right.locator('ins[data-diff="added"]')).toHaveText("New");
+      expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+
+  test(
+    "rendered tab viewport presets size both preview panes identically (#9710)",
+    { tag: ["@assembly-compare", "@assembly"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => {
+        pageErrors.push(String(err));
+      });
+      await stubExplorerWithCompare(page);
+
+      const popup = await openCompareFromExplorer(page);
+      popup.on("pageerror", (err) => {
+        pageErrors.push(String(err));
+      });
+      await popup.locator('[data-testid="assembly-compare-tab-rendered"]').click();
+      const left = popup.locator('[data-testid="assembly-compare-frame-left"]');
+      const right = popup.locator('[data-testid="assembly-compare-frame-right"]');
+      await expect(left).toHaveAttribute("data-viewport-width", "1280");
+      await expect(right).toHaveAttribute("data-viewport-width", "1280");
+
+      await popup.locator('[data-testid="assembly-compare-viewport-tablet"]').click();
+      await expect(left).toHaveAttribute("data-viewport-width", "768");
+      await expect(right).toHaveAttribute("data-viewport-width", "768");
+      await expect(left).toHaveAttribute("data-viewport-height", "1024");
+
+      await popup.locator('[data-testid="assembly-compare-viewport-mobile"]').click();
+      await expect(left).toHaveAttribute("data-viewport-width", "375");
+      await expect(right).toHaveAttribute("data-viewport-width", "375");
+
+      await popup.locator('[data-testid="assembly-compare-viewport-custom"]').click();
+      const custom = popup.locator(
+        '[data-testid="assembly-compare-viewport-custom-width"]',
+      );
+      await custom.fill("900");
+      await expect(left).toHaveAttribute("data-viewport-width", "900");
+      await expect(right).toHaveAttribute("data-viewport-width", "900");
+      const leftStyle = await left.getAttribute("style");
+      const rightStyle = await right.getAttribute("style");
+      expect(leftStyle).toContain("width: 900px");
+      expect(rightStyle).toContain("width: 900px");
+
+      await custom.fill("12");
+      await expect(
+        popup.locator('[data-testid="assembly-compare-viewport-invalid"]'),
+      ).toBeVisible();
+      await expect(left).toHaveAttribute("data-viewport-width", "900");
+
+      await popup.screenshot({
+        path: "test-results/live-proof-9710-compare-viewport-diff.png",
+      });
       expect(pageErrors, `uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
     },
   );

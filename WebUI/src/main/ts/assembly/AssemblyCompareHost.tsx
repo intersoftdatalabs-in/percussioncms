@@ -25,7 +25,7 @@
  * {@code cm/app/compare.jsp} htmldiff window.</p>
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
   fetchAssemblyRevisionCompare,
@@ -49,10 +49,19 @@ import {
   type AssemblyTemplateOption,
 } from "./AssemblyHost";
 import { parsePositiveInt } from "./assemblyHostUrl";
+import { DESIGN_MSG } from "../design/messages";
+import {
+  VIEWPORT_PRESETS,
+  VIEWPORT_PRESET_IDS,
+  resolveViewportPreset,
+  type ViewportPresetId,
+} from "../visualCanvas/viewportPresets";
+import { diffInlineTokens, type InlineDiffSegment } from "./inlineTokenDiff";
 import styles from "./AssemblyCompareHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
 
 type CompareTab = "fields" | "slots" | "rendered";
+type FieldValueMode = "diff" | "raw";
 
 export interface AssemblyCompareHostProps {
   loadCompare?: typeof fetchAssemblyRevisionCompare;
@@ -316,6 +325,77 @@ function RevisionBadgeList({
   );
 }
 
+const VIEWPORT_LABEL_KEYS: Record<ViewportPresetId, string> = {
+  desktop: DESIGN_MSG.LAYOUT_VIEWPORT_DESKTOP,
+  tablet: DESIGN_MSG.LAYOUT_VIEWPORT_TABLET,
+  mobile: DESIGN_MSG.LAYOUT_VIEWPORT_MOBILE,
+  custom: DESIGN_MSG.LAYOUT_VIEWPORT_CUSTOM,
+};
+
+/**
+ * Render one side of a changed field value. Segments are emitted as React
+ * text nodes inside {@code del}/{@code ins}/{@code span} elements — never via
+ * {@code dangerouslySetInnerHTML} — so field values containing HTML or script
+ * markup stay inert text (#9710).
+ */
+function FieldValueCell({
+  value,
+  segments,
+  mode,
+  side,
+  testId,
+}: {
+  value: string;
+  segments: readonly InlineDiffSegment[] | null;
+  mode: FieldValueMode;
+  side: "left" | "right";
+  testId: string;
+}): React.ReactElement {
+  if (value === "") {
+    return (
+      <span data-testid={testId} data-diff-mode={mode}>
+        {fieldCellValue(value)}
+      </span>
+    );
+  }
+  if (segments == null) {
+    return (
+      <span data-testid={testId} data-diff-mode="raw">
+        {value}
+      </span>
+    );
+  }
+  return (
+    <span data-testid={testId} data-diff-mode="diff">
+      {segments.map((segment, index) => {
+        if (segment.kind === "removed") {
+          return (
+            <del
+              key={`${side}-${index}`}
+              className={styles.tokenRemoved}
+              data-diff="removed"
+            >
+              {segment.text}
+            </del>
+          );
+        }
+        if (segment.kind === "added") {
+          return (
+            <ins
+              key={`${side}-${index}`}
+              className={styles.tokenAdded}
+              data-diff="added"
+            >
+              {segment.text}
+            </ins>
+          );
+        }
+        return <React.Fragment key={`${side}-${index}`}>{segment.text}</React.Fragment>;
+      })}
+    </span>
+  );
+}
+
 interface SlotListProps {
   side: "left" | "right";
   items: AssemblyCompareItem[];
@@ -455,10 +535,16 @@ function CompareFrame({
   href,
   title,
   testId,
+  width,
+  height,
+  viewportId,
 }: {
   href: string | null;
   title: string;
   testId: string;
+  width: number;
+  height: number | undefined;
+  viewportId: ViewportPresetId;
 }): React.ReactElement {
   if (href == null) {
     return (
@@ -468,12 +554,27 @@ function CompareFrame({
     );
   }
   return (
-    <iframe
-      className={styles.previewFrame}
-      data-testid={testId}
-      title={title}
-      src={href}
-    />
+    <div
+      className={styles.frameScroll}
+      data-testid={`${testId}-scroll`}
+      data-viewport={viewportId}
+      data-viewport-width={String(width)}
+    >
+      <iframe
+        className={styles.previewFrame}
+        data-testid={testId}
+        data-viewport={viewportId}
+        data-viewport-width={String(width)}
+        data-viewport-height={height != null ? String(height) : ""}
+        style={{
+          width: `${width}px`,
+          maxWidth: "none",
+          ...(height != null ? { height: `${height}px` } : {}),
+        }}
+        title={title}
+        src={href}
+      />
+    </div>
   );
 }
 
@@ -503,6 +604,15 @@ export function AssemblyCompareHost({
   const [compare, setCompare] = useState<AssemblyRevisionCompare | null>(null);
   const [tab, setTab] = useState<CompareTab>("fields");
   const [changedOnly, setChangedOnly] = useState(false);
+  const [valueMode, setValueMode] = useState<FieldValueMode>("diff");
+  /**
+   * Rendered-tab responsive viewport (#9710): preset widths from the shared
+   * {@code visualCanvas/viewportPresets} catalog (Desktop by default) size
+   * both compare iframes identically. An invalid custom width keeps the last
+   * valid frame width and surfaces the cataloged invalid-width notice.
+   */
+  const [viewportId, setViewportId] = useState<ViewportPresetId>("desktop");
+  const [customWidth, setCustomWidth] = useState("");
   const [loading, setLoading] = useState<boolean>(contentId != null);
   const [errorKey, setErrorKey] = useState<string | null>(
     contentId == null ? ASSEMBLY_MSG.MISSING_ITEM : null,
@@ -658,6 +768,21 @@ export function AssemblyCompareHost({
     const rows = compare?.fields ?? [];
     return changedOnly ? rows.filter((row) => row.changed) : rows;
   }, [compare, changedOnly]);
+
+  const resolvedViewport = useMemo(
+    () => resolveViewportPreset(viewportId, customWidth),
+    [viewportId, customWidth],
+  );
+  // The ref only advances on a valid resolution, mirroring AssemblyHost.
+  const lastValidWidthRef = useRef<number>(VIEWPORT_PRESETS.desktop.width);
+  useEffect(() => {
+    if (resolvedViewport != null) {
+      lastValidWidthRef.current = resolvedViewport.width;
+    }
+  }, [resolvedViewport]);
+  const frameWidth = resolvedViewport?.width ?? lastValidWidthRef.current;
+  const frameHeight = resolvedViewport?.height;
+  const viewportInvalid = viewportId === "custom" && resolvedViewport == null;
 
   const leftHref = resolveComparePreviewHref(compare?.leftPreviewUrl ?? "");
   const rightHref = resolveComparePreviewHref(compare?.rightPreviewUrl ?? "");
@@ -839,16 +964,49 @@ export function AssemblyCompareHost({
       ) : null}
 
       {compare != null && tab === "fields" ? (
-        <section className={styles.panel} data-testid="assembly-compare-fields">
-          <label className={styles.checkbox}>
-            <input
-              type="checkbox"
-              data-testid="assembly-compare-changed-only"
-              checked={changedOnly}
-              onChange={(e) => setChangedOnly(e.target.checked)}
-            />
-            <span>{message(ASSEMBLY_MSG.COMPARE_CHANGED_ONLY)}</span>
-          </label>
+        <section
+          className={styles.panel}
+          data-testid="assembly-compare-fields"
+          data-value-mode={valueMode}
+        >
+          <div className={styles.fieldsToolbar}>
+            <label className={styles.checkbox}>
+              <input
+                type="checkbox"
+                data-testid="assembly-compare-changed-only"
+                checked={changedOnly}
+                onChange={(e) => setChangedOnly(e.target.checked)}
+              />
+              <span>{message(ASSEMBLY_MSG.COMPARE_CHANGED_ONLY)}</span>
+            </label>
+            <div
+              className={styles.valueMode}
+              role="radiogroup"
+              aria-label={message(ASSEMBLY_MSG.COMPARE_VALUE_MODE)}
+              data-testid="assembly-compare-value-mode"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={valueMode === "diff"}
+                className={styles.valueModeBtn}
+                data-testid="assembly-compare-value-mode-diff"
+                onClick={() => setValueMode("diff")}
+              >
+                {message(ASSEMBLY_MSG.COMPARE_VALUE_DIFF)}
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={valueMode === "raw"}
+                className={styles.valueModeBtn}
+                data-testid="assembly-compare-value-mode-raw"
+                onClick={() => setValueMode("raw")}
+              >
+                {message(ASSEMBLY_MSG.COMPARE_VALUE_RAW)}
+              </button>
+            </div>
+          </div>
           {visibleFields.length === 0 ? (
             <div className={styles.status} data-testid="assembly-compare-fields-empty">
               {changedOnly
@@ -891,36 +1049,58 @@ export function AssemblyCompareHost({
                 },
                 { label: " ", scope: "col" },
               ]}
-              rows={visibleFields.map((row) => ({
-                key: row.name,
-                testId: `assembly-compare-field-${row.name}`,
-                dataAttrs: {
-                  "data-changed": row.changed ? "true" : "false",
-                },
-                className: row.changed ? styles.changedRow : undefined,
-                cells: [
-                  {
-                    content: row.label || row.name,
-                    header: true,
-                    scope: "row",
-                    title: row.name,
+              rows={visibleFields.map((row) => {
+                const inlineDiff =
+                  row.changed && valueMode === "diff"
+                    ? diffInlineTokens(row.leftValue, row.rightValue)
+                    : null;
+                return {
+                  key: row.name,
+                  testId: `assembly-compare-field-${row.name}`,
+                  dataAttrs: {
+                    "data-changed": row.changed ? "true" : "false",
                   },
-                  {
-                    content: fieldCellValue(row.leftValue),
-                    title: `${message(ASSEMBLY_MSG.COMPARE_REV1)} ${compare.rev1}`,
-                  },
-                  {
-                    content: fieldCellValue(row.rightValue),
-                    title: `${message(ASSEMBLY_MSG.COMPARE_REV2)} ${compare.rev2}`,
-                  },
-                  {
-                    content: row.changed
-                      ? message(ASSEMBLY_MSG.COMPARE_CHANGED)
-                      : message(ASSEMBLY_MSG.COMPARE_SAME),
-                    className: styles.statusCell,
-                  },
-                ],
-              }))}
+                  className: row.changed ? styles.changedRow : undefined,
+                  cells: [
+                    {
+                      content: row.label || row.name,
+                      header: true,
+                      scope: "row",
+                      title: row.name,
+                    },
+                    {
+                      content: (
+                        <FieldValueCell
+                          value={row.leftValue}
+                          segments={inlineDiff?.left ?? null}
+                          mode={inlineDiff != null ? "diff" : "raw"}
+                          side="left"
+                          testId={`assembly-compare-field-${row.name}-left`}
+                        />
+                      ),
+                      title: `${message(ASSEMBLY_MSG.COMPARE_REV1)} ${compare.rev1}`,
+                    },
+                    {
+                      content: (
+                        <FieldValueCell
+                          value={row.rightValue}
+                          segments={inlineDiff?.right ?? null}
+                          mode={inlineDiff != null ? "diff" : "raw"}
+                          side="right"
+                          testId={`assembly-compare-field-${row.name}-right`}
+                        />
+                      ),
+                      title: `${message(ASSEMBLY_MSG.COMPARE_REV2)} ${compare.rev2}`,
+                    },
+                    {
+                      content: row.changed
+                        ? message(ASSEMBLY_MSG.COMPARE_CHANGED)
+                        : message(ASSEMBLY_MSG.COMPARE_SAME),
+                      className: styles.statusCell,
+                    },
+                  ],
+                };
+              })}
             />
           )}
         </section>
@@ -948,35 +1128,100 @@ export function AssemblyCompareHost({
 
       {compare != null && tab === "rendered" ? (
         <section className={styles.rendered} data-testid="assembly-compare-rendered">
-          <div className={styles.frameColumn}>
-            <div className={styles.slotColumnLabel}>
-              <span>{`${message(ASSEMBLY_MSG.COMPARE_REV1)} ${compare.rev1}`}</span>
-              <RevisionBadgeList
-                summary={revisions}
-                revId={compare.rev1}
-                testId="assembly-compare-frame-rev1-badge"
-              />
-            </div>
-            <CompareFrame
-              href={leftHref}
-              title={message(ASSEMBLY_MSG.COMPARE_FRAME_LEFT)}
-              testId="assembly-compare-frame-left"
-            />
+          <div
+            className={styles.viewportBar}
+            data-testid="assembly-compare-viewport-bar"
+            role="radiogroup"
+            aria-label={message(DESIGN_MSG.LAYOUT_VIEWPORT)}
+          >
+            <span className={styles.viewportLabel}>
+              {message(DESIGN_MSG.LAYOUT_VIEWPORT)}
+            </span>
+            {VIEWPORT_PRESET_IDS.map((presetId) => {
+              const selected = viewportId === presetId;
+              return (
+                <button
+                  key={presetId}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={styles.viewportBtn}
+                  data-testid={`assembly-compare-viewport-${presetId}`}
+                  data-viewport-id={presetId}
+                  onClick={() => setViewportId(presetId)}
+                >
+                  {message(VIEWPORT_LABEL_KEYS[presetId])}
+                </button>
+              );
+            })}
+            {viewportId === "custom" ? (
+              <span className={styles.viewportCustom}>
+                <label htmlFor="assembly-compare-viewport-custom-width">
+                  {message(DESIGN_MSG.LAYOUT_VIEWPORT_CUSTOM_WIDTH)}
+                </label>
+                <input
+                  id="assembly-compare-viewport-custom-width"
+                  className={styles.viewportCustomInput}
+                  data-testid="assembly-compare-viewport-custom-width"
+                  aria-label={message(DESIGN_MSG.LAYOUT_VIEWPORT_CUSTOM_WIDTH)}
+                  inputMode="numeric"
+                  value={customWidth}
+                  onChange={(event) => setCustomWidth(event.target.value)}
+                />
+              </span>
+            ) : null}
+            {viewportInvalid ? (
+              <span
+                role="alert"
+                className={styles.viewportInvalid}
+                data-testid="assembly-compare-viewport-invalid"
+              >
+                {message(DESIGN_MSG.LAYOUT_VIEWPORT_CUSTOM_WIDTH_INVALID)}
+              </span>
+            ) : null}
           </div>
-          <div className={styles.frameColumn}>
-            <div className={styles.slotColumnLabel}>
-              <span>{`${message(ASSEMBLY_MSG.COMPARE_REV2)} ${compare.rev2}`}</span>
-              <RevisionBadgeList
-                summary={revisions}
-                revId={compare.rev2}
-                testId="assembly-compare-frame-rev2-badge"
+          <div
+            className={styles.renderedFrames}
+            data-testid="assembly-compare-rendered-frames"
+            data-viewport={viewportId}
+            data-viewport-width={String(frameWidth)}
+          >
+            <div className={styles.frameColumn}>
+              <div className={styles.slotColumnLabel}>
+                <span>{`${message(ASSEMBLY_MSG.COMPARE_REV1)} ${compare.rev1}`}</span>
+                <RevisionBadgeList
+                  summary={revisions}
+                  revId={compare.rev1}
+                  testId="assembly-compare-frame-rev1-badge"
+                />
+              </div>
+              <CompareFrame
+                href={leftHref}
+                title={message(ASSEMBLY_MSG.COMPARE_FRAME_LEFT)}
+                testId="assembly-compare-frame-left"
+                width={frameWidth}
+                height={frameHeight}
+                viewportId={viewportId}
               />
             </div>
-            <CompareFrame
-              href={rightHref}
-              title={message(ASSEMBLY_MSG.COMPARE_FRAME_RIGHT)}
-              testId="assembly-compare-frame-right"
-            />
+            <div className={styles.frameColumn}>
+              <div className={styles.slotColumnLabel}>
+                <span>{`${message(ASSEMBLY_MSG.COMPARE_REV2)} ${compare.rev2}`}</span>
+                <RevisionBadgeList
+                  summary={revisions}
+                  revId={compare.rev2}
+                  testId="assembly-compare-frame-rev2-badge"
+                />
+              </div>
+              <CompareFrame
+                href={rightHref}
+                title={message(ASSEMBLY_MSG.COMPARE_FRAME_RIGHT)}
+                testId="assembly-compare-frame-right"
+                width={frameWidth}
+                height={frameHeight}
+                viewportId={viewportId}
+              />
+            </div>
           </div>
         </section>
       ) : null}
