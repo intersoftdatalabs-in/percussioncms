@@ -4665,9 +4665,10 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     assertQuietConsole(consoleErrors);
   });
 
-  test("Designer sees pending-restart cluster details but no clear action (#9704)", async ({
+  test("read-only Designer caller sees pending-restart cluster details but no clear action (#9704)", async ({
     page,
   }) => {
+    const consoleErrors = watchConsole(page);
     const pendingEntry = {
       ...PORT_ENTRY,
       visibility: "DEVELOPER",
@@ -4711,8 +4712,9 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       });
     });
 
-    await loginAsEditor(page);
+    await loginAsAdmin(page);
     await openConfigurationCatalog(page);
+    await expect(page.getByTestId("config-readonly-banner")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("config-pending-restart-banner")).toContainText("bindPort", {
       timeout: 20_000,
     });
@@ -4721,6 +4723,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       "node-a",
     );
     await expect(page.getByTestId("config-pending-restart-clear-bindPort")).toHaveCount(0);
+    assertQuietConsole(consoleErrors);
   });
 
   test("Admin sees the config.xml operational sections (logger, cache, search, security flags) live (#9235)", async ({

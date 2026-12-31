@@ -1656,6 +1656,31 @@ describe("configcatalog api", () => {
     });
     expect(derived.clearedCount).toBe(2);
     expect(derived.clearedKeys).toEqual(["bindPort", "responseCloseDelay"]);
+
+    // CXF/Jackson unwraps single-element lists to scalar values (live wire shape #9704).
+    const single = asConfigurationCatalogPendingRestartClearResult({
+      ConfigurationCatalogPendingRestartClearResult: {
+        clearedKeys: "bindPort",
+        clearedEntries: {
+          key: "bindPort",
+          nodeId: "node-a",
+          changedBy: "adminUser",
+          changedAt: "2026-01-01T10:00:00Z",
+        },
+        clearedCount: 1,
+        remainingCount: 0,
+      },
+    });
+    expect(single.clearedKeys).toEqual(["bindPort"]);
+    expect(single.clearedEntries).toEqual([
+      {
+        key: "bindPort",
+        nodeId: "node-a",
+        changedBy: "adminUser",
+        changedAt: "2026-01-01T10:00:00Z",
+      },
+    ]);
+    expect(single.clearedCount).toBe(1);
     expect(asConfigurationCatalogPendingRestartClearResult(null)).toEqual({
       clearedKeys: [],
       clearedEntries: [],

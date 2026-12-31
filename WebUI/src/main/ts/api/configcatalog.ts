@@ -1873,6 +1873,10 @@ export function asConfigurationCatalogPendingRestartList(
     if (Array.isArray(wrapped)) {
       return asConfigurationCatalogPendingRestartList(wrapped);
     }
+    if (wrapped != null && typeof wrapped === "object") {
+      // CXF/Jackson unwraps a single-element list into a bare object.
+      return asConfigurationCatalogPendingRestartList(wrapped);
+    }
   }
   const single = asConfigurationCatalogPendingRestartEntry(value);
   return single ? [single] : [];
@@ -1889,7 +1893,7 @@ export function asConfigurationCatalogPendingRestartClearResult(
         asRecord(rec.configurationCatalogPendingRestartClearResult))) ??
     rec;
   const clearedEntries = inner
-    ? asConfigurationCatalogPendingRestartList({ entries: inner.clearedEntries })
+    ? asConfigurationCatalogPendingRestartList(inner.clearedEntries)
     : [];
   const rawKeys = inner ? stringList(inner.clearedKeys).filter((k) => k.trim() !== "") : [];
   const clearedKeys =
