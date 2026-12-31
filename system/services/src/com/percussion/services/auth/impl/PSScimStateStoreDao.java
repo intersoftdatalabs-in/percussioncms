@@ -593,6 +593,12 @@ public class PSScimStateStoreDao implements IPSScimStateStore {
       if (key == null) {
         continue;
       }
+      // Two legacy keys that collide after normalization must not fail the whole import on the
+      // composite primary key; the first entry wins, matching first-write semantics elsewhere.
+      if (entityManager.find(PSScimResourceMetadata.class, new PSScimResourceMetadata.PK(resourceType, key))
+          != null) {
+        continue;
+      }
       PSScimResourceMetadata row = new PSScimResourceMetadata();
       row.setResourceType(resourceType);
       row.setResourceName(key);

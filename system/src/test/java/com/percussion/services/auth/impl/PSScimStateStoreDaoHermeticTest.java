@@ -332,6 +332,29 @@ public class PSScimStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppo
   }
 
   @Test
+  public void legacyImportCollapsesDuplicateNormalizedMetadataKeysWithoutRollingBack() {
+    PSScimStateStoreDao dao = newNode();
+    java.util.Map<String, PSScimMetadataEntry> legacyUsers = new java.util.LinkedHashMap<>();
+    legacyUsers.put("Alice", new PSScimMetadataEntry("first", NOW));
+    legacyUsers.put("alice", new PSScimMetadataEntry("second", NOW));
+    PSScimLegacyData legacy =
+        new PSScimLegacyData(
+            new PSScimLegacyConfig(true, List.of(token("legacy", "Legacy", "c".repeat(64), null))),
+            Set.of("carol"),
+            legacyUsers,
+            Map.of());
+
+    // The colliding keys must not fail the import (and roll back config/deactivation/marker).
+    assertTrue(dao.importLegacyIfNeeded(legacy));
+    assertTrue(dao.isLegacyImportRecorded());
+    assertEquals(1, dao.loadConfig().tokens().size());
+    assertTrue(dao.deactivatedUserNames().contains("carol"));
+    PSScimMetadataSnapshot metadata = dao.loadMetadata();
+    assertEquals(1, metadata.users().size());
+    assertEquals("first", metadata.users().get("alice").externalId());
+  }
+
+  @Test
   public void legacyImportSkipsRegistriesWhoseTablesAreNotEmpty() {
     PSScimStateStoreDao dao = newNode();
     // Pre-existing deactivated user: the legacy deactivation import must not duplicate or overwrite.
