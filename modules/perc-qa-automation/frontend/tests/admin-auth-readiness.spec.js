@@ -1312,37 +1312,7 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     });
     page.on("pageerror", (err) => consoleErrors.push(err.message));
 
-    const exportRequests = [];
     await mockReadinessReport(page);
-    await page.route("**/auth/admin/readiness/export**", async (route) => {
-      const url = route.request().url();
-      exportRequests.push(url);
-      if (url.includes("format=csv")) {
-        return route.fulfill({
-          status: 200,
-          contentType: "text/csv",
-          headers: {
-            "Content-Disposition":
-              'attachment; filename="auth-readiness-report.csv"',
-            "Cache-Control": "no-store",
-          },
-          body: "section,item,field,value\r\nreport,,overallStatus,WARN\r\n",
-        });
-      }
-      return route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        headers: {
-          "Content-Disposition":
-            'attachment; filename="auth-readiness-report.json"',
-          "Cache-Control": "no-store",
-        },
-        body: JSON.stringify({
-          schemaVersion: 1,
-          report: { overallStatus: "WARN" },
-        }),
-      });
-    });
 
     await loginAsAdmin(page);
     await openAuthReadinessPanel(page);
@@ -1352,27 +1322,42 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(page.getByTestId("auth-readiness-export-json")).toBeVisible();
     await expect(page.getByTestId("auth-readiness-export-csv")).toBeVisible();
 
-    // CSV download: request carries format=csv and the attachment filename.
+    // CSV download against the live Admin-only endpoint: 200 attachment with
+    // Cache-Control: no-store and the fixed safe filename.
+    const csvResponsePromise = page.waitForResponse((res) =>
+      res.url().includes("/auth/admin/readiness/export?format=csv"),
+    );
     const csvDownloadPromise = page.waitForEvent("download");
     await page.getByTestId("auth-readiness-export-csv").click();
-    const csvDownload = await csvDownloadPromise;
+    const [csvResponse, csvDownload] = await Promise.all([
+      csvResponsePromise,
+      csvDownloadPromise,
+    ]);
+    expect(csvResponse.status()).toBe(200);
+    const csvHeaders = await csvResponse.allHeaders();
+    expect(csvHeaders["content-disposition"]).toContain(
+      "auth-readiness-report.csv",
+    );
+    expect(csvHeaders["cache-control"]).toContain("no-store");
     expect(csvDownload.suggestedFilename()).toBe("auth-readiness-report.csv");
-    expect(
-      exportRequests.some((u) =>
-        /\/auth\/admin\/readiness\/export\?format=csv$/.test(u),
-      ),
-    ).toBe(true);
 
-    // JSON download: request carries format=json and the attachment filename.
+    // JSON download against the same live endpoint with format=json.
+    const jsonResponsePromise = page.waitForResponse((res) =>
+      res.url().includes("/auth/admin/readiness/export?format=json"),
+    );
     const jsonDownloadPromise = page.waitForEvent("download");
     await page.getByTestId("auth-readiness-export-json").click();
-    const jsonDownload = await jsonDownloadPromise;
+    const [jsonResponse, jsonDownload] = await Promise.all([
+      jsonResponsePromise,
+      jsonDownloadPromise,
+    ]);
+    expect(jsonResponse.status()).toBe(200);
+    const jsonHeaders = await jsonResponse.allHeaders();
+    expect(jsonHeaders["content-disposition"]).toContain(
+      "auth-readiness-report.json",
+    );
+    expect(jsonHeaders["cache-control"]).toContain("no-store");
     expect(jsonDownload.suggestedFilename()).toBe("auth-readiness-report.json");
-    expect(
-      exportRequests.some((u) =>
-        /\/auth\/admin\/readiness\/export\?format=json$/.test(u),
-      ),
-    ).toBe(true);
 
     await expect(page.getByTestId("auth-readiness-export-error")).toHaveCount(0);
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
