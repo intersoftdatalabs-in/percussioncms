@@ -16,7 +16,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
-import { isStepUpRequiredError } from "../../api/auth";
+import { getMyMfaStatus, isStepUpRequiredError } from "../../api/auth";
 import {
   clearScimDeactivatedUser,
   createScimToken,
@@ -108,6 +108,31 @@ export const ScimProvisioningSection: React.FC = () => {
     | { kind: "revoke"; tokenId: string }
     | null
   >(null);
+  // Passkey availability for the acting admin's step-up prompt (#9777, mirroring
+  // AuthReadinessPanel): fetched lazily when a prompt opens so passkey-only admins see the
+  // passkey verification button instead of only TOTP/recovery-code entry.
+  const [stepUpPasskeyAvailable, setStepUpPasskeyAvailable] = useState<boolean>(false);
+  useEffect(() => {
+    if (!stepUpAction) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await getMyMfaStatus();
+        if (!cancelled) {
+          setStepUpPasskeyAvailable((status?.passkeyCount ?? 0) > 0);
+        }
+      } catch {
+        if (!cancelled) {
+          setStepUpPasskeyAvailable(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [stepUpAction]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -333,6 +358,7 @@ export const ScimProvisioningSection: React.FC = () => {
       {stepUpAction && (
         <InlineStepUpPrompt
           testIdPrefix="scim-stepup"
+          passkeyAvailable={stepUpPasskeyAvailable}
           onVerified={() => void onStepUpVerified()}
           onCancel={() => setStepUpAction(null)}
         />

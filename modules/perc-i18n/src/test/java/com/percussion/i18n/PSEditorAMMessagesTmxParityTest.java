@@ -190,7 +190,7 @@ public class PSEditorAMMessagesTmxParityTest {
                   Map.entry("es", "No se pudo desaprobar este elemento en la cola incremental."),
                   Map.entry("fr", "Impossible de désapprouver cet élément dans la file d'attente incrémentielle."),
                   Map.entry("he", "לא ניתן לבטל את אישור הפריט הזה בתור המצטבר."),
-                  Map.entry("hi", "वृद्धिशील कतार पर इस आइटम से अनुमोदन नहीं हटाया जा सका."),
+                  Map.entry("hi", "वृद्धिशील कतार पर इस आइटम का अनुमोदन रद्द नहीं किया जा सका."),
                   Map.entry("it", "Impossibile annullare l'approvazione di questo elemento nella coda incrementale."),
                   Map.entry("ja-jp", "増分キュー上のこのアイテムの承認を取り消すことができませんでした。"),
                   Map.entry("lou", "Could pa unapprove sa-a item asou la incremental queue."),

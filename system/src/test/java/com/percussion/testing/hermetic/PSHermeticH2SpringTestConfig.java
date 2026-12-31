@@ -19,16 +19,25 @@ package com.percussion.testing.hermetic;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.percussion.design.objectstore.PSLocator;
+import com.percussion.server.cache.PSCacheStatisticsSnapshot;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.filter.IPSFilterService;
 import com.percussion.services.filter.impl.PSFilterManager;
 import com.percussion.services.guidmgr.IPSGuidManager;
 import com.percussion.services.guidmgr.data.PSGuid;
+import com.percussion.services.guidmgr.data.PSLegacyGuid;
 import com.percussion.services.jms.IPSQueueSender;
 import com.percussion.services.legacy.IPSCmsObjectMgr;
+import com.percussion.services.linkmanagement.IPSManagedLinkDao;
+import com.percussion.services.linkmanagement.impl.PSManagedLinkDao;
+import com.percussion.services.locking.IPSObjectLockService;
+import com.percussion.services.locking.impl.PSObjectLockService;
+import com.percussion.services.memory.IPSCacheAccess;
 import com.percussion.services.schedule.IPSSchedulingService;
 import com.percussion.services.schedule.impl.PSSchedulingService;
 import com.percussion.services.system.IPSSystemService;
@@ -36,14 +45,20 @@ import com.percussion.services.system.impl.PSSystemService;
 import com.percussion.services.ui.IPSUiService;
 import com.percussion.services.ui.impl.PSUiService;
 import com.percussion.services.workflow.IPSWorkflowService;
+import com.percussion.services.workflow.impl.PSWorkflowService;
 import com.percussion.utils.jdbc.IPSDatasourceManager;
 import com.percussion.utils.jdbc.PSJdbcUtils;
 import jakarta.persistence.EntityManagerFactory;
+import java.io.Serializable;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.sql.DataSource;
+import org.ehcache.CacheManager;
 import org.h2.jdbcx.JdbcDataSource;
 import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
@@ -189,18 +204,106 @@ public class PSHermeticH2SpringTestConfig {
               boolean forceType = invocation.getArgument(2);
               return new PSGuid(type, raw, forceType);
             });
+    when(guidManager.makeGuid(any(PSLocator.class)))
+        .thenAnswer(
+            invocation -> {
+              PSLocator locator = invocation.getArgument(0);
+              return new PSLegacyGuid(locator);
+            });
     when(guidManager.getHostId()).thenReturn(1L);
+    when(guidManager.createId(anyString()))
+        .thenAnswer(invocation -> (int) nextId.getAndIncrement());
     return guidManager;
   }
 
   /**
-   * Mocked workflow service collaborator for the system service bean.
+   * Map-backed cache-access fake for the real workflow service bean (#9759). The production
+   * {@code PSWorkflowService} caches loaded workflow aggregates by GUID in the {@code workflow}
+   * region and evicts on save; this fake preserves those identity/eviction semantics without an
+   * EhCache manager.
    *
-   * @return Mockito fake, never {@code null}
+   * @return fake cache accessor, never {@code null}
    */
   @Bean
-  public IPSWorkflowService hermeticWorkflowService() {
-    return mock(IPSWorkflowService.class);
+  public IPSCacheAccess hermeticCacheAccess() {
+    return new HermeticCacheAccess();
+  }
+
+  /**
+   * Real {@link PSWorkflowService} bean wired to the hermetic entity manager, Spring transactions,
+   * the GUID manager and the map-backed cache fake (the production bean id {@code
+   * sys_workflowService}). Restores the archived workflow-service CRUD coverage (#9759). This bean
+   * also serves as the workflow-service collaborator of the system service bean.
+   *
+   * @param cacheAccess map-backed cache fake
+   * @param guidManager hermetic GUID manager
+   * @return transactional workflow service bean
+   */
+  @Bean(name = "sys_workflowService")
+  public IPSWorkflowService workflowService(IPSCacheAccess cacheAccess, IPSGuidManager guidManager) {
+    return new PSWorkflowService(cacheAccess, guidManager);
+  }
+
+  /**
+   * Minimal region/key map implementing {@link IPSCacheAccess} for the hermetic harness. TTL/TTI
+   * and statistics are inert: no restored class exercises them.
+   */
+  static final class HermeticCacheAccess implements IPSCacheAccess {
+    private final ConcurrentHashMap<String, Serializable> cache = new ConcurrentHashMap<>();
+
+    private static String compositeKey(Serializable key, String region) {
+      return region + "\0" + key;
+    }
+
+    @Override
+    public void save(Serializable key, Serializable data, String region) {
+      cache.put(compositeKey(key, region), data);
+    }
+
+    @Override
+    public Optional<Serializable> get(Serializable key, String region) {
+      return Optional.ofNullable(cache.get(compositeKey(key, region)));
+    }
+
+    @Override
+    public void evict(Serializable key, String region) {
+      cache.remove(compositeKey(key, region));
+    }
+
+    @Override
+    public void clear() {
+      cache.clear();
+    }
+
+    @Override
+    public void clear(String region) {
+      cache.keySet().removeIf(composite -> composite.startsWith(region + "\0"));
+    }
+
+    @Override
+    public void clearRelationships() {
+      // No relationship caches in the hermetic harness.
+    }
+
+    @Override
+    public List<PSCacheStatisticsSnapshot> getStatistics() {
+      return List.of();
+    }
+
+    @Override
+    public boolean setTimeToIdle(Serializable key, String region, int timeToIdleSeconds) {
+      return false;
+    }
+
+    @Override
+    public boolean setTimeToLive(Serializable key, String region, int timeToLiveSeconds) {
+      return false;
+    }
+
+    @Override
+    public CacheManager getManager() {
+      return null;
+    }
   }
 
   /**
@@ -230,7 +333,7 @@ public class PSHermeticH2SpringTestConfig {
    *
    * @param datasourceManager mocked datasource manager
    * @param guidManager hermetic GUID manager
-   * @param workflowService mocked workflow service
+   * @param workflowService real hermetic workflow service bean
    * @param cmsObjectMgr mocked legacy CMS object manager
    * @return transactional system service bean
    */
@@ -300,6 +403,33 @@ public class PSHermeticH2SpringTestConfig {
     PSSchedulingService service = new PSSchedulingService();
     service.setScheduler(scheduler);
     return service;
+  }
+
+  /**
+   * Real {@link PSObjectLockService} bean wired to the hermetic entity manager and Spring
+   * transactions (the production bean id {@code sys_lockingService}). Restores the archived
+   * object-lock service coverage (#9669).
+   *
+   * @return transactional object lock service bean
+   */
+  @Bean(name = "sys_lockingService")
+  public IPSObjectLockService lockingService() {
+    return new PSObjectLockService();
+  }
+
+  /**
+   * Real {@link PSManagedLinkDao} bean wired to the hermetic entity manager, Spring transactions
+   * and the harness GUID manager (the production bean id {@code sys_managedLinkDao}). Restores
+   * the archived managed-link DAO coverage (#9669).
+   *
+   * @param guidManager hermetic GUID manager providing managed-link ids
+   * @return transactional managed link DAO bean
+   */
+  @Bean(name = "sys_managedLinkDao")
+  public IPSManagedLinkDao managedLinkDao(IPSGuidManager guidManager) {
+    PSManagedLinkDao dao = new PSManagedLinkDao();
+    dao.setGuidManager(guidManager);
+    return dao;
   }
 
   private static void seed(DataSource dataSource) {

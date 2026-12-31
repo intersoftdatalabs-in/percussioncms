@@ -170,6 +170,43 @@ public class SsoIdpConfigsResourceTest {
   }
 
   @Test
+  public void refreshOidcDiscoveryStepUpRequiredIs428() {
+    when(adaptor.refreshOidcDiscovery(eq("okta")))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.refreshOidcDiscovery("okta"));
+    assertEquals(428, ex.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) ex.getResponse().getEntity()).get("error"));
+  }
+
+  @Test
+  public void refreshSamlMetadataStepUpRequiredIs428() {
+    SsoSamlMetadataRefreshRequest body = new SsoSamlMetadataRefreshRequest();
+    body.setMetadataUrl("https://idp.example.com/metadata.xml");
+    when(adaptor.refreshSamlMetadata(eq("adfs"), eq("https://idp.example.com/metadata.xml")))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.refreshSamlMetadata("adfs", body));
+    assertEquals(428, ex.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) ex.getResponse().getEntity()).get("error"));
+  }
+
+  @Test
+  public void importBundleStepUpRequiredIs428() {
+    SsoIdpConfigImportRequest body = new SsoIdpConfigImportRequest();
+    body.setDryRun(false);
+    when(adaptor.importBundle(any()))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.importBundle(body));
+    assertEquals(428, ex.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) ex.getResponse().getEntity()).get("error"));
+  }
+
+  @Test
   public void saveConfigNullBodyIs400() {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.saveConfig("okta", null));

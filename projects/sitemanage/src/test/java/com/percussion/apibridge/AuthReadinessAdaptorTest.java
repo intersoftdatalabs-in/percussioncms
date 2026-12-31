@@ -188,6 +188,124 @@ class AuthReadinessAdaptorTest {
   }
 
   @Test
+  void readinessReportMatchesMixedCaseSecurityRowsAndFactorCounts() throws Exception {
+    // #9748: canonical CMS names are alice/bob, but the security and factor rows were stored
+    // under IdP-supplied casing (Alice/BOB). Counts for case-variant keys must merge, and the
+    // security rows must resolve case-insensitively, or alice falsely reports NO_MFA_ENROLLED
+    // and UNVERIFIED_EMAIL.
+    IPSAuthReadinessService readiness = mock(IPSAuthReadinessService.class);
+    when(readiness.evaluateInfrastructure()).thenReturn(sampleInfra(PSAuthCheckStatus.PASS));
+
+    IPSAuthMailService mail = mock(IPSAuthMailService.class);
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+
+    PSAccountSecurity aliceSec = new PSAccountSecurity();
+    aliceSec.setUserName("Alice");
+    aliceSec.setEmailNormalized("alice@example.com");
+    aliceSec.setEmailVerified(true);
+    aliceSec.setMfaEnrollmentState(PSAccountSecurity.MFA_STATE_ENROLLED);
+
+    PSAccountSecurity bobSec = new PSAccountSecurity();
+    bobSec.setUserName("BOB");
+    bobSec.setEmailNormalized("bob@example.com");
+    bobSec.setEmailVerified(false);
+    bobSec.setMfaEnrollmentState(PSAccountSecurity.MFA_STATE_ENROLLED);
+
+    when(dao.findAllAccountSecurity()).thenReturn(List.of(aliceSec, bobSec));
+    when(dao.countActiveTotpByUsers()).thenReturn(Map.of("Alice", 1, "bob", 2, "BOB", 1));
+    when(dao.countActivePasskeysByUsers()).thenReturn(Map.of("ALICE", 1));
+    when(dao.countUnusedRecoveryCodesByUsers()).thenReturn(Map.of("aLiCe", 4, "Bob", 5, "bOB", 2));
+
+    IPSUserService users = mock(IPSUserService.class);
+    PSUserList list = new PSUserList();
+    list.setUsers(List.of("alice", "bob"));
+    when(users.getUsers()).thenReturn(list);
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(users.find("bob"))
+        .thenReturn(makeUser("bob", PSUserProviderType.INTERNAL, "bob@example.com"));
+
+    AuthReadinessAdaptor adaptor =
+        new AuthReadinessAdaptor(
+            readiness, mail, dao, users, () -> List.of("Admin"), () -> "admin1");
+
+    AuthReadinessReport report = adaptor.getReadinessReport();
+
+    assertEquals(2, report.getAccountSummary().getTotalAccounts());
+    assertEquals(1, report.getAccountSummary().getReadyCount());
+    assertEquals(2, report.getAccountSummary().getMfaEnrolledCount());
+    assertEquals(2, report.getAccountSummary().getTotpEnrolledCount());
+    assertEquals(1, report.getAccountSummary().getPasskeyEnrolledCount());
+
+    // Only bob is flagged (unverified email), carrying the merged case-variant counts:
+    // TOTP bob(2)+BOB(1)=3, recovery Bob(5)+bOB(2)=7, and no false NO_MFA_ENROLLED.
+    assertEquals(1, report.getAccountIssues().size());
+    AuthAccountReadinessItem bobItem = report.getAccountIssues().get(0);
+    assertEquals("bob", bobItem.getUserName());
+    assertEquals(3, bobItem.getTotpCount());
+    assertEquals(0, bobItem.getPasskeyCount());
+    assertEquals(7, bobItem.getRecoveryCodeCount());
+    assertFalse(bobItem.isEmailVerified());
+    assertTrue(bobItem.getIssues().contains(AuthReadinessAdaptor.ISSUE_UNVERIFIED_EMAIL));
+    assertFalse(bobItem.getIssues().contains(AuthReadinessAdaptor.ISSUE_NO_MFA_ENROLLED));
+  }
+
+  @Test
+  void readinessSecurityMapPrefersExactThenLexicographicRowOnCaseCollision() throws Exception {
+    // #9748 collision rule: when legacy case-variant security rows fold to one key, an exact
+    // canonical-casing row wins (alice); with no exact row, the lexicographically first
+    // stored user name wins (CAROL over Carol). Both winning rows are the verified ones, so
+    // a wrong pick would surface as UNVERIFIED_EMAIL instead of ready.
+    IPSAuthReadinessService readiness = mock(IPSAuthReadinessService.class);
+    when(readiness.evaluateInfrastructure()).thenReturn(sampleInfra(PSAuthCheckStatus.PASS));
+
+    IPSAuthMailService mail = mock(IPSAuthMailService.class);
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+
+    PSAccountSecurity aliceExact = new PSAccountSecurity();
+    aliceExact.setUserName("alice");
+    aliceExact.setEmailNormalized("alice@example.com");
+    aliceExact.setEmailVerified(true);
+    PSAccountSecurity aliceVariant = new PSAccountSecurity();
+    aliceVariant.setUserName("ALICE");
+    aliceVariant.setEmailNormalized("wrong@example.com");
+    aliceVariant.setEmailVerified(true);
+
+    PSAccountSecurity carolMixed = new PSAccountSecurity();
+    carolMixed.setUserName("Carol");
+    carolMixed.setEmailNormalized("wrong@example.com");
+    carolMixed.setEmailVerified(true);
+    PSAccountSecurity carolUpper = new PSAccountSecurity();
+    carolUpper.setUserName("CAROL");
+    carolUpper.setEmailNormalized("carol@example.com");
+    carolUpper.setEmailVerified(true);
+
+    when(dao.findAllAccountSecurity())
+        .thenReturn(List.of(aliceExact, aliceVariant, carolMixed, carolUpper));
+    when(dao.countActiveTotpByUsers()).thenReturn(Map.of("alice", 1, "carol", 1));
+    when(dao.countActivePasskeysByUsers()).thenReturn(Map.of());
+    when(dao.countUnusedRecoveryCodesByUsers()).thenReturn(Map.of());
+
+    IPSUserService users = mock(IPSUserService.class);
+    PSUserList list = new PSUserList();
+    list.setUsers(List.of("alice", "carol"));
+    when(users.getUsers()).thenReturn(list);
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(users.find("carol"))
+        .thenReturn(makeUser("carol", PSUserProviderType.INTERNAL, "carol@example.com"));
+
+    AuthReadinessAdaptor adaptor =
+        new AuthReadinessAdaptor(
+            readiness, mail, dao, users, () -> List.of("Admin"), () -> "admin1");
+
+    AuthReadinessReport report = adaptor.getReadinessReport();
+
+    assertEquals(2, report.getAccountSummary().getReadyCount());
+    assertTrue(report.getAccountIssues().isEmpty());
+  }
+
+  @Test
   void sendTestEmailValidatesAndHandlesSuccessAndFailure() throws Exception {
     IPSAuthReadinessService readiness = mock(IPSAuthReadinessService.class);
     IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);

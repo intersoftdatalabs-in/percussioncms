@@ -33,7 +33,6 @@ when its hermetic replacement lands.
 | `security.loginmods.PSLoginMgrTest` | Login via backend table provider (seeded `admin1`) |
 | `sitemgr.PSSiteManagerTest` | Seeded site 301, publishing contexts and location schemes |
 | `system.PSAssignmentTypeHelperTest` | Adhoc/community assignment flows persisted via workflow/system services (pure `PSBackendRoleInfo` caching logic salvaged hermetically as `PSBackendRoleInfoTest` in `src/test/java`) |
-| `workflow.PSWorkflowServiceTest` | Workflow/state/transition/role/notification CRUD and caches over seeded workflows — 2 sites (class + `testLoadWorkflowState`) |
 
 ## What #9324 restored hermetically instead (in `src/test/java`, no `@Disabled` remains)
 
@@ -76,5 +75,11 @@ archived copies removed:
   through the production Ehcache in-memory listener (the modern filter service no longer caches
   filters, so the archived `handleDataEviction` call is covered by the interceptor notification →
   cache eviction path).
+- `workflow.PSWorkflowServiceTest` (#9759 slice 1) — workflow/state/transition/role/notification
+  CRUD, adhoc users, content approvals, workflow caches and `testLoadWorkflowState` through the
+  real transactional `sys_workflowService` bean over seeded FastForward workflows 4/5 (installer
+  `RxffTableData.xml` rows) plus a minimal workflow-6 fixture; the archived
+  `testWorkflowCommunity` method exercised the ACL service rather than the workflow service and
+  remains with the archived `PSAclServiceTest` slice.
 
-Eight archived classes remain for #9451.
+Seven archived classes remain for #9451.

@@ -167,6 +167,55 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void discoveryAndMetadataRefreshRequireRecentStepUpWhenEnrolled() throws Exception {
+    adaptor.saveConfig("okta", oidcBody());
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    String xml = metadataXml(key.certificateBase64());
+    AtomicInteger fetches = new AtomicInteger();
+    SsoLiveIdpProbe.Fetcher fetcher =
+        (url, accept) -> {
+          fetches.incrementAndGet();
+          String body = url.contains(".well-known") ? DISCOVERY_JSON : xml;
+          return new SsoLiveIdpProbe.FetchOutcome(
+              200, body.getBytes(StandardCharsets.UTF_8));
+        };
+
+    // Enrolled admin without recent MFA: both refreshes are blocked BEFORE any IdP fetch.
+    IPSMfaService gatedMfa = Mockito.mock(IPSMfaService.class);
+    MockHttpSession gatedSession = new MockHttpSession();
+    Mockito.doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(gatedMfa)
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(gatedSession));
+    SsoIdpConfigAdaptor gated =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER, fetcher);
+    gated.setMfaService(gatedMfa);
+    gated.setSessionSupplier(() -> gatedSession);
+
+    assertThrows(
+        PSStepUpRequiredException.class, () -> gated.refreshOidcDiscovery("okta"));
+    assertThrows(
+        PSStepUpRequiredException.class,
+        () -> gated.refreshSamlMetadata("adfs", "https://idp.example.com/metadata.xml"));
+    assertEquals(0, fetches.get(), "a step-up-blocked refresh must not contact the IdP");
+
+    // Satisfied step-up (or unenrolled admin): both refreshes proceed and persist.
+    IPSMfaService satisfiedMfa = Mockito.mock(IPSMfaService.class);
+    MockHttpSession satisfiedSession = new MockHttpSession();
+    SsoIdpConfigAdaptor satisfied =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER, fetcher);
+    satisfied.setMfaService(satisfiedMfa);
+    satisfied.setSessionSupplier(() -> satisfiedSession);
+
+    assertNotNull(satisfied.refreshOidcDiscovery("okta"));
+    assertNotNull(
+        satisfied.refreshSamlMetadata("adfs", "https://idp.example.com/metadata.xml"));
+    assertEquals(2, fetches.get());
+    Mockito.verify(satisfiedMfa, Mockito.times(2))
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(satisfiedSession));
+  }
+
+  @Test
   void emptyRegistryListsNoProviders() {
     assertTrue(adaptor.listConfigs().isEmpty());
     assertNull(adaptor.getConfig("missing"));

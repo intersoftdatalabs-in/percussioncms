@@ -24,6 +24,8 @@
     <class>com.percussion.services.filter.data.PSItemFilter</class>
     <class>com.percussion.services.filter.data.PSItemFilterRuleDef</class>
     <class>com.percussion.services.filter.data.PSItemFilterRuleParam</class>
+    <class>com.percussion.services.locking.data.PSObjectLock</class>
+    <class>com.percussion.services.linkmanagement.data.PSManagedLink</class>
     <class>com.percussion.services.auth.data.PSSsoAssertionReplay</class>
     <class>com.percussion.services.auth.data.PSSsoPendingLogin</class>
     <class>com.percussion.services.auth.data.PSSsoSessionRegistration</class>
@@ -38,6 +40,18 @@
     <class>com.percussion.services.auth.data.PSScimDeactivatedUser</class>
     <class>com.percussion.services.auth.data.PSScimResourceMetadata</class>
     <class>com.percussion.services.auth.data.PSScimLegacyImport</class>
+    <class>com.percussion.services.workflow.data.PSWorkflow</class>
+    <class>com.percussion.services.workflow.data.PSState</class>
+    <class>com.percussion.services.workflow.data.PSAssignedRole</class>
+    <class>com.percussion.services.workflow.data.PSWorkflowRole</class>
+    <class>com.percussion.services.workflow.data.PSNotificationDef</class>
+    <class>com.percussion.services.workflow.data.PSTransitionHib</class>
+    <class>com.percussion.services.workflow.data.PSTransitionRole</class>
+    <class>com.percussion.services.workflow.data.PSNotification</class>
+    <class>com.percussion.services.workflow.data.PSContentAdhocUser</class>
+    <class>com.percussion.services.workflow.data.PSContentApproval</class>
+    <class>com.percussion.cms.objectstore.PSComponentSummary</class>
+    <class>com.percussion.services.relationship.data.PSRelationshipData</class>
     <exclude-unlisted-classes>true</exclude-unlisted-classes>
   </persistence-unit>
 </persistence>
