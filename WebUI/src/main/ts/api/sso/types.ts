@@ -52,6 +52,11 @@ export interface SsoIdpCertificate {
 export interface SsoIdpConfig {
   id: string;
   displayName?: string;
+  /**
+   * Optional display order (#9567): ordered providers sort ascending before unordered ones
+   * (ties by provider ID). Absent/undefined on save clears any stored order.
+   */
+  displayOrder?: number;
   type: SsoProviderType;
   enabled?: boolean;
   policy?: SsoLoginPolicy;

@@ -24,11 +24,20 @@ package com.percussion.services.auth.sso;
  * @param displayName human label shown on the login page button
  * @param type provider protocol ({@code OIDC} or {@code SAML}); the login page builds the
  *     protocol-specific login-start href from it. Never {@code null} from production listing.
+ * @param displayOrder optional configured display order (#9567): {@code null} means unordered
+ *     (after every ordered provider). Listings arrive already sorted by it (nulls last, ties by
+ *     id); the value rides along so consumers can re-apply the same deterministic order.
  */
-public record PSSsoProviderSummary(String id, String displayName, String type) {
+public record PSSsoProviderSummary(
+    String id, String displayName, String type, Integer displayOrder) {
+
+  /** Back-compat constructor for callers/tests predating the display-order field (#9567). */
+  public PSSsoProviderSummary(String id, String displayName, String type) {
+    this(id, displayName, type, null);
+  }
 
   /** Back-compat constructor for OIDC-only callers/tests predating the SAML listing (#8981). */
   public PSSsoProviderSummary(String id, String displayName) {
-    this(id, displayName, "OIDC");
+    this(id, displayName, "OIDC", null);
   }
 }

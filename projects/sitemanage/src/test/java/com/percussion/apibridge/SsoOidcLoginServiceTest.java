@@ -1900,6 +1900,42 @@ class SsoOidcLoginServiceTest {
     assertEquals(List.of(new PSSsoProviderSummary("corp", "Corp OIDC")), providers);
   }
 
+  /** Display order (#9567): summaries carry the configured order and keep the sorted sequence. */
+  @Test
+  void providerSummariesCarryDisplayOrderInConfiguredSequence() {
+    SsoIdpConfig second = oidcBody(true);
+    second.setDisplayName("Second SSO");
+    second.setDisplayOrder(20);
+    saveProvider("aaa-second", second);
+
+    SsoIdpConfig first = oidcBody(true);
+    first.setDisplayName("First SSO");
+    first.setDisplayOrder(10);
+    saveProvider("zzz-first", first);
+
+    SsoIdpConfig saml = new SsoIdpConfig();
+    saml.setType(SsoProviderType.SAML);
+    saml.setEnabled(true);
+    saml.setDisplayName("SAML SSO");
+    saml.setDisplayOrder(15);
+    saml.setEntityId("https://idp.example.com/saml");
+    saml.setSsoServiceUrl("https://idp.example.com/saml/sso");
+    saml.setIdpCertificate("MIIBcert");
+    saveProvider("saml-idp", saml);
+
+    assertEquals(
+        List.of(
+            new PSSsoProviderSummary("zzz-first", "First SSO", "OIDC", 10),
+            new PSSsoProviderSummary("aaa-second", "Second SSO", "OIDC", 20)),
+        service.listEnabledOidcProviders());
+    assertEquals(
+        List.of(
+            new PSSsoProviderSummary("zzz-first", "First SSO", "OIDC", 10),
+            new PSSsoProviderSummary("saml-idp", "SAML SSO", "SAML", 15),
+            new PSSsoProviderSummary("aaa-second", "Second SSO", "OIDC", 20)),
+        service.listEnabledProviders());
+  }
+
   // ------------------------------------------------- JWKS cache / rotation (#9192)
 
   @Test

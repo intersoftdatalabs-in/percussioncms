@@ -132,6 +132,16 @@ public class SsoIdpConfig {
 
   private String id;
   private String displayName;
+
+  /**
+   * Optional display order (#9567): providers with a value sort ascending before providers
+   * without one; {@code null} (unset) sorts after every ordered provider. Ties break by
+   * provider id, case-insensitively. Absent on save means unordered — a full-replace save that
+   * omits it clears any stored value, exactly like {@code maxAge}. Existing stored configs
+   * without the field read as {@code null} and keep the historical id-sorted order.
+   */
+  private Integer displayOrder;
+
   private SsoProviderType type;
   private Boolean enabled;
   private SsoLoginPolicy policy;
@@ -307,6 +317,20 @@ public class SsoIdpConfig {
 
   public void setDisplayName(String displayName) {
     this.displayName = displayName;
+  }
+
+  @Schema(
+      description =
+          "Optional display order (#9567): providers with a value come first, ascending; ties"
+              + " break by provider id (case-insensitive). Null/absent means unordered (after"
+              + " every ordered provider, by provider id) and clears any stored value on save."
+              + " Controls both the Admin provider table order and the login-page button order.")
+  public Integer getDisplayOrder() {
+    return displayOrder;
+  }
+
+  public void setDisplayOrder(Integer displayOrder) {
+    this.displayOrder = displayOrder;
   }
 
   @Schema(description = "OIDC or SAML")

@@ -803,6 +803,8 @@ public class PSSsoAuthServlet extends HttpServlet {
   /**
    * JSON: {@code {"providers":[{"id":"...","displayName":"...","type":"OIDC|SAML"}]}} for the
    * login page (#8981: both protocols, type-tagged so the page builds the right login href).
+   * Rows arrive in configured display order (#9567) and carry {@code displayOrder} (integer)
+   * only when one is configured, so pre-#9567 payload shapes are unchanged.
    */
   private void handleProviders(HttpServletResponse response) throws IOException {
     List<PSSsoProviderSummary> providers;
@@ -817,7 +819,7 @@ public class PSSsoAuthServlet extends HttpServlet {
       log.debug("SSO provider listing unavailable: {}", e.getMessage());
       providers = List.of();
     }
-    List<Map<String, String>> safe = new ArrayList<>();
+    List<Map<String, Object>> safe = new ArrayList<>();
     if (providers != null) {
       for (PSSsoProviderSummary p : providers) {
         if (p == null || StringUtils.isBlank(p.id()) || StringUtils.isBlank(p.displayName())) {
@@ -827,10 +829,13 @@ public class PSSsoAuthServlet extends HttpServlet {
         if (!"OIDC".equals(type) && !"SAML".equals(type)) {
           continue;
         }
-        Map<String, String> row = new LinkedHashMap<>();
+        Map<String, Object> row = new LinkedHashMap<>();
         row.put("id", p.id());
         row.put("displayName", p.displayName());
         row.put("type", type);
+        if (p.displayOrder() != null) {
+          row.put("displayOrder", p.displayOrder());
+        }
         safe.add(row);
       }
     }

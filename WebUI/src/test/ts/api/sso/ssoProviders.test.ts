@@ -106,6 +106,28 @@ describe("sanitizeSsoProviders (#9128 direct behavioral tests)", () => {
     expect(out).toEqual([{ id, displayName: "Boundary", type: "SAML" }]);
   });
 
+  it("carries integer displayOrder through and preserves server row order (#9567)", () => {
+    const out = sanitizeSsoProviders({
+      providers: [
+        { id: "zzz-first", displayName: "First", type: "OIDC", displayOrder: 10 },
+        { id: "aaa-second", displayName: "Second", type: "SAML", displayOrder: 20 },
+        { id: "mid-fraction", displayName: "Fraction", type: "OIDC", displayOrder: 1.5 },
+        { id: "mid-string", displayName: "String", type: "OIDC", displayOrder: "5" },
+        { id: "tail-unordered", displayName: "Tail", type: "OIDC" },
+      ],
+    });
+
+    // Server order is preserved verbatim (sanitize never re-sorts); only integer orders ride
+    // along — fractional/string/absent values drop the key, keeping legacy shapes exact.
+    expect(out).toEqual([
+      { id: "zzz-first", displayName: "First", displayOrder: 10 },
+      { id: "aaa-second", displayName: "Second", type: "SAML", displayOrder: 20 },
+      { id: "mid-fraction", displayName: "Fraction" },
+      { id: "mid-string", displayName: "String" },
+      { id: "tail-unordered", displayName: "Tail" },
+    ]);
+  });
+
   it("returns an empty list for malformed payloads", () => {
     expect(sanitizeSsoProviders(null)).toEqual([]);
     expect(sanitizeSsoProviders(undefined)).toEqual([]);

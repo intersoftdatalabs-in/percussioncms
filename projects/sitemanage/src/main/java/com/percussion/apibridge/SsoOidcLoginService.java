@@ -263,7 +263,8 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
         continue;
       }
       String display = StringUtils.defaultIfBlank(cfg.getDisplayName(), cfg.getId());
-      out.add(new PSSsoProviderSummary(cfg.getId().trim(), display.trim(), "OIDC"));
+      out.add(
+          new PSSsoProviderSummary(cfg.getId().trim(), display.trim(), "OIDC", cfg.getDisplayOrder()));
     }
     return out;
   }
@@ -286,7 +287,7 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
       String display = StringUtils.defaultIfBlank(cfg.getDisplayName(), cfg.getId());
       out.add(
           new PSSsoProviderSummary(
-              cfg.getId().trim(), display.trim(), cfg.getType().name()));
+              cfg.getId().trim(), display.trim(), cfg.getType().name(), cfg.getDisplayOrder()));
     }
     return out;
   }

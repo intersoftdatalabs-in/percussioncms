@@ -1620,6 +1620,136 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(403, forbidden.getResponse().getStatus());
   }
 
+  private static List<String> idsOf(List<SsoIdpConfig> configs) {
+    return configs.stream().map(SsoIdpConfig::getId).toList();
+  }
+
+  /**
+   * Display ordering (#9567): configured {@code displayOrder} ascending first (ties by provider
+   * id, case-insensitive), unordered providers after every ordered one — identically in the
+   * Admin list and both login listings.
+   */
+  @Test
+  void displayOrderSortsAdminAndLoginListsNullsLastTieBreakById() {
+    SsoIdpConfig zeta = oidcBody();
+    zeta.setEnabled(true);
+    zeta.setDisplayOrder(2);
+    adaptor.saveConfig("zeta", zeta);
+
+    SsoIdpConfig beta = oidcBody();
+    beta.setEnabled(true);
+    beta.setDisplayOrder(1);
+    adaptor.saveConfig("beta", beta);
+
+    SsoIdpConfig alpha = oidcBody();
+    alpha.setEnabled(true);
+    alpha.setDisplayOrder(1);
+    adaptor.saveConfig("alpha", alpha);
+
+    // Unordered + enabled: after every ordered provider, ahead of "mid" by id tie-break.
+    SsoIdpConfig aaaUnordered = oidcBody();
+    aaaUnordered.setEnabled(true);
+    adaptor.saveConfig("aaa-unordered", aaaUnordered);
+
+    SsoIdpConfig mid = oidcBody();
+    mid.setEnabled(true);
+    adaptor.saveConfig("mid", mid);
+
+    // SAML is offered by the both-protocol login listing but not the OIDC-only one.
+    SsoIdpConfig samlFirst = samlBody();
+    samlFirst.setEnabled(true);
+    samlFirst.setDisplayOrder(0);
+    adaptor.saveConfig("saml-first", samlFirst);
+
+    // Disabled providers never reach the login listings, whatever their order.
+    SsoIdpConfig disabledFirst = oidcBody();
+    disabledFirst.setDisplayOrder(-5);
+    adaptor.saveConfig("disabled-first", disabledFirst);
+
+    assertEquals(
+        List.of("disabled-first", "saml-first", "alpha", "beta", "zeta", "aaa-unordered", "mid"),
+        idsOf(adaptor.listConfigs()),
+        "Admin list: displayOrder ascending, nulls last, id tie-break");
+    assertEquals(
+        List.of("saml-first", "alpha", "beta", "zeta", "aaa-unordered", "mid"),
+        idsOf(adaptor.listEnabledProvidersForLogin()),
+        "login list (both protocols) follows the same order");
+    assertEquals(
+        List.of("alpha", "beta", "zeta", "aaa-unordered", "mid"),
+        idsOf(adaptor.listEnabledOidcProvidersForLogin()),
+        "OIDC-only login list follows the same order without the SAML provider");
+
+    // The wire DTO carries the configured value (and null when unset).
+    assertEquals(Integer.valueOf(1), adaptor.getConfig("alpha").getDisplayOrder());
+    assertNull(adaptor.getConfig("mid").getDisplayOrder());
+  }
+
+  /** Display order (#9567) persists at rest for both protocols and reloads unchanged. */
+  @Test
+  void displayOrderPersistsRoundTripForBothProtocols() throws Exception {
+    SsoIdpConfig oidc = oidcBody();
+    oidc.setDisplayOrder(7);
+    adaptor.saveConfig("okta", oidc);
+
+    SsoIdpConfig saml = samlBody();
+    saml.setDisplayOrder(-3);
+    adaptor.saveConfig("adfs", saml);
+
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(fileText.contains("\"displayOrder\":7"), fileText);
+    assertTrue(fileText.contains("\"displayOrder\":-3"), fileText);
+
+    SsoIdpConfigAdaptor reloaded =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    assertEquals(Integer.valueOf(7), reloaded.getConfig("okta").getDisplayOrder());
+    assertEquals(Integer.valueOf(-3), reloaded.getConfig("adfs").getDisplayOrder());
+  }
+
+  /**
+   * Display order (#9567) full-replace save semantics (mirrors {@code maxAge}): omitting the
+   * field on save clears the stored order, and an explicit new value replaces it.
+   */
+  @Test
+  void displayOrderOmittedOnSaveClearsAndExplicitValueReplaces() {
+    SsoIdpConfig create = oidcBody();
+    create.setDisplayOrder(5);
+    adaptor.saveConfig("okta", create);
+    assertEquals(Integer.valueOf(5), adaptor.getConfig("okta").getDisplayOrder());
+
+    SsoIdpConfig omitted = oidcBody();
+    omitted.setDisplayOrder(null);
+    assertNull(adaptor.saveConfig("okta", omitted).getDisplayOrder());
+    assertNull(adaptor.getConfig("okta").getDisplayOrder());
+
+    SsoIdpConfig replaced = oidcBody();
+    replaced.setDisplayOrder(9);
+    assertEquals(Integer.valueOf(9), adaptor.saveConfig("okta", replaced).getDisplayOrder());
+  }
+
+  /**
+   * Backward compatibility (#9567): a pre-existing registry document without any
+   * {@code displayOrder} field reads as unordered (null) and keeps id-sorted order.
+   */
+  @Test
+  void legacyRegistryWithoutDisplayOrderReadsUnorderedById() throws Exception {
+    String legacy =
+        "{\"providers\":{"
+            + "\"zeta\":{\"displayName\":\"Zeta\",\"type\":\"OIDC\",\"enabled\":true,"
+            + "\"policy\":\"HYBRID\",\"breakGlassLocalAdminEnabled\":true,"
+            + "\"jitProvisioningEnabled\":false,\"roleSyncMode\":\"ADDITIVE\","
+            + "\"issuer\":\"https://idp.example.com\",\"clientId\":\"cms\"},"
+            + "\"alpha\":{\"displayName\":\"Alpha\",\"type\":\"OIDC\",\"enabled\":true,"
+            + "\"policy\":\"HYBRID\",\"breakGlassLocalAdminEnabled\":true,"
+            + "\"jitProvisioningEnabled\":false,\"roleSyncMode\":\"ADDITIVE\","
+            + "\"issuer\":\"https://idp.example.com\",\"clientId\":\"cms\"}}}";
+    Files.writeString(registryFile.get(), legacy, StandardCharsets.UTF_8);
+
+    List<SsoIdpConfig> listed = adaptor.listConfigs();
+    assertEquals(List.of("alpha", "zeta"), idsOf(listed));
+    assertNull(listed.get(0).getDisplayOrder());
+    assertNull(listed.get(1).getDisplayOrder());
+  }
+
   // ------------------------------------------------- OIDC JWKS diagnostics (#9192)
 
   private static String jwksJson(RSAKey... keys) {
