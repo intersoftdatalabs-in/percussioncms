@@ -188,7 +188,7 @@ three Codex [P2] semantic mistranslations in PR-added batch-B cells. Fix3 seat
   taking/taken variants; 4 site-checkbox "unchecked/checked items" TUs excluded as a
   different sense) — and audited all 10 batch-B locales (500 cells) for wrong-domain
   senses (inspection/payment/download/log-in/log-out/cash-register), dropped
-  qualifiers, and negation/ability flips. Found 52 defective explorer cells (44 beyond
+  qualifiers, and negation/ability flips. Found 52 defective explorer cells (45 beyond
   the 7 BLOCK cells, incl. te bulk check-in inspection) + 1 editor-twin alignment =
   53 TMX cells, 52 cache keys: inspection stems in ar/he/ru/uk/te across
   checked-out-by/to, folders, nothing-selected, not-every, cannot-* and
