@@ -20,14 +20,19 @@ package com.percussion.security.xml;
 import static com.percussion.security.xml.PSSecureXMLUtils.getNoOpSource;
 
 import com.percussion.security.error.PSExceptionUtils;
+import java.net.URI;
+import javax.xml.parsers.SAXParserFactory;
 import javax.xml.transform.Source;
 import javax.xml.transform.TransformerException;
+import javax.xml.transform.sax.SAXSource;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.apache.xml.resolver.Catalog;
 import org.apache.xml.resolver.CatalogManager;
 import org.apache.xml.resolver.tools.CatalogResolver;
 import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
+import org.xml.sax.XMLReader;
 
 /**
  * A {@link CatalogResolver} tailored for Percussion CMS XML processing.
@@ -48,6 +53,17 @@ import org.xml.sax.InputSource;
 public class PSCatalogResolver extends CatalogResolver {
 
   private static final Logger log = LogManager.getLogger(PSCatalogResolver.class);
+
+  /**
+   * The JDK's built-in SAX parser factory, named explicitly so that catalog-resolved stylesheet
+   * sources are parsed by a reader XSLTC can drive, regardless of which {@link
+   * SAXParserFactory} implementation the classpath SPI would otherwise select (in the {@code
+   * system} module that is Saxon 6.5.3's AElfred reader). This is the same class {@link
+   * PSSecureXMLUtils#setupJAXPDefaults()} installs as the JAXP default.
+   */
+  private static final String JDK_SAX_PARSER_FACTORY =
+      "com.sun.org.apache.xerces.internal.jaxp.SAXParserFactoryImpl";
+
   private IPSInternalRequestURIResolver internalRequestURIResolver = null;
 
   /**
@@ -208,9 +224,12 @@ public class PSCatalogResolver extends CatalogResolver {
    *
    * <p>If an {@link IPSInternalRequestURIResolver} is installed and returns a non-null source for
    * the given URI, that source is returned and catalog lookup is skipped. Otherwise, the underlying
-   * {@link CatalogResolver} is consulted. If the catalog does not contain a mapping the caller is
-   * signaled via a {@link TransformerException} so that the XSLT processor does not silently fall
-   * back to network I/O.
+   * {@link CatalogResolver} is consulted with {@code base} passed through, so a relative {@code
+   * href} resolves against {@code base} (or through the catalog). A relative {@code href} with no
+   * {@code base} and no internal-resolver result fails closed with a {@link TransformerException}
+   * instead of recursing (#9673). Catalog-resolved SAX sources are re-wrapped with an explicit
+   * JDK XMLReader that retains this catalog's entity resolution (see {@code
+   * asCatalogSaxSource}).
    *
    * @param href the URI from the {@code href} attribute or {@code document()} call, may be
    *     relative; a blank or {@code null} value resolves to {@code null}
@@ -241,8 +260,26 @@ public class PSCatalogResolver extends CatalogResolver {
         return s;
       }
     }
+    // A relative href with no (or blank) base cannot be resolved against anything. Fail closed
+    // here instead of delegating with a null/blank base: CatalogResolver then raises
+    // MalformedURLException, manufactures a file base from the working directory, and re-enters
+    // this override via virtual dispatch -- which previously discarded that base again
+    // (super.resolve(href, null)) and recursed until StackOverflowError (#9673).
+    if ((base == null || base.isBlank())
+        && !isAbsoluteHref(href)
+        && !hasCatalogMapping(href)) {
+      throw new TransformerException(
+          "Resource was not resolved in the local XML catalog. Un-trusted external references are"
+              + " not allowed. Relative href requires a base URI. href:"
+              + href
+              + " base:"
+              + base);
+    }
     try {
-      s = super.resolve(href, null);
+      // Pass base through (do NOT pass null): the superclass resolves relative hrefs against
+      // it, and catalog-mapped hrefs short-circuit before any re-entry, so the superclass's
+      // virtual re-entry on a malformed base terminates instead of recursing (#9673).
+      s = super.resolve(href, base);
     } catch (Exception e) {
       log.warn(
           "Error resolving external resource from local XML Catalog.  href: {} base: {} Error:{}",
@@ -263,6 +300,175 @@ public class PSCatalogResolver extends CatalogResolver {
               + " base:"
               + base);
     }
+    if (s instanceof SAXSource saxSource) {
+      return asCatalogSaxSource(saxSource, href, base);
+    }
     return s;
+  }
+
+  /**
+   * Re-wraps a catalog-resolved {@link SAXSource} so the stylesheet processor parses it with a
+   * reader that is both processor-compatible and catalog-mediated.
+   *
+   * <p>{@link CatalogResolver} attaches an XMLReader obtained from {@code
+   * SAXParserFactory.newInstance()} to the returned source. Which reader that SPI selects depends
+   * on the classpath (in the {@code system} module tests it selects Saxon 6.5.3's AElfred
+   * reader), and XSLTC cannot drive such a reader (it fails the import with "Invalid URI ... has
+   * no contents"). Reducing the source to a bare stream source is not safe either: the processor
+   * then parses the imported stylesheet with its own secured parser ({@code
+   * ACCESS_EXTERNAL_DTD=""}) and never consults the catalog, so shipped stylesheets bearing
+   * catalog-mapped external parameter entities (for example {@code
+   * sys_wfLookups/stateslist.xsl}, included by {@code workflowedit.xsl}, which declares {@code
+   * %HTMLlat1;}, {@code %HTMLsymbol;} and {@code %HTMLspecial;} against {@code
+   * https://www.percussion.com/DTD/*.ent}) fail to compile.
+   *
+   * <p>Instead, the superclass-resolved input (its stream if the catalog resolver supplied one,
+   * otherwise its system identifier) is fed through a new {@link SAXSource} whose XMLReader
+   * comes from the explicitly named JDK SAX parser factory ({@link #JDK_SAX_PARSER_FACTORY})
+   * rather than the classpath SPI, with this resolver installed as its {@link
+   * org.xml.sax.EntityResolver}. External entities in the imported stylesheet therefore resolve
+   * only through the local catalog — {@link #resolveEntity(String, String)} returns a
+   * catalog-mapped source or an empty source, never {@code null}, so the parser can never fall
+   * back to opening the system identifier itself — while the reader is one XSLTC can drive on
+   * every classpath.
+   *
+   * @param saxSource the superclass-resolved source, never {@code null}
+   * @param href the original href, for error reporting
+   * @param base the original base URI, for error reporting
+   * @return a SAX source for the resolved URI carrying a catalog-mediated JDK XMLReader
+   * @throws TransformerException when the resolved URI has no system identifier or no catalog
+   *     XMLReader can be created
+   */
+  private Source asCatalogSaxSource(SAXSource saxSource, String href, String base)
+      throws TransformerException {
+    InputSource inputSource = saxSource.getInputSource();
+    String systemId = saxSource.getSystemId();
+    if (systemId == null) {
+      systemId = inputSource != null ? inputSource.getSystemId() : null;
+    }
+    if (systemId == null) {
+      throw new TransformerException(
+          "Resolved resource has no system identifier. href:" + href + " base:" + base);
+    }
+    if (inputSource == null) {
+      inputSource = new InputSource(systemId);
+    } else if (inputSource.getSystemId() == null) {
+      inputSource.setSystemId(systemId);
+    }
+    SAXSource result = new SAXSource(newCatalogXmlReader(href, base, systemId), inputSource);
+    result.setSystemId(systemId);
+    return result;
+  }
+
+  /**
+   * Creates a namespace-aware JDK {@link XMLReader} whose entity resolver is this catalog
+   * resolver.
+   *
+   * <p>External parameter/general entities and external DTD loading are explicitly enabled on
+   * the reader so the parser attempts them <em>through</em> {@link #resolveEntity(String,
+   * String)} — which serves only catalog-mapped local resources or an empty source — instead of
+   * silently skipping the declarations (which would leave entities such as {@code &nbsp;}
+   * undefined) or, worse, being left free to open a system identifier directly. The reader is
+   * only handed to a stylesheet processor for a catalog-resolved stylesheet; it is never used to
+   * parse untrusted documents.
+   *
+   * @param href the original href, for error reporting
+   * @param base the original base URI, for error reporting
+   * @param systemId the resolved system identifier, for error reporting
+   * @return a non-null catalog-mediated XMLReader
+   * @throws TransformerException when no XMLReader can be created by either factory
+   */
+  private XMLReader newCatalogXmlReader(String href, String base, String systemId)
+      throws TransformerException {
+    XMLReader reader = null;
+    try {
+      SAXParserFactory factory = SAXParserFactory.newInstance(JDK_SAX_PARSER_FACTORY, null);
+      factory.setNamespaceAware(true);
+      reader = factory.newSAXParser().getXMLReader();
+    } catch (Exception | LinkageError e) {
+      // The supported runtime is JDK/Jetty, where the explicit JDK factory exists. If it is
+      // unavailable, fall back to the default factory below; the catalog EntityResolver
+      // installed afterwards still mediates every external entity.
+      log.debug(
+          "Explicit JDK SAXParserFactory {} unavailable, falling back to default factory: {}",
+          JDK_SAX_PARSER_FACTORY,
+          PSExceptionUtils.getMessageForLog(e));
+    }
+    if (reader == null) {
+      try {
+        SAXParserFactory factory = SAXParserFactory.newInstance();
+        factory.setNamespaceAware(true);
+        reader = factory.newSAXParser().getXMLReader();
+      } catch (Exception | LinkageError e) {
+        throw new TransformerException(
+            "Could not create an XMLReader for the resolved resource. Un-trusted external"
+                + " references are not allowed. href:"
+                + href
+                + " base:"
+                + base
+                + " systemId:"
+                + systemId,
+            e);
+      }
+    }
+    reader.setEntityResolver(this);
+    setReaderFeature(reader, PSSecureXMLUtils.SAX_EXTERNAL_PARAMETER_ENTITIES_FEATURE, true);
+    setReaderFeature(reader, PSSecureXMLUtils.X1_EXTERNAL_PARAMETER_ENTITIES_FEATURE, true);
+    setReaderFeature(reader, PSSecureXMLUtils.SAX_GENERAL_EXTERNAL_ENTITIES_FEATURE, true);
+    setReaderFeature(reader, PSSecureXMLUtils.X1_GENERAL_EXTERNAL_ENTITIES_FEATURE, true);
+    setReaderFeature(reader, PSSecureXMLUtils.LOAD_EXTERNAL_DTD, true);
+    return reader;
+  }
+
+  /**
+   * Sets a SAX feature on {@code reader}, ignoring (at debug level) features the reader does not
+   * recognize or support.
+   *
+   * @param reader the reader to configure, never {@code null}
+   * @param feature the feature URI
+   * @param value the feature value
+   */
+  private static void setReaderFeature(XMLReader reader, String feature, boolean value) {
+    try {
+      reader.setFeature(feature, value);
+    } catch (SAXException e) {
+      log.debug("XMLReader does not support feature {}: {}", feature, e.getMessage());
+    }
+  }
+
+  /**
+   * Whether the configured catalogs map {@code href} (used to preserve catalog-first resolution
+   * for a bare relative mapping when no base is available). Lookup failures are treated as a
+   * miss so the caller fails closed.
+   *
+   * @param href the href to look up, never {@code null} at the call site
+   * @return {@code true} when the catalog maps {@code href}
+   */
+  private boolean hasCatalogMapping(String href) {
+    Catalog catalog = getCatalog();
+    if (catalog == null) {
+      return false;
+    }
+    try {
+      return catalog.resolveURI(href) != null;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /**
+   * Whether {@code href} is an absolute URI (has a scheme), mirroring the protocol parse {@link
+   * CatalogResolver#resolve(String, String)} performs. A malformed or schemeless value is treated
+   * as relative.
+   *
+   * @param href the href to test, never {@code null} at the call site
+   * @return {@code true} when {@code href} is an absolute URI
+   */
+  private static boolean isAbsoluteHref(String href) {
+    try {
+      return URI.create(href).isAbsolute();
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 }
