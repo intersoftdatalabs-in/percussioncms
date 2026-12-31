@@ -122,7 +122,7 @@ public class PSCmsUiTakedownFailedSenseTmxTest {
    * rendering for these locales; keep both family members aligned.
    */
   @Test
-  public void siblingTakeDownFailed_attestsSameSens() throws Exception {
+  public void siblingTakeDownFailed_attestsSameSense() throws Exception {
     Path cmsUi = resolveTmx("CmsUi.tmx");
     assertNotNull(cmsUi, "CmsUi.tmx not found");
     Map<String, Map<String, String>> segments = loadSegmentsByTuid(parse(cmsUi));
