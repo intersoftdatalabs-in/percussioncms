@@ -1865,6 +1865,12 @@ test.describe("assembly host editor modes and unified session", () => {
       await expect(
         page.locator('[data-testid="assembly-compare-field-rev2-badge-draft"]'),
       ).toBeVisible();
+      // C5 live proof: committed copy under
+      // docs/ai-generated/proofs/issue-9664-compare-draft-published.png
+      await page.screenshot({
+        path: "test-results/live-proof-9664-compare-draft-published.png",
+        fullPage: true,
+      });
       await page.locator('[data-testid="assembly-compare-tab-slots"]').click();
       await expect(
         page.locator('[data-testid="assembly-compare-slot-5-rev1-badge-published"]'),
