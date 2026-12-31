@@ -4043,6 +4043,14 @@ final class ReadOnlyConfigDomains {
     }
     String value;
     try {
+      long size = Files.size(path);
+      if (size > MAX_SECURE_KEY_BYTES) {
+        log.debug(
+            "Skipping oversized {} ({}) for read-only catalog discovery",
+            path.getFileName(),
+            size);
+        return;
+      }
       byte[] bytes = Files.readAllBytes(path);
       if (bytes.length > MAX_SECURE_KEY_BYTES) {
         log.debug(
