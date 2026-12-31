@@ -66,6 +66,9 @@ function identityBody() {
       objectType: 2,
       workflowId: 5,
       communityId: 1001,
+      // #9666: workflow assignment level (3 = Assignee) + publishable flag.
+      assignmentType: 3,
+      publishableType: "y",
     },
   ]);
 }
@@ -139,6 +142,48 @@ test.describe("modern React Content Explorer — visibility identity", () => {
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="content-explorer-shell"]',
       });
+    },
+  );
+
+  test(
+    "populated assignmentType and publishableType are accepted by the shell (#9666)",
+    { tag: ["@explorer-visibility-identity", "@explorer"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      const consoleErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+      });
+      let batches = 0;
+      await stubList(page);
+      await page.route("**/rest/explorer/identity/batch", async (route) => {
+        batches += 1;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: identityBody(),
+        });
+      });
+
+      await page.goto(explorerSpaUrl(BASE_URL));
+      await page.waitForLoadState("networkidle");
+      await page.locator('[data-testid="detail-row-42"][data-row-kind="item"]').click();
+      await expect(page.locator('[data-testid="explorer-checkout-owner-user"]')).toHaveText(
+        "editor",
+        { timeout: 10_000 },
+      );
+      expect(batches, "identity batch must fire for the selected row").toBeGreaterThan(0);
+      // The populated assignment/publishable facts must not surface an error
+      // or hide the toolbar: the evaluator consumes them permissively
+      // unless a server action's hide-rule matches (#9666).
+      await expect(page.locator('[data-testid="explorer-identity-error"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="action-toolbar"]')).toBeVisible();
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(consoleErrors, consoleErrors.join(" | ")).toEqual([]);
+      // C5 live proof (#9666): committed copy lives under
+      // docs/ai-generated/proofs/issue-9666-explorer-visibility.png.
+      await page.screenshot({ path: "test-results/live-proof-9666-explorer-visibility.png" });
     },
   );
 

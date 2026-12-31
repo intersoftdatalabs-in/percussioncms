@@ -21,6 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.cms.objectstore.PSComponentSummary;
@@ -29,6 +32,9 @@ import com.percussion.itemmanagement.service.IPSItemWorkflowService;
 import com.percussion.itemmanagement.service.IPSItemWorkflowService.PSItemWorkflowServiceException;
 import com.percussion.itemmanagement.service.IPSWorkflowHelper;
 import com.percussion.rest.explorer.ItemIdentity;
+import com.percussion.services.system.IPSSystemService;
+import com.percussion.services.workflow.data.PSAssignmentTypeEnum;
+import com.percussion.services.workflow.data.PSState;
 import com.percussion.server.PSRequest;
 import com.percussion.server.PSUserSession;
 import com.percussion.servlets.PSSecurityFilter;
@@ -55,13 +61,14 @@ class ItemIdentityAdaptorTest {
 
   @Mock private IPSItemWorkflowService workflow;
   @Mock private IPSWorkflowHelper workflowHelper;
+  @Mock private IPSSystemService systemService;
 
   private ItemIdentityAdaptor adaptor;
   private final URI base = URI.create("http://localhost/rest");
 
   @BeforeEach
   void init() {
-    adaptor = new ItemIdentityAdaptor(workflow, workflowHelper);
+    adaptor = new ItemIdentityAdaptor(workflow, workflowHelper, systemService);
   }
 
   @Test
@@ -78,8 +85,113 @@ class ItemIdentityAdaptorTest {
     assertEquals(2, identity.getObjectType());
     assertEquals(5, identity.getWorkflowId());
     assertEquals(1001, identity.getCommunityId());
+    // #9666: unstubbed system service / state resolve to null (permissive).
     assertNull(identity.getAssignmentType());
     assertNull(identity.getPublishableType());
+  }
+
+  @Test
+  void batchPopulatesAssignmentAndPublishableTypes() throws Exception {
+    // #9666: a workflow-managed row carries the current user's assignment
+    // level (PSAssignmentTypeEnum value) and the state content-valid flag.
+    when(workflow.lookupCheckoutOwner("42"))
+        .thenReturn(new PSItemUserInfo("Home", "", "admin", "Reader"));
+    when(workflowHelper.getComponentSummary("42")).thenReturn(summary(101L, 2, 5, 1001));
+    when(workflowHelper.getState("42")).thenReturn(stateWithContentValid("y"));
+    when(systemService.getContentAssignmentTypes(anyList()))
+        .thenReturn(List.of(PSAssignmentTypeEnum.ASSIGNEE));
+    ItemIdentity identity = lookupWithCommunities("42", List.of("1001")).get(0);
+    assertEquals(3, identity.getAssignmentType());
+    assertEquals("y", identity.getPublishableType());
+  }
+
+  @Test
+  void batchMapsEveryAssignmentLevel() throws Exception {
+    // #9666: Reader / Assignee / Admin / None map to enum values 2 / 3 / 4 / 1,
+    // the ids PSActionVisibilityChecker compares hide-on-match.
+    when(workflow.lookupCheckoutOwner("42"))
+        .thenReturn(new PSItemUserInfo("Home", "", "admin", "Reader"));
+    when(workflowHelper.getComponentSummary("42")).thenReturn(summary(101L, 2, 5, 1001));
+    when(workflowHelper.getState("42")).thenReturn(stateWithContentValid("n"));
+    assertEquals(
+        2, assignmentFor(PSAssignmentTypeEnum.READER, List.of("1001")));
+    assertEquals(
+        3, assignmentFor(PSAssignmentTypeEnum.ASSIGNEE, List.of("1001")));
+    assertEquals(4, assignmentFor(PSAssignmentTypeEnum.ADMIN, List.of("1001")));
+    assertEquals(1, assignmentFor(PSAssignmentTypeEnum.NONE, List.of("1001")));
+  }
+
+  @Test
+  void batchNonPublishableStateToken() throws Exception {
+    // #9666: a non-publishable state surfaces its own flag, not null / "y".
+    when(workflow.lookupCheckoutOwner("42"))
+        .thenReturn(new PSItemUserInfo("Home", "", "admin", "Reader"));
+    when(workflowHelper.getComponentSummary("42")).thenReturn(summary(101L, 2, 5, 1001));
+    when(workflowHelper.getState("42")).thenReturn(stateWithContentValid("n"));
+    when(systemService.getContentAssignmentTypes(anyList()))
+        .thenReturn(List.of(PSAssignmentTypeEnum.READER));
+    ItemIdentity identity = lookupWithCommunities("42", List.of("1001")).get(0);
+    assertEquals("n", identity.getPublishableType());
+    assertEquals(2, identity.getAssignmentType());
+  }
+
+  @Test
+  void batchNoWorkflowLeavesAssignmentAndPublishableNull() throws Exception {
+    // #9666 null-safe fallback: folders / no-workflow rows never resolve the
+    // system service or the workflow state.
+    when(workflow.lookupCheckoutOwner("7"))
+        .thenReturn(new PSItemUserInfo("Sites", "", "admin", "Reader"));
+    when(workflowHelper.getComponentSummary("7")).thenReturn(summary(0L, 1, 0, -1));
+    ItemIdentity identity = adaptor.lookupBatch(base, List.of("7")).get(0);
+    assertNull(identity.getAssignmentType());
+    assertNull(identity.getPublishableType());
+    verify(systemService, never()).getContentAssignmentTypes(anyList());
+  }
+
+  @Test
+  void batchMissingStateFallsBackToNullPublishable() throws Exception {
+    // #9666: no workflow state (or a blank content-valid flag) stays permissive
+    // for publishable type while assignment still resolves.
+    when(workflow.lookupCheckoutOwner("42"))
+        .thenReturn(new PSItemUserInfo("Home", "", "admin", "Reader"));
+    when(workflowHelper.getComponentSummary("42")).thenReturn(summary(101L, 2, 5, 1001));
+    when(workflowHelper.getState("42")).thenReturn(null);
+    when(systemService.getContentAssignmentTypes(anyList()))
+        .thenReturn(List.of(PSAssignmentTypeEnum.READER));
+    ItemIdentity identity = lookupWithCommunities("42", List.of("1001")).get(0);
+    assertNull(identity.getPublishableType());
+    assertEquals(2, identity.getAssignmentType());
+
+    when(workflowHelper.getState("42")).thenReturn(stateWithContentValid("  "));
+    assertNull(lookupWithCommunities("42", List.of("1001")).get(0).getPublishableType());
+  }
+
+  @Test
+  void batchStateLookupFailureFallsBackToNullPublishable() throws Exception {
+    when(workflow.lookupCheckoutOwner("42"))
+        .thenReturn(new PSItemUserInfo("Home", "", "admin", "Reader"));
+    when(workflowHelper.getComponentSummary("42")).thenReturn(summary(101L, 2, 5, 1001));
+    when(workflowHelper.getState("42")).thenThrow(new DeniedValidationException("no state"));
+    when(systemService.getContentAssignmentTypes(anyList()))
+        .thenReturn(List.of(PSAssignmentTypeEnum.ASSIGNEE));
+    ItemIdentity identity = lookupWithCommunities("42", List.of("1001")).get(0);
+    assertNull(identity.getPublishableType());
+    assertEquals(3, identity.getAssignmentType());
+  }
+
+  @Test
+  void batchAssignmentFailureFallsBackToNullAssignment() throws Exception {
+    // #9666: an assignment-resolution outage must not fail the batch or lose
+    // the row; assignment stays null (permissive) and publishable resolves.
+    when(workflow.lookupCheckoutOwner("42"))
+        .thenReturn(new PSItemUserInfo("Home", "", "admin", "Reader"));
+    when(workflowHelper.getComponentSummary("42")).thenReturn(summary(101L, 2, 5, 1001));
+    when(workflowHelper.getState("42")).thenReturn(stateWithContentValid("y"));
+    when(systemService.getContentAssignmentTypes(anyList()))
+        .thenThrow(new IllegalStateException("sys service down"));
+    ItemIdentity identity = lookupWithCommunities("42", List.of("1001")).get(0);
+    assertNull(identity.getAssignmentType());
+    assertEquals("y", identity.getPublishableType());
   }
 
   @Test
@@ -164,6 +276,24 @@ class ItemIdentityAdaptorTest {
     try (MockedStatic<PSSecurityFilter> filter = Mockito.mockStatic(PSSecurityFilter.class)) {
       stubSession(filter, List.of("1001"), null);
       out = adaptor.lookupBatch(base, Arrays.asList("42", "missing"));
+    }
+    assertEquals(1, out.size());
+    assertEquals("42", out.get(0).getId());
+  }
+
+  @Test
+  void batchOmitsNonNumericId() throws Exception {
+    // #9666 live proof: non-numeric ids make the summary loader throw
+    // NumberFormatException (guid parse); omit like any unknown id.
+    when(workflow.lookupCheckoutOwner("42"))
+        .thenReturn(new PSItemUserInfo("Home", "", "admin", "Reader"));
+    when(workflowHelper.getComponentSummary("42")).thenReturn(summary(101L, 2, 5, 1001));
+    when(workflow.lookupCheckoutOwner("no-such-row"))
+        .thenThrow(new NumberFormatException("For input string: \"no\""));
+    List<ItemIdentity> out;
+    try (MockedStatic<PSSecurityFilter> filter = Mockito.mockStatic(PSSecurityFilter.class)) {
+      stubSession(filter, List.of("1001"), null);
+      out = adaptor.lookupBatch(base, Arrays.asList("42", "no-such-row"));
     }
     assertEquals(1, out.size());
     assertEquals("42", out.get(0).getId());
@@ -356,6 +486,19 @@ class ItemIdentityAdaptorTest {
     if (roles != null) {
       when(session.getUserRoles()).thenReturn(roles);
     }
+  }
+
+  /** Stubs the assignment level, then resolves one identity row (#9666). */
+  private Integer assignmentFor(PSAssignmentTypeEnum type, List<String> communities)
+      throws Exception {
+    when(systemService.getContentAssignmentTypes(anyList())).thenReturn(List.of(type));
+    return lookupWithCommunities("42", communities).get(0).getAssignmentType();
+  }
+
+  private static PSState stateWithContentValid(String contentValidValue) {
+    PSState state = new PSState();
+    state.setContentValidValue(contentValidValue);
+    return state;
   }
 
   private static PSComponentSummary summary(

@@ -25,6 +25,12 @@ import com.percussion.itemmanagement.service.IPSItemWorkflowService.PSItemWorkfl
 import com.percussion.itemmanagement.service.IPSWorkflowHelper;
 import com.percussion.rest.explorer.IItemIdentityAdaptor;
 import com.percussion.rest.explorer.ItemIdentity;
+import com.percussion.services.guidmgr.data.PSLegacyGuid;
+import com.percussion.services.system.IPSSystemService;
+import com.percussion.services.system.PSSystemException;
+import com.percussion.services.system.PSSystemServiceLocator;
+import com.percussion.services.workflow.data.PSAssignmentTypeEnum;
+import com.percussion.services.workflow.data.PSState;
 import com.percussion.server.PSRequest;
 import com.percussion.server.PSUserSession;
 import com.percussion.servlets.PSSecurityFilter;
@@ -52,9 +58,17 @@ import org.springframework.beans.factory.annotation.Autowired;
  * missing. Unknown numeric ids surface from the summary loader as {@code PSErrorException}
  * with {@code OBJECT_NOT_FOUND}; that code is omitted exactly like other unknown ids,
  * while any other webservice failure propagates. Only a missing/empty batch is a 400. Unexpected service failures propagate to
- * the resource's HTTP 500 mapping (they must not masquerade as "not found"). Assignment
- * type and publishable type stay {@code null} until a server follow-on resolves
- * them (residual on #6783).
+ * the resource's HTTP 500 mapping (they must not masquerade as "not found").
+ *
+ * <p>Assignment type ({@code PSActionVisibilityContext} {@code 1}) is the current user's workflow
+ * assignment level resolved through {@link IPSSystemService#getContentAssignmentTypes(List)}
+ * (session user/roles/community, mirroring {@code PSAssignmentTypeHelper}); publishable type
+ * ({@code 10}) is the workflow state's content-valid flag ({@code PSState#getContentValidValue()},
+ * e.g. {@code "y"} / {@code "n"}) via {@link IPSWorkflowHelper#getState(String)}. Both stay {@code
+ * null} — permissive client-side — when the item has no workflow/state or resolution fails
+ * (#9666, closing the #6618 server follow-on). The {@code PSItemUserInfo} assignment string from
+ * the checkout-owner lookup is deliberately not used: {@code CheckoutOwnerInfo} hardcodes {@code
+ * "Reader"} there.
  */
 @PSSiteManageBean
 public class ItemIdentityAdaptor implements IItemIdentityAdaptor {
@@ -63,12 +77,24 @@ public class ItemIdentityAdaptor implements IItemIdentityAdaptor {
 
   private final IPSItemWorkflowService workflow;
   private final IPSWorkflowHelper workflowHelper;
+  private final IPSSystemService systemService;
 
   @Autowired
   public ItemIdentityAdaptor(
       IPSItemWorkflowService workflow, IPSWorkflowHelper workflowHelper) {
+    // Production: the system service is resolved through its locator at lookup
+    // time (peer pattern: ServerConfigAdaptor's default ctor / AssemblyAdaptor).
+    this(workflow, workflowHelper, null);
+  }
+
+  /** Package-visible for tests; a {@code null} system service falls back to the locator. */
+  ItemIdentityAdaptor(
+      IPSItemWorkflowService workflow,
+      IPSWorkflowHelper workflowHelper,
+      IPSSystemService systemService) {
     this.workflow = workflow;
     this.workflowHelper = workflowHelper;
+    this.systemService = systemService;
   }
 
   @Override
@@ -107,10 +133,19 @@ public class ItemIdentityAdaptor implements IItemIdentityAdaptor {
       identity.setObjectType(toPositiveInt(summary.getObjectType()));
       identity.setWorkflowId(toPositiveInt(summary.getWorkflowAppId()));
       identity.setCommunityId(toPositiveInt(summary.getCommunityId()));
+      identity.setAssignmentType(resolveAssignmentType(id, summary));
+      identity.setPublishableType(resolvePublishableType(id, summary));
       return identity;
     } catch (PSItemWorkflowServiceException | PSValidationException e) {
       // Unknown id or unauthorized: omit the row, keep the batch permissive.
       log.debug("identity row omitted for id {}: {}", id, e.getMessage());
+      return null;
+    } catch (NumberFormatException e) {
+      // Non-numeric ids never parse as guid/content ids in the summary loader
+      // (PSIdMapper.makeGuid), so they are unknown ids: omit like any other
+      // unknown row instead of failing the batch with HTTP 500 (#9666 live
+      // proof: the spec's unknown-id probe uses a non-numeric id).
+      log.debug("identity row omitted for non-numeric id {}: {}", id, e.getMessage());
       return null;
     } catch (PSErrorException e) {
       // Unknown numeric ids surface as OBJECT_NOT_FOUND from the summary
@@ -185,6 +220,88 @@ public class ItemIdentityAdaptor implements IItemIdentityAdaptor {
       log.debug("identity admin-role check failed, omitting row: {}", e.getMessage());
       return false;
     }
+  }
+
+  /**
+   * Workflow assignment level ({@code PSActionVisibilityContext} {@code 1}) for the current user,
+   * as the {@link PSAssignmentTypeEnum#getValue()} the server checker compares hide-on-match
+   * ({@code NONE=1}, {@code READER=2}, {@code ASSIGNEE=3}, {@code ADMIN=4}). Null — permissive —
+   * when the row has no workflow, the content id does not parse, the system service is
+   * unavailable, or resolution fails (e.g. no state in the workflow): an enrichment failure must
+   * not fail the whole batch (#9666).
+   */
+  Integer resolveAssignmentType(String id, PSComponentSummary summary) {
+    if (summary == null || summary.getWorkflowAppId() <= 0) {
+      return null;
+    }
+    IPSSystemService service = resolveSystemService();
+    if (service == null) {
+      return null;
+    }
+    int contentId = parseContentId(id, summary);
+    if (contentId <= 0) {
+      return null;
+    }
+    try {
+      // PSLegacyGuid: PSAssignmentTypeHelper casts the guid to PSLegacyGuid
+      // (PSSearchHandler builds the same form for the assignment lookup).
+      List<PSAssignmentTypeEnum> types =
+          service.getContentAssignmentTypes(List.of(new PSLegacyGuid(contentId, 1)));
+      if (types == null || types.isEmpty() || types.get(0) == null) {
+        return null;
+      }
+      return types.get(0).getValue();
+    } catch (PSSystemException | RuntimeException e) {
+      log.debug("identity assignment type unresolved for id {}: {}", id, e.getMessage());
+      return null;
+    }
+  }
+
+  /**
+   * Publishable type ({@code PSActionVisibilityContext} {@code 10}): the workflow state's
+   * content-valid flag token (e.g. {@code "y"}), mirroring {@code
+   * PSActionVisibilityObjectState#getPublishableType()}. Null — permissive — when the row has no
+   * workflow/state, the flag is blank, or resolution fails (#9666).
+   */
+  String resolvePublishableType(String id, PSComponentSummary summary) {
+    if (summary == null || summary.getWorkflowAppId() <= 0) {
+      return null;
+    }
+    try {
+      PSState state = workflowHelper.getState(id);
+      if (state == null) {
+        return null;
+      }
+      String flag = StringUtils.trimToNull(state.getContentValidValue());
+      return flag;
+    } catch (PSValidationException | RuntimeException e) {
+      log.debug("identity publishable type unresolved for id {}: {}", id, e.getMessage());
+      return null;
+    }
+  }
+
+  private IPSSystemService resolveSystemService() {
+    if (systemService != null) {
+      return systemService;
+    }
+    try {
+      return PSSystemServiceLocator.getSystemService();
+    } catch (RuntimeException e) {
+      log.debug("identity system service unavailable: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  private static int parseContentId(String id, PSComponentSummary summary) {
+    try {
+      int parsed = Integer.parseInt(StringUtils.trimToEmpty(id));
+      if (parsed > 0) {
+        return parsed;
+      }
+    } catch (NumberFormatException e) {
+      // Fall through to the summary content id.
+    }
+    return summary.getContentId();
   }
 
   /**
