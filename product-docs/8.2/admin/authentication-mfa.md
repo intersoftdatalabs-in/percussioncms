@@ -419,7 +419,10 @@ The accounts table lists every account that has at least one issue, with the cou
 heading. The filter above the table narrows the list by issue code: `MISSING_EMAIL`,
 `MALFORMED_EMAIL`, `DUPLICATE_EMAIL`, `UNVERIFIED_EMAIL`, or `NO_MFA_ENROLLED` (the default `All
 issues` shows every flagged account). Each row shows the user name, provider type, email address,
-whether the email is verified, factor counts (`TOTP: n / Passkey: n`), and the issue codes. When
+whether the email is verified, factor counts (`TOTP: n / Passkey: n`), and the issue codes. Factor
+and recovery-code counts are matched to accounts case-insensitively, so factors recorded under a
+different user-name casing (for example an identity-provider-supplied `Alice` for the CMS account
+`alice`) are counted for the canonical account rather than reporting zero. When
 the active filter matches nothing, the panel shows a no-issues message instead of an empty table.
 The **Recover** action on a row copies that user name into the break-glass recovery form below.
 

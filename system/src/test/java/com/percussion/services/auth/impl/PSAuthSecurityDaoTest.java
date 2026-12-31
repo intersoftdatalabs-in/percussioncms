@@ -154,6 +154,36 @@ class PSAuthSecurityDaoTest {
   }
 
   @Test
+  void groupedFactorCountsMergeCaseVariantKeysUnderNormalizedKey() {
+    // #9748: GROUP BY on a case-sensitive database emits one row per stored casing; rows
+    // recorded under IdP casing (Alice/ALICE) must merge into the canonical folded key.
+    EntityManager em = mock(EntityManager.class);
+    @SuppressWarnings("unchecked")
+    TypedQuery<Object[]> query = mock(TypedQuery.class);
+    when(em.createQuery(anyString(), eq(Object[].class))).thenReturn(query);
+    when(query.setParameter(anyString(), any())).thenReturn(query);
+    when(query.getResultList())
+        .thenReturn(
+            List.of(
+                new Object[] {"Alice", 2L},
+                new Object[] {"ALICE", 1L},
+                new Object[] {"alice", 3L},
+                new Object[] {"Bob", 1L},
+                new Object[] {null, 5L},
+                new Object[] {"  ", 7L}));
+
+    PSAuthSecurityDao dao = createDao(em);
+    Map<String, Integer> totpCounts = dao.countActiveTotpByUsers();
+    Map<String, Integer> passkeyCounts = dao.countActivePasskeysByUsers();
+    Map<String, Integer> recoveryCounts = dao.countUnusedRecoveryCodesByUsers();
+
+    assertEquals(Map.of("alice", 6, "bob", 1), totpCounts);
+    assertEquals(totpCounts, passkeyCounts);
+    assertEquals(totpCounts, recoveryCounts);
+    assertFalse(totpCounts.containsKey("Alice"));
+  }
+
+  @Test
   void tokenAndLoginTxOperationsAndPurgeWork() {
     EntityManager em = mock(EntityManager.class);
     @SuppressWarnings("unchecked")
