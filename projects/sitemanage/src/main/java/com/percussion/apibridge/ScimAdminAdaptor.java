@@ -81,6 +81,7 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
 
   private final ScimConfigStore store;
   private final ScimDeactivationStore deactivations;
+  private final ScimResourceMetadataStore metadata;
   private final BooleanSupplier adminChecker;
   private final Supplier<Instant> clock;
 
@@ -90,26 +91,39 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
     this(
         ScimConfigStore.production(),
         ScimDeactivationStore.production(),
+        ScimResourceMetadataStore.production(),
         null,
         Instant::now);
   }
 
   ScimAdminAdaptor(ScimConfigStore store, BooleanSupplier adminChecker) {
-    this(store, ScimDeactivationStore.production(), adminChecker, Instant::now);
+    this(
+        store,
+        ScimDeactivationStore.production(),
+        ScimResourceMetadataStore.production(),
+        adminChecker,
+        Instant::now);
   }
 
   ScimAdminAdaptor(ScimConfigStore store, BooleanSupplier adminChecker, Supplier<Instant> clock) {
-    this(store, ScimDeactivationStore.production(), adminChecker, clock);
+    this(
+        store,
+        ScimDeactivationStore.production(),
+        ScimResourceMetadataStore.production(),
+        adminChecker,
+        clock);
   }
 
   ScimAdminAdaptor(
       ScimConfigStore store,
       ScimDeactivationStore deactivations,
+      ScimResourceMetadataStore metadata,
       BooleanSupplier adminChecker,
       Supplier<Instant> clock) {
     this.store = store != null ? store : ScimConfigStore.production();
     this.deactivations =
         deactivations != null ? deactivations : ScimDeactivationStore.production();
+    this.metadata = metadata != null ? metadata : ScimResourceMetadataStore.production();
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.clock = clock != null ? clock : Instant::now;
   }
@@ -118,6 +132,7 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
     this(
         new ScimConfigStore(registryFile),
         deactivationStoreFor(registryFile),
+        metadataStoreFor(registryFile),
         adminChecker,
         Instant::now);
   }
@@ -127,6 +142,7 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
     this(
         new ScimConfigStore(registryFile),
         deactivationStoreFor(registryFile),
+        metadataStoreFor(registryFile),
         adminChecker,
         clock);
   }
@@ -134,12 +150,20 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   /** Derive the deactivation registry beside the SCIM config file (same {@code rxconfig/Scim}). */
   private static ScimDeactivationStore deactivationStoreFor(Supplier<Path> registryFile) {
     return new ScimDeactivationStore(
-        () -> {
-          Path configFile = registryFile == null ? null : registryFile.get();
-          return configFile == null
-              ? null
-              : configFile.resolveSibling(ScimDeactivationStore.REGISTRY_FILE_NAME);
-        });
+        siblingRegistry(registryFile, ScimDeactivationStore.REGISTRY_FILE_NAME));
+  }
+
+  /** Derive the externalId/lastModified registry beside the SCIM config file. */
+  private static ScimResourceMetadataStore metadataStoreFor(Supplier<Path> registryFile) {
+    return new ScimResourceMetadataStore(
+        siblingRegistry(registryFile, ScimResourceMetadataStore.REGISTRY_FILE_NAME));
+  }
+
+  private static Supplier<Path> siblingRegistry(Supplier<Path> registryFile, String fileName) {
+    return () -> {
+      Path configFile = registryFile == null ? null : registryFile.get();
+      return configFile == null ? null : configFile.resolveSibling(fileName);
+    };
   }
 
   @Override
@@ -273,6 +297,18 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
     if (!removed) {
       throw new WebApplicationException(
           "SCIM-deactivated user not found: " + normalized, 404);
+    }
+    // Clearing changes the serialized SCIM representation (active=false -> active=true), so
+    // refresh meta.lastModified (preserving externalId/enterprise data) for incremental
+    // meta.lastModified gt ... sync clients. Metadata failure is best-effort and never undoes
+    // the registry clear.
+    try {
+      metadata.touchUsers(List.of(normalized), clock.get());
+    } catch (RuntimeException e) {
+      log.warn(
+          "Unable to refresh SCIM metadata after clearing deactivation for {}: {}",
+          normalized,
+          e.getMessage());
     }
     // Clearing only removes the active=false registry marker. The SESSION_VERSION bump applied
     // during deprovisioning remains, so previously revoked sessions and remembered devices are

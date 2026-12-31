@@ -1469,7 +1469,9 @@ Non-Admin callers receive `403 Forbidden` from both endpoints. Clearing writes a
 security audit event with the Admin actor and target user name. Clearing only removes the SCIM
 `active=false` marker: the `SESSION_VERSION` bump applied during deprovisioning stays in effect,
 so previously revoked sessions and remembered devices remain invalid and no password, session,
-or other credential is restored. The IdP can also clear the entry by sending `active=true`
+or other credential is restored. Clearing refreshes the user's SCIM `meta.lastModified` timestamp
+(preserving `externalId` and Enterprise User metadata) so incremental `meta.lastModified gt ...`
+sync clients observe the reactivation. The IdP can also clear the entry by sending `active=true`
 (PUT/PATCH) over SCIM. Admin configuration REST (`/services/scim/admin/*`, Admin-only,
 session authenticated): `GET`/`PUT /services/scim/admin/config` (enable/disable and list
 non-secret token summaries: id, name, scopes, created, expires, last-used timestamps),

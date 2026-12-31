@@ -150,6 +150,26 @@ class ScimAdminAdaptorTest {
   }
 
   @Test
+  void clearingDeactivationRefreshesScimLastModifiedAndPreservesExternalId() {
+    Instant before = Instant.parse("2026-01-01T00:00:00Z");
+    Instant clearedAt = Instant.parse("2026-02-01T00:00:00Z");
+    ScimResourceMetadataStore metadata =
+        new ScimResourceMetadataStore(
+            () -> tempDir.resolve(ScimResourceMetadataStore.REGISTRY_FILE_NAME));
+    metadata.recordUser("alice", "ext-9660", before);
+    deactivationStore().markDeactivated("alice");
+    ScimAdminAdaptor timed = new ScimAdminAdaptor(registryFile::get, admin::get, () -> clearedAt);
+
+    timed.clearDeactivatedUser("alice");
+
+    ScimResourceMetadataStore.Entry entry = metadata.snapshot().user("alice");
+    assertNotNull(entry);
+    assertEquals("ext-9660", entry.externalId());
+    assertEquals(clearedAt, entry.lastModified());
+    assertFalse(deactivationStore().isDeactivated("alice"));
+  }
+
+  @Test
   void clearingMissingBlankOrUnreadableDeactivationEntriesMapsStatuses() throws Exception {
     assertEquals(
         404,
