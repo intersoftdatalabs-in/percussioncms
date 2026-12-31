@@ -425,6 +425,109 @@ describe("AssemblyHost persisted page-template switching (#9661)", () => {
     });
   });
 
+  it("clears the opening loader when cancelling during the warning read (Codex P2)", async () => {
+    let releaseWarning: ((value: string[] | null) => void) | null = null;
+    const warningGate = new Promise<string[] | null>((resolve) => {
+      releaseWarning = resolve;
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadPageTemplateRegionNames: vi.fn().mockImplementation(() => warningGate),
+      }),
+    );
+    await awaitHost();
+    await openSwitchDialog();
+    // Warning read still pending: the loading line shows instead.
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning-loading"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-cancel"),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("assembly-page-template-switch-dialog"),
+      ).toBeNull();
+    });
+
+    // The pending read now lands stale; the Change button must be
+    // re-enabled (the cancel cleared the opening loader).
+    releaseWarning?.(["Header", "Main"]);
+    await flushAsync();
+    await flushAsync();
+    const button = screen.getByTestId(
+      "assembly-change-page-template",
+    ) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+  });
+
+  it("fetches a fresh preview location after the PUT even when the preview template is unchanged (Codex P2)", async () => {
+    const fetchPreview = vi.fn().mockResolvedValue({
+      previewUrl: "/assembler/render?sys_contentid=42&sys_template=7&sys_revision=9",
+      contentId: 42,
+      templateId: 7,
+      revision: 9,
+    });
+    let loadCount = 0;
+    const loadFields = vi.fn(async (id: string) => {
+      loadCount += 1;
+      return {
+        ...pageFields,
+        contentId: id,
+        fields: [
+          { name: "displaytitle", value: "Welcome" },
+          // Persisted template is a GUID-style choice id; its menu
+          // counterpart (by label) is the already-selected preview 7.
+          { name: "templateid", value: loadCount > 1 ? "9" : "guid-7" },
+        ],
+      };
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        fetchPreview,
+        loadFields,
+        loadPersistedPageTemplates: vi.fn().mockResolvedValue([
+          { id: "guid-7", name: "Generic Page" },
+          { id: "9", name: "Landing Page" },
+        ]),
+      }),
+    );
+    await awaitHost();
+    await waitFor(() => {
+      expect(
+        fetchPreview.mock.calls.filter(([cid, tid]) => cid === 42 && tid === 7)
+          .length,
+      ).toBeGreaterThanOrEqual(1);
+    });
+    const previewCallsBefore = fetchPreview.mock.calls.length;
+
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/Page template saved/);
+    });
+    // The numeric preview template never changed (7 -> 7), so only
+    // the explicit post-PUT fetch can refresh the revision-pinned URL.
+    expect(fetchPreview.mock.calls.length).toBeGreaterThan(previewCallsBefore);
+    expect(fetchPreview).toHaveBeenCalledWith(42, 7);
+  });
+
   it("drops a late switch completion after navigating to another item", async () => {
     let releaseChange: ((value: void) => void) | null = null;
     const changeGate = new Promise<void>((resolve) => {

@@ -7950,6 +7950,11 @@ export function AssemblyHost({
     }
     pageTemplateSwitchGenRef.current += 1;
     pageTemplateSwitchWarningGenRef.current += 1;
+    // Codex P2 (#9661): cancelling while the initial warning read is
+    // pending must clear the opening loader here — the open handler's
+    // finally skips clearing it once its generation is stale, which
+    // would leave the Change button disabled until navigation.
+    setPageTemplateSwitchLoading(false);
     setPageTemplateSwitchOpen(false);
     setPageTemplateSwitchError("");
     setPageTemplateSwitchWarning(null);
@@ -8116,6 +8121,51 @@ export function AssemblyHost({
         null;
       if (numericTarget != null) {
         setTemplateId(numericTarget);
+      }
+      // Fresh preview location (Codex P2, #9661): the assembled URL is
+      // revision-pinned, and the template write advances the page
+      // revision — remounting the old href would repaint the
+      // pre-switch revision whenever the numeric preview template is
+      // unchanged (or has no menu counterpart), so setTemplateId
+      // cannot trigger the effect fetch. Fetch explicitly under the
+      // shared preview generation, mirroring the revision-write
+      // refresh; when the selection changed, the effect fetch owns
+      // the href and this continuation drops its response.
+      const liveTemplateId = numericTarget ?? templateIdRef.current;
+      if (liveTemplateId == null) {
+        refreshed = false;
+      } else {
+        const previewGen = ++previewRequestGenRef.current;
+        try {
+          const loc = await fetchPreview(Number(itemId), liveTemplateId);
+          if (isStale()) {
+            return;
+          }
+          if (
+            previewGen === previewRequestGenRef.current &&
+            templateIdRef.current === liveTemplateId
+          ) {
+            const href = resolveAssemblerHref(loc.previewUrl);
+            if (href == null) {
+              refreshed = false;
+            } else {
+              setPreviewHref(href);
+            }
+          }
+        } catch {
+          if (isStale()) {
+            return;
+          }
+          if (
+            previewGen === previewRequestGenRef.current &&
+            templateIdRef.current === liveTemplateId
+          ) {
+            refreshed = false;
+          }
+        }
+      }
+      if (isStale()) {
+        return;
       }
       setPreviewReloadTick((tick) => tick + 1);
       setPageTemplateSwitchOpen(false);
