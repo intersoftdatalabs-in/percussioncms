@@ -26,6 +26,22 @@ export interface PageTemplateDeleteDialogProps {
   error: string | null;
   /** Operator-facing label or name shown in the confirm sentence. */
   label: string;
+  /**
+   * Pre-delete affected-pages check (issue #9709): total pages using this
+   * template from {@code pagesByTemplate}. {@code null}/undefined hides the
+   * section (check not run); {@link affectedLoading} shows the checking
+   * state instead.
+   */
+  affectedCount?: number | null;
+  /** Sample affected pages previewed in the warning (name + path). */
+  affectedPages?: readonly { name: string; path?: string }[];
+  affectedLoading?: boolean;
+  /**
+   * The usage lookup failed. The dialog degrades to a graceful fallback
+   * sentence and deletion stays available — the check must never trap the
+   * operator with no way to confirm.
+   */
+  affectedError?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -60,6 +76,10 @@ export function PageTemplateDeleteDialog({
   busy,
   error,
   label,
+  affectedCount,
+  affectedPages,
+  affectedLoading = false,
+  affectedError = false,
   onCancel,
   onConfirm,
 }: PageTemplateDeleteDialogProps): React.ReactElement | null {
@@ -91,6 +111,79 @@ export function PageTemplateDeleteDialog({
         <p data-testid="design-layout-delete-confirm">
           {DESIGN_MSG.PT_DELETE_CONFIRM.replace("{0}", label)}
         </p>
+        {affectedLoading || affectedError || affectedCount != null ? (
+          <div
+            data-testid="design-layout-delete-affected"
+            style={{ marginBottom: 12 }}
+          >
+            {affectedLoading ? (
+              <p
+                data-testid="design-layout-delete-affected-loading"
+                style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+              >
+                {DESIGN_MSG.PT_DELETE_AFFECTED_LOADING}
+              </p>
+            ) : affectedError ? (
+              <p
+                role="status"
+                data-testid="design-layout-delete-affected-fallback"
+                style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+              >
+                {DESIGN_MSG.PT_DELETE_AFFECTED_FALLBACK}
+              </p>
+            ) : affectedCount === 0 ? (
+              <p data-testid="design-layout-delete-affected-none">
+                {DESIGN_MSG.PT_USAGE_EMPTY}
+              </p>
+            ) : (
+              <>
+                <p data-testid="design-layout-delete-affected-count">
+                  {DESIGN_MSG.PT_USAGE_COUNT.replace(
+                    "{0}",
+                    String(affectedCount ?? 0),
+                  )}
+                </p>
+                {affectedPages && affectedPages.length > 0 ? (
+                  <ul
+                    data-testid="design-layout-delete-affected-preview"
+                    style={{ margin: "0 0 8px", paddingLeft: 18 }}
+                  >
+                    {affectedPages.map((page, index) => (
+                      <li key={`${page.name}-${index}`}>
+                        {page.name}
+                        {page.path ? (
+                          <span
+                            style={{
+                              color: catalogColors.muted,
+                              fontSize: "0.85rem",
+                              fontFamily: "monospace",
+                            }}
+                          >
+                            {" "}
+                            ({page.path})
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {affectedCount != null &&
+                affectedPages &&
+                affectedCount > affectedPages.length ? (
+                  <p
+                    data-testid="design-layout-delete-affected-more"
+                    style={{ color: catalogColors.muted, fontSize: "0.9rem" }}
+                  >
+                    {DESIGN_MSG.PT_USAGE_MORE.replace(
+                      "{0}",
+                      String(affectedCount - affectedPages.length),
+                    )}
+                  </p>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
         {error ? (
           <div
             role="alert"

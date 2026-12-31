@@ -243,6 +243,16 @@ export const PATHS = {
     return `${SERVICES_ROOT}/pagemanagement/template/saveTemplateMetadata`;
   },
   /**
+   * Pages that use a CM1 page template (issue #9709):
+   * {@code GET /pagemanagement/page/pagesByTemplate/{templateId}} returns a
+   * paged {@code PagedItemList} of {@code PSPathItem} rows (name, path, id).
+   * Query: {@code startIndex}, {@code maxResults}, {@code sortColumn},
+   * {@code sortOrder}, optional {@code pageId} cursor.
+   */
+  get PAGE_TEMPLATE_PAGES_BY_TEMPLATE() {
+    return `${SERVICES_ROOT}/pagemanagement/page/pagesByTemplate`;
+  },
+  /**
    * Site-template assignment root (issue #8540):
    * {@code POST /sitemanage/sitetemplates/} with a root-wrapped
    * {@code SiteTemplates} body ({@code assignTemplates} /

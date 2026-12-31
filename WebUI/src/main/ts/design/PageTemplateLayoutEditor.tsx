@@ -43,6 +43,7 @@ import { catalogColors } from "../developer/catalogStyles";
 import { message } from "../i18n/message";
 import { LayoutCanvas } from "./LayoutCanvas";
 import { DESIGN_MSG } from "./messages";
+import { PageTemplateUsagePanel } from "./PageTemplateUsagePanel";
 import { PageTemplateStylePreviewPanel } from "./PageTemplateStylePreviewPanel";
 import type { TemplatePreviewViewportId } from "./pageTemplateStylePreview";
 import {
@@ -555,6 +556,8 @@ export function PageTemplateLayoutEditor({
     useState<WidgetClipboard | null>(null);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [paletteDefinitionId, setPaletteDefinitionId] = useState("");
+  // Pages-using-this-template drawer (#9709); opened from the header.
+  const [usageOpen, setUsageOpen] = useState(false);
   // In-app dirty-back confirmation (#9126, parent #4530); replaces the last
   // native browser confirm in production WebUI sources.
   const dialogs = useExplorerConfirmDialog("design-layout-confirm");
@@ -1999,6 +2002,33 @@ export function PageTemplateLayoutEditor({
                 {DESIGN_MSG.LAYOUT_DIRTY}
               </div>
             ) : null}
+            <button
+              type="button"
+              data-testid="design-layout-editor-usage"
+              aria-label={DESIGN_MSG.PT_USAGE_ARIA.replace(
+                "{0}",
+                layout.label || layout.name || idOrName,
+              )}
+              onClick={() => setUsageOpen(true)}
+              style={{
+                marginTop: "8px",
+                background: "transparent",
+                border: `1px solid ${catalogColors.accent}`,
+                color: catalogColors.accent,
+                borderRadius: "4px",
+                padding: "4px 10px",
+                cursor: "pointer",
+                font: "inherit",
+              }}
+            >
+              {DESIGN_MSG.PT_USAGE_OPEN}
+            </button>
+            <PageTemplateUsagePanel
+              open={usageOpen}
+              templateId={layout.id || idOrName}
+              templateLabel={layout.label || layout.name || idOrName}
+              onClose={() => setUsageOpen(false)}
+            />
           </header>
 
           <section

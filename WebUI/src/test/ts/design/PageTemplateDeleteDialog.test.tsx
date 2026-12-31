@@ -25,6 +25,10 @@ function renderDialog(props?: {
   busy?: boolean;
   error?: string | null;
   label?: string;
+  affectedCount?: number | null;
+  affectedPages?: readonly { name: string; path?: string }[];
+  affectedLoading?: boolean;
+  affectedError?: boolean;
 }) {
   const onCancel = vi.fn();
   const onConfirm = vi.fn();
@@ -34,6 +38,10 @@ function renderDialog(props?: {
       busy={props?.busy ?? false}
       error={props?.error ?? null}
       label={props?.label ?? "Homepage Layout"}
+      affectedCount={props?.affectedCount}
+      affectedPages={props?.affectedPages}
+      affectedLoading={props?.affectedLoading}
+      affectedError={props?.affectedError}
       onCancel={onCancel}
       onConfirm={onConfirm}
     />,
@@ -92,5 +100,59 @@ describe("PageTemplateDeleteDialog (#8825)", () => {
     const { onCancel } = renderDialog();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the affected-pages section when no check ran", () => {
+    renderDialog();
+    expect(screen.queryByTestId("design-layout-delete-affected")).toBeNull();
+  });
+
+  it("shows the checking state while loading without trapping confirm (#9709)", () => {
+    renderDialog({ affectedLoading: true });
+    expect(
+      screen.getByTestId("design-layout-delete-affected-loading"),
+    ).toHaveTextContent(DESIGN_MSG.PT_DELETE_AFFECTED_LOADING);
+    // Non-blocking by design: the check degrades gracefully, so confirm
+    // stays available even before the count arrives.
+    expect(screen.getByTestId("design-layout-delete-submit")).not.toBeDisabled();
+  });
+
+  it("shows the live count and preview before confirming (#9709)", () => {
+    renderDialog({
+      affectedCount: 7,
+      affectedPages: [
+        { name: "Grade School Home", path: "/Sites/GradeSchool/Home" },
+        { name: "About", path: "/Sites/GradeSchool/About" },
+      ],
+    });
+    expect(
+      screen.getByTestId("design-layout-delete-affected-count"),
+    ).toHaveTextContent(DESIGN_MSG.PT_USAGE_COUNT.split("{0}").join("7"));
+    expect(
+      screen.getByTestId("design-layout-delete-affected-preview"),
+    ).toHaveTextContent("Grade School Home");
+    expect(
+      screen.getByTestId("design-layout-delete-affected-preview"),
+    ).toHaveTextContent("/Sites/GradeSchool/Home");
+    expect(
+      screen.getByTestId("design-layout-delete-affected-more"),
+    ).toHaveTextContent(DESIGN_MSG.PT_USAGE_MORE.split("{0}").join("5"));
+    expect(screen.getByTestId("design-layout-delete-submit")).not.toBeDisabled();
+  });
+
+  it("states plainly when no page uses the template (#9709)", () => {
+    renderDialog({ affectedCount: 0, affectedPages: [] });
+    expect(
+      screen.getByTestId("design-layout-delete-affected-none"),
+    ).toHaveTextContent(DESIGN_MSG.PT_USAGE_EMPTY);
+  });
+
+  it("degrades gracefully when the usage lookup failed (#9709)", () => {
+    renderDialog({ affectedError: true });
+    expect(
+      screen.getByTestId("design-layout-delete-affected-fallback"),
+    ).toHaveTextContent(DESIGN_MSG.PT_DELETE_AFFECTED_FALLBACK);
+    // The fallback must never trap the operator: confirm stays available.
+    expect(screen.getByTestId("design-layout-delete-submit")).not.toBeDisabled();
   });
 });

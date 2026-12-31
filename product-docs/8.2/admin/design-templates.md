@@ -790,6 +790,22 @@ tab library as display-only rows. Use **Open in Page Templates** on such a
 row to jump straight to the **Page templates** tab with that template open in
 the layout editor.
 
+### Pages using this template (usage / impact check)
+
+Before editing a page template's layout or deleting it, check which pages
+use it. On each **Page templates** library row, **Pages using this template**
+opens a paginated drawer listing the pages built on that template (name and
+folder path, 10 per page, with **Previous**/**Next** paging). The same button
+is available in the layout editor header. Each page name links into **Active
+Assembly** for that page. The drawer is backed by
+`GET /services/pagemanagement/page/pagesByTemplate/{templateId}`.
+
+The **Delete page template** confirmation also runs the check first: it
+shows a live count and a short preview of affected pages (or "No pages use
+this template.") before you confirm. If the check cannot be completed, the
+dialog says so and deletion remains available — move affected pages to
+another template first whenever the warning lists any.
+
 ## Related
 
 - [XSL and legacyAssembler support](id:admin-xsl-legacy-assembler) — 8.2 XSL support statement and migration cookbook

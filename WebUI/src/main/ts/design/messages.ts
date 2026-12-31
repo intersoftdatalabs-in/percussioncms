@@ -553,6 +553,26 @@ const KEYS = {
   PT_OPEN_PAGE_TEMPLATES: "perc.ui.design.modern@Open in Page Templates",
   PT_OPEN_PAGE_TEMPLATES_ARIA:
     "perc.ui.design.modern@Open {0} in Page Templates",
+  /** Page-template usage / impact check (#9709): pagesByTemplate drawer. */
+  PT_USAGE_OPEN: "perc.ui.design.modern@Pages using this template",
+  PT_USAGE_ARIA:
+    "perc.ui.design.modern@Show pages using page template {0}",
+  PT_USAGE_LOADING:
+    "perc.ui.design.modern@Loading pages using this template…",
+  PT_USAGE_EMPTY: "perc.ui.design.modern@No pages use this template.",
+  PT_USAGE_ERROR:
+    "perc.ui.design.modern@Could not load pages using this template.",
+  PT_USAGE_RETRY: "perc.ui.design.modern@Retry",
+  PT_USAGE_COUNT: "perc.ui.design.modern@{0} page(s) use this template.",
+  PT_USAGE_PREV: "perc.ui.design.modern@Previous",
+  PT_USAGE_NEXT: "perc.ui.design.modern@Next",
+  PT_USAGE_OPEN_PAGE_ARIA:
+    "perc.ui.design.modern@Open page {0} in Active Assembly",
+  PT_USAGE_MORE: "perc.ui.design.modern@…and {0} more",
+  PT_DELETE_AFFECTED_LOADING:
+    "perc.ui.design.modern@Checking how many pages use this template…",
+  PT_DELETE_AFFECTED_FALLBACK:
+    "perc.ui.design.modern@Could not check affected pages. Pages may still use this template.",
 } as const;
 
 export type DesignMsgKey = keyof typeof KEYS;
