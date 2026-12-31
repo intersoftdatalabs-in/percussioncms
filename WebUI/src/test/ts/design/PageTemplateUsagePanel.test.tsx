@@ -15,7 +15,7 @@
  */
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
+import React, { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageTemplateUsageResult } from "../../../main/ts/api/design/pageTemplateUsageApi";
 import { PageTemplateUsagePanel } from "../../../main/ts/design/PageTemplateUsagePanel";
@@ -185,5 +185,120 @@ describe("PageTemplateUsagePanel (#9709)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("moves initial focus into the dialog (Close button) once loading settles", async () => {
+    const loadPages = vi.fn(async () => pageResult());
+    render(
+      <PageTemplateUsagePanel
+        open
+        templateId="101-1-55"
+        onClose={vi.fn()}
+        loadPages={loadPages}
+      />,
+    );
+    await screen.findByTestId("design-layout-usage-count");
+    expect(screen.getByTestId("design-layout-usage-close")).toHaveFocus();
+  });
+
+  it("cycles Tab/Shift+Tab within the dialog and never reaches the background", async () => {
+    const loadPages = vi.fn(async () => pageResult());
+    render(
+      <>
+        <button type="button" data-testid="background-save">
+          background Save
+        </button>
+        <PageTemplateUsagePanel
+          open
+          templateId="101-1-55"
+          onClose={vi.fn()}
+          loadPages={loadPages}
+        />
+      </>,
+    );
+    await screen.findByTestId("design-layout-usage-count");
+    const dialog = screen.getByTestId("design-layout-usage-panel");
+    const background = screen.getByTestId("background-save");
+
+    // Tab from the last control (Next) wraps to the first (Close),
+    // instead of reaching the enabled background control behind the
+    // aria-modal dialog.
+    screen.getByTestId("design-layout-usage-next").focus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(screen.getByTestId("design-layout-usage-close")).toHaveFocus();
+    expect(background).not.toHaveFocus();
+
+    // Shift+Tab from the first control wraps to the last (Next).
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(screen.getByTestId("design-layout-usage-next")).toHaveFocus();
+    expect(background).not.toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("pulls focus into the dialog when the async page load settles", async () => {
+    let resolveLoad!: (result: PageTemplateUsageResult) => void;
+    const loadPages = vi.fn(
+      () =>
+        new Promise<PageTemplateUsageResult>((resolve) => {
+          resolveLoad = resolve;
+        }),
+    );
+    render(
+      <>
+        <button type="button" data-testid="background-opener">
+          Usage
+        </button>
+        <PageTemplateUsagePanel
+          open
+          templateId="101-1-55"
+          onClose={vi.fn()}
+          loadPages={loadPages}
+        />
+      </>,
+    );
+    // While loading, the close control is disabled so the trap has
+    // nothing to focus and focus remains on the background opener.
+    screen.getByTestId("background-opener").focus();
+    resolveLoad(pageResult());
+    expect(
+      await screen.findByTestId("design-layout-usage-count"),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByTestId("design-layout-usage-close")).toHaveFocus(),
+    );
+  });
+
+  it("restores focus to the opener on Escape close", async () => {
+    const loadPages = vi.fn(async () => pageResult());
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="usage-opener"
+            onClick={() => setOpen(true)}
+          >
+            Usage
+          </button>
+          <PageTemplateUsagePanel
+            open={open}
+            templateId="101-1-55"
+            onClose={() => setOpen(false)}
+            loadPages={loadPages}
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+    const opener = screen.getByTestId("usage-opener");
+    opener.focus();
+    fireEvent.click(opener);
+    await screen.findByTestId("design-layout-usage-count");
+    expect(screen.getByTestId("design-layout-usage-close")).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("design-layout-usage-panel")).toBeNull();
+    expect(opener).toHaveFocus();
   });
 });

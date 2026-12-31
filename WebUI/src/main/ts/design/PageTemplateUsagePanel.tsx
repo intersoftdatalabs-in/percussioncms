@@ -19,7 +19,10 @@ import {
   buildAssemblyHostUrl,
   assemblyWindowName,
 } from "../assembly/assemblyHostUrl";
-import { useDialogEscape } from "../architecture/useDialogEscape";
+import {
+  useDialogEscape,
+  useDialogFocusTrap,
+} from "../architecture/useDialogEscape";
 import {
   extractRestErrorMessage,
   isApiError,
@@ -114,8 +117,31 @@ export function PageTemplateUsagePanel({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   useDialogEscape(open, loading, onClose);
+  // Keep Tab/Shift+Tab inside this aria-modal dialog and move initial
+  // focus to the Close button (shared pattern, e.g. PageTemplateSitesDialog
+  // post-#9720), so keyboard users cannot reach the background editor or
+  // page-template library behind the drawer.
+  useDialogFocusTrap(open, rootRef, closeRef);
+
+  // The panel opens while the first page is still loading: at open time
+  // every control is disabled, so the trap's initial-focus pass finds
+  // nothing to focus and focus stays on the background opener. Once
+  // loading settles, pull focus into the dialog if it escaped (or never
+  // arrived) — the already-focused case is untouched.
+  useEffect(() => {
+    if (!open || loading) {
+      return;
+    }
+    const root = rootRef.current;
+    if (!root || root.contains(document.activeElement)) {
+      return;
+    }
+    closeRef.current?.focus();
+  }, [open, loading]);
 
   const load = useCallback(
     async (id: string, start: number): Promise<void> => {
@@ -174,6 +200,7 @@ export function PageTemplateUsagePanel({
 
   return (
     <div
+      ref={rootRef}
       style={overlayStyle}
       data-testid="design-layout-usage-panel"
       role="dialog"
@@ -194,6 +221,7 @@ export function PageTemplateUsagePanel({
             {templateLabel ? ` — ${templateLabel}` : ""}
           </h2>
           <button
+            ref={closeRef}
             type="button"
             data-testid="design-layout-usage-close"
             aria-label={DESIGN_MSG.DRAWER_CLOSE}

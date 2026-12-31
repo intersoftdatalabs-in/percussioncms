@@ -15,7 +15,7 @@
  */
 
 import { fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
+import React, { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PageTemplateDeleteDialog } from "../../../main/ts/design/PageTemplateDeleteDialog";
 import { DESIGN_MSG } from "../../../main/ts/design/messages";
@@ -154,5 +154,75 @@ describe("PageTemplateDeleteDialog (#8825)", () => {
     ).toHaveTextContent(DESIGN_MSG.PT_DELETE_AFFECTED_FALLBACK);
     // The fallback must never trap the operator: confirm stays available.
     expect(screen.getByTestId("design-layout-delete-submit")).not.toBeDisabled();
+  });
+
+  it("moves initial focus to Cancel and cycles Tab within the dialog", () => {
+    render(
+      <>
+        <button type="button" data-testid="background-save">
+          background Save
+        </button>
+        <PageTemplateDeleteDialog
+          open
+          busy={false}
+          error={null}
+          label="Homepage Layout"
+          onCancel={vi.fn()}
+          onConfirm={vi.fn()}
+        />
+      </>,
+    );
+    const dialog = screen.getByTestId("design-layout-delete-dialog");
+    const background = screen.getByTestId("background-save");
+
+    // Destructive confirm: initial focus lands on Cancel, not Delete.
+    expect(screen.getByTestId("design-layout-delete-cancel")).toHaveFocus();
+
+    // Tab from the last control (Delete) wraps to Cancel instead of
+    // reaching the enabled background control behind the aria-modal.
+    screen.getByTestId("design-layout-delete-submit").focus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(screen.getByTestId("design-layout-delete-cancel")).toHaveFocus();
+    expect(background).not.toHaveFocus();
+
+    // Shift+Tab from Cancel wraps back to Delete.
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(screen.getByTestId("design-layout-delete-submit")).toHaveFocus();
+    expect(background).not.toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("restores focus to the opener on Escape close", () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="delete-opener"
+            onClick={() => setOpen(true)}
+          >
+            Delete
+          </button>
+          <PageTemplateDeleteDialog
+            open={open}
+            busy={false}
+            error={null}
+            label="Homepage Layout"
+            onCancel={() => setOpen(false)}
+            onConfirm={vi.fn()}
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+    const opener = screen.getByTestId("delete-opener");
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getByTestId("design-layout-delete-cancel")).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("design-layout-delete-dialog")).toBeNull();
+    expect(opener).toHaveFocus();
   });
 });

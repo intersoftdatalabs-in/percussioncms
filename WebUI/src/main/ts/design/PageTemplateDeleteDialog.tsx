@@ -15,8 +15,11 @@
  * limitations under the License.
  */
 
-import React from "react";
-import { useDialogEscape } from "../architecture/useDialogEscape";
+import React, { useEffect, useRef } from "react";
+import {
+  useDialogEscape,
+  useDialogFocusTrap,
+} from "../architecture/useDialogEscape";
 import { catalogColors } from "../developer/catalogStyles";
 import { DESIGN_MSG } from "./messages";
 
@@ -83,7 +86,30 @@ export function PageTemplateDeleteDialog({
   onCancel,
   onConfirm,
 }: PageTemplateDeleteDialogProps): React.ReactElement | null {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
   useDialogEscape(open, busy, onCancel);
+  // Keep Tab/Shift+Tab inside this aria-modal dialog and move initial
+  // focus to Cancel (destructive-confirm convention, e.g.
+  // PageTemplateSitesDialog post-#9720), so keyboard users cannot reach
+  // the background editor behind the dialog or confirm by accident.
+  useDialogFocusTrap(open, rootRef, cancelRef);
+
+  // While busy every control is disabled, so the trap's initial-focus
+  // pass finds nothing to focus. Once busy settles, pull focus into the
+  // dialog if it escaped (or never arrived) — the already-focused case
+  // is untouched.
+  useEffect(() => {
+    if (!open || busy) {
+      return;
+    }
+    const root = rootRef.current;
+    if (!root || root.contains(document.activeElement)) {
+      return;
+    }
+    cancelRef.current?.focus();
+  }, [open, busy]);
 
   if (!open) {
     return null;
@@ -91,6 +117,7 @@ export function PageTemplateDeleteDialog({
 
   return (
     <div
+      ref={rootRef}
       style={overlayStyle}
       data-testid="design-layout-delete-dialog"
       role="dialog"
@@ -195,6 +222,7 @@ export function PageTemplateDeleteDialog({
         ) : null}
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
           <button
+            ref={cancelRef}
             type="button"
             data-testid="design-layout-delete-cancel"
             disabled={busy}
