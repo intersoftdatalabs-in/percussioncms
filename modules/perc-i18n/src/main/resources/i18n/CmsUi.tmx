@@ -33990,22 +33990,22 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tuv xml:lang="lou"><seg>{count} rezilta(s)</seg></tuv><tuv xml:lang="ar"><seg>{count} النتائج)</seg></tuv><tuv xml:lang="bn"><seg>{count}টি ফলাফল)</seg></tuv><tuv xml:lang="he"><seg>{count} תוצאות)</seg></tuv><tuv xml:lang="hi"><seg>{count} परिणाम)</seg></tuv><tuv xml:lang="ja-jp"><seg>{count} 件の結果)</seg></tuv><tuv xml:lang="ru"><seg>{count} результатов)</seg></tuv><tuv xml:lang="te"><seg>{count} ఫలితాలు)</seg></tuv><tuv xml:lang="uk"><seg>{count} результатів)</seg></tuv><tuv xml:lang="zh-cn"><seg>{count} 个结果）</seg></tuv><tuv xml:lang="zh-tw"><seg>{count} 個結果）</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Sort by">
       <tuv xml:lang="en-us"><seg>Sort by</seg></tuv>
-    <tuv xml:lang="lou"><seg>Triyé pa</seg></tuv></tu>
+    <tuv xml:lang="lou"><seg>Triyé pa</seg></tuv><tuv xml:lang="ar"><seg>الفرز حسب</seg></tuv><tuv xml:lang="bn"><seg>এর দ্বারা সাজান</seg></tuv><tuv xml:lang="he"><seg>מיון לפי</seg></tuv><tuv xml:lang="hi"><seg>क्रमबद्ध करें</seg></tuv><tuv xml:lang="ja-jp"><seg>並び替え</seg></tuv><tuv xml:lang="ru"><seg>Сортировать по</seg></tuv><tuv xml:lang="te"><seg>దీని ప్రకారం క్రమబద్ధీకరించండి</seg></tuv><tuv xml:lang="uk"><seg>Сортувати за</seg></tuv><tuv xml:lang="zh-cn"><seg>排序依据</seg></tuv><tuv xml:lang="zh-tw"><seg>排序依據</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Sort direction">
       <tuv xml:lang="en-us"><seg>Sort direction</seg></tuv>
-    <tuv xml:lang="lou"><seg>Direksyon triyaj</seg></tuv></tu>
+    <tuv xml:lang="lou"><seg>Direksyon triyaj</seg></tuv><tuv xml:lang="ar"><seg>اتجاه الفرز</seg></tuv><tuv xml:lang="bn"><seg>সাজানোর দিক</seg></tuv><tuv xml:lang="he"><seg>כיוון המיון</seg></tuv><tuv xml:lang="hi"><seg>क्रम दिशा</seg></tuv><tuv xml:lang="ja-jp"><seg>並び替え方向</seg></tuv><tuv xml:lang="ru"><seg>Направление сортировки</seg></tuv><tuv xml:lang="te"><seg>క్రమబద్ధీకరణ దిశ</seg></tuv><tuv xml:lang="uk"><seg>Напрямок сортування</seg></tuv><tuv xml:lang="zh-cn"><seg>排序方向</seg></tuv><tuv xml:lang="zh-tw"><seg>排序方向</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Default order">
       <tuv xml:lang="en-us"><seg>Default order</seg></tuv>
-    <tuv xml:lang="lou"><seg>Lòd pa défó</seg></tuv></tu>
+    <tuv xml:lang="lou"><seg>Lòd pa défó</seg></tuv><tuv xml:lang="ar"><seg>الترتيب الافتراضي</seg></tuv><tuv xml:lang="bn"><seg>ডিফল্ট ক্রম</seg></tuv><tuv xml:lang="he"><seg>סדר ברירת מחדל</seg></tuv><tuv xml:lang="hi"><seg>डिफ़ॉल्ट क्रम</seg></tuv><tuv xml:lang="ja-jp"><seg>デフォルト順</seg></tuv><tuv xml:lang="ru"><seg>Порядок по умолчанию</seg></tuv><tuv xml:lang="te"><seg>డిఫాల్ట్ క్రమం</seg></tuv><tuv xml:lang="uk"><seg>Типовий порядок</seg></tuv><tuv xml:lang="zh-cn"><seg>默认顺序</seg></tuv><tuv xml:lang="zh-tw"><seg>預設順序</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Ascending">
       <tuv xml:lang="en-us"><seg>Ascending</seg></tuv>
-    <tuv xml:lang="lou"><seg>Kwasan</seg></tuv></tu>
+    <tuv xml:lang="lou"><seg>Kwasan</seg></tuv><tuv xml:lang="ar"><seg>تصاعدي</seg></tuv><tuv xml:lang="bn"><seg>আরোহী</seg></tuv><tuv xml:lang="he"><seg>עוֹלֶה</seg></tuv><tuv xml:lang="hi"><seg>आरोही</seg></tuv><tuv xml:lang="ja-jp"><seg>上昇</seg></tuv><tuv xml:lang="ru"><seg>восходящий</seg></tuv><tuv xml:lang="te"><seg>ఆరోహణ</seg></tuv><tuv xml:lang="uk"><seg>Висхідний</seg></tuv><tuv xml:lang="zh-cn"><seg>升序</seg></tuv><tuv xml:lang="zh-tw"><seg>升序</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Descending">
       <tuv xml:lang="en-us"><seg>Descending</seg></tuv>
-    <tuv xml:lang="lou"><seg>Dékwasan</seg></tuv></tu>
+    <tuv xml:lang="lou"><seg>Dékwasan</seg></tuv><tuv xml:lang="ar"><seg>تنازلي</seg></tuv><tuv xml:lang="bn"><seg>অবরোহী</seg></tuv><tuv xml:lang="he"><seg>יורד</seg></tuv><tuv xml:lang="hi"><seg>अवरोही</seg></tuv><tuv xml:lang="ja-jp"><seg>降順</seg></tuv><tuv xml:lang="ru"><seg>По убыванию</seg></tuv><tuv xml:lang="te"><seg>అవరోహణ</seg></tuv><tuv xml:lang="uk"><seg>Спускається</seg></tuv><tuv xml:lang="zh-cn"><seg>降序</seg></tuv><tuv xml:lang="zh-tw"><seg>降序</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Page size">
       <tuv xml:lang="en-us"><seg>Page size</seg></tuv>
-    <tuv xml:lang="lou"><seg>Gwosè paj</seg></tuv></tu>
+    <tuv xml:lang="lou"><seg>Gwosè paj</seg></tuv><tuv xml:lang="ar"><seg>حجم الصفحة</seg></tuv><tuv xml:lang="bn"><seg>পৃষ্ঠার আকার</seg></tuv><tuv xml:lang="he"><seg>גודל עמוד</seg></tuv><tuv xml:lang="hi"><seg>पृष्ठ का आकार</seg></tuv><tuv xml:lang="ja-jp"><seg>ページサイズ</seg></tuv><tuv xml:lang="ru"><seg>Размер страницы</seg></tuv><tuv xml:lang="te"><seg>పేజీ పరిమాణం</seg></tuv><tuv xml:lang="uk"><seg>Розмір сторінки</seg></tuv><tuv xml:lang="zh-cn"><seg>页面尺寸</seg></tuv><tuv xml:lang="zh-tw"><seg>頁面尺寸</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Search filters">
       <tuv xml:lang="en-us"><seg>Search filters</seg></tuv>
     <tuv xml:lang="lou"><seg>Chèche filters</seg></tuv><tuv xml:lang="ar"><seg>مرشحات البحث</seg></tuv><tuv xml:lang="bn"><seg>অনুসন্ধান ফিল্টার</seg></tuv><tuv xml:lang="he"><seg>חיפוש מסננים</seg></tuv><tuv xml:lang="hi"><seg>फ़िल्टर खोजें</seg></tuv><tuv xml:lang="ja-jp"><seg>検索フィルター</seg></tuv><tuv xml:lang="ru"><seg>Фильтры поиска</seg></tuv><tuv xml:lang="te"><seg>ఫిల్టర్‌లను శోధించండి</seg></tuv><tuv xml:lang="uk"><seg>Пошукові фільтри</seg></tuv><tuv xml:lang="zh-cn"><seg>搜索过滤器</seg></tuv><tuv xml:lang="zh-tw"><seg>搜索過濾器</seg></tuv></tu>
