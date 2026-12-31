@@ -405,6 +405,89 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void rollbackDiffDelegatesAndReturnsMaskedRows() {
+    ConfigurationCatalogRollbackDiffRow port = new ConfigurationCatalogRollbackDiffRow();
+    port.setKey("bindPort");
+    port.setSourceFile("server.properties");
+    port.setCurrentValue("8080");
+    port.setBackupValue("9992");
+    port.setSecret(false);
+    port.setRestartRequired(true);
+    ConfigurationCatalogRollbackDiffRow secret = new ConfigurationCatalogRollbackDiffRow();
+    secret.setKey("auth.mail.password");
+    secret.setSourceFile("server.properties");
+    secret.setCurrentValue("********");
+    secret.setBackupValue("********");
+    secret.setSecret(true);
+    secret.setRestartRequired(true);
+    ConfigurationCatalogRollbackDiff expected =
+        new ConfigurationCatalogRollbackDiff(
+            "bindPort",
+            "server.properties",
+            "server.properties.bak.20260101000000000",
+            "2026-01-01T00:00:00Z",
+            List.of(port, secret));
+    when(adaptor.rollbackDiff("bindPort", "server.properties.bak.20260101000000000"))
+        .thenReturn(expected);
+    ConfigurationCatalogRollbackDiff out =
+        resource.getRollbackDiff("bindPort", "server.properties.bak.20260101000000000");
+    assertEquals("server.properties.bak.20260101000000000", out.getBackupId());
+    assertEquals(2, out.getChangedCount());
+    assertEquals(1, out.getSiblingChangedCount());
+    assertEquals("********", out.getRows().get(1).getBackupValue());
+    verify(adaptor).rollbackDiff("bindPort", "server.properties.bak.20260101000000000");
+  }
+
+  @Test
+  public void rollbackDiffBlankBackupIdDelegatesToLatest() {
+    when(adaptor.rollbackDiff("bindPort", null))
+        .thenReturn(
+            new ConfigurationCatalogRollbackDiff(
+                "bindPort", "server.properties", "server.properties.bak.1", null, List.of()));
+    ConfigurationCatalogRollbackDiff out = resource.getRollbackDiff("bindPort", null);
+    assertEquals(0, out.getChangedCount());
+    assertEquals(0, out.getSiblingChangedCount());
+    verify(adaptor).rollbackDiff("bindPort", null);
+  }
+
+  @Test
+  public void rollbackDiffUnknownKeyIs404() {
+    when(adaptor.rollbackDiff("no.such.key", null)).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getRollbackDiff("no.such.key", null));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void rollbackDiffInvalidBackupIdIs400() {
+    when(adaptor.rollbackDiff("bindPort", "../server.properties.bak.1"))
+        .thenThrow(new IllegalArgumentException("Invalid backupId '../server.properties.bak.1'"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.getRollbackDiff("bindPort", "../server.properties.bak.1"));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void rollbackDiffForbiddenAndReadOnlyPassThrough() {
+    // Admin-only preview (#9702): adaptor 403/405 pass through unchanged.
+    when(adaptor.rollbackDiff("bindPort", null))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException forbidden =
+        assertThrows(WebApplicationException.class, () -> resource.getRollbackDiff("bindPort", null));
+    assertEquals(403, forbidden.getResponse().getStatus());
+
+    when(adaptor.rollbackDiff("log4j2.logger.example.level", null))
+        .thenThrow(new WebApplicationException("is read-only", 405));
+    WebApplicationException readOnly =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.getRollbackDiff("log4j2.logger.example.level", null));
+    assertEquals(405, readOnly.getResponse().getStatus());
+  }
+
+  @Test
   public void auditDelegatesFiltersPaginationAndReturnsPage() {
     ConfigurationCatalogAuditEntry entry = new ConfigurationCatalogAuditEntry();
     entry.setKey("auth.mail.password");

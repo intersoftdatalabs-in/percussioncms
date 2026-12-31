@@ -184,6 +184,36 @@ export type ConfigurationCatalogHistoryEntry = {
   restartRequired?: boolean;
 };
 
+/**
+ * One affected-key row of a file-wide rollback preview (#9702): a catalog key sharing the
+ * requested key's source file whose live value differs from the rollback snapshot. Secret rows
+ * are always masked server-side (client-side defense-in-depth re-masking in the coercion below).
+ */
+export type ConfigurationCatalogRollbackDiffRow = {
+  key?: string;
+  sourceFile?: string;
+  currentValue?: string;
+  backupValue?: string;
+  secret?: boolean;
+  restartRequired?: boolean;
+};
+
+/**
+ * File-wide rollback preview (#9702) from {@code GET /services/configcatalog/{key}/history/diff}:
+ * every catalog key in the source file a restore would change, plus the resolved {@code backupId}
+ * a confirming rollback accepts. {@code siblingChangedCount} counts rows other than the
+ * requested key.
+ */
+export type ConfigurationCatalogRollbackDiff = {
+  key?: string;
+  sourceFile?: string;
+  backupId?: string;
+  timestamp?: string;
+  changedCount: number;
+  siblingChangedCount: number;
+  rows: ConfigurationCatalogRollbackDiffRow[];
+};
+
 /** Action values carried by configuration change audit records (#9190). */
 export const CONFIG_CATALOG_AUDIT_ACTION_UPDATE = "UPDATE";
 export const CONFIG_CATALOG_AUDIT_ACTION_IMPORT = "IMPORT";
@@ -1611,6 +1641,94 @@ export async function listConfigurationCatalogHistory(
       `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/history`,
     );
     return asConfigurationCatalogHistoryList(payload);
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/** Coerce one wire rollback-diff row (never throws on junk; secrets re-masked defense-in-depth). */
+export function asConfigurationCatalogRollbackDiffRow(
+  value: unknown,
+): ConfigurationCatalogRollbackDiffRow | undefined {
+  const rec = asRecord(value);
+  if (!rec) {
+    return undefined;
+  }
+  const inner =
+    asRecord(rec.ConfigurationCatalogRollbackDiffRow) ??
+    asRecord(rec.configurationCatalogRollbackDiffRow);
+  const body = inner ?? rec;
+  const secret = boolField(body.secret);
+  return {
+    key: textField(body.key),
+    sourceFile: textField(body.sourceFile),
+    currentValue: maskIfSecret(textField(body.currentValue), secret),
+    backupValue: maskIfSecret(textField(body.backupValue), secret),
+    secret,
+    restartRequired: boolField(body.restartRequired),
+  };
+}
+
+/**
+ * Coerce a wire rollback-diff payload to the preview envelope (never throws on junk). Tolerates
+ * the CXF/Jackson root wrap ({@code ConfigurationCatalogRollbackDiff}); counts derive from the
+ * rows when the server omits them so older/stub payloads still render a coherent preview.
+ */
+export function asConfigurationCatalogRollbackDiff(
+  value: unknown,
+): ConfigurationCatalogRollbackDiff {
+  const rec = asRecord(value);
+  const inner =
+    (rec &&
+      (asRecord(rec.ConfigurationCatalogRollbackDiff) ??
+        asRecord(rec.configurationCatalogRollbackDiff))) ??
+    rec;
+  const rawRows = Array.isArray(inner?.rows)
+    ? inner.rows
+    : inner?.rows != null && typeof inner.rows === "object"
+      ? [inner.rows]
+      : [];
+  const rows = rawRows
+    .map(asConfigurationCatalogRollbackDiffRow)
+    .filter((r): r is ConfigurationCatalogRollbackDiffRow => r != null);
+  const key = inner ? textField(inner.key) : undefined;
+  const siblingChangedCount =
+    (inner && numberField(inner.siblingChangedCount)) ??
+    rows.filter((r) => r.key !== key).length;
+  return {
+    key,
+    sourceFile: inner ? textField(inner.sourceFile) : undefined,
+    backupId: inner ? textField(inner.backupId) : undefined,
+    timestamp: inner ? textField(inner.timestamp) : undefined,
+    changedCount: (inner && numberField(inner.changedCount)) ?? rows.length,
+    siblingChangedCount,
+    rows,
+  };
+}
+
+/**
+ * Preview the file-wide affected-keys diff of a rollback (#9702):
+ * {@code GET /services/configcatalog/{key}/history/diff?backupId=<id>}. Admin required
+ * server-side (403 → {@link ConfigurationCatalogForbiddenError}); unknown keys are 404
+ * (→ {@link ConfigurationCatalogNotFoundError}), malformed backupIds 400, unknown backupIds 404,
+ * and read-only domain keys 405. Computing the preview performs no write; the confirming
+ * rollback itself is {@link rollbackConfigurationCatalogEntry}.
+ */
+export async function getConfigurationCatalogRollbackDiff(
+  key: string,
+  backupId?: string,
+): Promise<ConfigurationCatalogRollbackDiff> {
+  const trimmed = (key ?? "").trim();
+  if (!trimmed) {
+    throw new ConfigurationCatalogNotFoundError();
+  }
+  const trimmedBackupId = backupId?.trim();
+  const url =
+    `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/history/diff` +
+    (trimmedBackupId ? `?backupId=${encodeURIComponent(trimmedBackupId)}` : "");
+  try {
+    const payload = await get<unknown>(url);
+    return asConfigurationCatalogRollbackDiff(payload);
   } catch (err) {
     rethrowMapped(err);
   }

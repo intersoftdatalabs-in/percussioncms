@@ -30,6 +30,8 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
 import com.percussion.rest.configcatalog.ConfigurationCatalogPropertiesParser;
+import com.percussion.rest.configcatalog.ConfigurationCatalogRollbackDiff;
+import com.percussion.rest.configcatalog.ConfigurationCatalogRollbackDiffRow;
 import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
 import com.percussion.security.xml.PSSecureXMLUtils;
 import com.percussion.security.xml.PSXmlSecurityOptions;
@@ -61,7 +63,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -103,6 +107,11 @@ import org.w3c.dom.Element;
  * replace it atomically (restoring the backup on failure), update the live in-memory value, mark
  * restart-required keys pending-restart, and audit the masked diff (actor, key, old/new, time).
  * Secret writes are write-only: blank/mask input keeps the stored secret and writes nothing.
+ * Mutating writes are serialized per canonical source file (#9702) so concurrent Admin writes to
+ * one file cannot interleave read → backup → atomic-write; rollback is file-wide — every catalog
+ * key in the restored file whose value actually changes is live-refreshed, marked
+ * pending-restart when required, and audit-logged — with {@link #rollbackDiff} previewing the
+ * masked affected keys before the UI confirms.
  *
  * <p>Durable audit history (#9190): every accepted update, import apply, rollback, and
  * reset-to-default (#9481, action {@code RESET}) appends a
@@ -186,6 +195,26 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   /** Outcome of the apply gate: backup file names (empty on dry-run) and applied row count. */
   private record ImportApplyOutcome(List<String> backupFileNames, int appliedCount) {}
+
+  /**
+   * One catalog key a file-wide rollback would revert (#9702): its definition plus the raw live
+   * value before the restore and the raw snapshot value being restored. Raw values stay inside
+   * the adaptor; wire rows and audit records only ever carry masked forms.
+   */
+  private record RollbackChange(
+      ConfigurationCatalog.Definition definition, String oldRaw, String restoredRaw) {}
+
+  /**
+   * Per-source-file write locks (#9702): one {@link ReentrantLock} per canonical source-file path,
+   * shared across adaptor instances in this JVM (production is a singleton, but tests and embedded
+   * contexts may instantiate several). Mutating operations hold the lock(s) for every file they
+   * read-modify-write from first read to final audit, so concurrent Admin writes to the same file
+   * cannot interleave read → backup → atomic-write and clobber each other, while writes to
+   * different files still proceed in parallel. Multi-file operations acquire locks in canonical
+   * path order (see {@link #withFileWriteLocks}) to stay deadlock-free.
+   */
+  private static final ConcurrentHashMap<String, ReentrantLock> FILE_WRITE_LOCKS =
+      new ConcurrentHashMap<>();
 
   private final BooleanSupplier readChecker;
   private final BooleanSupplier adminChecker;
@@ -600,6 +629,23 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   @Override
   public ConfigurationCatalogImportResult importEntries(
+      ConfigurationCatalogImportRequest request) {
+    // Serialize planning + apply per touched source file (#9702): concurrent writes to the same
+    // file cannot interleave between the diff planning reads and the atomic apply. The locked
+    // body re-runs the fail-closed Admin check first, so RBAC still precedes payload inspection
+    // beyond reading entry keys for lock resolution (unknown/read-only keys lock nothing).
+    requireWriteAccess();
+    List<Path> targets =
+        writableTargetsForKeys(
+            request == null || request.getEntries() == null
+                ? List.of()
+                : request.getEntries().stream()
+                    .map(e -> e == null ? null : e.getKey())
+                    .toList());
+    return withFileWriteLocks(targets, () -> importEntriesLocked(request));
+  }
+
+  private ConfigurationCatalogImportResult importEntriesLocked(
       ConfigurationCatalogImportRequest request) {
     // Admin-only, fail-closed: RBAC runs before the payload is inspected so a non-Admin caller
     // always gets 403 and cannot probe payload shape or key existence.
@@ -1088,6 +1134,18 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (definition.readOnly()) {
       throw readOnlyRejection(definition);
     }
+    // Serialize the whole read-modify-write (value read above is re-read under the lock by the
+    // locked body) per canonical source file (#9702).
+    Path target = targetPathFor(definition);
+    return withFileWriteLocks(
+        List.of(target), () -> updateValueLocked(key, newValue, definition, discovery));
+  }
+
+  private ConfigurationCatalogEntry updateValueLocked(
+      String key,
+      String newValue,
+      ConfigurationCatalog.Definition definition,
+      ReadOnlyConfigDomains.Discovery discovery) {
     boolean secret = ConfigurationCatalog.isSecret(definition);
     Map<String, String> xmlValues = configXmlLookup.get();
     String oldRaw = rawValue(definition, xmlValues, discovery.rawValues());
@@ -1446,59 +1504,177 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (definition.readOnly()) {
       throw readOnlyRejection(definition);
     }
-    boolean secret = ConfigurationCatalog.isSecret(definition);
+    Path target = targetPathFor(definition);
+    // Serialize backup resolution, snapshot read, restore, and per-key refresh/audit per
+    // canonical source file (#9702), so no concurrent write can land between them.
+    return withFileWriteLocks(
+        List.of(target), () -> rollbackLocked(definition, discovery, backupId));
+  }
+
+  private ConfigurationCatalogEntry rollbackLocked(
+      ConfigurationCatalog.Definition definition,
+      ReadOnlyConfigDomains.Discovery discovery,
+      String backupId) {
+    String key = definition.key();
     Path target = targetPathFor(definition);
     try {
-      Path backup;
-      if (backupId == null || backupId.isBlank()) {
-        // #9062 default: the latest managed backup.
-        backup = ConfigurationCatalogFileStore.latestBackup(target);
-        if (backup == null) {
-          throw new WebApplicationException(
-              "No backup available to roll back '" + key + "'", Response.Status.NOT_FOUND);
-        }
-      } else {
-        // Targeted rollback (#9121): the ID is validated strictly inside the managed backup
-        // directory — traversal shapes raise IllegalArgumentException (400 at the resource);
-        // a well-formed ID with no file is 404.
-        try {
-          backup = ConfigurationCatalogFileStore.readBackup(target, backupId.trim());
-        } catch (NoSuchFileException e) {
-          throw new WebApplicationException(
-              "Backup '" + backupId.trim() + "' not found for '" + key + "'",
-              Response.Status.NOT_FOUND);
-        }
-      }
+      Path backup = resolveBackup(target, key, backupId);
       byte[] backupBytes = ConfigurationCatalogFileStore.readAll(backup);
-      String restoredRaw = extractValue(definition, backupBytes);
-      String oldRaw = rawValue(definition, configXmlLookup.get(), discovery.rawValues());
+      // File-wide correctness (#9702): the restore reverts the entire source file, so compute
+      // every catalog key in that file whose value actually changes BEFORE writing, then
+      // refresh live values, pending-restart flags, and ROLLBACK audit records for exactly
+      // those keys — never only the requested key.
+      List<RollbackChange> changes =
+          computeFileWideRollbackChanges(definition, discovery, backupBytes);
       // Back up the current file first so the rollback itself can be undone.
       Path preRollbackBackup = ConfigurationCatalogFileStore.backup(target, clock);
       ConfigurationCatalogFileStore.atomicWrite(target, backupBytes, preRollbackBackup);
-      applyLiveValue(key, restoredRaw);
-      if (definition.restartRequired()) {
-        markPendingRestart(key);
+      String backupFileName =
+          preRollbackBackup != null
+              ? preRollbackBackup.getFileName().toString()
+              : backup.getFileName().toString();
+      String restoredRequestedRaw = extractValue(definition, backupBytes);
+      for (RollbackChange change : changes) {
+        ConfigurationCatalog.Definition changed = change.definition();
+        applyLiveValue(changed.key(), change.restoredRaw());
+        if (changed.restartRequired()) {
+          markPendingRestart(changed.key());
+        }
+        audit(
+            new ConfigurationChangeAudit(
+                actor(),
+                changed.key(),
+                changed.sourceFile(),
+                ACTION_ROLLBACK,
+                maskedForAudit(change.oldRaw(), ConfigurationCatalog.isSecret(changed)),
+                maskedForAudit(
+                    change.restoredRaw(), ConfigurationCatalog.isSecret(changed)),
+                Instant.now(clock).toString(),
+                changed.restartRequired(),
+                backupFileName));
       }
-      audit(
-          new ConfigurationChangeAudit(
-              actor(),
-              key,
-              definition.sourceFile(),
-              ACTION_ROLLBACK,
-              maskedForAudit(oldRaw, secret),
-              maskedForAudit(restoredRaw, secret),
-              Instant.now(clock).toString(),
-              definition.restartRequired(),
-              preRollbackBackup != null
-                  ? preRollbackBackup.getFileName().toString()
-                  : backup.getFileName().toString()));
-      return enrich(ConfigurationCatalog.toEntry(definition, restoredRaw));
+      return enrich(ConfigurationCatalog.toEntry(definition, restoredRequestedRaw));
     } catch (WebApplicationException e) {
       throw e;
     } catch (IOException e) {
       log.error("Failed to roll back configuration key {}: {}", key, e.getMessage());
       throw new WebApplicationException(
           "Failed to roll back configuration: " + e.getMessage(),
+          e,
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * Resolve the managed backup a rollback (or its diff preview) would restore (#9702): the latest
+   * backup for a blank ID (#9062), else the strictly validated targeted snapshot (#9121 —
+   * traversal shapes are {@link IllegalArgumentException}/400, unknown well-formed IDs and a
+   * missing latest backup are 404).
+   */
+  private static Path resolveBackup(Path target, String key, String backupId) throws IOException {
+    if (backupId == null || backupId.isBlank()) {
+      Path backup = ConfigurationCatalogFileStore.latestBackup(target);
+      if (backup == null) {
+        throw new WebApplicationException(
+            "No backup available to roll back '" + key + "'", Response.Status.NOT_FOUND);
+      }
+      return backup;
+    }
+    try {
+      return ConfigurationCatalogFileStore.readBackup(target, backupId.trim());
+    } catch (NoSuchFileException e) {
+      throw new WebApplicationException(
+          "Backup '" + backupId.trim() + "' not found for '" + key + "'",
+          Response.Status.NOT_FOUND);
+    }
+  }
+
+  /**
+   * Every writable catalog definition sharing {@code requested}'s source file whose raw live
+   * value differs from the raw value in {@code backupBytes} (#9702), in catalog-definition order.
+   * Comparison is on raw values only; secrets are masked by callers at the wire/audit boundary.
+   */
+  private List<RollbackChange> computeFileWideRollbackChanges(
+      ConfigurationCatalog.Definition requested,
+      ReadOnlyConfigDomains.Discovery discovery,
+      byte[] backupBytes)
+      throws IOException {
+    Map<String, String> xmlValues = configXmlLookup.get();
+    List<RollbackChange> changes = new ArrayList<>();
+    for (ConfigurationCatalog.Definition candidate : combinedDefinitions(discovery)) {
+      if (candidate.readOnly() || !candidate.sourceFile().equals(requested.sourceFile())) {
+        continue;
+      }
+      String oldRaw = rawValue(candidate, xmlValues, discovery.rawValues());
+      String restoredRaw = extractValue(candidate, backupBytes);
+      if (!Objects.equals(oldRaw, restoredRaw)) {
+        changes.add(new RollbackChange(candidate, oldRaw, restoredRaw));
+      }
+    }
+    return changes;
+  }
+
+  @Override
+  public ConfigurationCatalogRollbackDiff rollbackDiff(String key, String backupId) {
+    // Admin-only (#9702): the preview reveals past non-secret sibling values, so it carries the
+    // same fail-closed Admin gate as history/rollback, before any lookup.
+    requireWriteAccess();
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    ConfigurationCatalog.Definition definition =
+        ConfigurationCatalog.findByKey(combinedDefinitions(discovery), key);
+    if (definition == null) {
+      return null;
+    }
+    // Read-only domains have no rollback semantics — mirror rollback's 405 so the preview can
+    // never promise a restore the write would reject.
+    if (definition.readOnly()) {
+      throw readOnlyRejection(definition);
+    }
+    Path target = targetPathFor(definition);
+    // Take the same per-file lock as writes so the preview is one consistent snapshot (#9702).
+    return withFileWriteLocks(
+        List.of(target), () -> rollbackDiffLocked(definition, discovery, backupId));
+  }
+
+  /** Locked body of {@link #rollbackDiff(String, String)}; never writes a backing file. */
+  private ConfigurationCatalogRollbackDiff rollbackDiffLocked(
+      ConfigurationCatalog.Definition definition,
+      ReadOnlyConfigDomains.Discovery discovery,
+      String backupId) {
+    Path target = targetPathFor(definition);
+    try {
+      Path backup = resolveBackup(target, definition.key(), backupId);
+      byte[] backupBytes = ConfigurationCatalogFileStore.readAll(backup);
+      List<ConfigurationCatalogRollbackDiffRow> rows = new ArrayList<>();
+      for (RollbackChange change :
+          computeFileWideRollbackChanges(definition, discovery, backupBytes)) {
+        ConfigurationCatalog.Definition changed = change.definition();
+        boolean secret = ConfigurationCatalog.isSecret(changed);
+        ConfigurationCatalogRollbackDiffRow row = new ConfigurationCatalogRollbackDiffRow();
+        row.setKey(changed.key());
+        row.setSourceFile(changed.sourceFile());
+        // Masking happens here, at the only place raw snapshot/live values are touched for the
+        // wire — secrets cross as ******** (or null when unset), exactly like history entries.
+        row.setCurrentValue(ConfigurationCatalog.maskValue(change.oldRaw(), secret));
+        row.setBackupValue(ConfigurationCatalog.maskValue(change.restoredRaw(), secret));
+        row.setSecret(secret);
+        row.setRestartRequired(changed.restartRequired());
+        rows.add(row);
+      }
+      Instant takenAt = ConfigurationCatalogFileStore.backupTimestamp(backup);
+      return new ConfigurationCatalogRollbackDiff(
+          definition.key(),
+          definition.sourceFile(),
+          ConfigurationCatalogFileStore.backupId(backup),
+          takenAt != null ? takenAt.toString() : null,
+          rows);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IOException e) {
+      log.error(
+          "Failed to preview configuration rollback for key {}: {}", definition.key(), e.getMessage());
+      throw new WebApplicationException(
+          "Failed to preview configuration rollback: " + e.getMessage(),
           e,
           Response.Status.INTERNAL_SERVER_ERROR);
     }
@@ -1527,6 +1703,15 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (definition.readOnly()) {
       throw readOnlyRejection(definition);
     }
+    Path target = targetPathFor(definition);
+    return withFileWriteLocks(
+        List.of(target), () -> resetToDefaultLocked(key, definition, discovery));
+  }
+
+  private ConfigurationCatalogEntry resetToDefaultLocked(
+      String key,
+      ConfigurationCatalog.Definition definition,
+      ReadOnlyConfigDomains.Discovery discovery) {
     boolean secret = ConfigurationCatalog.isSecret(definition);
     Map<String, String> xmlValues = configXmlLookup.get();
     String oldRaw = rawValue(definition, xmlValues, discovery.rawValues());
@@ -1581,6 +1766,15 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
    */
   @Override
   public ConfigurationCatalogBulkResetResult resetEntries(
+      ConfigurationCatalogBulkResetRequest request) {
+    // Serialize planning + apply per touched source file (#9702), exactly like importEntries.
+    requireWriteAccess();
+    List<Path> targets =
+        writableTargetsForKeys(request == null ? List.of() : request.getKeys());
+    return withFileWriteLocks(targets, () -> resetEntriesLocked(request));
+  }
+
+  private ConfigurationCatalogBulkResetResult resetEntriesLocked(
       ConfigurationCatalogBulkResetRequest request) {
     requireWriteAccess();
     if (request == null) {
@@ -2012,6 +2206,83 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     } catch (Exception e) {
       throw new IOException("Unable to serialize config.xml: " + e.getMessage(), e);
     }
+  }
+
+  /**
+   * Canonical lock identity for one source file (#9702): the real path when the file exists
+   * (resolving symlinks so two spellings of one file share a lock), else the absolute normalized
+   * path. Portable {@link Path} APIs only — never string-mangled separators.
+   */
+  private static String canonicalFileId(Path target) {
+    try {
+      Path canonical =
+          Files.exists(target) ? target.toRealPath() : target.toAbsolutePath().normalize();
+      return canonical.toString();
+    } catch (IOException | RuntimeException e) {
+      return target.toAbsolutePath().normalize().toString();
+    }
+  }
+
+  /**
+   * Run {@code action} holding the per-file write lock of every target (#9702). Locks are
+   * deduplicated by canonical path and acquired in ascending canonical order, so a single-key
+   * write and a multi-file import/reset touching the same files can never deadlock. The lock is
+   * reentrant, so a nested same-file operation on the same thread (e.g. a delegated import)
+   * simply proceeds.
+   */
+  private static <T> T withFileWriteLocks(java.util.Collection<Path> targets, Supplier<T> action) {
+    Map<String, ReentrantLock> byCanonicalId = new TreeMap<>();
+    if (targets != null) {
+      for (Path target : targets) {
+        if (target != null) {
+          String id = canonicalFileId(target);
+          byCanonicalId.computeIfAbsent(id, k -> FILE_WRITE_LOCKS.computeIfAbsent(id, v -> new ReentrantLock()));
+        }
+      }
+    }
+    List<ReentrantLock> acquired = new ArrayList<>(byCanonicalId.values());
+    acquired.forEach(ReentrantLock::lock);
+    try {
+      return action.get();
+    } finally {
+      for (int i = acquired.size() - 1; i >= 0; i--) {
+        acquired.get(i).unlock();
+      }
+    }
+  }
+
+  /**
+   * Resolve the writable source-file targets for a set of keys (#9702 pre-lock resolution for
+   * multi-key operations): unknown and read-only keys contribute no target (they never write a
+   * file — the operation body reports them), and any resolution failure degrades to no lock so
+   * the body surfaces the authoritative error afterwards.
+   */
+  private List<Path> writableTargetsForKeys(Iterable<String> keys) {
+    if (keys == null) {
+      return List.of();
+    }
+    List<ConfigurationCatalog.Definition> allDefinitions = combinedDefinitions(discovery());
+    Map<String, Path> bySourceFile = new LinkedHashMap<>();
+    for (String key : keys) {
+      if (key == null) {
+        continue;
+      }
+      ConfigurationCatalog.Definition definition =
+          ConfigurationCatalog.findByKey(allDefinitions, key.trim());
+      if (definition == null || definition.readOnly()) {
+        continue;
+      }
+      bySourceFile.computeIfAbsent(
+          definition.sourceFile(),
+          sourceFile -> {
+            try {
+              return targetPathFor(definition);
+            } catch (RuntimeException e) {
+              return null;
+            }
+          });
+    }
+    return bySourceFile.values().stream().filter(java.util.Objects::nonNull).distinct().toList();
   }
 
   private Path targetPathFor(ConfigurationCatalog.Definition definition) {

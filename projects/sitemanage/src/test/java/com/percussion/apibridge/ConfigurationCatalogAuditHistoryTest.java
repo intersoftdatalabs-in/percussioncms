@@ -298,7 +298,9 @@ class ConfigurationCatalogAuditHistoryTest {
     clock.advanceSeconds(10);
     adaptor.updateValue("requireHTTPS", "true"); // T3 alice requireHTTPS UPDATE
     clock.advanceSeconds(10);
-    bob.rollback("bindPort"); // T4 bob bindPort ROLLBACK
+    // T4 (#9702): the latest backup predates only the requireHTTPS update, so the file-wide
+    // rollback of bindPort audits requireHTTPS (the one key that actually changes back).
+    bob.rollback("bindPort");
 
     var all = adaptor.auditEntries(null, null, null, null, null, null, 0, 50);
     assertEquals(4, all.getTotal());
@@ -308,10 +310,12 @@ class ConfigurationCatalogAuditHistoryTest {
     assertEquals("responseCloseDelay", all.getEntries().get(2).getKey());
     assertEquals("bindPort", all.getEntries().get(3).getKey());
 
+    // #9702: bindPort itself matches the snapshot (already 8080), so no ROLLBACK record is
+    // written for it — the rollback record names requireHTTPS, the key that reverted.
+    assertEquals("requireHTTPS", all.getEntries().get(0).getKey());
     var byKey = adaptor.auditEntries("bindPort", null, null, null, null, null, 0, 50);
-    assertEquals(2, byKey.getTotal());
-    assertEquals("ROLLBACK", byKey.getEntries().get(0).getAction());
-    assertEquals("UPDATE", byKey.getEntries().get(1).getAction());
+    assertEquals(1, byKey.getTotal());
+    assertEquals("UPDATE", byKey.getEntries().get(0).getAction());
 
     var byActor = adaptor.auditEntries(null, "ALICE", null, null, null, null, 0, 50);
     assertEquals(2, byActor.getTotal());

@@ -1206,12 +1206,53 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-edit-error")).toContainText("10");
     await expect(page.getByTestId("config-detail-current")).toContainText(edited);
 
-    // Rollback restores the backup taken before the successful save.
+    // Rollback previews the file-wide affected-keys diff and requires confirmation (#9702):
+    // Cancel (and Escape) perform zero rollback writes; confirming restores the pre-save backup.
+    let rollbackPosts = 0;
+    const countRollbackPost = (request) => {
+      if (
+        request.method() === "POST" &&
+        request.url().includes("/configcatalog/responseCloseDelay/rollback")
+      ) {
+        rollbackPosts += 1;
+      }
+    };
+    page.on("request", countRollbackPost);
     await page.getByTestId("config-rollback-button").click();
+    await expect(page.getByTestId("config-rollback-confirm")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-rollback-diff-table")).toContainText(
+      "responseCloseDelay",
+    );
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9702-config-rollback-confirm.png",
+      ),
+    });
+    await page.getByTestId("config-rollback-confirm-cancel").click();
+    await expect(page.getByTestId("config-rollback-confirm")).toHaveCount(0);
+    expect(rollbackPosts).toBe(0);
+    await expect(page.getByTestId("config-detail-current")).toContainText(edited);
+    await page.getByTestId("config-rollback-button").click();
+    await expect(page.getByTestId("config-rollback-confirm")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-rollback-confirm-ok").click();
+    page.off("request", countRollbackPost);
     await expect(page.getByTestId("config-edit-success")).toBeVisible({
       timeout: 20_000,
     });
     await expect(page.getByTestId("config-edit-input")).toHaveValue(initial, {
+      timeout: 20_000,
+    });
+    // The catalog row reloads with the restored value too (#9702): no manual
+    // Refresh click must be needed for the table to stop showing the
+    // pre-rollback value a stale Save could resurrect.
+    await expect(page.getByTestId("config-current-responseCloseDelay")).toContainText(initial, {
       timeout: 20_000,
     });
   });
@@ -1896,6 +1937,11 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       timeout: 20_000,
     });
     await page.getByTestId("config-rollback-button").click();
+    // #9702: rollback executes only after the affected-keys confirmation.
+    await expect(page.getByTestId("config-rollback-confirm")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-rollback-confirm-ok").click();
     await expect(page.getByTestId("config-edit-success")).toBeVisible({
       timeout: 20_000,
     });
@@ -2043,6 +2089,11 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await page.getByTestId("config-inspect-responseCloseDelay").click();
     await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
     await page.getByTestId("config-rollback-button").click();
+    // #9702: rollback executes only after the affected-keys confirmation.
+    await expect(page.getByTestId("config-rollback-confirm")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-rollback-confirm-ok").click();
     await expect(page.getByTestId("config-edit-success")).toBeVisible({
       timeout: 20_000,
     });
@@ -3799,6 +3850,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       expect(target?.backupId, "a snapshot holding the initial value must exist").toBeTruthy();
 
       await page.getByTestId(`config-history-rollback-${target.backupId}`).click();
+      // #9702: targeted rollback also requires the affected-keys confirmation first.
+      await expect(page.getByTestId("config-rollback-confirm")).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId("config-rollback-diff-table")).toContainText(
+        "responseCloseDelay",
+      );
+      await page.getByTestId("config-rollback-confirm-ok").click();
       await expect(page.getByTestId("config-detail-current")).toContainText(initial, {
         timeout: 20_000,
       });
@@ -6010,7 +6069,10 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId(`config-list-token-${addedIndex}`)).toHaveCount(0);
 
     // Rollback restores the pre-edit backup, returning the cell to its shipped state.
+    // #9702: confirm the affected-keys dialog first.
     await page.getByTestId("config-rollback-button").click();
+    await expect(page.getByTestId("config-rollback-confirm")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("config-rollback-confirm-ok").click();
     await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("config-detail-current")).not.toContainText(aaguid);
     await settleConfigurationCatalogNetwork(page);

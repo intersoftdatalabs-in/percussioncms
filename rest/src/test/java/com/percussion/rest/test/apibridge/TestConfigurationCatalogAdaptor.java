@@ -29,6 +29,8 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
+import com.percussion.rest.configcatalog.ConfigurationCatalogRollbackDiff;
+import com.percussion.rest.configcatalog.ConfigurationCatalogRollbackDiffRow;
 import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
@@ -352,6 +354,62 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
       }
     }
     return entry;
+  }
+
+  @Override
+  public ConfigurationCatalogRollbackDiff rollbackDiff(String key, String backupId) {
+    ConfigurationCatalogEntry entry = findEntryByKey(key);
+    if (entry == null) {
+      return null;
+    }
+    // Test stub (#9702): mirror the production adaptor — read-only keys reject the preview with
+    // 405, path-traversal backupIds are 400, and only the known sample snapshot previews.
+    if (Boolean.TRUE.equals(entry.getReadOnly())) {
+      throw new WebApplicationException(
+          "Configuration key '" + key + "' is read-only and cannot be rolled back",
+          Response.Status.METHOD_NOT_ALLOWED);
+    }
+    String resolvedBackupId = entry.getSourceFile() + ".bak.20260101000000000";
+    if (backupId != null && !backupId.isBlank()) {
+      String trimmed = backupId.trim();
+      if (!trimmed.startsWith(entry.getSourceFile() + ".bak.")
+          || trimmed.contains("/")
+          || trimmed.contains("\\")
+          || trimmed.contains("..")) {
+        throw new IllegalArgumentException("Invalid backupId '" + trimmed + "'");
+      }
+      if (!resolvedBackupId.equals(trimmed)) {
+        throw new WebApplicationException(
+            "No backup '" + trimmed + "' for '" + key + "'", Response.Status.NOT_FOUND);
+      }
+    }
+    // Test stub: the sample bindPort (8080) differs from its snapshot (9992); the sibling secret
+    // stays masked. Secrets are never echoed raw.
+    List<ConfigurationCatalogRollbackDiffRow> rows = new ArrayList<>();
+    if ("bindPort".equals(entry.getKey())) {
+      ConfigurationCatalogRollbackDiffRow port = new ConfigurationCatalogRollbackDiffRow();
+      port.setKey(entry.getKey());
+      port.setSourceFile(entry.getSourceFile());
+      port.setCurrentValue(entry.getCurrentValue());
+      port.setBackupValue("9992");
+      port.setSecret(false);
+      port.setRestartRequired(true);
+      rows.add(port);
+      ConfigurationCatalogRollbackDiffRow secret = new ConfigurationCatalogRollbackDiffRow();
+      secret.setKey("auth.mail.password");
+      secret.setSourceFile(entry.getSourceFile());
+      secret.setCurrentValue(ConfigurationCatalogEntry.MASKED_VALUE);
+      secret.setBackupValue(ConfigurationCatalogEntry.MASKED_VALUE);
+      secret.setSecret(true);
+      secret.setRestartRequired(true);
+      rows.add(secret);
+    }
+    return new ConfigurationCatalogRollbackDiff(
+        entry.getKey(),
+        entry.getSourceFile(),
+        resolvedBackupId,
+        "2026-01-01T00:00:00Z",
+        rows);
   }
 
   @Override

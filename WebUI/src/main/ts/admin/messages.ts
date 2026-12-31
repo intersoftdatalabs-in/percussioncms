@@ -1030,6 +1030,17 @@ export const ADMIN_MSG = {
   CONFIG_HISTORY_ROLLBACKING: "perc.ui.admin.configcatalog@Rolling back...",
   CONFIG_HISTORY_ROLLBACK_OK:
     "perc.ui.admin.configcatalog@Rolled back to the selected backup.",
+  // File-wide rollback confirmation (#9702): rollback restores the entire source
+  // file, so the dialog previews every affected catalog key (secrets masked)
+  // before any write. TMX entries are serialized from these keys by the owning
+  // i18n pass; until then message() falls back to the English segment.
+  CONFIG_ROLLBACK_CONFIRM_TITLE: "perc.ui.admin.configcatalog@Confirm rollback",
+  CONFIG_ROLLBACK_CONFIRM_BODY:
+    "perc.ui.admin.configcatalog@Roll back '{0}' in {1}? The entire source file is restored from the backup, so the keys below revert to their backup values. The current file is backed up first, so this rollback can be undone.",
+  CONFIG_ROLLBACK_CONFIRM_SIBLINGS:
+    "perc.ui.admin.configcatalog@Warning: {0} sibling key(s) in this file will also revert.",
+  CONFIG_ROLLBACK_DIFF_EMPTY:
+    "perc.ui.admin.configcatalog@No catalog keys in this file differ from the backup.",
   CONFIG_AUDIT: "perc.ui.admin.configcatalog@Audit history",
   CONFIG_AUDIT_TITLE: "perc.ui.admin.configcatalog@Configuration change audit history",
   CONFIG_AUDIT_HINT:

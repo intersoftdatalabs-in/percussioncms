@@ -27,6 +27,8 @@ import {
   asConfigurationCatalogHistoryList,
   asConfigurationCatalogImportResult,
   asConfigurationCatalogList,
+  asConfigurationCatalogRollbackDiff,
+  asConfigurationCatalogRollbackDiffRow,
   buildConfigurationCatalogExportJson,
   bulkResetConfigurationCatalog,
   CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
@@ -51,6 +53,7 @@ import {
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
   getConfigurationCatalogFacets,
+  getConfigurationCatalogRollbackDiff,
   importConfigurationCatalog,
   importConfigurationCatalogProperties,
   listConfigurationCatalog,
@@ -440,6 +443,118 @@ describe("configcatalog api", () => {
       ConfigurationCatalogNotFoundError,
     );
     await expect(listConfigurationCatalogHistory("  ")).rejects.toBeInstanceOf(
+      ConfigurationCatalogNotFoundError,
+    );
+  });
+
+  it("rollback diff GETs /{key}/history/diff, coerces rows, and re-masks secret rows (#9702)", async () => {
+    const payload = {
+      ConfigurationCatalogRollbackDiff: {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId: "server.properties.bak.20260101000000000",
+        timestamp: "2026-01-01T00:00:00Z",
+        changedCount: 2,
+        siblingChangedCount: 1,
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            currentValue: "8080",
+            backupValue: "9992",
+            secret: false,
+            restartRequired: true,
+          },
+          {
+            key: "auth.mail.password",
+            sourceFile: "server.properties",
+            currentValue: "raw-current-secret-9702",
+            backupValue: "raw-backup-secret-9702",
+            secret: true,
+            restartRequired: true,
+          },
+        ],
+      },
+    };
+    const fetchMock = vi.fn(async () => jsonResponse(payload, 200));
+    vi.stubGlobal("fetch", fetchMock);
+    const diff = await getConfigurationCatalogRollbackDiff(
+      "bindPort",
+      "server.properties.bak.20260101000000000",
+    );
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/configcatalog/bindPort/history/diff");
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      "backupId=server.properties.bak.20260101000000000",
+    );
+    expect(diff.key).toBe("bindPort");
+    expect(diff.sourceFile).toBe("server.properties");
+    expect(diff.backupId).toBe("server.properties.bak.20260101000000000");
+    expect(diff.changedCount).toBe(2);
+    expect(diff.siblingChangedCount).toBe(1);
+    expect(diff.rows).toHaveLength(2);
+    expect(diff.rows[0].currentValue).toBe("8080");
+    // Secret rows are re-masked client-side even if the wire carried raw values.
+    expect(diff.rows[1].currentValue).toBe(CONFIG_CATALOG_MASKED_VALUE);
+    expect(diff.rows[1].backupValue).toBe(CONFIG_CATALOG_MASKED_VALUE);
+    expect(JSON.stringify(diff)).not.toContain("raw-current-secret-9702");
+    expect(JSON.stringify(diff)).not.toContain("raw-backup-secret-9702");
+
+    // Blank backupId keeps the latest-preview URL shape (no query string).
+    await getConfigurationCatalogRollbackDiff("bindPort", "  ");
+    const blankUrl = String(fetchMock.mock.calls[1][0]);
+    expect(blankUrl).toContain("/configcatalog/bindPort/history/diff");
+    expect(blankUrl).not.toContain("backupId=");
+
+    // Junk and count-less payloads degrade to derived counts, never throw.
+    expect(asConfigurationCatalogRollbackDiff(null)).toEqual({
+      key: undefined,
+      sourceFile: undefined,
+      backupId: undefined,
+      timestamp: undefined,
+      changedCount: 0,
+      siblingChangedCount: 0,
+      rows: [],
+    });
+    const derived = asConfigurationCatalogRollbackDiff({
+      key: "bindPort",
+      rows: [{ key: "requireHTTPS", currentValue: "true", backupValue: "false" }],
+    });
+    expect(derived.changedCount).toBe(1);
+    expect(derived.siblingChangedCount).toBe(1);
+    expect(asConfigurationCatalogRollbackDiffRow("junk")).toBeUndefined();
+  });
+
+  it("rollback diff maps 403/404/400, propagates 405, and rejects a blank key (#9702)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(getConfigurationCatalogRollbackDiff("bindPort")).rejects.toBeInstanceOf(
+      ConfigurationCatalogForbiddenError,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "No backup available" }, 404)),
+    );
+    await expect(getConfigurationCatalogRollbackDiff("bindPort")).rejects.toBeInstanceOf(
+      ConfigurationCatalogNotFoundError,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Invalid backupId '../x'" }, 400)),
+    );
+    await expect(
+      getConfigurationCatalogRollbackDiff("bindPort", "../server.properties.bak.1"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+    // 405 (read-only domain) is not remapped by rethrowMapped: it propagates as the API error.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "is read-only" }, 405)),
+    );
+    await expect(getConfigurationCatalogRollbackDiff("bindPort")).rejects.toMatchObject({
+      status: 405,
+    });
+    await expect(getConfigurationCatalogRollbackDiff("  ")).rejects.toBeInstanceOf(
       ConfigurationCatalogNotFoundError,
     );
   });

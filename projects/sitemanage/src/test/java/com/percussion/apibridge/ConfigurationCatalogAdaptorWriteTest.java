@@ -544,11 +544,24 @@ class ConfigurationCatalogAdaptorWriteTest {
     assertEquals("7777", rolled.getCurrentValue());
     assertEquals("7777", persistedProp("bindPort"));
     assertEquals("7777", propsMap.get("bindPort"));
-    assertEquals(2, audits.size());
+    // #9702 file-wide: the hand-written snapshot holds only bindPort, so every other live
+    // server.properties key reverts to unset and is rolled back + audited alongside bindPort
+    // (1 UPDATE + 6 ROLLBACK records: bindPort, responseCloseDelay, communities_enabled,
+    // requireHTTPS, auth.mail.host, auth.mail.password).
+    assertEquals(7, audits.size());
     var audit = audits.get(1);
     assertEquals("ROLLBACK", audit.action());
     assertEquals("8080", audit.oldValueMasked());
     assertEquals("7777", audit.newValueMasked());
+    // Sibling rollback records are secret-masked exactly like the requested key's.
+    assertTrue(
+        audits.stream()
+            .filter(a -> "ROLLBACK".equals(a.action()))
+            .allMatch(
+                a ->
+                    !a.oldValueMasked().contains(OLD_SECRET)
+                        && !a.newValueMasked().contains(OLD_SECRET)),
+        "file-wide rollback audits must never carry a raw secret");
     // A safety backup of the pre-rollback file (bindPort=8080) exists so the targeted
     // rollback can itself be undone by a plain latest rollback.
     boolean safetyBackupExists;
