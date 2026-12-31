@@ -29,6 +29,7 @@
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
+const { stubMockedItemLookups } = require("./helpers/explorer-mock-lookups");
 
 const PAGE_LIST = {
   PagedItemList: {
@@ -71,6 +72,11 @@ test.describe("modern React Content Explorer — checkout owner", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
     await loginAsAdmin(page);
+    // #9724: benign defaults for the fake row's templates + workflow
+    // transitions lookups (#8813 pattern); per-test checkout-owner routes
+    // registered below still win. Without these, getTransitions/42 hits
+    // the real server and its error races the console-clean guard.
+    await stubMockedItemLookups(page);
   });
 
   test(

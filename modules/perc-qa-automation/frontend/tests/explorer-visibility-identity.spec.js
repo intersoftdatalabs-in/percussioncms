@@ -30,6 +30,7 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { stubMockedItemLookups } = require("./helpers/explorer-mock-lookups");
 
 const PAGE_LIST = {
   PagedItemList: {
@@ -74,6 +75,13 @@ function identityBody() {
 }
 
 async function stubList(page) {
+  // #9724: the shell also resolves the selected fake row's workflow
+  // transitions + allowed templates against the real server. Unstubbed,
+  // getTransitions/42 is HTTP 500 (now 404) whose browser "Failed to load
+  // resource" echo races the zero-console guard below, and the templates
+  // lookup logs server.log ERRORs. Register the #8813 benign defaults
+  // first; the checkout-owner stub below (registered later) still wins.
+  await stubMockedItemLookups(page);
   await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
     await route.fulfill({
       status: 200,
@@ -111,7 +119,10 @@ test.describe("modern React Content Explorer — visibility identity", () => {
       const consoleErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
       page.on("console", (msg) => {
-        if (msg.type() === "error") consoleErrors.push(msg.text());
+        if (msg.type() === "error") {
+          // Location names the failing URL (#9724), not just the generic text.
+          consoleErrors.push(`${msg.text()} @ ${msg.location().url}`);
+        }
       });
       let batches = 0;
       let batchBody = "";
@@ -153,7 +164,10 @@ test.describe("modern React Content Explorer — visibility identity", () => {
       const consoleErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
       page.on("console", (msg) => {
-        if (msg.type() === "error") consoleErrors.push(msg.text());
+        if (msg.type() === "error") {
+          // Location names the failing URL (#9724), not just the generic text.
+          consoleErrors.push(`${msg.text()} @ ${msg.location().url}`);
+        }
       });
       let batches = 0;
       await stubList(page);
