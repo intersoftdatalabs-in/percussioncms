@@ -32,6 +32,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import com.percussion.services.auth.scim.IPSScimStateStore;
+import com.percussion.services.auth.scim.PSScimMetadataEntry;
+import com.percussion.services.auth.scim.PSScimMetadataSnapshot;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import tools.jackson.databind.JsonNode;
@@ -121,7 +124,7 @@ final class ScimResourceMetadataStore {
 
   /** Immutable snapshot of the registry for read paths. */
   static final class Snapshot {
-    private static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of());
+    static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of());
 
     private final Map<String, Entry> users;
     private final Map<String, Entry> groups;
@@ -140,14 +143,35 @@ final class ScimResourceMetadataStore {
       String key = normalizeName(roleName);
       return key == null ? null : groups.get(key);
     }
+
+    Map<String, Entry> usersEntries() {
+      return users;
+    }
+
+    Map<String, Entry> groupsEntries() {
+      return groups;
+    }
   }
+
+  /** Database store shared across cluster nodes (#9705); {@code null} keeps the JSON registry. */
+  private final IPSScimStateStore dbStore;
 
   ScimResourceMetadataStore(Supplier<Path> registryFile) {
     this.registryFile = registryFile != null ? registryFile : ScimResourceMetadataStore::defaultRegistryFile;
+    this.dbStore = null;
+  }
+
+  /** Database-backed store shared across cluster nodes (#9705). */
+  ScimResourceMetadataStore(IPSScimStateStore dbStore) {
+    this.registryFile = ScimResourceMetadataStore::defaultRegistryFile;
+    this.dbStore = dbStore;
   }
 
   static ScimResourceMetadataStore production() {
-    return new ScimResourceMetadataStore(ScimResourceMetadataStore::defaultRegistryFile);
+    IPSScimStateStore db = ScimStateStoreResolver.dbStore();
+    return db != null
+        ? new ScimResourceMetadataStore(db)
+        : new ScimResourceMetadataStore(ScimResourceMetadataStore::defaultRegistryFile);
   }
 
   static Path defaultRegistryFile() {
@@ -157,6 +181,14 @@ final class ScimResourceMetadataStore {
 
   /** Fail-soft snapshot for reads: a missing or unreadable registry reads as empty. */
   Snapshot snapshot() {
+    if (dbStore != null) {
+      try {
+        return fromDb(dbStore.loadMetadata());
+      } catch (RuntimeException e) {
+        log.error("SCIM resource metadata registry unreadable, treating as empty", e);
+        return Snapshot.EMPTY;
+      }
+    }
     synchronized (registryLock) {
       return readSnapshot();
     }
@@ -208,6 +240,13 @@ final class ScimResourceMetadataStore {
       }
     }
     if (keys.isEmpty()) {
+      return;
+    }
+    if (dbStore != null) {
+      dbStore.touchMetadata(
+          user ? IPSScimStateStore.RESOURCE_USER : IPSScimStateStore.RESOURCE_GROUP,
+          keys,
+          lastModified);
       return;
     }
     synchronized (registryLock) {
@@ -277,6 +316,14 @@ final class ScimResourceMetadataStore {
     if (key == null) {
       return;
     }
+    if (dbStore != null) {
+      dbStore.putMetadata(
+          user ? IPSScimStateStore.RESOURCE_USER : IPSScimStateStore.RESOURCE_GROUP,
+          key,
+          new PSScimMetadataEntry(
+              normalizeExternalId(externalId), lastModified, toDbEnterprise(enterprise)));
+      return;
+    }
     synchronized (registryLock) {
       Snapshot current = readSnapshotStrict();
       Map<String, Entry> users = new LinkedHashMap<>(current.users);
@@ -296,6 +343,11 @@ final class ScimResourceMetadataStore {
     if (key == null) {
       return;
     }
+    if (dbStore != null) {
+      dbStore.removeMetadata(
+          user ? IPSScimStateStore.RESOURCE_USER : IPSScimStateStore.RESOURCE_GROUP, key);
+      return;
+    }
     synchronized (registryLock) {
       Snapshot current = readSnapshotStrict();
       Map<String, Entry> users = new LinkedHashMap<>(current.users);
@@ -308,6 +360,60 @@ final class ScimResourceMetadataStore {
   }
 
   // ---------------------------------------------------------------- storage
+
+  private static Snapshot fromDb(PSScimMetadataSnapshot snapshot) {
+    Map<String, Entry> users = new LinkedHashMap<>();
+    Map<String, Entry> groups = new LinkedHashMap<>();
+    if (snapshot != null) {
+      for (Map.Entry<String, PSScimMetadataEntry> e : snapshot.users().entrySet()) {
+        users.put(e.getKey(), fromDbEntry(e.getValue()));
+      }
+      for (Map.Entry<String, PSScimMetadataEntry> e : snapshot.groups().entrySet()) {
+        groups.put(e.getKey(), fromDbEntry(e.getValue()));
+      }
+    }
+    return new Snapshot(users, groups);
+  }
+
+  private static Entry fromDbEntry(PSScimMetadataEntry entry) {
+    if (entry == null) {
+      return null;
+    }
+    Enterprise enterprise = null;
+    if (entry.enterprise() != null) {
+      var dbEnterprise = entry.enterprise();
+      enterprise =
+          new Enterprise(
+              dbEnterprise.employeeNumber(),
+              dbEnterprise.costCenter(),
+              dbEnterprise.organization(),
+              dbEnterprise.division(),
+              dbEnterprise.department(),
+              dbEnterprise.managerValue(),
+              dbEnterprise.managerRef(),
+              dbEnterprise.managerDisplayName());
+      if (enterprise.isEmpty()) {
+        enterprise = null;
+      }
+    }
+    return new Entry(entry.externalId(), entry.lastModified(), enterprise);
+  }
+
+  private static com.percussion.services.auth.scim.PSScimEnterprise toDbEnterprise(
+      Enterprise enterprise) {
+    if (enterprise == null) {
+      return null;
+    }
+    return new com.percussion.services.auth.scim.PSScimEnterprise(
+        enterprise.employeeNumber(),
+        enterprise.costCenter(),
+        enterprise.organization(),
+        enterprise.division(),
+        enterprise.department(),
+        enterprise.managerValue(),
+        enterprise.managerRef(),
+        enterprise.managerDisplayName());
+  }
 
   private Snapshot readSnapshot() {
     Path file = registryFile.get();

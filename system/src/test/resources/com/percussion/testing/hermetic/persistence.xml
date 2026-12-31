@@ -28,6 +28,11 @@
     <class>com.percussion.services.auth.data.PSAccountSecurity</class>
     <class>com.percussion.services.auth.data.PSAuthLoginTx</class>
     <class>com.percussion.services.auth.data.PSMfaTrustedDevice</class>
+    <class>com.percussion.services.auth.data.PSScimConfig</class>
+    <class>com.percussion.services.auth.data.PSScimToken</class>
+    <class>com.percussion.services.auth.data.PSScimDeactivatedUser</class>
+    <class>com.percussion.services.auth.data.PSScimResourceMetadata</class>
+    <class>com.percussion.services.auth.data.PSScimLegacyImport</class>
     <exclude-unlisted-classes>true</exclude-unlisted-classes>
   </persistence-unit>
 </persistence>

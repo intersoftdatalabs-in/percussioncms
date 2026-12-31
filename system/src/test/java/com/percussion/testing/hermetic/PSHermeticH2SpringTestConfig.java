@@ -123,7 +123,10 @@ public class PSHermeticH2SpringTestConfig {
             "hibernate.dialect", "org.hibernate.dialect.H2Dialect",
             "hibernate.hbm2ddl.auto", "none",
             "hibernate.cache.use_second_level_cache", "false",
-            "hibernate.show_sql", "false"));
+            "hibernate.show_sql", "false",
+            // Bean Validation is irrelevant to this harness and its EL provider is not on every
+            // consuming module's test classpath (for example sitemanage).
+            "jakarta.persistence.validation.mode", "none"));
     return emf;
   }
 
