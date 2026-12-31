@@ -1363,6 +1363,96 @@ describe("AuthReadinessPanel", () => {
     );
   });
 
+  it("re-enables the policy editor when the inspected user is switched mid-save (#9767)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const aliceFactors = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "ENROLLED",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 8,
+    };
+    const bobFactors = { ...aliceFactors, userName: "bob" };
+    vi.mocked(api.fetchAdminUserFactors)
+      .mockResolvedValueOnce(aliceFactors)
+      .mockResolvedValueOnce(bobFactors);
+    vi.mocked(api.fetchAdminUserPolicy)
+      .mockResolvedValueOnce(defaultPolicy())
+      .mockResolvedValueOnce(
+        defaultPolicy({ userName: "bob", mfaEnforcementCohort: "bob-cohort" }),
+      );
+
+    let resolveAliceSave: (v: AdminUserPolicy) => void = () => undefined;
+    let aliceSaveSettled = false;
+    vi.mocked(api.updateAdminUserPolicy).mockImplementationOnce(
+      () =>
+        new Promise<AdminUserPolicy>((resolve) => {
+          resolveAliceSave = (v) => {
+            aliceSaveSettled = true;
+            resolve(v);
+          };
+        }),
+    );
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-account-policy")).toBeDefined();
+    });
+
+    // Start Alice's save and leave it pending: her policy editor is locked busy.
+    fireEvent.change(screen.getByTestId("auth-policy-account-policy"), {
+      target: { value: "SSO_EXTERNAL_MFA" },
+    });
+    fireEvent.click(screen.getByTestId("auth-policy-save"));
+    fireEvent.click(screen.getByTestId("auth-policy-save-confirm"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("auth-policy-save-confirm") as HTMLButtonElement).disabled,
+      ).toBe(true);
+    });
+
+    // Switch to Bob while Alice's save is in flight: Bob's editor must not be
+    // stranded disabled by the stale policyBusy lock.
+    fireEvent.click(screen.getByTestId("auth-account-inspect-bob"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-current").textContent).toContain("bob-cohort");
+    });
+    expect(aliceSaveSettled).toBe(false);
+    expect(
+      (screen.getByTestId("auth-policy-account-policy") as HTMLSelectElement).disabled,
+    ).toBe(false);
+    expect((screen.getByTestId("auth-policy-cohort") as HTMLInputElement).disabled).toBe(
+      false,
+    );
+    expect((screen.getByTestId("auth-policy-save") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+
+    // Alice's late save settles; Bob's editor stays usable and unchanged.
+    resolveAliceSave(
+      defaultPolicy({ accountPolicy: "NON_INTERACTIVE_SERVICE", mfaEnforcementCohort: "alice-late" }),
+    );
+    await waitFor(() => {
+      expect(aliceSaveSettled).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("auth-policy-status")).toBeNull();
+    });
+    expect((screen.getByTestId("auth-policy-save") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    expect((screen.getByTestId("auth-policy-cohort") as HTMLInputElement).value).toBe(
+      "bob-cohort",
+    );
+  });
+
   it("discards a stale factor response when a newer inspection supersedes it (#9400 review, PR #9758)", async () => {
     vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
     const aliceFactors = {

@@ -1189,6 +1189,142 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
   });
 
 
+  test("switching inspected user mid-policy-save re-enables the new user's editor (#9767)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    await mockReadinessReport(page);
+
+    let releaseSave = () => undefined;
+    const saveGate = new Promise((resolve) => {
+      releaseSave = resolve;
+    });
+    let saveAttempted = false;
+    await page.route("**/auth/admin/users/**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      const isFirstUser = url.includes("qa-no-mfa");
+      const userName = isFirstUser ? "qa-no-mfa" : "qa-no-email";
+
+      if (request.method() === "GET" && url.endsWith("/policy")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserPolicyResponse: {
+              userName,
+              accountPolicy: "INTERACTIVE_MFA_REQUIRED",
+              mfaEnforcementCohort: isFirstUser ? "pilot" : "bravo",
+              systemServiceUser: false,
+            },
+          }),
+        });
+      }
+      if (request.method() === "PUT" && url.endsWith("/policy")) {
+        saveAttempted = true;
+        await saveGate;
+        const update = request.postDataJSON()?.AdminUserPolicyRequest ?? {};
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserPolicyResponse: {
+              userName,
+              accountPolicy: update.accountPolicy ?? "INTERACTIVE_MFA_REQUIRED",
+              mfaEnforcementCohort: update.mfaEnforcementCohort ?? null,
+              systemServiceUser: false,
+            },
+          }),
+        });
+      }
+      // inspectUserFactors always fires factors + policy + sso-links (#9634):
+      // mock every companion GET for both rows so nothing falls through to the
+      // real cell for fake users (which would log 404 console errors).
+      if (request.method() === "GET" && url.includes("/sso-links")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/factors")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserFactorsResponse: {
+              userName,
+              providerType: "INTERNAL",
+              mfaEnrollmentState: "NONE",
+              passkeys: [],
+              totpFactors: [],
+              trustedDevices: [],
+              trustedDeviceCount: 0,
+              recoveryCodesRemaining: 0,
+            },
+          }),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId("auth-account-inspect-qa-no-mfa").click();
+    await expect(page.getByTestId("auth-policy-section")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("auth-policy-cohort")).toHaveValue("pilot");
+
+    // Start qa-no-mfa's save and hold the PUT pending: its editor is locked busy.
+    await page
+      .getByTestId("auth-policy-account-policy")
+      .selectOption("SSO_EXTERNAL_MFA");
+    await page.getByTestId("auth-policy-save").click();
+    await page.getByTestId("auth-policy-save-confirm").click();
+    await expect.poll(() => saveAttempted, { timeout: 15_000 }).toBe(true);
+    await expect(page.getByTestId("auth-policy-save-confirm")).toBeDisabled();
+
+    // Switch to the other user while the first user's save is still in flight:
+    // the new user's policy editor must not inherit the stale busy lock (#9767).
+    await page.getByTestId("auth-account-inspect-qa-no-email").click();
+    await expect(page.getByTestId("auth-policy-current")).toContainText("bravo", {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("auth-policy-account-policy")).toBeEnabled();
+    await expect(page.getByTestId("auth-policy-cohort")).toBeEnabled();
+    await expect(page.getByTestId("auth-policy-save")).toBeEnabled();
+
+    // Let the stale save settle: it must not flip the new user's editor or
+    // re-lock it, and it must not show saved status for the new user.
+    releaseSave();
+    await expect(page.getByTestId("auth-policy-current")).toContainText("bravo");
+    await expect(page.getByTestId("auth-policy-status")).toHaveCount(0);
+    await expect(page.getByTestId("auth-policy-account-policy")).toBeEnabled();
+    await expect(page.getByTestId("auth-policy-cohort")).toBeEnabled();
+    await expect(page.getByTestId("auth-policy-save")).toBeEnabled();
+    await expect(page.getByTestId("auth-policy-cohort")).toHaveValue("bravo");
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9767-policy-busy-switch.png",
+      ),
+    });
+    expect(consoleErrors).toEqual([]);
+  });
+
+
   test("live cell serves real policy GET and rejects self-target PUT (#9400, PR #9758)", async ({
     page,
   }) => {

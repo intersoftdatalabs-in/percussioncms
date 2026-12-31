@@ -1757,6 +1757,10 @@ The factor inspector also shows and edits the selected user's account security p
   (`admin_account_policy_update`) recording the acting administrator, target user, and the
   previous and new policy/cohort values. The panel requires inline confirmation before the
   `PUT` is sent and validates the cohort pattern before arming the save.
+- **Switching users mid-save:** selecting another user while a policy save is still in flight
+  discards the stale save's result and loads the newly selected user's editor; the new user's
+  policy controls stay usable (not left disabled by the earlier save), and the stale response
+  never overwrites the displayed user's policy or shows a saved status.
 - **Defaults without writes:** inspecting an account that has no `PSX_ACCOUNT_SECURITY` row yet
   reports the effective defaults (`INTERACTIVE_MFA_REQUIRED`, no cohort — or
   `NON_INTERACTIVE_SERVICE` for system accounts) without creating a row. A change takes effect
