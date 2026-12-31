@@ -20,7 +20,9 @@ const {
   searchDefKey,
   searchDefLabel,
   isCustomUrlSearch,
+  isCustomViewSearchDef,
   isCustomSelectOption,
+  pickCustomViewSelectOption,
   pickRunnableSelectOption,
   pickRunnableSavedSearch,
   shouldSkipMissingRunnableSearch,
@@ -117,6 +119,44 @@ describe("explorer-saved-search helpers (#2507)", () => {
     assert.equal(isCustomUrlSearch({ customSearch: "true" }), true);
     assert.equal(isCustomUrlSearch({ customSearch: false }), false);
     assert.equal(isCustomUrlSearch({}), false);
+  });
+
+  it("isCustomViewSearchDef detects custom URL views only (#9668)", () => {
+    assert.equal(
+      isCustomViewSearchDef({ customSearch: true, type: "View" }),
+      true,
+    );
+    assert.equal(
+      isCustomViewSearchDef({ customSearch: "true", type: " view " }),
+      true,
+    );
+    assert.equal(
+      isCustomViewSearchDef({ customSearch: true, type: "CustomSearch" }),
+      false,
+    );
+    assert.equal(
+      isCustomViewSearchDef({ customSearch: false, type: "View" }),
+      false,
+    );
+    assert.equal(isCustomViewSearchDef(null), false);
+    assert.equal(TEST_IDS.savedOpenInViews, "search-panel-saved-open-in-views");
+  });
+
+  it("pickCustomViewSelectOption finds the (view URL) option (#9668)", () => {
+    assert.equal(pickCustomViewSelectOption([]), null);
+    assert.equal(
+      pickCustomViewSelectOption([{ value: "All", text: "All" }]),
+      null,
+    );
+    assert.deepEqual(
+      pickCustomViewSelectOption([
+        { value: "", text: "Select a saved search…" },
+        { value: "All", text: "All" },
+        { value: "Outbox", text: "Outbox (view URL)" },
+        { value: "Inbox", text: "Inbox (URL)" },
+      ]),
+      { value: "Outbox", text: "Outbox (view URL)" },
+    );
   });
 
   it("isDefaultAllView matches View_All / All view", () => {

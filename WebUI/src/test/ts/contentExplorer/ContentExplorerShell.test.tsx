@@ -5219,6 +5219,71 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     });
   });
 
+  it("saved-search Open in Views routes a custom URL view to the Views panel and runs it (#9668)", async () => {
+    stubPathFetch();
+    const executeView = vi.fn(async () => ({
+      children: [
+        {
+          id: "91",
+          title: "Sent page",
+          folderPath: "/Sites/Demo",
+          type: "page",
+        },
+      ],
+      totalCount: 1,
+      startIndex: 1,
+      viewName: "Outbox",
+    }));
+    const executeSavedSearch = vi.fn();
+    renderShell(
+      <ContentExplorerShell
+        initialPath="/Sites"
+        loadDisplayFormats={async () => []}
+        loadMenuActions={async () => []}
+        listViews={async () => [
+          { name: "Outbox", label: "Outbox", parentCategory: 1, customView: true },
+        ]}
+        executeView={executeView}
+        listSavedSearches={async () => [
+          {
+            name: "Outbox",
+            label: "Outbox",
+            type: "View",
+            customSearch: true,
+            url: "../sys_cxViews/outbox.xml",
+            parentCategory: 1,
+          },
+        ]}
+        executeSavedSearch={executeSavedSearch}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("explorer-views-leaf-Outbox")).toBeInTheDocument(),
+    );
+    openViewMenu();
+    fireEvent.click(screen.getByTestId("explorer-toggle-search"));
+    await waitFor(() => {
+      expect(screen.getByTestId("search-panel-saved-picker")).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByTestId("search-panel-saved-select"), {
+      target: { value: "Outbox" },
+    });
+    expect(
+      (screen.getByTestId("search-panel-saved-run") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("search-panel-saved-open-in-views"));
+    await waitFor(() => {
+      expect(executeView).toHaveBeenCalledWith("Outbox", {
+        startIndex: 1,
+        maxResults: 50,
+      });
+      expect(screen.getByTestId("explorer-view-open-91")).toBeInTheDocument();
+    });
+    // Routing leaves the search side panel and never runs the searches execute.
+    expect(screen.queryByTestId("explorer-search-panel")).toBeNull();
+    expect(executeSavedSearch).not.toHaveBeenCalled();
+  });
+
   it("custom URL view HTTP 403 and missing view HTTP 404 map on the results panel (#4721)", async () => {
     stubPathFetch();
     const executeView = vi.fn(async (key: string) => {

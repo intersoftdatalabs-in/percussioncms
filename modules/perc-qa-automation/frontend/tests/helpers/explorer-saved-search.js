@@ -30,6 +30,11 @@ const TEST_IDS = Object.freeze({
   savedPicker: "search-panel-saved-picker",
   savedSelect: "search-panel-saved-select",
   savedRun: "search-panel-saved-run",
+  /** #9668: routes a selected custom URL view to the Views panel. */
+  savedOpenInViews: "search-panel-saved-open-in-views",
+  viewsResults: "explorer-view-results",
+  viewsResultsError: "explorer-view-results-error",
+  viewsResultsEmpty: "explorer-view-results-empty",
   resultsLoading: "search-panel-loading",
   resultsError: "search-panel-error",
   resultsEmpty: "search-panel-empty",
@@ -232,6 +237,43 @@ function isCustomUrlSearch(def) {
 }
 
 /**
+ * True when the design row is a custom URL <em>view</em> (the picker marks
+ * it {@code (view URL)}): URL-backed and {@code type} view (#9668). These
+ * route to the Views panel via Open in Views instead of running here.
+ *
+ * @param {Record<string, unknown> | null | undefined} def
+ * @returns {boolean}
+ */
+function isCustomViewSearchDef(def) {
+  if (!isCustomUrlSearch(def)) {
+    return false;
+  }
+  return String(def.type || "").trim().toLowerCase() === "view";
+}
+
+/**
+ * First picker option marked {@code (view URL)} (custom URL view), or null.
+ *
+ * @param {{ value?: string, text?: string, label?: string }[]} options
+ * @returns {{ value: string, text: string } | null}
+ */
+function pickCustomViewSelectOption(options) {
+  const list = Array.isArray(options) ? options : [];
+  for (const opt of list) {
+    const value = opt && opt.value != null ? String(opt.value).trim() : "";
+    if (!value) {
+      continue;
+    }
+    const text = String(opt.text ?? opt.label ?? value).trim();
+    if (!/\(view URL\)\s*$/i.test(text)) {
+      continue;
+    }
+    return { value, text };
+  }
+  return null;
+}
+
+/**
  * Pick the first runnable (non-custom-URL) design search from a catalog.
  *
  * @param {unknown} payload raw REST body or SearchDef[]
@@ -422,7 +464,9 @@ module.exports = {
   searchDefKey,
   searchDefLabel,
   isCustomUrlSearch,
+  isCustomViewSearchDef,
   isCustomSelectOption,
+  pickCustomViewSelectOption,
   pickRunnableSelectOption,
   pickRunnableSavedSearch,
   shouldSkipMissingRunnableSearch,

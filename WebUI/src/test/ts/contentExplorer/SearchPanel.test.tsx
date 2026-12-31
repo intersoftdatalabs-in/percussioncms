@@ -28,6 +28,7 @@ import {
   buildSavedSearchFields,
   deleteCatalogRow,
   EMPTY_ADVANCED_CRITERIA,
+  isCustomViewSavedSearch,
   isEditCriteriaDisabled,
   isEditSaveDisabled,
   isStaleSavedSearchEditLoad,
@@ -36,6 +37,7 @@ import {
   queryFromSearchFields,
   renameCatalogRow,
   savedSearchDisplayName,
+  savedSearchToViewDef,
   SEARCH_FIELD_AUTHOR,
   SEARCH_FIELD_CONTENT_TYPE,
   SEARCH_FIELD_CREATED_DATE,
@@ -883,7 +885,87 @@ describe("SearchPanel", () => {
       expect(screen.getByTestId("search-panel-saved-select").textContent).toMatch(
         /view URL/,
       );
+      // Without a host Views panel (#9668) there is no dead Open-in-Views
+      // button to offer — the run-disabled explanation is the fallback.
+      expect(screen.queryByTestId("search-panel-saved-open-in-views")).toBeNull();
       expect(executeSavedSearch).not.toHaveBeenCalled();
+    });
+
+    it("offers Open in Views for a custom URL view and routes the mapped view to the host (#9668)", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
+      const executeSavedSearch = vi.fn();
+      const onOpenInViews = vi.fn();
+      const { container } = render(
+        <SearchPanel
+          listSavedSearches={readyCatalog([
+            {
+              name: "Outbox",
+              label: "Outbox",
+              type: "View",
+              customSearch: true,
+              url: "../sys_cxViews/outbox.xml",
+              parentCategory: 1,
+            },
+          ])}
+          executeSavedSearch={executeSavedSearch}
+          onOpenInViews={onOpenInViews}
+        />,
+      );
+      await waitFor(() => {
+        expect(screen.getByTestId("search-panel-saved-select")).toBeTruthy();
+      },
+        { timeout: SEARCH_PANEL_ROUND_TRIP_TIMEOUT },
+      );
+      fireEvent.change(screen.getByTestId("search-panel-saved-select"), {
+        target: { value: "Outbox" },
+      });
+      expect(
+        (screen.getByTestId("search-panel-saved-run") as HTMLButtonElement).disabled,
+      ).toBe(true);
+      const openInViews = screen.getByTestId(
+        "search-panel-saved-open-in-views",
+      ) as HTMLButtonElement;
+      expect(openInViews.disabled).toBe(false);
+      expect(openInViews.textContent).toMatch(/Open in Views/);
+      await renderA11yGate(container);
+      fireEvent.click(openInViews);
+      expect(onOpenInViews).toHaveBeenCalledTimes(1);
+      expect(onOpenInViews).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "Outbox",
+          label: "Outbox",
+          url: "../sys_cxViews/outbox.xml",
+          parentCategory: 1,
+          customView: true,
+        }),
+      );
+      expect(executeSavedSearch).not.toHaveBeenCalled();
+    });
+
+    it("savedSearchToViewDef maps catalog identity and isCustomViewSavedSearch gates on custom view type (#9668)", () => {
+      const def: SearchDef = {
+        name: "Outbox",
+        label: "Outbox",
+        type: "View",
+        customSearch: true,
+        url: "../sys_cxViews/outbox.xml",
+        parentCategory: 1,
+        displayFormatId: "df-1",
+      };
+      expect(isCustomViewSavedSearch(def)).toBe(true);
+      expect(isCustomViewSavedSearch({ ...def, type: "CustomSearch" })).toBe(false);
+      expect(isCustomViewSavedSearch({ ...def, customSearch: false })).toBe(false);
+      expect(isCustomViewSavedSearch(undefined)).toBe(false);
+      expect(savedSearchToViewDef(def)).toEqual(
+        expect.objectContaining({
+          name: "Outbox",
+          label: "Outbox",
+          type: "View",
+          url: "../sys_cxViews/outbox.xml",
+          parentCategory: 1,
+          displayFormatId: "df-1",
+          customView: true,
+        }),
+      );
     });
 
     it("retries a failed saved-search execute", { timeout: SEARCH_PANEL_TEST_TIMEOUT }, async () => {
@@ -2129,15 +2211,16 @@ describe("SearchPanel", () => {
       expect(
         (screen.getByTestId("search-panel-saved-edit-save") as HTMLButtonElement).disabled,
       ).toBe(true);
-      // Custom views keep the custom-unsupported tooltip, not load-first.
+      // Custom views keep the managed-in-Developer-Views tooltip (#9668),
+      // not load-first — and not the old cannot-be-run run tooltip.
       expect(
         screen.getByTestId("search-panel-saved-edit").getAttribute("title"),
-      ).toBe("Custom URL views cannot be run from the saved-search list");
+      ).toBe("Custom URL views are managed from Developer Views");
       expect(
         screen
           .getByTestId("search-panel-saved-edit-save")
           .getAttribute("title"),
-      ).toBe("Custom URL views cannot be run from the saved-search list");
+      ).toBe("Custom URL views are managed from Developer Views");
     });
 
     it("savedSearchDisplayName trims the label and falls back to the key", () => {

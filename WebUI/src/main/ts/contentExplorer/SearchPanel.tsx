@@ -65,6 +65,7 @@ import type {
   SearchExecuteResult,
   SearchFieldSummary,
   SearchResultItem,
+  ViewDef,
 } from "../api/developer/types";
 import type { PSPathItem } from "../api/contentExplorer/types";
 import { formatApiError } from "../api/client";
@@ -139,6 +140,13 @@ export interface SearchPanelProps {
    * name key is not renamed on PUT (#8171).
    */
   updateSavedSearch?: (idOrName: string, body: SearchWriteBody) => Promise<SearchDef>;
+  /**
+   * Open a custom URL view in the host Views panel (#9668, parent #4530).
+   * Custom URL views execute via the views surface, not the saved-search
+   * execute here; hosts without a Views panel omit this and the picker
+   * keeps the run-disabled explanation instead of offering the action.
+   */
+  onOpenInViews?: (view: ViewDef) => void;
   /** Triggered when the user clicks "Open" on a result. */
   onOpen?: (result: PSItemProperties) => void;
   /** Triggered when the user clicks "Reveal in folder" on a result. */
@@ -209,11 +217,35 @@ function searchLabel(def: SearchDef): string {
  * Custom URL views are listed with searches but execute on the Views tree.
  * Custom URL searches ({@code CustomSearch}) are runnable here (#4929).
  */
-function isCustomViewSavedSearch(def: SearchDef | null | undefined): boolean {
+export function isCustomViewSavedSearch(
+  def: SearchDef | null | undefined,
+): boolean {
   if (def?.customSearch !== true) {
     return false;
   }
   return (def.type ?? "").trim().toLowerCase() === "view";
+}
+
+/**
+ * Map a catalog custom URL view row onto the {@link ViewDef} the host Views
+ * panel runs (#9668, parent #4530). The searches catalog and the views
+ * catalog describe the same design object, so identity fields carry over
+ * and {@code customView} marks the URL-backed kind for the view execute
+ * contract.
+ */
+export function savedSearchToViewDef(def: SearchDef): ViewDef {
+  return {
+    guid: def.guid,
+    id: def.id,
+    name: searchKey(def) || undefined,
+    label: searchLabel(def),
+    description: def.description,
+    type: def.type,
+    displayFormatId: def.displayFormatId,
+    url: def.url,
+    parentCategory: def.parentCategory,
+    customView: true,
+  };
 }
 
 /**
@@ -1826,6 +1858,8 @@ function SavedSearchCatalogSection(props: {
   edit: SavedSearchEditCriteriaApi;
   onSelectKey: (key: string) => void;
   onRun: () => void;
+  /** Open the selected custom URL view in Views (#9668); absent in hosts without Views. */
+  onOpenInViews?: () => void;
   onRetryCatalog: () => void;
 }): React.JSX.Element {
   const {
@@ -1838,6 +1872,7 @@ function SavedSearchCatalogSection(props: {
     edit,
     onSelectKey,
     onRun,
+    onOpenInViews,
     onRetryCatalog,
   } = props;
   // Mutual exclusion across the edit and manage dialogs (#8280): the picker
@@ -1857,6 +1892,8 @@ function SavedSearchCatalogSection(props: {
         selectedKey={selectedKey}
         onSelectKey={onSelectKey}
         onRun={onRun}
+        onOpenInViews={onOpenInViews}
+        openInViewsDisabled={editControlsBusy}
         onRetryCatalog={onRetryCatalog}
         runDisabled={isSavedRunDisabled(statusKind, selectedKey, selectedDef)}
         selectedIsCustom={isCustomViewSavedSearch(selectedDef)}
@@ -1939,6 +1976,7 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     createSavedSearch = createSearchApi,
     getSearchDetail = getSearchDetailApi,
     updateSavedSearch = saveSearchApi,
+    onOpenInViews,
     onOpen,
     onReveal,
     selectedItemId,
@@ -2082,6 +2120,12 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
   function handleRunSaved(): void {
     if (!selectedDef) return;
     if (isCustomViewSavedSearch(selectedDef)) {
+      // Custom URL views execute on the Views panel (#9668): route there
+      // when the host wired it; hosts without Views keep the explanation.
+      if (onOpenInViews) {
+        onOpenInViews(savedSearchToViewDef(selectedDef));
+        return;
+      }
       setStatus({
         kind: "error",
         query: searchLabel(selectedDef),
@@ -2090,6 +2134,13 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
       return;
     }
     void execution.runSavedSearch(searchKey(selectedDef), searchLabel(selectedDef));
+  }
+
+  /** Open-in-Views action for the selected custom URL view (#9668). */
+  function handleOpenInViews(): void {
+    if (!selectedDef || !onOpenInViews) return;
+    if (!isCustomViewSavedSearch(selectedDef)) return;
+    onOpenInViews(savedSearchToViewDef(selectedDef));
   }
 
   return (
@@ -2147,6 +2198,7 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
         edit={edit}
         onSelectKey={setSelectedSaved}
         onRun={handleRunSaved}
+        onOpenInViews={onOpenInViews ? handleOpenInViews : undefined}
         onRetryCatalog={catalogApi.reloadCatalog}
       />
 
@@ -2270,6 +2322,9 @@ function SavedSearchPicker(props: {
   selectedKey: string;
   onSelectKey: (key: string) => void;
   onRun: () => void;
+  /** Open-in-Views routing for a selected custom URL view (#9668); absent in hosts without Views. */
+  onOpenInViews?: () => void;
+  openInViewsDisabled: boolean;
   onRetryCatalog: () => void;
   runDisabled: boolean;
   selectedIsCustom: boolean;
@@ -2302,6 +2357,8 @@ function SavedSearchPicker(props: {
     selectedKey,
     onSelectKey,
     onRun,
+    onOpenInViews,
+    openInViewsDisabled,
     onRetryCatalog,
     runDisabled,
     selectedIsCustom,
@@ -2413,6 +2470,16 @@ function SavedSearchPicker(props: {
       >
         {message(EXPLORER_MSG.SEARCH_SAVED_RUN)}
       </button>
+      {selectedIsCustom && onOpenInViews ? (
+        <button
+          type="button"
+          data-testid="search-panel-saved-open-in-views"
+          disabled={openInViewsDisabled}
+          onClick={onOpenInViews}
+        >
+          {message(EXPLORER_MSG.SEARCH_SAVED_OPEN_IN_VIEWS)}
+        </button>
+      ) : null}
       <button
         type="button"
         data-testid="search-panel-saved-rename"
@@ -2423,7 +2490,7 @@ function SavedSearchPicker(props: {
         }}
         title={
           selectedIsCustom
-            ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_UNSUPPORTED)
+            ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_MANAGE_TITLE)
             : undefined
         }
       >
@@ -2439,7 +2506,7 @@ function SavedSearchPicker(props: {
         }}
         title={
           selectedIsCustom
-            ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_UNSUPPORTED)
+            ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_MANAGE_TITLE)
             : undefined
         }
       >
@@ -2452,7 +2519,7 @@ function SavedSearchPicker(props: {
         onClick={onEdit}
         title={
           selectedIsCustom
-            ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_UNSUPPORTED)
+            ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_MANAGE_TITLE)
             : message(EXPLORER_MSG.SEARCH_SAVED_EDIT_TITLE)
         }
       >
@@ -2465,7 +2532,7 @@ function SavedSearchPicker(props: {
         onClick={onEditSave}
         title={
           selectedIsCustom
-            ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_UNSUPPORTED)
+            ? message(EXPLORER_MSG.SEARCH_SAVED_CUSTOM_MANAGE_TITLE)
             : editSaveNeedsLoad
               ? message(EXPLORER_MSG.SEARCH_SAVED_EDIT_LOAD_FIRST)
               : message(EXPLORER_MSG.SEARCH_SAVED_EDIT_SAVE_TITLE)
