@@ -1473,6 +1473,17 @@ public class PSExplorerMessagesTmxParityTest {
    * sibling keys use. Each corrected segment uses the faithful stem already established by
    * sibling keys in this file (Folder-ACL principals; Saved/Clear display title; element-family
    * item sentences).
+   *
+   * <p>{@code Clear all items on this page} (PR #9690 Erlang BLOCK, Codex [P2]): the select-all
+   * checkbox aria-label in {@code DetailList.tsx} — its {@code onChange} only toggles selection
+   * via {@code onToggleSelectItem}, never deletes items. The slice-6 engine renderings described
+   * deleting/cleaning the items themselves (de Löschen, es Borrar, fr Effacer, it Cancella, nl
+   * Wis, pt Limpar, sv Rensa, nb Fjern, pl Wyczyść, tr temizle), misleading screen-reader users
+   * into expecting a destructive action. Each corrected segment now uses the explicit deselect
+   * stem already established by {@code Deselect All} in this file (de abwählen, es deseleccionar,
+   * fr désélectionner, it deseleziona, nl deselecteer, pt desmarcar, sv avmarkera, nb fjern
+   * markeringen, pl odznacz, tr seçimini kaldır), keeping the noun phrase of the shipped segment.
+   * The pre-slice {@code lou} draft predates this slice and is unchanged.
    */
   private static final Map<String, Map<String, String>> SLICE6_COPY_EDIT_8486 =
       Map.of(
@@ -1499,7 +1510,19 @@ public class PSExplorerMessagesTmxParityTest {
           "Last modified by", Map.of("tr", "Son değiştiren:"),
           "Item properties", Map.of("nb", "Elementegenskaper"),
           "Loading item properties", Map.of("nb", "Laster elementegenskaper"),
-          "Item not found.", Map.of("nb", "Elementet ble ikke funnet."));
+          "Item not found.", Map.of("nb", "Elementet ble ikke funnet."),
+          "Clear all items on this page",
+          Map.of(
+              "de", "Wählen Sie alle Elemente auf dieser Seite ab",
+              "es", "Deseleccione todos los elementos de esta página",
+              "fr", "Désélectionnez tous les éléments de cette page",
+              "it", "Deseleziona tutti gli elementi in questa pagina",
+              "nl", "Deselecteer alle items op deze pagina",
+              "pt", "Desmarque todos os itens desta página",
+              "sv", "Avmarkera alla objekt på den här sidan",
+              "nb", "Fjern markeringen av alle elementer på denne siden",
+              "pl", "Odznacz wszystkie elementy na tej stronie",
+              "tr", "Bu sayfadaki tüm öğelerin seçimini kaldır"));
 
   @Test
   public void slice6CopyEdit8486_usesFaithfulUiWording() throws Exception {
