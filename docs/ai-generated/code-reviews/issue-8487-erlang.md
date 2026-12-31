@@ -79,3 +79,44 @@ attempted first and hit its usage limit (`codex review` exit 1, quota), so the `
   TMX is a shared resource so no tiering).
 - Product-docs: N/A (translation data backfill only; no behavior, screen, API, or config
   change). C5: N/A (no WebUI/browser surface touched).
+
+## Erlang-fix rebase addendum (cycle stonemonkey-20261230T205404Z, PR #9671)
+
+Erlang BLOCK (review on head `221530b86b49`) was conflict-only vs then-current `main`:
+`CmsUi.tmx` + `scripts/cache/i18n_translate.json`. Fix seat (erlang-fix, `muse-ember-1.1`)
+rebased `fix/issue-8487-explorer-batch-b-181-240` onto fresh `origin/main` `44cd793bb4`
+(#9696; includes #9684/#9689/#9686/#9679/#9674 TMX siblings) in a disposable worktree:
+
+- **TMX union**: 6,460 TUs = current `main` exactly (0 main TUs missing, 0 extra). All
+  main-added TUs preserved (17 configcatalog, 11 assembly, 2 design.modern, 2 explorer).
+  All 1,135 seat-1 explorer TUs' batch-B cells preserved verbatim for the 1,134 surviving
+  keys (0 cells changed); the one exception is `perc.ui.explorer@Custom URL views cannot be
+  run from Explorer`, deleted on `main` by #9679 as a proven-dead key removed from
+  `messages.ts` — deletion honored, not resurrected. The 2 explorer TUs #9679 added
+  (`Open in Views`, `Custom URL views are managed from Developer Views`, en-us+lou only on
+  main) were backfilled in all ten batch-B locales via `i18n_translate_direct.py`
+  (zh-tw derived from zh-cn via OpenCC `s2tw`), so the all-explorer invariant holds on
+  the union: 1,136 explorer TUs × 10 locales = 11,360 cells, **0 missing/blank, 0 sorted
+  placeholder mismatches**; zh-tw identical to zh-cn in 70 cells (unchanged), new TUs
+  Traditional (`視圖`/`自定義`). Cache union via `resolve_i18n_cache_conflicts.py`
+  (173,980 entries; copy-edit collisions taken from the replayed-commit side).
+- **Parity pins recomputed on the live union** (no blind copy): `PSCrossNamespaceVariantTmxParityTest`
+  counts match exactly as pinned (Content `hi`=9, Remove `te`/`zh-tw`=11, Removed `hi`=3;
+  all other adjudicated groups also match), so no pin change was needed there;
+  `PSCmsUiHebrewPropertySenseTmxTest` allowlist entry unchanged and green.
+- **Main-side defects exposed by the rebase** (verified identical on `origin/main`
+  `44cd793bb4`, absent at base `d22643aeab`; full suite was red on them before this fix):
+  six configcatalog `te` ASCII `u200c` artifacts (#9674/#9684) repaired to real U+200C via
+  `repair_tmx_escape_artifacts.py` (cache synced for the 6 keys only; the script's broader
+  cache sync of `te`/`Preview template` + `te`/`Scopes` was reverted to the union values);
+  `perc.ui.assembly@Preview template` (#9686) shipped English in every locale — segments
+  restored from the shared cache (same values as sister `perc.ui.editor@Preview template`);
+  `PSAssemblyAuthMessagesTmxParityTest` assembly pin 213→224 for the 11 #9686 TUs.
+- **Full suite on the rebased tip**: `cd modules/perc-i18n && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ../../mvnw -B clean package`
+  → **BUILD SUCCESS, Tests run: 394, Failures: 0, Errors: 0, Skipped: 0** (392 seat-1 tests
+  + 2 landed on main meanwhile; no tiering, no `-DskipTests`).
+- **Pre-push review on the rebased tip**: `mkd-code-review analyze --pack percussion
+  --format markdown --gate advisory --git-base origin/main --machine-only` → **0 findings,
+  0 blocking bugs, approve** (5 files analyzed). Codex dual review on `origin/main..HEAD`:
+  "No actionable regressions found. TMX keys and existing translations are preserved except
+  for intentional copy edits; added translations retain English interpolation placeholders."
