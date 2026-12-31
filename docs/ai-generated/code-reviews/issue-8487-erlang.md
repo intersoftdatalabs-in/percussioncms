@@ -220,3 +220,51 @@ three Codex [P2] semantic mistranslations in PR-added batch-B cells. Fix3 seat
   bugs, approve** (5 files analyzed). Codex dual pre-push: see PR mitigation comment
   (new P2s outside the audited check-in family, if any, are listed there for
   re-review adjudication rather than chased in this pass).
+
+## Erlang-fix4 addendum (cycle stonemonkey-20261231T152716Z, PR #9671)
+
+Erlang BLOCK on head `fc0aa2ea62` (muse-ember-1.1): #9718 sense defects still in-diff
+(te/ar/bn state-sense in "Nothing in the selection can be unapproved...", ja/bn
+publish-sense for "Reveal in folder") plus agy-verified ru/uk/he/ar/te/bn explorer
+unapprove-family state/reject senses, and a 2-file merge conflict vs current `main`.
+Fix4 seat (erlang-fix, `muse-ember-1.1`) in a disposable worktree:
+
+- **Rebase**: replayed all 21 PR commits onto fresh `origin/main` `0dcce64b1a`
+  (#9730; includes #9710 chain and #9741). Cache conflicts resolved with
+  `resolve_i18n_cache_conflicts.py` at each stop (PR side wins collisions, per
+  precedent); `CmsUi.tmx` auto-merged at every stop; the final cache-union commit
+  dropped as already upstream. Verified on the rebased tree: 6,540 TUs = main
+  exactly (0 missing/extra), TMX cells = union of main and old head (0 missing,
+  0 differing from both sides), cache 176,709 keys = exact union of main (169,117)
+  and old head `fc0aa2ea62` (176,429) with all 55 collisions taken from the PR side,
+  `git merge-tree origin/main HEAD` clean. Assembly pin recounted programmatically
+  on the merged tree: 239 `perc.ui.assembly*` TUs (auth 81), matching main's pin
+  with the #9710 (235) and #9665 (239) chain notes preserved.
+
+- **Round-10 semantic copy-edits** (TMX + shared cache together via
+  `i18n_translate_direct.cache_key`, pinned by
+  `PSExplorerMessagesTmxParityTest.semanticCopyEdit8487Round10_*`): systematic audit
+  of every PR-added `perc.ui.explorer@` unapprove/reveal TU (13 TUs, all 10 batch-B
+  locales). 54 defective cells fixed, each reusing the established sibling revocation
+  stem (ar `إلغاء الموافقة`, bn `অনুমোদন বাতিল`, he `בטל אישור`, ru `отменить одобрение`,
+  te `ఆమోదాన్ని తీసివేయడం`, uk `скасувати схвалення`) or show stem (bn `দেখান`,
+  ja-jp `表示`): state-sense labels/folders/nothing/not-every cells (ru/uk/he/te/bn),
+  reject senses (ru `Отклонить`/`отклонен`, ar `رفض`) -> revoke stems, ar wrong-subject
+  queue cell and reversed-polarity bulk/not-every cells, ar `عدم الموافقة` non-approval
+  cells, te approve-instead-of-unapprove and broken-permission cells (HTTP 400/403),
+  bn not-approve negation in the bulk confirmation, he double-negative bulk cell,
+  and ja/bn publish senses in "Reveal in folder" plus bn publish noun in "Reveal".
+  Volume flagged (>40 cap): host to decide ship vs leave-open; all in-family cells
+  fixed regardless. Reviewed-not-changed: ja/zh unapprove cells (already correct
+  revocation stems, #9719 values kept), hi `अस्वीकृत` established stem (editor parity;
+  only the bulk cell's `{count}` placement corrected), correct HTTP-sibling cells.
+  Out of scope and untouched: editor@/publish.modern@ preexisting same-pattern cells
+  and the es "Takedown failed" cell (preexisting at merge-base, residual #9764).
+
+- **Independent scan** on the rebased+fixed tip: 1,149 explorer TUs × 10 batch-B
+  locales = 11,490 cells, **0 missing, 0 blank, 0 placeholder mismatches**.
+
+- **Full suite**: `cd modules/perc-i18n && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ../../mvnw -B clean package`
+  → **BUILD SUCCESS, Tests run: 414, Failures: 0, Errors: 0, Skipped: 0** (400 at
+  fix3 head + main-side additions + 2 round-10 tests; 11 pre-existing javadoc
+  warnings, none new; no `-DskipTests`).

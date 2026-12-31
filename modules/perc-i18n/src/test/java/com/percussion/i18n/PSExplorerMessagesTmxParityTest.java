@@ -1704,6 +1704,76 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
+   * Semantic copy-edits for issue #8487 (Erlang BLOCK on PR #9671 at head fc0aa2ea62,
+   * cycle stonemonkey-20261231T152716Z, plus residual #9718): the explorer unapprove
+   * family rendered revocation as a not-approved state (ru/uk/he, te/bn) or as reject
+   * (ru \u041e\u0442\u043a\u043b\u043e\u043d\u0438\u0442\u044c, ar \u0631\u0641\u0636) instead of cancelling approval, ar made the
+   * queue the subject of approval and reversed polarity in the bulk/not-every cells,
+   * and the navigation family used publish senses for "Reveal" (bn \u09aa\u09cd\u09b0\u0995\u09be\u09b6,
+   * ja-jp \u516c\u958b). Each corrected segment reuses the established sibling revocation
+   * stem for that locale (ar \u0625\u0644\u063a\u0627\u0621 \u0627\u0644\u0645\u0648\u0627\u0641\u0642\u0629, te \u0c06\u0c2e\u0c4b\u0c26\u0c3e\u0c28\u0c4d\u0c28\u0c3f
+   * \u0c24\u0c40\u0c38\u0c3f\u0c35\u0c47\u0c2f\u0c21\u0c02, bn \u0985\u09a8\u09c1\u09ae\u09cb\u09a6\u09a8 \u09ac\u09be\u09a4\u09bf\u09b2,
+   * ru \u043e\u0442\u043c\u0435\u043d\u0438\u0442\u044c \u043e\u0434\u043e\u0431\u0440\u0435\u043d\u0438\u0435, uk \u0441\u043a\u0430\u0441\u0443\u0432\u0430\u0442\u0438
+   * \u0441\u0445\u0432\u0430\u043b\u0435\u043d\u043d\u044f, he \u05d1\u05d8\u05dc \u05d0\u05d9\u05e9\u05d5\u05e8) and the show/reveal stems
+   * (bn \u09a6\u09c7\u0996\u09be\u09a8, ja-jp \u8868\u793a). The systematic audit covered every PR-added
+   * perc.ui.explorer unapprove/reveal TU (13 TUs) in all ten batch-B locales; ja/zh
+   * unapprove cells and the hi \u0905\u0938\u094d\u0935\u0940\u0439\u0443\u0924 established stem were
+   * reviewed and kept (hi bulk cell only had its {count} placement corrected).
+   * TMX and cache updated together via the cache-key pipeline.
+   */
+  private static final Map<String, Map<String, String>> SEMANTIC_COPY_EDIT_8487_ROUND10 =
+      Map.ofEntries(
+          Map.entry("Reveal", Map.ofEntries(Map.entry("bn", "দেখান"))),
+          Map.entry("Reveal in folder", Map.ofEntries(Map.entry("bn", "ফোল্ডারে দেখান"), Map.entry("ja-jp", "フォルダーで表示"))),
+          Map.entry("Unapprove this page or asset on the incremental publish queue?", Map.ofEntries(Map.entry("ar", "هل تريد إلغاء الموافقة على هذه الصفحة أو الأصل الموجود في قائمة انتظار النشر المتزايد؟"), Map.entry("te", "పెరుగుతున్న ప్రచురణ వరుసలో ఈ పేజీ లేదా ఆస్తి ఆమోదాన్ని తీసివేయాలా?"))),
+          Map.entry("Unapproved on the incremental queue", Map.ofEntries(Map.entry("ar", "تم إلغاء الموافقة في قائمة الانتظار المتزايدة"), Map.entry("bn", "বর্ধিত সারিতে অনুমোদন বাতিল করা হয়েছে"), Map.entry("he", "האישור בוטל בתור המצטבר"), Map.entry("ru", "Одобрение отменено в дополнительной очереди"), Map.entry("te", "పెరుగుతున్న క్యూలో ఆమోదం తీసివేయబడింది"), Map.entry("uk", "Схвалення скасовано в додатковій черзі"))),
+          Map.entry("Folders are not unapproved on the incremental queue", Map.ofEntries(Map.entry("ar", "لا يتم إلغاء الموافقة على المجلدات في قائمة الانتظار المتزايدة"), Map.entry("bn", "ক্রমবর্ধমান সারিতে ফোল্ডারগুলির অনুমোদন বাতিল করা হয় না৷"), Map.entry("he", "אישור התיקיות אינו מבוטל בתור המצטבר"), Map.entry("ru", "Одобрение папок не снимается в дополнительной очереди."), Map.entry("te", "పెరుగుతున్న క్యూలో ఫోల్డర్‌ల ఆమోదం తీసివేయబడదు"), Map.entry("uk", "Схвалення папок не скасовується в додатковій черзі"))),
+          Map.entry("Only a page or asset on the incremental queue can be unapproved", Map.ofEntries(Map.entry("ar", "لا يمكن إلغاء الموافقة إلا على صفحة أو أصل في قائمة الانتظار المتزايدة"), Map.entry("bn", "ক্রমবর্ধমান সারিতে শুধুমাত্র একটি পৃষ্ঠা বা সম্পদের অনুমোদন বাতিল করা যেতে পারে"), Map.entry("he", "ניתן לבטל רק את אישור הדף או הנכס בתור המצטבר"), Map.entry("ru", "Только одобрение страницы или ресурса в дополнительной очереди можно отменить."), Map.entry("te", "పెరుగుతున్న క్యూలో పేజీ లేదా ఆస్తి యొక్క ఆమోదాన్ని మాత్రమే తీసివేయవచ్చు"), Map.entry("uk", "Лише затвердження сторінки або ресурсу в додатковій черзі можна скасувати"))),
+          Map.entry("Could not unapprove this item on the incremental queue (HTTP 400)", Map.ofEntries(Map.entry("te", "పెరుగుతున్న క్యూలో (HTTP 400) ఈ అంశం యొక్క ఆమోదాన్ని తీసివేయడం సాధ్యపడలేదు"))),
+          Map.entry("You are not allowed to unapprove this item (HTTP 403)", Map.ofEntries(Map.entry("bn", "আপনাকে এই আইটেমটির অনুমোদন বাতিল করার অনুমতি নেই (HTTP 403)"), Map.entry("te", "మీరు ఈ అంశం యొక్క ఆమోదాన్ని తీసివేయడానికి అనుమతి లేదు (HTTP 403)"))),
+          Map.entry("This item could not be unapproved on the incremental queue (HTTP 409)", Map.ofEntries(Map.entry("bn", "ক্রমবর্ধমান সারিতে এই আইটেমটির অনুমোদন বাতিল করা যায়নি (HTTP 409)"), Map.entry("ru", "Не удалось отменить одобрение этого элемента в добавочной очереди (HTTP 409)."), Map.entry("te", "పెరుగుతున్న క్యూలో (HTTP 409) ఈ అంశం యొక్క ఆమోదాన్ని తీసివేయడం సాధ్యపడలేదు"))),
+          Map.entry("Unapprove {count} selected items on the incremental publish queue? Folders in the selection are not unapproved.", Map.ofEntries(Map.entry("ar", "هل تريد إلغاء الموافقة على {count} من العناصر المحددة في قائمة انتظار النشر المتزايدة؟ لا يتم إلغاء الموافقة على المجلدات الموجودة في التحديد."), Map.entry("bn", "বর্ধিত প্রকাশের সারিতে নির্বাচিত {count}টি আইটেমের অনুমোদন বাতিল করতে চান? নির্বাচনের ফোল্ডারগুলির অনুমোদন বাতিল করা হয় না৷"), Map.entry("he", "לבטל את האישור של {count} פריטים נבחרים בתור הפרסום המצטבר? האישור של תיקיות בבחירה אינו מבוטל."), Map.entry("hi", "वृद्धिशील प्रकाशन कतार पर चयनित {count} आइटमों को अस्वीकृत करें? चयन में फ़ोल्डर्स अस्वीकृत नहीं हैं."), Map.entry("ru", "Отменить одобрение выбранных элементов ({count}) в очереди добавочной публикации? Одобрение папок в выборке не снимается."), Map.entry("te", "ఇంక్రిమెంటల్ పబ్లిష్ క్యూలో ఎంచుకున్న {count} ఐటెమ్‌ల ఆమోదాన్ని తీసివేయాలా? ఎంపికలోని ఫోల్డర్‌ల ఆమోదం తీసివేయబడదు."), Map.entry("uk", "Скасувати схвалення {count} вибраних елементів у додатковій черзі публікації? Схвалення вибраних папок не скасовується."))),
+          Map.entry("Folders are not unapproved: {names}", Map.ofEntries(Map.entry("ar", "لا يتم إلغاء الموافقة على المجلدات: {names}"), Map.entry("bn", "ফোল্ডারগুলির অনুমোদন বাতিল করা হয় না: {names}"), Map.entry("he", "אישור התיקיות אינו מבוטל: {names}"), Map.entry("ru", "Одобрение папок не снимается: {names}"), Map.entry("te", "ఫోల్డర్‌ల ఆమోదం తీసివేయబడదు: {names}"), Map.entry("uk", "Схвалення папок не скасовано: {names}"))),
+          Map.entry("Not every selected item was unapproved. {detail}", Map.ofEntries(Map.entry("ar", "لم يتم إلغاء الموافقة على كل عنصر محدد. {detail}"), Map.entry("bn", "নির্বাচিত আইটেমগুলির সবকটির অনুমোদন বাতিল করা হয়নি. {detail}"), Map.entry("he", "לא בוטל האישור של כל פריט שנבחר. {detail}"), Map.entry("ru", "Одобрение было отменено не для каждого выбранного элемента. {detail}"), Map.entry("te", "ఎంచుకున్న అన్ని అంశాల ఆమోదాన్ని తీసివేయలేదు. {detail}"), Map.entry("uk", "Схвалення було скасовано не для всіх вибраних елементів. {detail}"))),
+          Map.entry("Nothing in the selection can be unapproved. Folders are not unapproved.", Map.ofEntries(Map.entry("ar", "لا يمكن إلغاء الموافقة على أي شيء في التحديد. لا يتم إلغاء الموافقة على المجلدات."), Map.entry("bn", "নির্বাচনের কোনো কিছুর অনুমোদন বাতিল করা যায় না। ফোল্ডারগুলির অনুমোদন বাতিল করা হয় না."), Map.entry("he", "אי אפשר לבטל את האישור של שום דבר בבחירה. אישור התיקיות אינו מבוטל."), Map.entry("ru", "Ничто в выборке не может быть лишено одобрения. Папки одобрения не лишаются."), Map.entry("te", "ఎంపికలో దేని ఆమోదాన్ని తీసివేయలేము. ఫోల్డర్‌ల ఆమోదం తీసివేయబడదు."), Map.entry("uk", "Жодне зі вибраного не можна позбавити схвалення. Схвалення папок не скасовується.")))
+          );
+
+  @Test
+  public void semanticCopyEdit8487Round10_usesCorrectSense() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND10.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "CmsUi.tmx #8487 round-10 semantic copy-edit regressed: " + offenders);
+  }
+
+  @Test
+  public void semanticCopyEdit8487Round10Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND10.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8487 round-10 semantic copy-edit: " + offenders);
+  }
+
+  /**
    * Review-driven copy-edit for issue #8514 (follow-up to #8502 batch-A nit): the machine
    * translation for {@code perc.ui.explorer@Use Rename Site to rename a site. Folder Rename does
    * not rename sites.} left the English UI action label "Folder Rename" in the {@code fr}, {@code
