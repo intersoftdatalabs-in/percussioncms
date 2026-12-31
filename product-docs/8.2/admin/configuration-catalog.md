@@ -1498,7 +1498,12 @@ REST (secrets masked in every response):
   and inclusive ISO-8601 instants `since`/`until` (invalid instants return 400). `offset` is
   clamped to `>= 0`; a non-positive `limit` defaults to 50 and values above 200 are clamped to
   200. Unknown keys simply match no rows (empty page, never 404). Durable records live in
-  `rxconfig/Server/configuration-catalog-audit.jsonl` (newest 2,000 retained).
+  `rxconfig/Server/configuration-catalog-audit.jsonl` (newest 2,000 retained). Wire note
+  (#9753): the mapped-JSON writer may collapse a single-entry page to a bare object
+  (`"entries":{...}`) and omit `entries` on an empty page, and numeric-looking masked
+  values may arrive unquoted — API clients should normalize (missing → `[]`, object →
+  `[entry]`, compare masked values textually) exactly as the shipped WebUI audit panel
+  does.
 - `GET /services/configcatalog/audit/export?format=csv|json&key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK|RESET|CLEAR>&since=<iso>&until=<iso>`
   — **Admin only** (#9269; HTTP 403 fail-closed before any validation or read). Downloads every
   record matching the same filters as the audit list (no paging), newest first, with

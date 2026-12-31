@@ -123,6 +123,39 @@ function assertQuietConsole(consoleErrors) {
 }
 
 /**
+ * Audit-page entries from a `GET /services/configcatalog/audit` body (#9753).
+ *
+ * The live mapped-JSON writer does not always type `entries` as an array:
+ * a page with exactly one matching row collapses to a bare object
+ * (`"entries":{...}`), an empty page omits `entries` entirely, and only
+ * pages with 2+ rows carry a JSON array (verified live on a fresh QA cell:
+ * first-ever RESET query → object; action=CLEAR empty page → absent;
+ * unfiltered 2-row page → array). Numeric-looking masked values likewise
+ * arrive unquoted, which call sites already String()-compare. Normalize
+ * here — the same tolerance the shipped WebUI client applies in
+ * `asConfigurationCatalogAuditPage` (`WebUI/src/main/ts/api/configcatalog.ts`) —
+ * so row-count-dependent wire shapes never masquerade as missing audit rows.
+ * Content assertions (action/key/values per row) stay strict at call sites.
+ *
+ * @param {unknown} auditBody parsed JSON response body
+ * @returns {Array<Record<string, unknown>>} normalized entries (newest first)
+ */
+function auditEntriesOf(auditBody) {
+  const page =
+    auditBody && typeof auditBody === "object"
+      ? auditBody.ConfigurationCatalogAuditPage || auditBody
+      : {};
+  const entries = page.entries;
+  if (Array.isArray(entries)) {
+    return entries;
+  }
+  if (entries && typeof entries === "object") {
+    return [entries];
+  }
+  return [];
+}
+
+/**
  * Server-driven catalog facets (#9482) returned for `GET /services/configcatalog/facets`.
  * Reflects the full backend catalog so deterministic intercepts keep the category/source
  * filter options and pill counts that the server would return.
@@ -4490,11 +4523,12 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       );
       expect(rollbackOnly.ok()).toBeTruthy();
       const rollbackBody = await rollbackOnly.json();
-      const rollbackPage = rollbackBody.ConfigurationCatalogAuditPage || rollbackBody;
+      const rollbackEntries = auditEntriesOf(rollbackBody);
       // The shared cell may carry earlier rollbacks of this key; the filter contract is that
-      // every returned row is a ROLLBACK (never the fresh UPDATE).
-      expect(Array.isArray(rollbackPage.entries)).toBe(true);
-      for (const row of rollbackPage.entries) {
+      // every returned row is a ROLLBACK (never the fresh UPDATE). Entry count is
+      // cell-history dependent (0 on a fresh cell), so no minimum-count assertion here;
+      // auditEntriesOf normalizes the mapped-JSON singleton/empty shapes (#9753).
+      for (const row of rollbackEntries) {
         expect(row.action).toBe("ROLLBACK");
       }
 
@@ -6561,16 +6595,18 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     );
     expect(auditResponse.ok()).toBeTruthy();
     const auditBody = await auditResponse.json();
-    const audit = auditBody.ConfigurationCatalogAuditPage || auditBody;
-    expect(Array.isArray(audit.entries)).toBe(true);
-    expect(audit.entries.length).toBeGreaterThanOrEqual(1);
-    for (const row of audit.entries) {
+    // On a fresh cell this query matches exactly the one RESET row just written, which the
+    // mapped-JSON writer emits as a bare object (not an array) — normalize before asserting
+    // (#9753); on warm cells the 2+-row array form normalizes identically.
+    const entries = auditEntriesOf(auditBody);
+    expect(entries.length).toBeGreaterThanOrEqual(1);
+    for (const row of entries) {
       expect(row.action).toBe("RESET");
       expect(row.key).toBe("responseCloseDelay");
     }
     // Newest first: the reset just performed restored the shipped default 10. (The audit
     // JSON layer may carry numeric-looking values unquoted, so compare textually.)
-    expect(String(audit.entries[0].newValueMasked)).toBe("10");
+    expect(String(entries[0].newValueMasked)).toBe("10");
 
     await settleConfigurationCatalogNetwork(page);
     assertQuietConsole(consoleErrors);
@@ -7124,14 +7160,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     );
     expect(auditResponse.ok()).toBeTruthy();
     const auditBody = await auditResponse.json();
-    const audit = auditBody.ConfigurationCatalogAuditPage || auditBody;
-    expect(Array.isArray(audit.entries)).toBe(true);
-    expect(audit.entries.length).toBeGreaterThanOrEqual(1);
-    for (const row of audit.entries) {
+    // Same mapped-JSON singleton/empty normalization as the single-reset audit check (#9753).
+    const entries = auditEntriesOf(auditBody);
+    expect(entries.length).toBeGreaterThanOrEqual(1);
+    for (const row of entries) {
       expect(row.action).toBe("RESET");
       expect(row.key).toBe("responseCloseDelay");
     }
-    expect(String(audit.entries[0].newValueMasked)).toBe("10");
+    expect(String(entries[0].newValueMasked)).toBe("10");
 
     await page.screenshot({
       path: path.join(
