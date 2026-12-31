@@ -165,3 +165,58 @@ to `38c057e92b82` (#9690 batch-A slice 6) leaving the PR CONFLICTING. Fix2 seat
 - **Pre-push review**: `mkd-code-review analyze --pack percussion --format markdown
   --gate advisory --git-base origin/main --machine-only` → **0 findings, 0 blocking
   bugs, approve** (5 files analyzed).
+
+## Erlang-fix3 addendum (cycle stonemonkey-20261230T205404Z, PR #9671)
+
+Erlang re-review2 BLOCK (review `pullrequestreview-6570640960` on head `36b78b507271`):
+three Codex [P2] semantic mistranslations in PR-added batch-B cells. Fix3 seat
+(erlang-fix, `muse-ember-1.1`) in a disposable worktree on the live head (no rebase:
+`origin/main` unchanged at `38c057e92b82`, merge-base = main):
+
+- **Round-9 semantic copy-edits** (TMX + shared cache together via
+  `i18n_translate_direct.cache_key`, pinned by
+  `PSExplorerMessagesTmxParityTest.semanticCopyEdit8487Round9_*`): BLOCK cells —
+  bulk check-in confirmation inspection senses (ar التحقق من, he לבדוק, ru Проверить,
+  uk Перевірити) → check-in stems of the following clause (ar إيداع, he לבצע צ'ק-אין,
+  ru Зарегистрировать, uk Зареєструвати); ja force-check-in "will no longer be able
+  to check out" (bulk + single-item explorer, editor twin aligned on the same cache
+  key) → 現在のチェックアウトを失います ("lose their current checkout"); ja
+  "Item is not checked out to you" dropped qualifier → あなたに restored.
+- **Systematic family audit**: enumerated every PR-filled `perc.ui.explorer@` TU whose
+  English matches the check-in/check-out/force/take-down/unpublish family — 23 TUs by
+  the literal substrings, 50 TUs in the expanded semantic family (checked/checkout/
+  taking/taken variants; 4 site-checkbox "unchecked/checked items" TUs excluded as a
+  different sense) — and audited all 10 batch-B locales (500 cells) for wrong-domain
+  senses (inspection/payment/download/log-in/log-out/cash-register), dropped
+  qualifiers, and negation/ability flips. Found 52 defective explorer cells (44 beyond
+  the 7 BLOCK cells, incl. te bulk check-in inspection) + 1 editor-twin alignment =
+  53 TMX cells, 52 cache keys: inspection stems in ar/he/ru/uk/te across
+  checked-out-by/to, folders, nothing-selected, not-every, cannot-* and
+  not-allowed-to-check-out families (uk перевірено на {user} → оформлено на {user} in
+  the four Cannot-* TUs and Checked out to {user}; ar log-out-sense Checked out by;
+  he deleted-sense who-has cell → יצא אליו; he left-sense could-not-load cell → יצא
+  אליו); bare bn/hi "check" without ইন/इन; bn force-bulk say-verb → জোর করে check-in;
+  te reduce-sense Take down results → తీసివేయడం ఫలితాలు. Each correction reuses the
+  established sibling stem for that locale/operation. Volume flagged (>40 cap):
+  host to decide ship vs leave-open; all in-family cells fixed regardless.
+  Reviewed-not-changed (borderline, correct sense): ru/uk registration stems for
+  check-in (established family stem, not inspection), ru/uk "return" stems
+  (возвращены/повернення sense = check-in-as-return, internally consistent),
+  ar تسجيل الوصول / إيداع and ar إنزال take-down (bring-down, not download — fix2
+  adjudication), bn নামানো and hi नीचे ले जाना take-down compositions, zh 检出
+  (git/software check-out) in Folders-not-checked-out, uk issuance verbs
+  (Виписав/виписався, ru Выписался) for checked-out labels.
+- **Independent scan** on the fixed tip: 6,460 TUs = main exactly; 1,136 explorer
+  TUs × 10 batch-B locales = 11,360 cells, **0 missing, 0 blank, 0 placeholder
+  mismatches**; inspection/log-out/deleted stems above no longer present in the
+  audited family (sole remaining తనిఖీ hit is the excluded checkbox-sense
+  "Recycle the checked items?" TU).
+- **Full suite**: `cd modules/perc-i18n && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ../../mvnw -B clean package`
+  → **BUILD SUCCESS, Tests run: 400, Failures: 0, Errors: 0, Skipped: 0** (398 pre-fix3
+  + 2 round-9 tests; 11 pre-existing javadoc warnings, none new). Targeted precheck
+  (Explorer 34 + EditorAM 7 + HebrewPropertySense 4 + CrossNamespaceVariant 3 = 48/0).
+- **Pre-push review**: `mkd-code-review analyze --pack percussion --format markdown
+  --gate advisory --git-base origin/main --machine-only` → **0 findings, 0 blocking
+  bugs, approve** (5 files analyzed). Codex dual pre-push: see PR mitigation comment
+  (new P2s outside the audited check-in family, if any, are listed there for
+  re-review adjudication rather than chased in this pass).

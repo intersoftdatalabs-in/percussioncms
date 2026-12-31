@@ -1623,6 +1623,87 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
+   * Semantic copy-edits for issue #8487 (Erlang re-review2 BLOCK on PR #9671, Codex [P2]s,
+   * plus systematic same-family audit): the bulk check-in confirmation used inspection
+   * senses (ar التحقق من, he לבדוק, ru Проверить, uk Перевірити, te తనిఖీ) instead of the
+   * check-in stems of the following clause; the ja force-check-in cells said other users
+   * "will no longer be able to check out" instead of losing their current checkout (the
+   * single-item perc.ui.editor twin shares the cache key and is aligned in the TMX); and
+   * the ja "Item is not checked out to you" cell dropped the "to you" qualifier. The
+   * systematic audit of every PR-filled perc.ui.explorer check-in/check-out/force/
+   * take-down/unpublish TU found the same inspection-sense class in the checked-out-by/
+   * to, folders, nothing-selected, not-every, cannot-*, and not-allowed families
+   * (ar فحص/التحقق/تسجيل الخروج, he בדק/נמחק/עזב, ru провер-, uk перевір-, te తనిఖీ,
+   * bare bn চেক/hi चेक without ইন/इन), plus uk checked-out-to-user inspection, he
+   * deleted-sense who-has cell, bn force-bulk say-verb, and te reduce-sense take-down
+   * results. Each corrected segment reuses the established sibling stem for that locale
+   * and operation. TMX and cache updated together via the cache-key pipeline.
+   */
+  private static final Map<String, Map<String, String>> SEMANTIC_COPY_EDIT_8487_ROUND9 =
+      Map.ofEntries(
+          Map.entry("Check in {count} selected items? Folders in the selection are not checked in.", Map.ofEntries(Map.entry("ar", "هل تريد إيداع {count} من العناصر المحددة؟ لم يتم إيداع المجلدات الموجودة في التحديد."), Map.entry("he", "האם לבצע צ'ק-אין {count} פריטים נבחרים? תיקיות בבחירה אינן נרשמות."), Map.entry("ru", "Зарегистрировать выбранные элементы: {count}? Папки в выборке не фиксируются."), Map.entry("uk", "Зареєструвати {count} вибраних елементів? Вибрані папки не реєструються."), Map.entry("te", "ఎంచుకున్న {count} అంశాలను చెక్ ఇన్ చేయాలా? ఎంపికలోని ఫోల్డర్‌లు చెక్ ఇన్ చేయబడలేదు."))),
+          Map.entry("Force check-in {count} selected items? Other users will lose their checkout. Folders in the selection are not force checked in.", Map.ofEntries(Map.entry("ja-jp", "選択したアイテムを {count} 個強制的にチェックインしますか?他のユーザーは現在のチェックアウトを失います。選択したフォルダーは強制的にチェックインされません。"), Map.entry("bn", "{count}টি নির্বাচিত আইটেম জোর করে চেক-ইন করবেন? অন্যান্য ব্যবহারকারীরা তাদের চেকআউট হারাবেন। নির্বাচনের ফোল্ডারে জোর করে চেক ইন করা হয় না।"), Map.entry("hi", "चयनित {count} आइटमों को बलपूर्वक चेक-इन करें? अन्य उपयोगकर्ता अपना चेकआउट खो देंगे. चयन में फ़ोल्डरों को बलपूर्वक चेक इन नहीं किया जाता है।"))),
+          Map.entry("Force check-in this item? Other users will lose their checkout.", Map.ofEntries(Map.entry("ja-jp", "このアイテムを強制的にチェックインしますか?他のユーザーは現在のチェックアウトを失います。"))),
+          Map.entry("Item is not checked out to you", Map.ofEntries(Map.entry("ja-jp", "アイテムはあなたにチェックアウトされていません"), Map.entry("he", "הפריט לא יצא אליך"), Map.entry("te", "అంశం మీ కోసం చెక్ అవుట్ చేయబడలేదు"))),
+          Map.entry("Cannot clear scheduled dates for {name}: checked out to {user}", Map.ofEntries(Map.entry("uk", "Неможливо очистити заплановані дати для {name}: оформлено на {user}"))),
+          Map.entry("Cannot remove {name} from staging: checked out to {user}", Map.ofEntries(Map.entry("uk", "Неможливо видалити {name} із проміжної обробки: оформлено на {user}"))),
+          Map.entry("Cannot schedule {name}: checked out to {user}", Map.ofEntries(Map.entry("uk", "Неможливо запланувати {name}: оформлено на {user}"))),
+          Map.entry("Cannot stage {name}: checked out to {user}", Map.ofEntries(Map.entry("uk", "Неможливо створити {name}: оформлено на {user}"))),
+          Map.entry("Checked out by", Map.ofEntries(Map.entry("ar", "تم السحب بواسطة"), Map.entry("he", "בוצע צ'ק-אאוט על ידי"), Map.entry("ru", "Извлечено пользователем"), Map.entry("te", "ద్వారా చెక్ అవుట్ చేయబడింది"))),
+          Map.entry("Checked out to {user}", Map.ofEntries(Map.entry("uk", "Оформлено на {user}"))),
+          Map.entry("Could not load who has this item checked out", Map.ofEntries(Map.entry("he", "לא ניתן היה לטעון את מי שהפריט הזה יצא אליו"))),
+          Map.entry("Folders are not checked in: {names}", Map.ofEntries(Map.entry("bn", "ফোল্ডারগুলি চেক ইন করা হয়নি: {names}"), Map.entry("he", "תיקיות אינן עוברות צ'ק-אין: {names}"), Map.entry("ru", "Папки не зарегистрированы: {names}"), Map.entry("uk", "Папки не зареєстровані: {names}"))),
+          Map.entry("Folders are not checked out: {names}", Map.ofEntries(Map.entry("te", "ఫోల్డర్‌లు చెక్ అవుట్ చేయబడలేదు: {names}"))),
+          Map.entry("Folders are not force checked in: {names}", Map.ofEntries(Map.entry("ar", "لا يتم فرض إيداع المجلدات: {names}"), Map.entry("hi", "फ़ोल्डरों को बलपूर्वक चेक इन नहीं किया जाता: {names}"), Map.entry("ru", "Папки не подлежат принудительной регистрации: {names}"), Map.entry("uk", "Папки не реєструються примусово: {names}"))),
+          Map.entry("Item is checked out to another user", Map.ofEntries(Map.entry("te", "అంశం మరొక వినియోగదారుకు చెక్ అవుట్ చేయబడింది"))),
+          Map.entry("Item is not checked out", Map.ofEntries(Map.entry("te", "అంశం చెక్ అవుట్ చేయబడలేదు"))),
+          Map.entry("Not every selected item was checked in. {detail}", Map.ofEntries(Map.entry("uk", "Не всі вибрані елементи були зареєстровані. {detail}"))),
+          Map.entry("Not every selected item was checked out. {detail}", Map.ofEntries(Map.entry("uk", "Не кожен вибраний товар був вилучений. {detail}"))),
+          Map.entry("Not every selected item was force checked in. {detail}", Map.ofEntries(Map.entry("uk", "Не кожен вибраний елемент було примусово зареєстровано. {detail}"))),
+          Map.entry("Nothing in the selection can be checked in. Folders are not checked in.", Map.ofEntries(Map.entry("bn", "নির্বাচনের কিছুই চেক ইন করা যাবে না৷ ফোল্ডারগুলি চেক ইন করা হয়নি৷"), Map.entry("he", "לא ניתן לבצע צ'ק אין שום דבר בבחירה. תיקיות אינן עוברות צ'ק-אין."), Map.entry("uk", "Нічого з виділеного не можна зареєструвати. Папки не реєструються."))),
+          Map.entry("Nothing in the selection can be checked out. Folders are not checked out.", Map.ofEntries(Map.entry("he", "לא ניתן לבצע צ'ק-אאוט שום דבר במבחר. התיקיות לא עוברות צ'ק-אאוט."), Map.entry("ru", "Ничего из выделенного нельзя извлечь. Папки не извлечены."), Map.entry("uk", "Нічого в добірці не можна вилучити. Папки не вилучаються."), Map.entry("te", "ఎంపికలో ఏదీ చెక్ అవుట్ చేయబడదు. ఫోల్డర్‌లు చెక్ అవుట్ చేయబడలేదు."))),
+          Map.entry("Nothing in the selection can be force checked in. Folders are not force checked in.", Map.ofEntries(Map.entry("uk", "Нічого у виділеному не можна примусово зареєструвати. Папки не реєструються примусово."))),
+          Map.entry("Take down results", Map.ofEntries(Map.entry("te", "తీసివేయడం ఫలితాలు"))),
+          Map.entry("You are not allowed to check out this item", Map.ofEntries(Map.entry("ar", "غير مسموح لك بسحب هذا العنصر"), Map.entry("he", "אינך רשאי לבצע צ'ק-אאוט לפריט הזה"), Map.entry("ru", "Вам не разрешено извлекать этот товар"), Map.entry("uk", "Ви не можете вилучити цей товар"), Map.entry("te", "ఈ అంశాన్ని చెక్ అవుట్ చేయడానికి మీకు అనుమతి లేదు"))),
+          Map.entry("You are not allowed to see who has this item checked out", Map.ofEntries(Map.entry("he", "אינך רשאי לראות מי שהפריט הזה יצא אליו"), Map.entry("te", "ఈ ఐటెమ్‌ని ఎవరు చెక్ అవుట్ చేసారో చూసేందుకు మీకు అనుమతి లేదు")))
+          );
+
+  @Test
+  public void semanticCopyEdit8487Round9_usesCorrectSense() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND9.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "CmsUi.tmx #8487 round-9 semantic copy-edit regressed: " + offenders);
+  }
+
+  @Test
+  public void semanticCopyEdit8487Round9Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND9.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8487 round-9 semantic copy-edit: " + offenders);
+  }
+
+  /**
    * Review-driven copy-edit for issue #8514 (follow-up to #8502 batch-A nit): the machine
    * translation for {@code perc.ui.explorer@Use Rename Site to rename a site. Folder Rename does
    * not rename sites.} left the English UI action label "Folder Rename" in the {@code fr}, {@code
