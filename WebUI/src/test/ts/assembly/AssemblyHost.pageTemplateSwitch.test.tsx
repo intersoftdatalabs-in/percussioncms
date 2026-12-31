@@ -528,6 +528,123 @@ describe("AssemblyHost persisted page-template switching (#9661)", () => {
     expect(fetchPreview).toHaveBeenCalledWith(42, 7);
   });
 
+  it("offers no switch when the persisted-template catalog is empty (no menu-ID fallback, Codex P2)", async () => {
+    const changePersistedPageTemplate = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        changePersistedPageTemplate,
+        loadPersistedPageTemplates: vi.fn().mockResolvedValue([]),
+      }),
+    );
+    await awaitHost();
+    fireEvent.click(screen.getByTestId("assembly-change-page-template"));
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/No page template is available/);
+    });
+    expect(
+      screen.queryByTestId("assembly-page-template-switch-dialog"),
+    ).toBeNull();
+    expect(changePersistedPageTemplate).not.toHaveBeenCalled();
+  });
+
+  it("keeps confirmation blocked until saved overrides settle (Codex P2)", async () => {
+    let releaseOverrides: (() => void) | null = null;
+    const overridesGate = new Promise<void>((resolve) => {
+      releaseOverrides = resolve;
+    });
+    const loadPageOverrides = vi
+      .fn()
+      .mockImplementation(() => overridesGate.then(() => context()));
+    const changePersistedPageTemplate = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadPageOverrides, changePersistedPageTemplate }),
+    );
+    await awaitHost();
+
+    await openSwitchDialog();
+    // Overrides still pending: loading copy, confirm disabled, and
+    // no PUT can slip through before the warning is evaluated.
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning-loading"),
+      ).toBeTruthy();
+    });
+    const confirm = screen.getByTestId(
+      "assembly-page-template-switch-confirm",
+    ) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(confirm);
+    expect(changePersistedPageTemplate).not.toHaveBeenCalled();
+
+    releaseOverrides?.();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning"),
+      ).toBeTruthy();
+      expect(
+        (
+          screen.getByTestId(
+            "assembly-page-template-switch-confirm",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+  });
+
+  it("refuses to open while a rename write is in flight (Codex P2)", async () => {
+    let releaseRename: ((value: void) => void) | null = null;
+    const renameGate = new Promise<void>((resolve) => {
+      releaseRename = resolve;
+    });
+    const renameItem = vi.fn().mockImplementation(() => renameGate);
+    const changePersistedPageTemplate = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        renameItem,
+        changePersistedPageTemplate,
+        loadItemLocation: vi
+          .fn()
+          .mockResolvedValue({ path: "//Sites/Demo/Home" }),
+        loadFields: vi.fn(async (id: string) => ({
+          ...pageFields,
+          contentId: id,
+        })),
+      }),
+    );
+    await awaitHost();
+
+    fireEvent.change(screen.getByTestId("editor-rename-name"), {
+      target: { value: "Renamed" },
+    });
+    fireEvent.click(screen.getByTestId("editor-rename"));
+    await waitFor(() => {
+      expect(renameItem).toHaveBeenCalledWith("//Sites/Demo/Home", "Renamed");
+    });
+
+    fireEvent.click(screen.getByTestId("assembly-change-page-template"));
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/cannot be changed right now/);
+    });
+    expect(
+      screen.queryByTestId("assembly-page-template-switch-dialog"),
+    ).toBeNull();
+    expect(changePersistedPageTemplate).not.toHaveBeenCalled();
+
+    releaseRename?.();
+    await flushAsync();
+  });
+
   it("drops a late switch completion after navigating to another item", async () => {
     let releaseChange: ((value: void) => void) | null = null;
     const changeGate = new Promise<void>((resolve) => {
