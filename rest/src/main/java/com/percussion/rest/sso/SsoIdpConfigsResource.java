@@ -295,10 +295,12 @@ public class SsoIdpConfigsResource {
   @Path("/{id}/sp-jwks")
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(
-      summary = "Get the public SP JWKS document for one OIDC provider (#9512)",
+      summary = "Get the public SP JWKS document for one OIDC provider (#9512, #9659)",
       description =
           "Admin. The JWKS (RFC 7517) built from the provider's configured SP signing certificate"
-              + " only — public key material ({@code kty}, {@code kid} thumbprint, {@code use},"
+              + " (plus the staged secondary signing certificate, when configured, for"
+              + " zero-downtime rollover #9659) only — public key material ({@code kty},"
+              + " {@code kid} thumbprint, {@code use},"
               + " {@code alg}, {@code x5c}/{@code x5t#S256}); the write-only signing private key is"
               + " never read or included. Lets an IdP register this CMS for RFC 7523"
               + " {@code private_key_jwt} client authentication by downloaded JWKS file; the same"
@@ -332,33 +334,54 @@ public class SsoIdpConfigsResource {
   @Path("/{id}/sp-signing-certificate")
   @Produces({MediaType.TEXT_PLAIN})
   @Operation(
-      summary = "Download the SP signing certificate (PEM) for one OIDC provider (#9512)",
+      summary = "Download the SP signing certificate (PEM) for one OIDC provider (#9512, #9659)",
       description =
           "Admin. The provider's configured SP signing certificate as a downloadable PEM file"
               + " ({@code sp-signing-certificate-{id}.pem}), for IdP certificate-upload"
               + " registration of RFC 7523 {@code private_key_jwt} client authentication. The"
               + " certificate is public material already returned by {@code GET /{id}}; the"
-              + " write-only signing private key is never included. OIDC providers only.",
+              + " write-only signing private key is never included. OIDC providers only. The"
+              + " optional {@code ?role=secondary} query parameter (#9659) downloads the staged"
+              + " secondary signing certificate instead ({@code sp-secondary-signing-certificate-"
+              + "{id}.pem}) for zero-downtime rollover; an absent or blank role means the primary"
+              + " certificate, and any other role value is a 400 error.",
       responses = {
         @ApiResponse(
             responseCode = "200",
             description = "SP signing certificate PEM download",
             content = @Content(schema = @Schema(implementation = String.class))),
-        @ApiResponse(responseCode = "400", description = "Invalid id, non-OIDC provider, or no signing certificate configured"),
+        @ApiResponse(responseCode = "400", description = "Invalid id, invalid role, non-OIDC provider, or no signing certificate configured for the requested role"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "404", description = "Provider not configured"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
-  public Response getSpSigningCertificate(@PathParam("id") String id) {
+  public Response getSpSigningCertificate(
+      @PathParam("id") String id, @QueryParam("role") String role) {
+    // Role is validated before the adaptor call so an unknown role is a clean 400 that never
+    // reaches publication (#9659); absent/blank/"primary" is the historical primary download.
+    boolean secondary = false;
+    if (role != null && !role.isBlank()) {
+      String normalized = role.trim();
+      if ("secondary".equalsIgnoreCase(normalized)) {
+        secondary = true;
+      } else if (!"primary".equalsIgnoreCase(normalized)) {
+        throw new WebApplicationException(
+            "Invalid SP signing certificate role: expected 'primary' or 'secondary'", 400);
+      }
+    }
     try {
-      String pem = requireAdaptor().getSpSigningCertificatePem(id);
+      String pem = requireAdaptor().getSpSigningCertificatePem(id, secondary);
       if (pem == null) {
         throw new WebApplicationException("Identity provider not found", 404);
       }
+      String filename =
+          (secondary ? "sp-secondary-signing-certificate-" : "sp-signing-certificate-")
+              + id
+              + ".pem";
       return Response.ok(pem)
           .type(MediaType.TEXT_PLAIN)
-          .header("Content-Disposition", "attachment; filename=\"sp-signing-certificate-" + id + ".pem\"")
+          .header("Content-Disposition", "attachment; filename=\"" + filename + "\"")
           .build();
     } catch (RuntimeException e) {
       throw mapWriteFailure(e);

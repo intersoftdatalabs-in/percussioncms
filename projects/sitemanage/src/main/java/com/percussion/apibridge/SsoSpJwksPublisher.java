@@ -31,6 +31,8 @@ import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import tools.jackson.databind.ObjectMapper;
@@ -47,6 +49,13 @@ import tools.jackson.databind.json.JsonMapper;
  * appear in the output — the JWK is built from the certificate's public key alone, so no private
  * parameters ({@code d}, {@code p}, {@code q}, {@code dp}, {@code dq}, {@code qi}, {@code k})
  * can be present by construction.
+ *
+ * <p>Zero-downtime rollover (#9659): when a staged secondary signing certificate is configured,
+ * the JWKS document publishes both public keys (primary first, secondary second, distinct
+ * thumbprint {@code kid}s; an identical secondary certificate is deduplicated) so the IdP can
+ * register the new key before the primary pair is replaced with it. The active assertion signer
+ * still signs with the primary pair only — publication of the staged key never changes which
+ * key signs.
  *
  * <p>The published {@code kid} is the RFC 7638 thumbprint of the public key — the same value
  * {@link SsoOidcClientAssertionSigner} stamps on client assertions — so an IdP selecting keys by
@@ -74,10 +83,36 @@ final class SsoSpJwksPublisher {
    *     (messages never carry key material)
    */
   static String buildJwksJson(String signingCertificateRaw) {
-    X509Certificate certificate = SamlSpSigner.parseX509Certificate(signingCertificateRaw);
-    JWK jwk = buildPublicJwk(certificate);
+    return buildJwksJson(signingCertificateRaw, null);
+  }
+
+  /**
+   * Build the JWKS document for the primary signing certificate plus, when configured, the staged
+   * secondary signing certificate for zero-downtime rollover (#9659). A {@code null}/blank
+   * secondary publishes only the primary key, exactly as {@link #buildJwksJson(String)}; a
+   * secondary certificate whose DER encoding is identical to the primary is deduplicated so the
+   * document never carries the same {@code kid} twice. A malformed secondary fails closed rather
+   * than silently publishing only the primary key.
+   *
+   * @param signingCertificateRaw primary SP signing certificate (PEM/base64)
+   * @param secondarySigningCertificateRaw staged secondary SP signing certificate, or
+   *     {@code null}/blank when none is configured
+   * @return compact JWKS JSON with one public key per distinct configured signing certificate
+   * @throws IllegalArgumentException blank/malformed certificate or unsupported public-key type
+   *     (messages never carry key material)
+   */
+  static String buildJwksJson(String signingCertificateRaw, String secondarySigningCertificateRaw) {
+    X509Certificate primary = SamlSpSigner.parseX509Certificate(signingCertificateRaw);
+    List<JWK> keys = new ArrayList<>();
+    keys.add(buildPublicJwk(primary));
+    if (secondarySigningCertificateRaw != null && !secondarySigningCertificateRaw.isBlank()) {
+      X509Certificate secondary = SamlSpSigner.parseX509Certificate(secondarySigningCertificateRaw);
+      if (!Arrays.equals(encodedOrThrow(primary), encodedOrThrow(secondary))) {
+        keys.add(buildPublicJwk(secondary));
+      }
+    }
     try {
-      return JSON.writeValueAsString(new JWKSet(jwk).toJSONObject());
+      return JSON.writeValueAsString(new JWKSet(keys).toJSONObject());
     } catch (RuntimeException e) {
       throw new IllegalArgumentException("SP signing key JWKS publication failed", e);
     }

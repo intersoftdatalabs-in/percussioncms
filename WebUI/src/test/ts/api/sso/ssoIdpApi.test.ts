@@ -568,5 +568,15 @@ describe("SP JWKS / certificate publication (#9512)", () => {
     const urls = vi.mocked(client.get).mock.calls.map((c) => c[0] as string);
     expect(urls[0]).toContain("/sp-jwks");
     expect(urls[1]).toContain("/sp-signing-certificate");
+    expect(urls[1]).not.toContain("role=");
+
+    // #9659: the secondary variant fetches and downloads with ?role=secondary.
+    await expect(fetchSsoSpSigningCertificatePem("okta", true)).resolves.toContain(
+      "-----END CERTIFICATE-----",
+    );
+    await expect(downloadSsoSpSigningCertificate("okta", true)).resolves.toBeUndefined();
+    const urlsAfter = vi.mocked(client.get).mock.calls.map((c) => c[0] as string);
+    expect(urlsAfter[2]).toContain("/sp-signing-certificate?role=secondary");
+    expect(urlsAfter[3]).toContain("/sp-signing-certificate?role=secondary");
   });
 });

@@ -184,6 +184,10 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(
       page.getByTestId("auth-infra-row-SSO_SAML_METADATA_REFRESH"),
     ).toBeVisible();
+    // #9659: OIDC SP signing certificate expiry health is reported alongside.
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_OIDC_SP_CERTIFICATE"),
+    ).toBeVisible();
     await expect(page.getByTestId("auth-readiness-sso-health")).toBeVisible();
     await expect(page.getByTestId("auth-readiness-scim-hint")).toBeVisible();
     await expect(page.getByTestId("auth-readiness-error")).toHaveCount(0);
@@ -212,6 +216,15 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
           summary: "OIDC IdP (oidc-idp): missing issuer, jwksUri",
           remediation: "Open SSO Providers and set the missing values.",
         },
+        {
+          code: "SSO_OIDC_SP_CERTIFICATE",
+          label: "OIDC SP Certificate Expiry",
+          status: "FAIL",
+          summary:
+            "OIDC IdP (oidc-idp): primary signing certificate expiring 2027-01-05T12:00:00Z (within 30 days); secondary signing certificate expired 2026-12-20T12:00:00Z",
+          remediation:
+            "Open SSO Providers and replace or promote the expiring/expired OIDC SP signing keypair(s).",
+        },
       ],
     };
     await page.route("**/auth/admin/readiness", async (route) => {
@@ -237,6 +250,12 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(
       page.getByTestId("auth-infra-row-SSO_OIDC_CONFIGURATION"),
     ).toContainText("missing issuer");
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_OIDC_SP_CERTIFICATE"),
+    ).toContainText("secondary signing certificate expired");
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_OIDC_SP_CERTIFICATE"),
+    ).toContainText("primary signing certificate expiring");
     await expect(page.getByTestId("auth-readiness-sso-hint")).toContainText(
       "SSO Providers",
     );

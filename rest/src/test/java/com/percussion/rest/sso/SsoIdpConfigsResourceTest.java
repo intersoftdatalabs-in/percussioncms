@@ -661,10 +661,10 @@ public class SsoIdpConfigsResourceTest {
   @Test
   public void getSpSigningCertificateDelegatesPemWithDownloadDisposition() {
     String pem = "-----BEGIN CERTIFICATE-----\nMIICert\n-----END CERTIFICATE-----\n";
-    when(adaptor.getSpSigningCertificatePem(eq("okta"))).thenReturn(pem);
-    when(adaptor.getSpSigningCertificatePem(eq("missing"))).thenReturn(null);
+    when(adaptor.getSpSigningCertificatePem(eq("okta"), eq(false))).thenReturn(pem);
+    when(adaptor.getSpSigningCertificatePem(eq("missing"), eq(false))).thenReturn(null);
 
-    jakarta.ws.rs.core.Response out = resource.getSpSigningCertificate("okta");
+    jakarta.ws.rs.core.Response out = resource.getSpSigningCertificate("okta", null);
     assertEquals(200, out.getStatus());
     assertEquals(pem, out.getEntity());
     assertTrue(
@@ -672,19 +672,54 @@ public class SsoIdpConfigsResourceTest {
     assertEquals(
         "attachment; filename=\"sp-signing-certificate-okta.pem\"",
         out.getStringHeaders().getFirst("Content-Disposition"));
-    verify(adaptor).getSpSigningCertificatePem(eq("okta"));
+    verify(adaptor).getSpSigningCertificatePem(eq("okta"), eq(false));
+
+    // Explicit ?role=primary is the same historical download.
+    jakarta.ws.rs.core.Response primary = resource.getSpSigningCertificate("okta", "primary");
+    assertEquals(200, primary.getStatus());
+    assertEquals(
+        "attachment; filename=\"sp-signing-certificate-okta.pem\"",
+        primary.getStringHeaders().getFirst("Content-Disposition"));
 
     WebApplicationException ex =
         assertThrows(
-            WebApplicationException.class, () -> resource.getSpSigningCertificate("missing"));
+            WebApplicationException.class, () -> resource.getSpSigningCertificate("missing", null));
     assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void getSpSigningCertificateSecondaryRoleDownloadsStagedPem() {
+    String pem = "-----BEGIN CERTIFICATE-----\nMIICertSecondary\n-----END CERTIFICATE-----\n";
+    when(adaptor.getSpSigningCertificatePem(eq("okta"), eq(true))).thenReturn(pem);
+
+    jakarta.ws.rs.core.Response out = resource.getSpSigningCertificate("okta", "secondary");
+    assertEquals(200, out.getStatus());
+    assertEquals(pem, out.getEntity());
+    assertEquals(
+        "attachment; filename=\"sp-secondary-signing-certificate-okta.pem\"",
+        out.getStringHeaders().getFirst("Content-Disposition"));
+    verify(adaptor).getSpSigningCertificatePem(eq("okta"), eq(true));
+
+    // Role matching is case-insensitive and trimmed.
+    jakarta.ws.rs.core.Response mixedCase = resource.getSpSigningCertificate("okta", " Secondary ");
+    assertEquals(200, mixedCase.getStatus());
+  }
+
+  @Test
+  public void getSpSigningCertificateRejectsUnknownRoleBeforeAdaptorCall() {
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.getSpSigningCertificate("okta", "issuer"));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor, org.mockito.Mockito.never())
+        .getSpSigningCertificatePem(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyBoolean());
   }
 
   @Test
   public void spPublicationForbiddenAndValidationPreserved() {
     when(adaptor.getSpJwks(eq("okta")))
         .thenThrow(new WebApplicationException("Admin role required", 403));
-    when(adaptor.getSpSigningCertificatePem(eq("adfs")))
+    when(adaptor.getSpSigningCertificatePem(eq("adfs"), eq(false)))
         .thenThrow(new IllegalArgumentException("SP JWKS publication is only available for OIDC providers"));
 
     WebApplicationException forbidden =
@@ -692,7 +727,8 @@ public class SsoIdpConfigsResourceTest {
     assertEquals(403, forbidden.getResponse().getStatus());
 
     WebApplicationException badRequest =
-        assertThrows(WebApplicationException.class, () -> resource.getSpSigningCertificate("adfs"));
+        assertThrows(
+            WebApplicationException.class, () -> resource.getSpSigningCertificate("adfs", null));
     assertEquals(400, badRequest.getResponse().getStatus());
   }
 }

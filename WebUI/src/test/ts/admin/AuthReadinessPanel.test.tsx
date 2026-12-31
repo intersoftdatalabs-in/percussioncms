@@ -263,6 +263,32 @@ describe("AuthReadinessPanel", () => {
     expect(screen.queryByTestId("auth-readiness-sso-open")).toBeNull();
   });
 
+  it("renders the OIDC SP certificate row and SSO health section when only that check is present (#9659)", async () => {
+    const report = sampleReport();
+    report.infraChecks = [
+      {
+        code: "SSO_OIDC_SP_CERTIFICATE",
+        label: "OIDC SP Certificate Expiry",
+        status: "FAIL",
+        summary:
+          "OIDC IdP (oidc-idp): primary signing certificate expiring 2027-01-05T12:00:00Z (within 30 days); secondary signing certificate expired 2026-12-20T12:00:00Z",
+        remediation:
+          "Open SSO Providers and replace or promote the expiring/expired OIDC SP signing keypair(s).",
+      },
+    ];
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(report);
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-infra-row-SSO_OIDC_SP_CERTIFICATE")).toBeDefined();
+    });
+    expect(
+      screen.getByTestId("auth-infra-row-SSO_OIDC_SP_CERTIFICATE").textContent,
+    ).toContain("secondary signing certificate expired");
+    expect(screen.getByTestId("auth-readiness-sso-health")).toBeDefined();
+  });
+
   it("renders SAML SP certificate and metadata refresh rows in the SSO health section (#9484)", async () => {
     const report = sampleReport();
     report.infraChecks = [

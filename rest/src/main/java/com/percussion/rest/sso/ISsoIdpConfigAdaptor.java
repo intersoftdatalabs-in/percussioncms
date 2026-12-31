@@ -161,6 +161,24 @@ public interface ISsoIdpConfigAdaptor {
   }
 
   /**
+   * Role-selected variant of {@link #getSpSigningCertificatePem(String)} (#9659): {@code false}
+   * returns the primary SP signing certificate PEM, {@code true} the staged secondary signing
+   * certificate PEM for zero-downtime {@code private_key_jwt} rollover. The default delegates to
+   * the primary-only method for {@code false} and returns {@code null} for {@code true} so
+   * existing test stubs keep compiling; the sitemanage production adaptor overrides this method.
+   *
+   * @param id provider id
+   * @param secondarySigningCertificate {@code true} for the staged secondary certificate
+   * @return PEM text, or {@code null} when no provider with that id is stored (or no secondary
+   *     certificate is configured, in the default implementation)
+   * @throws IllegalArgumentException non-OIDC provider, invalid id, or no usable certificate for
+   *     the requested role configured (HTTP 400)
+   */
+  default String getSpSigningCertificatePem(String id, boolean secondarySigningCertificate) {
+    return secondarySigningCertificate ? null : getSpSigningCertificatePem(id);
+  }
+
+  /**
    * Import SAML 2.0 IdP metadata XML into one stored SAML provider (#9193, Admin). The XML is
    * parsed XXE-hardened; entityID, SSO/SLO URLs, and signing certificates replace the stored
    * values. The default implementation exists only so existing test stubs keep compiling; the

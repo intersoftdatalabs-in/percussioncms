@@ -199,6 +199,80 @@ class SsoSpJwksPublisherTest {
     assertEquals(pem, SsoSpJwksPublisher.buildCertificatePem(bareBase64));
   }
 
+  // ---------------------------------------------------------- staged secondary rollover (#9659)
+
+  @Test
+  void secondaryCertificatePublishesBothKeysWithDistinctKids() throws Exception {
+    KeyMaterial primary = SsoSamlTestSupport.newKeyMaterial();
+    KeyMaterial secondary = SsoSamlTestSupport.newKeyMaterial();
+
+    String jwksJson =
+        SsoSpJwksPublisher.buildJwksJson(primary.certificatePem(), secondary.certificatePem());
+
+    assertNoPrivateParameters(jwksJson);
+    JWKSet set = JWKSet.parse(jwksJson);
+    assertEquals(2, set.getKeys().size(), "JWKS must publish primary and staged secondary keys");
+    // Primary first, secondary second (rollover publication order), distinct thumbprint kids.
+    for (int i = 0; i < 2; i++) {
+      String certPem = i == 0 ? primary.certificatePem() : secondary.certificatePem();
+      X509Certificate cert = SamlSpSigner.parseX509Certificate(certPem);
+      String expectedKid =
+          new RSAKey.Builder((RSAPublicKey) cert.getPublicKey())
+              .build()
+              .computeThumbprint()
+              .toString();
+      JWK published = set.getKeys().get(i);
+      assertEquals(expectedKid, published.getKeyID(), "key " + i + " kid must be its thumbprint");
+      assertEquals(KeyUse.SIGNATURE, published.getKeyUse());
+      assertEquals(JWSAlgorithm.RS256.getName(), published.getAlgorithm().getName());
+      assertTrue(
+          java.util.Arrays.equals(
+              cert.getEncoded(), ((RSAKey) published).getX509CertChain().get(0).decode()));
+    }
+    assertFalse(
+        set.getKeys().get(0).getKeyID().equals(set.getKeys().get(1).getKeyID()),
+        "primary and secondary kids must be distinct");
+    // The staged secondary assertion verifies against the published secondary key alone: the
+    // IdP can trust the new key before promotion, while the signer still uses the primary.
+    String assertion =
+        SsoOidcClientAssertionSigner.createClientAssertion(
+            CLIENT_ID,
+            TOKEN_ENDPOINT,
+            secondary.certificatePem(),
+            secondary.privateKeyPkcs8Pem(),
+            NOW);
+    SignedJWT jwt = SignedJWT.parse(assertion);
+    assertEquals(set.getKeys().get(1).getKeyID(), jwt.getHeader().getKeyID());
+    assertTrue(jwt.verify(new RSASSAVerifier((RSAKey) set.getKeys().get(1))));
+  }
+
+  @Test
+  void identicalSecondaryCertificateIsDeduplicated() throws Exception {
+    KeyMaterial material = SsoSamlTestSupport.newKeyMaterial();
+
+    String jwksJson =
+        SsoSpJwksPublisher.buildJwksJson(material.certificatePem(), material.certificatePem());
+
+    assertEquals(1, JWKSet.parse(jwksJson).getKeys().size());
+    // Blank secondary (either spelling) is the historical single-key document.
+    assertEquals(
+        SsoSpJwksPublisher.buildJwksJson(material.certificatePem()),
+        SsoSpJwksPublisher.buildJwksJson(material.certificatePem(), "   "));
+    assertEquals(
+        SsoSpJwksPublisher.buildJwksJson(material.certificatePem()),
+        SsoSpJwksPublisher.buildJwksJson(material.certificatePem(), null));
+  }
+
+  @Test
+  void malformedSecondaryCertificateFailsClosedWithoutMaterialEcho() throws Exception {
+    KeyMaterial primary = SsoSamlTestSupport.newKeyMaterial();
+    IllegalArgumentException malformed =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> SsoSpJwksPublisher.buildJwksJson(primary.certificatePem(), "not-a-certificate"));
+    assertFalse(malformed.getMessage().contains("not-a-certificate"));
+  }
+
   @Test
   void blankOrMalformedCertificateFailsClosedWithoutMaterialEcho() {
     assertThrows(IllegalArgumentException.class, () -> SsoSpJwksPublisher.buildJwksJson(""));

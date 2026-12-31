@@ -529,6 +529,87 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
+  void spPublicationPublishesStagedSecondaryForOidcRollover() throws Exception {
+    // #9659: a staged OIDC secondary signing pair round-trips encrypted, publishes as a second
+    // JWKS key with a distinct kid, and downloads as its own PEM via the role-selected variant.
+    var primary = SsoSamlTestSupport.newKeyMaterial();
+    var secondary = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig create = oidcBody();
+    create.setClientSecret(null);
+    create.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    create.setSigningCertificate(primary.certificatePem());
+    create.setSigningPrivateKey(primary.privateKeyPkcs8Pem());
+    create.setSecondarySigningCertificate(secondary.certificatePem());
+    create.setSecondarySigningPrivateKey(secondary.privateKeyPkcs8Pem());
+    SsoIdpConfig stored = adaptor.saveConfig("okta", create);
+
+    assertEquals(secondary.certificatePem(), stored.getSecondarySigningCertificate());
+    assertEquals(Boolean.TRUE, stored.getSecondarySigningPrivateKeyConfigured());
+    assertNull(stored.getSecondarySigningPrivateKey(), "secondary key stays write-only on read");
+    assertEquals(
+        secondary.privateKeyPkcs8Pem(),
+        adaptor.decryptSecrets("okta").orElseThrow().secondarySigningPrivateKey());
+    assertTrue(adaptor.testConfig("okta").getValid());
+
+    String jwks = adaptor.getSpJwks("okta");
+    assertNotNull(jwks);
+    assertEquals(
+        SsoSpJwksPublisher.buildJwksJson(primary.certificatePem(), secondary.certificatePem()),
+        jwks);
+    assertEquals(2, jwks.split("\"kid\"", -1).length - 1, "two published kids expected: " + jwks);
+    assertFalse(jwks.contains(secondary.privateKeyPkcs8Pem()));
+    assertFalse(jwks.contains("\"d\""), jwks);
+
+    assertEquals(
+        SsoSpJwksPublisher.buildCertificatePem(primary.certificatePem()),
+        adaptor.getSpSigningCertificatePem("okta"));
+    assertEquals(
+        SsoSpJwksPublisher.buildCertificatePem(primary.certificatePem()),
+        adaptor.getSpSigningCertificatePem("okta", false));
+    assertEquals(
+        SsoSpJwksPublisher.buildCertificatePem(secondary.certificatePem()),
+        adaptor.getSpSigningCertificatePem("okta", true));
+  }
+
+  @Test
+  void spPublicationSecondaryAbsentIsCleanErrorAndMissingIsNull() throws Exception {
+    var primary = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig create = oidcBody();
+    create.setClientSecret(null);
+    create.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    create.setSigningCertificate(primary.certificatePem());
+    create.setSigningPrivateKey(primary.privateKeyPkcs8Pem());
+    adaptor.saveConfig("okta", create);
+    adaptor.saveConfig("adfs", samlBody());
+
+    IllegalArgumentException absent =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.getSpSigningCertificatePem("okta", true));
+    assertTrue(absent.getMessage().contains("secondary"), absent.getMessage());
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.getSpSigningCertificatePem("adfs", true));
+    assertNull(adaptor.getSpSigningCertificatePem("missing", true));
+  }
+
+  @Test
+  void oidcSecondarySigningPairMustBeSuppliedTogether() throws Exception {
+    var secondary = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig certOnly = oidcBody();
+    certOnly.setSecondarySigningCertificate(secondary.certificatePem());
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", certOnly));
+    assertTrue(ex.getMessage().contains("secondarySigningCertificate"), ex.getMessage());
+    assertNull(adaptor.getConfig("okta"));
+
+    SsoIdpConfig keyOnly = oidcBody();
+    keyOnly.setSecondarySigningPrivateKey(secondary.privateKeyPkcs8Pem());
+    IllegalArgumentException keyEx =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.saveConfig("okta", keyOnly));
+    assertTrue(
+        keyEx.getMessage().contains("secondarySigningCertificate"), keyEx.getMessage());
+  }
+
+  @Test
   void spPublicationRejectsSamlMissingAndCertlessProviders() {
     adaptor.saveConfig("adfs", samlBody());
     adaptor.saveConfig("plain", oidcBody());
@@ -932,7 +1013,10 @@ class SsoIdpConfigAdaptorTest {
   }
 
   @Test
-  void oidcSaveDropsSamlProtocolOptionsAndSecondaryPairs() {
+  void oidcSaveDropsSamlProtocolOptionsButKeepsSecondarySigningPair() {
+    // #9659: the staged secondary signing pair is shared (SP JWKS rollover publication), so an
+    // OIDC save keeps it — while SAML protocol options and the secondary encryption pair (which
+    // has no OIDC use) are still dropped for OIDC.
     SsoIdpConfig oidc = oidcBody();
     oidc.setNameIdFormat(SsoIdpConfig.NAMEID_FORMAT_PERSISTENT);
     oidc.setForceAuthn(true);
@@ -940,6 +1024,8 @@ class SsoIdpConfigAdaptorTest {
     oidc.setAuthnContextClassRef("urn:example:context");
     oidc.setSecondarySigningCertificate("stale-cert");
     oidc.setSecondarySigningPrivateKey("stale-signing-key");
+    oidc.setSecondaryEncryptionCertificate("stale-enc-cert");
+    oidc.setSecondaryEncryptionPrivateKey("stale-enc-key");
     oidc.setClearSecondaryEncryptionKeypair(true);
     SsoIdpConfig stored = adaptor.saveConfig("okta", oidc);
     assertNull(stored.getNameIdFormat());
@@ -947,9 +1033,14 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(Boolean.FALSE, stored.getAllowIdpInitiated());
     assertFalse(stored.effectiveAllowIdpInitiated());
     assertNull(stored.getAuthnContextClassRef());
-    assertNull(stored.getSecondarySigningCertificate());
-    assertEquals(Boolean.FALSE, stored.getSecondarySigningPrivateKeyConfigured());
-    assertNull(adaptor.decryptSecrets("okta").orElseThrow().secondarySigningPrivateKey());
+    assertEquals("stale-cert", stored.getSecondarySigningCertificate());
+    assertEquals(Boolean.TRUE, stored.getSecondarySigningPrivateKeyConfigured());
+    assertEquals(
+        "stale-signing-key",
+        adaptor.decryptSecrets("okta").orElseThrow().secondarySigningPrivateKey());
+    assertNull(stored.getSecondaryEncryptionCertificate());
+    assertEquals(Boolean.FALSE, stored.getSecondaryEncryptionPrivateKeyConfigured());
+    assertNull(adaptor.decryptSecrets("okta").orElseThrow().secondaryEncryptionPrivateKey());
     assertTrue(adaptor.testConfig("okta").getValid());
   }
 

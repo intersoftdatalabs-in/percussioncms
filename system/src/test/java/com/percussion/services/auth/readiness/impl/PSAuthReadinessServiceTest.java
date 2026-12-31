@@ -217,7 +217,7 @@ class PSAuthReadinessServiceTest {
                         "https://idp.example.com/token",
                         "https://idp.example.com/jwks")),
                 SSO_NOW);
-    assertEquals(4, checks.size());
+    assertEquals(5, checks.size());
     assertEquals(
         PSAuthCheckStatus.PASS,
         findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_SAML_CERTIFICATE).getStatus());
@@ -230,6 +230,9 @@ class PSAuthReadinessServiceTest {
     assertEquals(
         PSAuthCheckStatus.PASS,
         findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_OIDC_CONFIGURATION).getStatus());
+    assertEquals(
+        PSAuthCheckStatus.PASS,
+        findSsoCheck(checks, PSAuthReadinessService.CHECK_SSO_OIDC_SP_CERTIFICATE).getStatus());
   }
 
   @Test
@@ -255,7 +258,7 @@ class PSAuthReadinessServiceTest {
             .getSummary()
             .contains("No enabled SAML"));
     List<PSAuthInfraCheck> empty = ssoService().evaluateSsoHealth(null, SSO_NOW);
-    assertEquals(4, empty.size());
+    assertEquals(5, empty.size());
     assertEquals(
         PSAuthCheckStatus.PASS,
         findSsoCheck(empty, PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE).getStatus());
@@ -386,6 +389,24 @@ class PSAuthReadinessServiceTest {
 
   private static PSSsoProviderReadinessInput samlSpProvider(SpCertificate... spCertificates) {
     return samlSpAndMetadataProvider(true, List.of(spCertificates), null, 0, null, null);
+  }
+
+  private static PSSsoProviderReadinessInput oidcSpProvider(SpCertificate... spCertificates) {
+    return new PSSsoProviderReadinessInput(
+        "oidc-idp",
+        "OIDC IdP",
+        "OIDC",
+        true,
+        List.of(),
+        "https://idp.example.com",
+        "https://idp.example.com/authorize",
+        "https://idp.example.com/token",
+        "https://idp.example.com/jwks",
+        List.of(spCertificates),
+        null,
+        0,
+        null,
+        null);
   }
 
   @Test
@@ -539,6 +560,122 @@ class PSAuthReadinessServiceTest {
             PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE);
     assertEquals(PSAuthCheckStatus.PASS, disabled.getStatus());
     assertTrue(disabled.getSummary().contains("No enabled SAML providers"));
+  }
+
+  @Test
+  void ssoHealthFailsExpiredOidcSpSigningAndWarnsSoonExpiringOrUnparseable() {
+    Instant expiredAt = SSO_NOW.minusSeconds(3_600L);
+    // Expired staged secondary is FAIL even though the primary remains healthy (#9659).
+    PSAuthInfraCheck expired =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        oidcSpProvider(
+                            new SpCertificate(
+                                SpCertificateKind.PRIMARY_SIGNING,
+                                SSO_NOW.plusSeconds(365 * 86_400L)),
+                            new SpCertificate(SpCertificateKind.SECONDARY_SIGNING, expiredAt))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_OIDC_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.FAIL, expired.getStatus());
+    assertTrue(expired.getSummary().contains("OIDC IdP (oidc-idp)"));
+    assertTrue(expired.getSummary().contains("secondary signing certificate expired"));
+    assertTrue(expired.getSummary().contains(expiredAt.toString()));
+    assertTrue(expired.getRemediation().contains("OIDC SP signing"));
+
+    // Primary expiring within 30 days is WARN and names only the primary role.
+    Instant expiring = SSO_NOW.plusSeconds(10 * 86_400L);
+    PSAuthInfraCheck expiringSoon =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        oidcSpProvider(
+                            new SpCertificate(
+                                SpCertificateKind.PRIMARY_SIGNING, expiring),
+                            new SpCertificate(
+                                SpCertificateKind.SECONDARY_SIGNING,
+                                SSO_NOW.plusSeconds(365 * 86_400L)))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_OIDC_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.WARN, expiringSoon.getStatus());
+    assertTrue(expiringSoon.getSummary().contains("primary signing certificate expiring"));
+    assertTrue(expiringSoon.getSummary().contains("within 30 days"));
+    assertFalse(expiringSoon.getSummary().contains("secondary signing certificate"));
+
+    // 30 days out is inside the inclusive warning window; one second beyond passes.
+    PSAuthInfraCheck boundary =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        oidcSpProvider(
+                            new SpCertificate(
+                                SpCertificateKind.SECONDARY_SIGNING,
+                                SSO_NOW.plusSeconds(30 * 86_400L)))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_OIDC_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.WARN, boundary.getStatus());
+    PSAuthInfraCheck justOutside =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        oidcSpProvider(
+                            new SpCertificate(
+                                SpCertificateKind.SECONDARY_SIGNING,
+                                SSO_NOW.plusSeconds(30 * 86_400L + 1)))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_OIDC_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.PASS, justOutside.getStatus());
+    assertTrue(justOutside.getSummary().contains("valid beyond 30 days"));
+
+    // Unparseable configured OIDC signing material is WARN, not silently ignored.
+    PSAuthInfraCheck unparseable =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        oidcSpProvider(new SpCertificate(SpCertificateKind.PRIMARY_SIGNING, null))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_OIDC_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.WARN, unparseable.getStatus());
+    assertTrue(unparseable.getSummary().contains("primary signing certificate is unparseable"));
+
+    // Encryption-kind entries never contribute to the OIDC signing check, and an OIDC
+    // provider with no signing certificates passes with the descriptive summary.
+    PSAuthInfraCheck encryptionOnly =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        oidcSpProvider(
+                            new SpCertificate(SpCertificateKind.PRIMARY_ENCRYPTION, expiredAt),
+                            new SpCertificate(SpCertificateKind.SECONDARY_ENCRYPTION, null))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_OIDC_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.PASS, encryptionOnly.getStatus());
+    assertTrue(encryptionOnly.getSummary().contains("No OIDC SP signing certificates"));
+    PSAuthInfraCheck bare =
+        findSsoCheck(
+            ssoService().evaluateSsoHealth(List.of(oidcSpProvider()), SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_OIDC_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.PASS, bare.getStatus());
+    assertTrue(bare.getSummary().contains("No OIDC SP signing certificates"));
+
+    // The pre-existing SAML SP check id/status are untouched by OIDC-only findings.
+    PSAuthInfraCheck samlSp =
+        findSsoCheck(
+            ssoService()
+                .evaluateSsoHealth(
+                    List.of(
+                        oidcSpProvider(
+                            new SpCertificate(SpCertificateKind.PRIMARY_SIGNING, expiredAt))),
+                    SSO_NOW),
+            PSAuthReadinessService.CHECK_SSO_SAML_SP_CERTIFICATE);
+    assertEquals(PSAuthCheckStatus.PASS, samlSp.getStatus());
+    assertTrue(samlSp.getSummary().contains("No enabled SAML providers"));
   }
 
   @Test

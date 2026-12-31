@@ -641,6 +641,8 @@ export const ADMIN_MSG = {
     "perc.ui.admin.sso@Download SP JWKS (JSON)",
   SSO_SP_CERT_DOWNLOAD:
     "perc.ui.admin.sso@Download signing certificate (PEM)",
+  SSO_SP_SECONDARY_CERT_DOWNLOAD:
+    "perc.ui.admin.sso@Download secondary SP signing certificate (PEM)",
   SSO_SP_PUBLICATION_FAILED:
     "perc.ui.admin.sso@The SP signing certificate download failed.",
   SSO_FORM_ENCRYPTION_CERT: "perc.ui.admin.sso@SP Encryption Certificate",
@@ -797,6 +799,8 @@ export const ADMIN_MSG = {
     "perc.ui.admin.sso@Secondary SP encryption certificate and private key must be supplied together, or clear the secondary encryption keypair.",
   SSO_FORM_SAML_ROLLOVER_HELP:
     "perc.ui.admin.sso@Secondary SP certificates are published in SP metadata as additional KeyDescriptors so the IdP can trust the new keys before rollover.",
+  SSO_FORM_OIDC_ROLLOVER_HELP:
+    "perc.ui.admin.sso@The secondary SP signing certificate is published in the SP JWKS document as an additional public key so the IdP can trust the new key before rollover.",
 
   /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
   SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",
