@@ -311,7 +311,7 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     } finally {
       await request
         .delete(userUrl, { headers: { Authorization: `Bearer ${token}` } })
-        .catch(() => {});
+        .catch((err) => console.warn(`scim #9660 user cleanup failed: ${err.message}`));
     }
   });
 });
