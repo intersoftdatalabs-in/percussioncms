@@ -20,23 +20,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
-import com.percussion.cms.objectstore.PSComponentSummary;
 import com.percussion.design.objectstore.PSLocator;
 import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.catalog.data.PSObjectSummary;
 import com.percussion.services.guidmgr.IPSGuidManager;
-import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.guidmgr.data.PSLegacyGuid;
-import com.percussion.services.legacy.IPSCmsObjectMgr;
-import com.percussion.services.legacy.PSCmsObjectMgrLocator;
-import com.percussion.services.security.IPSAclService;
-import com.percussion.services.security.IPSBackEndRoleMgr;
-import com.percussion.services.security.PSAclServiceLocator;
-import com.percussion.services.security.PSRoleMgrLocator;
-import com.percussion.services.security.data.PSCommunity;
+import com.percussion.services.memory.IPSCacheAccess;
 import com.percussion.services.workflow.data.PSAdhocTypeEnum;
 import com.percussion.services.workflow.data.PSAgingTransition;
 import com.percussion.services.workflow.data.PSAssignedRole;
@@ -50,12 +43,12 @@ import com.percussion.services.workflow.data.PSTransition;
 import com.percussion.services.workflow.data.PSTransitionRole;
 import com.percussion.services.workflow.data.PSWorkflow;
 import com.percussion.services.workflow.data.PSWorkflowRole;
+import com.percussion.testing.hermetic.PSHermeticH2SpringTestSupport;
 import com.percussion.utils.exceptions.PSORMException;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.utils.timing.PSStopwatch;
 import com.percussion.workflow.PSWorkflowAppsContext;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -64,18 +57,28 @@ import java.util.Map;
 import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 /**
- * Unit test for the system services to test loading workflows. This has been made a separate test
- * since it can be executed without a running server.
+ * Hermetic restoration of the archived Batch-3 live-DB test (#9759, split of #9451).
+ *
+ * <p>The original class resolved services through {@code *Locator.get*()} beans against a live CMS
+ * database. It now runs against the seeded H2/Spring harness ({@link
+ * PSHermeticH2SpringTestSupport}), which provides the transactional {@code sys_workflowService}
+ * bean, a map-backed workflow cache, and deterministic FastForward fixtures (workflows 4 {@code
+ * Simple Workflow} and 5 {@code Standard Workflow} mirror the installer data; workflow 6 is a
+ * minimal fixture for {@code testLoadWorkflowState}).
+ *
+ * <p>{@code PSWorkflowService#loadWorkflow} resolves its cache-miss delegate through {@link
+ * PSWorkflowServiceLocator}; the locator is statically stubbed to the harness bean for the
+ * duration of each test. The archived {@code testWorkflowCommunity} method exercised the ACL
+ * service (community visibility), not the workflow service; that coverage remains with the
+ * archived {@code PSAclServiceTest} slice of #9451 and is not duplicated here.
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
-public class PSWorkflowServiceTest {
+public class PSWorkflowServiceTest extends PSHermeticH2SpringTestSupport {
 
   private static final Logger log = LogManager.getLogger(PSWorkflowServiceTest.class);
 
@@ -103,16 +106,55 @@ public class PSWorkflowServiceTest {
   IPSGuid m_wf4Id;
   PSWorkflow m_wf4;
   PSState m_wf4State0;
+  MockedStatic<PSWorkflowServiceLocator> m_locatorMock;
 
   @BeforeEach
   public void setUp() {
-    m_service = PSWorkflowServiceLocator.getWorkflowService();
-    m_gmgr = PSGuidManagerLocator.getGuidMgr();
+    m_service = bean(IPSWorkflowService.class);
+    m_gmgr = bean(IPSGuidManager.class);
+
+    // PSWorkflowService.loadWorkflow delegates cache misses through the locator; stub it to the
+    // harness bean (the locator's static context requires a live server).
+    m_locatorMock = mockStatic(PSWorkflowServiceLocator.class);
+    m_locatorMock.when(PSWorkflowServiceLocator::getWorkflowService).thenReturn(m_service);
 
     m_wf4Id = m_gmgr.makeGuid(4, PSTypeEnum.WORKFLOW);
     m_wf4 = m_service.loadWorkflow(m_wf4Id);
     List<PSState> states = m_wf4.getStates();
     m_wf4State0 = states.get(0);
+
+    setupAdhocInfo();
+  }
+
+  @AfterEach
+  public void tearDown() {
+    try {
+      teardownAdhocInfo();
+    } finally {
+      if (m_locatorMock != null) {
+        m_locatorMock.close();
+        m_locatorMock = null;
+      }
+    }
+  }
+
+  /**
+   * Removes a detached entity in a fresh transaction (merge, then remove). The archived test
+   * relied on {@code Session.remove} accepting the detached instances handed back by the find
+   * methods; the hermetic harness runs each service call in its own transaction, so the test
+   * re-attaches first. Assertions about the row state are unchanged.
+   */
+  private void deleteDetached(Object entity) {
+    var emf = bean(jakarta.persistence.EntityManagerFactory.class);
+    var tm = bean(org.springframework.transaction.PlatformTransactionManager.class);
+    new org.springframework.transaction.support.TransactionTemplate(tm)
+        .executeWithoutResult(
+            status -> {
+              var em =
+                  org.springframework.orm.jpa.SharedEntityManagerCreator
+                      .createSharedEntityManager(emf);
+              em.remove(em.merge(entity));
+            });
   }
 
   @Test
@@ -229,7 +271,7 @@ public class PSWorkflowServiceTest {
   }
 
   /** Test load workflow state and transitions */
-  @Disabled
+  @Test
   public void testLoadWorkflowState() {
     IPSGuid state4Id = m_gmgr.makeGuid(4, PSTypeEnum.WORKFLOW_STATE);
     IPSGuid wf6Id = m_gmgr.makeGuid(6, PSTypeEnum.WORKFLOW);
@@ -515,11 +557,11 @@ public class PSWorkflowServiceTest {
     assertTrue(notifs.size() == initRoleSize);
   }
 
-  /** Setup additional information needed to test adhoc user assignment */
-  @BeforeAll
-  public static void setupAdhocInfo() {
-    IPSWorkflowService service = PSWorkflowServiceLocator.getWorkflowService();
-
+  /**
+   * Setup additional information needed to test adhoc user assignment. Runs from {@link #setUp()}
+   * (per test) instead of the archived {@code @BeforeAll} so it can use the harness bean.
+   */
+  public void setupAdhocInfo() {
     teardownAdhocInfo(); // Just in case
 
     for (int i = 0; i < ADHOC_CIDS.length; i++) {
@@ -527,24 +569,25 @@ public class PSWorkflowServiceTest {
       int type = ADHOC_TYPES[i].getValue();
       int role = ADHOC_ROLE[i];
       PSContentAdhocUser adhoc = new PSContentAdhocUser(cid, role, TEST_USER, type);
-      service.saveContentAdhocUser(adhoc);
+      m_service.saveContentAdhocUser(adhoc);
     }
   }
 
   /** Teardown additional information needed to test adhoc user assignment */
-  @AfterAll
-  public static void teardownAdhocInfo() {
-    IPSWorkflowService service = PSWorkflowServiceLocator.getWorkflowService();
-    List<PSContentAdhocUser> adhocs = service.findAdhocInfoByUser(TEST_USER);
+  public void teardownAdhocInfo() {
+    if (m_service == null) {
+      return;
+    }
+    List<PSContentAdhocUser> adhocs = m_service.findAdhocInfoByUser(TEST_USER);
     for (PSContentAdhocUser ah : adhocs) {
-      service.deleteContentAdhocUser(ah);
+      deleteDetached(ah);
     }
   }
 
   /** Test that the adhoc data is present */
   @Test
   public void testAdhocData() {
-    IPSWorkflowService service = PSWorkflowServiceLocator.getWorkflowService();
+    IPSWorkflowService service = m_service;
     List<PSContentAdhocUser> adhocs = service.findAdhocInfoByUser(TEST_USER);
     assertNotNull(adhocs);
     assertTrue(adhocs.size() > 0);
@@ -576,7 +619,7 @@ public class PSWorkflowServiceTest {
    */
   @Test
   public void testWorkflowObjects() throws Exception {
-    IPSWorkflowService service = PSWorkflowServiceLocator.getWorkflowService();
+    IPSWorkflowService service = m_service;
 
     List<PSWorkflow> wfs;
     String suffix = "Workflow";
@@ -693,48 +736,14 @@ public class PSWorkflowServiceTest {
   }
 
   /**
-   * Test the community - workflow relationships for the standard fast forward setup.
-   *
-   * @throws Exception for any error.
-   */
-  @Test
-  public void testWorkflowCommunity() throws Exception {
-    IPSAclService service = PSAclServiceLocator.getAclService();
-    IPSBackEndRoleMgr mgr = PSRoleMgrLocator.getBackEndRoleManager();
-
-    List<PSCommunity> communities = mgr.findCommunitiesByName("%");
-    List<String> cnames = new ArrayList<String>();
-    for (PSCommunity community : communities) {
-      String name = community.getName();
-      cnames.add(name);
-    }
-
-    PSStopwatch sw = new PSStopwatch();
-    sw.start();
-    Collection<IPSGuid> communityWorkflows =
-        service.findObjectsVisibleToCommunities(cnames, PSTypeEnum.WORKFLOW);
-    sw.stop();
-    System.out.println("Check permissions: " + sw);
-    assertTrue(communityWorkflows.size() > 0);
-
-    cnames.clear();
-    cnames.add("Default");
-    sw.start();
-    communityWorkflows = service.findObjectsVisibleToCommunities(cnames, PSTypeEnum.WORKFLOW);
-    sw.stop();
-    System.out.println("Check permissions: " + sw);
-    assertTrue(communityWorkflows.size() >= 2);
-  }
-
-  /**
    * This test checks that the cache causes identical workflow and state objects to be loaded, and
    * that the find methods (which don't use the cache) should return equivalent but not identical
    * objects.
    */
   @Test
   public void testWorkflowAndStateCache() {
-    IPSWorkflowService service = PSWorkflowServiceLocator.getWorkflowService();
-    IPSGuidManager gmgr = PSGuidManagerLocator.getGuidMgr();
+    IPSWorkflowService service = m_service;
+    IPSGuidManager gmgr = m_gmgr;
     IPSGuid id1 = gmgr.makeGuid(4, PSTypeEnum.WORKFLOW);
     IPSGuid id2 = gmgr.makeGuid(5, PSTypeEnum.WORKFLOW);
     PSWorkflow wf1 = service.loadWorkflow(id1);
@@ -757,9 +766,9 @@ public class PSWorkflowServiceTest {
     assertEquals(wf3.getName(), wf5.getName());
     assertEquals(wf3.getInitialStateId(), wf5.getInitialStateId());
 
-    // Check for equal but not the same after clear the EHCache
-    IPSCmsObjectMgr cmsMgr = PSCmsObjectMgrLocator.getObjectManager();
-    cmsMgr.flushSecondLevelCache();
+    // Check for equal but not the same after clearing the workflow cache region
+    // (hermetic equivalent of the archived cmsMgr.flushSecondLevelCache()).
+    bean(IPSCacheAccess.class).clear("workflow");
 
     wf3 = service.loadWorkflow(id1);
     wf4 = service.loadWorkflow(id2);
@@ -782,26 +791,28 @@ public class PSWorkflowServiceTest {
    */
   @Test
   public void testGetWorkflowState() throws PSORMException {
-    IPSWorkflowService service = PSWorkflowServiceLocator.getWorkflowService();
-    IPSCmsObjectMgr cms = PSCmsObjectMgrLocator.getObjectManager();
-    IPSGuidManager gmgr = PSGuidManagerLocator.getGuidMgr();
-    List<PSComponentSummary> sums =
-        cms.findComponentSummariesByType(311).collect(java.util.stream.Collectors.toList());
-    Map<IPSGuid, PSComponentSummary> smap = new HashMap<IPSGuid, PSComponentSummary>();
+    IPSWorkflowService service = m_service;
+    // Hermetic equivalent of the archived cmsMgr.findComponentSummariesByType(311) scan: the
+    // harness seeds CONTENTSTATUS rows for content 1001 (workflow 4, state 2) and 1002
+    // (workflow 5, state 4), and getWorkflowStateForContent resolves exactly those ids.
+    Map<Integer, int[]> expectedByContentId = new HashMap<>();
+    expectedByContentId.put(1001, new int[] {4, 2});
+    expectedByContentId.put(1002, new int[] {5, 4});
     List<IPSGuid> guids = new ArrayList<IPSGuid>();
-    for (PSComponentSummary s : sums) {
-      IPSGuid guid = gmgr.makeGuid(s.getCurrentLocator());
-      guids.add(guid);
-      smap.put(guid, s);
+    for (Integer contentId : expectedByContentId.keySet()) {
+      guids.add(new PSLegacyGuid(contentId, 0));
     }
     List<PSContentWorkflowState> states = service.getWorkflowStateForContent(guids);
+    assertEquals(expectedByContentId.size(), states.size());
     // Check the state values
     for (PSContentWorkflowState state : states) {
       int wfid = (int) state.getWorkflowAppId().longValue();
       int stateid = (int) state.getStateId().longValue();
-      PSComponentSummary sum = smap.get(state.getContentId());
-      assertEquals(sum.getWorkflowAppId(), wfid);
-      assertEquals(sum.getContentStateId(), stateid);
+      int contentId = ((PSLegacyGuid) state.getContentId()).getContentId();
+      int[] expected = expectedByContentId.get(contentId);
+      assertNotNull(expected);
+      assertEquals(expected[0], wfid);
+      assertEquals(expected[1], stateid);
     }
 
     // Reload and time
@@ -819,8 +830,8 @@ public class PSWorkflowServiceTest {
    */
   @Test
   public void testContentApprovals() throws Exception {
-    IPSWorkflowService service = PSWorkflowServiceLocator.getWorkflowService();
-    IPSGuidManager guidMgr = PSGuidManagerLocator.getGuidMgr();
+    IPSWorkflowService service = m_service;
+    IPSGuidManager guidMgr = m_gmgr;
 
     Set<IPSGuid> contentIds1 = new HashSet<IPSGuid>();
     Set<IPSGuid> contentIds2 = new HashSet<IPSGuid>();
@@ -887,8 +898,8 @@ public class PSWorkflowServiceTest {
   /** Test updating the workflow version */
   @Test
   public void testUpdateWorkflowVersion() {
-    IPSWorkflowService service = PSWorkflowServiceLocator.getWorkflowService();
-    IPSGuidManager gmgr = PSGuidManagerLocator.getGuidMgr();
+    IPSWorkflowService service = m_service;
+    IPSGuidManager gmgr = m_gmgr;
 
     // create test workflow
     PSWorkflow workflow = new PSWorkflow();
@@ -908,9 +919,10 @@ public class PSWorkflowServiceTest {
     PSWorkflow wf3 = service.loadWorkflow(wfGuid);
     assertEquals(wf3.getVersion().intValue(), wf2Ver + 1);
 
-    // clean-up
+    // clean-up (merge+remove; the cached instance deleteWorkflow loads is detached here)
     try {
-      service.deleteWorkflow(wfGuid);
+      deleteDetached(workflow);
+      bean(IPSCacheAccess.class).evict(wfGuid, "workflow");
     } catch (Exception e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
@@ -925,7 +937,7 @@ public class PSWorkflowServiceTest {
    *     approvals the user has.
    */
   private void deleteApprovals(String userName, Set<IPSGuid> contentIds) {
-    IPSWorkflowService service = PSWorkflowServiceLocator.getWorkflowService();
+    IPSWorkflowService service = m_service;
 
     List<PSContentApproval> approvals;
     approvals = service.findApprovalsByUser(userName);
