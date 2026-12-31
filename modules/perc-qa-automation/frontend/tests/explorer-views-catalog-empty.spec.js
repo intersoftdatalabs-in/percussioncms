@@ -30,6 +30,7 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 const {
   TEST_IDS,
   explorerEntryUrl,
@@ -129,6 +130,14 @@ test.describe("Explorer Views catalog loading + group empty (#6418)", () => {
     await expect(groupEmpty).toBeVisible({ timeout: 20_000 });
     await expect(groupEmpty).toHaveAttribute("role", "status");
     await expect(groupEmpty).toContainText(/no views in this group/i);
+
+    // Shell-scoped axe gate with the empty-group placeholder visible
+    // (#9676): role=tree may only own treeitem/group, so the empty-row
+    // status live region sits inside a non-focusable treeitem wrapper and
+    // aria-required-children stays clean.
+    await expectNoSeriousA11yViolations(page, {
+      scope: `[data-testid="${TEST_IDS.shell}"]`,
+    });
 
     // My Content keeps the Inbox leaf: no empty row there.
     await expect(page.getByTestId("explorer-views-group-1-empty")).toHaveCount(

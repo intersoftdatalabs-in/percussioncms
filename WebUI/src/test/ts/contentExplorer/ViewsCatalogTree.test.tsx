@@ -173,10 +173,24 @@ describe("ViewsCatalogTree (#3116)", () => {
     expect(screen.getByTestId("explorer-views-group-2")).toContainElement(
       empty,
     );
+    // The status live region sits inside a non-focusable treeitem wrapper
+    // (#9676): role=tree may only own treeitem/group, otherwise axe
+    // aria-required-children flags the status element.
+    const emptyRow = screen.getByTestId("explorer-views-group-2-empty-row");
+    expect(emptyRow).toHaveAttribute("role", "treeitem");
+    expect(emptyRow).toHaveAttribute("aria-level", "3");
+    expect(emptyRow).toHaveAttribute("aria-selected", "false");
+    expect(emptyRow.tabIndex).toBe(-1);
+    // Gate runs while the empty row is visible (the state that tripped axe
+    // in #9667's shell-scoped run).
+    await renderA11yGate(container);
     // Collapsing the group hides the empty row again.
     fireEvent.click(screen.getByTestId("explorer-views-group-2-row"));
     expect(
       screen.queryByTestId("explorer-views-group-2-empty"),
+    ).toBeNull();
+    expect(
+      screen.queryByTestId("explorer-views-group-2-empty-row"),
     ).toBeNull();
     await renderA11yGate(container);
   });

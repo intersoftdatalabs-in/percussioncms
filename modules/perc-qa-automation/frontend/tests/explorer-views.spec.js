@@ -264,6 +264,12 @@ test.describe("Explorer Views Playwright + a11y (#3117 / #3110)", () => {
       scope: `[data-testid="${TEST_IDS.viewsTree}"], [data-testid="${TEST_IDS.results}"]`,
     });
 
+    // Shell-scoped axe gate with the Views catalog expanded and a view
+    // leaf selected (#9676): no aria-required-children on the Views tree.
+    await expectNoSeriousA11yViolations(page, {
+      scope: `[data-testid="${TEST_IDS.shell}"]`,
+    });
+
     expect(consoleErrors, consoleErrors.join("\n")).toEqual([]);
   });
 
