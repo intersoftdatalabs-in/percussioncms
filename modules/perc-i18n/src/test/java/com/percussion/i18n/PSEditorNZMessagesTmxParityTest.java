@@ -349,7 +349,7 @@ public class PSEditorNZMessagesTmxParityTest {
                   Map.entry("es", "Este elemento no se pudo desaprobar en la cola incremental."),
                   Map.entry("fr", "Cet élément n'a pas pu être désapprouvé dans la file d'attente incrémentielle."),
                   Map.entry("he", "לא ניתן היה לבטל את אישור הפריט בתור ההדרגתי."),
-                  Map.entry("hi", "इस आइटम से वृद्धिशील कतार में अनुमोदन नहीं हटाया जा सका."),
+                  Map.entry("hi", "इस आइटम का वृद्धिशील कतार में अनुमोदन रद्द नहीं किया जा सका."),
                   Map.entry("it", "L'approvazione di questo elemento nella coda incrementale non è potuta essere annullata."),
                   Map.entry("ja-jp", "このアイテムは増分キューで承認を解除できませんでした。"),
                   Map.entry("lou", "Sa-a item could pa été unapproved asou la incremental queue."),
