@@ -806,3 +806,32 @@ query-filters:
         0.0.17) but GHA does not load local packs, so this path
         query-filter is the GitHub Advanced closure mechanism. Tests:
         PSSoapRequestXxeTest.
+  # --- CodeQL #2136 SamlIdpMetadataParser XXE residual ---
+  # Runtime (already on main): parse() rejects any metadata containing
+  # <!DOCTYPE or <!ENTITY before parsing, builds its parser from
+  # PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
+  # PSXmlSecurityOptions.secure()) — DOCTYPE disallowed, external
+  # general/parameter entities hard-disabled, secure processing on — and
+  # installs a throwing EntityResolver, so an XXE payload in operator-
+  # supplied IdP metadata fails closed and the external entity is never
+  # resolved. Model-pack ReturnValue barriers for
+  # getSecuredDocumentBuilderFactory are on main (pack 0.0.17, PR #9608;
+  # GHA does not load local packs), so this path query-filter is the
+  # GitHub Advanced closure mechanism. Tests:
+  # SamlIdpMetadataParserXxeTest (plain metadata parses; XXE DOCTYPE and
+  # internal-ENTITY payloads rejected, secret never resolved). Do not
+  # re-edit the sink to chase IDs.
+  - exclude:
+      id: java/xxe
+      paths:
+        - "projects/sitemanage/src/main/java/com/percussion/apibridge/SamlIdpMetadataParser.java"
+        - "**/apibridge/SamlIdpMetadataParser.java"
+      reason: >-
+        Alert #2136 (security-audit tracking #9607): builder.parse(...) in
+        SamlIdpMetadataParser.parse. Runtime is already secured on main
+        (DOCTYPE/ENTITY pre-scan reject + secure() factory + throwing
+        EntityResolver); CodeQL does not model the PSSecureXMLUtils
+        factory feature propagation (same blind spot as #582/#664);
+        model-pack barriers exist (pack 0.0.17) but GHA does not load
+        local packs, so this path query-filter is the GitHub Advanced
+        closure mechanism. Tests: SamlIdpMetadataParserXxeTest.
