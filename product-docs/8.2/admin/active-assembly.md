@@ -42,6 +42,33 @@ not in the allowed list it says so instead of silently assembling with
 the wrong template. A failed assembly shows **Could not load the
 assembled preview** and renders no editable chrome.
 
+### Changing the page template (persisted)
+
+The header's **Preview template** selector only changes the template the
+preview is assembled with — it never changes the page itself. For a page
+(`percPage`) item, **Change page template** next to it persistently
+reassigns the page to a different page template:
+
+- The dialog lists the page templates allowed for the page's content
+  type (marked with the current template) and warns before you confirm
+  when the page carries **page-owned overrides** — widgets saved on the
+  page in unlocked regions — that may not map onto the target template.
+  When the target template's regions can be loaded, the warning names
+  only the regions with no counterpart there; when they cannot, it lists
+  every override region; and if the saved page overrides themselves
+  cannot be loaded, it warns that they could not be checked. Overrides
+  stay on the page either way — check the layout after switching.
+- The switch is **Save or discard first**: with unsaved Content, Layout,
+  or Style edits it refuses and asks you to save or discard them; it is
+  also unavailable in **Preview only**, while another action is writing
+  the page, or while the page is checked out to someone else. A failed
+  save leaves the dialog open with an error and the page's template
+  unchanged.
+- After a successful switch the editor reloads the page fields, page
+  layout/style overrides, and assembled preview on the new template. If
+  that refresh fails it says so instead of claiming success — reload the
+  editor to see the new template.
+
 ## Slots: select, add, arrange
 
 The assembled preview carries the template's slot markers, and the host

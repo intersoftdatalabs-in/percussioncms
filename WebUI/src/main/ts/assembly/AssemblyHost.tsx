@@ -51,7 +51,12 @@
  * Content Editor revision and lock helpers so authors never leave the
  * visual editor for them (#9369). The session dirty indicator opens an
  * unsaved-changes review drawer with per-field and bulk revert over the
- * Content-mode edits (#9404).
+ * Content-mode edits (#9404). Persisted page-template switching
+ * (#9661) lives beside the preview-only selector: a percPage-only
+ * Change page template dialog warns about saved page-owned region
+ * overrides, refuses while dirty/preview-only/write-locked, writes
+ * the persisted templateid, then refreshes fields, overrides, and
+ * preview.
  */
 
 import React, {
@@ -279,7 +284,17 @@ import {
   scheduledTransitionEntries,
 } from "../editor/editorScheduledTransitions";
 import { EDITOR_MSG } from "../editor/messages";
-import { isExplorerPageType } from "../editor/pageTemplates";
+import {
+  changePageTemplate,
+  pageTemplateIdFromFields,
+  withPageTemplateField,
+} from "../editor/editorPageTemplate";
+import {
+  isExplorerPageType,
+  loadPageTemplates,
+  siteNameFromFolderPath,
+  type PageTemplateChoice,
+} from "../editor/pageTemplates";
 import {
   classifyContentItem,
   resolveContentItemHost,
@@ -344,6 +359,7 @@ import {
   sharedAssetDragPayloadForItem,
   type SharedAssetDragPayload,
 } from "../contentBrowser/sharedAssetDrag";
+import { flattenRegions } from "../design/pageTemplateLayoutModel";
 import { sanitizeCssOverrideForPreview } from "../design/pageTemplateStylePreview";
 import { DESIGN_MSG } from "../design/messages";
 import {
@@ -429,6 +445,14 @@ import {
   updatePageRegionWidgetProperty,
 } from "./pageLayoutOverrides";
 import { PageRegionOverridesPanel } from "./PageRegionOverridesPanel";
+import { PageTemplateSwitchDialog } from "./PageTemplateSwitchDialog";
+import {
+  pageTemplateSwitchBlockReason,
+  pageTemplateSwitchSessionBlockReason,
+  summarizePageTemplateSwitch,
+  type PageTemplateSwitchBlockReason,
+  type PageTemplateSwitchWarning,
+} from "./pageTemplateSwitch";
 import { PageStyleOverridesPanel } from "./PageStyleOverridesPanel";
 import {
   applyOverrideHistoryShortcut,
@@ -530,6 +554,13 @@ import {
 export interface AssemblyTemplateOption {
   id: number;
   label: string;
+  /**
+   * Menu action name (the template key name, e.g. {@code rffPgGeneric})
+   * when the server sent one (#9661 Codex P2 round 5): persisted-switch
+   * preview resolution matches on this identity before ever falling
+   * back to a display label.
+   */
+  name?: string;
 }
 
 /** Drag payload for reordering a slot relationship on the assembly canvas. */
@@ -576,6 +607,26 @@ export interface AssemblyHostProps {
     templateId: number,
   ) => Promise<PreviewLocation>;
   loadTemplates?: (contentId: number) => Promise<MenuAction[]>;
+  /**
+   * Persisted page-template switch seams (#9661): the choice catalog
+   * ({@code loadPageTemplates(folderPath, contentType)}), the existing
+   * page {@code changeTemplate} PUT, and the target template's region
+   * names for the override warning (null when its layout cannot be
+   * loaded). Undefined resolves the production defaults; the preview
+   * selector above ({@code loadTemplates}/{@code fetchPreview}) never
+   * writes the persisted template.
+   */
+  loadPersistedPageTemplates?: (
+    folderPath: string,
+    contentType: string,
+  ) => Promise<PageTemplateChoice[]>;
+  changePersistedPageTemplate?: (
+    pageId: string,
+    templateId: string,
+  ) => Promise<void>;
+  loadPageTemplateRegionNames?: (
+    templateId: string,
+  ) => Promise<string[] | null>;
   loadCanvas?: typeof fetchSlotCanvas;
   addToSlot?: typeof addSlotRelationship;
   removeSlotRel?: typeof removeSlotRelationship;
@@ -828,6 +879,41 @@ export async function defaultLoadPageOverrides(
   };
 }
 
+/**
+ * Default target-region loader for the persisted-switch warning
+ * (#9661): the target template layout's region ids (depth-first tree
+ * plus widget-associated regions), or {@code null} when the layout
+ * cannot be loaded so the dialog warns generically instead of naming
+ * unmapped regions it cannot know.
+ */
+export async function defaultLoadPageTemplateRegionNames(
+  templateId: string,
+): Promise<string[] | null> {
+  const clean = (templateId ?? "").trim();
+  if (!clean) {
+    return null;
+  }
+  try {
+    const layout = await loadPageTemplateLayout(clean);
+    const names = new Set<string>();
+    for (const row of flattenRegions(layout.rootRegion)) {
+      const name = row.region.regionId?.trim();
+      if (name) {
+        names.add(name);
+      }
+    }
+    for (const assoc of layout.regionWidgets ?? []) {
+      const name = assoc.regionId?.trim();
+      if (name) {
+        names.add(name);
+      }
+    }
+    return [...names];
+  } catch {
+    return null;
+  }
+}
+
 export function templateOptionsFromMenus(
   menus: MenuAction[],
 ): AssemblyTemplateOption[] {
@@ -839,7 +925,11 @@ export function templateOptionsFromMenus(
       continue;
     }
     seen.add(id);
-    out.push({ id, label: menu.label || menu.name || String(id) });
+    out.push({
+      id,
+      label: menu.label || menu.name || String(id),
+      name: menu.name?.trim() || undefined,
+    });
   }
   return out;
 }
@@ -1253,6 +1343,9 @@ function canvasAssetContentType(path: string): string {
 export function AssemblyHost({
   fetchPreview = fetchPreviewLocation,
   loadTemplates = loadAssemblyTemplates,
+  loadPersistedPageTemplates = loadPageTemplates,
+  changePersistedPageTemplate = changePageTemplate,
+  loadPageTemplateRegionNames = defaultLoadPageTemplateRegionNames,
   loadCanvas = fetchSlotCanvas,
   addToSlot = addSlotRelationship,
   removeSlotRel = removeSlotRelationship,
@@ -1425,6 +1518,40 @@ export function AssemblyHost({
    * preview on different templates.
    */
   const templateIdRef = useRef<number | null>(null);
+  /**
+   * Persisted page-template switch (#9661): dialog state, choice
+   * catalog, resolved persisted template, region-override warning,
+   * and the header notice. The preview selector above only switches
+   * the preview assembly template; this flow writes the page's
+   * persisted {@code templateid} through the existing
+   * {@code changeTemplate} PUT. Generation refs (open/confirm and
+   * warning loads) plus the same-tick lock ref guard every await so a
+   * late completion can never write or refresh the wrong item.
+   */
+  const [pageTemplateSwitchOpen, setPageTemplateSwitchOpen] =
+    useState(false);
+  const [pageTemplateChoices, setPageTemplateChoices] = useState<
+    PageTemplateChoice[]
+  >([]);
+  const [pageTemplateCurrentId, setPageTemplateCurrentId] = useState("");
+  const [pageTemplateSelectedId, setPageTemplateSelectedId] = useState("");
+  const [pageTemplateSwitchBusy, setPageTemplateSwitchBusy] =
+    useState(false);
+  const [pageTemplateSwitchLoading, setPageTemplateSwitchLoading] =
+    useState(false);
+  const [pageTemplateSwitchError, setPageTemplateSwitchError] =
+    useState("");
+  const [pageTemplateSwitchWarningLoading, setPageTemplateSwitchWarningLoading] =
+    useState(false);
+  const [pageTemplateSwitchWarning, setPageTemplateSwitchWarning] =
+    useState<PageTemplateSwitchWarning | null>(null);
+  const [pageTemplateSwitchNotice, setPageTemplateSwitchNotice] =
+    useState<string | null>(null);
+  const [pageTemplateSwitchNoticeRole, setPageTemplateSwitchNoticeRole] =
+    useState<"status" | "alert">("status");
+  const pageTemplateSwitchGenRef = useRef(0);
+  const pageTemplateSwitchWarningGenRef = useRef(0);
+  const pageTemplateSwitchLockRef = useRef(false);
   const [previewHref, setPreviewHref] = useState<string | null>(null);
   /** Bumped after override saves so the assembled iframe remounts and re-renders (Codex P2). */
   const [previewReloadTick, setPreviewReloadTick] = useState(0);
@@ -1439,6 +1566,14 @@ export function AssemblyHost({
     contentId == null ? ASSEMBLY_MSG.MISSING_ITEM : null,
   );
   const [loading, setLoading] = useState(contentId != null);
+  /**
+   * Live mirrors for the persisted-switch preview wait (#9661 Codex
+   * P2 round 3): the confirm handler must observe the preview
+   * effect's outcome (generation advance + loading settle + error
+   * key) without a stale render closure.
+   */
+  const loadingRef = useRef(loading);
+  const errorKeyRef = useRef<string | null>(errorKey);
   const [canvas, setCanvas] = useState<SlotCanvas | null>(null);
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
   const [selectedRelId, setSelectedRelId] = useState<number | null>(null);
@@ -1589,6 +1724,16 @@ export function AssemblyHost({
    */
   const [pageOverrideContext, setPageOverrideContext] =
     useState<PageOverrideContext | null>(null);
+  /**
+   * Whether the mount override read has settled for the open item
+   * (#9661 Codex P2 round 2): the persisted template switch must not
+   * confirm before the saved override document is loaded and its
+   * warning evaluated, even when the dialog opened mid-read. The
+   * state drives the recompute effect; the ref mirrors it for the
+   * confirm handler's live guard (mirrors pageOverridesPendingRef).
+   */
+  const [pageOverridesSettled, setPageOverridesSettled] = useState(false);
+  const pageOverridesSettledRef = useRef(false);
   const [pageRegions, setPageRegions] = useState<PageRegionWire[]>([]);
   const [pageRegionsBaseline, setPageRegionsBaseline] = useState<PageRegionWire[]>([]);
   const [pageCssOverride, setPageCssOverride] = useState("");
@@ -2130,6 +2275,25 @@ export function AssemblyHost({
   useEffect(() => {
     setTranslationsOpen(false);
   }, [contentId]);
+  /**
+   * Reset the persisted page-template switch on item change (#9661):
+   * bump both generations so late choice/warning/confirm completions
+   * drop, release the same-tick lock for the new item, and close any
+   * dialog left open for the previous page.
+   */
+  useEffect(() => {
+    pageTemplateSwitchGenRef.current += 1;
+    pageTemplateSwitchWarningGenRef.current += 1;
+    pageTemplateSwitchLockRef.current = false;
+    setPageTemplateSwitchOpen(false);
+    setPageTemplateSwitchBusy(false);
+    setPageTemplateSwitchLoading(false);
+    setPageTemplateSwitchError("");
+    setPageTemplateSwitchWarning(null);
+    setPageTemplateSwitchWarningLoading(false);
+    setPageTemplateSwitchNotice(null);
+    setPageTemplateSwitchNoticeRole("status");
+  }, [contentId]);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleSaving, setScheduleSaving] = useState(false);
@@ -2158,6 +2322,8 @@ export function AssemblyHost({
   const activeContentIdRef = useRef<string | null>(null);
   activeContentIdRef.current = contentId != null ? String(contentId) : null;
   templateIdRef.current = templateId;
+  loadingRef.current = loading;
+  errorKeyRef.current = errorKey;
   pageOverrideContextRef.current = pageOverrideContext;
   revisionRefreshErrorRef.current = revisionRefreshError;
   /** True while the post-schedule workflow/revision refresh is in flight (#9196). */
@@ -3152,7 +3318,11 @@ export function AssemblyHost({
     lifecycleBusy ||
     publishActionPending ||
     publishBusy ||
-    publishOpen;
+    publishOpen ||
+    // Codex P2 round 2 (#9661): lifecycle controls lock while a
+    // persisted template switch (PUT + refresh) is in flight, the
+    // reverse direction of the switch's own write-lock guard.
+    pageTemplateSwitchBusy;
   const recycleItemName =
     (fieldPayload?.name ?? "").trim() ||
     (contentId != null ? String(contentId) : "");
@@ -3660,6 +3830,8 @@ export function AssemblyHost({
     if (contentId == null || !isPageItem) {
       pageOverridesGenRef.current += 1;
       pageOverridesPendingRef.current = false;
+      pageOverridesSettledRef.current = true;
+      setPageOverridesSettled(true);
       pageOverrideContextRef.current = null;
       setPageOverrideContext(null);
       setPageRegions([]);
@@ -3677,6 +3849,8 @@ export function AssemblyHost({
     // response drops instead of installing pre-restore Layout/Style.
     const gen = ++pageOverridesGenRef.current;
     pageOverridesPendingRef.current = true;
+    pageOverridesSettledRef.current = false;
+    setPageOverridesSettled(false);
     let cancelled = false;
     const ownerId = String(contentId);
     setPageOverrideContext(null);
@@ -3700,6 +3874,8 @@ export function AssemblyHost({
           return;
         }
         pageOverridesPendingRef.current = false;
+        pageOverridesSettledRef.current = true;
+        setPageOverridesSettled(true);
         pageOverrideContextRef.current = context;
         setPageOverrideContext(context);
         const regions = context?.page.body ?? [];
@@ -3717,6 +3893,8 @@ export function AssemblyHost({
           activeContentIdRef.current === ownerId
         ) {
           pageOverridesPendingRef.current = false;
+          pageOverridesSettledRef.current = true;
+          setPageOverridesSettled(true);
           pageOverrideContextRef.current = null;
           setPageOverrideContext(null);
         }
@@ -4958,7 +5136,14 @@ export function AssemblyHost({
     }
     // EditorHost disables its schedule actions while a field save is in
     // flight; the panel buttons follow the same dirty/save guard here.
-    if (savingFields || savingPageOverrides) {
+    // Codex P2 round 5 (#9661): the persisted template-switch lock
+    // participates too, so a schedule dialog cannot open underneath
+    // a switch PUT/refresh either.
+    if (
+      savingFields ||
+      savingPageOverrides ||
+      pageTemplateSwitchLockRef.current
+    ) {
       return;
     }
     const itemId = String(contentId);
@@ -4970,7 +5155,7 @@ export function AssemblyHost({
     setScheduleServerError(null);
     try {
       const dates = await loadScheduleDates(itemId);
-      if (!isCurrentItem()) {
+      if (!isCurrentItem() || pageTemplateSwitchLockRef.current) {
         return;
       }
       setScheduleCurrent({
@@ -5002,8 +5187,9 @@ export function AssemblyHost({
       activeContentIdRef.current === itemId;
     // Codex P2 round 4 (#9369): never save schedule dates underneath a
     // revision write — the schedule save auto-approves server-side and
-    // would race the restore refresh.
-    if (revisionWriteLockRef.current) {
+    // would race the restore refresh. Round 5 (#9661): the persisted
+    // template-switch lock serializes likewise.
+    if (revisionWriteLockRef.current || pageTemplateSwitchLockRef.current) {
       setScheduleServerError(message(EDITOR_MSG.SCHEDULE_FAILED));
       return;
     }
@@ -5044,7 +5230,11 @@ export function AssemblyHost({
     if (contentId == null || !canPublishFromEditor("edit", publishKind)) {
       return;
     }
-    if (savingFields || savingPageOverrides) {
+    if (
+      savingFields ||
+      savingPageOverrides ||
+      pageTemplateSwitchLockRef.current
+    ) {
       return;
     }
     const itemId = String(contentId);
@@ -5056,7 +5246,7 @@ export function AssemblyHost({
     setClearScheduleServerError(null);
     try {
       const dates = await loadScheduleDates(itemId);
-      if (!isCurrentItem()) {
+      if (!isCurrentItem() || pageTemplateSwitchLockRef.current) {
         return;
       }
       setClearScheduleCurrent({
@@ -5087,8 +5277,9 @@ export function AssemblyHost({
       return;
     }
     // Codex P2 round 4 (#9369): see handleSaveSchedule — clear-schedule
-    // is the same server-side approval write and serializes likewise.
-    if (revisionWriteLockRef.current) {
+    // is the same server-side approval write and serializes likewise
+    // (including the #9661 template-switch lock).
+    if (revisionWriteLockRef.current || pageTemplateSwitchLockRef.current) {
       setClearScheduleServerError(message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED));
       return;
     }
@@ -5631,6 +5822,8 @@ export function AssemblyHost({
             return false;
           }
           pageOverridesPendingRef.current = false;
+          pageOverridesSettledRef.current = true;
+          setPageOverridesSettled(true);
           pageOverrideContextRef.current = context;
           // Codex P2 round 3: a reload that yields no context for an
           // item that had one is a refresh failure, not an empty
@@ -5659,6 +5852,8 @@ export function AssemblyHost({
             return false;
           }
           pageOverridesPendingRef.current = false;
+          pageOverridesSettledRef.current = true;
+          setPageOverridesSettled(true);
           pageOverrideContextRef.current = null;
           refreshed = false;
           setPageOverrideContext(null);
@@ -7002,6 +7197,8 @@ export function AssemblyHost({
       return false;
     }
     pageOverridesPendingRef.current = false;
+    pageOverridesSettledRef.current = true;
+    setPageOverridesSettled(true);
     if (fresh == null) {
       return false;
     }
@@ -7572,6 +7769,648 @@ export function AssemblyHost({
       return;
     }
     switchOpenItem(nextId);
+  }
+
+  /**
+   * Persisted page-template switch (#9661): the session guards shared
+   * by the open and confirm paths. Live refs cover the render gap
+   * (the switch lock, revision/publish/slot/asset write locks, and the
+   * preview-only + dirty mirrors); closure busy flags cover saves and
+   * refreshes already rendering. The check-out lock is the other
+   * user's hold on this page ({@code pageLockOwner}).
+   */
+  function pageTemplateSwitchWriteLocked(): boolean {
+    return (
+      pageTemplateSwitchLockRef.current ||
+      revisionWriteLockRef.current ||
+      publishActionLockRef.current ||
+      slotMutationLockRef.current ||
+      assetActionBusyRef.current ||
+      savingFields ||
+      savingPageOverrides ||
+      workflowRunning ||
+      publishActionPending ||
+      restoreBusy ||
+      revisionRefreshBusy ||
+      revisionRefreshError != null ||
+      // Codex P2 round 2 (#9661): item lifecycle writes (rename/move/
+      // copy/recycle) and schedule writes reload the same fields a
+      // switch refresh installs, so they serialize with the switch
+      // in this direction too; lifecycleBlocked below carries the
+      // switch busy flag in the reverse direction.
+      lifecycleBusy ||
+      scheduleSaving ||
+      clearScheduleSaving ||
+      postScheduleRefreshBusy
+    );
+  }
+
+  function pageTemplateSwitchSessionBlock(): PageTemplateSwitchBlockReason | null {
+    return pageTemplateSwitchSessionBlockReason({
+      isPage: isPageItem,
+      previewOnly: previewOnlyRef.current,
+      dirty: sessionDirtyRef.current,
+      checkedOutToOther: pageLockOwner.length > 0,
+      writeLocked: pageTemplateSwitchWriteLocked(),
+    });
+  }
+
+  function pageTemplateSwitchBlockNotice(
+    reason: PageTemplateSwitchBlockReason,
+  ): string {
+    if (reason === "dirty") {
+      return message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_DIRTY);
+    }
+    if (reason === "checked-out") {
+      return message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_CHECKED_OUT, [
+        pageLockOwner,
+      ]);
+    }
+    return message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_BLOCKED);
+  }
+
+  /**
+   * Refresh the dialog's region-override warning for one target
+   * (#9661): the saved baseline regions (the session is clean by
+   * guard, so baseline == working copy) against the target layout's
+   * region names, generation-guarded so a slow earlier target read
+   * can never overwrite a newer selection's warning.
+   */
+  async function refreshPageTemplateSwitchWarning(
+    targetId: string,
+  ): Promise<void> {
+    const gen = ++pageTemplateSwitchWarningGenRef.current;
+    const itemId = activeContentIdRef.current ?? "";
+    // Live context body wins over the render-closure baseline: the
+    // dialog can open while the mount override read is still in
+    // flight, and the context-change effect below recomputes once it
+    // lands.
+    const regions =
+      pageOverrideContextRef.current?.page.body ?? pageRegionsBaseline;
+    // Codex P2 round 2 (#9661): while the mount override read is
+    // still pending there is no saved document to evaluate — report
+    // loading (confirm stays disabled) instead of an empty warning.
+    // The settled effect below recomputes when the read lands.
+    if (
+      pageOverrideContextRef.current == null &&
+      !pageOverridesSettledRef.current
+    ) {
+      if (
+        gen === pageTemplateSwitchWarningGenRef.current &&
+        activeContentIdRef.current === itemId
+      ) {
+        setPageTemplateSwitchWarning(null);
+        setPageTemplateSwitchWarningLoading(true);
+      }
+      return;
+    }
+    // Codex P2 round 3 (#9661): settled with no context means the
+    // saved override document could not be read at all — that is not
+    // proof the page has no overrides. Warn generically (source
+    // unknown) instead of an empty-baseline all-clear.
+    if (pageOverrideContextRef.current == null) {
+      if (
+        gen === pageTemplateSwitchWarningGenRef.current &&
+        activeContentIdRef.current === itemId
+      ) {
+        setPageTemplateSwitchWarning({
+          overrideNames: [],
+          atRiskNames: [],
+          targetKnown: false,
+          sourceKnown: false,
+        });
+        setPageTemplateSwitchWarningLoading(false);
+      }
+      return;
+    }
+    const overrideNames = summarizePageTemplateSwitch(regions, []).overrideNames;
+    if (overrideNames.length === 0) {
+      if (
+        gen === pageTemplateSwitchWarningGenRef.current &&
+        activeContentIdRef.current === itemId
+      ) {
+        setPageTemplateSwitchWarning({
+          overrideNames,
+          atRiskNames: [],
+          targetKnown: true,
+          sourceKnown: true,
+        });
+        setPageTemplateSwitchWarningLoading(false);
+      }
+      return;
+    }
+    setPageTemplateSwitchWarningLoading(true);
+    let targetNames: string[] | null = null;
+    try {
+      targetNames = await loadPageTemplateRegionNames(targetId);
+    } catch {
+      targetNames = null;
+    }
+    if (
+      gen !== pageTemplateSwitchWarningGenRef.current ||
+      activeContentIdRef.current !== itemId
+    ) {
+      return;
+    }
+    setPageTemplateSwitchWarning(
+      summarizePageTemplateSwitch(regions, targetNames),
+    );
+    setPageTemplateSwitchWarningLoading(false);
+  }
+
+  /**
+   * Open the persisted page-template switch (#9661): session guards
+   * first (dirty/preview-only/write-lock/check-out refuse with a
+   * notice and never open), then the choice catalog — the content
+   * type's allowed page templates from {@code loadPageTemplates} —
+   * and the persisted current template resolved from the loaded
+   * {@code templateid} field by id or name.
+   */
+  async function handleOpenPageTemplateSwitch(): Promise<void> {
+    if (contentId == null || fieldPayload == null) {
+      return;
+    }
+    const sessionBlock = pageTemplateSwitchSessionBlock();
+    if (sessionBlock != null) {
+      setPageTemplateSwitchNoticeRole("alert");
+      setPageTemplateSwitchNotice(
+        pageTemplateSwitchBlockNotice(sessionBlock),
+      );
+      return;
+    }
+    const itemId = String(contentId);
+    const payload = fieldPayload;
+    const gen = ++pageTemplateSwitchGenRef.current;
+    const isStale = (): boolean =>
+      gen !== pageTemplateSwitchGenRef.current ||
+      activeContentIdRef.current !== itemId;
+    setPageTemplateSwitchLoading(true);
+    setPageTemplateSwitchNotice(null);
+    try {
+      let folder =
+        pageOverrideContextRef.current?.page.folderPath?.trim() ?? "";
+      // Codex P2 round 6 (#9661): the override payload's folderPath is
+      // site-relative (no Sites/<site> segment), which the catalog
+      // loader's site fallback cannot parse. Reconstruct the
+      // site-qualified CMS path (a logical folder path, never an OS
+      // join) from the payload siteName; only fall back to the item
+      // location lookup when that is impossible too.
+      if (!siteNameFromFolderPath(folder)) {
+        const siteName =
+          pageOverrideContextRef.current?.page.siteName?.trim() ?? "";
+        if (siteName) {
+          folder = `//Sites/${siteName}${folder.startsWith("/") ? folder : `/${folder}`}`;
+        }
+      }
+      if (!folder || !siteNameFromFolderPath(folder)) {
+        try {
+          folder = (await loadItemLocation(itemId)).path ?? "";
+        } catch {
+          folder = "";
+        }
+        if (isStale()) {
+          return;
+        }
+      }
+      let choices: PageTemplateChoice[] = [];
+      try {
+        choices = await loadPersistedPageTemplates(
+          folder,
+          payload.contentType,
+        );
+      } catch {
+        choices = [];
+      }
+      if (isStale()) {
+        return;
+      }
+      const seen = new Set<string>();
+      choices = (choices ?? []).filter((row) => {
+        const id = (row?.id ?? "").trim();
+        if (!id || seen.has(id)) {
+          return false;
+        }
+        seen.add(id);
+        return true;
+      });
+      // No menu fallback (Codex P2 round 2, #9661): preview-menu ids
+      // are numeric assembler ids, which the changeTemplate service
+      // resolves as content-item ids, not typed template GUIDs — only
+      // the persisted-template catalog may feed the PUT.
+      if (choices.length === 0) {
+        setPageTemplateSwitchNoticeRole("alert");
+        setPageTemplateSwitchNotice(
+          message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_NO_CHOICES),
+        );
+        return;
+      }
+      const stored = pageTemplateIdFromFields(payload.fields);
+      const byId = choices.find((row) => row.id === stored);
+      const byName = byId
+        ? undefined
+        : choices.find(
+            (row) =>
+              stored.length > 0 &&
+              row.name.trim().toLowerCase() === stored.toLowerCase(),
+          );
+      const currentId = byId?.id ?? byName?.id ?? "";
+      const selectedId =
+        choices.find((row) => row.id !== currentId)?.id ?? choices[0].id;
+      setPageTemplateChoices(choices);
+      setPageTemplateCurrentId(currentId);
+      setPageTemplateSelectedId(selectedId);
+      setPageTemplateSwitchError("");
+      setPageTemplateSwitchWarning(null);
+      setPageTemplateSwitchOpen(true);
+      await refreshPageTemplateSwitchWarning(selectedId);
+    } catch {
+      if (!isStale()) {
+        setPageTemplateSwitchNoticeRole("alert");
+        setPageTemplateSwitchNotice(
+          message(EXPLORER_MSG.CHANGE_PAGE_TEMPLATE_FAILED),
+        );
+      }
+    } finally {
+      if (!isStale()) {
+        setPageTemplateSwitchLoading(false);
+      }
+    }
+  }
+
+  /**
+   * Recompute the switch warning when the override document lands
+   * while the dialog is open (#9661): the dialog can open before the
+   * mount override read settles, and the first warning computation
+   * then sees an empty baseline. Context identity changes only on
+   * load/refresh, so this never loops (the warning state itself is
+   * not a dependency).
+   */
+  useEffect(() => {
+    if (!pageTemplateSwitchOpen || !pageOverridesSettled) {
+      return;
+    }
+    void refreshPageTemplateSwitchWarning(pageTemplateSelectedId);
+    // pageRegionsBaseline intentionally rides the context change: the
+    // mount read sets context and baseline in the same batch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    pageTemplateSwitchOpen,
+    pageOverridesSettled,
+    pageOverrideContext,
+    pageTemplateSelectedId,
+  ]);
+
+  function handlePageTemplateSwitchSelect(templateId: string): void {
+    setPageTemplateSelectedId(templateId);
+    setPageTemplateSwitchError("");
+    void refreshPageTemplateSwitchWarning(templateId);
+  }
+
+  function handleCancelPageTemplateSwitch(): void {
+    if (pageTemplateSwitchBusy) {
+      return;
+    }
+    pageTemplateSwitchGenRef.current += 1;
+    pageTemplateSwitchWarningGenRef.current += 1;
+    // Codex P2 (#9661): cancelling while the initial warning read is
+    // pending must clear the opening loader here — the open handler's
+    // finally skips clearing it once its generation is stale, which
+    // would leave the Change button disabled until navigation.
+    setPageTemplateSwitchLoading(false);
+    setPageTemplateSwitchOpen(false);
+    setPageTemplateSwitchError("");
+    setPageTemplateSwitchWarning(null);
+    setPageTemplateSwitchWarningLoading(false);
+  }
+
+  /**
+   * Confirm the persisted page-template switch (#9661): re-check
+   * every guard live (session + selection gate), write through the
+   * existing {@code changeTemplate} PUT under the same-tick lock,
+   * then refresh fields, page layout/style overrides, and the
+   * preview/canvas on the new template. A failed PUT keeps the
+   * dialog open with its error; a failed refresh after a committed
+   * PUT closes the dialog with the saved-but-unrefreshed notice
+   * instead of claiming a clean success.
+   */
+  async function handleConfirmPageTemplateSwitch(): Promise<void> {
+    if (pageTemplateSwitchLockRef.current) {
+      return;
+    }
+    const itemId = activeContentIdRef.current ?? "";
+    if (!itemId || fieldPayload == null) {
+      return;
+    }
+    // Defense in depth (Codex P2 round 2): never PUT before the saved
+    // override document has loaded and its warning was evaluated —
+    // the dialog disables confirm while loading, and this live guard
+    // covers the render gap.
+    if (!pageOverridesSettledRef.current) {
+      setPageTemplateSwitchError(
+        message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_BLOCKED),
+      );
+      return;
+    }
+    const blocked = pageTemplateSwitchBlockReason({
+      isPage: isPageItem,
+      previewOnly: previewOnlyRef.current,
+      dirty: sessionDirtyRef.current,
+      checkedOutToOther: pageLockOwner.length > 0,
+      writeLocked: pageTemplateSwitchWriteLocked(),
+      selectedId: pageTemplateSelectedId,
+      currentId: pageTemplateCurrentId,
+      allowedIds: pageTemplateChoices.map((row) => row.id),
+    });
+    if (blocked != null) {
+      setPageTemplateSwitchError(pageTemplateSwitchBlockNotice(blocked));
+      return;
+    }
+    const targetId = pageTemplateSelectedId.trim();
+    const gen = ++pageTemplateSwitchGenRef.current;
+    const isStale = (): boolean =>
+      gen !== pageTemplateSwitchGenRef.current ||
+      activeContentIdRef.current !== itemId;
+    pageTemplateSwitchLockRef.current = true;
+    setPageTemplateSwitchBusy(true);
+    setPageTemplateSwitchError("");
+    try {
+      try {
+        await changePersistedPageTemplate(itemId, targetId);
+      } catch {
+        if (!isStale()) {
+          setPageTemplateSwitchError(
+            message(EXPLORER_MSG.CHANGE_PAGE_TEMPLATE_FAILED),
+          );
+        }
+        return;
+      }
+      if (isStale()) {
+        return;
+      }
+      let refreshed = true;
+      // Fields leg: adopt the reloaded payload and rebase the saved
+      // snapshot (mirrors the revision-write refresh; the session was
+      // clean by guard, so no draft can be lost here).
+      try {
+        const payload = await loadFields(itemId);
+        if (isStale()) {
+          return;
+        }
+        setFieldPayload(payload);
+        setLockInfo((prev) =>
+          prev == null
+            ? prev
+            : { ...prev, checkOutUser: payload.checkoutUser },
+        );
+        const refreshedOverlay = contentOverlayFields(payload, schemaFields);
+        const refreshedDoc = getPreviewDocument(frameRef.current);
+        const refreshedBar = fieldBarNode();
+        if (refreshedDoc != null) {
+          restoreOverlayValues(refreshedDoc, refreshedOverlay);
+        }
+        if (refreshedBar != null) {
+          restoreOverlayValues(refreshedBar, refreshedOverlay);
+        }
+        fieldBaselineRef.current = snapshotFieldBaseline(itemId, [
+          refreshedDoc,
+          refreshedBar,
+        ]);
+        clearMetadataDraft();
+        setFieldErrors({});
+        setFieldNotice(null);
+        setFieldNoticeRole("status");
+        setRichField(null);
+        pendingRestoreDraftRef.current = null;
+        failedRestoreKeysRef.current = new Set();
+        restoreAttemptedRef.current = false;
+        clearAutosavedEditorDraft(autosaveStore, itemId);
+        setAutosaveNotice(null);
+        setAutosaveDiscarded(false);
+        setDirtyFieldNames([]);
+      } catch {
+        if (isStale()) {
+          return;
+        }
+        refreshed = false;
+        // Codex P2 round 6 (#9661): the PUT already committed, so the
+        // local payload's templateid row is now stale. Patch it to
+        // the persisted target (the template write changes no other
+        // field) so a later field save can never submit the old
+        // template back and silently undo the switch; a stale
+        // revision still 409s honestly server-side.
+        setFieldPayload((prev) =>
+          prev == null
+            ? prev
+            : { ...prev, fields: withPageTemplateField(prev.fields, targetId) },
+        );
+      }
+      // Overrides leg: reload the page document under its own
+      // generation so a late pre-switch read can never reinstall the
+      // old template's regions/head over the refreshed document.
+      const overridesGen = ++pageOverridesGenRef.current;
+      pageOverridesPendingRef.current = true;
+      try {
+        const context = await loadPageOverrides(Number(itemId));
+        if (isStale() || overridesGen !== pageOverridesGenRef.current) {
+          return;
+        }
+        pageOverridesPendingRef.current = false;
+        pageOverridesSettledRef.current = true;
+        setPageOverridesSettled(true);
+        if (context == null && pageOverrideContextRef.current != null) {
+          refreshed = false;
+        }
+        pageOverrideContextRef.current = context;
+        setPageOverrideContext(context);
+        const regions = context?.page.body ?? [];
+        setPageRegions(regions);
+        setPageRegionsBaseline(regions);
+        resetLayoutOverrideHistory(regions);
+        const css = extractPageCssOverride(context?.page.head);
+        setPageCssOverride(css);
+        setPageCssOverrideBaseline(css);
+        resetStyleOverrideHistory(css);
+      } catch {
+        if (isStale() || overridesGen !== pageOverridesGenRef.current) {
+          return;
+        }
+        pageOverridesPendingRef.current = false;
+        pageOverridesSettledRef.current = true;
+        setPageOverridesSettled(true);
+        pageOverrideContextRef.current = null;
+        refreshed = false;
+        setPageOverrideContext(null);
+        setPageRegions([]);
+        setPageRegionsBaseline([]);
+        resetLayoutOverrideHistory([]);
+        setPageCssOverride("");
+        setPageCssOverrideBaseline("");
+        resetStyleOverrideHistory("");
+      }
+      if (isStale()) {
+        return;
+      }
+      // Preview sync by identity (Codex P2 round 5, #9661): persisted
+      // choice ids are GUIDs while the preview selector speaks numeric
+      // menu ids. Resolve exact id, then a unique menu key-name match,
+      // then a unique display-label match — never the first of several
+      // same-label templates (duplicate labels are legal, e.g. copied
+      // templates). Ambiguous or absent counterparts leave the preview
+      // selection untouched instead of showing the wrong template.
+      const numericTarget = ((): number | null => {
+        const byId = templates.find((option) => String(option.id) === targetId);
+        if (byId) {
+          return byId.id;
+        }
+        const wanted = (
+          pageTemplateChoices.find((row) => row.id === targetId)?.name ?? ""
+        )
+          .trim()
+          .toLowerCase();
+        if (!wanted) {
+          return null;
+        }
+        const byName = templates.filter(
+          (option) => (option.name ?? "").trim().toLowerCase() === wanted,
+        );
+        if (byName.length === 1) {
+          return byName[0].id;
+        }
+        const byLabel = templates.filter(
+          (option) => option.label.trim().toLowerCase() === wanted,
+        );
+        return byLabel.length === 1 ? byLabel[0].id : null;
+      })();
+      const previousTemplateId = templateIdRef.current;
+      const numericChanged =
+        numericTarget != null && numericTarget !== previousTemplateId;
+      if (numericTarget != null) {
+        setTemplateId(numericTarget);
+      }
+      if (numericChanged) {
+        // Effect-owned preview refresh (Codex P2 round 3, #9661):
+        // changing the numeric selection makes the preview effect
+        // fetch the fresh URL under a newer generation, superseding
+        // any handler fetch. Wait (bounded) for that effect-owned
+        // request to settle and propagate its outcome instead of
+        // claiming success over a failed preview load.
+        const genBefore = previewRequestGenRef.current;
+        const deadline = Date.now() + 5000;
+        let previewSettled = false;
+        while (!isStale() && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          if (
+            previewRequestGenRef.current !== genBefore &&
+            !loadingRef.current
+          ) {
+            previewSettled = true;
+            break;
+          }
+        }
+        if (isStale()) {
+          return;
+        }
+        if (
+          !previewSettled ||
+          errorKeyRef.current === ASSEMBLY_MSG.PREVIEW_FAILED
+        ) {
+          refreshed = false;
+        }
+      } else {
+        // Fresh preview location (Codex P2, #9661): the assembled URL
+        // is revision-pinned, and the template write advances the
+        // page revision — remounting the old href would repaint the
+        // pre-switch revision whenever the numeric preview template
+        // is unchanged (or has no menu counterpart), so setTemplateId
+        // cannot trigger the effect fetch. Fetch explicitly under
+        // the shared preview generation, mirroring the revision-write
+        // refresh, and clear any stale preview error on adoption
+        // (round 3: the error stage outranks the href).
+        const liveTemplateId = numericTarget ?? templateIdRef.current;
+        if (liveTemplateId == null) {
+          refreshed = false;
+        } else {
+          const previewGen = ++previewRequestGenRef.current;
+          try {
+            const loc = await fetchPreview(Number(itemId), liveTemplateId);
+            if (isStale()) {
+              return;
+            }
+            if (
+              previewGen === previewRequestGenRef.current &&
+              templateIdRef.current === liveTemplateId
+            ) {
+              const href = resolveAssemblerHref(loc.previewUrl);
+              if (href == null) {
+                refreshed = false;
+              } else {
+                setPreviewHref(href);
+                setErrorKey(null);
+              }
+            }
+          } catch {
+            if (isStale()) {
+              return;
+            }
+            if (
+              previewGen === previewRequestGenRef.current &&
+              templateIdRef.current === liveTemplateId
+            ) {
+              refreshed = false;
+            }
+          }
+        }
+      }
+      if (isStale()) {
+        return;
+      }
+      // Slot-canvas leg (Codex P2 round 4, #9661): the canvas load
+      // effect keys on content/template identity, so an unchanged
+      // numeric preview template never reloads slots after the PUT,
+      // and a changed template's effect failure would otherwise be
+      // ignored. Claim the canvas generation here (invalidating any
+      // effect-owned read) and propagate the outcome like the
+      // revision-write refresh does.
+      const liveCanvasTemplateId = numericTarget ?? templateIdRef.current;
+      if (liveCanvasTemplateId == null) {
+        refreshed = false;
+      } else {
+        const canvasRefreshed = await applyCanvasRefresh(
+          true,
+          () => !isStale(),
+          liveCanvasTemplateId,
+        );
+        if (isStale()) {
+          return;
+        }
+        if (!canvasRefreshed) {
+          refreshed = false;
+        }
+      }
+      if (isStale()) {
+        return;
+      }
+      setPreviewReloadTick((tick) => tick + 1);
+      setPageTemplateSwitchOpen(false);
+      setPageTemplateSwitchError("");
+      setPageTemplateSwitchWarning(null);
+      if (refreshed) {
+        setPageTemplateSwitchNoticeRole("status");
+        setPageTemplateSwitchNotice(
+          message(EXPLORER_MSG.CHANGE_PAGE_TEMPLATE_SAVED),
+        );
+      } else {
+        setPageTemplateSwitchNoticeRole("alert");
+        setPageTemplateSwitchNotice(
+          message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_REFRESH_FAILED),
+        );
+      }
+    } finally {
+      if (!isStale()) {
+        pageTemplateSwitchLockRef.current = false;
+        setPageTemplateSwitchBusy(false);
+      }
+    }
   }
 
   function openExplorerOrNavigate(href: string): void {
@@ -8785,6 +9624,25 @@ export function AssemblyHost({
     >
       {publishConfirmDialogs.element}
       {editorConfirmDialogs.element}
+      {pageTemplateSwitchOpen ? (
+        <PageTemplateSwitchDialog
+          choices={pageTemplateChoices}
+          currentId={pageTemplateCurrentId}
+          currentName={
+            pageTemplateChoices.find(
+              (row) => row.id === pageTemplateCurrentId,
+            )?.name ?? null
+          }
+          value={pageTemplateSelectedId}
+          onChange={handlePageTemplateSwitchSelect}
+          warning={pageTemplateSwitchWarning}
+          warningLoading={pageTemplateSwitchWarningLoading}
+          busy={pageTemplateSwitchBusy}
+          error={pageTemplateSwitchError}
+          onConfirm={() => void handleConfirmPageTemplateSwitch()}
+          onCancel={handleCancelPageTemplateSwitch}
+        />
+      ) : null}
       <header className={styles.bar} data-testid="assembly-overlay">
         <span className={styles.title}>{message(ASSEMBLY_MSG.TITLE)}</span>
         <span className={styles.badge}>{message(ASSEMBLY_MSG.BADGE_PREVIEW)}</span>
@@ -8802,11 +9660,13 @@ export function AssemblyHost({
         ) : null}
         {templates.length > 0 ? (
           <label>
-            <span className={styles.label}>{message(ASSEMBLY_MSG.TEMPLATE_LABEL)}</span>
+            <span className={styles.label}>
+              {message(ASSEMBLY_MSG.PAGE_TEMPLATE_PREVIEW_LABEL)}
+            </span>
             <select
               className={styles.select}
               data-testid="assembly-template-select"
-              aria-label={message(ASSEMBLY_MSG.TEMPLATE_LABEL)}
+              aria-label={message(ASSEMBLY_MSG.PAGE_TEMPLATE_PREVIEW_LABEL)}
               value={templateId ?? ""}
               // Erlang P2 (#9369): no template switch while a
               // revision write (or its refresh retry) owns the item;
@@ -8835,10 +9695,31 @@ export function AssemblyHost({
           </label>
         ) : selectedLabel || templateId != null || requestedTemplateId != null ? (
           <span className={styles.meta} data-testid="assembly-template-id">
-            <span className={styles.label}>{message(ASSEMBLY_MSG.TEMPLATE_LABEL)}</span>
+            <span className={styles.label}>
+              {message(ASSEMBLY_MSG.PAGE_TEMPLATE_PREVIEW_LABEL)}
+            </span>
             {selectedLabel ?? templateId ?? requestedTemplateId}
           </span>
         ) : null}
+        {isPageItem && !previewOnly && contentId != null && fieldPayload != null ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-change-page-template"
+            disabled={pageTemplateSwitchLoading || pageTemplateSwitchBusy}
+            onClick={() => void handleOpenPageTemplateSwitch()}
+          >
+            {message(EXPLORER_MSG.CHANGE_PAGE_TEMPLATE_TITLE)}
+          </button>
+        ) : null}
+        <span
+          className={styles.meta}
+          role={pageTemplateSwitchNoticeRole}
+          tabIndex={-1}
+          data-testid="assembly-page-template-switch-notice"
+        >
+          {pageTemplateSwitchNotice ?? ""}
+        </span>
         <span className={styles.note}>{message(ASSEMBLY_MSG.NOTE)}</span>
         <button
           type="button"

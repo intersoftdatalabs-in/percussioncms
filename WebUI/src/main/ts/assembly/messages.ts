@@ -324,4 +324,37 @@ export const ASSEMBLY_MSG = {
     "perc.ui.assembly@Duplicate property '{0}'.",
   WIDGET_INSPECTOR_PROPERTY_VALUE_INVALID_JSON:
     "perc.ui.assembly@Property '{0}' value must be valid JSON.",
+  /**
+   * Persisted page-template switching (#9661, parent #8960): the header
+   * preview selector now carries the Preview template label so it can
+   * never be confused with the Change page template button (which
+   * reuses the fully translated Explorer dialog keys for its title,
+   * label, Save/Cancel, and saved/failed notices). The remaining keys
+   * are the region-override warning copy (known at-risk regions vs.
+   * unchecked generic), the session-guard notices (dirty, checked
+   * out, write-locked), the no-choices notice, and the
+   * saved-but-refresh-failed notice. Full 21-locale segments ship in
+   * CmsUi.tmx.
+   */
+  PAGE_TEMPLATE_PREVIEW_LABEL: "perc.ui.assembly@Preview template",
+  PAGE_TEMPLATE_SWITCH_CURRENT:
+    "perc.ui.assembly@Current page template: {0}",
+  PAGE_TEMPLATE_SWITCH_WARNING_RISK:
+    "perc.ui.assembly@Page-owned overrides in {0} may not map onto the target template. They stay on this page, but check the layout after switching.",
+  PAGE_TEMPLATE_SWITCH_WARNING_UNKNOWN:
+    "perc.ui.assembly@This page has overrides in {0}. The target template regions could not be checked, so those overrides may not map onto it. Check the layout after switching.",
+  PAGE_TEMPLATE_SWITCH_WARNING_LOADING:
+    "perc.ui.assembly@Checking the target template regions…",
+  PAGE_TEMPLATE_SWITCH_WARNING_UNKNOWN_SOURCE:
+    "perc.ui.assembly@The saved page overrides could not be checked, so they may not map onto the target template. Check the layout after switching.",
+  PAGE_TEMPLATE_SWITCH_DIRTY:
+    "perc.ui.assembly@Save or discard your edits before changing the page template.",
+  PAGE_TEMPLATE_SWITCH_BLOCKED:
+    "perc.ui.assembly@The page template cannot be changed right now. Wait for the current action to finish and try again.",
+  PAGE_TEMPLATE_SWITCH_CHECKED_OUT:
+    "perc.ui.assembly@This page is checked out to {0}, so its template cannot be changed here.",
+  PAGE_TEMPLATE_SWITCH_NO_CHOICES:
+    "perc.ui.assembly@No page template is available for this page.",
+  PAGE_TEMPLATE_SWITCH_REFRESH_FAILED:
+    "perc.ui.assembly@Page template changed, but the preview could not be refreshed. Reload the editor to see the new template.",
 };
