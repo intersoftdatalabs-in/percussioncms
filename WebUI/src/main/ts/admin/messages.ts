@@ -765,6 +765,28 @@ export const ADMIN_MSG = {
   SSO_DISCOVERY_ISSUER_CHANGED:
     "perc.ui.admin.sso@The issuer changed during the discovery refresh. Save it and refresh discovery again.",
 
+  /** Secret-redacted configuration bundle export/import (#9568, parent #8977). */
+  SSO_BUNDLE_TITLE: "perc.ui.admin.sso@Configuration Bundle",
+  SSO_BUNDLE_HINT:
+    "perc.ui.admin.sso@Export downloads a secret-redacted backup of every provider. Import previews changes before applying them, and stored secrets are preserved when the bundle contains redacted placeholders.",
+  SSO_BUNDLE_EXPORT: "perc.ui.admin.sso@Export Bundle",
+  SSO_BUNDLE_IMPORT: "perc.ui.admin.sso@Import Bundle",
+  SSO_BUNDLE_FILE_LABEL: "perc.ui.admin.sso@Bundle file (JSON)",
+  SSO_BUNDLE_PREVIEW: "perc.ui.admin.sso@Preview Import",
+  SSO_BUNDLE_APPLY: "perc.ui.admin.sso@Apply Import",
+  SSO_BUNDLE_EXPORTED: "perc.ui.admin.sso@Configuration bundle exported.",
+  SSO_BUNDLE_PREVIEWED:
+    "perc.ui.admin.sso@Import preview complete. Review the rows below, then apply the import.",
+  SSO_BUNDLE_APPLIED: "perc.ui.admin.sso@Import applied.",
+  SSO_BUNDLE_INVALID_JSON:
+    "perc.ui.admin.sso@The selected file is not a valid JSON object.",
+  SSO_BUNDLE_FAILED:
+    "perc.ui.admin.sso@The configuration bundle operation failed.",
+  SSO_BUNDLE_ACTION_CREATE: "perc.ui.admin.sso@Create",
+  SSO_BUNDLE_ACTION_UPDATE: "perc.ui.admin.sso@Update",
+  SSO_BUNDLE_ACTION_ERROR: "perc.ui.admin.sso@Error",
+  SSO_BUNDLE_SECRET_PRESERVED: "perc.ui.admin.sso@stored secrets preserved",
+
   /** SAML 2.0 protocol options and secondary SP key rollover (#9317). */
   SSO_FORM_NAMEID_FORMAT: "perc.ui.admin.sso@NameID Format (optional)",
   SSO_FORM_STABLE_ATTRIBUTE: "perc.ui.admin.sso@Stable Attribute (optional)",

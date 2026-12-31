@@ -252,6 +252,32 @@ export interface SsoOidcDiscoveryRefreshResult {
   messages?: string[];
 }
 
+/**
+ * Per-provider row of an SSO configuration bundle import preview/apply (#9568). Never carries
+ * secret material: `secretPreserved` only records that a redacted placeholder was supplied for an
+ * existing provider so the stored secret is kept.
+ */
+export interface SsoIdpConfigImportRow {
+  id?: string;
+  /** CREATE | UPDATE | ERROR */
+  action?: "CREATE" | "UPDATE" | "ERROR";
+  secretPreserved?: boolean;
+  applied?: boolean;
+  error?: string;
+}
+
+/** Preview/apply result of `POST /sso/idp-configs/import` (#9568). */
+export interface SsoIdpConfigImportResult {
+  dryRun?: boolean;
+  applied?: boolean;
+  schemaVersion?: string;
+  createdCount?: number;
+  updatedCount?: number;
+  errorCount?: number;
+  appliedCount?: number;
+  rows?: SsoIdpConfigImportRow[];
+}
+
 /** Cached OIDC JWKS diagnostics for one IdP (#9192; read-cache only, refresh is explicit). */
 export interface SsoJwksDiagnostics {
   id: string;

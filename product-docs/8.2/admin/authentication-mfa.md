@@ -877,6 +877,43 @@ Admin-only on this API, while the same JWKS document is served without sign-in a
 (`application/jwk-set+json`). Saved SAML providers also expose the SP metadata
 download in Admin (**Download SP Metadata**, `GET /auth/saml/{providerId}/metadata`).
 
+### Configuration bundle export and import (`/services/sso/idp-configs/export`, `/import`)
+
+Administrators can back up and promote every SSO identity-provider configuration between
+environments (for example dev → staging → prod) as a **secret-redacted JSON bundle**. On
+**Admin → SSO Providers**, **Export Bundle** downloads the bundle
+(`GET /services/sso/idp-configs/export`, `Content-Disposition: attachment;
+filename="sso-idp-configs-export.json"`, `Cache-Control: no-store`), and **Import Bundle**
+opens the import panel where you choose a bundle file, **Preview Import** to see the planned
+creates/updates/errors, and **Apply Import** to commit them. The endpoints are Admin-only
+(non-Admin callers receive `403`).
+
+The bundle envelope is `{format, schemaVersion, exportedAt, providers}` where `format` is
+`percussion-sso-idp-config-bundle`, `schemaVersion` is `"1"`, and `providers` holds each
+stored provider's non-secret configuration. **Secrets are never exported**: a configured
+client secret or SP signing/encryption private key (primary or staged secondary) is replaced
+by the `***REDACTED***` placeholder and the corresponding `…Configured` flag is included, so
+the file is safe to store or hand off. Public certificates are exported as-is.
+
+`POST /services/sso/idp-configs/import` accepts the bundle envelope with an optional
+`dryRun` flag that **defaults to `true`**:
+
+- **Preview (`dryRun=true`, or omitted)** — validates every provider with the normal save
+  rules and reports a per-provider row with action `CREATE`, `UPDATE`, or `ERROR` (plus the
+  validation message) and summary counts. Nothing is written.
+- **Apply (`dryRun=false`)** — validates the whole bundle first: if any entry is invalid the
+  request is rejected with `400` and **nothing is written**. Otherwise every valid entry is
+  written in one atomic registry update. Each create/update is audited with a redacted
+  summary (`SSO-2001` created / `SSO-2002` updated; `SSO-2004` when a new secret is supplied
+  on update).
+
+When an update entry carries the `***REDACTED***` placeholder, the stored secret for that
+provider is **preserved** (the placeholder is never stored or re-encrypted as a secret).
+Existing providers keep their secrets across a dev → staging → prod promotion; a new provider
+that still carries a placeholder fails save validation (fail closed), so supply the real
+secret for a provider that does not exist in the target environment yet. Import never
+bypasses provider validation and cannot change a provider's type.
+
 ### SAML 2.0 Service Provider sign-in
 
 Configured SAML 2.0 providers expose Service Provider endpoints under `/auth/saml/{providerId}/`:

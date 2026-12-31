@@ -41,6 +41,8 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
     refreshSamlMetadata: vi.fn(),
     downloadSsoSpJwks: vi.fn(),
     downloadSsoSpSigningCertificate: vi.fn(),
+    downloadSsoIdpConfigBundle: vi.fn(),
+    importSsoIdpConfigBundle: vi.fn(),
   };
 });
 
@@ -3101,5 +3103,117 @@ describe("SsoIdpSection", () => {
     const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
     expect(payload.tokenEndpointAuthMethod).toBe("client_secret_post");
     expect(payload.tokenEndpointAuthMethodExplicit).toBe(false);
+  });
+
+  it("exports the secret-redacted configuration bundle and shows a notice (#9568)", async () => {
+    vi.mocked(api.downloadSsoIdpConfigBundle).mockResolvedValue(undefined);
+    render(<SsoIdpSection />);
+    await screen.findByTestId("sso-idp-row-okta");
+
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-export"));
+
+    await waitFor(() => expect(api.downloadSsoIdpConfigBundle).toHaveBeenCalledTimes(1));
+    expect((await screen.findByTestId("sso-idp-notice")).textContent).toContain("exported");
+  });
+
+  it("previews an imported bundle, shows rows, then applies and reloads the list (#9568)", async () => {
+    const bundleJson = JSON.stringify({
+      format: "percussion-sso-idp-config-bundle",
+      schemaVersion: "1",
+      providers: [{ id: "okta", type: "OIDC", clientSecret: "***REDACTED***" }],
+    });
+    vi.mocked(api.importSsoIdpConfigBundle)
+      .mockResolvedValueOnce({
+        dryRun: true,
+        applied: false,
+        createdCount: 0,
+        updatedCount: 1,
+        errorCount: 0,
+        appliedCount: 0,
+        rows: [{ id: "okta", action: "UPDATE", secretPreserved: true }],
+      })
+      .mockResolvedValueOnce({
+        dryRun: false,
+        applied: true,
+        createdCount: 0,
+        updatedCount: 1,
+        errorCount: 0,
+        appliedCount: 1,
+        rows: [{ id: "okta", action: "UPDATE", secretPreserved: true, applied: true }],
+      });
+    render(<SsoIdpSection />);
+    await screen.findByTestId("sso-idp-row-okta");
+
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-toggle"));
+    expect(screen.getByTestId("sso-idp-bundle-panel")).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("sso-idp-bundle-file"), {
+        target: { files: [{ text: async () => bundleJson }] },
+      });
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-preview"));
+
+    await screen.findByTestId("sso-idp-bundle-result");
+    expect(api.importSsoIdpConfigBundle).toHaveBeenCalledTimes(1);
+    const [previewBundle, previewDryRun] = vi.mocked(api.importSsoIdpConfigBundle).mock
+      .calls[0] as unknown as [Record<string, unknown>, boolean];
+    expect(previewDryRun).toBe(true);
+    expect(Array.isArray(previewBundle.providers)).toBe(true);
+    const rowText = screen.getByTestId("sso-idp-bundle-row-0").textContent ?? "";
+    expect(rowText).toContain("okta");
+    expect(rowText).toContain("preserved");
+
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-apply"));
+    await waitFor(() => expect(api.importSsoIdpConfigBundle).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(api.importSsoIdpConfigBundle).mock.calls[1][1]).toBe(false);
+    await waitFor(() => expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2));
+    expect((await screen.findByTestId("sso-idp-notice")).textContent).toContain("applied");
+  });
+
+  it("rejects a non-JSON bundle file without calling the import API (#9568)", async () => {
+    render(<SsoIdpSection />);
+    await screen.findByTestId("sso-idp-row-okta");
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-toggle"));
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("sso-idp-bundle-file"), {
+        target: { files: [{ text: async () => "not json" }] },
+      });
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-preview"));
+
+    expect((await screen.findByTestId("sso-idp-bundle-error")).textContent).toContain("JSON");
+    expect(api.importSsoIdpConfigBundle).not.toHaveBeenCalled();
+  });
+
+  it("hides the apply button when the preview reports validation errors (#9568)", async () => {
+    const bundleJson = JSON.stringify({
+      format: "percussion-sso-idp-config-bundle",
+      schemaVersion: "1",
+      providers: [{ id: "broken", type: "OIDC" }],
+    });
+    vi.mocked(api.importSsoIdpConfigBundle).mockResolvedValue({
+      dryRun: true,
+      applied: false,
+      createdCount: 0,
+      updatedCount: 0,
+      errorCount: 1,
+      appliedCount: 0,
+      rows: [{ id: "broken", action: "ERROR", error: "OIDC issuer is required" }],
+    });
+    render(<SsoIdpSection />);
+    await screen.findByTestId("sso-idp-row-okta");
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-toggle"));
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("sso-idp-bundle-file"), {
+        target: { files: [{ text: async () => bundleJson }] },
+      });
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-preview"));
+
+    await screen.findByTestId("sso-idp-bundle-result");
+    expect(screen.queryByTestId("sso-idp-bundle-apply")).toBeNull();
+    expect(
+      screen.getByTestId("sso-idp-bundle-row-0").textContent,
+    ).toContain("OIDC issuer is required");
   });
 });
