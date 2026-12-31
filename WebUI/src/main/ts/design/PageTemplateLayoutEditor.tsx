@@ -1848,8 +1848,10 @@ export function PageTemplateLayoutEditor({
           {DESIGN_MSG.LAYOUT_BACK}
         </button>
         {onOpenMetadata ? (
-          // Disabled while a layout save is in flight: overlapping
-          // layout/metadata saves race on stale sourceXml (#9663 r4).
+          // Disabled while a layout save is in flight or the initial
+          // load has not settled: overlapping saves and a metadata
+          // save reconciled into a null layout both race on stale
+          // sourceXml (#9663 rounds 4-5).
           <button
             type="button"
             data-testid="design-layout-editor-metadata"
@@ -1857,11 +1859,13 @@ export function PageTemplateLayoutEditor({
               "{0}",
               editorTemplateLabel,
             )}
-            disabled={busy}
+            disabled={busy || loading}
             onClick={onOpenMetadata}
             style={{
               ...headerActionStyle,
-              ...(busy ? { opacity: 0.5, cursor: "not-allowed" } : {}),
+              ...(busy || loading
+                ? { opacity: 0.5, cursor: "not-allowed" }
+                : {}),
             }}
           >
             {DESIGN_MSG.PT_METADATA}

@@ -2317,6 +2317,47 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     });
   });
 
+  it("disables the metadata jump until the initial layout load settles (#9663 round 5)", async () => {
+    let resolveThemes: (() => void) | null = null;
+    listLayoutThemes.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveThemes = () => resolve([]);
+        }),
+    );
+    render(
+      <PageTemplateLayoutEditor
+        idOrName="1-101-7"
+        onBack={() => {}}
+        onOpenMetadata={() => {}}
+      />,
+    );
+    // Initialization (layout + themes + widgets) has not settled:
+    // a metadata save now would reconcile into a null layout and be
+    // overwritten when the initial load installs its stale XML.
+    expect(
+      (
+        screen.getByTestId(
+          "design-layout-editor-metadata",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+
+    resolveThemes?.();
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-editor-metadata",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-theme")).toBeTruthy();
+    });
+  });
+
   it("preserves unsaved layout edits across editor-to-sites assignment (#9663)", async () => {
     await openEditor();
     fireEvent.change(screen.getByTestId("design-layout-theme"), {
