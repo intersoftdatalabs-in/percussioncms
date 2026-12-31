@@ -31,6 +31,8 @@ export interface CatalogImportPanelProps {
   importResult: ConfigurationCatalogImportResult | null;
   importPreviewing: boolean;
   importApplying: boolean;
+  /** True while another configuration write (save/rollback/bulk reset) holds the write lock. */
+  writeBlocked: boolean;
   importConfirming: boolean;
   importSuccess: string | null;
   onClose: () => void;
@@ -52,6 +54,7 @@ export function CatalogImportPanel({
   importResult,
   importPreviewing,
   importApplying,
+  writeBlocked,
   importConfirming,
   importSuccess,
   onClose,
@@ -134,7 +137,9 @@ export function CatalogImportPanel({
           type="button"
           data-testid="config-import-preview-button"
           style={buttonStyle}
-          disabled={importPreviewing || importApplying || importText.trim() === ""}
+          disabled={
+            importPreviewing || importApplying || writeBlocked || importText.trim() === ""
+          }
           onClick={onPreview}
         >
           {importPreviewing
@@ -150,7 +155,7 @@ export function CatalogImportPanel({
               type="button"
               data-testid="config-import-apply-button"
               style={buttonStyle}
-              disabled={importApplying || importPreviewing}
+              disabled={importApplying || importPreviewing || writeBlocked}
               onClick={() => onConfirmingChange(true)}
             >
               {message(ADMIN_MSG.CONFIG_IMPORT_APPLY)}
@@ -162,7 +167,7 @@ export function CatalogImportPanel({
               type="button"
               data-testid="config-import-confirm-button"
               style={buttonStyle}
-              disabled={importApplying}
+              disabled={importApplying || writeBlocked}
               onClick={onApply}
             >
               {importApplying

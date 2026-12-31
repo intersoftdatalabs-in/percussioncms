@@ -162,11 +162,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // from key B (or reopen a closed detail) and discard B's editor state.
   // The catalog row and the write lock itself always settle unconditionally.
   const inspectionGen = useRef(0);
-  // Shared write-busy state (#9121): a targeted rollback (rollingBackId) is a
-  // write to the same file as Save / roll-back-last, so no competing write may
-  // start while any of them is pending.
-  const writeBusy =
-    saving || rollingBack || resetting || rollingBackId != null || bulkResetApplying;
+  // Current inspected key tracked in a ref so async bulk-reset completion can refresh the
+  // detail that is actually open now (including one opened while the preview was shown).
+  const selectedKeyRef = useRef<string | null>(null);
+  selectedKeyRef.current = selected?.key ?? null;
   const [editError, setEditError] = useState<string | null>(null);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -183,6 +182,17 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [importApplying, setImportApplying] = useState(false);
   const [importConfirming, setImportConfirming] = useState(false);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  // Shared write-busy state (#9121): a targeted rollback (rollingBackId) is a
+  // write to the same file as Save / roll-back-last, and import apply / bulk
+  // reset replace whole config files, so no competing write may start while
+  // any of them is pending (#9655 Codex P2).
+  const writeBusy =
+    saving ||
+    rollingBack ||
+    resetting ||
+    rollingBackId != null ||
+    bulkResetApplying ||
+    importApplying;
   const [pendingRestartKeys, setPendingRestartKeys] = useState<string[]>([]);
   // Panel trigger refs (#9562): Escape/close returns focus to the invoking control.
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -1154,7 +1164,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // Apply (#9120): explicit second confirmation; sends dryRun=false so the server rejects
   // invalid payloads, skips masked secret sentinels, backs up, and applies atomically.
   const applyImport = useCallback(async () => {
-    if (!canEdit) {
+    if (!canEdit || writeBusy) {
       return;
     }
     setImportApplying(true);
@@ -1195,7 +1205,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setImportApplying(false);
     }
-  }, [submitImport, load, loadFacets, canEdit]);
+  }, [submitImport, load, loadFacets, canEdit, writeBusy]);
 
   const rollbackEdit = useCallback(async () => {
     if (!selected?.key || !canEdit || selected.readOnly || writeBusy) {
@@ -1353,13 +1363,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // Apply (#9655): explicit in-app confirmation, then dryRun=false. The server rejects any
   // blocked batch atomically; on success the catalog, facets, and pending-restart banner refresh.
   const applyBulkReset = useCallback(async () => {
-    if (!canEdit || !bulkResetPreview || bulkResetKeys.length === 0 || writeBusy) {
+    if (!canEdit || !bulkResetPreview || bulkResetKeys.length === 0 || writeBusy || detailLoading) {
       return;
     }
-    const inspectedKey = selected?.key;
-    const inspectedGen = inspectionGen.current;
-    const inspectedWasReset =
-      inspectedKey != null && bulkResetKeys.includes(inspectedKey);
     setBulkResetConfirmOpen(true);
     let confirmed: boolean;
     try {
@@ -1397,11 +1403,26 @@ export const ConfigurationCatalogSection: React.FC = () => {
           return next;
         });
       }
-      // Refresh an open detail/editor/history when its key was part of this reset (#9655
+      // Refresh the currently inspected detail/editor/history when its key was reset (#9655
       // Codex P2): a stale editor would otherwise let Save silently undo the reset. The
-      // inspection-generation guard skips the refresh if the operator switched/closed it.
-      if (inspectedWasReset && inspectedKey && inspectionGen.current === inspectedGen) {
-        await inspect(inspectedKey, detailTriggerRef.current);
+      // inspection-generation guard skips the refresh if the operator closed the detail
+      // while the refresh was in flight.
+      const refreshKey = selectedKeyRef.current;
+      if (refreshKey && bulkResetKeys.includes(refreshKey)) {
+        const refreshGen = inspectionGen.current;
+        try {
+          const refreshed = await getConfigurationCatalogEntry(refreshKey);
+          if (inspectionGen.current === refreshGen) {
+            applyUpdatedEntry(refreshed);
+            if (historyOpen) {
+              void loadHistoryFor(refreshed.key ?? refreshKey);
+            }
+          }
+        } catch (err) {
+          if (!isSessionRedirectError(err) && inspectionGen.current === refreshGen) {
+            handleEditFailure(err);
+          }
+        }
       }
     } catch (err) {
       if (isSessionRedirectError(err)) {
@@ -1421,9 +1442,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
     bulkResetPreview,
     bulkResetKeys,
     writeBusy,
+    detailLoading,
     bulkResetDialogs.confirm,
-    selected,
-    inspect,
+    applyUpdatedEntry,
+    historyOpen,
+    loadHistoryFor,
+    handleEditFailure,
     load,
     loadFacets,
     canEdit,
@@ -1729,6 +1753,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
           importResult={importResult}
           importPreviewing={importPreviewing}
           importApplying={importApplying}
+          writeBlocked={
+            saving ||
+            rollingBack ||
+            resetting ||
+            rollingBackId != null ||
+            bulkResetApplying ||
+            bulkResetLoading
+          }
           importConfirming={importConfirming}
           importSuccess={importSuccess}
           onClose={closeImport}
@@ -1777,13 +1809,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           result={bulkResetPreview}
           loading={bulkResetLoading}
           applying={bulkResetApplying}
-          writeBlocked={
-            saving ||
-            rollingBack ||
-            resetting ||
-            rollingBackId != null ||
-            bulkResetLoading
-          }
+          writeBlocked={writeBusy || detailLoading || bulkResetLoading}
           error={bulkResetError}
           success={bulkResetSuccess}
           onClose={closeBulkReset}
@@ -1833,6 +1859,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         <CatalogEntriesTable
           entries={visibleEntries}
           detailLoading={detailLoading}
+          inspectDisabled={bulkResetApplying}
           selectedKeys={selectedKeySet}
           onToggleSelect={toggleSelectKey}
           onToggleSelectAll={toggleSelectAll}

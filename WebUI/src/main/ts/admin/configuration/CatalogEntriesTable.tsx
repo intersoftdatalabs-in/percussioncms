@@ -43,6 +43,8 @@ import {
 export interface CatalogEntriesTableProps {
   entries: ConfigurationCatalogEntry[];
   detailLoading: boolean;
+  /** Disables row inspection while a bulk-reset apply is in flight (#9655 write lock). */
+  inspectDisabled?: boolean;
   selectedKeys?: ReadonlySet<string>;
   onToggleSelect?: (key: string, checked: boolean) => void;
   onToggleSelectAll?: (keys: string[], checked: boolean) => void;
@@ -92,6 +94,7 @@ const sortButtonStyle: React.CSSProperties = {
 export function CatalogEntriesTable({
   entries,
   detailLoading,
+  inspectDisabled,
   selectedKeys,
   onToggleSelect,
   onToggleSelectAll,
@@ -257,7 +260,7 @@ export function CatalogEntriesTable({
                         textAlign: "left",
                       }}
                       onClick={(e) => onInspect(key, e.currentTarget)}
-                      disabled={detailLoading}
+                      disabled={detailLoading || inspectDisabled}
                     >
                       {key}
                     </button>
