@@ -122,22 +122,29 @@ describe("RichTextToolbar", () => {
         onClose={onClose}
       />,
     );
+    // The block-format select leads the roving order (#9665).
+    const blockFormat = screen.getByTestId("assembly-rich-block-format");
+    const blockquote = screen.getByTestId("assembly-rich-blockquote");
     const bold = screen.getByTestId("assembly-rich-bold");
     const italic = screen.getByTestId("assembly-rich-italic");
+    expect(blockFormat.getAttribute("tabindex")).toBe("0");
+    expect(bold.getAttribute("tabindex")).toBe("-1");
+    blockFormat.focus();
+    fireEvent.keyDown(blockFormat, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(blockquote);
+    fireEvent.keyDown(blockquote, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(bold);
     expect(bold.getAttribute("tabindex")).toBe("0");
-    expect(italic.getAttribute("tabindex")).toBe("-1");
-    bold.focus();
+    expect(blockFormat.getAttribute("tabindex")).toBe("-1");
     fireEvent.keyDown(bold, { key: "ArrowRight" });
     expect(document.activeElement).toBe(italic);
-    expect(italic.getAttribute("tabindex")).toBe("0");
-    expect(bold.getAttribute("tabindex")).toBe("-1");
     fireEvent.keyDown(italic, { key: "ArrowLeft" });
     expect(document.activeElement).toBe(bold);
     fireEvent.keyDown(bold, { key: "End" });
     expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-clear"));
     fireEvent.keyDown(screen.getByTestId("assembly-rich-clear"), { key: "Home" });
-    expect(document.activeElement).toBe(bold);
-    fireEvent.keyDown(bold, { key: "Escape" });
+    expect(document.activeElement).toBe(blockFormat);
+    fireEvent.keyDown(blockFormat, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -244,5 +251,102 @@ describe("RichTextToolbar", () => {
     fireEvent.click(screen.getByTestId("assembly-rich-clear"));
     expect(target.textContent).toBe("Bold text");
     expect(target.querySelector("strong")).toBeNull();
+  });
+
+  it("switches the block format from the selector and reports the markup (#9665)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const select = screen.getByTestId("assembly-rich-block-format") as HTMLSelectElement;
+    expect(select.value).toBe("P");
+    fireEvent.change(select, { target: { value: "H2" } });
+    expect(target.querySelector("h2")?.textContent).toBe("About the site");
+    expect(select.value).toBe("H2");
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+    fireEvent.change(select, { target: { value: "H4" } });
+    expect(target.querySelector("h4")?.textContent).toBe("About the site");
+    fireEvent.change(select, { target: { value: "P" } });
+    expect(target.querySelector("p")?.textContent).toBe("About the site");
+    expect(target.querySelector("h4")).toBeNull();
+  });
+
+  it("toggles blockquote with a pressed state (#9665)", () => {
+    const target = makeTarget("<p>Quoted line</p>");
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    const quote = screen.getByTestId("assembly-rich-blockquote");
+    expect(quote.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(quote);
+    expect(target.querySelector("blockquote p")?.textContent).toBe("Quoted line");
+    expect(quote.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(quote);
+    expect(target.querySelector("blockquote")).toBeNull();
+    expect(quote.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("keeps Unlink disabled outside a link and removes the link inside one (#9665)", () => {
+    const target = makeTarget(
+      '<p>See <a href="https://example.com">the site</a> now</p>',
+    );
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const unlink = screen.getByTestId("assembly-rich-unlink") as HTMLButtonElement;
+    // No selection yet: whole-region state reports a link exists, so the
+    // button starts enabled; move the caret to plain text to disarm it.
+    expect(unlink.disabled).toBe(false);
+    const paragraph = target.querySelector("p") as HTMLElement;
+    const plainText = paragraph.firstChild as Text;
+    let range = document.createRange();
+    range.setStart(plainText, 1);
+    range.collapse(true);
+    let selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    fireEvent(document, new Event("selectionchange"));
+    expect(unlink.disabled).toBe(true);
+
+    const anchor = target.querySelector("a") as HTMLElement;
+    range = document.createRange();
+    range.setStart(anchor.firstChild as Text, 2);
+    range.collapse(true);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    fireEvent(document, new Event("selectionchange"));
+    expect(unlink.disabled).toBe(false);
+    unlink.focus();
+    fireEvent.click(unlink);
+    expect(target.querySelector("a")).toBeNull();
+    expect(target.textContent).toBe("See the site now");
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+    // Unlink disabled itself by removing the link: the single Tab stop must
+    // move to the next enabled control (Clear), never rest on the disabled
+    // button (#9665 review round 2).
+    expect(unlink.disabled).toBe(true);
+    expect(unlink.getAttribute("tabindex")).toBe("-1");
+    expect(screen.getByTestId("assembly-rich-clear").getAttribute("tabindex")).toBe("0");
+    selection?.removeAllRanges();
+  });
+
+  it("skips the disabled Unlink in arrow-key travel (#9665)", () => {
+    const target = makeTarget("<p>plain text</p>");
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    const clear = screen.getByTestId("assembly-rich-clear");
+    clear.focus();
+    fireEvent.keyDown(clear, { key: "ArrowLeft" });
+    // Unlink is disabled (no link), so travel lands on the link button.
+    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-link"));
   });
 });

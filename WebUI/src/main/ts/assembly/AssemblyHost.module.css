@@ -611,6 +611,27 @@ input.fieldEdit {
   color: #bfdbfe;
 }
 
+.richButton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Block-format selector (#9665) matches the toggle-button chrome. */
+.richBlockSelect {
+  padding: 2px 4px;
+  border: 1px solid #475569;
+  border-radius: 3px;
+  background: #0f172a;
+  color: #e2e8f0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.richBlockSelect:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+}
+
 .richLinkGroup {
   display: inline-flex;
   align-items: center;
