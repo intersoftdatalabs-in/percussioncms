@@ -49,6 +49,37 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 
 class PSAuthSecurityDaoTest {
 
+  /**
+   * Stubs the #9728 case-insensitive JPQL account lookup: the row is returned only when the
+   * bound {@code userName} parameter matches the existing row ignoring case.
+   */
+  private static void stubCaseInsensitiveAccountLookup(
+      EntityManager em, PSAccountSecurity existing) {
+    @SuppressWarnings("unchecked")
+    TypedQuery<PSAccountSecurity> query = mock(TypedQuery.class);
+    java.util.concurrent.atomic.AtomicReference<String> captured =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    when(em.createQuery(anyString(), eq(PSAccountSecurity.class))).thenReturn(query);
+    when(query.setParameter(anyString(), any())).thenReturn(query);
+    when(query.setParameter(eq("userName"), anyString()))
+        .thenAnswer(
+            inv -> {
+              captured.set(inv.getArgument(1));
+              return query;
+            });
+    when(query.setMaxResults(1)).thenReturn(query);
+    when(query.getResultList())
+        .thenAnswer(
+            inv -> {
+              String userName = captured.get();
+              return existing != null
+                      && userName != null
+                      && existing.getUserName().equalsIgnoreCase(userName.trim())
+                  ? List.of(existing)
+                  : List.of();
+            });
+  }
+
   private static PSAuthSecurityDao createDao(EntityManager em) {
     PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
     when(tm.getTransaction(any(TransactionDefinition.class)))
@@ -285,7 +316,7 @@ class PSAuthSecurityDaoTest {
     PSAccountSecurity existing = new PSAccountSecurity();
     existing.setUserName("alice");
     existing.setSessionVersion(3L);
-    when(em.find(PSAccountSecurity.class, "alice")).thenReturn(existing);
+    stubCaseInsensitiveAccountLookup(em, existing);
     when(em.merge(any(PSAccountSecurity.class))).thenAnswer(inv -> inv.getArgument(0));
 
     PSAuthSecurityDao dao = createDao(em);
@@ -358,7 +389,7 @@ class PSAuthSecurityDaoTest {
     PSAccountSecurity existing = new PSAccountSecurity();
     existing.setUserName("Alice");
     existing.setSessionVersion(5L);
-    when(em.find(PSAccountSecurity.class, "Alice")).thenReturn(existing);
+    stubCaseInsensitiveAccountLookup(em, existing);
     when(em.merge(any(PSAccountSecurity.class))).thenAnswer(inv -> inv.getArgument(0));
 
     PSAuthSecurityDao dao = createDao(em);
@@ -401,7 +432,7 @@ class PSAuthSecurityDaoTest {
     PSAccountSecurity existing = new PSAccountSecurity();
     existing.setUserName("alice");
     existing.setSessionVersion(3L);
-    when(em.find(PSAccountSecurity.class, "alice")).thenReturn(existing);
+    stubCaseInsensitiveAccountLookup(em, existing);
 
     PSAuthSecurityDao dao = createDao(em);
     assertEquals("td-1", dao.saveTrustedDevice(device).getDeviceId());
@@ -417,5 +448,28 @@ class PSAuthSecurityDaoTest {
     assertEquals(4L, dao.incrementSessionVersion("alice"));
     verify(em, org.mockito.Mockito.atLeastOnce())
         .createQuery(contains("UPDATE PSMfaTrustedDevice"));
+  }
+
+  @Test
+  void cancelPendingLoginTxForUserCancelsPendingAndPropagatesFailure() {
+    EntityManager em = mock(EntityManager.class);
+    Query updateQuery = mock(Query.class);
+    when(em.createQuery(contains("LOWER(t.userName) = LOWER(:userName)"))).thenReturn(updateQuery);
+    when(updateQuery.setParameter(anyString(), any())).thenReturn(updateQuery);
+    when(updateQuery.executeUpdate()).thenReturn(3);
+
+    PSAuthSecurityDao dao = createDao(em);
+    assertEquals(3, dao.cancelPendingLoginTxForUser("Alice"));
+    assertEquals(0, dao.cancelPendingLoginTxForUser(" "));
+    verify(updateQuery).setParameter("userName", "Alice");
+    verify(updateQuery).setParameter("pendingState", PSAuthLoginTx.STATE_PENDING);
+
+    // #9728 P2: a transient database failure must propagate, never read as "cancelled 0".
+    EntityManager failingEm = mock(EntityManager.class);
+    when(failingEm.createQuery(anyString()))
+        .thenThrow(new RuntimeException("simulated transient DB failure"));
+    PSAuthSecurityDao failingDao = createDao(failingEm);
+    org.junit.jupiter.api.Assertions.assertThrows(
+        RuntimeException.class, () -> failingDao.cancelPendingLoginTxForUser("Alice"));
   }
 }

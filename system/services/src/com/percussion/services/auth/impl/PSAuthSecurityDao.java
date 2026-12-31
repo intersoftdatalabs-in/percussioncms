@@ -124,9 +124,29 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
       return Optional.empty();
     }
     requireReady();
+    String cleanUser = userName.trim();
     return Optional.ofNullable(
-        readTransactionTemplate.execute(
-            status -> entityManager.find(PSAccountSecurity.class, userName.trim())));
+        readTransactionTemplate.execute(status -> findAccountSecurityInternal(cleanUser)));
+  }
+
+  /**
+   * Case-insensitive account lookup (#9728). SSO user names may arrive in IdP-supplied casing
+   * while CMS canonical names differ, so an exact primary-key {@code find} misses the row on
+   * case-sensitive databases. Must run inside a transaction template.
+   */
+  private PSAccountSecurity findAccountSecurityInternal(String cleanUser) {
+    List<PSAccountSecurity> rows =
+        entityManager
+            .createQuery(
+                // Exact-case row wins; the userName tie-break keeps the result deterministic if
+                // legacy duplicate case-variant rows already exist (#9728 review nit).
+                "SELECT a FROM PSAccountSecurity a WHERE LOWER(a.userName) = LOWER(:userName)"
+                    + " ORDER BY CASE WHEN a.userName = :userName THEN 0 ELSE 1 END, a.userName",
+                PSAccountSecurity.class)
+            .setParameter("userName", cleanUser)
+            .setMaxResults(1)
+            .getResultList();
+    return rows != null && !rows.isEmpty() ? rows.get(0) : null;
   }
 
   @Override
@@ -499,6 +519,30 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
   }
 
   @Override
+  public int cancelPendingLoginTxForUser(String userName) {
+    if (StringUtils.isBlank(userName)) {
+      return 0;
+    }
+    requireReady();
+    // #9728: case-insensitive user match (the pending challenge may have been recorded under
+    // IdP-supplied casing while the revoking caller uses the canonical CMS name). Failures
+    // propagate — callers must not report success when cancellation did not commit.
+    Integer updated =
+        writeTransactionTemplate.execute(
+            status ->
+                entityManager
+                    .createQuery(
+                        "UPDATE PSAuthLoginTx t SET t.state = :cancelledState"
+                            + " WHERE LOWER(t.userName) = LOWER(:userName)"
+                            + " AND t.state = :pendingState")
+                    .setParameter("cancelledState", PSAuthLoginTx.STATE_CANCELLED)
+                    .setParameter("userName", userName.trim())
+                    .setParameter("pendingState", PSAuthLoginTx.STATE_PENDING)
+                    .executeUpdate());
+    return updated != null ? updated : 0;
+  }
+
+  @Override
   public int purgeExpiredLoginTx(Instant cutoff) {
     Objects.requireNonNull(cutoff, "cutoff");
     requireReady();
@@ -678,9 +722,9 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
       return 1L;
     }
     requireReady();
+    String cleanUser = userName.trim();
     PSAccountSecurity sec =
-        readTransactionTemplate.execute(
-            status -> entityManager.find(PSAccountSecurity.class, userName.trim()));
+        readTransactionTemplate.execute(status -> findAccountSecurityInternal(cleanUser));
     return sec != null && sec.getSessionVersion() > 0 ? sec.getSessionVersion() : 1L;
   }
 
@@ -694,7 +738,10 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
     Long result =
         writeTransactionTemplate.execute(
             status -> {
-              PSAccountSecurity sec = entityManager.find(PSAccountSecurity.class, cleanUser);
+              // #9728: resolve case-insensitively so a bump for the canonical CMS name lands on
+              // the row an SSO session authenticated in different casing resolves against; the
+              // stored casing of an existing row is preserved.
+              PSAccountSecurity sec = findAccountSecurityInternal(cleanUser);
               if (sec == null) {
                 sec = new PSAccountSecurity();
                 sec.setUserName(cleanUser);
@@ -715,9 +762,10 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
   }
 
   private static void revokeActiveTrustedDevices(EntityManager em, String userName) {
+    // #9728: trusted devices may be recorded under IdP-supplied casing; match case-insensitively.
     em.createQuery(
             "UPDATE PSMfaTrustedDevice d SET d.status = :revokedStatus"
-                + " WHERE d.userName = :userName AND d.status = :activeStatus")
+                + " WHERE LOWER(d.userName) = LOWER(:userName) AND d.status = :activeStatus")
         .setParameter("revokedStatus", PSMfaTrustedDevice.STATUS_REVOKED)
         .setParameter("userName", userName)
         .setParameter("activeStatus", PSMfaTrustedDevice.STATUS_ACTIVE)
@@ -926,7 +974,8 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
     Long result =
         writeTransactionTemplate.execute(
             status -> {
-              PSAccountSecurity sec = entityManager.find(PSAccountSecurity.class, cleanUser);
+              // #9728: same case-insensitive resolution as incrementSessionVersion.
+              PSAccountSecurity sec = findAccountSecurityInternal(cleanUser);
               if (sec == null) {
                 sec = new PSAccountSecurity();
                 sec.setUserName(cleanUser);

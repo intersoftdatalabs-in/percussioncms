@@ -25,6 +25,9 @@
     <class>com.percussion.services.auth.data.PSSsoPendingLogin</class>
     <class>com.percussion.services.auth.data.PSSsoSessionRegistration</class>
     <class>com.percussion.services.auth.data.PSSsoSessionRevocation</class>
+    <class>com.percussion.services.auth.data.PSAccountSecurity</class>
+    <class>com.percussion.services.auth.data.PSAuthLoginTx</class>
+    <class>com.percussion.services.auth.data.PSMfaTrustedDevice</class>
     <exclude-unlisted-classes>true</exclude-unlisted-classes>
   </persistence-unit>
 </persistence>

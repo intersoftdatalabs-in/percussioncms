@@ -93,9 +93,24 @@ public interface IPSAuthSecurityDao {
 
   int invalidateUnusedRecoveryCodesByUser(String userName, Date usedAt);
 
+  /**
+   * Resolves the account-security row for {@code userName} case-insensitively (#9728): an SSO
+   * authentication may preserve IdP-supplied user-name casing ({@code Alice}) while an admin
+   * force sign-out bumps the canonical CMS account name ({@code alice}), and {@code
+   * PSX_ACCOUNT_SECURITY} must resolve both to the same row on case-sensitive databases.
+   */
   long findSessionVersion(String userName);
 
+  /** Case-insensitive counterpart of {@link #findSessionVersion} for the bump side (#9728). */
   long incrementSessionVersion(String userName);
+
+  /**
+   * Cancels every {@code PENDING} login transaction (MFA / passkey challenge) recorded for
+   * {@code userName}, matched case-insensitively (#9728), and returns how many were cancelled.
+   * Database failures propagate to the caller: a failed cancellation must never be reported as
+   * success while a pending challenge on another node can still complete.
+   */
+  int cancelPendingLoginTxForUser(String userName);
 
   PSMfaPasskey savePasskey(PSMfaPasskey passkey);
 
