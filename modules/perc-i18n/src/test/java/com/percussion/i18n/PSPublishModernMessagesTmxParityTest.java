@@ -924,7 +924,7 @@ public class PSPublishModernMessagesTmxParityTest {
               Map.entry("es", "Este elemento en cola no se pudo desaprobar"),
               Map.entry("fr", "Cet élément en file d'attente n'a pas pu être désapprouvé"),
               Map.entry("he", "לא ניתן היה לבטל את האישור של פריט זה בתור"),
-              Map.entry("hi", "इस कतारबद्ध आइटम से अनुमोदन नहीं हटाया जा सका"),
+              Map.entry("hi", "इस कतारबद्ध आइटम का अनुमोदन रद्द नहीं किया जा सका"),
               Map.entry("it", "Impossibile annullare l'approvazione di questo elemento in coda"),
               Map.entry("ja-jp", "このキューに入れられたアイテムの承認を取り消せませんでした"),
               Map.entry("lou", "Sa-a queued item could pa été unapproved"),
