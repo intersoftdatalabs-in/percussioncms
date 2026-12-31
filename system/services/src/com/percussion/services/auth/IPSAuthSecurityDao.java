@@ -47,10 +47,18 @@ public interface IPSAuthSecurityDao {
 
   long countUnusedRecoveryCodes(String userName);
 
+  /**
+   * Grouped active-TOTP counts keyed by case-normalized user name ({@code Locale.ROOT}
+   * lower-case, trimmed; #9748). Rows recorded under different casings of the same account
+   * (for example IdP-supplied {@code Alice} versus canonical CMS {@code alice}) are merged
+   * into a single summed count.
+   */
   Map<String, Integer> countActiveTotpByUsers();
 
+  /** Grouped active-passkey counts; same case-normalized keys as {@link #countActiveTotpByUsers()}. */
   Map<String, Integer> countActivePasskeysByUsers();
 
+  /** Grouped unused-recovery-code counts; same case-normalized keys as {@link #countActiveTotpByUsers()}. */
   Map<String, Integer> countUnusedRecoveryCodesByUsers();
 
   PSAuthToken saveToken(PSAuthToken token);
