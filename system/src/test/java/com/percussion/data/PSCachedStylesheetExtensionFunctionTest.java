@@ -96,6 +96,48 @@ public class PSCachedStylesheetExtensionFunctionTest {
     assertEquals(0, listener.numFatalErrors());
   }
 
+  // Regression (#9673): a stylesheet that relatively imports a sibling stylesheet
+  // (<xsl:import href="security.xsl"/>) must compile through PSCachedStylesheet. Before the
+  // PSCatalogResolver fix this recursed to StackOverflowError.
+  @Test
+  void cachedStylesheetResolvesRelativeImportAgainstBase() throws Exception {
+    Path imported = tempDir.resolve("security.xsl");
+    Files.writeString(
+        imported,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            + "<xsl:stylesheet version=\"1.1\""
+            + " xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">"
+            + "<xsl:template name=\"secGreeting\"><xsl:text>imported-ok</xsl:text></xsl:template>"
+            + "</xsl:stylesheet>",
+        StandardCharsets.UTF_8);
+    Path main = tempDir.resolve("main.xsl");
+    Files.writeString(
+        main,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            + "<xsl:stylesheet version=\"1.1\""
+            + " xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">"
+            + "<xsl:import href=\"security.xsl\"/>"
+            + "<xsl:output method=\"text\" omit-xml-declaration=\"yes\" encoding=\"UTF-8\"/>"
+            + "<xsl:template match=\"/\"><xsl:call-template name=\"secGreeting\"/></xsl:template>"
+            + "</xsl:stylesheet>",
+        StandardCharsets.UTF_8);
+
+    PSCachedStylesheet cachedStylesheet = new PSCachedStylesheet(main.toUri().toURL());
+    Templates template = cachedStylesheet.getStylesheetTemplate("UTF-8");
+    Transformer transformer = template.newTransformer();
+    StringWriter out = new StringWriter();
+    transformer.transform(
+        new StreamSource(new StringReader("<Root/>")), new StreamResult(out));
+
+    assertTrue(
+        out.toString().contains("imported-ok"),
+        () -> "unexpected transform output: " + out);
+    PSTransformErrorListener listener =
+        (PSTransformErrorListener) cachedStylesheet.getErrorListener();
+    assertEquals(0, listener.numErrors());
+    assertEquals(0, listener.numFatalErrors());
+  }
+
   @Test
   void stylesheetMergerAppliesImportedExtensionFunction() throws Exception {
     URL stylesheetUrl = writeContentEditStylesheet();
