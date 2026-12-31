@@ -3303,6 +3303,7 @@ function ContentExplorerShellInner({
           message: text,
           httpStatus,
           startIndex: kept?.startIndex ?? pageStart,
+          retryStartIndex: pageStart,
           retained: kept?.results,
         });
       }
@@ -3312,10 +3313,14 @@ function ContentExplorerShellInner({
 
   const handleRetryView = useCallback(() => {
     if (viewRun == null || !selectedViewKey) return;
+    // Retry the offset that actually failed (for example page 1 after a
+    // failed sort / page-size reset), not the offset of retained rows.
     const start =
-      viewRun.kind === "ready" || viewRun.kind === "error"
-        ? (viewRun.startIndex ?? 1)
-        : 1;
+      viewRun.kind === "error" && viewRun.retryStartIndex != null
+        ? viewRun.retryStartIndex
+        : viewRun.kind === "ready" || viewRun.kind === "error"
+          ? (viewRun.startIndex ?? 1)
+          : 1;
     void runSelectedView(
       {
         name: selectedViewKey,

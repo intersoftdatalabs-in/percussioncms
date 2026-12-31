@@ -5531,6 +5531,93 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     });
   });
 
+  it("retries a failed view sort reset from page 1 with the new sort (#9713)", async () => {
+    stubPathFetch();
+    let failSorted = false;
+    const executeView = vi.fn(
+      async (
+        _key: string,
+        req?: {
+          startIndex?: number;
+          maxResults?: number;
+          sortColumn?: string;
+          sortOrder?: string;
+        },
+      ) => {
+        const start = req?.startIndex ?? 1;
+        if (req?.sortColumn && failSorted) {
+          failSorted = false;
+          throw { status: 500, statusText: "Server Error", body: "boom" };
+        }
+        return {
+          children: [
+            {
+              id: String(start),
+              title: `Row ${start}`,
+              folderPath: "/Sites/Demo",
+              type: "page",
+            },
+          ],
+          totalCount: 60,
+          startIndex: start,
+          viewName: "View_All",
+        };
+      },
+    );
+    renderShell(
+      <ContentExplorerShell
+        initialPath="/Sites"
+        loadDisplayFormats={async () => []}
+        loadMenuActions={async () => []}
+        listViews={async () => [
+          {
+            name: "View_All",
+            label: "All Content",
+            parentCategory: 1,
+            standardView: true,
+          },
+        ]}
+        executeView={executeView}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("explorer-views-leaf-View_All")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByTestId("explorer-views-leaf-View_All"));
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-view-results-list")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("explorer-view-results-next"));
+    await waitFor(() => {
+      expect(executeView).toHaveBeenLastCalledWith("View_All", {
+        startIndex: 51,
+        maxResults: 50,
+      });
+    });
+
+    failSorted = true;
+    fireEvent.change(screen.getByTestId("explorer-view-results-sort-column"), {
+      target: { value: "sys_title" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-view-results-error")).toBeInTheDocument();
+    });
+    // Retained rows are from page 2, but Retry must re-issue the failed
+    // page-1 sorted request rather than offset 51 in the new order.
+    fireEvent.click(screen.getByTestId("explorer-view-results-retry"));
+    await waitFor(() => {
+      expect(executeView).toHaveBeenLastCalledWith("View_All", {
+        startIndex: 1,
+        maxResults: 50,
+        sortColumn: "sys_title",
+        sortOrder: "asc",
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-view-open-1")).toBeInTheDocument();
+    });
+  });
+
   it("New Item host opens a content-type picker instead of an error toast (#3513)", async () => {
     stubPathFetch();
     const createItem = vi.fn().mockResolvedValue({

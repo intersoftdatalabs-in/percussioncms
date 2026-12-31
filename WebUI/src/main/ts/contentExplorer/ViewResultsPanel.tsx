@@ -60,6 +60,12 @@ export type ViewRunStatus =
       httpStatus?: number;
       /** Page that stayed visible when a later execute failed. */
       startIndex?: number;
+      /**
+       * 1-based startIndex of the request that failed. Retry re-issues this
+       * offset so a failed sort/page-size reset still retries page 1 with
+       * the new criteria instead of skipping its first page (#9713).
+       */
+      retryStartIndex?: number;
       retained?: ViewExecuteResult;
     };
 
