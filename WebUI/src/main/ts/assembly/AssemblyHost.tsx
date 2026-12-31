@@ -552,6 +552,13 @@ import {
 export interface AssemblyTemplateOption {
   id: number;
   label: string;
+  /**
+   * Menu action name (the template key name, e.g. {@code rffPgGeneric})
+   * when the server sent one (#9661 Codex P2 round 5): persisted-switch
+   * preview resolution matches on this identity before ever falling
+   * back to a display label.
+   */
+  name?: string;
 }
 
 /** Drag payload for reordering a slot relationship on the assembly canvas. */
@@ -916,7 +923,11 @@ export function templateOptionsFromMenus(
       continue;
     }
     seen.add(id);
-    out.push({ id, label: menu.label || menu.name || String(id) });
+    out.push({
+      id,
+      label: menu.label || menu.name || String(id),
+      name: menu.name?.trim() || undefined,
+    });
   }
   return out;
 }
@@ -5123,7 +5134,14 @@ export function AssemblyHost({
     }
     // EditorHost disables its schedule actions while a field save is in
     // flight; the panel buttons follow the same dirty/save guard here.
-    if (savingFields || savingPageOverrides) {
+    // Codex P2 round 5 (#9661): the persisted template-switch lock
+    // participates too, so a schedule dialog cannot open underneath
+    // a switch PUT/refresh either.
+    if (
+      savingFields ||
+      savingPageOverrides ||
+      pageTemplateSwitchLockRef.current
+    ) {
       return;
     }
     const itemId = String(contentId);
@@ -5135,7 +5153,7 @@ export function AssemblyHost({
     setScheduleServerError(null);
     try {
       const dates = await loadScheduleDates(itemId);
-      if (!isCurrentItem()) {
+      if (!isCurrentItem() || pageTemplateSwitchLockRef.current) {
         return;
       }
       setScheduleCurrent({
@@ -5167,8 +5185,9 @@ export function AssemblyHost({
       activeContentIdRef.current === itemId;
     // Codex P2 round 4 (#9369): never save schedule dates underneath a
     // revision write — the schedule save auto-approves server-side and
-    // would race the restore refresh.
-    if (revisionWriteLockRef.current) {
+    // would race the restore refresh. Round 5 (#9661): the persisted
+    // template-switch lock serializes likewise.
+    if (revisionWriteLockRef.current || pageTemplateSwitchLockRef.current) {
       setScheduleServerError(message(EDITOR_MSG.SCHEDULE_FAILED));
       return;
     }
@@ -5209,7 +5228,11 @@ export function AssemblyHost({
     if (contentId == null || !canPublishFromEditor("edit", publishKind)) {
       return;
     }
-    if (savingFields || savingPageOverrides) {
+    if (
+      savingFields ||
+      savingPageOverrides ||
+      pageTemplateSwitchLockRef.current
+    ) {
       return;
     }
     const itemId = String(contentId);
@@ -5221,7 +5244,7 @@ export function AssemblyHost({
     setClearScheduleServerError(null);
     try {
       const dates = await loadScheduleDates(itemId);
-      if (!isCurrentItem()) {
+      if (!isCurrentItem() || pageTemplateSwitchLockRef.current) {
         return;
       }
       setClearScheduleCurrent({
@@ -5252,8 +5275,9 @@ export function AssemblyHost({
       return;
     }
     // Codex P2 round 4 (#9369): see handleSaveSchedule — clear-schedule
-    // is the same server-side approval write and serializes likewise.
-    if (revisionWriteLockRef.current) {
+    // is the same server-side approval write and serializes likewise
+    // (including the #9661 template-switch lock).
+    if (revisionWriteLockRef.current || pageTemplateSwitchLockRef.current) {
       setClearScheduleServerError(message(EDITOR_MSG.CLEAR_SCHEDULE_FAILED));
       return;
     }
@@ -8200,22 +8224,37 @@ export function AssemblyHost({
       if (isStale()) {
         return;
       }
-      // Preview sync: persisted choice ids are GUIDs while the preview
-      // selector speaks numeric menu ids — map by id, then by
-      // label/name, and leave the preview selection untouched when
-      // the new template has no menu counterpart.
-      const numericTarget =
-        parsePositiveInt(targetId) ??
-        templates.find(
-          (option) =>
-            String(option.id) === targetId ||
-            option.label.trim().toLowerCase() ===
-              (
-                pageTemplateChoices.find((row) => row.id === targetId)
-                  ?.name ?? ""
-              ).trim().toLowerCase(),
-        )?.id ??
-        null;
+      // Preview sync by identity (Codex P2 round 5, #9661): persisted
+      // choice ids are GUIDs while the preview selector speaks numeric
+      // menu ids. Resolve exact id, then a unique menu key-name match,
+      // then a unique display-label match — never the first of several
+      // same-label templates (duplicate labels are legal, e.g. copied
+      // templates). Ambiguous or absent counterparts leave the preview
+      // selection untouched instead of showing the wrong template.
+      const numericTarget = ((): number | null => {
+        const byId = templates.find((option) => String(option.id) === targetId);
+        if (byId) {
+          return byId.id;
+        }
+        const wanted = (
+          pageTemplateChoices.find((row) => row.id === targetId)?.name ?? ""
+        )
+          .trim()
+          .toLowerCase();
+        if (!wanted) {
+          return null;
+        }
+        const byName = templates.filter(
+          (option) => (option.name ?? "").trim().toLowerCase() === wanted,
+        );
+        if (byName.length === 1) {
+          return byName[0].id;
+        }
+        const byLabel = templates.filter(
+          (option) => option.label.trim().toLowerCase() === wanted,
+        );
+        return byLabel.length === 1 ? byLabel[0].id : null;
+      })();
       const previousTemplateId = templateIdRef.current;
       const numericChanged =
         numericTarget != null && numericTarget !== previousTemplateId;

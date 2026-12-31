@@ -876,6 +876,178 @@ describe("AssemblyHost persisted page-template switching (#9661)", () => {
     expect(changePersistedPageTemplate).toHaveBeenCalledWith("42", "9");
   });
 
+  it("never resolves the preview template by a duplicated label (Codex P2 round 5)", async () => {
+    const fetchPreview = vi.fn().mockResolvedValue({
+      previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+      contentId: 42,
+      templateId: 7,
+      revision: 1,
+    });
+    const changePersistedPageTemplate = vi.fn().mockResolvedValue(undefined);
+    let loadCount = 0;
+    const loadFields = vi.fn(async (id: string) => {
+      loadCount += 1;
+      return {
+        ...pageFields,
+        contentId: id,
+        fields: [
+          { name: "displaytitle", value: "Welcome" },
+          { name: "templateid", value: loadCount > 1 ? "guid-7" : "guid-9" },
+        ],
+      };
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        fetchPreview,
+        loadFields,
+        changePersistedPageTemplate,
+        loadTemplates: vi.fn().mockResolvedValue([
+          {
+            name: "rffPgLanding",
+            label: "Generic Page",
+            url: "../assembler/render?sys_template=9",
+            sortRank: 0,
+            menuType: "MENUITEM",
+          },
+          {
+            name: "rffPgGeneric",
+            label: "Generic Page",
+            url: "../assembler/render?sys_template=7",
+            sortRank: 1,
+            menuType: "MENUITEM",
+          },
+        ]),
+        loadPersistedPageTemplates: vi.fn().mockResolvedValue([
+          { id: "guid-9", name: "Generic Page" },
+          { id: "guid-7", name: "Generic Page" },
+        ]),
+        loadPageTemplateRegionNames: vi
+          .fn()
+          .mockResolvedValue(["Header", "Main", "Sidebar"]),
+      }),
+    );
+    await awaitHost();
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "assembly-page-template-switch-confirm",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/Page template saved/);
+    });
+    expect(changePersistedPageTemplate).toHaveBeenCalledWith("42", "guid-7");
+    // Ambiguous label: the preview selection is left untouched
+    // instead of jumping to the first same-label template (9).
+    expect(
+      (
+        screen.getByTestId(
+          "assembly-template-select",
+        ) as HTMLSelectElement
+      ).value,
+    ).toBe("7");
+    expect(fetchPreview).not.toHaveBeenCalledWith(42, 9);
+  });
+
+  it("suppresses a schedule dialog that finishes loading during a template switch (Codex P2 round 5)", async () => {
+    const scheduleReleases: Array<() => void> = [];
+    const loadScheduleDates = vi.fn().mockImplementation(
+      () =>
+        new Promise<{ itemId: string; startDate: string; endDate: string; comments: string }>(
+          (resolve) => {
+            scheduleReleases.push(() =>
+              resolve({
+                itemId: "42",
+                startDate: "09/18/2026 09:00 am",
+                endDate: "",
+                comments: "",
+              }),
+            );
+          },
+        ),
+    );
+    const saveScheduleDates = vi.fn().mockResolvedValue(undefined);
+    let releaseChange: ((value: void) => void) | null = null;
+    const changeGate = new Promise<void>((resolve) => {
+      releaseChange = resolve;
+    });
+    const changePersistedPageTemplate = vi
+      .fn()
+      .mockImplementation(() => changeGate);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadScheduleDates,
+        saveScheduleDates,
+        changePersistedPageTemplate,
+      }),
+    );
+    await awaitHost();
+
+    // Open the scheduled-transitions panel, then start (but not
+    // finish) the Set dialog's date load.
+    fireEvent.click(
+      screen.getByTestId("assembly-scheduled-transitions-toggle"),
+    );
+    await waitFor(() => {
+      expect(scheduleReleases.length).toBeGreaterThanOrEqual(1);
+    });
+    scheduleReleases[0]?.();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-scheduled-transitions-set"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("editor-scheduled-transitions-set"));
+    await waitFor(() => {
+      expect(scheduleReleases.length).toBeGreaterThanOrEqual(2);
+    });
+
+    // Start the template switch and hold its PUT in flight.
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+    await waitFor(() => {
+      expect(changePersistedPageTemplate).toHaveBeenCalledTimes(1);
+    });
+
+    // The pending schedule load lands during the switch: its dialog
+    // must not appear above the switch or permit a concurrent save.
+    scheduleReleases[1]?.();
+    await flushAsync();
+    await flushAsync();
+    expect(screen.queryByTestId("explorer-schedule-dialog")).toBeNull();
+    expect(saveScheduleDates).not.toHaveBeenCalled();
+
+    releaseChange?.();
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/Page template saved/);
+    });
+    expect(saveScheduleDates).not.toHaveBeenCalled();
+  });
+
   it("drops a late switch completion after navigating to another item", async () => {
     let releaseChange: ((value: void) => void) | null = null;
     const changeGate = new Promise<void>((resolve) => {
