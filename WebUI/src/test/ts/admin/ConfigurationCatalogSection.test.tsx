@@ -5246,6 +5246,116 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
   });
 
+  it("prunes cleared pending keys present in a filtered reload but keeps filtered-out keys (#9733)", async () => {
+    const pendingPort = { ...PORT, pendingRestart: true };
+    const pendingSibling = { ...CONSOLE_COLUMNS, pendingRestart: true };
+    const pendingOther = { ...PORT, key: "requestTimeMax", pendingRestart: true };
+    const clearedSibling = { ...CONSOLE_COLUMNS, pendingRestart: false };
+    mockedList
+      .mockResolvedValueOnce([pendingPort, pendingSibling, pendingOther])
+      .mockResolvedValueOnce([pendingPort, clearedSibling]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain(
+      "consoleColumns",
+    );
+    expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain(
+      "requestTimeMax",
+    );
+
+    // Filtered (Modified-only) reload: the sibling row is present and its authoritative
+    // pendingRestart flag has cleared, so it leaves the banner; requestTimeMax is
+    // filtered out of the response entirely, so its banner entry is retained (#9482).
+    fireEvent.click(screen.getByTestId("config-modified-only"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(expect.objectContaining({ modifiedOnly: true })),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("config-pending-restart-banner").textContent).not.toContain(
+        "consoleColumns",
+      ),
+    );
+    expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain("bindPort");
+    expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain(
+      "requestTimeMax",
+    );
+  });
+
+  it("file-wide rollback under an active filter reconciles filtered-out sibling banner keys (#9733)", async () => {
+    const siblingPending = {
+      ...CONSOLE_COLUMNS,
+      currentValue: "115",
+      modifiedFromDefault: true,
+      pendingRestart: true,
+    };
+    const portPending = { ...PORT, pendingRestart: true };
+    const portRestored = { ...PORT, currentValue: "9992", pendingRestart: true };
+    mockedList
+      .mockResolvedValueOnce([portPending, siblingPending])
+      .mockResolvedValueOnce([portPending, siblingPending])
+      .mockResolvedValue([portRestored]);
+    mockedGet.mockResolvedValue(portPending);
+    mockedRollback.mockResolvedValue(portRestored);
+    // The restored sibling is no longer durable-pending.
+    mockedPendingRestarts.mockResolvedValue([]);
+    mockedRollbackDiff.mockResolvedValue({
+      key: "bindPort",
+      sourceFile: "server.properties",
+      backupId: ROLLBACK_DIFF_BACKUP_ID,
+      timestamp: "2026-01-01T00:00:00Z",
+      changedCount: 2,
+      siblingChangedCount: 1,
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "8080",
+          backupValue: "9992",
+          secret: false,
+          restartRequired: true,
+        },
+        {
+          key: "consoleColumns",
+          sourceFile: "server.properties",
+          currentValue: "115",
+          backupValue: "110",
+          secret: false,
+          restartRequired: false,
+        },
+      ],
+    });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-consoleColumns");
+    expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain(
+      "consoleColumns",
+    );
+
+    // Activate Modified-only so the post-rollback reload runs filtered.
+    fireEvent.click(screen.getByTestId("config-modified-only"));
+    await waitFor(() =>
+      expect(mockedList).toHaveBeenLastCalledWith(expect.objectContaining({ modifiedOnly: true })),
+    );
+
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-rollback-button"));
+    await confirmRollbackDialog();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
+    );
+    // The sibling is absent from the filtered reload, so its banner key is settled
+    // against the durable pending-restart list and pruned; bindPort stays pending.
+    expect(mockedPendingRestarts).toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.getByTestId("config-pending-restart-banner").textContent).not.toContain(
+        "consoleColumns",
+      ),
+    );
+    expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain("bindPort");
+    expect(mockedList).toHaveBeenLastCalledWith(expect.objectContaining({ modifiedOnly: true }));
+  });
+
   // #9483: schema-driven multi-token / chip editor for list keys.
   const ALLOWED_ORIGINS_LIST = {
     key: "allowedOrigins",
