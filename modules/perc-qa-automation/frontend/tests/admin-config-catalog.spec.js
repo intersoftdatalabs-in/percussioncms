@@ -3722,11 +3722,13 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(table).toBeVisible({ timeout: 20_000 });
     expect(await table.evaluate((el) => el.tagName)).toBe("TABLE");
     const headers = table.getByRole("columnheader");
-    await expect(headers).toHaveCount(8);
-    await expect(headers.nth(0)).toContainText("Key");
-    await expect(headers.nth(1)).toContainText("Current value");
-    await expect(headers.nth(5)).toContainText("Visibility");
-    await expect(headers.nth(7)).toContainText("Modified");
+    // #9655: the bulk-reset selection column leads the table with the select-all checkbox.
+    await expect(headers).toHaveCount(9);
+    await expect(headers.nth(0).getByTestId("config-select-all")).toBeVisible();
+    await expect(headers.nth(1)).toContainText("Key");
+    await expect(headers.nth(2)).toContainText("Current value");
+    await expect(headers.nth(6)).toContainText("Visibility");
+    await expect(headers.nth(8)).toContainText("Modified");
     await expect(page.getByTestId("config-visibility-bindPort")).toContainText("Admin");
     await expect(page.getByTestId("config-visibility-consoleColumns")).toContainText(
       "Developer",
