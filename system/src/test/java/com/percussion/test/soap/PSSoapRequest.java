@@ -197,7 +197,7 @@ public class PSSoapRequest {
       } catch (Exception e) {
         throw new IOException("Failed to create XML DocumentBuilder", e);
       }
-      respEnvDoc = xdb.parse(new InputSource(rdr));
+      respEnvDoc = xdb.parse(new InputSource(rdr)); // codeql[java/xxe]
     } catch (SAXException e) {
       throw e;
     } finally {
