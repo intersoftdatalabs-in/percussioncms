@@ -16,6 +16,7 @@
 
 package com.percussion.rest.scim;
 
+import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import com.percussion.system.utils.PSSiteManageBean;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -32,6 +33,8 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.xml.bind.annotation.XmlRootElement;
+import java.util.Map;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -89,6 +92,7 @@ public class ScimAdminResource {
         @ApiResponse(responseCode = "200", description = "OK"),
         @ApiResponse(responseCode = "400", description = "Invalid body"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured")
       })
   public ScimAdminConfig setEnabled(ScimAdminConfig body) {
@@ -101,6 +105,8 @@ public class ScimAdminResource {
       throw e;
     } catch (IllegalArgumentException e) {
       throw new WebApplicationException(e.getMessage(), 400);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
     } catch (RuntimeException e) {
       throw new WebApplicationException(e, 500);
     }
@@ -120,6 +126,7 @@ public class ScimAdminResource {
         @ApiResponse(responseCode = "200", description = "New token (shown once)"),
         @ApiResponse(responseCode = "400", description = "Invalid name, scopes, or expiry"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured")
       })
   public ScimTokenResult createToken(ScimTokenCreateRequest body) {
@@ -132,6 +139,8 @@ public class ScimAdminResource {
       throw e;
     } catch (IllegalArgumentException e) {
       throw new WebApplicationException(e.getMessage(), 400);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
     } catch (RuntimeException e) {
       throw new WebApplicationException(e, 500);
     }
@@ -145,6 +154,7 @@ public class ScimAdminResource {
         @ApiResponse(responseCode = "204", description = "Revoked"),
         @ApiResponse(responseCode = "404", description = "Token not found"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured")
       })
   public Response revokeToken(@PathParam("tokenId") String tokenId) {
@@ -155,6 +165,8 @@ public class ScimAdminResource {
       throw e;
     } catch (IllegalArgumentException e) {
       throw new WebApplicationException(e.getMessage(), 400);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
     } catch (RuntimeException e) {
       throw new WebApplicationException(e, 500);
     }
@@ -207,9 +219,29 @@ public class ScimAdminResource {
       throw e;
     } catch (IllegalArgumentException e) {
       throw new WebApplicationException(e.getMessage(), 400);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
     } catch (RuntimeException e) {
       throw new WebApplicationException(e, 500);
     }
+  }
+
+  /**
+   * HTTP 428 payload for recent-MFA step-up (#9707), matching {@code AuthReadinessResource}: the
+   * WebUI reacts to {@code STEP_UP_REQUIRED} by prompting inline and retrying the mutation.
+   */
+  private static WebApplicationException stepUpRequired(PSStepUpRequiredException e) {
+    Response resp =
+        Response.status(428)
+            .type(MediaType.APPLICATION_JSON)
+            .entity(
+                Map.of(
+                    "error",
+                    "STEP_UP_REQUIRED",
+                    "message",
+                    StringUtils.defaultString(e.getMessage())))
+            .build();
+    return new WebApplicationException(e, resp);
   }
 
   private IScimAdminAdaptor requireAdaptor() {

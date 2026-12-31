@@ -36,6 +36,7 @@ import com.percussion.rest.sso.SsoRoleSyncMode;
 import com.percussion.rest.sso.SsoProviderType;
 import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
 import com.percussion.services.audit.PSSystemAuditLogger;
+import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.security.PSEncryptor;
 import com.percussion.security.PSEncryptionException;
@@ -44,6 +45,7 @@ import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
+import jakarta.servlet.http.HttpSession;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.beans.PropertyChangeEvent;
@@ -96,7 +98,9 @@ import tools.jackson.databind.node.ObjectNode;
  * with {@link PSEncryptor} (AES, key under {@code rxconfig/secure}) before they reach the
  * registry file, are never returned by the REST DTOs, and a failure to encrypt aborts the save
  * instead of falling back to plaintext. Writes are atomic (temp file + move); corrupted registries
- * read as empty (logged); every method requires the Admin role (403 otherwise).
+ * read as empty (logged); every method requires the Admin role (403 otherwise), and the high-risk
+ * mutations ({@code saveConfig}, {@code deleteConfig}, {@code importSamlMetadata}) additionally
+ * require recent MFA step-up when the acting admin has an enrolled factor (#9707).
  */
 @PSSiteManageBean
 @Lazy
@@ -247,6 +251,28 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   /** Injected by Spring in production; unused when {@link #adminChecker} is overridden in tests. */
   @Autowired(required = false)
   private IPSUserService userService;
+
+  /**
+   * MFA service for recent-step-up enforcement on high-risk IdP mutations (#9707). Optional so
+   * isolated unit contexts without the MFA bean still load, matching {@code AuthProfileAdaptor};
+   * production Spring wiring supplies the bean.
+   */
+  @Autowired(required = false)
+  private IPSMfaService mfaService;
+
+  /** Current-session seam for step-up checks; defaults to the request-bound session. */
+  Supplier<HttpSession> sessionSupplier = AuthMfaAdaptor::resolveCurrentSession;
+
+  @Autowired(required = false)
+  public void setMfaService(IPSMfaService mfaService) {
+    this.mfaService = mfaService;
+  }
+
+  /** Package-visible seam for isolated unit tests. */
+  void setSessionSupplier(Supplier<HttpSession> sessionSupplier) {
+    this.sessionSupplier =
+        sessionSupplier != null ? sessionSupplier : AuthMfaAdaptor::resolveCurrentSession;
+  }
 
   private static final AtomicBoolean ROTATION_LISTENER_REGISTERED = new AtomicBoolean(false);
 
@@ -579,6 +605,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   @Override
   public SsoIdpConfig saveConfig(String id, SsoIdpConfig body) {
     requireAdmin(ADMIN_REQUIRED_WRITE);
+    requireStepUpIfEnrolled();
     String key = normalizeId(id);
     if (body == null) {
       throw new IllegalArgumentException("body is required");
@@ -1064,6 +1091,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   @Override
   public void deleteConfig(String id) {
     requireAdmin(ADMIN_REQUIRED_DELETE);
+    requireStepUpIfEnrolled();
     String key = normalizeId(id);
     synchronized (registryLock) {
       Map<String, StoredIdp> registry = readRegistryStrict();
@@ -2297,6 +2325,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   @Override
   public SsoIdpConfig importSamlMetadata(String id, String metadataXml) {
     requireAdmin(ADMIN_REQUIRED_WRITE);
+    requireStepUpIfEnrolled();
     String key = normalizeId(id);
     SamlIdpMetadataParser.ParsedMetadata parsed = SamlIdpMetadataParser.parse(metadataXml);
     synchronized (registryLock) {
@@ -4065,6 +4094,20 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       log.debug("Unable to resolve Rx dir for SSO IdP registry: {}", e.getMessage());
       return null;
     }
+  }
+
+  /**
+   * Recent-MFA step-up for high-risk IdP mutations (#9707): when the acting admin has an enrolled
+   * MFA factor, {@link IPSMfaService#requireStepUpIfEnrolled} throws {@code
+   * PSStepUpRequiredException} (mapped to HTTP 428 by the REST resource) until the admin
+   * re-verifies in this session; unenrolled admins pass through. A missing MFA service (isolated
+   * unit contexts) skips the check, matching {@code AuthProfileAdaptor}.
+   */
+  private void requireStepUpIfEnrolled() {
+    if (mfaService == null) {
+      return;
+    }
+    mfaService.requireStepUpIfEnrolled(resolveActor(), sessionSupplier.get());
   }
 
   private void requireAdmin(String message) {

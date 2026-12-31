@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SsoIdpSection } from "../../../main/ts/admin/sso/SsoIdpSection";
 import * as api from "../../../main/ts/api/sso/ssoIdpApi";
 import { SsoIdpForbiddenError } from "../../../main/ts/api/sso/ssoIdpApi";
+import * as mfaApi from "../../../main/ts/api/auth/authMfaApi";
 import type { SsoIdpConfig } from "../../../main/ts/api/sso/types";
 
 vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
@@ -45,6 +46,41 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
     importSsoIdpConfigBundle: vi.fn(),
   };
 });
+
+vi.mock("../../../main/ts/api/auth/authMfaApi", async () => {
+  const actual = await vi.importActual<typeof import("../../../main/ts/api/auth/authMfaApi")>(
+    "../../../main/ts/api/auth/authMfaApi",
+  );
+  return {
+    ...actual,
+    verifyMfaStepUp: vi.fn(),
+  };
+});
+
+/** HTTP 428 body the REST layer returns when recent-MFA step-up is required (#9707). */
+function stepUpRequiredBody(): unknown {
+  return {
+    status: 428,
+    statusText: "Precondition Required",
+    body: { error: "STEP_UP_REQUIRED", message: "Recent MFA verification is required" },
+  };
+}
+
+function mockStepUpVerified(): void {
+  vi.mocked(mfaApi.verifyMfaStepUp).mockResolvedValue({
+    verified: true,
+    expiresAtEpochMs: 1795065000000,
+    message: "Step-up verification succeeded.",
+  });
+}
+
+/** Submits a TOTP code through the inline step-up prompt rendered by a section. */
+async function submitStepUpCode(testIdPrefix: string): Promise<void> {
+  fireEvent.change(await screen.findByTestId(`${testIdPrefix}-input`), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByTestId(`${testIdPrefix}-submit`));
+}
 
 function sampleConfig(): SsoIdpConfig {
   return {
@@ -3183,6 +3219,95 @@ describe("SsoIdpSection", () => {
 
     expect((await screen.findByTestId("sso-idp-bundle-error")).textContent).toContain("JSON");
     expect(api.importSsoIdpConfigBundle).not.toHaveBeenCalled();
+  });
+
+  it("prompts for step-up on HTTP 428 and retries saving the provider (#9707)", async () => {
+    vi.mocked(api.saveSsoIdpConfig).mockRejectedValueOnce(stepUpRequiredBody());
+    mockStepUpVerified();
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "azure" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://login.microsoftonline.com/tenant" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "cms-web" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-secret"), {
+      target: { value: "top-secret-value" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-mapping-claim-0"), {
+      target: { value: "groups" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-mapping-role-0"), {
+      target: { value: "Editor" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await submitStepUpCode("sso-idp-stepup");
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(2));
+    expect(mfaApi.verifyMfaStepUp).toHaveBeenCalledWith("123456", false);
+    // The retry closes the editor and reloads with the saved notice.
+    await waitFor(() => expect(screen.queryByTestId("sso-idp-form")).toBeNull());
+    expect(screen.getByTestId("sso-idp-notice").textContent).toContain("saved");
+  });
+
+  it("prompts for step-up on HTTP 428 and retries deleting the provider (#9707)", async () => {
+    vi.mocked(api.deleteSsoIdpConfig)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue(undefined);
+    mockStepUpVerified();
+    render(<SsoIdpSection />);
+
+    fireEvent.click(await screen.findByTestId("sso-idp-delete-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-delete-confirm-okta"));
+
+    await submitStepUpCode("sso-idp-stepup");
+
+    await waitFor(() => expect(api.deleteSsoIdpConfig).toHaveBeenCalledTimes(2));
+    expect(api.deleteSsoIdpConfig).toHaveBeenLastCalledWith("okta");
+    expect((await screen.findByTestId("sso-idp-notice")).textContent).toContain("deleted");
+  });
+
+  it("prompts for step-up on HTTP 428 and retries the metadata import (#9707)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
+    const imported: SsoIdpConfig = {
+      ...sampleSamlConfig(),
+      entityId: "https://idp2.example.com/saml",
+      ssoServiceUrl: "https://idp2.example.com/saml/sso",
+      sloServiceUrl: "https://idp2.example.com/saml/slo",
+      idpCertificate: "MIICertImported",
+      idpCertificates: [],
+    };
+    vi.mocked(api.importSamlMetadata)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue(imported);
+    mockStepUpVerified();
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-xml"), {
+      target: { value: "<md:EntityDescriptor/>" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-metadata-import-btn"));
+
+    await submitStepUpCode("sso-idp-stepup");
+
+    await waitFor(() => expect(api.importSamlMetadata).toHaveBeenCalledTimes(2));
+    expect(api.importSamlMetadata).toHaveBeenLastCalledWith(
+      "adfs",
+      "<md:EntityDescriptor/>",
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("sso-idp-entity-id") as HTMLInputElement).value,
+      ).toBe("https://idp2.example.com/saml"),
+    );
+    expect(screen.getByTestId("sso-idp-notice").textContent).toMatch(/imported/i);
   });
 
   it("hides the apply button when the preview reports validation errors (#9568)", async () => {

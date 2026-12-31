@@ -370,6 +370,69 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test("enable toggle prompts for step-up on HTTP 428 and retries (#9707)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await expect(page.getByTestId("scim-token-status")).toBeVisible({
+      timeout: 15_000,
+    });
+    const enabled = page.getByTestId("scim-enabled");
+    const wasChecked = await enabled.isChecked();
+
+    // Simulate the enrolled-admin server response (#9707): the first config PUT answers
+    // HTTP 428 STEP_UP_REQUIRED, the step-up verify call succeeds, and the UI retry goes
+    // to the real server. The QA admin itself is not MFA-enrolled, so the server would
+    // not 428 on its own (same interception pattern as admin-auth-readiness.spec.js).
+    let stepUpAnswered = false;
+    await page.route("**/services/scim/admin/config", async (route) => {
+      if (route.request().method() === "PUT" && !stepUpAnswered) {
+        stepUpAnswered = true;
+        return route.fulfill({
+          status: 428,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "STEP_UP_REQUIRED",
+            message: "Recent MFA verification is required",
+          }),
+        });
+      }
+      return route.continue();
+    });
+    await page.route("**/services/auth/mfa/step-up", async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          verified: true,
+          expiresAtEpochMs: Date.now() + 300_000,
+          message: "Step-up verification succeeded.",
+        }),
+      });
+    });
+
+    await enabled.click();
+    await page.getByTestId("scim-save-enabled").click();
+
+    // The paused mutation prompts inline instead of surfacing a generic error.
+    await expect(page.getByTestId("scim-stepup-input")).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.getByTestId("scim-stepup-input").fill("123456");
+    await page.getByTestId("scim-stepup-submit").click();
+
+    // After verification the save is retried against the real server and lands.
+    await expect(page.getByTestId("scim-notice")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("scim-stepup-input")).toHaveCount(0);
+    expect(await enabled.isChecked()).toBe(!wasChecked);
+
+    // Restore the original state for the shared QA cell (route now passes through).
+    await enabled.click();
+    await page.getByTestId("scim-save-enabled").click();
+    await expect(page.getByTestId("scim-notice")).toBeVisible({ timeout: 15_000 });
+    expect(await enabled.isChecked()).toBe(wasChecked);
+  });
+
   test("enable toggle saves and reports the saved notice", async ({ page }) => {
     await openSsoTab(page);
 

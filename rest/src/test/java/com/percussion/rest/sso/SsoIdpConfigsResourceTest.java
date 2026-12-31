@@ -29,6 +29,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.percussion.rest.JacksonContextResolver;
+import com.percussion.services.auth.mfa.PSStepUpRequiredException;
+import java.util.Map;
 import tools.jackson.databind.ObjectMapper;
 import jakarta.ws.rs.WebApplicationException;
 import java.util.List;
@@ -129,6 +131,42 @@ public class SsoIdpConfigsResourceTest {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.saveConfig("okta", config("okta")));
     assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void saveConfigStepUpRequiredIs428() {
+    when(adaptor.saveConfig(eq("okta"), any()))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.saveConfig("okta", config("okta")));
+    assertEquals(428, ex.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) ex.getResponse().getEntity()).get("error"));
+  }
+
+  @Test
+  public void deleteConfigStepUpRequiredIs428() {
+    doThrow(new PSStepUpRequiredException("Recent MFA verification is required"))
+        .when(adaptor)
+        .deleteConfig("okta");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.deleteConfig("okta"));
+    assertEquals(428, ex.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) ex.getResponse().getEntity()).get("error"));
+  }
+
+  @Test
+  public void importSamlMetadataStepUpRequiredIs428() {
+    SsoSamlMetadataImportRequest body = new SsoSamlMetadataImportRequest();
+    body.setMetadataXml("<md:EntityDescriptor/>");
+    when(adaptor.importSamlMetadata(eq("adfs"), eq("<md:EntityDescriptor/>")))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.importSamlMetadata("adfs", body));
+    assertEquals(428, ex.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) ex.getResponse().getEntity()).get("error"));
   }
 
   @Test

@@ -176,6 +176,8 @@ Organizations can let users skip the two-step challenge on a device they trust, 
 
 When a signed-in user already has an enrolled MFA factor, sensitive actions (changing a verified email address, disabling TOTP, registering or deleting a passkey, regenerating recovery codes, or revoking trusted devices) require a recent MFA verification within `auth.mfa.stepUpWindowMinutes`. Renaming a passkey label only does not require step-up. If step-up assurance has expired, REST returns HTTP `428` (`STEP_UP_REQUIRED`), prompting the user inline to verify with a passkey, TOTP code, or recovery code before automatically retrying the action.
 
+The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), and enabling or disabling SCIM provisioning or creating/revoking a SCIM bearer token (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline, then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked.
+
 ## Profile MFA REST API (`/services/auth/mfa/*`)
 
 Authenticated users query and manage TOTP, passkeys, and recovery codes through:
@@ -849,7 +851,9 @@ Admin-only JSON endpoints: `GET` list/get one (secrets redacted, `…Configured`
 `POST /{id}/test` for the local configuration test, `POST /{id}/claim-mapping/preview` for the
 read-only claim-mapping dry-run preview described above, and `POST /{id}/test?live=true` to also
 run the SSRF-safe live IdP reachability probe described above (the result's `live` flag marks
-live-mode outcomes). OIDC providers also expose `GET /{id}/jwks` (cached JWKS diagnostics: key
+live-mode outcomes). Saving, deleting, and metadata import (`PUT`/`DELETE /{id}`,
+`POST /{id}/metadata/import`) additionally require recent step-up MFA when the acting
+administrator has an enrolled factor (HTTP `428`; see **Step-up authentication** above). OIDC providers also expose `GET /{id}/jwks` (cached JWKS diagnostics: key
 ids, last fetch time, next refresh time, last fetch/signature error; reads the in-memory cache
 only and never contacts the IdP) and `POST /{id}/jwks/refresh` (SSRF-safe manual refresh against
 the stored provider's validated JWKS URI). OIDC providers also expose
@@ -1582,7 +1586,9 @@ expiresInDays?}`; plaintext returned once), `DELETE /services/scim/admin/tokens/
 user name SCIM has marked `active=false`; body `{users: [{userName}], count}`), and
 `DELETE /services/scim/admin/deactivated-users/{userName}` (clear/reactivate one entry, case
 insensitive; returns `204`, `404` when the user has no deactivation record, `403` for
-non-Admins). Clearing only removes the deactivation record — the CMS user account is not
+non-Admins). Enabling/disabling provisioning and creating/revoking tokens additionally require
+recent step-up MFA when the acting administrator has an enrolled factor (HTTP `428`; the
+SCIM Provisioning panel prompts inline and retries). Clearing only removes the deactivation record — the CMS user account is not
 modified — so an administrator can reactivate a user whose account was restored locally (for
 example after an IdP migration) and the user will be reported `active: true` again by SCIM. Each
 cleared entry writes a `SCIM-3104` audit event (`USER_UPDATE`) naming the acting administrator.

@@ -16,6 +16,7 @@
 
 package com.percussion.rest.sso;
 
+import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import com.percussion.system.utils.PSSiteManageBean;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
@@ -37,6 +38,8 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.List;
+import java.util.Map;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -148,6 +151,7 @@ public class SsoIdpConfigsResource {
             content = @Content(schema = @Schema(implementation = SsoIdpConfig.class))),
         @ApiResponse(responseCode = "400", description = "Invalid id or configuration"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
@@ -174,6 +178,7 @@ public class SsoIdpConfigsResource {
         @ApiResponse(responseCode = "400", description = "Invalid provider id"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
@@ -450,6 +455,7 @@ public class SsoIdpConfigsResource {
         @ApiResponse(responseCode = "400", description = "Invalid metadata XML or provider type"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
@@ -678,6 +684,9 @@ public class SsoIdpConfigsResource {
    * WebApplicationException}s from the adaptor when applicable.
    */
   static WebApplicationException mapWriteFailure(RuntimeException e) {
+    if (e instanceof PSStepUpRequiredException stepUp) {
+      return stepUpRequired(stepUp);
+    }
     if (e instanceof WebApplicationException wae) {
       return wae;
     }
@@ -685,6 +694,24 @@ public class SsoIdpConfigsResource {
       return new WebApplicationException(e.getMessage(), 400);
     }
     return new WebApplicationException(e, 500);
+  }
+
+  /**
+   * HTTP 428 payload for recent-MFA step-up (#9707), matching {@code AuthReadinessResource}: the
+   * WebUI reacts to {@code STEP_UP_REQUIRED} by prompting inline and retrying the mutation.
+   */
+  private static WebApplicationException stepUpRequired(PSStepUpRequiredException e) {
+    Response resp =
+        Response.status(428)
+            .type(MediaType.APPLICATION_JSON)
+            .entity(
+                Map.of(
+                    "error",
+                    "STEP_UP_REQUIRED",
+                    "message",
+                    StringUtils.defaultString(e.getMessage())))
+            .build();
+    return new WebApplicationException(e, resp);
   }
 
   private ISsoIdpConfigAdaptor requireAdaptor() {

@@ -22,9 +22,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.util.List;
+import java.util.Map;
+import org.mockito.Mockito;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -65,6 +68,44 @@ public class ScimAdminResourceTest {
 
     assertEquals(expected, actual);
     verify(adaptor).createToken(request);
+  }
+
+  @Test
+  public void setEnabledStepUpRequiredIs428() {
+    Mockito.when(adaptor.setEnabled(true))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+    ScimAdminConfig body = new ScimAdminConfig();
+    body.setEnabled(true);
+
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.setEnabled(body));
+    assertEquals(428, thrown.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) thrown.getResponse().getEntity()).get("error"));
+  }
+
+  @Test
+  public void createTokenStepUpRequiredIs428() {
+    ScimTokenCreateRequest request =
+        new ScimTokenCreateRequest("Okta", List.of("users:read"), null);
+    when(adaptor.createToken(request))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.createToken(request));
+    assertEquals(428, thrown.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) thrown.getResponse().getEntity()).get("error"));
+  }
+
+  @Test
+  public void revokeTokenStepUpRequiredIs428() {
+    Mockito.doThrow(new PSStepUpRequiredException("Recent MFA verification is required"))
+        .when(adaptor)
+        .revokeToken("tok-id");
+
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.revokeToken("tok-id"));
+    assertEquals(428, thrown.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) thrown.getResponse().getEntity()).get("error"));
   }
 
   @Test

@@ -52,6 +52,7 @@ const SPJWKS_PROVIDER_ID = `qa-sso-spjwks-${Date.now() + 11}`;
 // Display-order providers (#9567): ids chosen so plain ID order is the opposite of the
 // configured display order (z-id carries the smaller order and must render first).
 const ORDER_FIRST_ID = `qa-sso-order-z-${Date.now() + 12}`;
+const STEPUP_PROVIDER_ID = `qa-sso-stepup-${Date.now() + 13}`;
 const ORDER_SECOND_ID = `qa-sso-order-a-${Date.now() + 13}`;
 const BUNDLE_PROVIDER_ID = `qa-sso-bundle-${Date.now() + 12}`;
 const BUNDLE_SECRET = "qa-sso-bundle-secret-must-not-export";
@@ -189,6 +190,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       ORDER_FIRST_ID,
       ORDER_SECOND_ID,
       BUNDLE_PROVIDER_ID,
+      STEPUP_PROVIDER_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
@@ -1351,5 +1353,67 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await page.getByTestId(`sso-idp-delete-${BUNDLE_PROVIDER_ID}`).click();
     await page.getByTestId(`sso-idp-delete-confirm-${BUNDLE_PROVIDER_ID}`).click();
     await expect(row).toHaveCount(0, { timeout: 20_000 });
+  });
+
+  test("delete prompts for step-up on HTTP 428 and retries (#9707)", async ({ page }) => {
+    await openSsoTab(page);
+
+    // Create the provider through the UI (interception not yet registered).
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-id").fill(STEPUP_PROVIDER_ID);
+    await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
+    await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
+    await page.getByTestId("sso-idp-client-secret").fill(CLIENT_SECRET);
+    await page.getByTestId("sso-idp-mapping-claim-0").fill("groups");
+    await page.getByTestId("sso-idp-mapping-role-0").fill("Editor");
+    await page.getByTestId("sso-idp-save").click();
+    const row = page.getByTestId(`sso-idp-row-${STEPUP_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Simulate the enrolled-admin server response (#9707): the first DELETE answers
+    // HTTP 428 STEP_UP_REQUIRED, the step-up verify call succeeds, and the UI retry
+    // goes to the real server. The QA admin itself is not MFA-enrolled, so the server
+    // would not 428 on its own (same interception pattern as
+    // admin-auth-readiness.spec.js).
+    let stepUpAnswered = false;
+    await page.route("**/services/sso/idp-configs/**", async (route) => {
+      if (route.request().method() === "DELETE" && !stepUpAnswered) {
+        stepUpAnswered = true;
+        return route.fulfill({
+          status: 428,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "STEP_UP_REQUIRED",
+            message: "Recent MFA verification is required",
+          }),
+        });
+      }
+      return route.continue();
+    });
+    await page.route("**/services/auth/mfa/step-up", async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          verified: true,
+          expiresAtEpochMs: Date.now() + 300_000,
+          message: "Step-up verification succeeded.",
+        }),
+      });
+    });
+
+    await page.getByTestId(`sso-idp-delete-${STEPUP_PROVIDER_ID}`).click();
+    await page.getByTestId(`sso-idp-delete-confirm-${STEPUP_PROVIDER_ID}`).click();
+
+    // The paused delete prompts inline instead of surfacing a generic error.
+    await page.getByTestId("sso-idp-stepup-input").fill("123456");
+    await page.getByTestId("sso-idp-stepup-submit").click();
+
+    // After verification the delete is retried against the real server and lands.
+    await expect(row).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.getByTestId("sso-idp-notice")).toContainText(/deleted/i, {
+      timeout: 15_000,
+    });
   });
 });

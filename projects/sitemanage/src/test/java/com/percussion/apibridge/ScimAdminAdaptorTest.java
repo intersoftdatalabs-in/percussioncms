@@ -29,7 +29,12 @@ import com.percussion.rest.scim.ScimScopes;
 import com.percussion.rest.scim.ScimTokenCreateRequest;
 import com.percussion.rest.scim.ScimTokenResult;
 import com.percussion.rest.scim.ScimTokenSummary;
+import com.percussion.services.auth.mfa.IPSMfaService;
+import com.percussion.services.auth.mfa.PSStepUpRequiredException;
+import jakarta.servlet.http.HttpSession;
 import jakarta.ws.rs.WebApplicationException;
+import org.mockito.Mockito;
+import org.springframework.mock.web.MockHttpSession;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -75,6 +80,53 @@ class ScimAdminAdaptorTest {
   private static ScimTokenCreateRequest request(
       String name, List<String> scopes, Integer expiresInDays) {
     return new ScimTokenCreateRequest(name, scopes, expiresInDays);
+  }
+
+  /** Adaptor wired with a mock MFA service + fixed session for step-up tests (#9707). */
+  private ScimAdminAdaptor stepUpAdaptor(IPSMfaService mfaService, HttpSession session) {
+    ScimAdminAdaptor stepUp = new ScimAdminAdaptor(registryFile::get, admin::get);
+    stepUp.setMfaService(mfaService);
+    stepUp.setSessionSupplier(() -> session);
+    return stepUp;
+  }
+
+  @Test
+  void highRiskMutationsRequireRecentStepUpWhenEnrolled() {
+    IPSMfaService mfaService = Mockito.mock(IPSMfaService.class);
+    MockHttpSession session = new MockHttpSession();
+    Mockito.doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(mfaService)
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(session));
+    ScimAdminAdaptor stepUp = stepUpAdaptor(mfaService, session);
+
+    assertThrows(PSStepUpRequiredException.class, () -> stepUp.setEnabled(true));
+    assertThrows(
+        PSStepUpRequiredException.class,
+        () -> stepUp.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null)));
+    assertThrows(PSStepUpRequiredException.class, () -> stepUp.revokeToken("tok"));
+
+    // Nothing was mutated: provisioning stays disabled with no tokens.
+    ScimAdminConfig config = adaptor.getConfig();
+    assertFalse(config.isEnabled());
+    assertTrue(config.getTokens() == null || config.getTokens().isEmpty());
+  }
+
+  @Test
+  void highRiskMutationsProceedWhenStepUpIsSatisfied() {
+    IPSMfaService mfaService = Mockito.mock(IPSMfaService.class);
+    MockHttpSession session = new MockHttpSession();
+    ScimAdminAdaptor stepUp = stepUpAdaptor(mfaService, session);
+
+    assertTrue(stepUp.setEnabled(true).isEnabled());
+    ScimTokenResult issued =
+        stepUp.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));
+    stepUp.revokeToken(issued.getTokenId());
+
+    ScimAdminConfig config = adaptor.getConfig();
+    assertTrue(config.isEnabled());
+    assertTrue(config.getTokens() == null || config.getTokens().isEmpty());
+    Mockito.verify(mfaService, Mockito.times(3))
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(session));
   }
 
   @Test
