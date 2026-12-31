@@ -183,7 +183,18 @@ switching tabs never loses an unsaved edit):
   for example `"wide"` or `42`), and edit the region's CSS class next
   to the region name. The saved region CSS class is rendered on that
   region's wrapper in preview and published output; locked template
-  regions keep their template markup and class unchanged. Inspector edits join the same Layout undo/redo
+  regions keep their template markup and class unchanged. Each unlocked
+  region also carries a **Column span** select next to its CSS class:
+  choose **Full width (no span)** or a width from 1 to 12 columns. The
+  width is stored as an `hspan_1`–`hspan_12` token inside the region CSS
+  class (the same 12-column grid the page-template layout editor uses),
+  so changing the span rewrites only that token and leaves every custom
+  class untouched; a region with no span token renders full width.
+  Focus the region itself and press **Alt+[ / Alt+]** to shrink or
+  grow it by one column. Span edits are announced, join the same Layout
+  undo/redo history, show in the live preview sketch, and save with
+  **Save layout overrides**; locked template regions show their column
+  span read-only. Inspector edits join the same Layout undo/redo
   history and save with **Save layout overrides**; renaming a widget
   keeps its asset content linked. A widget name is required and must
   be unique on the page, property names are required and unique within

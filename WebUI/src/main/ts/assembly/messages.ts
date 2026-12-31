@@ -222,6 +222,21 @@ export const ASSEMBLY_MSG = {
   REGION_WIDGET_DUPLICATED: "perc.ui.assembly@Widget {0} duplicated.",
   REGION_WIDGET_DRAG_HINT:
     "perc.ui.assembly@Drag to reorder or move to another region",
+  /**
+   * Page-region column-span controls (#9711, parent #8960): the hint
+   * under the Page regions title and the role=status announcement made
+   * after every span edit (select or Alt+[ / Alt+]). The Column span
+   * select's own label, Full width option, per-option text, and aria
+   * label reuse the cataloged design keys ({@code perc.ui.design.modern@
+   * Column span} / {@code @Full width (no span)} / {@code @{0} of 12
+   * columns} / {@code @Column span for region {0}}) — full ship-matrix
+   * translations already — so this slice adds only the two strings
+   * below, with full-locale TMX segments.
+   */
+  REGION_COLUMN_SPAN_HINT:
+    "perc.ui.assembly@Column spans: use a region's Column span select, or focus a region and press Alt+[ / Alt+] to set its width from 1 to 12 columns.",
+  REGION_COLUMN_SPAN_CHANGED:
+    "perc.ui.assembly@Column span for region {0} set to {1}.",
   LAYOUT_OVERRIDE_SAVE: "perc.ui.assembly@Save layout overrides",
   LAYOUT_OVERRIDE_SAVED: "perc.ui.assembly@Layout overrides saved",
   LAYOUT_OVERRIDE_FAILED: "perc.ui.assembly@Could not save layout overrides",

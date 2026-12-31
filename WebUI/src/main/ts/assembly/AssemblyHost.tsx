@@ -440,6 +440,7 @@ import {
   removePageRegionWidget,
   removePageRegionWidgetProperty,
   reorderPageRegionWidget,
+  updatePageRegionColumnSpan,
   updatePageRegionCssClass,
   updatePageRegionWidgetField,
   updatePageRegionWidgetProperty,
@@ -11484,6 +11485,32 @@ export function AssemblyHost({
             true,
           )
         }
+        onUpdateRegionColumnSpan={(regionName, span) => {
+          // Column-span edits (#9711) are discrete steps (select pick or
+          // one Alt+[ / Alt+] press), so they never coalesce like
+          // inspector typing: each press is one Layout undo step, and
+          // the outcome is announced through the panel notice.
+          const next = updatePageRegionColumnSpan(
+            pageRegions,
+            regionName,
+            span,
+          );
+          if (next === pageRegions) {
+            return;
+          }
+          applyLayoutOverrideRegions(next);
+          setLayoutOverrideNoticeRole("status");
+          setLayoutOverrideNotice(
+            message(ASSEMBLY_MSG.REGION_COLUMN_SPAN_CHANGED, [
+              regionName,
+              span == null
+                ? message(DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_UNSPECIFIED)
+                : message(DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_OPTION, [
+                    String(span),
+                  ]),
+            ]),
+          );
+        }}
         onRemove={(regionName, widgetIndex) =>
           applyLayoutOverrideRegions(
             removePageRegionWidget(pageRegions, regionName, widgetIndex),

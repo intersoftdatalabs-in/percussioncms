@@ -43,12 +43,18 @@ import {
 } from "../contentBrowser/sharedAssetDrag";
 import { message } from "../i18n/message";
 import { DESIGN_MSG } from "../design/messages";
+import {
+  clampRegionColumnSpan,
+  MAX_REGION_COLUMN_SPAN,
+} from "../design/pageTemplateLayoutModel";
 import styles from "./AssemblyHost.module.css";
 import { ASSEMBLY_MSG } from "./messages";
 import {
   isPageRegionLocked,
   isPageWidgetLocked,
   PAGE_REGION_WIDGET_DRAG_MIME,
+  pageRegionColumnSpan,
+  pageRegionColumnSpanResizeDelta,
   pageWidgetInspectorIssues,
   pageWidgetShortcutAction,
   pageWidgetsHavePropertyIssues,
@@ -162,6 +168,18 @@ export interface PageRegionOverridesPanelProps {
    * their template class read-only instead.
    */
   onUpdateRegionCssClass?: (regionName: string, cssClass: string) => void;
+  /**
+   * Region column-span edit (#9711, parent #8960): the Column span
+   * select (empty = Full width, otherwise 1–12) and the
+   * {@code Alt+[/Alt+]} keyboard resize on a focused unlocked region
+   * report the target span here ({@code null} = full width). Optional
+   * so panel-only callers/tests render no span control; AssemblyHost
+   * applies it through {@code updatePageRegionColumnSpan} into the
+   * bounded Layout undo/redo history (the saved {@code cssClass}
+   * token also rides the live Style preview sketch). Locked regions
+   * show their span read-only and are never focusable for resize.
+   */
+  onUpdateRegionColumnSpan?: (regionName: string, span: number | null) => void;
   onRemove: (regionName: string, widgetIndex: number) => void;
   onAdd: (regionName: string, option: LayoutWidgetOption) => void;
   onSave: () => void;
@@ -294,6 +312,7 @@ export function PageRegionOverridesPanel({
   onUpdateWidgetProperty,
   onRemoveWidgetProperty,
   onUpdateRegionCssClass,
+  onUpdateRegionColumnSpan,
   onRemove,
   onAdd,
   onSave,
@@ -606,6 +625,14 @@ export function PageRegionOverridesPanel({
         </p>
       ) : (
         <>
+          {onUpdateRegionColumnSpan ? (
+            <p
+              className={styles.overrideNote}
+              data-testid="assembly-page-regions-column-span-hint"
+            >
+              {message(ASSEMBLY_MSG.REGION_COLUMN_SPAN_HINT)}
+            </p>
+          ) : null}
           {regions.map((region) => {
             const locked = isPageRegionLocked(region);
             const selectedOptionId = addSelection[region.name] ?? "";
@@ -623,6 +650,17 @@ export function PageRegionOverridesPanel({
             const otherUnlockedRegions = (regions ?? []).filter(
               (row) => row.name !== region.name && !isPageRegionLocked(row),
             );
+            // Column span (#9711): parsed from the region cssClass token;
+            // token-less/invalid reports full width like the template editor.
+            const currentSpan = pageRegionColumnSpan(region);
+            const spanLabel =
+              currentSpan == null
+                ? message(DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_UNSPECIFIED)
+                : message(DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_OPTION, [
+                    String(currentSpan),
+                  ]);
+            const spanControlEnabled =
+              !locked && onUpdateRegionColumnSpan != null;
             return (
               <div
                 key={region.name}
@@ -634,6 +672,47 @@ export function PageRegionOverridesPanel({
                 }
                 data-widget-drop-target={
                   !locked && dropTargetRegion === region.name ? "true" : undefined
+                }
+                tabIndex={spanControlEnabled ? 0 : undefined}
+                aria-keyshortcuts={
+                  spanControlEnabled ? "Alt+[ Alt+]" : undefined
+                }
+                onKeyDown={
+                  spanControlEnabled
+                    ? (event) => {
+                        // Keyboard column-span resize (#9711), mirroring
+                        // the template layout tree: only the focused
+                        // region surface itself resizes, never a chord
+                        // typed into a descendant field/control.
+                        if (
+                          event.target !== event.currentTarget ||
+                          saving
+                        ) {
+                          return;
+                        }
+                        const delta =
+                          pageRegionColumnSpanResizeDelta(event);
+                        if (delta == null) {
+                          return;
+                        }
+                        event.preventDefault();
+                        const baseSpan =
+                          currentSpan ?? MAX_REGION_COLUMN_SPAN;
+                        const nextSpan = clampRegionColumnSpan(
+                          baseSpan + delta,
+                        );
+                        if (currentSpan === nextSpan) {
+                          return;
+                        }
+                        if (
+                          currentSpan === null &&
+                          nextSpan === MAX_REGION_COLUMN_SPAN
+                        ) {
+                          return;
+                        }
+                        onUpdateRegionColumnSpan?.(region.name, nextSpan);
+                      }
+                    : undefined
                 }
                 onFocusCapture={() => {
                   setFocusedRegionName(region.name);
@@ -802,6 +881,58 @@ export function PageRegionOverridesPanel({
                     data-testid={`assembly-region-cssclass-${region.name}-readonly`}
                   >
                     {`${message(DESIGN_MSG.LAYOUT_REGION_CSS_CLASS)}: ${region.cssClass}`}
+                  </span>
+                ) : null}
+                {!locked && onUpdateRegionColumnSpan ? (
+                  <span className={styles.overrideAddRow}>
+                    <label
+                      htmlFor={`assembly-region-column-span-${region.name}`}
+                    >
+                      {message(DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN)}
+                    </label>
+                    <select
+                      id={`assembly-region-column-span-${region.name}`}
+                      className={styles.slotBtn}
+                      data-testid={`assembly-region-column-span-${region.name}`}
+                      aria-label={message(
+                        DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_ARIA,
+                        [region.name],
+                      )}
+                      value={currentSpan ?? ""}
+                      disabled={saving}
+                      onChange={(event) =>
+                        onUpdateRegionColumnSpan(
+                          region.name,
+                          event.target.value
+                            ? Number(event.target.value)
+                            : null,
+                        )
+                      }
+                    >
+                      <option value="">
+                        {message(
+                          DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_UNSPECIFIED,
+                        )}
+                      </option>
+                      {Array.from(
+                        { length: MAX_REGION_COLUMN_SPAN },
+                        (_unused, i) => i + 1,
+                      ).map((span) => (
+                        <option key={span} value={span}>
+                          {message(
+                            DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN_OPTION,
+                            [String(span)],
+                          )}
+                        </option>
+                      ))}
+                    </select>
+                  </span>
+                ) : locked && onUpdateRegionColumnSpan ? (
+                  <span
+                    className={styles.overrideNote}
+                    data-testid={`assembly-region-column-span-${region.name}-readonly`}
+                  >
+                    {`${message(DESIGN_MSG.LAYOUT_REGION_COLUMN_SPAN)}: ${spanLabel}`}
                   </span>
                 ) : null}
                 {region.widgets.length > 0 ? (

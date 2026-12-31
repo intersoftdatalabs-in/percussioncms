@@ -1650,6 +1650,108 @@ test.describe("assembly host editor modes and unified session", () => {
   );
 
   test(
+    "visual editor page region Column span select and Alt+[ / Alt+] resize unlocked regions only (#9711)",
+    { tag: ["@assembly-editor-modes", "@explorer"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      const { pagePuts, adminPageRequests } = await installAssemblyRoutes(page);
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-overlay-field-displaytitle"]'),
+      ).toBeVisible({ timeout: 15_000 });
+
+      await page.locator('[data-testid="assembly-mode-tab-layout"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-region-Header-locked"]'),
+      ).toBeVisible();
+      // Locked template region: no Column span select; span stays read-only.
+      await expect(
+        page.locator('[data-testid="assembly-region-column-span-Header"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-region-column-span-Header-readonly"]'),
+      ).toContainText("Full width (no span)");
+      await expect(
+        page.locator('[data-testid="assembly-region-Main-unlocked"]'),
+      ).toBeVisible();
+
+      const spanSelect = page.locator(
+        '[data-testid="assembly-region-column-span-Main"]',
+      );
+      await expect(spanSelect).toBeVisible();
+      // Token-less region reports Full width until a custom class carries a span.
+      await expect(spanSelect).toHaveValue("");
+      await page
+        .locator('[data-testid="assembly-region-cssclass-Main"]')
+        .fill("landing hspan_4");
+      await expect(spanSelect).toHaveValue("4");
+
+      // Select resize rewrites only the hspan token; custom classes survive.
+      await spanSelect.selectOption("8");
+      await expect(
+        page.locator('[data-testid="assembly-region-cssclass-Main"]'),
+      ).toHaveValue("landing hspan_8");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Column span for region Main set to 8 of 12 columns");
+
+      // Keyboard resize on the focused unlocked region surface.
+      await page.locator('[data-testid="assembly-region-Main"]').focus();
+      await page.keyboard.press("Alt+[");
+      await expect(
+        page.locator('[data-testid="assembly-region-cssclass-Main"]'),
+      ).toHaveValue("landing hspan_7");
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText("Column span for region Main set to 7 of 12 columns");
+      await expect(spanSelect).toHaveValue("7");
+
+      // C5 Live Proof (#9711): committed copy under
+      // docs/ai-generated/proofs/issue-9711-region-column-span.png
+      await page.screenshot({
+        path: "test-results/live-proof-9711-region-column-span.png",
+        fullPage: true,
+      });
+
+      // Span edits join Layout undo/redo as discrete steps.
+      await page.locator('[data-testid="assembly-layout-override-undo"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-region-cssclass-Main"]'),
+      ).toHaveValue("landing hspan_8");
+      await page.locator('[data-testid="assembly-layout-override-redo"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-region-cssclass-Main"]'),
+      ).toHaveValue("landing hspan_7");
+
+      // Full width removes the token and keeps the custom class.
+      await spanSelect.selectOption("");
+      await expect(
+        page.locator('[data-testid="assembly-region-cssclass-Main"]'),
+      ).toHaveValue("landing");
+
+      await page.locator('[data-testid="assembly-layout-override-save"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-layout-override-notice"]'),
+      ).toContainText(/saved/i, { timeout: 10_000 });
+      expect(pagePuts).toHaveLength(1);
+      const layoutPut = unwrapOverridesPut(pagePuts[0]);
+      const mainRegion = layoutPut.body.find((r) => r.name === "Main");
+      const headerRegion = layoutPut.body.find((r) => r.name === "Header");
+      expect(mainRegion.cssClass).toBe("landing");
+      expect(headerRegion.cssClass).toBeUndefined();
+      expect(adminPageRequests).toEqual([]);
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
     "visual editor chrome manages metadata/SEO, workflow, compare, and Publish Now (#8968)",
     { tag: ["@assembly-editor-modes", "@explorer"] },
     async ({ page }) => {

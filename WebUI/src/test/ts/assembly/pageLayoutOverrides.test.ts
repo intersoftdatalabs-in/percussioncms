@@ -53,6 +53,12 @@ import {
   removePageRegionWidget,
   serializePageRegionWidgetDrag,
   uniquePageWidgetName,
+  pageRegionColumnSpan,
+  pageRegionColumnSpanResizeDelta,
+  resizePageRegionColumnSpan,
+  updatePageRegionColumnSpan,
+  withPageRegionColumnSpan,
+  withoutPageRegionColumnSpan,
   updatePageRegionCssClass,
   updatePageRegionWidgetField,
   updatePageRegionWidgetProperty,
@@ -1151,5 +1157,121 @@ describe("pageLayoutOverrides widget asset scope + shared placement (#8969 T019-
         ?.widgets.map((widget) => widget.name) ?? [];
     expect(names).toContain("hero.jpg");
     expect(names).toContain("hero.jpg 2");
+  });
+});
+
+describe("page region column spans (#9711)", () => {
+  function withSpan(cssClass: string | undefined): PageRegionWire[] {
+    const base = regions();
+    base[1]!.cssClass = cssClass;
+    return base;
+  }
+
+  it("parses the cssClass hspan token and reports token-less/invalid as full width", () => {
+    expect(pageRegionColumnSpan(withSpan("landing hspan_4 hero")[1]!)).toBe(4);
+    expect(pageRegionColumnSpan(withSpan("hspan_12")[1]!)).toBe(12);
+    expect(pageRegionColumnSpan(withSpan("landing hero")[1]!)).toBeNull();
+    expect(pageRegionColumnSpan(withSpan(undefined)[1]!)).toBeNull();
+    expect(pageRegionColumnSpan(withSpan("")[1]!)).toBeNull();
+    // Legacy out-of-range first tokens report full width (template parity).
+    expect(pageRegionColumnSpan(withSpan("hspan_0 hero")[1]!)).toBeNull();
+    expect(pageRegionColumnSpan(withSpan("hspan_16 hero")[1]!)).toBeNull();
+    expect(pageRegionColumnSpan(withSpan("hspan_0 hspan_6")[1]!)).toBeNull();
+    // A span-looking substring of a custom class is not a span token.
+    expect(pageRegionColumnSpan(withSpan("x-hspan_6 hero")[1]!)).toBeNull();
+  });
+
+  it("replaces or appends the span token preserving every custom class", () => {
+    expect(withPageRegionColumnSpan("landing hspan_4 hero", 8)).toBe(
+      "landing hspan_8 hero",
+    );
+    expect(withPageRegionColumnSpan("landing", 6)).toBe("landing hspan_6");
+    expect(withPageRegionColumnSpan("", 6)).toBe("hspan_6");
+    // Append trims only the trailing edge (template-helper parity).
+    expect(withPageRegionColumnSpan("  landing  ", 6)).toBe("  landing hspan_6");
+    // Only the first span token is rewritten; later tokens ride along.
+    expect(withPageRegionColumnSpan("hspan_4 hspan_8", 2)).toBe("hspan_2 hspan_8");
+    // Bounds clamp to the shared 1-12 range.
+    expect(withPageRegionColumnSpan("landing", 99)).toBe("landing hspan_12");
+    expect(withPageRegionColumnSpan("landing", 0)).toBe("landing hspan_1");
+    expect(withPageRegionColumnSpan("landing", 2.6)).toBe("landing hspan_3");
+  });
+
+  it("removing the span (full width) preserves custom classes and drops every token", () => {
+    expect(withoutPageRegionColumnSpan("landing hspan_4 hero")).toBe("landing hero");
+    expect(withoutPageRegionColumnSpan("hspan_4")).toBe("");
+    expect(withoutPageRegionColumnSpan("hspan_4 x hspan_16 y")).toBe("x y");
+    expect(withoutPageRegionColumnSpan("x-hspan_4 hero")).toBe("x-hspan_4 hero");
+    expect(withoutPageRegionColumnSpan("")).toBe("");
+  });
+
+  it("updates unlocked regions only, no-ops unchanged spans, and joins undo/redo + dirty state", () => {
+    const base = withSpan("landing hspan_4 hero");
+    const spanned = updatePageRegionColumnSpan(base, "Main", 8);
+    expect(spanned[1]?.cssClass).toBe("landing hspan_8 hero");
+    expect(base[1]?.cssClass).toBe("landing hspan_4 hero");
+    expect(spanned[0]).toBe(base[0]);
+    expect(pageRegionsDirty(base, spanned)).toBe(true);
+
+    const full = updatePageRegionColumnSpan(spanned, "Main", null);
+    expect(full[1]?.cssClass).toBe("landing hero");
+
+    // Locked, unknown, and unchanged updates return the same reference.
+    expect(updatePageRegionColumnSpan(base, "Header", 8)).toBe(base);
+    expect(updatePageRegionColumnSpan(base, "Missing", 8)).toBe(base);
+    expect(updatePageRegionColumnSpan(base, "Main", 4)).toBe(base);
+    expect(updatePageRegionColumnSpan(full, "Main", null)).toBe(full);
+
+    // Span edits are ordinary Layout-history steps: undo/redo round-trips.
+    let history = createPageLayoutHistory(base);
+    history = pushPageLayoutHistory(history, spanned);
+    const undone = undoOverrideHistory(history);
+    expect(undone.present).toBe(base);
+    const redone = redoOverrideHistory(undone);
+    expect(redone.present).toBe(spanned);
+  });
+
+  it("keyboard resize clamps at 1-12, token-less grows are no-ops, and legacy tokens shrink to valid spans", () => {
+    const six = withSpan("landing hspan_6");
+    expect(resizePageRegionColumnSpan(six, "Main", 1)[1]?.cssClass).toBe(
+      "landing hspan_7",
+    );
+    expect(resizePageRegionColumnSpan(six, "Main", -1)[1]?.cssClass).toBe(
+      "landing hspan_5",
+    );
+
+    const atMax = withSpan("hspan_12");
+    expect(resizePageRegionColumnSpan(atMax, "Main", 1)).toBe(atMax);
+    const atMin = withSpan("hspan_1");
+    expect(resizePageRegionColumnSpan(atMin, "Main", -1)).toBe(atMin);
+
+    const tokenless = withSpan("landing");
+    expect(resizePageRegionColumnSpan(tokenless, "Main", 1)).toBe(tokenless);
+    expect(resizePageRegionColumnSpan(tokenless, "Main", -1)[1]?.cssClass).toBe(
+      "landing hspan_11",
+    );
+
+    const legacy = withSpan("landing hspan_16 hero");
+    expect(resizePageRegionColumnSpan(legacy, "Main", 1)).toBe(legacy);
+    expect(resizePageRegionColumnSpan(legacy, "Main", -1)[1]?.cssClass).toBe(
+      "landing hspan_11 hero",
+    );
+
+    // Locked regions never resize.
+    expect(resizePageRegionColumnSpan(six, "Header", 1)).toBe(six);
+    expect(resizePageRegionColumnSpan(six, "Missing", 1)).toBe(six);
+  });
+
+  it("classifies only bare Alt+[ / Alt+] chords as span resizes", () => {
+    expect(pageRegionColumnSpanResizeDelta({ key: "[", altKey: true })).toBe(-1);
+    expect(pageRegionColumnSpanResizeDelta({ key: "]", altKey: true })).toBe(1);
+    expect(pageRegionColumnSpanResizeDelta({ key: "]" })).toBeNull();
+    expect(
+      pageRegionColumnSpanResizeDelta({ key: "]", altKey: true, ctrlKey: true }),
+    ).toBeNull();
+    expect(
+      pageRegionColumnSpanResizeDelta({ key: "[", altKey: true, metaKey: true }),
+    ).toBeNull();
+    expect(pageRegionColumnSpanResizeDelta({ key: "a", altKey: true })).toBeNull();
   });
 });
