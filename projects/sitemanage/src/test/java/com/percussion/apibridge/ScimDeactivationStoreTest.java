@@ -26,7 +26,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -90,6 +98,85 @@ class ScimDeactivationStoreTest {
     assertThrows(IllegalStateException.class, () -> store.markDeactivated("alice"));
     assertThrows(IllegalStateException.class, () -> store.clearDeactivated("alice"));
     assertEquals("{not json", Files.readString(file, StandardCharsets.UTF_8));
+  }
+
+  /**
+   * Two independent store instances on the same registry file — the provisioning adaptor
+   * ({@code markDeactivated}) and the admin adaptor ({@code clearDeactivated}), each of which
+   * builds its own store via {@code production()} — must exclude each other for the whole
+   * read-modify-write cycle. With an instance-local lock they race: a mark read-modify-write
+   * interleaved with a clear can silently lose the deactivation, or resurrect a cleared entry
+   * after the admin clear returned. Mark and clear sets are disjoint, so the final registry is
+   * deterministic regardless of interleave and any lost update is visible.
+   */
+  @Test
+  void concurrentMarkAndClearAcrossInstancesLoseNoUpdate() throws Exception {
+    ScimDeactivationStore provisioningWriter = store();
+    ScimDeactivationStore adminWriter = store();
+
+    provisioningWriter.markDeactivated("seed");
+    int markThreads = 4;
+    int clearThreads = 4;
+    int perThread = 25;
+    Set<String> expected = new HashSet<>();
+    expected.add("seed");
+    for (int t = 0; t < clearThreads; t++) {
+      for (int i = 0; i < perThread; i++) {
+        String name = "clear-" + t + "-" + i;
+        provisioningWriter.markDeactivated(name);
+      }
+    }
+    for (int t = 0; t < markThreads; t++) {
+      for (int i = 0; i < perThread; i++) {
+        expected.add("mark-" + t + "-" + i);
+      }
+    }
+
+    int workers = markThreads + clearThreads;
+    ExecutorService pool = Executors.newFixedThreadPool(workers);
+    CountDownLatch ready = new CountDownLatch(workers);
+    CountDownLatch start = new CountDownLatch(1);
+    List<Future<?>> futures = new ArrayList<>();
+    try {
+      for (int t = 0; t < markThreads; t++) {
+        int thread = t;
+        futures.add(
+            pool.submit(
+                () -> {
+                  ready.countDown();
+                  start.await();
+                  for (int i = 0; i < perThread; i++) {
+                    provisioningWriter.markDeactivated("mark-" + thread + "-" + i);
+                  }
+                  return null;
+                }));
+      }
+      for (int t = 0; t < clearThreads; t++) {
+        int thread = t;
+        futures.add(
+            pool.submit(
+                () -> {
+                  ready.countDown();
+                  start.await();
+                  for (int i = 0; i < perThread; i++) {
+                    assertTrue(
+                        adminWriter.clearDeactivated("clear-" + thread + "-" + i),
+                        "clear must remove its seeded entry exactly once");
+                  }
+                  return null;
+                }));
+      }
+      assertTrue(ready.await(30, TimeUnit.SECONDS), "workers ready");
+      start.countDown();
+      for (Future<?> future : futures) {
+        future.get(60, TimeUnit.SECONDS);
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+
+    // A fresh instance reads the persisted result: every mark survived, no clear resurrected.
+    assertEquals(expected, store().deactivatedUserNames());
   }
 
   @Test

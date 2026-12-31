@@ -27,6 +27,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -58,8 +59,20 @@ final class ScimDeactivationStore {
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
+  /**
+   * Shared per-registry-file monitors so every {@link ScimDeactivationStore} instance pointing
+   * at the same file (the provisioning adaptor marking deactivations, the admin adaptor
+   * clearing them, and tests) serializes its whole read-modify-write cycle on the same lock —
+   * the same pattern as {@link ScimConfigStore}. An instance-local lock cannot do that: {@link
+   * #production()} returns a new instance per call, so concurrent mark/clear on different
+   * instances could read the same snapshot and lose an update (a lost deactivation, or a
+   * cleared entry resurrected after a 204).
+   */
+  private static final ConcurrentHashMap<String, Object> REGISTRY_LOCKS = new ConcurrentHashMap<>();
+
+  private static final Object NULL_PATH_LOCK = new Object();
+
   private final Supplier<Path> registryFile;
-  private final Object registryLock = new Object();
 
   ScimDeactivationStore(Supplier<Path> registryFile) {
     this.registryFile =
@@ -75,10 +88,20 @@ final class ScimDeactivationStore {
     return configFile == null ? null : configFile.resolveSibling(REGISTRY_FILE_NAME);
   }
 
+  /** Monitor shared by all store instances whose supplier resolves the same registry file. */
+  private static Object lockFor(Path file) {
+    if (file == null) {
+      return NULL_PATH_LOCK;
+    }
+    String key = file.toAbsolutePath().normalize().toString();
+    return REGISTRY_LOCKS.computeIfAbsent(key, ignored -> new Object());
+  }
+
   /** Lowercased, trimmed deactivated user names; missing or unreadable registry reads as empty. */
   Set<String> deactivatedUserNames() {
-    synchronized (registryLock) {
-      return readNames();
+    Path file = registryFile.get();
+    synchronized (lockFor(file)) {
+      return readNames(file);
     }
   }
 
@@ -92,10 +115,11 @@ final class ScimDeactivationStore {
     if (key == null) {
       return;
     }
-    synchronized (registryLock) {
-      Set<String> names = readNamesStrict();
+    Path file = registryFile.get();
+    synchronized (lockFor(file)) {
+      Set<String> names = readNamesStrict(file);
       if (names.add(key)) {
-        writeNames(names);
+        writeNames(names, file);
       }
     }
   }
@@ -109,12 +133,13 @@ final class ScimDeactivationStore {
     if (key == null) {
       return false;
     }
-    synchronized (registryLock) {
-      Set<String> names = readNamesStrict();
+    Path file = registryFile.get();
+    synchronized (lockFor(file)) {
+      Set<String> names = readNamesStrict(file);
       if (!names.remove(key)) {
         return false;
       }
-      writeNames(names);
+      writeNames(names, file);
       return true;
     }
   }
@@ -131,8 +156,7 @@ final class ScimDeactivationStore {
   // ---------------------------------------------------------------- storage
 
   /** Fail-soft read for lookups: missing/unreadable registry reads as no deactivations. */
-  private Set<String> readNames() {
-    Path file = registryFile.get();
+  private Set<String> readNames(Path file) {
     if (file == null || !Files.isRegularFile(file)) {
       return new LinkedHashSet<>();
     }
@@ -145,8 +169,7 @@ final class ScimDeactivationStore {
   }
 
   /** Strict read for mutations: never overwrite an unreadable registry from an empty snapshot. */
-  private Set<String> readNamesStrict() {
-    Path file = registryFile.get();
+  private Set<String> readNamesStrict(Path file) {
     if (file == null) {
       throw new IllegalStateException("SCIM deactivation registry location unavailable");
     }
@@ -182,8 +205,7 @@ final class ScimDeactivationStore {
     return out;
   }
 
-  private void writeNames(Set<String> names) {
-    Path file = registryFile.get();
+  private void writeNames(Set<String> names, Path file) {
     if (file == null) {
       throw new IllegalStateException("SCIM deactivation registry location unavailable");
     }
