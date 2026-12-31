@@ -641,8 +641,14 @@ test.describe("Design page template layout editor (#8395)", () => {
         .locator("option")
         .evaluateAll((opts) => opts.map((o) => o.value));
       const currentTheme = await themeSelect.inputValue();
+      // Prefer a real catalog theme (the first option is usually the
+      // empty "None" entry) so the saved template carries a theme whose
+      // stylesheet the metadata preview can assert on below (#9662).
       const selectedTheme =
-        themeOptions.find((value) => value !== currentTheme) ?? currentTheme;
+        themeOptions.find((value) => value !== "" && value !== currentTheme) ??
+        themeOptions.find((value) => value !== "") ??
+        themeOptions.find((value) => value !== currentTheme) ??
+        currentTheme;
       await themeSelect.selectOption(selectedTheme);
       await expect(previewFrame).toHaveAttribute("data-theme", selectedTheme);
 
@@ -805,6 +811,82 @@ test.describe("Design page template layout editor (#8395)", () => {
         .click();
       await expect(metadataFrame).toHaveAttribute("data-viewport", "mobile");
       await expect(metadataFrame).toHaveAttribute("data-viewport-width", "375");
+
+      // #9662: the metadata preview sketches the template's actual theme,
+      // theme stylesheet, and layout regions (not just the protected
+      // region), and Save is gated on the dirty state with a discard
+      // confirmation on Back.
+      await expect(metadataFrame).toHaveAttribute("data-theme", selectedTheme);
+      if (selectedTheme) {
+        await expect
+          .poll(
+            async () =>
+              (await metadataFrame.getAttribute(
+                "data-theme-stylesheet-href",
+              )) ?? "",
+            {
+              timeout: 15_000,
+              message: "metadata preview loads the selected theme stylesheet",
+            },
+          )
+          .toContain(".css");
+      } else {
+        await expect(metadataFrame).toHaveAttribute(
+          "data-theme-stylesheet-href",
+          "",
+        );
+      }
+      // The real layout regions are sketched, not only the protected region.
+      await expect
+        .poll(
+          async () =>
+            (await page
+              .locator(
+                '[data-testid="design-layout-metadata-style-preview-iframe"]',
+              )
+              .getAttribute("srcdoc")) ?? "",
+          { timeout: 15_000 },
+        )
+        .toContain('data-region-id="');
+      const metadataSave = page.locator(
+        '[data-testid="design-layout-metadata-save"]',
+      );
+      await expect(metadataSave).toBeDisabled();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-dirty"]'),
+      ).toHaveCount(0);
+      await page
+        .locator('[data-testid="design-layout-metadata-head"]')
+        .fill(`<meta name="qa-9662" content="${marker}">`);
+      await expect(metadataSave).toBeEnabled();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-dirty"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="design-layout-metadata-back"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-confirm"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="design-layout-metadata-confirm-cancel"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-confirm"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-panel"]'),
+      ).toBeVisible();
+      await metadataSave.click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-notice"]'),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(metadataSave).toBeDisabled();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-dirty"]'),
+      ).toHaveCount(0);
+      await page.screenshot({
+        path: "test-results/live-proof-9662-template-metadata.png",
+        fullPage: true,
+      });
 
       expect(filterConsoleNoise(consoleErrors)).toEqual([]);
     } finally {

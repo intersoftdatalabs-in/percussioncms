@@ -15,19 +15,28 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   extractRestErrorMessage,
   isApiError,
   isSessionRedirectError,
 } from "../api/client";
 import {
+  listLayoutThemes,
   loadPageTemplateHtmlMetadata,
+  loadPageTemplateLayout,
   savePageTemplateHtmlMetadata,
 } from "../api/design/pageTemplateLayoutApi";
-import type { PageTemplateHtmlMetadata } from "../api/design/types";
+import type {
+  LayoutThemeOption,
+  PageTemplateHtmlMetadata,
+  PageTemplateLayout,
+} from "../api/design/types";
+import { useExplorerConfirmDialog } from "../contentExplorer/useExplorerConfirmDialog";
 import { catalogColors } from "../developer/catalogStyles";
+import { message } from "../i18n/message";
 import { DESIGN_MSG } from "./messages";
+import { flattenRegions, widgetsForRegion } from "./pageTemplateLayoutModel";
 import { PageTemplateStylePreviewPanel } from "./PageTemplateStylePreviewPanel";
 import {
   extractStyleBlocksFromHeadContent,
@@ -122,6 +131,31 @@ function initialCustomDocType(metadata: PageTemplateHtmlMetadata): string {
 }
 
 /**
+ * Stable fingerprint of the editable metadata fields plus the derived
+ * docType kind / custom value (#9662). The derived kind (not the raw
+ * stored selection) is snapshotted so legacy {@code PERC_*} selections
+ * that map to a kind on load do not read as immediately dirty; the
+ * custom value participates only while the custom kind is selected, so
+ * switching away and back to the loaded kind is clean again.
+ */
+function metadataSnapshot(
+  metadata: PageTemplateHtmlMetadata,
+  docTypeKind: string,
+  customDocType: string,
+): string {
+  return JSON.stringify({
+    additionalHeadContent: metadata.additionalHeadContent ?? "",
+    afterBodyStartContent: metadata.afterBodyStartContent ?? "",
+    beforeBodyCloseContent: metadata.beforeBodyCloseContent ?? "",
+    protectedRegion: metadata.protectedRegion ?? "",
+    protectedRegionText: metadata.protectedRegionText ?? "",
+    description: metadata.description ?? "",
+    docTypeKind,
+    customDocType: docTypeKind === "custom" ? customDocType : "",
+  });
+}
+
+/**
  * CM1 page-template HTML metadata editor (issue #8540): head/body code
  * slots, protected regions, and doc type, persisted through
  * {@code loadTemplateMetadata} / {@code saveTemplateMetadata} — separate
@@ -146,6 +180,15 @@ export function PageTemplateMetadataPanel({
     useState<TemplatePreviewViewportId>("desktop");
   const [previewCustomWidth, setPreviewCustomWidth] = useState("1024");
   const [themePreviewEnabled, setThemePreviewEnabled] = useState(true);
+  const [baselineSnapshot, setBaselineSnapshot] = useState<string | null>(
+    null,
+  );
+  const [previewLayout, setPreviewLayout] =
+    useState<PageTemplateLayout | null>(null);
+  const [layoutThemes, setLayoutThemes] = useState<LayoutThemeOption[]>([]);
+  // In-app dirty-back confirmation, matching PageTemplateLayoutEditor
+  // (#9126): never the native browser confirm.
+  const dialogs = useExplorerConfirmDialog("design-layout-metadata-confirm");
 
   useEffect(() => {
     let cancelled = false;
@@ -153,12 +196,18 @@ export function PageTemplateMetadataPanel({
     setError(null);
     setNotice(null);
     setMetadata(null);
+    setBaselineSnapshot(null);
+    setPreviewLayout(null);
+    setLayoutThemes([]);
     loadPageTemplateHtmlMetadata(idOrName)
       .then((loaded) => {
         if (cancelled) return;
+        const kind = initialDocTypeKind(loaded);
+        const custom = initialCustomDocType(loaded);
         setMetadata(loaded);
-        setDocTypeKind(initialDocTypeKind(loaded));
-        setCustomDocType(initialCustomDocType(loaded));
+        setDocTypeKind(kind);
+        setCustomDocType(custom);
+        setBaselineSnapshot(metadataSnapshot(loaded, kind, custom));
       })
       .catch((e: unknown) => {
         if (!cancelled) {
@@ -168,10 +217,79 @@ export function PageTemplateMetadataPanel({
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+    // Best-effort live preview inputs (#9662): the metadata load above is
+    // authoritative, so layout/theme failures degrade to the protected
+    // region sketch instead of blocking the metadata editor.
+    listLayoutThemes()
+      .then((themes) => {
+        if (!cancelled) setLayoutThemes(themes);
+      })
+      .catch(() => {
+        // Degrade: preview renders without a theme stylesheet.
+      });
+    loadPageTemplateLayout(idOrName)
+      .then((loaded) => {
+        if (!cancelled) setPreviewLayout(loaded);
+      })
+      .catch(() => {
+        // Degrade: preview falls back to the protected-region sketch.
+      });
     return () => {
       cancelled = true;
     };
   }, [idOrName]);
+
+  const dirty =
+    metadata != null &&
+    baselineSnapshot != null &&
+    metadataSnapshot(metadata, docTypeKind, customDocType) !==
+      baselineSnapshot;
+
+  // Browser-level dirty guard: warn on tab close/reload with unsaved edits.
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  /**
+   * Dirty-state navigation guard (#9662), matching the layout editor:
+   * confirm through the shared in-app dialog before discarding edits.
+   * Cancel resolves false (fail-closed) and keeps the panel mounted.
+   */
+  async function handleBack(): Promise<void> {
+    if (
+      dirty &&
+      !(await dialogs.confirm(message(DESIGN_MSG.PT_METADATA_DIRTY_CONFIRM)))
+    ) {
+      return;
+    }
+    onBack();
+  }
+
+  const previewRegions = useMemo(() => {
+    if (previewLayout) {
+      return flattenRegions(previewLayout.rootRegion).map((row) => ({
+        regionId: row.region.regionId,
+        cssClass: row.region.cssClass,
+        depth: row.depth,
+        widgets: widgetsForRegion(previewLayout, row.region.regionId).map(
+          (widget) => ({
+            widgetId: widget.id ?? "",
+            name: widget.name ?? "",
+          }),
+        ),
+      }));
+    }
+    const protectedRegion = metadata?.protectedRegion.trim() ?? "";
+    return protectedRegion
+      ? [{ regionId: protectedRegion, cssClass: "", depth: 0 }]
+      : [];
+  }, [metadata?.protectedRegion, previewLayout]);
 
   function patch(
     updater: (current: PageTemplateHtmlMetadata) => PageTemplateHtmlMetadata,
@@ -206,6 +324,9 @@ export function PageTemplateMetadataPanel({
     try {
       await savePageTemplateHtmlMetadata(toSave);
       setMetadata(toSave);
+      setBaselineSnapshot(
+        metadataSnapshot(toSave, docTypeKind, customDocType),
+      );
       setNotice(DESIGN_MSG.PT_METADATA_SAVED);
     } catch (e: unknown) {
       setError(metadataErrMsg(e, DESIGN_MSG.PT_METADATA_SAVE_ERROR));
@@ -215,18 +336,22 @@ export function PageTemplateMetadataPanel({
   }
 
   const disabled = busy || loading || metadata == null;
+  const saveDisabled = disabled || !dirty;
   const docTypeOptions =
     metadata?.docType.options.length && metadata.docType.options.length > 0
       ? metadata.docType.options
       : [{ option: "custom", value: customDocType }];
 
   return (
-    <div data-testid="design-layout-metadata-panel">
+    <div
+      data-testid="design-layout-metadata-panel"
+      data-dirty={dirty || undefined}
+    >
       <button
         type="button"
         data-testid="design-layout-metadata-back"
         aria-label={DESIGN_MSG.PT_METADATA_BACK_ARIA}
-        onClick={onBack}
+        onClick={() => void handleBack()}
         style={{
           marginBottom: "12px",
           background: "transparent",
@@ -242,6 +367,19 @@ export function PageTemplateMetadataPanel({
       <h2 style={{ margin: "0 0 12px" }} data-testid="design-layout-metadata-title">
         {DESIGN_MSG.PT_METADATA_TITLE}
       </h2>
+      {dirty ? (
+        <div
+          role="status"
+          data-testid="design-layout-metadata-dirty"
+          style={{
+            color: catalogColors.muted,
+            fontSize: "0.85rem",
+            margin: "0 0 8px",
+          }}
+        >
+          {DESIGN_MSG.PT_METADATA_DIRTY}
+        </div>
+      ) : null}
       {error ? (
         <div
           role="alert"
@@ -398,7 +536,11 @@ export function PageTemplateMetadataPanel({
               style={inputStyle}
               value={docTypeKind}
               disabled={disabled}
-              onChange={(e) => setDocTypeKind(e.target.value)}
+              onChange={(e) => {
+                setDocTypeKind(e.target.value);
+                setNotice(null);
+                setError(null);
+              }}
             >
               {docTypeOptions.map((option) => (
                 <option key={option.option} value={option.option}>
@@ -423,27 +565,25 @@ export function PageTemplateMetadataPanel({
                 value={customDocType}
                 disabled={disabled}
                 spellCheck={false}
-                onChange={(e) => setCustomDocType(e.target.value)}
+                onChange={(e) => {
+                  setCustomDocType(e.target.value);
+                  setNotice(null);
+                  setError(null);
+                }}
               />
             </div>
           ) : null}
           <PageTemplateStylePreviewPanel
             testIdPrefix="design-layout-metadata-style-preview"
-            theme=""
+            theme={previewLayout?.theme ?? ""}
+            themeCssFilePath={
+              layoutThemes.find((option) => option.name === previewLayout?.theme)
+                ?.cssFilePath
+            }
             cssOverride={extractStyleBlocksFromHeadContent(
               metadata.additionalHeadContent,
             )}
-            regions={
-              metadata.protectedRegion.trim()
-                ? [
-                    {
-                      regionId: metadata.protectedRegion.trim(),
-                      cssClass: "",
-                      depth: 0,
-                    },
-                  ]
-                : []
-            }
+            regions={previewRegions}
             viewport={previewViewport}
             onViewportChange={setPreviewViewport}
             customWidth={previewCustomWidth}
@@ -454,18 +594,18 @@ export function PageTemplateMetadataPanel({
           <button
             type="button"
             data-testid="design-layout-metadata-save"
-            disabled={disabled}
+            disabled={saveDisabled}
             onClick={() => void handleSave()}
             style={{
               marginTop: "12px",
               padding: "8px 16px",
-              background: disabled
+              background: saveDisabled
                 ? catalogColors.disabled
                 : catalogColors.accent,
               color: "#fff",
               border: "none",
               borderRadius: "4px",
-              cursor: disabled ? "not-allowed" : "pointer",
+              cursor: saveDisabled ? "not-allowed" : "pointer",
               font: "inherit",
             }}
           >
@@ -473,6 +613,7 @@ export function PageTemplateMetadataPanel({
           </button>
         </div>
       ) : null}
+      {dialogs.element}
     </div>
   );
 }
