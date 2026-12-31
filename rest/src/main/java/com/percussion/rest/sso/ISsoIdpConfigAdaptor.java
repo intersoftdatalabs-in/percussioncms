@@ -258,4 +258,42 @@ public interface ISsoIdpConfigAdaptor {
         "OIDC discovery refresh is not available",
         jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
   }
+
+  /**
+   * Secret-redacted configuration bundle export (#9568, Admin): every stored provider's
+   * non-secret configuration plus a {@link SsoIdpConfigBundle#REDACTED} placeholder for each
+   * configured secret. Never emits client secrets, private keys, or tokens. The default
+   * implementation exists only so existing test stubs keep compiling; the sitemanage production
+   * adaptor overrides it.
+   *
+   * @return bundle envelope, never {@code null}; providers sorted by id
+   * @throws jakarta.ws.rs.WebApplicationException 403 non-Admin
+   */
+  default SsoIdpConfigBundle exportBundle() {
+    throw new jakarta.ws.rs.WebApplicationException(
+        "SSO configuration bundle export is not available",
+        jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
+  }
+
+  /**
+   * Validate and (only with {@code dryRun=false}) apply an SSO configuration bundle (#9568,
+   * Admin). {@code dryRun} defaults to {@code true}: every entry is validated with the normal
+   * save rules and reported as CREATE/UPDATE/ERROR without mutating persisted configuration.
+   * Applying validates every entry first (any error rejects the whole import with HTTP 400 and
+   * nothing written), writes atomically, preserves stored secrets when redacted placeholders are
+   * supplied on update, never stores a placeholder as a secret, and audits each create/update
+   * with a redacted summary. The default implementation exists only so existing test stubs keep
+   * compiling; the sitemanage production adaptor overrides it.
+   *
+   * @param request bundle envelope plus the optional {@code dryRun} flag
+   * @return per-provider rows and summary counts
+   * @throws IllegalArgumentException invalid/unsupported envelope, missing providers, or (on
+   *     apply) one or more invalid entries (HTTP 400, nothing written)
+   * @throws jakarta.ws.rs.WebApplicationException 403 non-Admin
+   */
+  default SsoIdpConfigImportResult importBundle(SsoIdpConfigImportRequest request) {
+    throw new jakarta.ws.rs.WebApplicationException(
+        "SSO configuration bundle import is not available",
+        jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
+  }
 }

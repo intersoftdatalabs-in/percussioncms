@@ -17,17 +17,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
+  downloadSsoIdpConfigBundle,
   downloadSsoSpJwks,
   downloadSsoSpSigningCertificate,
+  fetchSsoIdpConfigBundle,
   fetchSsoIdpConfigs,
   fetchSsoJwksDiagnostics,
   fetchSsoSpJwks,
   fetchSsoSpSigningCertificatePem,
+  importSsoIdpConfigBundle,
+  parseSsoIdpConfigBundleText,
   previewSsoClaimMapping,
   refreshSsoJwks,
   refreshSsoOidcDiscovery,
   saveSsoIdpConfig,
   SsoIdpForbiddenError,
+  SSO_IDP_CONFIG_IMPORT_ROOT,
   SSO_IDP_CONFIG_ROOT,
   testSsoIdpConfigLive,
   wrapSsoIdpConfigForWire,
@@ -578,5 +583,108 @@ describe("SP JWKS / certificate publication (#9512)", () => {
     const urlsAfter = vi.mocked(client.get).mock.calls.map((c) => c[0] as string);
     expect(urlsAfter[2]).toContain("/sp-signing-certificate?role=secondary");
     expect(urlsAfter[3]).toContain("/sp-signing-certificate?role=secondary");
+  });
+});
+
+describe("configuration bundle export/import API (#9568)", () => {
+  it("GETs the export bundle and returns the flat envelope object", async () => {
+    const envelope = {
+      format: "percussion-sso-idp-config-bundle",
+      schemaVersion: "1",
+      exportedAt: "2026-12-31T00:00:00Z",
+      providers: [{ id: "okta", type: "OIDC", clientSecret: "***REDACTED***" }],
+    };
+    vi.mocked(client.get).mockResolvedValue(envelope);
+
+    const out = await fetchSsoIdpConfigBundle();
+
+    expect(client.get).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(client.get).mock.calls[0][0]).toContain("/sso/idp-configs/export");
+    expect(out).toEqual(envelope);
+  });
+
+  it("parses a JSON string export payload and rejects an empty response", async () => {
+    vi.mocked(client.get).mockResolvedValue('{"format":"percussion-sso-idp-config-bundle"}');
+    const out = await fetchSsoIdpConfigBundle();
+    expect((out as { format?: string }).format).toBe("percussion-sso-idp-config-bundle");
+
+    vi.mocked(client.get).mockResolvedValue(null);
+    await expect(fetchSsoIdpConfigBundle()).rejects.toThrow(/no document/);
+  });
+
+  it("POSTs the wrapped import request with the dryRun flag and unwraps the result", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      SsoIdpConfigImportResult: {
+        dryRun: true,
+        applied: false,
+        schemaVersion: "1",
+        createdCount: 1,
+        updatedCount: 0,
+        errorCount: 0,
+        appliedCount: 0,
+        rows: [{ id: "okta", action: "CREATE" }],
+      },
+    });
+    const bundle = {
+      format: "percussion-sso-idp-config-bundle",
+      schemaVersion: "1",
+      providers: [{ id: "okta", type: "OIDC", clientSecret: "***REDACTED***" }],
+    };
+
+    const out = await importSsoIdpConfigBundle(bundle, true);
+
+    expect(client.post).toHaveBeenCalledTimes(1);
+    const [url, body] = vi.mocked(client.post).mock.calls[0] as unknown as [
+      string,
+      Record<string, Record<string, unknown>>,
+    ];
+    expect(url).toContain("/sso/idp-configs/import");
+    expect(body[SSO_IDP_CONFIG_IMPORT_ROOT]).toEqual({ ...bundle, dryRun: true });
+    expect(out.dryRun).toBe(true);
+    expect(out.createdCount).toBe(1);
+    expect(out.rows).toHaveLength(1);
+    expect(out.rows?.[0]?.action).toBe("CREATE");
+  });
+
+  it("accepts a collapsed single-row result from the production CXF writer", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      SsoIdpConfigImportResult: {
+        dryRun: false,
+        applied: true,
+        createdCount: 0,
+        updatedCount: 1,
+        errorCount: 0,
+        appliedCount: 1,
+        rows: { id: "okta", action: "UPDATE", secretPreserved: true, applied: true },
+      },
+    });
+    const out = await importSsoIdpConfigBundle({ providers: [] }, false);
+    expect(out.applied).toBe(true);
+    expect(out.rows).toHaveLength(1);
+    expect(out.rows?.[0]?.secretPreserved).toBe(true);
+  });
+
+  it("surfaces Admin 403 as the typed forbidden error", async () => {
+    vi.mocked(client.post).mockRejectedValue({ status: 403, message: "Admin required" });
+    await expect(importSsoIdpConfigBundle({ providers: [] }, true)).rejects.toBeInstanceOf(
+      SsoIdpForbiddenError,
+    );
+  });
+
+  it("parses bundle text only when it is a JSON object", () => {
+    expect(parseSsoIdpConfigBundleText('{"providers":[]}')).toEqual({ providers: [] });
+    expect(parseSsoIdpConfigBundleText("not json")).toBeNull();
+    expect(parseSsoIdpConfigBundleText("[]")).toBeNull();
+    expect(parseSsoIdpConfigBundleText("null")).toBeNull();
+    expect(parseSsoIdpConfigBundleText('"text"')).toBeNull();
+  });
+
+  it("downloads the bundle without throwing outside a DOM-less path", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      format: "percussion-sso-idp-config-bundle",
+      providers: [],
+    });
+    await expect(downloadSsoIdpConfigBundle()).resolves.toBeUndefined();
+    expect(vi.mocked(client.get).mock.calls.at(-1)?.[0]).toContain("/sso/idp-configs/export");
   });
 });

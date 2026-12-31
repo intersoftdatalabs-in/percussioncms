@@ -18,11 +18,14 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import {
   deleteSsoIdpConfig,
+  downloadSsoIdpConfigBundle,
   downloadSsoSpJwks,
   downloadSsoSpSigningCertificate,
   fetchSsoIdpConfigs,
   fetchSsoJwksDiagnostics,
+  importSsoIdpConfigBundle,
   isSsoIdpForbiddenError,
+  parseSsoIdpConfigBundleText,
   refreshSsoJwks,
   refreshSsoOidcDiscovery,
   importSamlMetadata,
@@ -42,6 +45,7 @@ import type {
   ClaimRoleMapping,
   SsoClaimMappingPreviewResult,
   SsoIdpConfig,
+  SsoIdpConfigImportResult,
   SsoIdpConfigTestResult,
   SsoJwksDiagnostics,
   SsoOidcDiscoveryRefreshResult,
@@ -226,6 +230,15 @@ export const SsoIdpSection: React.FC = () => {
   const [backChannelCopied, setBackChannelCopied] = useState<boolean>(false);
   const [frontChannelCopied, setFrontChannelCopied] = useState<boolean>(false);
   const [spJwksCopied, setSpJwksCopied] = useState<boolean>(false);
+
+  // Secret-redacted configuration bundle export/import (#9568).
+  const [bundlePanelOpen, setBundlePanelOpen] = useState<boolean>(false);
+  const [bundleText, setBundleText] = useState<string>("");
+  const [bundleBusy, setBundleBusy] = useState<boolean>(false);
+  const [bundleApplying, setBundleApplying] = useState<boolean>(false);
+  const [bundleError, setBundleError] = useState<string | null>(null);
+  const [bundlePreview, setBundlePreview] =
+    useState<SsoIdpConfigImportResult | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1372,6 +1385,94 @@ export const SsoIdpSection: React.FC = () => {
     }));
   };
 
+  // Secret-redacted configuration bundle export/import (#9568).
+  const onExportBundle = async (): Promise<void> => {
+    setBundleBusy(true);
+    setBundleError(null);
+    try {
+      await downloadSsoIdpConfigBundle();
+      setNotice(message(ADMIN_MSG.SSO_BUNDLE_EXPORTED));
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setBundleError(formatApiError(err, message(ADMIN_MSG.SSO_BUNDLE_FAILED)));
+      }
+    } finally {
+      setBundleBusy(false);
+    }
+  };
+
+  const onBundleFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ): Promise<void> => {
+    const file = e.target.files?.[0];
+    if (!file) {
+      return;
+    }
+    try {
+      const content = await file.text();
+      setBundleText(content);
+      setBundlePreview(null);
+      setBundleError(null);
+    } catch {
+      setBundleError(message(ADMIN_MSG.SSO_BUNDLE_INVALID_JSON));
+    }
+  };
+
+  const runBundleImport = async (dryRun: boolean): Promise<void> => {
+    setBundleError(null);
+    const parsed = parseSsoIdpConfigBundleText(bundleText);
+    if (!parsed) {
+      setBundleError(message(ADMIN_MSG.SSO_BUNDLE_INVALID_JSON));
+      return;
+    }
+    if (dryRun) {
+      setBundleBusy(true);
+    } else {
+      setBundleApplying(true);
+    }
+    try {
+      const result = await importSsoIdpConfigBundle(parsed, dryRun);
+      setBundlePreview(result);
+      if (!dryRun) {
+        setNotice(message(ADMIN_MSG.SSO_BUNDLE_APPLIED));
+        await load();
+      }
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setBundleError(formatApiError(err, message(ADMIN_MSG.SSO_BUNDLE_FAILED)));
+      }
+    } finally {
+      if (dryRun) {
+        setBundleBusy(false);
+      } else {
+        setBundleApplying(false);
+      }
+    }
+  };
+
+  const bundleRowActionLabel = (action: string | undefined): string => {
+    if (action === "CREATE") {
+      return message(ADMIN_MSG.SSO_BUNDLE_ACTION_CREATE);
+    }
+    if (action === "UPDATE") {
+      return message(ADMIN_MSG.SSO_BUNDLE_ACTION_UPDATE);
+    }
+    if (action === "ERROR") {
+      return message(ADMIN_MSG.SSO_BUNDLE_ACTION_ERROR);
+    }
+    return action ?? "";
+  };
+
   const text = (value: string | undefined): string => value ?? "";
   const hasDiscoveryEndpoints = Boolean(
     cleanOptional(form.authorizationEndpoint) ||
@@ -1407,7 +1508,92 @@ export const SsoIdpSection: React.FC = () => {
 
       <button type="button" data-testid="sso-idp-add" onClick={openCreate}>
         {message(ADMIN_MSG.SSO_ADD)}
+      </button>{" "}
+      <button
+        type="button"
+        data-testid="sso-idp-bundle-export"
+        disabled={bundleBusy}
+        onClick={() => void onExportBundle()}
+      >
+        {message(ADMIN_MSG.SSO_BUNDLE_EXPORT)}
+      </button>{" "}
+      <button
+        type="button"
+        data-testid="sso-idp-bundle-toggle"
+        aria-expanded={bundlePanelOpen}
+        onClick={() => {
+          setBundlePanelOpen((open) => !open);
+          setBundleError(null);
+        }}
+      >
+        {message(ADMIN_MSG.SSO_BUNDLE_IMPORT)}
       </button>
+
+      {bundlePanelOpen && (
+        <div data-testid="sso-idp-bundle-panel">
+          <h3>{message(ADMIN_MSG.SSO_BUNDLE_TITLE)}</h3>
+          <p data-testid="sso-idp-bundle-hint">{message(ADMIN_MSG.SSO_BUNDLE_HINT)}</p>
+          <label htmlFor="perc-sso-idp-bundle-file">
+            {message(ADMIN_MSG.SSO_BUNDLE_FILE_LABEL)}
+          </label>
+          <input
+            id="perc-sso-idp-bundle-file"
+            data-testid="sso-idp-bundle-file"
+            type="file"
+            accept=".json,application/json"
+            disabled={bundleBusy || bundleApplying}
+            onChange={(e) => void onBundleFileChange(e)}
+          />
+          <div>
+            <button
+              type="button"
+              data-testid="sso-idp-bundle-preview"
+              disabled={bundleBusy || bundleApplying || bundleText.trim() === ""}
+              onClick={() => void runBundleImport(true)}
+            >
+              {message(ADMIN_MSG.SSO_BUNDLE_PREVIEW)}
+            </button>{" "}
+            {bundlePreview &&
+              bundlePreview.dryRun &&
+              (bundlePreview.errorCount ?? 0) === 0 &&
+              (bundlePreview.createdCount ?? 0) + (bundlePreview.updatedCount ?? 0) > 0 && (
+                <button
+                  type="button"
+                  data-testid="sso-idp-bundle-apply"
+                  disabled={bundleBusy || bundleApplying}
+                  onClick={() => void runBundleImport(false)}
+                >
+                  {message(ADMIN_MSG.SSO_BUNDLE_APPLY)}
+                </button>
+              )}
+          </div>
+          {bundleError && (
+            <p role="alert" data-testid="sso-idp-bundle-error">
+              {bundleError}
+            </p>
+          )}
+          {bundlePreview && (
+            <div data-testid="sso-idp-bundle-result">
+              <p data-testid="sso-idp-bundle-summary">
+                {bundlePreview.dryRun
+                  ? message(ADMIN_MSG.SSO_BUNDLE_PREVIEWED)
+                  : message(ADMIN_MSG.SSO_BUNDLE_APPLIED)}
+              </p>
+              <ul data-testid="sso-idp-bundle-rows">
+                {(bundlePreview.rows ?? []).map((row, i) => (
+                  <li key={`${row.id ?? "row"}-${i}`} data-testid={`sso-idp-bundle-row-${i}`}>
+                    {bundleRowActionLabel(row.action)} {row.id ?? ""}
+                    {row.secretPreserved
+                      ? ` (${message(ADMIN_MSG.SSO_BUNDLE_SECRET_PRESERVED)})`
+                      : ""}
+                    {row.error ? `: ${row.error}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
 
       {loading ? (
         <p data-testid="sso-idp-loading">{message(ADMIN_MSG.LOADING)}</p>

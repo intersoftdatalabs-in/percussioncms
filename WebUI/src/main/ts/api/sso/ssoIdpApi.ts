@@ -22,6 +22,8 @@ import type {
   SsoClaimMappingPreviewResult,
   SsoIdpCertificate,
   SsoIdpConfig,
+  SsoIdpConfigImportResult,
+  SsoIdpConfigImportRow,
   SsoIdpConfigTestResult,
   SsoJwksDiagnostics,
   SsoOidcDiscoveryChange,
@@ -91,6 +93,7 @@ function unwrapOne(raw: unknown): Record<string, unknown> | null {
     "SsoIdpConfig",
     "ssoIdpConfig",
     "SsoIdpConfigTestResult",
+    "SsoIdpConfigImportResult",
     "SsoJwksDiagnostics",
     "SsoClaimMappingPreviewResult",
     "SsoOidcDiscoveryRefreshResult",
@@ -380,6 +383,110 @@ export async function fetchSsoIdpConfigs(): Promise<SsoIdpConfig[]> {
     return unwrapList(raw)
       .map(mapConfig)
       .filter((c): c is SsoIdpConfig => c != null);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/** Jackson/JAXB root for the bundle import request (#9568). */
+export const SSO_IDP_CONFIG_IMPORT_ROOT = "SsoIdpConfigImportRequest";
+
+/** Filename used for the secret-redacted configuration bundle download (#9568). */
+export const SSO_IDP_CONFIG_BUNDLE_FILENAME = "sso-idp-configs-export.json";
+
+function mapBundleImportRow(raw: unknown): SsoIdpConfigImportRow | null {
+  const rec = asRecord(raw) ?? asRecord(asRecord(raw)?.SsoIdpConfigImportRow);
+  if (!rec) {
+    return null;
+  }
+  const action =
+    rec.action === "CREATE" || rec.action === "UPDATE" || rec.action === "ERROR"
+      ? rec.action
+      : undefined;
+  return {
+    id: asString(rec.id),
+    action,
+    secretPreserved: asBoolean(rec.secretPreserved),
+    applied: asBoolean(rec.applied),
+    error: asString(rec.error),
+  };
+}
+
+function mapBundleImportResult(raw: unknown): SsoIdpConfigImportResult {
+  const rec = unwrapOne(raw) ?? {};
+  const rows = asArray(rec.rows)
+    .map(mapBundleImportRow)
+    .filter((r): r is SsoIdpConfigImportRow => r != null);
+  return {
+    dryRun: asBoolean(rec.dryRun),
+    applied: asBoolean(rec.applied),
+    schemaVersion: asString(rec.schemaVersion),
+    createdCount: asNumber(rec.createdCount),
+    updatedCount: asNumber(rec.updatedCount),
+    errorCount: asNumber(rec.errorCount),
+    appliedCount: asNumber(rec.appliedCount),
+    rows,
+  };
+}
+
+/**
+ * GET /sso/idp-configs/export — secret-redacted configuration bundle (#9568). Returns the
+ * envelope object (secrets are placeholders only; this client never trusts secret values).
+ */
+export async function fetchSsoIdpConfigBundle(): Promise<unknown> {
+  try {
+    const raw = await get<unknown>(PATHS.SSO_IDP_CONFIGS_EXPORT);
+    if (typeof raw === "string" && raw.trim().length > 0) {
+      return JSON.parse(raw);
+    }
+    if (raw != null && typeof raw === "object") {
+      return raw;
+    }
+    throw new Error("Configuration bundle export returned no document");
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/** Download the secret-redacted configuration bundle as `sso-idp-configs-export.json` (#9568). */
+export async function downloadSsoIdpConfigBundle(): Promise<void> {
+  const bundle = await fetchSsoIdpConfigBundle();
+  triggerTextDownload(
+    `${JSON.stringify(bundle, null, 2)}\n`,
+    "application/json;charset=utf-8",
+    SSO_IDP_CONFIG_BUNDLE_FILENAME,
+  );
+}
+
+/**
+ * Parse bundle JSON text client-side into an object (null when invalid). The export envelope is
+ * a flat JSON object; the server validates format/schemaVersion/entries.
+ */
+export function parseSsoIdpConfigBundleText(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed != null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* invalid JSON */
+  }
+  return null;
+}
+
+/**
+ * POST /sso/idp-configs/import — preview (dryRun=true, default) or apply (dryRun=false) an SSO
+ * configuration bundle (#9568). Redacted placeholders preserve stored secrets on update.
+ */
+export async function importSsoIdpConfigBundle(
+  bundle: Record<string, unknown>,
+  dryRun: boolean,
+): Promise<SsoIdpConfigImportResult> {
+  try {
+    const raw = await post<unknown>(PATHS.SSO_IDP_CONFIGS_IMPORT, {
+      [SSO_IDP_CONFIG_IMPORT_ROOT]: { ...bundle, dryRun },
+    });
+    return mapBundleImportResult(raw);
   } catch (err) {
     rethrowIfForbidden(err);
   }

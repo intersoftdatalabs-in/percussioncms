@@ -1271,6 +1271,16 @@ export const PATHS = {
     return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}`;
   },
   /**
+   * Secret-redacted configuration bundle export/import (#9568, parent #8977). `GET .../export`
+   * downloads the bundle; `POST .../import` previews (dryRun default) or applies it.
+   */
+  get SSO_IDP_CONFIGS_EXPORT() {
+    return `${SERVICES_ROOT}/sso/idp-configs/export`;
+  },
+  get SSO_IDP_CONFIGS_IMPORT() {
+    return `${SERVICES_ROOT}/sso/idp-configs/import`;
+  },
+  /**
    * Cached OIDC JWKS diagnostics for one provider (#9192, parent #8977 Track A).
    * {@code GET} reads the in-memory cache only; {@code .../jwks/refresh} ({@code POST}) performs
    * the SSRF-safe manual refresh against the stored provider endpoint.

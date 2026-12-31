@@ -17,6 +17,7 @@
 package com.percussion.rest.sso;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -730,5 +731,142 @@ public class SsoIdpConfigsResourceTest {
         assertThrows(
             WebApplicationException.class, () -> resource.getSpSigningCertificate("adfs", null));
     assertEquals(400, badRequest.getResponse().getStatus());
+  }
+
+  @Test
+  public void exportBundleRedactsSecretsAndSetsDownloadHeaders() throws Exception {
+    SsoIdpConfig cfg = config("okta");
+    cfg.setClientSecret("must-never-export-this-secret");
+    SsoIdpConfigBundle bundle =
+        new SsoIdpConfigBundle(
+            SsoIdpConfigBundle.FORMAT,
+            SsoIdpConfigBundle.SCHEMA_VERSION,
+            "2026-12-31T00:00:00Z",
+            List.of(cfg));
+    when(adaptor.exportBundle()).thenReturn(bundle);
+
+    jakarta.ws.rs.core.Response out = resource.exportBundle();
+
+    assertEquals(200, out.getStatus());
+    assertEquals(
+        "attachment; filename=\"sso-idp-configs-export.json\"",
+        out.getStringHeaders().getFirst("Content-Disposition"));
+    assertEquals("no-store", out.getStringHeaders().getFirst("Cache-Control"));
+    assertTrue(
+        out.getMediaType().toString().contains("application/json"),
+        out.getMediaType().toString());
+    String body = String.valueOf(out.getEntity());
+    assertFalse(body.contains("must-never-export-this-secret"), "secret leaked in export body");
+    tools.jackson.databind.JsonNode root =
+        tools.jackson.databind.json.JsonMapper.builder().build().readTree(body);
+    tools.jackson.databind.JsonNode provider = root.path("providers").get(0);
+    assertEquals(SsoIdpConfigBundle.REDACTED, provider.path("clientSecret").asString());
+    assertTrue(provider.path("clientSecretConfigured").asBoolean());
+    verify(adaptor).exportBundle();
+  }
+
+  @Test
+  public void exportBundleNullAdaptorResultIsEmptyEnvelope() {
+    when(adaptor.exportBundle()).thenReturn(null);
+
+    jakarta.ws.rs.core.Response out = resource.exportBundle();
+
+    assertEquals(200, out.getStatus());
+    String body = String.valueOf(out.getEntity());
+    assertTrue(body.contains(SsoIdpConfigBundle.FORMAT));
+    assertTrue(body.contains("\"providers\":[]") || body.contains("\"providers\" : [ ]"));
+  }
+
+  @Test
+  public void exportBundleForbiddenPreservedAndMissingAdaptorIs503() {
+    when(adaptor.exportBundle())
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.exportBundle());
+    assertEquals(403, ex.getResponse().getStatus());
+
+    SsoIdpConfigsResource bare = new SsoIdpConfigsResource();
+    WebApplicationException ex2 =
+        assertThrows(WebApplicationException.class, bare::exportBundle);
+    assertEquals(503, ex2.getResponse().getStatus());
+  }
+
+  private static SsoIdpConfigImportResult previewResult() {
+    SsoIdpConfigImportResult result = new SsoIdpConfigImportResult();
+    SsoIdpConfigImportRow row = new SsoIdpConfigImportRow();
+    row.setId("okta");
+    row.setAction(SsoIdpConfigImportRow.ACTION_CREATE);
+    result.setDryRun(Boolean.TRUE);
+    result.setApplied(Boolean.FALSE);
+    result.setCreatedCount(1);
+    result.setUpdatedCount(0);
+    result.setErrorCount(0);
+    result.setAppliedCount(0);
+    result.setRows(List.of(row));
+    return result;
+  }
+
+  @Test
+  public void importBundleDelegatesAndReturnsPreviewResult() {
+    SsoIdpConfigImportRequest body = new SsoIdpConfigImportRequest();
+    body.setProviders(List.of(config("okta")));
+    when(adaptor.importBundle(any())).thenReturn(previewResult());
+
+    SsoIdpConfigImportResult out = resource.importBundle(body);
+
+    assertEquals(Boolean.TRUE, out.getDryRun());
+    assertEquals(Boolean.FALSE, out.getApplied());
+    assertEquals(1, out.getCreatedCount());
+    assertEquals(1, out.getRows().size());
+    assertEquals(SsoIdpConfigImportRow.ACTION_CREATE, out.getRows().get(0).getAction());
+    verify(adaptor).importBundle(any());
+  }
+
+  @Test
+  public void importBundleNullBodyIs400AndValidationIs400() {
+    WebApplicationException nullBody =
+        assertThrows(WebApplicationException.class, () -> resource.importBundle(null));
+    assertEquals(400, nullBody.getResponse().getStatus());
+
+    SsoIdpConfigImportRequest body = new SsoIdpConfigImportRequest();
+    when(adaptor.importBundle(any()))
+        .thenThrow(new IllegalArgumentException("Import rejected: 1 provider entry(ies) failed validation; nothing was written"));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.importBundle(body));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importBundleForbiddenIs403AndNullResultIs500() {
+    SsoIdpConfigImportRequest body = new SsoIdpConfigImportRequest();
+    when(adaptor.importBundle(any())).thenReturn(null);
+    WebApplicationException nullResult =
+        assertThrows(WebApplicationException.class, () -> resource.importBundle(body));
+    assertEquals(500, nullResult.getResponse().getStatus());
+
+    doThrow(new WebApplicationException("Admin role required", 403))
+        .when(adaptor)
+        .importBundle(any());
+    WebApplicationException forbidden =
+        assertThrows(WebApplicationException.class, () -> resource.importBundle(body));
+    assertEquals(403, forbidden.getResponse().getStatus());
+  }
+
+  @Test
+  public void importBundleNormalizesMissingCountsAndDefaults() {
+    SsoIdpConfigImportRequest body = new SsoIdpConfigImportRequest();
+    SsoIdpConfigImportResult sparse = new SsoIdpConfigImportResult();
+    when(adaptor.importBundle(any())).thenReturn(sparse);
+
+    SsoIdpConfigImportResult out = resource.importBundle(body);
+
+    assertEquals(0, out.getCreatedCount());
+    assertEquals(0, out.getUpdatedCount());
+    assertEquals(0, out.getErrorCount());
+    assertEquals(0, out.getAppliedCount());
+    assertTrue(out.getRows().isEmpty());
+    assertEquals(Boolean.TRUE, out.getDryRun(), "dryRun defaults to true when absent");
+    assertEquals(Boolean.FALSE, out.getApplied());
   }
 }

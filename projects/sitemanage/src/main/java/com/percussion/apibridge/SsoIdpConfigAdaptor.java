@@ -23,6 +23,10 @@ import com.percussion.rest.sso.SsoClaimMappingPreviewRequest;
 import com.percussion.rest.sso.SsoClaimMappingPreviewResult;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoIdpCertificate;
+import com.percussion.rest.sso.SsoIdpConfigBundle;
+import com.percussion.rest.sso.SsoIdpConfigImportRequest;
+import com.percussion.rest.sso.SsoIdpConfigImportResult;
+import com.percussion.rest.sso.SsoIdpConfigImportRow;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
 import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
@@ -1073,6 +1077,238 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       writeRegistry(registry);
       auditSso(SsoAuditErrorCodes.CONFIG_DELETED, key, "type=" + removed.type());
     }
+  }
+
+  @Override
+  public SsoIdpConfigBundle exportBundle() {
+    requireAdmin(ADMIN_REQUIRED_LIST);
+    List<SsoIdpConfig> providers = new ArrayList<>();
+    for (Map.Entry<String, StoredIdp> e : readRegistry().entrySet()) {
+      providers.add(toWire(e.getKey(), e.getValue()));
+    }
+    providers.sort(Comparator.comparing(SsoIdpConfig::getId, String.CASE_INSENSITIVE_ORDER));
+    // Secret fields stay null on the wire DTO; toRedactedJson() emits ***REDACTED*** only for
+    // the *Configured flags, so a stored secret can never reach the bundle.
+    return new SsoIdpConfigBundle(
+        SsoIdpConfigBundle.FORMAT,
+        SsoIdpConfigBundle.SCHEMA_VERSION,
+        Instant.now().toString(),
+        providers);
+  }
+
+  @Override
+  public SsoIdpConfigImportResult importBundle(SsoIdpConfigImportRequest request) {
+    requireAdmin(ADMIN_REQUIRED_WRITE);
+    if (request == null) {
+      throw new IllegalArgumentException("body is required");
+    }
+    if (StringUtils.isNotBlank(request.getFormat())
+        && !SsoIdpConfigBundle.FORMAT.equals(request.getFormat().trim())) {
+      throw new IllegalArgumentException("Unsupported SSO configuration bundle format");
+    }
+    if (StringUtils.isNotBlank(request.getSchemaVersion())
+        && !SsoIdpConfigBundle.SCHEMA_VERSION.equals(request.getSchemaVersion().trim())) {
+      throw new IllegalArgumentException(
+          "Unsupported SSO configuration bundle schemaVersion (expected "
+              + SsoIdpConfigBundle.SCHEMA_VERSION
+              + ")");
+    }
+    List<SsoIdpConfig> providers = request.getProviders();
+    if (providers == null) {
+      throw new IllegalArgumentException("providers is required");
+    }
+    boolean dryRun = request.isDryRunEnabled();
+    synchronized (registryLock) {
+      Map<String, StoredIdp> registry = dryRun ? readRegistry() : readRegistryStrict();
+      List<SsoIdpConfigImportRow> rows = new ArrayList<>();
+      Map<String, StoredIdp> candidates = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      Map<String, Boolean> candidateExisted = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      Map<String, Boolean> candidateNewSecret = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      Set<String> seenIds = new HashSet<>();
+      int created = 0;
+      int updated = 0;
+      int errors = 0;
+      for (SsoIdpConfig body : providers) {
+        SsoIdpConfigImportRow row = new SsoIdpConfigImportRow();
+        row.setApplied(Boolean.FALSE);
+        if (body == null) {
+          row.setAction(SsoIdpConfigImportRow.ACTION_ERROR);
+          row.setError("Provider entry is empty");
+          errors++;
+          rows.add(row);
+          continue;
+        }
+        row.setId(body.getId());
+        try {
+          String key = normalizeId(body.getId());
+          row.setId(key);
+          if (!seenIds.add(key.toLowerCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("Duplicate provider id in bundle: " + key);
+          }
+          if (body.getType() == null) {
+            throw new IllegalArgumentException("type is required (OIDC or SAML)");
+          }
+          StoredIdp existing = registry.get(key);
+          if (existing != null && existing.type() != body.getType()) {
+            throw new IllegalArgumentException(TYPE_CHANGE_FORBIDDEN);
+          }
+          // Redacted placeholders from an export mean "keep the stored secret": blank them so
+          // the normal save rule preserves stored ciphertext and the placeholder is never
+          // encrypted/stored as a secret. A create with a placeholder then fails the normal
+          // required-secret validation (fail closed).
+          boolean redactedPlaceholder = stripRedactedSecretPlaceholders(body);
+          boolean oidc = body.getType() == SsoProviderType.OIDC;
+          boolean newSecretSupplied = hasNewSecretMaterial(body, oidc);
+          EffectiveSecrets secrets = resolveEffectiveSecrets(body, oidc, existing);
+          StoredIdp candidate = buildCandidate(key, body, oidc, existing, secrets);
+          validateForSave(candidate);
+          row.setAction(
+              existing == null
+                  ? SsoIdpConfigImportRow.ACTION_CREATE
+                  : SsoIdpConfigImportRow.ACTION_UPDATE);
+          row.setSecretPreserved(redactedPlaceholder && existing != null);
+          if (existing == null) {
+            created++;
+          } else {
+            updated++;
+          }
+          candidates.put(key, candidate);
+          candidateExisted.put(key, existing != null);
+          candidateNewSecret.put(key, newSecretSupplied);
+        } catch (RuntimeException e) {
+          row.setAction(SsoIdpConfigImportRow.ACTION_ERROR);
+          row.setSecretPreserved(null);
+          row.setError(importErrorMessage(e));
+          errors++;
+        }
+        rows.add(row);
+      }
+      SsoIdpConfigImportResult result = new SsoIdpConfigImportResult();
+      result.setDryRun(dryRun);
+      result.setSchemaVersion(SsoIdpConfigBundle.SCHEMA_VERSION);
+      result.setCreatedCount(created);
+      result.setUpdatedCount(updated);
+      result.setErrorCount(errors);
+      result.setAppliedCount(0);
+      result.setApplied(Boolean.FALSE);
+      result.setRows(rows);
+      if (dryRun) {
+        return result;
+      }
+      if (errors > 0) {
+        // Atomic reject: one invalid entry rejects the whole apply with nothing written.
+        throw new IllegalArgumentException(
+            "Import rejected: "
+                + errors
+                + " provider entry(ies) failed validation; nothing was written");
+      }
+      if (!candidates.isEmpty()) {
+        registry.putAll(candidates);
+        writeRegistry(registry);
+      }
+      for (SsoIdpConfigImportRow row : rows) {
+        boolean isCreate = SsoIdpConfigImportRow.ACTION_CREATE.equals(row.getAction());
+        boolean isUpdate = SsoIdpConfigImportRow.ACTION_UPDATE.equals(row.getAction());
+        if (!isCreate && !isUpdate) {
+          continue;
+        }
+        String key = row.getId();
+        StoredIdp candidate = candidates.get(key);
+        if (candidate == null) {
+          continue;
+        }
+        row.setApplied(Boolean.TRUE);
+        boolean existed = Boolean.TRUE.equals(candidateExisted.get(key));
+        boolean newSecret = Boolean.TRUE.equals(candidateNewSecret.get(key));
+        // Structured audit (#9238, #9568): redacted summary only — no secret material ever.
+        auditSso(
+            existed ? SsoAuditErrorCodes.CONFIG_UPDATED : SsoAuditErrorCodes.CONFIG_CREATED,
+            key,
+            "via=bundleImport"
+                + " type="
+                + candidate.type()
+                + " enabled="
+                + candidate.enabled()
+                + " policy="
+                + candidate.policy()
+                + " secretChanged="
+                + newSecret);
+        if (existed && newSecret) {
+          auditSso(
+              SsoAuditErrorCodes.SECRET_ROTATED,
+              key,
+              "via=bundleImport protocol=" + candidate.type() + " secretChanged=true");
+        }
+      }
+      result.setApplied(Boolean.TRUE);
+      result.setAppliedCount(created + updated);
+      return result;
+    }
+  }
+
+  /**
+   * Replaces redacted secret placeholders in one imported bundle entry with {@code null} so the
+   * standing save rule ("blank keeps the stored secret") preserves stored secrets and the
+   * placeholder is never encrypted or stored as a secret. Returns {@code true} when at least one
+   * placeholder was supplied.
+   */
+  private static boolean stripRedactedSecretPlaceholders(SsoIdpConfig body) {
+    boolean found = false;
+    if (isRedactedPlaceholder(body.getClientSecret())) {
+      body.setClientSecret(null);
+      found = true;
+    }
+    if (isRedactedPlaceholder(body.getSigningPrivateKey())) {
+      body.setSigningPrivateKey(null);
+      found = true;
+    }
+    if (isRedactedPlaceholder(body.getEncryptionPrivateKey())) {
+      body.setEncryptionPrivateKey(null);
+      found = true;
+    }
+    if (isRedactedPlaceholder(body.getSecondarySigningPrivateKey())) {
+      body.setSecondarySigningPrivateKey(null);
+      found = true;
+    }
+    if (isRedactedPlaceholder(body.getSecondaryEncryptionPrivateKey())) {
+      body.setSecondaryEncryptionPrivateKey(null);
+      found = true;
+    }
+    return found;
+  }
+
+  private static boolean isRedactedPlaceholder(String value) {
+    return value != null && SsoIdpConfigBundle.REDACTED.equals(value.trim());
+  }
+
+  /** Whether an import entry supplies new secret material (mirrors saveConfig's secretChanged). */
+  private static boolean hasNewSecretMaterial(SsoIdpConfig body, boolean oidc) {
+    if (oidc) {
+      return StringUtils.isNotBlank(body.getClientSecret())
+          || StringUtils.isNotBlank(body.getSigningPrivateKey())
+          || Boolean.TRUE.equals(body.getClearSigningKeypair());
+    }
+    return StringUtils.isNotBlank(body.getSigningPrivateKey())
+        || StringUtils.isNotBlank(body.getEncryptionPrivateKey())
+        || StringUtils.isNotBlank(body.getSecondarySigningPrivateKey())
+        || StringUtils.isNotBlank(body.getSecondaryEncryptionPrivateKey())
+        || Boolean.TRUE.equals(body.getClearSigningKeypair())
+        || Boolean.TRUE.equals(body.getClearEncryptionKeypair())
+        || Boolean.TRUE.equals(body.getClearSecondarySigningKeypair())
+        || Boolean.TRUE.equals(body.getClearSecondaryEncryptionKeypair());
+  }
+
+  /** Sanitized per-row import error: validation messages only, never cipher/registry internals. */
+  private static String importErrorMessage(RuntimeException e) {
+    if (e instanceof WebApplicationException wae) {
+      return StringUtils.isNotBlank(wae.getMessage())
+          ? wae.getMessage()
+          : "Provider entry could not be imported";
+    }
+    if (e instanceof IllegalArgumentException && StringUtils.isNotBlank(e.getMessage())) {
+      return e.getMessage();
+    }
+    return "Provider entry could not be validated";
   }
 
   @Override

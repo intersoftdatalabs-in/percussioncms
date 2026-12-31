@@ -506,6 +506,132 @@ public class SsoIdpConfigsResource {
     }
   }
 
+  @GET
+  @Path("/export")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Export a secret-redacted SSO identity provider configuration bundle",
+      description =
+          "Admin. Downloads every stored provider's non-secret configuration as a JSON bundle"
+              + " {format, schemaVersion, exportedAt, providers}. Secrets (client secret, SP"
+              + " signing/encryption private keys, staged secondary keypairs) are never emitted:"
+              + " each configured secret is replaced by the ***REDACTED*** placeholder and the"
+              + " *Configured flags are preserved, so the bundle is safe to store or hand off for"
+              + " promotion between environments. Sets Content-Disposition: attachment and"
+              + " Cache-Control: no-store.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Redacted configuration bundle download",
+            content = @Content(schema = @Schema(implementation = SsoIdpConfigBundle.class))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response exportBundle() {
+    try {
+      SsoIdpConfigBundle bundle = requireAdaptor().exportBundle();
+      if (bundle == null) {
+        bundle =
+            new SsoIdpConfigBundle(
+                SsoIdpConfigBundle.FORMAT,
+                SsoIdpConfigBundle.SCHEMA_VERSION,
+                java.time.Instant.now().toString(),
+                List.of());
+      }
+      if (bundle.getProviders() == null) {
+        bundle.setProviders(List.of());
+      }
+      if (bundle.getFormat() == null || bundle.getFormat().isBlank()) {
+        bundle.setFormat(SsoIdpConfigBundle.FORMAT);
+      }
+      if (bundle.getSchemaVersion() == null || bundle.getSchemaVersion().isBlank()) {
+        bundle.setSchemaVersion(SsoIdpConfigBundle.SCHEMA_VERSION);
+      }
+      if (bundle.getExportedAt() == null || bundle.getExportedAt().isBlank()) {
+        bundle.setExportedAt(java.time.Instant.now().toString());
+      }
+      return Response.ok(bundle.toRedactedJson())
+          .type(MediaType.APPLICATION_JSON)
+          .header(
+              "Content-Disposition", "attachment; filename=\"sso-idp-configs-export.json\"")
+          .header("Cache-Control", "no-store")
+          .build();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @POST
+  @Path("/import")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Import an SSO identity provider configuration bundle (dry-run, then apply)",
+      description =
+          "Admin. Accepts the export bundle shape {format, schemaVersion, exportedAt,"
+              + " providers} plus dryRun (default true). Every provider entry is validated with"
+              + " the normal save rules and reported as a CREATE, UPDATE, or ERROR row."
+              + " dryRun=true never mutates persisted configuration. dryRun=false validates every"
+              + " entry first (any error is 400 with nothing written), writes atomically,"
+              + " preserves stored secrets when redacted ***REDACTED*** placeholders are supplied"
+              + " on update, never stores a placeholder as a secret, and audits each create/update"
+              + " with a redacted summary. Non-Admin callers get 403.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Import preview rows, or the applied result when dryRun=false",
+            content =
+                @Content(schema = @Schema(implementation = SsoIdpConfigImportResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid bundle or invalid provider entries"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Import failed")
+      })
+  public SsoIdpConfigImportResult importBundle(SsoIdpConfigImportRequest body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      SsoIdpConfigImportResult result = requireAdaptor().importBundle(body);
+      if (result == null) {
+        throw new WebApplicationException(
+            "SSO configuration bundle import returned no result",
+            Response.Status.INTERNAL_SERVER_ERROR);
+      }
+      if (result.getRows() == null) {
+        result.setRows(List.of());
+      }
+      if (result.getCreatedCount() == null) {
+        result.setCreatedCount(0);
+      }
+      if (result.getUpdatedCount() == null) {
+        result.setUpdatedCount(0);
+      }
+      if (result.getErrorCount() == null) {
+        result.setErrorCount(0);
+      }
+      if (result.getAppliedCount() == null) {
+        result.setAppliedCount(0);
+      }
+      if (result.getDryRun() == null) {
+        result.setDryRun(body.isDryRunEnabled());
+      }
+      if (result.getApplied() == null) {
+        result.setApplied(Boolean.FALSE);
+      }
+      return result;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @POST
   @Path("/{id}/claim-mapping/preview")
   @Consumes({MediaType.APPLICATION_JSON})

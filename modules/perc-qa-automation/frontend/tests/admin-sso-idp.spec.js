@@ -27,6 +27,7 @@
  * @tag admin
  */
 
+const fs = require("fs");
 const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
@@ -52,6 +53,8 @@ const SPJWKS_PROVIDER_ID = `qa-sso-spjwks-${Date.now() + 11}`;
 // configured display order (z-id carries the smaller order and must render first).
 const ORDER_FIRST_ID = `qa-sso-order-z-${Date.now() + 12}`;
 const ORDER_SECOND_ID = `qa-sso-order-a-${Date.now() + 13}`;
+const BUNDLE_PROVIDER_ID = `qa-sso-bundle-${Date.now() + 12}`;
+const BUNDLE_SECRET = "qa-sso-bundle-secret-must-not-export";
 // Real parseable RSA certificate fixture (#9512): SP JWKS/PEM publication parses the
 // certificate server-side, so placeholder material (above) cannot prove downloads. The
 // certificate is public material; the matching key is intentionally NOT embedded (below).
@@ -185,6 +188,7 @@ test.describe("Admin SSO Providers (#8978)", () => {
       BIND_PROVIDER_ID,
       ORDER_FIRST_ID,
       ORDER_SECOND_ID,
+      BUNDLE_PROVIDER_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
@@ -1263,5 +1267,89 @@ test.describe("Admin SSO Providers (#8978)", () => {
     );
     expect(ours.map((p) => p.id)).toEqual([ORDER_FIRST_ID, ORDER_SECOND_ID]);
     expect(ours.map((p) => p.displayOrder)).toEqual([10, 20]);
+  });
+
+  test("exports a secret-redacted bundle and imports it back preserving stored secrets (#9568)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-id").fill(BUNDLE_PROVIDER_ID);
+    await page.getByTestId("sso-idp-display-name").fill("QA 9568 Bundle");
+    await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
+    await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
+    await page.getByTestId("sso-idp-client-secret").fill(BUNDLE_SECRET);
+    await page.getByTestId("sso-idp-save").click();
+    const row = page.getByTestId(`sso-idp-row-${BUNDLE_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Export: the download never contains the stored client secret.
+    await page.getByTestId("sso-idp-bundle-toggle").click();
+    await expect(page.getByTestId("sso-idp-bundle-panel")).toBeVisible();
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("sso-idp-bundle-export").click(),
+    ]);
+    expect(download.suggestedFilename()).toBe("sso-idp-configs-export.json");
+    const exportPath = path.join(
+      __dirname,
+      "..",
+      "test-results",
+      "live-proof-9568-sso-bundle-export.json",
+    );
+    await fs.promises.mkdir(path.dirname(exportPath), { recursive: true });
+    await download.saveAs(exportPath);
+    const exportedText = await fs.promises.readFile(exportPath, "utf8");
+    expect(exportedText).not.toContain(BUNDLE_SECRET);
+    expect(exportedText).toContain("***REDACTED***");
+    const bundle = JSON.parse(exportedText);
+    const entry = bundle.providers.find((p) => p.id === BUNDLE_PROVIDER_ID);
+    expect(entry).toBeTruthy();
+    expect(entry.clientSecret).toBe("***REDACTED***");
+    expect(entry.clientSecretConfigured).toBe(true);
+
+    // Re-import with a renamed display name and the redacted placeholder kept.
+    entry.displayName = "QA 9568 Bundle Updated";
+    const importPath = path.join(
+      __dirname,
+      "..",
+      "test-results",
+      "live-proof-9568-sso-bundle-import.json",
+    );
+    await fs.promises.writeFile(importPath, JSON.stringify(bundle, null, 2), "utf8");
+    await page.getByTestId("sso-idp-bundle-file").setInputFiles(importPath);
+    await page.getByTestId("sso-idp-bundle-preview").click();
+    await expect(page.getByTestId("sso-idp-bundle-result")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("sso-idp-bundle-rows")).toContainText(
+      BUNDLE_PROVIDER_ID,
+    );
+    await expect(page.getByTestId("sso-idp-bundle-rows")).toContainText(
+      /preserved/i,
+    );
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9568-sso-bundle.png",
+      ),
+    });
+    await page.getByTestId("sso-idp-bundle-apply").click();
+    await expect(page.getByTestId("sso-idp-notice")).toContainText(/applied/i, {
+      timeout: 30_000,
+    });
+    await expect(row).toContainText("QA 9568 Bundle Updated");
+    await expect(row).toContainText("Configured");
+    await expect(page.getByTestId("perc-sso-idp-section")).not.toContainText(
+      BUNDLE_SECRET,
+    );
+
+    // Cleanup: delete the QA provider.
+    await page.getByTestId(`sso-idp-delete-${BUNDLE_PROVIDER_ID}`).click();
+    await page.getByTestId(`sso-idp-delete-confirm-${BUNDLE_PROVIDER_ID}`).click();
+    await expect(row).toHaveCount(0, { timeout: 20_000 });
   });
 });
