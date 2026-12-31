@@ -17,29 +17,55 @@
 package com.percussion.services.locking.impl;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
+import com.percussion.services.guidmgr.IPSGuidManager;
+import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.locking.IPSObjectLockService;
-import com.percussion.services.locking.PSObjectLockServiceLocator;
 import com.percussion.services.locking.data.PSObjectLock;
 import com.percussion.services.system.IPSSystemService;
-import com.percussion.services.system.PSSystemServiceLocator;
 import com.percussion.services.system.data.PSSharedProperty;
+import com.percussion.testing.hermetic.PSHermeticH2SpringTestSupport;
 import com.percussion.utils.guid.IPSGuid;
 import java.util.ArrayList;
 import java.util.List;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
-/** Unit tests for the {@link PSObjectLockService} class. */
-@Disabled("Temporarily disabled — failing in perc-system test run")
-public class PSObjectLockServiceTest {
+/**
+ * Hermetic restoration of the archived live-DB object lock service test (#9669).
+ *
+ * <p>The original class resolved {@link IPSSystemService} and {@link IPSObjectLockService}
+ * through their static service locators against a live CMS database. It now runs against the
+ * seeded H2/Spring harness: the transactional {@code sys_systemService} and {@code
+ * sys_lockingService} beans share real Hibernate/JPA persistence over H2, and the GUID-manager
+ * locator is stubbed to the harness GUID manager.
+ */
+public class PSObjectLockServiceTest extends PSHermeticH2SpringTestSupport {
+  private MockedStatic<PSGuidManagerLocator> m_guidLocator;
+
+  @BeforeEach
+  public void stubGuidManagerLocator() {
+    m_guidLocator = mockStatic(PSGuidManagerLocator.class);
+    m_guidLocator.when(PSGuidManagerLocator::getGuidMgr).thenReturn(bean(IPSGuidManager.class));
+  }
+
+  @AfterEach
+  public void restoreGuidManagerLocator() {
+    if (m_guidLocator != null) {
+      m_guidLocator.close();
+    }
+  }
+
   /** Tests all public lock services. */
   @Test
   public void testLockManager() throws Exception {
     String session = "session";
     String locker = "locker";
 
-    IPSSystemService systemService = PSSystemServiceLocator.getSystemService();
+    IPSSystemService systemService = bean(IPSSystemService.class);
 
     // create some objects to lock
     int count = 3;
@@ -57,7 +83,7 @@ public class PSObjectLockServiceTest {
     List<IPSGuid> propertyIds = new ArrayList<IPSGuid>();
     for (PSSharedProperty property : properties) propertyIds.add(property.getGUID());
 
-    IPSObjectLockService service = PSObjectLockServiceLocator.getLockingService();
+    IPSObjectLockService service = bean(IPSObjectLockService.class);
 
     // create locks
     createLocks(properties, session, locker);
@@ -116,7 +142,7 @@ public class PSObjectLockServiceTest {
    */
   private List<PSObjectLock> createLocks(
       List<PSSharedProperty> properties, String session, String locker) throws Exception {
-    IPSObjectLockService service = PSObjectLockServiceLocator.getLockingService();
+    IPSObjectLockService service = bean(IPSObjectLockService.class);
 
     List<PSObjectLock> locks = new ArrayList<PSObjectLock>();
 

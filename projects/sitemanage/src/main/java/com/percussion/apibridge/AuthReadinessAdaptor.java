@@ -910,7 +910,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
 
     AccountMaps maps =
         new AccountMaps(
-            safeLoadSecurityMap(),
+            safeLoadSecurityMap(new HashSet<>(sortedNames)),
             safeLoadCountMap(authSecurityDao::countActiveTotpByUsers),
             safeLoadCountMap(authSecurityDao::countActivePasskeysByUsers),
             safeLoadCountMap(authSecurityDao::countUnusedRecoveryCodesByUsers));
@@ -983,14 +983,17 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
       summary.setInternalAccounts(summary.getInternalAccounts() + 1);
     }
 
-    PSAccountSecurity sec = maps.securityByUser().get(name);
+    // #9748: factor/security rows may be stored under IdP-supplied casing while CMS account
+    // names are canonical, so every readiness map is keyed and looked up by the folded name.
+    String userKey = normalizeUserNameKey(name);
+    PSAccountSecurity sec = maps.securityByUser().get(userKey);
     List<String> issues = new ArrayList<>();
     String email = StringUtils.trimToEmpty(user.getEmail());
     boolean emailVerified = evaluateEmailIssues(email, sec, emailFrequencies, summary, issues);
 
-    int totp = maps.totpCounts().getOrDefault(name, 0);
-    int passkey = maps.passkeyCounts().getOrDefault(name, 0);
-    int recovery = maps.recoveryCounts().getOrDefault(name, 0);
+    int totp = maps.totpCounts().getOrDefault(userKey, 0);
+    int passkey = maps.passkeyCounts().getOrDefault(userKey, 0);
+    int recovery = maps.recoveryCounts().getOrDefault(userKey, 0);
     recordMfaIssues(sec, totp, passkey, summary, issues);
 
     if (issues.isEmpty()) {
@@ -1111,17 +1114,29 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     }
   }
 
-  private Map<String, PSAccountSecurity> safeLoadSecurityMap() {
+  /**
+   * Case-normalized readiness map key (#9748): {@link Locale#ROOT} folding keeps matching
+   * locale-safe (no Turkish dotted-I surprises) on both the stored-row and lookup sides.
+   */
+  private static String normalizeUserNameKey(String userName) {
+    return userName != null ? userName.trim().toLowerCase(Locale.ROOT) : null;
+  }
+
+  private Map<String, PSAccountSecurity> safeLoadSecurityMap(Set<String> canonicalNames) {
     try {
       List<PSAccountSecurity> rows = authSecurityDao.findAllAccountSecurity();
       if (rows == null || rows.isEmpty()) {
         return Map.of();
       }
-      Map<String, PSAccountSecurity> map = new HashMap<>(rows.size());
+      Set<String> canonical = canonicalNames != null ? canonicalNames : Set.of();
+      Map<String, PSAccountSecurity> map = new LinkedHashMap<>();
       for (PSAccountSecurity row : rows) {
-        if (row != null && row.getUserName() != null) {
-          map.put(row.getUserName(), row);
+        if (row == null || StringUtils.isBlank(row.getUserName())) {
+          continue;
         }
+        String key = normalizeUserNameKey(row.getUserName());
+        map.merge(
+            key, row, (existing, candidate) -> choosePreferredSecurityRow(existing, candidate, canonical));
       }
       return map;
     } catch (RuntimeException ex) {
@@ -1130,10 +1145,44 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     }
   }
 
+  /**
+   * Deterministic collision pick when legacy case-variant rows fold to one key (#9748),
+   * mirroring the DAO's #9728 account lookup: an exact canonical-casing row wins; otherwise
+   * the lexicographically first stored user name (the DAO's {@code ORDER BY a.userName}
+   * tie-break) keeps repeated readiness evaluations stable.
+   */
+  private static PSAccountSecurity choosePreferredSecurityRow(
+      PSAccountSecurity existing, PSAccountSecurity candidate, Set<String> canonicalNames) {
+    boolean existingExact = canonicalNames.contains(existing.getUserName());
+    boolean candidateExact = canonicalNames.contains(candidate.getUserName());
+    if (candidateExact && !existingExact) {
+      return candidate;
+    }
+    if (existingExact && !candidateExact) {
+      return existing;
+    }
+    return candidate.getUserName().compareTo(existing.getUserName()) < 0 ? candidate : existing;
+  }
+
   private Map<String, Integer> safeLoadCountMap(Supplier<Map<String, Integer>> supplier) {
     try {
       Map<String, Integer> res = supplier.get();
-      return res != null ? res : Map.of();
+      if (res == null || res.isEmpty()) {
+        return Map.of();
+      }
+      // #9748: re-fold keys defensively so case-variant entries merge (summed) even when a
+      // DAO implementation returns stored-casing keys instead of the normalized contract.
+      Map<String, Integer> normalized = new LinkedHashMap<>();
+      for (Map.Entry<String, Integer> entry : res.entrySet()) {
+        if (entry.getKey() == null || entry.getValue() == null) {
+          continue;
+        }
+        String key = normalizeUserNameKey(entry.getKey());
+        if (!key.isEmpty()) {
+          normalized.merge(key, entry.getValue(), Integer::sum);
+        }
+      }
+      return normalized;
     } catch (RuntimeException ex) {
       log.debug("MFA count query failed during readiness check: {}", ex.getMessage());
       return Map.of();

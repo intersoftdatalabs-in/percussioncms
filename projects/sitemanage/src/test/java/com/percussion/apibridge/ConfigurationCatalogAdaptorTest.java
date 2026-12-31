@@ -578,14 +578,23 @@ class ConfigurationCatalogAdaptorTest {
         notPending.getEntries().stream()
             .allMatch(e -> !Boolean.TRUE.equals(e.getPendingRestart())));
 
-    // No read-only discovery domains in this fixture: writable-only exports everything,
-    // read-only-only exports nothing.
+    // Writable-only exports only writable entries. Read-only-only export must match the
+    // read-only list key-for-key: production discovery may find deployed read-only files on a
+    // dev machine (for example rxconfig/secure/.key, #9761), so parity — not emptiness — is
+    // the invariant (the fixture itself injects no discovery supplier).
     ConfigurationCatalogExport writable =
         admin.exportEntries(null, null, null, null, null, false, null);
     assertTrue(
         writable.getEntries().stream().allMatch(e -> !Boolean.TRUE.equals(e.getReadOnly())));
     assertFalse(writable.getEntries().isEmpty());
-    assertTrue(admin.exportEntries(null, null, null, null, null, true, null).getEntries().isEmpty());
+    var readOnlyListed = admin.listEntries(null, null, null, null, null, true, null);
+    var readOnlyExported =
+        admin.exportEntries(null, null, null, null, null, true, null).getEntries();
+    assertEquals(
+        readOnlyListed.stream().map(ConfigurationCatalogEntry::getKey).toList(),
+        readOnlyExported.stream().map(ConfigurationCatalogEntry::getKey).toList());
+    assertTrue(
+        readOnlyExported.stream().allMatch(e -> Boolean.TRUE.equals(e.getReadOnly())));
 
     ConfigurationCatalogExport adminOnly =
         admin.exportEntries(null, null, null, null, null, null, "admin");

@@ -18,21 +18,47 @@ package com.percussion.services.notification;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.notification.PSNotificationEvent.EventType;
+import com.percussion.services.notification.impl.PSNotificationService;
 import java.io.File;
-import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 /**
- * Test the notification service api
+ * Test the notification service api.
+ *
+ * <p>The live Spring service locator is replaced with a real in-memory {@link
+ * PSNotificationService} instance so the test runs hermetically in the standalone {@code
+ * perc-system} build (#9669).
  *
  * @author dougrand
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSNotificationServiceTest {
+  private PSNotificationService m_service;
+  private MockedStatic<PSNotificationServiceLocator> m_locator;
+
+  @BeforeEach
+  public void setUp() {
+    m_service = new PSNotificationService();
+    m_locator = mockStatic(PSNotificationServiceLocator.class);
+    m_locator
+        .when(PSNotificationServiceLocator::getNotificationService)
+        .thenReturn(m_service);
+  }
+
+  @AfterEach
+  public void tearDown() {
+    if (m_locator != null) {
+      m_locator.close();
+    }
+  }
+
   /** Test class for listener tracks how many times it's been called with a matching file. */
   static class TestNListener implements IPSNotificationListener {
     /** Store the match value, not <code>null</code> after ctor */

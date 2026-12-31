@@ -123,6 +123,39 @@ function assertQuietConsole(consoleErrors) {
 }
 
 /**
+ * Audit-page entries from a `GET /services/configcatalog/audit` body (#9753).
+ *
+ * The live mapped-JSON writer does not always type `entries` as an array:
+ * a page with exactly one matching row collapses to a bare object
+ * (`"entries":{...}`), an empty page omits `entries` entirely, and only
+ * pages with 2+ rows carry a JSON array (verified live on a fresh QA cell:
+ * first-ever RESET query → object; action=CLEAR empty page → absent;
+ * unfiltered 2-row page → array). Numeric-looking masked values likewise
+ * arrive unquoted, which call sites already String()-compare. Normalize
+ * here — the same tolerance the shipped WebUI client applies in
+ * `asConfigurationCatalogAuditPage` (`WebUI/src/main/ts/api/configcatalog.ts`) —
+ * so row-count-dependent wire shapes never masquerade as missing audit rows.
+ * Content assertions (action/key/values per row) stay strict at call sites.
+ *
+ * @param {unknown} auditBody parsed JSON response body
+ * @returns {Array<Record<string, unknown>>} normalized entries (newest first)
+ */
+function auditEntriesOf(auditBody) {
+  const page =
+    auditBody && typeof auditBody === "object"
+      ? auditBody.ConfigurationCatalogAuditPage || auditBody
+      : {};
+  const entries = page.entries;
+  if (Array.isArray(entries)) {
+    return entries;
+  }
+  if (entries && typeof entries === "object") {
+    return [entries];
+  }
+  return [];
+}
+
+/**
  * Server-driven catalog facets (#9482) returned for `GET /services/configcatalog/facets`.
  * Reflects the full backend catalog so deterministic intercepts keep the category/source
  * filter options and pill counts that the server would return.
@@ -236,6 +269,16 @@ const FACETS_PAYLOAD = {
   "uriworkermap.properties",
   "workers.properties",
   "sys_macros.xml",
+  "perc.mod",
+  "perc-config.mod",
+  "perc-ds.mod",
+  "perc-logging.mod",
+  "perc-mq.mod",
+  "jvm.mod",
+  "contrast.mod",
+  "clientproxy.properties",
+  ".key",
+  ".legacy-key",
   ],
   total: 3,
   modifiedCount: 1,
@@ -1020,6 +1063,79 @@ const SYS_MACROS_ENTRY = {
   sourceFile: "sys_macros.xml",
   dataType: "string",
   currentValue: "$lastPublicRevision",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+// Read-only Jetty module descriptors, clientproxy, and secure key-file samples (#9761).
+// Synthetic masked value only — never a real secret or key material.
+const JETTY_MOD_STOP_TIMEOUT_ENTRY = {
+  key: "jettyModule.perc.ini.jetty.server.stopTimeout",
+  displayName: "jetty.server.stopTimeout",
+  category: "Server",
+  sourceFile: "perc.mod",
+  dataType: "integer",
+  currentValue: "10000",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const JETTY_MOD_JVM_EXEC_ENTRY = {
+  key: "jettyModule.jvm.exec.0",
+  displayName: "JVM argument 0",
+  category: "JVM",
+  sourceFile: "jvm.mod",
+  dataType: "string",
+  currentValue: "--exec",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const CLIENT_PROXY_SERVER_ENTRY = {
+  key: "clientProxy.proxyserver",
+  displayName: "Client proxy server host",
+  category: "Outbound",
+  sourceFile: "clientproxy.properties",
+  dataType: "string",
+  currentValue: "127.0.0.1",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const SECURE_INSTANCE_KEY_ENTRY = {
+  key: "secure.instanceKey",
+  displayName: "Instance encryption key",
+  category: "Security",
+  sourceFile: ".key",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const JAVA_PLUGIN_ENTRY = {
+  key: "psxJavaPluginConfig.Any.downloadlocation",
+  displayName: "Java plugin Any downloadlocation",
+  category: "Server",
+  sourceFile: "config.xml",
+  dataType: "string",
+  currentValue: "http://java.sun.com/update/1.5.0/jinstall-1_5_0-windows-i386.cab",
   secret: false,
   restartRequired: true,
   visibility: "ADMIN",
@@ -4407,11 +4523,12 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       );
       expect(rollbackOnly.ok()).toBeTruthy();
       const rollbackBody = await rollbackOnly.json();
-      const rollbackPage = rollbackBody.ConfigurationCatalogAuditPage || rollbackBody;
+      const rollbackEntries = auditEntriesOf(rollbackBody);
       // The shared cell may carry earlier rollbacks of this key; the filter contract is that
-      // every returned row is a ROLLBACK (never the fresh UPDATE).
-      expect(Array.isArray(rollbackPage.entries)).toBe(true);
-      for (const row of rollbackPage.entries) {
+      // every returned row is a ROLLBACK (never the fresh UPDATE). Entry count is
+      // cell-history dependent (0 on a fresh cell), so no minimum-count assertion here;
+      // auditEntriesOf normalizes the mapped-JSON singleton/empty shapes (#9753).
+      for (const row of rollbackEntries) {
         expect(row.action).toBe("ROLLBACK");
       }
 
@@ -5952,6 +6069,170 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
   });
 
+  test("Jetty module descriptors, clientproxy and secure keys render read-only with filters (#9761)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: Jetty .mod entries, the clientproxy fallback, the masked secure
+    // instance key, and the config.xml Java-plugin entry must show Read-only + Admin visibility,
+    // mask the key material, and expose the new source filters.
+    const consoleErrors = watchConsole(page);
+    const entries = [
+      JETTY_MOD_STOP_TIMEOUT_ENTRY,
+      JETTY_MOD_JVM_EXEC_ENTRY,
+      CLIENT_PROXY_SERVER_ENTRY,
+      SECURE_INSTANCE_KEY_ENTRY,
+      JAVA_PLUGIN_ENTRY,
+    ];
+    await page.route("**/configcatalog**", async (route) => {
+      // Server-driven facets (#9482): serve the facets payload before any list/detail branch.
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of entries) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText("Admin");
+    }
+    await expect(
+      page.getByTestId("config-current-jettyModule.perc.ini.jetty.server.stopTimeout"),
+    ).toContainText("10000");
+    await expect(page.getByTestId("config-current-secure.instanceKey")).toContainText(
+      "********",
+    );
+
+    for (const source of [
+      "perc.mod",
+      "perc-config.mod",
+      "perc-ds.mod",
+      "perc-logging.mod",
+      "perc-mq.mod",
+      "jvm.mod",
+      "contrast.mod",
+      "clientproxy.properties",
+      ".key",
+      ".legacy-key",
+    ]) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9761-config-jetty-modules-secure.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live Jetty module descriptors and secure key files are discovered read-only (#9761)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await gotoConfigurationCatalogShell(page);
+
+    const summary = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const sources = [
+        "perc.mod",
+        "perc-config.mod",
+        "perc-ds.mod",
+        "perc-logging.mod",
+        "perc-mq.mod",
+        "jvm.mod",
+        "contrast.mod",
+        "clientproxy.properties",
+        ".key",
+        ".legacy-key",
+      ];
+      const bySource = {};
+      for (const sourceFile of sources) {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        if (!response.ok) {
+          throw new Error(
+            `configcatalog fetch failed for ${sourceFile}: HTTP ${response.status}`,
+          );
+        }
+        const data = await response.json();
+        const rows = Array.isArray(data)
+          ? data
+          : data.ConfigurationCatalogEntry || data.entries;
+        if (!Array.isArray(rows)) {
+          throw new Error(
+            `Unexpected configcatalog shape for ${sourceFile}: ${Object.keys(data).join(",")}`,
+          );
+        }
+        bySource[sourceFile] = rows;
+      }
+      return bySource;
+    }, BASE_URL);
+
+    // A cell without any of these deployed layouts returns nothing (unit tests cover discovery
+    // deterministically); skip rather than pass vacuously.
+    const allEntries = Object.values(summary).flat();
+    test.skip(
+      allEntries.length === 0,
+      "no Jetty module/clientproxy/secure-key files discovered on this cell layout",
+    );
+    for (const [sourceFile, entries] of Object.entries(summary)) {
+      for (const entry of entries) {
+        expect(entry.readOnly, `${sourceFile}:${entry.key}`).toBe(true);
+        expect(entry.visibility, `${sourceFile}:${entry.key}`).toBe("ADMIN");
+        if (entry.secret && entry.secretConfigured) {
+          expect(entry.currentValue, `${sourceFile}:${entry.key}`).toBe("********");
+        }
+      }
+    }
+    const stopTimeout = (summary["perc.mod"] || []).find(
+      (e) => e.key === "jettyModule.perc.ini.jetty.server.stopTimeout",
+    );
+    if (stopTimeout) {
+      expect(stopTimeout.category).toBe("Server");
+      expect(String(stopTimeout.currentValue)).toBe("10000");
+    }
+    const instanceKey = (summary[".key"] || []).find(
+      (e) => e.key === "secure.instanceKey",
+    );
+    if (instanceKey) {
+      expect(instanceKey.category).toBe("Security");
+      expect(instanceKey.secret).toBe(true);
+    }
+  });
+
   test("Reset to default confirms first and is disabled when unmodified or read-only (#9481)", async ({
     page,
   }) => {
@@ -6314,16 +6595,18 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     );
     expect(auditResponse.ok()).toBeTruthy();
     const auditBody = await auditResponse.json();
-    const audit = auditBody.ConfigurationCatalogAuditPage || auditBody;
-    expect(Array.isArray(audit.entries)).toBe(true);
-    expect(audit.entries.length).toBeGreaterThanOrEqual(1);
-    for (const row of audit.entries) {
+    // On a fresh cell this query matches exactly the one RESET row just written, which the
+    // mapped-JSON writer emits as a bare object (not an array) — normalize before asserting
+    // (#9753); on warm cells the 2+-row array form normalizes identically.
+    const entries = auditEntriesOf(auditBody);
+    expect(entries.length).toBeGreaterThanOrEqual(1);
+    for (const row of entries) {
       expect(row.action).toBe("RESET");
       expect(row.key).toBe("responseCloseDelay");
     }
     // Newest first: the reset just performed restored the shipped default 10. (The audit
     // JSON layer may carry numeric-looking values unquoted, so compare textually.)
-    expect(String(audit.entries[0].newValueMasked)).toBe("10");
+    expect(String(entries[0].newValueMasked)).toBe("10");
 
     await settleConfigurationCatalogNetwork(page);
     assertQuietConsole(consoleErrors);
@@ -6877,14 +7160,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     );
     expect(auditResponse.ok()).toBeTruthy();
     const auditBody = await auditResponse.json();
-    const audit = auditBody.ConfigurationCatalogAuditPage || auditBody;
-    expect(Array.isArray(audit.entries)).toBe(true);
-    expect(audit.entries.length).toBeGreaterThanOrEqual(1);
-    for (const row of audit.entries) {
+    // Same mapped-JSON singleton/empty normalization as the single-reset audit check (#9753).
+    const entries = auditEntriesOf(auditBody);
+    expect(entries.length).toBeGreaterThanOrEqual(1);
+    for (const row of entries) {
       expect(row.action).toBe("RESET");
       expect(row.key).toBe("responseCloseDelay");
     }
-    expect(String(audit.entries[0].newValueMasked)).toBe("10");
+    expect(String(entries[0].newValueMasked)).toBe("10");
 
     await page.screenshot({
       path: path.join(

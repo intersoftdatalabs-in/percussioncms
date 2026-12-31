@@ -99,8 +99,11 @@ import tools.jackson.databind.node.ObjectNode;
  * registry file, are never returned by the REST DTOs, and a failure to encrypt aborts the save
  * instead of falling back to plaintext. Writes are atomic (temp file + move); corrupted registries
  * read as empty (logged); every method requires the Admin role (403 otherwise), and the high-risk
- * mutations ({@code saveConfig}, {@code deleteConfig}, {@code importSamlMetadata}) additionally
- * require recent MFA step-up when the acting admin has an enrolled factor (#9707).
+ * mutations ({@code saveConfig}, {@code deleteConfig}, {@code importSamlMetadata}, bundle
+ * import apply ({@code dryRun=false} only), OIDC discovery refresh, and manual SAML metadata
+ * refresh) additionally require recent MFA step-up when the acting admin has an enrolled factor
+ * (#9707, #9777). The scheduled background SAML refresher is server-initiated (no acting
+ * session) and is not gated.
  */
 @PSSiteManageBean
 @Lazy
@@ -1146,6 +1149,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       throw new IllegalArgumentException("providers is required");
     }
     boolean dryRun = request.isDryRunEnabled();
+    // Recent-MFA step-up (#9777): applying a bundle overwrites provider configs in bulk, so a
+    // hijacked admin session must re-verify first. The dry-run preview is read-only and exempt.
+    if (!dryRun) {
+      requireStepUpIfEnrolled();
+    }
     synchronized (registryLock) {
       Map<String, StoredIdp> registry = dryRun ? readRegistry() : readRegistryStrict();
       List<SsoIdpConfigImportRow> rows = new ArrayList<>();
@@ -2213,6 +2221,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     if (target == null) {
       return null;
     }
+    // Recent-MFA step-up (#9777): a refresh persists discovered endpoints/auth-method onto the
+    // stored provider, so gate before any fetch (a blocked call must not contact the IdP).
+    requireStepUpIfEnrolled();
     OidcDiscoveryResolved discovered =
         fetchOidcDiscovery(target.discoveryUrl(), target.normalizedIssuer());
 
@@ -2602,6 +2613,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           "metadataUrl must be an absolute https URL (http only for localhost); embedded"
               + " credentials are rejected");
     }
+    // Recent-MFA step-up (#9777): a manual refresh persists fetched metadata/certificates and
+    // the retry URL, so gate before any fetch (a blocked call records no failure either). The
+    // scheduled refresher ({@code refreshSamlMetadataInBackground}) is server-initiated and
+    // stays ungated.
+    requireStepUpIfEnrolled();
     FetchAttempt attempt = fetchAndParseMetadata(target);
     if (attempt.parsed() == null) {
       recordMetadataRefreshFailure(

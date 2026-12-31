@@ -16,7 +16,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
-import { isStepUpRequiredError } from "../../api/auth";
+import { getMyMfaStatus, isStepUpRequiredError } from "../../api/auth";
 import {
   deleteSsoIdpConfig,
   downloadSsoIdpConfigBundle,
@@ -239,8 +239,36 @@ export const SsoIdpSection: React.FC = () => {
     | { kind: "save" }
     | { kind: "delete"; id: string }
     | { kind: "import"; targetId: string; metadataXml: string; seq: number }
+    | { kind: "refreshMetadata"; targetId: string; metadataUrl: string; seq: number }
+    | { kind: "refreshDiscovery"; targetId: string; seq: number }
+    | { kind: "bundleImport"; bundleText: string }
     | null
   >(null);
+  // Passkey availability for the acting admin's step-up prompt (#9777, mirroring
+  // AuthReadinessPanel): fetched lazily when a prompt opens so passkey-only admins see the
+  // passkey verification button instead of only TOTP/recovery-code entry.
+  const [stepUpPasskeyAvailable, setStepUpPasskeyAvailable] = useState<boolean>(false);
+  useEffect(() => {
+    if (!stepUpAction) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await getMyMfaStatus();
+        if (!cancelled) {
+          setStepUpPasskeyAvailable((status?.passkeyCount ?? 0) > 0);
+        }
+      } catch {
+        if (!cancelled) {
+          setStepUpPasskeyAvailable(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [stepUpAction]);
   const [testResult, setTestResult] = useState<SsoIdpConfigTestResult | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [liveTestingId, setLiveTestingId] = useState<string | null>(null);
@@ -1104,8 +1132,14 @@ export const SsoIdpSection: React.FC = () => {
       await onSave();
     } else if (action.kind === "delete") {
       await onDelete(action.id);
-    } else {
+    } else if (action.kind === "import") {
       await onImportMetadata(action);
+    } else if (action.kind === "refreshMetadata") {
+      await onRefreshMetadata(action);
+    } else if (action.kind === "refreshDiscovery") {
+      await onRefreshDiscovery(action);
+    } else {
+      await runBundleImport(false, action.bundleText);
     }
   };
 
@@ -1121,14 +1155,19 @@ export const SsoIdpSection: React.FC = () => {
    * {@code metadataUrl} and a later save silently reverted the persisted retry target (and
    * the displayed last-refresh error stayed stale until reload).
    */
-  const onRefreshMetadata = async (): Promise<void> => {
-    const targetId = editingId;
+  const onRefreshMetadata = async (override?: {
+    targetId: string;
+    metadataUrl: string;
+    seq: number;
+  }): Promise<void> => {
+    const targetId = override?.targetId ?? editingId;
     const effectiveMetadataUrl =
-      metadataUrlText.trim() || form.metadataUrl?.trim() || "";
+      override?.metadataUrl ??
+      (metadataUrlText.trim() || form.metadataUrl?.trim() || "");
     if (!targetId || !effectiveMetadataUrl) {
       return;
     }
-    const seq = editorSeq.current;
+    const seq = override?.seq ?? editorSeq.current;
     // Persisted metadata URL at click time (#9449): if the admin retypes the persisted
     // field while this refresh is in flight, that newer unsaved value must win over the
     // server-persisted retry target reconciled below.
@@ -1139,6 +1178,18 @@ export const SsoIdpSection: React.FC = () => {
       const updated = await refreshSamlMetadata(targetId, effectiveMetadataUrl);
       await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_REFRESHED, seq);
     } catch (err) {
+      // Step-up pause (#9777): the server gated before any fetch, so nothing was persisted
+      // and no failure reconciliation is due — snapshot the paused refresh and retry it
+      // verbatim once verification succeeds.
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({
+          kind: "refreshMetadata",
+          targetId,
+          metadataUrl: effectiveMetadataUrl,
+          seq,
+        });
+        return;
+      }
       handleApiError(err);
       if (isSessionRedirectError(err)) {
         return;
@@ -1310,8 +1361,11 @@ export const SsoIdpSection: React.FC = () => {
    * stored provider's issuer discovery document; on success the refreshed endpoints are
    * applied to the form and the field-level diff is shown inline.
    */
-  const onRefreshDiscovery = async (): Promise<void> => {
-    const targetId = editingId;
+  const onRefreshDiscovery = async (override?: {
+    targetId: string;
+    seq: number;
+  }): Promise<void> => {
+    const targetId = override?.targetId ?? editingId;
     if (!targetId) {
       return;
     }
@@ -1324,7 +1378,7 @@ export const SsoIdpSection: React.FC = () => {
       setDiscoveryResult(null);
       return;
     }
-    const seq = editorSeq.current;
+    const seq = override?.seq ?? editorSeq.current;
     setDiscoveryProviderId(targetId);
     setDiscoveryBusy(true);
     setDiscoveryError(null);
@@ -1374,6 +1428,12 @@ export const SsoIdpSection: React.FC = () => {
         return;
       }
       if (isSessionRedirectError(err)) {
+        return;
+      }
+      // Step-up pause (#9777): the server gated before any IdP fetch, so snapshot the paused
+      // refresh and retry it verbatim once verification succeeds.
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "refreshDiscovery", targetId, seq });
         return;
       }
       if (isSsoIdpForbiddenError(err)) {
@@ -1506,9 +1566,13 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
-  const runBundleImport = async (dryRun: boolean): Promise<void> => {
+  const runBundleImport = async (
+    dryRun: boolean,
+    textOverride?: string,
+  ): Promise<void> => {
     setBundleError(null);
-    const parsed = parseSsoIdpConfigBundleText(bundleText);
+    const sourceText = textOverride ?? bundleText;
+    const parsed = parseSsoIdpConfigBundleText(sourceText);
     if (!parsed) {
       setBundleError(message(ADMIN_MSG.SSO_BUNDLE_INVALID_JSON));
       return;
@@ -1527,6 +1591,13 @@ export const SsoIdpSection: React.FC = () => {
       }
     } catch (err) {
       if (isSessionRedirectError(err)) {
+        return;
+      }
+      // Step-up pause (#9777): only the apply path is gated server-side (dry-run preview is
+      // read-only). Snapshot the bundle text at pause time so the retry applies exactly the
+      // previewed bundle even if the textarea changed meanwhile.
+      if (!dryRun && isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "bundleImport", bundleText: sourceText });
         return;
       }
       if (isSsoIdpForbiddenError(err)) {
@@ -1591,6 +1662,7 @@ export const SsoIdpSection: React.FC = () => {
       {stepUpAction && (
         <InlineStepUpPrompt
           testIdPrefix="sso-idp-stepup"
+          passkeyAvailable={stepUpPasskeyAvailable}
           onVerified={() => void onStepUpVerified()}
           onCancel={() => setStepUpAction(null)}
         />

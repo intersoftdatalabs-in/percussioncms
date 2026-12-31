@@ -326,10 +326,21 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
     Map<String, Integer> result = new LinkedHashMap<>();
     for (Object[] row : rows) {
       if (row != null && row.length >= 2 && row[0] != null && row[1] != null) {
-        result.put(String.valueOf(row[0]), ((Number) row[1]).intValue());
+        // #9748: GROUP BY emits one row per stored casing on case-sensitive databases, and
+        // factor rows may be recorded under IdP-supplied casing (Alice) while readiness
+        // lookups use the canonical CMS name (alice). Fold keys with Locale.ROOT so
+        // case-variant rows merge into a single count instead of reporting zero.
+        String key = normalizeUserNameKey(String.valueOf(row[0]));
+        if (!key.isEmpty()) {
+          result.merge(key, ((Number) row[1]).intValue(), Integer::sum);
+        }
       }
     }
     return Map.copyOf(result);
+  }
+
+  private static String normalizeUserNameKey(String userName) {
+    return userName.trim().toLowerCase(Locale.ROOT);
   }
 
   @Override

@@ -366,6 +366,10 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     setConfirmPolicySave(false);
     setPolicyStatus(null);
     setPolicyError(null);
+    // Switching the inspected user mid-save must release the previous user's
+    // policy-busy lock: the old save's finally only clears when its seq is still
+    // current, so without this the new user's policy editor stays disabled (#9767).
+    setPolicyBusy(false);
     setPolicyLoading(true);
     const seq = ++inspectSeq.current;
     try {

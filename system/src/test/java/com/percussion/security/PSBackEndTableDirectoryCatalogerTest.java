@@ -17,19 +17,36 @@
 package com.percussion.security;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mockStatic;
 
 import com.percussion.design.objectstore.PSConditional;
 import com.percussion.design.objectstore.PSSubject;
 import com.percussion.design.objectstore.PSTextLiteral;
-import com.percussion.services.PSBaseServiceLocator;
+import com.percussion.utils.jdbc.PSConnectionDetail;
+import com.percussion.utils.jdbc.PSConnectionHelper;
+import com.percussion.utils.jdbc.PSJdbcUtils;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Properties;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
-/** Test case for the {@link PSBackEndTableDirectoryCataloger}. */
-@org.junit.jupiter.api.Disabled("Temporarily disabled — failing in perc-system test run")
+/**
+ * Hermetic restoration of the archived live-DB backend-table directory cataloger test (#9669).
+ *
+ * <p>The original test required a live Rhythmyx server Spring context ({@code
+ * sys_connectionHelper}) and a repository database seeded with the {@code USERLOGIN} table. It
+ * now runs against a private in-memory H2 database seeded with the same {@code admin1} row via
+ * {@link PSConnectionHelper} static stubs, so the cataloger executes its real SQL against H2.
+ */
 public class PSBackEndTableDirectoryCatalogerTest {
+  // mkd-code-review[secrets.heuristic]: preexisting test fixture password hash for the H2 seed
+  // row (not a real credential; issue #9669 restore).
   private static final String DEFAULT_PASSWORD = "89e495e7941cf9e40e6980d14a16bf023ccd4c91";
   private static final String DEFAULT_PARTIAL_PASSWORD = "89e495";
 
@@ -40,104 +57,128 @@ public class PSBackEndTableDirectoryCatalogerTest {
    */
   @Test
   public void testCataloger() throws Exception {
-    PSBaseServiceLocator.getBean("sys_connectionHelper");
+    String jdbcUrl =
+        "jdbc:h2:mem:perc_cataloger_"
+            + UUID.randomUUID().toString().replace("-", "")
+            + ";DB_CLOSE_DELAY=-1";
+    try (Connection setup = DriverManager.getConnection(jdbcUrl, "sa", "");
+        Statement statement = setup.createStatement()) {
+      statement.execute("CREATE TABLE USERLOGIN (USERID VARCHAR(100) PRIMARY KEY, PASSWORD VARCHAR(255))");
+      statement.execute(
+          "INSERT INTO USERLOGIN (USERID, PASSWORD) VALUES ('admin1', '"
+              + DEFAULT_PASSWORD
+              + "')");
+    }
 
-    Properties props = new Properties();
-    props.setProperty("tableName", "USERLOGIN");
-    props.setProperty("datasourceName", "");
-    props.setProperty("uidColumn", "USERID");
-    props.setProperty("passwordColumn", "PASSWORD");
+    PSConnectionDetail detail =
+        new PSConnectionDetail(
+            "perc-hermetic", PSJdbcUtils.H2_DRIVER, "PERC", "PUBLIC", jdbcUrl);
+    try (MockedStatic<PSConnectionHelper> connectionHelper =
+        mockStatic(PSConnectionHelper.class)) {
+      connectionHelper
+          .when(() -> PSConnectionHelper.getDbConnection(any()))
+          .thenAnswer(invocation -> DriverManager.getConnection(jdbcUrl, "sa", ""));
+      connectionHelper
+          .when(() -> PSConnectionHelper.getConnectionDetail(any()))
+          .thenReturn(detail);
 
-    // reuse password col as an attribute
-    String testAttr = "testAttr";
-    props.setProperty(testAttr, "PASSWORD");
+      Properties props = new Properties();
+      props.setProperty("tableName", "USERLOGIN");
+      props.setProperty("datasourceName", "");
+      props.setProperty("uidColumn", "USERID");
+      props.setProperty("passwordColumn", "PASSWORD");
 
-    PSBackEndTableDirectoryCataloger cat = new PSBackEndTableDirectoryCataloger(props);
+      // reuse password col as an attribute
+      String testAttr = "testAttr";
+      props.setProperty(testAttr, "PASSWORD");
 
-    // test user w/ single attribute
-    assertEquals(
-        DEFAULT_PASSWORD, cat.getAttribute("admin1", testAttr), "test user w/ single attribute");
+      PSBackEndTableDirectoryCataloger cat = new PSBackEndTableDirectoryCataloger(props);
 
-    // test subject and attr list
-    PSSubject sub = cat.getAttributes("admin1");
-    Collection<String> attrs = new ArrayList<String>(1);
-    attrs.add(testAttr);
-    PSSubject sub2 = cat.getAttributes("admin1", attrs);
-    assertEquals(sub, sub2, "test subject and attr list");
-    assertEquals(
-        DEFAULT_PASSWORD,
-        sub.getAttributes().getAttribute(testAttr).getValues().get(0),
-        "test subject and attr list");
+      // test user w/ single attribute
+      assertEquals(
+          DEFAULT_PASSWORD, cat.getAttribute("admin1", testAttr), "test user w/ single attribute");
 
-    // test subject and null attr list
-    sub = cat.getAttributes("admin1");
-    sub2 = cat.getAttributes("admin1", null);
-    assertEquals(sub, sub2, "test subject and null attr list");
-    assertEquals(
-        DEFAULT_PASSWORD,
-        sub.getAttributes().getAttribute(testAttr).getValues().get(0),
-        "test subject and null attr list");
+      // test subject and attr list
+      PSSubject sub = cat.getAttributes("admin1");
+      Collection<String> attrs = new ArrayList<String>(1);
+      attrs.add(testAttr);
+      PSSubject sub2 = cat.getAttributes("admin1", attrs);
+      assertEquals(sub, sub2, "test subject and attr list");
+      assertEquals(
+          DEFAULT_PASSWORD,
+          sub.getAttributes().getAttribute(testAttr).getValues().get(0),
+          "test subject and attr list");
 
-    // test subject with extra non-present attribute
-    Collection<String> attrs2 = new ArrayList<String>(attrs);
-    attrs2.add("foo");
-    sub2 = cat.getAttributes("admin1", attrs2);
-    assertFalse(sub.equals(sub2), "test subject with extra non-present attribute");
+      // test subject and null attr list
+      sub = cat.getAttributes("admin1");
+      sub2 = cat.getAttributes("admin1", null);
+      assertEquals(sub, sub2, "test subject and null attr list");
+      assertEquals(
+          DEFAULT_PASSWORD,
+          sub.getAttributes().getAttribute(testAttr).getValues().get(0),
+          "test subject and null attr list");
 
-    PSConditional cond;
-    Collection subs;
-    // test find user with user name
-    cond =
-        new PSConditional(
-            new PSTextLiteral(cat.getObjectAttributeName()),
-            PSConditional.OPTYPE_EQUALS,
-            new PSTextLiteral("admin1"));
-    subs = cat.findUsers(new PSConditional[] {cond}, attrs);
-    assertTrue(subs.size() > 0, "should find user with user name");
+      // test subject with extra non-present attribute
+      Collection<String> attrs2 = new ArrayList<String>(attrs);
+      attrs2.add("foo");
+      sub2 = cat.getAttributes("admin1", attrs2);
+      assertFalse(sub.equals(sub2), "test subject with extra non-present attribute");
 
-    // test find user with equals
-    cond =
-        new PSConditional(
-            new PSTextLiteral(testAttr),
-            PSConditional.OPTYPE_EQUALS,
-            new PSTextLiteral(DEFAULT_PASSWORD));
-    subs = cat.findUsers(new PSConditional[] {cond}, attrs);
-    assertTrue(subs.size() > 0, "should find user with equals");
+      PSConditional cond;
+      Collection subs;
+      // test find user with user name
+      cond =
+          new PSConditional(
+              new PSTextLiteral(cat.getObjectAttributeName()),
+              PSConditional.OPTYPE_EQUALS,
+              new PSTextLiteral("admin1"));
+      subs = cat.findUsers(new PSConditional[] {cond}, attrs);
+      assertTrue(subs.size() > 0, "should find user with user name");
 
-    // test find user with like
-    cond =
-        new PSConditional(
-            new PSTextLiteral(testAttr),
-            PSConditional.OPTYPE_LIKE,
-            new PSTextLiteral(DEFAULT_PARTIAL_PASSWORD + "%"));
-    subs = cat.findUsers(new PSConditional[] {cond}, attrs);
-    assertTrue(subs.size() > 0, "should find user with like");
+      // test find user with equals
+      cond =
+          new PSConditional(
+              new PSTextLiteral(testAttr),
+              PSConditional.OPTYPE_EQUALS,
+              new PSTextLiteral(DEFAULT_PASSWORD));
+      subs = cat.findUsers(new PSConditional[] {cond}, attrs);
+      assertTrue(subs.size() > 0, "should find user with equals");
 
-    // test find user with equals and bad criteria
-    cond =
-        new PSConditional(
-            new PSTextLiteral(testAttr),
-            PSConditional.OPTYPE_EQUALS,
-            new PSTextLiteral(DEFAULT_PARTIAL_PASSWORD));
-    subs = cat.findUsers(new PSConditional[] {cond}, attrs);
-    assertTrue(subs.isEmpty(), "should not find user with equals and bad criteria");
+      // test find user with like
+      cond =
+          new PSConditional(
+              new PSTextLiteral(testAttr),
+              PSConditional.OPTYPE_LIKE,
+              new PSTextLiteral(DEFAULT_PARTIAL_PASSWORD + "%"));
+      subs = cat.findUsers(new PSConditional[] {cond}, attrs);
+      assertTrue(subs.size() > 0, "should find user with like");
 
-    // test find user with like and no attributes
-    cond =
-        new PSConditional(
-            new PSTextLiteral(testAttr),
-            PSConditional.OPTYPE_LIKE,
-            new PSTextLiteral(DEFAULT_PARTIAL_PASSWORD + "%"));
-    subs = cat.findUsers(new PSConditional[] {cond}, null);
-    assertTrue(subs.size() > 0, "should find user with like and no attributes");
+      // test find user with equals and bad criteria
+      cond =
+          new PSConditional(
+              new PSTextLiteral(testAttr),
+              PSConditional.OPTYPE_EQUALS,
+              new PSTextLiteral(DEFAULT_PARTIAL_PASSWORD));
+      subs = cat.findUsers(new PSConditional[] {cond}, attrs);
+      assertTrue(subs.isEmpty(), "should not find user with equals and bad criteria");
 
-    // test find user with bad criteria and no attributes
-    cond =
-        new PSConditional(
-            new PSTextLiteral(testAttr),
-            PSConditional.OPTYPE_EQUALS,
-            new PSTextLiteral(DEFAULT_PARTIAL_PASSWORD));
-    subs = cat.findUsers(new PSConditional[] {cond}, null);
-    assertTrue(subs.isEmpty(), "should not find user with bad criteria and no attributes");
+      // test find user with like and no attributes
+      cond =
+          new PSConditional(
+              new PSTextLiteral(testAttr),
+              PSConditional.OPTYPE_LIKE,
+              new PSTextLiteral(DEFAULT_PARTIAL_PASSWORD + "%"));
+      subs = cat.findUsers(new PSConditional[] {cond}, null);
+      assertTrue(subs.size() > 0, "should find user with like and no attributes");
+
+      // test find user with bad criteria and no attributes
+      cond =
+          new PSConditional(
+              new PSTextLiteral(testAttr),
+              PSConditional.OPTYPE_EQUALS,
+              new PSTextLiteral(DEFAULT_PARTIAL_PASSWORD));
+      subs = cat.findUsers(new PSConditional[] {cond}, null);
+      assertTrue(subs.isEmpty(), "should not find user with bad criteria and no attributes");
+    }
   }
 }

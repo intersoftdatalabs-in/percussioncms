@@ -180,7 +180,7 @@ Organizations can let users skip the two-step challenge on a device they trust, 
 
 When a signed-in user already has an enrolled MFA factor, sensitive actions (changing a verified email address, disabling TOTP, registering or deleting a passkey, regenerating recovery codes, or revoking trusted devices) require a recent MFA verification within `auth.mfa.stepUpWindowMinutes`. Renaming a passkey label only does not require step-up. If step-up assurance has expired, REST returns HTTP `428` (`STEP_UP_REQUIRED`), prompting the user inline to verify with a passkey, TOTP code, or recovery code before automatically retrying the action.
 
-The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), and enabling or disabling SCIM provisioning or creating/revoking a SCIM bearer token (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline, then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked.
+The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), applying an SSO configuration bundle import (`POST /services/sso/idp-configs/import` with `dryRun=false` — the read-only dry-run preview is not blocked), refreshing OIDC discovery for a stored provider (`POST /services/sso/idp-configs/{id}/discovery/refresh`), manually refreshing SAML metadata from its URL (`POST /services/sso/idp-configs/{id}/metadata/refresh`; the scheduled background refresh is server-initiated and is not gated), and enabling or disabling SCIM provisioning or creating/revoking a SCIM bearer token (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline — with the passkey option when the administrator has a passkey enrolled — then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked.
 
 ## Profile MFA REST API (`/services/auth/mfa/*`)
 
@@ -419,7 +419,10 @@ The accounts table lists every account that has at least one issue, with the cou
 heading. The filter above the table narrows the list by issue code: `MISSING_EMAIL`,
 `MALFORMED_EMAIL`, `DUPLICATE_EMAIL`, `UNVERIFIED_EMAIL`, or `NO_MFA_ENROLLED` (the default `All
 issues` shows every flagged account). Each row shows the user name, provider type, email address,
-whether the email is verified, factor counts (`TOTP: n / Passkey: n`), and the issue codes. When
+whether the email is verified, factor counts (`TOTP: n / Passkey: n`), and the issue codes. Factor
+and recovery-code counts are matched to accounts case-insensitively, so factors recorded under a
+different user-name casing (for example an identity-provider-supplied `Alice` for the CMS account
+`alice`) are counted for the canonical account rather than reporting zero. When
 the active filter matches nothing, the panel shows a no-issues message instead of an empty table.
 The **Recover** action on a row copies that user name into the break-glass recovery form below.
 
@@ -1757,6 +1760,10 @@ The factor inspector also shows and edits the selected user's account security p
   (`admin_account_policy_update`) recording the acting administrator, target user, and the
   previous and new policy/cohort values. The panel requires inline confirmation before the
   `PUT` is sent and validates the cohort pattern before arming the save.
+- **Switching users mid-save:** selecting another user while a policy save is still in flight
+  discards the stale save's result and loads the newly selected user's editor; the new user's
+  policy controls stay usable (not left disabled by the earlier save), and the stale response
+  never overwrites the displayed user's policy or shows a saved status.
 - **Defaults without writes:** inspecting an account that has no `PSX_ACCOUNT_SECURITY` row yet
   reports the effective defaults (`INTERACTIVE_MFA_REQUIRED`, no cohort — or
   `NON_INTERACTIVE_SERVICE` for system accounts) without creating a row. A change takes effect

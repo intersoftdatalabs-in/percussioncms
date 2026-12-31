@@ -419,6 +419,7 @@ public class SsoIdpConfigsResource {
         @ApiResponse(responseCode = "400", description = "Invalid id, non-OIDC provider, or unsafe issuer"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(
             responseCode = "502",
             description = "Discovery fetch failed, issuer mismatch, or unsafe discovered endpoint"),
@@ -493,6 +494,7 @@ public class SsoIdpConfigsResource {
         @ApiResponse(responseCode = "400", description = "Invalid metadata URL or document"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
@@ -595,6 +597,9 @@ public class SsoIdpConfigsResource {
                 @Content(schema = @Schema(implementation = SsoIdpConfigImportResult.class))),
         @ApiResponse(responseCode = "400", description = "Invalid bundle or invalid provider entries"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(
+            responseCode = "428",
+            description = "Recent Admin step-up MFA required (bundle apply only; dry-run preview is exempt)"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Import failed")
       })
@@ -701,8 +706,8 @@ public class SsoIdpConfigsResource {
   }
 
   /**
-   * HTTP 428 payload for recent-MFA step-up (#9707), matching {@code AuthReadinessResource}: the
-   * WebUI reacts to {@code STEP_UP_REQUIRED} by prompting inline and retrying the mutation.
+   * HTTP 428 payload for recent-MFA step-up (#9707, #9777), matching {@code AuthReadinessResource}:
+   * the WebUI reacts to {@code STEP_UP_REQUIRED} by prompting inline and retrying the mutation.
    */
   private static WebApplicationException stepUpRequired(PSStepUpRequiredException e) {
     Response resp =

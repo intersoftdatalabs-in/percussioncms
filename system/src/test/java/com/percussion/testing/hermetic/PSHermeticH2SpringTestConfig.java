@@ -19,6 +19,7 @@ package com.percussion.testing.hermetic;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -30,6 +31,10 @@ import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.guidmgr.data.PSLegacyGuid;
 import com.percussion.services.jms.IPSQueueSender;
 import com.percussion.services.legacy.IPSCmsObjectMgr;
+import com.percussion.services.linkmanagement.IPSManagedLinkDao;
+import com.percussion.services.linkmanagement.impl.PSManagedLinkDao;
+import com.percussion.services.locking.IPSObjectLockService;
+import com.percussion.services.locking.impl.PSObjectLockService;
 import com.percussion.services.memory.IPSCacheAccess;
 import com.percussion.services.schedule.IPSSchedulingService;
 import com.percussion.services.schedule.impl.PSSchedulingService;
@@ -204,6 +209,8 @@ public class PSHermeticH2SpringTestConfig {
               return new PSLegacyGuid(locator);
             });
     when(guidManager.getHostId()).thenReturn(1L);
+    when(guidManager.createId(anyString()))
+        .thenAnswer(invocation -> (int) nextId.getAndIncrement());
     return guidManager;
   }
 
@@ -382,6 +389,33 @@ public class PSHermeticH2SpringTestConfig {
     PSSchedulingService service = new PSSchedulingService();
     service.setScheduler(scheduler);
     return service;
+  }
+
+  /**
+   * Real {@link PSObjectLockService} bean wired to the hermetic entity manager and Spring
+   * transactions (the production bean id {@code sys_lockingService}). Restores the archived
+   * object-lock service coverage (#9669).
+   *
+   * @return transactional object lock service bean
+   */
+  @Bean(name = "sys_lockingService")
+  public IPSObjectLockService lockingService() {
+    return new PSObjectLockService();
+  }
+
+  /**
+   * Real {@link PSManagedLinkDao} bean wired to the hermetic entity manager, Spring transactions
+   * and the harness GUID manager (the production bean id {@code sys_managedLinkDao}). Restores
+   * the archived managed-link DAO coverage (#9669).
+   *
+   * @param guidManager hermetic GUID manager providing managed-link ids
+   * @return transactional managed link DAO bean
+   */
+  @Bean(name = "sys_managedLinkDao")
+  public IPSManagedLinkDao managedLinkDao(IPSGuidManager guidManager) {
+    PSManagedLinkDao dao = new PSManagedLinkDao();
+    dao.setGuidManager(guidManager);
+    return dao;
   }
 
   private static void seed(DataSource dataSource) {
