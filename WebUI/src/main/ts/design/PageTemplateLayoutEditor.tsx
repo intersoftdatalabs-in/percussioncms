@@ -1667,6 +1667,11 @@ export function PageTemplateLayoutEditor({
     setValidation(null);
     setIssues([]);
     setNotice(null);
+    // Capture the reconciliation epoch (#9663 Codex round 4): if a
+    // metadata refresh lands while this save is in flight, the
+    // response below is stale w.r.t. sourceXml and must be
+    // re-reconciled after applying it instead of silently winning.
+    const reconcileSeqAtStart = metadataReconcileSeqRef.current;
     try {
       const saved = await savePageTemplateLayout(layout);
       setLayout(saved);
@@ -1674,6 +1679,9 @@ export function PageTemplateLayoutEditor({
       // Persisted state starts a fresh undo history epoch.
       setHistory(createLayoutHistory(saved));
       setNotice(DESIGN_MSG.LAYOUT_SAVED);
+      if (reconcileSeqAtStart !== metadataReconcileSeqRef.current) {
+        void reconcileSavedMetadata();
+      }
     } catch (e: unknown) {
       setError(editorErrMsg(e, DESIGN_MSG.LAYOUT_SAVE_ERROR));
     } finally {
@@ -1840,6 +1848,8 @@ export function PageTemplateLayoutEditor({
           {DESIGN_MSG.LAYOUT_BACK}
         </button>
         {onOpenMetadata ? (
+          // Disabled while a layout save is in flight: overlapping
+          // layout/metadata saves race on stale sourceXml (#9663 r4).
           <button
             type="button"
             data-testid="design-layout-editor-metadata"
@@ -1847,8 +1857,12 @@ export function PageTemplateLayoutEditor({
               "{0}",
               editorTemplateLabel,
             )}
+            disabled={busy}
             onClick={onOpenMetadata}
-            style={headerActionStyle}
+            style={{
+              ...headerActionStyle,
+              ...(busy ? { opacity: 0.5, cursor: "not-allowed" } : {}),
+            }}
           >
             {DESIGN_MSG.PT_METADATA}
           </button>

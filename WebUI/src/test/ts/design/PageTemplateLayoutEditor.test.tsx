@@ -2234,6 +2234,89 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(savedLayout.sourceXml).toContain(headMarker);
   });
 
+  it("disables the metadata jump while a layout save is pending (#9663 round 4)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    let resolveLayoutSave: (() => void) | null = null;
+    savePageTemplateLayout.mockImplementationOnce(
+      (layout: unknown) =>
+        new Promise((resolve) => {
+          resolveLayoutSave = () => resolve(layout);
+        }),
+    );
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-editor-metadata",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+    });
+
+    resolveLayoutSave?.();
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-editor-metadata",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+  });
+
+  it("re-reconciles after a layout save that raced a metadata refresh (#9663 round 4)", async () => {
+    const headMarker = "qa-9663-r4-head";
+    const editorWithKey = (key: number) => (
+      <PageTemplateLayoutEditor
+        idOrName="1-101-7"
+        onBack={() => {}}
+        metadataRefreshKey={key}
+      />
+    );
+    const { rerender } = render(editorWithKey(0));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-theme")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+
+    let resolveLayoutSave: (() => void) | null = null;
+    savePageTemplateLayout.mockImplementationOnce(
+      (layout: unknown) =>
+        new Promise((resolve) => {
+          resolveLayoutSave = () => resolve(layout);
+        }),
+    );
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+
+    // A metadata refresh lands while the layout save is in flight
+    // (server-side metadata is now the marked-up XML).
+    loadPageTemplateLayout.mockImplementation(async () =>
+      layoutApi.parsePageTemplateXml(
+        SAMPLE_TEMPLATE_XML.replace("preserved-head", headMarker),
+      ),
+    );
+    rerender(editorWithKey(1));
+    resolveLayoutSave?.();
+
+    // The stale save response must not win: the editor re-reconciles,
+    // so a subsequent export serializes the refreshed sourceXml.
+    await waitFor(() => {
+      fireEvent.click(screen.getByTestId("design-layout-export"));
+      const calls = downloadPageTemplateXml.mock.calls;
+      const lastLayout = calls[calls.length - 1]?.[0] as
+        | { sourceXml: string }
+        | undefined;
+      expect(lastLayout?.sourceXml).toContain(headMarker);
+    });
+  });
+
   it("preserves unsaved layout edits across editor-to-sites assignment (#9663)", async () => {
     await openEditor();
     fireEvent.change(screen.getByTestId("design-layout-theme"), {
