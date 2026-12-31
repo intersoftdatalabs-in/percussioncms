@@ -17,6 +17,7 @@ package com.percussion.rest.test.apibridge;
 
 import com.percussion.rest.auth.AdminRecoveryRequest;
 import com.percussion.rest.auth.AdminRecoveryResponse;
+import com.percussion.rest.auth.AdminSsoSessionSummary;
 import com.percussion.rest.auth.AdminTotpFactorSummary;
 import com.percussion.rest.auth.AdminUserFactorsResponse;
 import com.percussion.rest.auth.AdminUserPolicyRequest;
@@ -182,5 +183,18 @@ public class TestAuthReadinessAdaptor implements IAuthReadinessAdaptor {
       String userName, String providerId, String subject) {
     return new MfaActionResult(
         true, "Test stub SSO link unlinked for " + userName + " (" + providerId + ").");
+  }
+
+  @Override
+  public List<AdminSsoSessionSummary> getAdminUserSsoSessions(String userName) {
+    return List.of(
+        new AdminSsoSessionSummary(
+            "OIDC", "test-idp", "0123abcdef45", 1_767_225_600_000L, 1_767_312_000_000L));
+  }
+
+  @Override
+  public MfaActionResult revokeAllAdminUserSsoSessions(String userName) {
+    return new MfaActionResult(
+        true, "Test stub SSO sessions revoked for " + userName + ".");
   }
 }

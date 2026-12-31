@@ -42,6 +42,8 @@ vi.mock("../../../main/ts/api/auth/authReadinessApi", async () => {
     fetchAdminUserPolicy: vi.fn(),
     updateAdminUserPolicy: vi.fn(),
     fetchAdminUserSsoLinks: vi.fn(),
+    fetchAdminUserSsoSessions: vi.fn(),
+    revokeAllAdminUserSsoSessions: vi.fn(),
     revokeAdminUserPasskey: vi.fn(),
     resetAdminUserTotp: vi.fn(),
     revokeAdminUserTrustedDevice: vi.fn(),
@@ -143,6 +145,7 @@ describe("AuthReadinessPanel", () => {
     vi.resetAllMocks();
     vi.mocked(api.fetchAdminUserPolicy).mockResolvedValue(defaultPolicy());
     vi.mocked(api.fetchAdminUserSsoLinks).mockResolvedValue([]);
+    vi.mocked(api.fetchAdminUserSsoSessions).mockResolvedValue([]);
   });
 
   it("renders summary, infra checks, and filters account issues", async () => {
@@ -1833,5 +1836,150 @@ describe("AuthReadinessPanel", () => {
       screen.getByTestId("auth-readiness-export-error").textContent,
     ).toContain("Admin role is required");
     expect(api.downloadAuthReadinessExport).not.toHaveBeenCalled();
+  });
+
+  it("lists active SSO sessions metadata-only and signs out everywhere after inline confirmation (#9657)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const factors = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    };
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue(factors);
+    vi.mocked(api.fetchAdminUserSsoSessions)
+      .mockResolvedValueOnce([
+        {
+          protocol: "OIDC",
+          providerId: "corp",
+          registrationIdHashPrefix: "0123abcdef45",
+          createdAtEpochMs: 1767225600000,
+          expiresAtEpochMs: 1767312000000,
+        },
+        {
+          protocol: "SAML",
+          providerId: "corp",
+          registrationIdHashPrefix: "6789abcdef01",
+          createdAtEpochMs: 1767225660000,
+          expiresAtEpochMs: 1767312060000,
+        },
+      ])
+      .mockResolvedValueOnce([]);
+    vi.mocked(api.revokeAllAdminUserSsoSessions).mockResolvedValue({
+      success: true,
+      message: "Signed out 2 active SSO sessions for user alice everywhere.",
+    });
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-session-row-0")).toBeDefined();
+    });
+    expect(screen.getByTestId("auth-factor-sso-session-row-1")).toBeDefined();
+    const row0 = screen.getByTestId("auth-factor-sso-session-row-0").textContent;
+    expect(row0).toContain("corp");
+    expect(row0).toContain("OIDC");
+    expect(row0).toContain("0123abcdef45");
+    // Metadata only: raw subject/session-key material never renders in the inspector.
+    const inspector = screen.getByTestId("auth-factor-inspector-result").textContent;
+    expect(inspector).not.toContain("sub-alice");
+    expect(inspector).not.toContain("sid-1");
+
+    // Sign-out is confirmation-gated: first click only arms it.
+    fireEvent.click(screen.getByTestId("auth-factor-sso-sessions-sign-out-all"));
+    expect(api.revokeAllAdminUserSsoSessions).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByTestId("auth-factor-sso-sessions-sign-out-all-confirm"),
+    );
+    await waitFor(() => {
+      expect(api.revokeAllAdminUserSsoSessions).toHaveBeenCalledWith("alice");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-status").textContent).toContain(
+        "Signed out 2 active SSO sessions for user alice everywhere.",
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-sessions-empty")).toBeDefined();
+    });
+  });
+
+  it("prompts inline step-up before retrying sign-out everywhere (#9657)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    vi.mocked(api.fetchAdminUserFactors).mockResolvedValue({
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "NONE",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 0,
+    });
+    vi.mocked(api.fetchAdminUserSsoSessions).mockResolvedValue([
+      {
+        protocol: "OIDC",
+        providerId: "corp",
+        registrationIdHashPrefix: "0123abcdef45",
+        createdAtEpochMs: 1767225600000,
+        expiresAtEpochMs: 1767312000000,
+      },
+    ]);
+    vi.mocked(api.revokeAllAdminUserSsoSessions)
+      .mockRejectedValueOnce(new StepUpRequiredError())
+      .mockResolvedValueOnce({
+        success: true,
+        message: "Signed out 1 active SSO session for user alice everywhere.",
+      });
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({
+      userName: "admin1",
+      mfaMode: "optional",
+      mfaRequired: true,
+      totpEnabled: false,
+      passkeyCount: 0,
+      recoveryCodesRemaining: 10,
+      canDisableTotp: false,
+      stepUpActive: false,
+      stepUpExpiresAt: null,
+    } as never);
+    vi.mocked(mfaApi.verifyMfaStepUp).mockResolvedValue({
+      verified: true,
+      expiresAtEpochMs: 1795065000000,
+      message: "Step-up verification succeeded.",
+    });
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-sso-session-row-0")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-sso-sessions-sign-out-all"));
+    fireEvent.click(
+      screen.getByTestId("auth-factor-sso-sessions-sign-out-all-confirm"),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-factor-stepup-input")).toBeDefined();
+    });
+    fireEvent.change(screen.getByTestId("auth-factor-stepup-input"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByTestId("auth-factor-stepup-submit"));
+    await waitFor(() => {
+      expect(api.revokeAllAdminUserSsoSessions).toHaveBeenCalledTimes(2);
+    });
+    expect(api.revokeAllAdminUserSsoSessions).toHaveBeenLastCalledWith("alice");
   });
 });

@@ -17,9 +17,12 @@
 
 package com.percussion.servlets;
 
+import com.percussion.server.PSUserSession;
+import com.percussion.server.PSUserSessionManager;
 import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
+import com.percussion.system.utils.IPSHtmlParameters;
 import jakarta.servlet.http.HttpSession;
 import jakarta.servlet.http.HttpSessionBindingEvent;
 import jakarta.servlet.http.HttpSessionBindingListener;
@@ -381,6 +384,61 @@ final class PSSsoSamlSessionRegistry {
       }
     }
     return matches;
+  }
+
+  /**
+   * Terminate every locally registered SAML session belonging to one CMS user (#9657: the local
+   * half of an administrator force sign-out), mirroring the cross-session termination in {@code
+   * PSSsoSamlAuthServlet.terminateVerifiedSessions}: drop the registry entry and shared
+   * registration row, release the RX user session, then invalidate the HTTP session. Entries
+   * are collected under the registry lock but terminated outside it, because invalidation
+   * re-enters the registry through the binding listener. Legacy registrations without a
+   * captured CMS user cannot be matched here; the caller's {@code SESSION_VERSION} bump ends
+   * those sessions on their next request.
+   *
+   * @param userName CMS user name (matched case-insensitively, as sign-in captures it verbatim)
+   * @return number of local sessions terminated (0 for a blank user name)
+   */
+  static int terminateSessionsForUser(String userName) {
+    String user = StringUtils.trimToNull(userName);
+    if (user == null) {
+      return 0;
+    }
+    List<HttpSession> targets = new ArrayList<>();
+    synchronized (ENTRIES) {
+      for (Entry entry : ENTRIES.values()) {
+        if (user.equalsIgnoreCase(entry.userName())) {
+          targets.add(entry.session());
+        }
+      }
+    }
+    int terminated = 0;
+    for (HttpSession target : targets) {
+      if (target == null) {
+        continue;
+      }
+      removeSession(target);
+      try {
+        Object sessionId = target.getAttribute(IPSHtmlParameters.SYS_SESSIONID);
+        if (sessionId instanceof String sid && StringUtils.isNotBlank(sid)) {
+          PSUserSession rxSession = PSUserSessionManager.getUserSession(sid);
+          if (rxSession != null) {
+            PSUserSessionManager.releaseUserSession(rxSession);
+          }
+        }
+      } catch (RuntimeException e) {
+        log.debug("SAML force sign-out session release skipped: {}", e.getMessage());
+      }
+      try {
+        target.invalidate();
+      } catch (IllegalStateException ignored) {
+        // Already invalidated.
+      } catch (RuntimeException e) {
+        log.debug("SAML force sign-out session invalidation skipped: {}", e.getMessage());
+      }
+      terminated++;
+    }
+    return terminated;
   }
 
   /** Remove the registration belonging to one session (used after direct invalidation). */

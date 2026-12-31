@@ -126,6 +126,29 @@ public interface IPSSsoStateStore {
    */
   record RegisteredSessionUser(String userName, long createdAtEpochMs) {}
 
+  /** Length of the opaque registration-id hash prefix exposed to admin session inspection (#9657). */
+  int REGISTRATION_ID_HASH_PREFIX_LENGTH = 12;
+
+  /**
+   * Metadata-only view of one live session registration for admin inspection (#9657). Subject and
+   * session key never cross this boundary — not even their hashes; the registration id is exposed
+   * only as an opaque hash prefix so an administrator can correlate a row with support evidence
+   * without receiving a value that could be replayed or correlated against the IdP.
+   *
+   * @param protocol SSO protocol the session was registered under
+   * @param providerId configured SSO provider id
+   * @param registrationIdHashPrefix first {@link #REGISTRATION_ID_HASH_PREFIX_LENGTH} hex chars of
+   *     the registration-id hash (never the full hash, never the raw registration id)
+   * @param createdAtEpochMs when the session was registered
+   * @param expiresAtEpochMs registration retention deadline (crash backstop, not session expiry)
+   */
+  record SessionRegistrationSummary(
+      SessionProtocol protocol,
+      String providerId,
+      String registrationIdHashPrefix,
+      long createdAtEpochMs,
+      long expiresAtEpochMs) {}
+
   /**
    * Atomically records {@code assertionId} until {@code expiryEpochMs} when no live record exists.
    *
@@ -232,6 +255,29 @@ public interface IPSSsoStateStore {
    */
   List<RegisteredSessionUser> findSessionRegistrations(
       SessionProtocol protocol, String providerId, String subject, String sessionKey);
+
+  /**
+   * Finds the live (unexpired as of {@code nowMs}) session registrations recorded for one CMS user
+   * (#9657), oldest first, for admin session inspection. Matching is exact on the trimmed user
+   * name recorded at sign-in (callers pass the canonical account name). Expired rows are excluded
+   * but not deleted. A blank user name yields an empty list.
+   *
+   * @return metadata-only summaries (possibly empty, never {@code null})
+   */
+  List<SessionRegistrationSummary> findSessionRegistrationsByUser(String userName, long nowMs);
+
+  /**
+   * Removes every session registration recorded for one CMS user (#9657) — the shared-store half
+   * of an administrator force sign-out — and returns how many rows were removed. For each removed
+   * row that recorded a subject hash, a subject-only revocation tombstone is recorded as of {@code
+   * nowMs} (see {@link #recordSessionRevocation}) so an in-flight sign-in started before the
+   * forced sign-out cannot complete on any node afterwards, while a fresh sign-in started after
+   * {@code nowMs} is unaffected. Rows without a subject hash record no tombstone: a fully
+   * wildcard tombstone would revoke other users' in-flight sign-ins for the same provider.
+   *
+   * @return number of registration rows removed (0 for a blank user name)
+   */
+  int removeSessionRegistrationsByUser(String userName, long nowMs);
 
   /**
    * Records one cross-node revocation tombstone for a verified back-channel logout / SLO (#9534).
@@ -361,6 +407,18 @@ public interface IPSSsoStateStore {
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-256 is not available", e);
     }
+  }
+
+  /**
+   * Opaque prefix of a registration-id hash for admin inspection (#9657): the first {@link
+   * #REGISTRATION_ID_HASH_PREFIX_LENGTH} hex characters, or {@code null} for a {@code null} hash.
+   * Enough to correlate support evidence; never enough to reconstruct the registration id.
+   */
+  static String registrationIdHashPrefix(String hash) {
+    if (hash == null) {
+      return null;
+    }
+    return hash.substring(0, Math.min(REGISTRATION_ID_HASH_PREFIX_LENGTH, hash.length()));
   }
 
   /** Constant-time equality for digests/tokens; {@code null} never matches. */

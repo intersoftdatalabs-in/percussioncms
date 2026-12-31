@@ -501,24 +501,67 @@ final class PSSsoOidcSessionRegistry {
   }
 
   /**
+   * Terminate every locally registered OIDC session belonging to one CMS user (#9657: the local
+   * half of an administrator force sign-out). Entries are collected under the registry lock but
+   * terminated outside it, because invalidation re-enters the registry through the binding
+   * listener. Returns how many registered sessions were terminated; the shared-store
+   * registrations are removed by session invalidation (binding listener) and, for sessions on
+   * other nodes, by the caller's shared-store removal plus {@code SESSION_VERSION} bump.
+   *
+   * @param userName CMS user name (matched case-insensitively, as sign-in captures it verbatim)
+   * @return number of local sessions terminated (0 for a blank user name)
+   */
+  static int terminateSessionsForUser(String userName) {
+    String user = StringUtils.trimToNull(userName);
+    if (user == null) {
+      return 0;
+    }
+    List<Entry> targets = new ArrayList<>();
+    synchronized (ENTRIES) {
+      for (Entry entry : ENTRIES.values()) {
+        if (user.equalsIgnoreCase(entry.userName())) {
+          targets.add(entry);
+        }
+      }
+    }
+    for (Entry target : targets) {
+      terminateEntry(target);
+    }
+    return targets.size();
+  }
+
+  /**
    * Terminate a session whose registry mapping was dropped at capacity so it cannot remain
    * authenticated without back-channel logout coverage. Best effort; failures are logged.
    */
   private static void terminateEvicted(Entry evicted) {
-    HttpSession victim = evicted == null ? null : evicted.session();
-    if (victim == null) {
+    if (evicted == null) {
       return;
     }
     log.warn(
         "OIDC session registry at capacity; terminating oldest registered session for user {}",
         evicted.userName());
+    terminateEntry(evicted);
+  }
+
+  /**
+   * Terminate one registered session: cancel any pending MFA transaction, release the RX user
+   * session, detach the logout registration, mark the session logged out (so a concurrent
+   * callback cannot finalize a replacement), and invalidate it. Best effort; failures are
+   * logged. Shared by capacity eviction and admin force sign-out (#9657).
+   */
+  private static void terminateEntry(Entry entry) {
+    HttpSession victim = entry == null ? null : entry.session();
+    if (victim == null) {
+      return;
+    }
     // Serialize with an in-flight callback finalizing this session (same monitor contract as
     // PSSsoAuthServlet.terminateBackChannelSession, #9192 Codex P1).
     synchronized (victim) {
       if (!cancelPendingMfa(victim, null)) {
         log.error(
-            "Evicted OIDC session had a pending MFA transaction that could not be cancelled;"
-                + " invalidating the session anyway");
+            "OIDC session being terminated had a pending MFA transaction that could not be"
+                + " cancelled; invalidating the session anyway");
       }
       try {
         Object sessionId = victim.getAttribute(IPSHtmlParameters.SYS_SESSIONID);

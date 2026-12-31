@@ -620,6 +620,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await page.route("**/auth/admin/users/**", async (route) => {
       const request = route.request();
       const url = request.url();
+      if (request.method() === "GET" && url.includes("/sessions")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
       if (request.method() === "GET" && url.includes("/sso-links")) {
         return route.fulfill({
           status: 200,
@@ -736,6 +743,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
           }),
         });
       }
+      if (request.method() === "GET" && url.includes("/sessions")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
       if (request.method() === "GET" && url.includes("/sso-links")) {
         return route.fulfill({
           status: 200,
@@ -839,6 +853,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
               message: "Trusted device revoked for user qa-no-mfa.",
             },
           }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/sessions")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
         });
       }
       if (request.method() === "GET" && url.includes("/sso-links")) {
@@ -968,6 +989,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
           }),
         });
       }
+      if (request.method() === "GET" && url.includes("/sessions")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
       if (request.method() === "GET" && url.includes("/sso-links")) {
         return route.fulfill({
           status: 200,
@@ -1052,6 +1080,275 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test("factor inspector lists active SSO sessions metadata-only (#9657)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    await mockReadinessReport(page);
+    await page.route("**/auth/admin/users/**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (request.method() === "GET" && url.includes("/sessions")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ArrayList: [
+              {
+                AdminSsoSessionSummary: {
+                  protocol: "OIDC",
+                  providerId: "corp",
+                  registrationIdHashPrefix: "0123abcdef45",
+                  createdAtEpochMs: 1767225600000,
+                  expiresAtEpochMs: 1767312000000,
+                },
+              },
+              {
+                AdminSsoSessionSummary: {
+                  protocol: "SAML",
+                  providerId: "corp",
+                  registrationIdHashPrefix: "6789abcdef01",
+                  createdAtEpochMs: 1767225660000,
+                  expiresAtEpochMs: 1767312060000,
+                },
+              },
+            ],
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/sso-links")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/factors")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserFactorsResponse: {
+              userName: "qa-no-mfa",
+              providerType: "INTERNAL",
+              mfaEnrollmentState: "NONE",
+              passkeys: [],
+              totpFactors: [],
+              trustedDevices: [],
+              trustedDeviceCount: 0,
+              recoveryCodesRemaining: 0,
+            },
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.endsWith("/policy")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: mockAdminUserPolicyBody(),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId("auth-account-inspect-qa-no-mfa").click();
+    await expect(
+      page.getByTestId("auth-factor-sso-session-row-0"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByTestId("auth-factor-sso-session-row-0"),
+    ).toContainText("corp");
+    await expect(
+      page.getByTestId("auth-factor-sso-session-row-0"),
+    ).toContainText("OIDC");
+    await expect(
+      page.getByTestId("auth-factor-sso-session-row-0"),
+    ).toContainText("0123abcdef45");
+    await expect(
+      page.getByTestId("auth-factor-sso-session-row-1"),
+    ).toContainText("SAML");
+    // Metadata only: no raw subject/session-key material rendered for SSO sessions.
+    const inspectorText = await page
+      .getByTestId("auth-factor-inspector-result")
+      .innerText();
+    expect(inspectorText).not.toContain("sub-qa");
+    expect(inspectorText).not.toContain("sid-qa");
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9657-sso-sessions.png",
+      ),
+    });
+
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("factor inspector signs out all SSO sessions only after confirmation (#9657)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+    await mockReadinessReport(page);
+    let signedOut = false;
+    await page.route("**/auth/admin/users/**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (
+        request.method() === "POST" &&
+        /\/sessions\/revoke-all$/.test(url)
+      ) {
+        signedOut = true;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            MfaActionResult: {
+              success: true,
+              message: "Signed out 2 active SSO sessions for user qa-no-mfa everywhere.",
+            },
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/sessions")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ArrayList: signedOut
+              ? []
+              : [
+                  {
+                    AdminSsoSessionSummary: {
+                      protocol: "OIDC",
+                      providerId: "corp",
+                      registrationIdHashPrefix: "0123abcdef45",
+                      createdAtEpochMs: 1767225600000,
+                      expiresAtEpochMs: 1767312000000,
+                    },
+                  },
+                ],
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/sso-links")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/factors")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            AdminUserFactorsResponse: {
+              userName: "qa-no-mfa",
+              providerType: "INTERNAL",
+              mfaEnrollmentState: "NONE",
+              passkeys: [],
+              totpFactors: [],
+              trustedDevices: [],
+              trustedDeviceCount: 0,
+              recoveryCodesRemaining: 0,
+            },
+          }),
+        });
+      }
+      if (request.method() === "GET" && url.endsWith("/policy")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: mockAdminUserPolicyBody(),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByTestId("auth-account-inspect-qa-no-mfa").click();
+    await expect(
+      page.getByTestId("auth-factor-sso-session-row-0"),
+    ).toBeVisible({ timeout: 20_000 });
+
+    // First click only arms the inline confirmation; nothing is sent yet.
+    await page
+      .getByTestId("auth-factor-sso-sessions-sign-out-all")
+      .click();
+    await expect(
+      page.getByTestId("auth-factor-sso-sessions-sign-out-all-confirm"),
+    ).toBeVisible({ timeout: 15_000 });
+    expect(signedOut).toBe(false);
+
+    await page
+      .getByTestId("auth-factor-sso-sessions-sign-out-all-confirm")
+      .click();
+    await expect(page.getByTestId("auth-factor-status")).toContainText(
+      "Signed out 2 active SSO sessions for user qa-no-mfa everywhere.",
+      { timeout: 20_000 },
+    );
+    expect(signedOut).toBe(true);
+    await expect(
+      page.getByTestId("auth-factor-sso-sessions-empty"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("live cell serves the admin SSO sessions endpoint with Admin RBAC (#9657)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+
+    // Real session-authenticated calls against the deployed cell (no route mocks):
+    // the endpoint shipped in this change must answer on the live backend.
+    await loginAsAdmin(page);
+    const asAdmin = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/auth/admin/users/Editor/sessions`,
+    );
+    expect(asAdmin.status()).toBe(200);
+    const sessions = await asAdmin.json();
+    expect(Array.isArray(sessions)).toBe(true);
+
+    const missing = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/auth/admin/users/ghost9657/sessions`,
+    );
+    expect(missing.status()).toBe(404);
+
+    await loginAsEditor(page);
+    const asEditor = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/auth/admin/users/Admin/sessions`,
+    );
+    expect(asEditor.status()).toBe(403);
+    expect(consoleErrors).toEqual([]);
+  });
+
   test("factor inspector updates a user's account policy and MFA cohort after confirmation (#9400)", async ({
     page,
   }) => {
@@ -1095,6 +1392,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       // inspectUserFactors always fires factors + policy + sso-links (#9634):
       // mock every companion GET or the unmocked one falls through to the
       // real cell for fake user qa-no-mfa and logs a 404 console error.
+      if (request.method() === "GET" && url.includes("/sessions")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
       if (request.method() === "GET" && url.includes("/sso-links")) {
         return route.fulfill({
           status: 200,
@@ -1418,6 +1722,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
           status: 200,
           contentType: "application/json",
           body: mockAdminUserPolicyBody(),
+        });
+      }
+      if (request.method() === "GET" && url.includes("/sessions")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
         });
       }
       if (request.method() === "GET" && url.includes("/sso-links")) {

@@ -231,4 +231,30 @@ class PSSsoOidcSessionRegistryTest {
     assertEquals(Set.of("bob"), PSSsoOidcSessionRegistry.findRegisteredUsers("corp", null, "sid-b"));
     assertTrue(PSSsoOidcSessionRegistry.findRegisteredUsers("corp", "sub-other", "sid-b").isEmpty());
   }
+
+  @Test
+  void terminateSessionsForUserInvalidatesOnlyThatUsersLocalSessions() {
+    // #9657 local force sign-out: both of alice's sessions end (and their shared registration
+    // rows go with invalidation), bob's session stays authenticated.
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoOidcSessionRegistry.setStateStoreForTest(shared);
+    MockHttpSession alice1 = new MockHttpSession();
+    MockHttpSession alice2 = new MockHttpSession();
+    MockHttpSession bob = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(alice1, "corp", "sub-a1", "sid-a1", "alice");
+    PSSsoOidcSessionRegistry.register(alice2, "corp", "sub-a2", "sid-a2", "alice");
+    PSSsoOidcSessionRegistry.register(bob, "corp", "sub-b", "sid-b", "bob");
+    assertEquals(3, shared.sessionRegistrationCount());
+
+    assertEquals(2, PSSsoOidcSessionRegistry.terminateSessionsForUser("alice"));
+
+    assertTrue(alice1.isInvalid());
+    assertTrue(alice2.isInvalid());
+    assertFalse(bob.isInvalid());
+    assertEquals(1, shared.sessionRegistrationCount());
+    assertTrue(PSSsoOidcSessionRegistry.findMatching("corp", null, "sid-a1").isEmpty());
+    assertEquals(1, PSSsoOidcSessionRegistry.findMatching("corp", null, "sid-b").size());
+    assertEquals(0, PSSsoOidcSessionRegistry.terminateSessionsForUser("alice"));
+    assertEquals(0, PSSsoOidcSessionRegistry.terminateSessionsForUser("  "));
+  }
 }

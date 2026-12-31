@@ -410,6 +410,89 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
   }
 
   @Override
+  public List<SessionRegistrationSummary> findSessionRegistrationsByUser(String userName, long nowMs) {
+    String user = StringUtils.trimToNull(userName);
+    if (user == null) {
+      return new ArrayList<>();
+    }
+    requireReady();
+    return readTransactionTemplate.execute(
+        status -> {
+          List<PSSsoSessionRegistration> rows =
+              entityManager
+                  .createQuery(
+                      "SELECT r FROM PSSsoSessionRegistration r WHERE r.userName = :user"
+                          + " AND r.expiresAt > :now ORDER BY r.createdAt ASC",
+                      PSSsoSessionRegistration.class)
+                  .setParameter("user", user)
+                  .setParameter("now", new Date(nowMs))
+                  .getResultList();
+          List<SessionRegistrationSummary> matches = new ArrayList<>();
+          for (PSSsoSessionRegistration row : rows) {
+            matches.add(
+                new SessionRegistrationSummary(
+                    SessionProtocol.valueOf(row.getProtocol()),
+                    row.getProviderId(),
+                    IPSSsoStateStore.registrationIdHashPrefix(row.getRegistrationIdHash()),
+                    row.getCreatedAt() == null ? 0L : row.getCreatedAt().getTime(),
+                    row.getExpiresAt() == null ? 0L : row.getExpiresAt().getTime()));
+          }
+          return matches;
+        });
+  }
+
+  @Override
+  public int removeSessionRegistrationsByUser(String userName, long nowMs) {
+    String user = StringUtils.trimToNull(userName);
+    if (user == null) {
+      return 0;
+    }
+    requireReady();
+    Date now = new Date(nowMs);
+    Integer removed =
+        writeTransactionTemplate.execute(
+            status -> {
+              // Expired rows are dead registrations, not removals: prune so the returned count
+              // reflects live rows cleared by the forced sign-out (mirrors the in-memory store).
+              deleteExpiredSessionRegistrations(now);
+              List<PSSsoSessionRegistration> rows =
+                  entityManager
+                      .createQuery(
+                          "SELECT r FROM PSSsoSessionRegistration r WHERE r.userName = :user",
+                          PSSsoSessionRegistration.class)
+                      .setParameter("user", user)
+                      .getResultList();
+              if (rows.isEmpty()) {
+                return 0;
+              }
+              // Subject-only tombstone per removed row (#9657): blocks in-flight sign-ins for
+              // the same subject that started before now on every node, reusing the stored
+              // subject hash directly. The session-key hash is deliberately dropped so the
+              // tombstone cannot match a later, unrelated session of the same subject — the
+              // recordedAt predicate already limits it to pre-sign-out handshakes.
+              for (PSSsoSessionRegistration row : rows) {
+                if (row.getSubjectHash() != null) {
+                  evictOldestSessionRevocations(row.getProtocol());
+                  PSSsoSessionRevocation tombstone = new PSSsoSessionRevocation();
+                  tombstone.setRevocationIdHash(
+                      IPSSsoStateStore.sha256Hex(UUID.randomUUID().toString()));
+                  tombstone.setProtocol(row.getProtocol());
+                  tombstone.setProviderId(row.getProviderId());
+                  tombstone.setSubjectHash(row.getSubjectHash());
+                  tombstone.setSessionKeyHash(null);
+                  tombstone.setRecordedAt(now);
+                  tombstone.setExpiresAt(new Date(nowMs + SESSION_REVOCATION_TTL_MILLIS));
+                  entityManager.persist(tombstone);
+                }
+                entityManager.remove(row);
+              }
+              entityManager.flush();
+              return rows.size();
+            });
+    return removed == null ? 0 : removed;
+  }
+
+  @Override
   public void recordSessionRevocation(
       SessionProtocol protocol,
       String providerId,

@@ -68,4 +68,20 @@ public interface IAuthReadinessAdaptor {
    * from the target user. Requires recent Admin step-up MFA and emits a structured audit event.
    */
   MfaActionResult unlinkAdminUserSsoLink(String userName, String providerId, String subject);
+
+  /**
+   * Admin SSO session inspector (#9657): metadata-only active SSO session registrations for one
+   * target user (protocol, provider id, opaque registration-hash prefix, created/expiry epoch
+   * millis). Never returns raw IdP subjects, session indexes, or full registration hashes.
+   */
+  List<AdminSsoSessionSummary> getAdminUserSsoSessions(String userName);
+
+  /**
+   * Admin force sign-out everywhere (#9657): clears the target user's SSO session registrations,
+   * bumps {@code SESSION_VERSION} (ending sessions on every node at their next request), and
+   * terminates this node's local SSO sessions. Requires recent verified Admin step-up MFA, never
+   * targets the acting administrator or a system service account, and emits a structured SSO
+   * audit event.
+   */
+  MfaActionResult revokeAllAdminUserSsoSessions(String userName);
 }

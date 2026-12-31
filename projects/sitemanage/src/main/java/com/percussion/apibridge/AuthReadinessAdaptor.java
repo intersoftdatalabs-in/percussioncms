@@ -20,9 +20,11 @@ import static com.percussion.webservices.PSWebserviceUtils.getUserRoles;
 
 import com.intsof.percussioncms.auditlog.AuditContext;
 import com.intsof.percussioncms.auditlog.AuditOutcome;
+import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
 import com.intsof.percussioncms.auditlog.codes.UserManagementErrorCodes;
 import com.percussion.rest.auth.AdminRecoveryRequest;
 import com.percussion.rest.auth.AdminRecoveryResponse;
+import com.percussion.rest.auth.AdminSsoSessionSummary;
 import com.percussion.rest.auth.AdminTotpFactorSummary;
 import com.percussion.rest.auth.AdminUserFactorsResponse;
 import com.percussion.rest.auth.AdminUserPolicyRequest;
@@ -43,6 +45,7 @@ import com.percussion.rest.sso.SsoLinkedIdentity;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.IPSAuthSecurityDao;
+import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.services.auth.account.IPSAccountSecurityService;
 import com.percussion.services.auth.account.PSAccountPolicy;
 import com.percussion.services.auth.data.PSAccountSecurity;
@@ -63,7 +66,9 @@ import com.percussion.services.auth.readiness.PSSsoAccountLinkReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryIssueResult;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoLinkedIdentity;
+import com.percussion.servlets.PSSsoSessionTerminator;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.user.data.PSUser;
@@ -151,6 +156,42 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   @Autowired(required = false)
   public void setSsoAccountLinkService(SsoAccountLinkService ssoAccountLinkService) {
     this.ssoAccountLinkService = ssoAccountLinkService;
+  }
+
+  /**
+   * Shared SSO state store for the Admin session inspector and force sign-out (#9657). Injected
+   * optionally like the account-link service; when no setter injection happened (isolated unit
+   * tests, contexts without the system bean), {@link #resolveSsoStateStore()} lazily falls back
+   * to the {@code sys_ssoStateStore} service-locator bean — the same lazy resolution the SSO
+   * session registries use — and admin session operations degrade to an empty listing or a
+   * clear "unavailable" conflict only when no store is resolvable at all.
+   */
+  private IPSSsoStateStore ssoStateStore;
+
+  @Autowired(required = false)
+  public void setSsoStateStore(IPSSsoStateStore ssoStateStore) {
+    this.ssoStateStore = ssoStateStore;
+  }
+
+  /** Package-visible seam for isolated unit tests. */
+  void setSsoStateStoreForTest(IPSSsoStateStore ssoStateStore) {
+    this.ssoStateStore = ssoStateStore;
+  }
+
+  private IPSSsoStateStore resolveSsoStateStore() {
+    if (ssoStateStore != null) {
+      return ssoStateStore;
+    }
+    try {
+      IPSSsoStateStore bean = PSAuthServiceLocator.getSsoStateStore();
+      if (bean != null) {
+        ssoStateStore = bean;
+      }
+      return bean;
+    } catch (RuntimeException ex) {
+      log.debug("SSO state store bean unavailable: {}", ex.getMessage());
+      return null;
+    }
   }
 
   /** Package-visible seam for isolated unit tests. */
@@ -736,6 +777,99 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     }
     partial.setName(canonical);
     return partial;
+  }
+
+  @Override
+  public List<AdminSsoSessionSummary> getAdminUserSsoSessions(String userName) {
+    requireAdmin();
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    IPSSsoStateStore store = resolveSsoStateStore();
+    if (store == null) {
+      return List.of();
+    }
+    List<AdminSsoSessionSummary> sessions = new ArrayList<>();
+    for (IPSSsoStateStore.SessionRegistrationSummary row :
+        store.findSessionRegistrationsByUser(cleanTarget, System.currentTimeMillis())) {
+      sessions.add(
+          new AdminSsoSessionSummary(
+              row.protocol() == null ? null : row.protocol().name(),
+              row.providerId(),
+              row.registrationIdHashPrefix(),
+              row.createdAtEpochMs(),
+              row.expiresAtEpochMs()));
+    }
+    sessions.sort(
+        Comparator.comparing(
+            AdminSsoSessionSummary::getCreatedAtEpochMs,
+            Comparator.nullsFirst(Long::compareTo)));
+    return sessions;
+  }
+
+  @Override
+  @Transactional
+  public MfaActionResult revokeAllAdminUserSsoSessions(String userName) {
+    requireAdmin();
+    PSUser targetUser = requireTargetUser(userName);
+    String cleanTarget = targetUser.getName();
+    String actor =
+        requireNotSelfTarget(cleanTarget, "sign out all SSO sessions");
+    if (accountSecurityService != null && accountSecurityService.isSystemServiceUser(cleanTarget)) {
+      throw new IllegalArgumentException(
+          "System service accounts cannot be signed out here; their service sessions are not"
+              + " interactive SSO sessions.");
+    }
+    IPSSsoStateStore store = resolveSsoStateStore();
+    if (store == null) {
+      throw new IllegalStateException("SSO session store is unavailable");
+    }
+    requireAdminVerifiedStepUp(actor);
+
+    // Shared registrations first (this also records subject-only revocation tombstones so an
+    // in-flight sign-in started before now cannot complete on any node), then the
+    // SESSION_VERSION bump that ends every remaining session on its next request everywhere,
+    // then this node's local SSO sessions immediately.
+    int removed = store.removeSessionRegistrationsByUser(cleanTarget, System.currentTimeMillis());
+    authSecurityDao.incrementSessionVersion(cleanTarget);
+    int localTerminated = terminateLocalSsoSessions(cleanTarget);
+    auditAdminSsoSessionsRevoked(actor, cleanTarget, removed, localTerminated);
+    String what =
+        removed == 1 ? "1 active SSO session" : removed + " active SSO sessions";
+    return new MfaActionResult(
+        true, "Signed out " + what + " for user " + cleanTarget + " everywhere.");
+  }
+
+  /**
+   * Terminate this node's local OIDC and SAML SSO sessions for the target user (#9657) through
+   * the servlet-side bridge (the registries themselves are package-private). Best effort: the
+   * {@code SESSION_VERSION} bump already guarantees these sessions end at their next request,
+   * so a local termination failure is logged, never surfaced.
+   */
+  private static int terminateLocalSsoSessions(String cleanTarget) {
+    try {
+      return PSSsoSessionTerminator.terminateSessionsForUser(cleanTarget);
+    } catch (RuntimeException ex) {
+      log.warn(
+          "Local SSO session termination skipped for {}: {}", cleanTarget, ex.getMessage());
+      return 0;
+    }
+  }
+
+  private static void auditAdminSsoSessionsRevoked(
+      String actor, String target, int registrationsRemoved, int localSessionsTerminated) {
+    try {
+      // Counts only: never provider/subject/session-key material (#9657, mirroring #9401).
+      PSSystemAuditLogger.ssoEvent(
+          SsoAuditErrorCodes.SESSIONS_REVOKED,
+          actor,
+          target,
+          "registrationsRemoved="
+              + registrationsRemoved
+              + " localSessionsTerminated="
+              + localSessionsTerminated);
+    } catch (RuntimeException ex) {
+      log.debug("Audit emission skipped for SSO sessions revoked: {}", ex.getMessage());
+    }
   }
 
   private PSUser requireTargetUser(String userName) {

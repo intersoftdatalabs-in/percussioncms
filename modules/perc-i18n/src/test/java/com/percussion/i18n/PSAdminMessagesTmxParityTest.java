@@ -136,9 +136,11 @@ public class PSAdminMessagesTmxParityTest {
    * #9569 ({@code perc.ui.admin.scim@SCIM bearer tokens} token-table accessible name, full
    * 21-locale parity), plus 4 added by the #9400 rebase of PR #9758
    * ({@code perc.ui.admin.authreadiness@*} policy-editor placeholder/busy/current/
-   * system-readonly strings, full 21-locale parity).
+   * system-readonly strings, full 21-locale parity), plus 6 added by #9657
+   * ({@code perc.ui.admin.authreadiness@*} admin active SSO session inspection / force
+   * sign-out strings, full 21-locale parity).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 581;
+  private static final int EXPECTED_TOTAL_COUNT = 587;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
@@ -160,9 +162,10 @@ public class PSAdminMessagesTmxParityTest {
    * 3 #9566 {@code perc.ui.admin.authreadiness@*} readiness report export-button TUs (360),
    * plus the 6 #9660 {@code perc.ui.admin.scim@*} deactivated-user registry TUs (366), plus the
    * 1 #9569 {@code perc.ui.admin.scim@SCIM bearer tokens} token-table accessible-name TU (367),
-   * plus the 4 #9400/PR #9758 policy-editor TUs (371).
+   * plus the 4 #9400/PR #9758 policy-editor TUs (371), plus the 6 #9657
+   * {@code perc.ui.admin.authreadiness@*} admin SSO session TUs (377).
    */
-  private static final int EXPECTED_BACKFILLED_COUNT = 371;
+  private static final int EXPECTED_BACKFILLED_COUNT = 377;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -276,6 +279,12 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.authreadiness@Linked SSO accounts",
           "perc.ui.admin.authreadiness@External identities linked to this user's account. Force-unlinking requires recent step-up verification and is written to the security audit log.",
           "perc.ui.admin.authreadiness@No linked SSO accounts for this user.",
+          "perc.ui.admin.authreadiness@Active SSO sessions",
+          "perc.ui.admin.authreadiness@SSO sign-in sessions registered for this user across all cluster nodes. Signing out everywhere requires recent step-up verification, terminates active sessions, clears the registrations, and is written to the security audit log.",
+          "perc.ui.admin.authreadiness@No active SSO sessions registered for this user.",
+          "perc.ui.admin.authreadiness@Ref {0}",
+          "perc.ui.admin.authreadiness@Sign out all sessions",
+          "perc.ui.admin.authreadiness@Confirm sign out all",
           "perc.ui.admin.doctor@Command",
           "perc.ui.admin.doctor@Confirm & Apply",
           "perc.ui.admin.doctor@Confirm & Run",

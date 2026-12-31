@@ -22,6 +22,7 @@ import type {
   AdminRecoveryResponse,
   AdminTotpFactorSummary,
   AdminUserFactorsResponse,
+  AdminSsoSessionSummary,
   AdminUserPolicy,
   AdminUserPolicyUpdate,
   AdminUserSsoLink,
@@ -49,6 +50,7 @@ export const ADMIN_USER_POLICY_ROOT = "AdminUserPolicyResponse";
 /** PR #9758 alias root for the unified #9400 policy response (accepted on unwrap). */
 export const ADMIN_USER_SECURITY_POLICY_ROOT = "AdminUserSecurityPolicyResponse";
 export const ADMIN_USER_SECURITY_POLICY_REQUEST_ROOT = "AdminUserSecurityPolicyRequest";
+export const ADMIN_SSO_SESSION_SUMMARY_ROOT = "AdminSsoSessionSummary";
 
 export class AuthReadinessForbiddenError extends Error {
   readonly status = 403;
@@ -814,6 +816,110 @@ export async function unlinkAdminUserSsoLink(
   try {
     const payload = await del<unknown>(
       PATHS.authAdminUserSsoLink(cleanUser, cleanProvider, cleanSubject),
+    );
+    return unwrapMfaActionResult(payload);
+  } catch (err) {
+    rethrowStepUpOrForbidden(err);
+  }
+}
+
+function unwrapAdminSsoSessionArray(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) {
+    return raw;
+  }
+  const rec = asRecord(raw);
+  if (!rec) {
+    return [];
+  }
+  for (const key of [
+    "ArrayList",
+    "sessions",
+    "items",
+    "AdminSsoSessionSummary",
+    "adminSsoSessionSummary",
+  ]) {
+    const candidate = rec[key];
+    if (Array.isArray(candidate)) {
+      return candidate;
+    }
+  }
+  if (typeof rec.providerId === "string" || asRecord(rec.AdminSsoSessionSummary)) {
+    return [raw];
+  }
+  return [];
+}
+
+function asNullableNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === "string" && value.trim()) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function mapAdminSsoSessionSummary(
+  rec: Record<string, unknown>,
+): AdminSsoSessionSummary | null {
+  if (typeof rec.providerId !== "string" || !rec.providerId) {
+    return null;
+  }
+  // Metadata only: any subject/session-key/hash fields in a payload are deliberately dropped
+  // (#9657) — only the opaque registration-hash prefix the server sends is surfaced.
+  const protocol = rec.protocol;
+  return {
+    protocol: protocol === "SAML" || protocol === "OIDC" ? protocol : asString(protocol),
+    providerId: rec.providerId,
+    registrationIdHashPrefix:
+      typeof rec.registrationIdHashPrefix === "string" && rec.registrationIdHashPrefix
+        ? rec.registrationIdHashPrefix
+        : null,
+    createdAtEpochMs: asNullableNumber(rec.createdAtEpochMs),
+    expiresAtEpochMs: asNullableNumber(rec.expiresAtEpochMs),
+  };
+}
+
+export function unwrapAdminUserSsoSessions(
+  payload: unknown,
+): AdminSsoSessionSummary[] {
+  const out: AdminSsoSessionSummary[] = [];
+  for (const raw of unwrapAdminSsoSessionArray(payload)) {
+    const rec = asRecord(raw);
+    if (!rec) continue;
+    const inner = asRecord(rec.AdminSsoSessionSummary) ?? rec;
+    const mapped = mapAdminSsoSessionSummary(inner);
+    if (mapped) out.push(mapped);
+  }
+  return out;
+}
+
+export async function fetchAdminUserSsoSessions(
+  userName: string,
+): Promise<AdminSsoSessionSummary[]> {
+  const cleanUser = (userName ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  try {
+    const payload = await get<unknown>(PATHS.authAdminUserSsoSessions(cleanUser));
+    return unwrapAdminUserSsoSessions(payload);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+export async function revokeAllAdminUserSsoSessions(
+  userName: string,
+): Promise<MfaActionResult> {
+  const cleanUser = (userName ?? "").trim();
+  if (!cleanUser) {
+    throw new Error("Target user name is required");
+  }
+  try {
+    const payload = await post<unknown>(
+      PATHS.authAdminUserSsoSessionsRevokeAll(cleanUser),
     );
     return unwrapMfaActionResult(payload);
   } catch (err) {

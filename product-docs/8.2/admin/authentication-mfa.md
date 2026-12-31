@@ -211,7 +211,7 @@ Authentication and MFA security events record structured entries under `Authenti
 
 SSO configuration, account linking, just-in-time provisioning, and SCIM provisioning mutations also write structured audit entries, under the dedicated **`SSO`** and **`SCIM`** audit modules. Review them in **Admin → System Tools → Security Audit Log** using the **SSO events** and **SCIM events** quick-filter presets, or by filtering on the module code directly.
 
-- **SSO (`SSO-2001`–`SSO-2011`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded; admin-initiated force-unlinks record the acting administrator as `actor` and `admin=true` in the detail), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail.
+- **SSO (`SSO-2001`–`SSO-2012`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded; admin-initiated force-unlinks record the acting administrator as `actor` and `admin=true` in the detail), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail. Administrator-forced SSO sign-outs are recorded as **sessions revoked** (`SSO-2012`, counts only — never subjects or session identifiers).
 - **SCIM admin (`SCIM-3001`–`SCIM-3006`):** provisioning **enabled / disabled**, named bearer token **created / revoked**, and **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
 - **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted**, **deactivated-user reactivation** (`SCIM-3104`, recorded with the acting administrator as `actor` when an Administrator clears a stale deactivation entry — see **Deactivated users** below), and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
 
@@ -1813,6 +1813,44 @@ Safety properties:
   the raw subject is never recorded.
 - **Selective blast radius:** only the specified `(providerId, subject)` link is removed; the
   user's other linked identities stay intact.
+
+## Admin active SSO session inspection & force sign-out (#9657)
+
+Administrators can inspect a user's active SSO sessions and force a global sign-out from
+**Admin → System Tools → Auth & MFA Readiness → Factor inspector** (the active SSO sessions
+section in the user detail). Sessions are registered in the shared SSO state store
+(`PSX_SSO_SESSION_REGISTRATION`) when an OIDC or SAML sign-in completes, on whichever cluster
+node authenticated the user, and removed when the owning HTTP session ends.
+
+Endpoints (all require the **Admin** role; `403` otherwise):
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/services/auth/admin/users/{userName}/sessions` | List the target user's live SSO session registrations (`protocol`, `providerId`, `registrationIdHashPrefix`, `createdAtEpochMs`, `expiresAtEpochMs`). `404` when the user does not exist. |
+| `POST` | `/services/auth/admin/users/{userName}/sessions/revoke-all` | Force sign-out everywhere: clear the target's registrations, bump `SESSION_VERSION`, and terminate this node's local SSO sessions. |
+
+Safety properties:
+
+- **Metadata only:** listings carry the protocol, provider id, an opaque 12-hex-character prefix
+  of the registration-id hash, and instants only. Raw IdP subjects (OIDC `sub`/SAML NameID),
+  session identifiers (`sid`/SAML SessionIndex), and full registration hashes never cross this
+  API.
+- **Enrolled MFA and recent step-up required:** force sign-out requires the acting administrator
+  to have an enrolled MFA factor and a recent MFA verification in the same session (HTTP `409`
+  until enrolled, `428` when the step-up window has lapsed; the panel prompts inline and
+  retries).
+- **No self-targeting, no system accounts:** administrators cannot force sign-out their own
+  account through this endpoint, and system service accounts are refused (both HTTP `400`) —
+  their sessions are not interactive SSO sessions.
+- **Everywhere, immediately:** registrations are removed from the shared store on every node,
+  subject-scoped revocation tombstones block sign-ins that were already in flight on any node,
+  this node's registered OIDC/SAML sessions are terminated at once, and the `SESSION_VERSION`
+  bump ends every remaining session (SSO or not) at its next request. The user can sign in
+  again normally afterwards.
+- **Audited:** every successful force sign-out writes a structured `PSSystemAuditLogger` SSO
+  audit event (`SSO-2012`, `SESSIONS_REVOKED`) with the acting administrator as `actor`, the
+  target user as `target`, and counts only in the detail
+  (`registrationsRemoved=<n> localSessionsTerminated=<n>`).
 
 ## Related
 

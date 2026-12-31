@@ -400,4 +400,64 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
             NOW - 1,
             NOW + 2_000L));
   }
+
+  @Test
+  public void adminByUserListingAndRemovalAreUserScopedAcrossNodes() {
+    // #9657: inspection summaries and force-removal are scoped to the canonical CMS user;
+    // removal on node B clears node A's view and tombstones alice's in-flight sign-ins.
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    String regAliceOidc = "reg-alice-" + UUID.randomUUID();
+    String regAliceSaml = "reg-alice-saml-" + UUID.randomUUID();
+    String regBob = "reg-bob-" + UUID.randomUUID();
+    // Unique user names: the hermetic database is shared across this class's tests.
+    String alice9657 = "alice9657";
+    String bob9657 = "bob9657";
+    nodeA.recordSessionRegistration(
+        regAliceOidc, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-alice", "sid-1", alice9657,
+        NOW, expiry);
+    nodeA.recordSessionRegistration(
+        regAliceSaml, IPSSsoStateStore.SessionProtocol.SAML, "corp", "alice@idp", "sess-9", alice9657,
+        NOW + 1_000L, expiry);
+    nodeA.recordSessionRegistration(
+        regBob, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-bob", "sid-9", bob9657, NOW, expiry);
+
+    var aliceRows = nodeB.findSessionRegistrationsByUser(alice9657, NOW + 2_000L);
+    assertEquals(2, aliceRows.size());
+    assertEquals(IPSSsoStateStore.SessionProtocol.OIDC, aliceRows.get(0).protocol());
+    assertEquals("corp", aliceRows.get(0).providerId());
+    assertEquals(NOW, aliceRows.get(0).createdAtEpochMs());
+    assertEquals(expiry, aliceRows.get(0).expiresAtEpochMs());
+    assertEquals(
+        IPSSsoStateStore.sha256Hex(regAliceOidc).substring(0, 12),
+        aliceRows.get(0).registrationIdHashPrefix());
+    assertEquals(IPSSsoStateStore.SessionProtocol.SAML, aliceRows.get(1).protocol());
+    assertEquals(1, nodeB.findSessionRegistrationsByUser(bob9657, NOW + 2_000L).size());
+    assertTrue(nodeB.findSessionRegistrationsByUser("nobody", NOW).isEmpty());
+    assertTrue(nodeB.findSessionRegistrationsByUser(" ", NOW).isEmpty());
+
+    long forcedAt = NOW + 60_000L;
+    assertEquals(2, nodeB.removeSessionRegistrationsByUser(alice9657, forcedAt));
+    assertTrue(nodeB.findSessionRegistrationsByUser(alice9657, forcedAt).isEmpty());
+    assertTrue(
+        nodeA.findSessionRegistrationsByUser(alice9657, forcedAt).isEmpty());
+    assertEquals(1, nodeA.findSessionRegistrationsByUser(bob9657, forcedAt).size());
+    // Subject-only tombstones from the removal revoke pre-sign-out in-flight sign-ins for
+    // alice's subjects on node A, allow fresh sign-ins, and never touch bob.
+    assertTrue(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-alice", "sid-new", NOW, forcedAt + 1));
+    assertTrue(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.SAML, "corp", "alice@idp", "sess-new", NOW, forcedAt + 1));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-alice", "sid-new", forcedAt + 1,
+            forcedAt + 2));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-bob", "sid-9", NOW, forcedAt + 1));
+    assertEquals(0, nodeB.removeSessionRegistrationsByUser(alice9657, forcedAt + 1));
+  }
 }
