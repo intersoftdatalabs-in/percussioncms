@@ -1553,6 +1553,14 @@ export function AssemblyHost({
     contentId == null ? ASSEMBLY_MSG.MISSING_ITEM : null,
   );
   const [loading, setLoading] = useState(contentId != null);
+  /**
+   * Live mirrors for the persisted-switch preview wait (#9661 Codex
+   * P2 round 3): the confirm handler must observe the preview
+   * effect's outcome (generation advance + loading settle + error
+   * key) without a stale render closure.
+   */
+  const loadingRef = useRef(loading);
+  const errorKeyRef = useRef<string | null>(errorKey);
   const [canvas, setCanvas] = useState<SlotCanvas | null>(null);
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
   const [selectedRelId, setSelectedRelId] = useState<number | null>(null);
@@ -2301,6 +2309,8 @@ export function AssemblyHost({
   const activeContentIdRef = useRef<string | null>(null);
   activeContentIdRef.current = contentId != null ? String(contentId) : null;
   templateIdRef.current = templateId;
+  loadingRef.current = loading;
+  errorKeyRef.current = errorKey;
   pageOverrideContextRef.current = pageOverrideContext;
   revisionRefreshErrorRef.current = revisionRefreshError;
   /** True while the post-schedule workflow/revision refresh is in flight (#9196). */
@@ -7828,6 +7838,25 @@ export function AssemblyHost({
       }
       return;
     }
+    // Codex P2 round 3 (#9661): settled with no context means the
+    // saved override document could not be read at all — that is not
+    // proof the page has no overrides. Warn generically (source
+    // unknown) instead of an empty-baseline all-clear.
+    if (pageOverrideContextRef.current == null) {
+      if (
+        gen === pageTemplateSwitchWarningGenRef.current &&
+        activeContentIdRef.current === itemId
+      ) {
+        setPageTemplateSwitchWarning({
+          overrideNames: [],
+          atRiskNames: [],
+          targetKnown: false,
+          sourceKnown: false,
+        });
+        setPageTemplateSwitchWarningLoading(false);
+      }
+      return;
+    }
     const overrideNames = summarizePageTemplateSwitch(regions, []).overrideNames;
     if (overrideNames.length === 0) {
       if (
@@ -7838,6 +7867,7 @@ export function AssemblyHost({
           overrideNames,
           atRiskNames: [],
           targetKnown: true,
+          sourceKnown: true,
         });
         setPageTemplateSwitchWarningLoading(false);
       }
@@ -8186,48 +8216,83 @@ export function AssemblyHost({
               ).trim().toLowerCase(),
         )?.id ??
         null;
+      const previousTemplateId = templateIdRef.current;
+      const numericChanged =
+        numericTarget != null && numericTarget !== previousTemplateId;
       if (numericTarget != null) {
         setTemplateId(numericTarget);
       }
-      // Fresh preview location (Codex P2, #9661): the assembled URL is
-      // revision-pinned, and the template write advances the page
-      // revision — remounting the old href would repaint the
-      // pre-switch revision whenever the numeric preview template is
-      // unchanged (or has no menu counterpart), so setTemplateId
-      // cannot trigger the effect fetch. Fetch explicitly under the
-      // shared preview generation, mirroring the revision-write
-      // refresh; when the selection changed, the effect fetch owns
-      // the href and this continuation drops its response.
-      const liveTemplateId = numericTarget ?? templateIdRef.current;
-      if (liveTemplateId == null) {
-        refreshed = false;
+      if (numericChanged) {
+        // Effect-owned preview refresh (Codex P2 round 3, #9661):
+        // changing the numeric selection makes the preview effect
+        // fetch the fresh URL under a newer generation, superseding
+        // any handler fetch. Wait (bounded) for that effect-owned
+        // request to settle and propagate its outcome instead of
+        // claiming success over a failed preview load.
+        const genBefore = previewRequestGenRef.current;
+        const deadline = Date.now() + 5000;
+        let previewSettled = false;
+        while (!isStale() && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          if (
+            previewRequestGenRef.current !== genBefore &&
+            !loadingRef.current
+          ) {
+            previewSettled = true;
+            break;
+          }
+        }
+        if (isStale()) {
+          return;
+        }
+        if (
+          !previewSettled ||
+          errorKeyRef.current === ASSEMBLY_MSG.PREVIEW_FAILED
+        ) {
+          refreshed = false;
+        }
       } else {
-        const previewGen = ++previewRequestGenRef.current;
-        try {
-          const loc = await fetchPreview(Number(itemId), liveTemplateId);
-          if (isStale()) {
-            return;
-          }
-          if (
-            previewGen === previewRequestGenRef.current &&
-            templateIdRef.current === liveTemplateId
-          ) {
-            const href = resolveAssemblerHref(loc.previewUrl);
-            if (href == null) {
-              refreshed = false;
-            } else {
-              setPreviewHref(href);
+        // Fresh preview location (Codex P2, #9661): the assembled URL
+        // is revision-pinned, and the template write advances the
+        // page revision — remounting the old href would repaint the
+        // pre-switch revision whenever the numeric preview template
+        // is unchanged (or has no menu counterpart), so setTemplateId
+        // cannot trigger the effect fetch. Fetch explicitly under
+        // the shared preview generation, mirroring the revision-write
+        // refresh, and clear any stale preview error on adoption
+        // (round 3: the error stage outranks the href).
+        const liveTemplateId = numericTarget ?? templateIdRef.current;
+        if (liveTemplateId == null) {
+          refreshed = false;
+        } else {
+          const previewGen = ++previewRequestGenRef.current;
+          try {
+            const loc = await fetchPreview(Number(itemId), liveTemplateId);
+            if (isStale()) {
+              return;
             }
-          }
-        } catch {
-          if (isStale()) {
-            return;
-          }
-          if (
-            previewGen === previewRequestGenRef.current &&
-            templateIdRef.current === liveTemplateId
-          ) {
-            refreshed = false;
+            if (
+              previewGen === previewRequestGenRef.current &&
+              templateIdRef.current === liveTemplateId
+            ) {
+              const href = resolveAssemblerHref(loc.previewUrl);
+              if (href == null) {
+                refreshed = false;
+              } else {
+                setPreviewHref(href);
+                setErrorKey(null);
+              }
+            }
+          } catch {
+            if (isStale()) {
+              return;
+            }
+            if (
+              previewGen === previewRequestGenRef.current &&
+              templateIdRef.current === liveTemplateId
+            ) {
+              refreshed = false;
+            }
           }
         }
       }

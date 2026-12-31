@@ -645,6 +645,143 @@ describe("AssemblyHost persisted page-template switching (#9661)", () => {
     await flushAsync();
   });
 
+  it("warns that saved overrides could not be checked when the override read failed (Codex P2 round 3)", async () => {
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadPageOverrides: vi.fn().mockResolvedValue(null),
+      }),
+    );
+    await awaitHost();
+    await openSwitchDialog();
+    await waitFor(() => {
+      const warning = screen.getByTestId(
+        "assembly-page-template-switch-warning",
+      );
+      expect(warning.getAttribute("data-source-known")).toBe("false");
+      expect(warning.textContent).toMatch(/could not be checked/);
+    });
+    // The author is warned and may still confirm explicitly.
+    expect(
+      (
+        screen.getByTestId(
+          "assembly-page-template-switch-confirm",
+        ) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+  });
+
+  it("reports saved-but-unrefreshed when the effect-owned preview fetch fails (Codex P2 round 3)", async () => {
+    const fetchPreview = vi.fn(async (_cid: number, tid: number) => {
+      if (tid === 9) {
+        throw new Error("preview boom");
+      }
+      return {
+        previewUrl: "/assembler/render?sys_contentid=42&sys_template=7",
+        contentId: 42,
+        templateId: 7,
+        revision: 1,
+      };
+    });
+    const changePersistedPageTemplate = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ fetchPreview, changePersistedPageTemplate }),
+    );
+    await awaitHost();
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/could not be refreshed/);
+    });
+    expect(changePersistedPageTemplate).toHaveBeenCalledWith("42", "9");
+    expect(
+      screen.queryByTestId("assembly-page-template-switch-dialog"),
+    ).toBeNull();
+  });
+
+  it("clears a stale preview error when the explicit post-switch fetch recovers (Codex P2 round 3)", async () => {
+    let previewCalls = 0;
+    const fetchPreview = vi.fn(async () => {
+      previewCalls += 1;
+      if (previewCalls === 1) {
+        throw new Error("mount preview boom");
+      }
+      return {
+        previewUrl: "/assembler/render?sys_contentid=42&sys_template=7&sys_revision=9",
+        contentId: 42,
+        templateId: 7,
+        revision: 9,
+      };
+    });
+    let loadCount = 0;
+    const loadFields = vi.fn(async (id: string) => {
+      loadCount += 1;
+      return {
+        ...pageFields,
+        contentId: id,
+        fields: [
+          { name: "displaytitle", value: "Welcome" },
+          { name: "templateid", value: loadCount > 1 ? "guid-7" : "guid-old" },
+        ],
+      };
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        fetchPreview,
+        loadFields,
+        loadPersistedPageTemplates: vi.fn().mockResolvedValue([
+          { id: "guid-old", name: "Old Page" },
+          { id: "guid-7", name: "Generic Page" },
+        ]),
+        loadPageTemplateRegionNames: vi
+          .fn()
+          .mockResolvedValue(["Header", "Main", "Sidebar"]),
+      }),
+    );
+    await awaitHost();
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-error")).toBeTruthy();
+    });
+
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "assembly-page-template-switch-confirm",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/Page template saved/);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("assembly-error")).toBeNull();
+      expect(screen.getByTestId("assembly-preview-frame")).toBeTruthy();
+    });
+  });
+
   it("drops a late switch completion after navigating to another item", async () => {
     let releaseChange: ((value: void) => void) | null = null;
     const changeGate = new Promise<void>((resolve) => {

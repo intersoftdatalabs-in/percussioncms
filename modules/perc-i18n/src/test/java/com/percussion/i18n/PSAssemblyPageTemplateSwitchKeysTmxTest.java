@@ -44,7 +44,7 @@ import org.xml.sax.InputSource;
  * {@code perc.ui.assembly@*} keys (Preview template label, current-template line, region-override
  * warnings, session-guard notices) introduced by the AssemblyHost persisted-switch slice.
  *
- * <p>This test pins the catalog side for the 10 keys: exactly one {@code <tu>} each, an {@code
+ * <p>This test pins the catalog side for the 11 keys: exactly one {@code <tu>} each, an {@code
  * en-us} segment matching the TypeScript fallback text, non-blank segments for all 21 ship-matrix
  * locales, and preserved {@code {0}} placeholders. Localized text backfills via {@code
  * i18n_translate.py} (the #8647 precedent ships English copies at introduction); the
@@ -52,7 +52,7 @@ import org.xml.sax.InputSource;
  */
 public class PSAssemblyPageTemplateSwitchKeysTmxTest {
 
-  /** The 10 tuids added by #9661 (English suffix matching the TS key, messages.ts order). */
+  /** The 11 tuids added by #9661 (English suffix matching the TS key, messages.ts order). */
   private static final List<String> EXPECTED_TUIDS =
       List.of(
           "perc.ui.assembly@Preview template",
@@ -60,6 +60,7 @@ public class PSAssemblyPageTemplateSwitchKeysTmxTest {
           "perc.ui.assembly@Page-owned overrides in {0} may not map onto the target template. They stay on this page, but check the layout after switching.",
           "perc.ui.assembly@This page has overrides in {0}. The target template regions could not be checked, so those overrides may not map onto it. Check the layout after switching.",
           "perc.ui.assembly@Checking the target template regions…",
+          "perc.ui.assembly@The saved page overrides could not be checked, so they may not map onto the target template. Check the layout after switching.",
           "perc.ui.assembly@Save or discard your edits before changing the page template.",
           "perc.ui.assembly@The page template cannot be changed right now. Wait for the current action to finish and try again.",
           "perc.ui.assembly@This page is checked out to {0}, so its template cannot be changed here.",

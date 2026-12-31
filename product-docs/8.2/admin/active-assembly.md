@@ -55,8 +55,9 @@ reassigns the page to a different page template:
   page in unlocked regions — that may not map onto the target template.
   When the target template's regions can be loaded, the warning names
   only the regions with no counterpart there; when they cannot, it lists
-  every override region. Overrides stay on the page either way — check
-  the layout after switching.
+  every override region; and if the saved page overrides themselves
+  cannot be loaded, it warns that they could not be checked. Overrides
+  stay on the page either way — check the layout after switching.
 - The switch is **Save or discard first**: with unsaved Content, Layout,
   or Style edits it refuses and asks you to save or discard them; it is
   also unavailable in **Preview only**, while another action is writing

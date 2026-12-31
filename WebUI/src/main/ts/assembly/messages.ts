@@ -345,6 +345,8 @@ export const ASSEMBLY_MSG = {
     "perc.ui.assembly@This page has overrides in {0}. The target template regions could not be checked, so those overrides may not map onto it. Check the layout after switching.",
   PAGE_TEMPLATE_SWITCH_WARNING_LOADING:
     "perc.ui.assembly@Checking the target template regions…",
+  PAGE_TEMPLATE_SWITCH_WARNING_UNKNOWN_SOURCE:
+    "perc.ui.assembly@The saved page overrides could not be checked, so they may not map onto the target template. Check the layout after switching.",
   PAGE_TEMPLATE_SWITCH_DIRTY:
     "perc.ui.assembly@Save or discard your edits before changing the page template.",
   PAGE_TEMPLATE_SWITCH_BLOCKED:

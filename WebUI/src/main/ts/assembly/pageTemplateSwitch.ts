@@ -81,6 +81,13 @@ export interface PageTemplateSwitchWarning {
   atRiskNames: string[];
   /** True when the target template's region names were loaded. */
   targetKnown: boolean;
+  /**
+   * True when the saved page regions were loaded. False when the
+   * override document itself could not be read: no override names
+   * are known, and the dialog warns generically instead of implying
+   * the page has no overrides (Codex P2 round 3, #9661).
+   */
+  sourceKnown: boolean;
 }
 
 /**
@@ -95,7 +102,12 @@ export function summarizePageTemplateSwitch(
 ): PageTemplateSwitchWarning {
   const overrideNames = pageOwnedOverrideRegionNames(regions);
   if (targetRegionNames == null) {
-    return { overrideNames, atRiskNames: [...overrideNames], targetKnown: false };
+    return {
+      overrideNames,
+      atRiskNames: [...overrideNames],
+      targetKnown: false,
+      sourceKnown: true,
+    };
   }
   const target = new Set(
     targetRegionNames.map((name) => (name ?? "").trim()).filter(Boolean),
@@ -104,6 +116,7 @@ export function summarizePageTemplateSwitch(
     overrideNames,
     atRiskNames: overrideNames.filter((name) => !target.has(name)),
     targetKnown: true,
+    sourceKnown: true,
   };
 }
 

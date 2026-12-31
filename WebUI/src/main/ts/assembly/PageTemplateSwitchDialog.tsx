@@ -157,10 +157,22 @@ export function PageTemplateSwitchDialog({
           >
             {message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_WARNING_LOADING)}
           </p>
+        ) : warning != null && !warning.sourceKnown ? (
+          <p
+            data-testid="assembly-page-template-switch-warning"
+            data-warning-target-known="false"
+            data-source-known="false"
+            data-at-risk-regions=""
+            role="alert"
+            style={{ fontSize: 13 }}
+          >
+            {message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_WARNING_UNKNOWN_SOURCE)}
+          </p>
         ) : warning != null && warning.atRiskNames.length > 0 ? (
           <p
             data-testid="assembly-page-template-switch-warning"
             data-warning-target-known={warning.targetKnown ? "true" : "false"}
+            data-source-known="true"
             data-at-risk-regions={warning.atRiskNames.join(",")}
             role="alert"
             style={{ fontSize: 13 }}

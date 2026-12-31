@@ -80,12 +80,14 @@ describe("summarizePageTemplateSwitch (#9661)", () => {
       overrideNames: ["Main", "Sidebar"],
       atRiskNames: ["Sidebar"],
       targetKnown: true,
+      sourceKnown: true,
     });
     expect(summarizePageTemplateSwitch(REGIONS, ["Main", "Sidebar"])).toEqual(
       {
         overrideNames: ["Main", "Sidebar"],
         atRiskNames: [],
         targetKnown: true,
+        sourceKnown: true,
       },
     );
   });
@@ -95,6 +97,7 @@ describe("summarizePageTemplateSwitch (#9661)", () => {
       overrideNames: ["Main", "Sidebar"],
       atRiskNames: ["Main", "Sidebar"],
       targetKnown: false,
+      sourceKnown: true,
     });
   });
 });
