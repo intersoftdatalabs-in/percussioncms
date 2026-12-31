@@ -439,6 +439,13 @@ export interface PageTemplateLayoutEditorProps {
    * editor. While inactive the editor still renders its state.
    */
   inactive?: boolean;
+  /**
+   * True while a metadata save made through the editor jump is in
+   * flight (#9663 Codex round 3): layout persistence stays blocked
+   * from save start until the reconciliation reload settles, so no
+   * save can serialize stale source XML in that window.
+   */
+  metadataSavePending?: boolean;
 }
 
 /**
@@ -454,6 +461,7 @@ export function PageTemplateLayoutEditor({
   onOpenSites,
   metadataRefreshKey = 0,
   inactive = false,
+  metadataSavePending = false,
 }: PageTemplateLayoutEditorProps): React.ReactElement {
   const [layout, setLayout] = useState<PageTemplateLayout | null>(null);
   const [baseline, setBaseline] = useState<PageTemplateLayout | null>(null);
@@ -675,7 +683,8 @@ export function PageTemplateLayoutEditor({
 
   const metadataRefreshPending = metadataRefreshState === "pending";
   const metadataRefreshFailed = metadataRefreshState === "failed";
-  const persistenceBlocked = metadataRefreshPending || metadataRefreshFailed;
+  const persistenceBlocked =
+    metadataRefreshPending || metadataRefreshFailed || metadataSavePending;
 
   const readOnly = layout?.readOnly === true;
   const disabled = busy || readOnly;

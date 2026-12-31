@@ -32,6 +32,7 @@ import {
   WIDGET_DRAG_MIME,
   WIDGET_MOVE_DRAG_MIME,
 } from "../../../main/ts/design/layoutDragDrop";
+import { PageTemplateLayoutEditor } from "../../../main/ts/design/PageTemplateLayoutEditor";
 import { PageTemplateLayoutPanel } from "../../../main/ts/design/PageTemplateLayoutPanel";
 import { DESIGN_MSG } from "../../../main/ts/design/messages";
 import {
@@ -2134,6 +2135,103 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
           .value,
       ).toBe("perc-default");
     });
+  });
+
+  it("blocks save/export while a metadata save is pending (#9663 round 3)", async () => {
+    const editorWithPending = (pending: boolean) => (
+      <PageTemplateLayoutEditor
+        idOrName="1-101-7"
+        onBack={() => {}}
+        metadataSavePending={pending}
+      />
+    );
+    const { rerender } = render(editorWithPending(true));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-theme")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("design-layout-export") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    rerender(editorWithPending(false));
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("prevents leaving metadata while its save is in flight (#9663 round 3)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-head")).toBeTruthy();
+    });
+    const headMarker = "qa-9663-inflight-head";
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: headMarker },
+    });
+    loadPageTemplateLayout.mockImplementation(async () =>
+      layoutApi.parsePageTemplateXml(
+        SAMPLE_TEMPLATE_XML.replace("preserved-head", headMarker),
+      ),
+    );
+    let resolveSave: (() => void) | null = null;
+    savePageTemplateHtmlMetadata.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSave = () => resolve(undefined);
+        }),
+    );
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-metadata-back",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+    });
+    // Leaving mid-save is prevented (disabled Back + busy guard), so
+    // the editor behind cannot be restored with an enabled Save
+    // while the metadata POST is still in flight.
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    expect(screen.getByTestId("design-layout-metadata-panel")).toBeTruthy();
+
+    resolveSave?.();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-metadata-notice"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+      expect(
+        (screen.getByTestId("design-layout-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const savedLayout = savePageTemplateLayout.mock.calls[0]?.[0] as {
+      theme: string;
+      sourceXml: string;
+    };
+    expect(savedLayout.theme).toBe("perc-alt");
+    expect(savedLayout.sourceXml).toContain(headMarker);
   });
 
   it("preserves unsaved layout edits across editor-to-sites assignment (#9663)", async () => {

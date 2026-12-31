@@ -165,6 +165,7 @@ export function PageTemplateMetadataPanel({
   idOrName,
   onBack,
   onSaved,
+  onSavingChange,
 }: {
   idOrName: string;
   onBack: () => void;
@@ -175,6 +176,14 @@ export function PageTemplateMetadataPanel({
    * cannot revert the metadata with stale source XML.
    */
   onSaved?: () => void;
+  /**
+   * Fired with `true` when a save request starts and `false` when it
+   * settles (#9663 Codex round 3). The layout panel blocks editor
+   * persistence across that window so no layout save can serialize
+   * stale source XML while the metadata POST (and the reconciliation
+   * reload after it) is still in flight.
+   */
+  onSavingChange?: (saving: boolean) => void;
 }): React.ReactElement {
   const [metadata, setMetadata] =
     useState<PageTemplateHtmlMetadata | null>(null);
@@ -270,6 +279,10 @@ export function PageTemplateMetadataPanel({
    * Cancel resolves false (fail-closed) and keeps the panel mounted.
    */
   async function handleBack(): Promise<void> {
+    // Never leave while a save is in flight (#9663 Codex round 3):
+    // the panel unmounts before onSaved can reconcile a mounted
+    // editor, and its result/error would be lost.
+    if (busy) return;
     if (
       dirty &&
       !(await dialogs.confirm(message(DESIGN_MSG.PT_METADATA_DIRTY_CONFIRM)))
@@ -327,6 +340,7 @@ export function PageTemplateMetadataPanel({
       docType: { selected, options },
     };
     setBusy(true);
+    onSavingChange?.(true);
     setError(null);
     setNotice(null);
     try {
@@ -341,6 +355,7 @@ export function PageTemplateMetadataPanel({
       setError(metadataErrMsg(e, DESIGN_MSG.PT_METADATA_SAVE_ERROR));
     } finally {
       setBusy(false);
+      onSavingChange?.(false);
     }
   }
 
@@ -360,6 +375,7 @@ export function PageTemplateMetadataPanel({
         type="button"
         data-testid="design-layout-metadata-back"
         aria-label={DESIGN_MSG.PT_METADATA_BACK_ARIA}
+        disabled={busy}
         onClick={() => void handleBack()}
         style={{
           marginBottom: "12px",
@@ -367,7 +383,8 @@ export function PageTemplateMetadataPanel({
           border: `1px solid ${catalogColors.softBorder}`,
           borderRadius: "4px",
           padding: "6px 12px",
-          cursor: "pointer",
+          cursor: busy ? "not-allowed" : "pointer",
+          opacity: busy ? 0.6 : 1,
           font: "inherit",
         }}
       >

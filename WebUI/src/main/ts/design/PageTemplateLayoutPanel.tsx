@@ -95,6 +95,10 @@ export function PageTemplateLayoutPanel({
   // Bumped on every metadata save made from the editor jump (#9663):
   // the mounted editor reconciles its sourceXml from it (Codex P1).
   const [editorMetadataRefreshKey, setEditorMetadataRefreshKey] = useState(0);
+  // True from metadata-save start until it settles (#9663 round 3):
+  // handed to the editor so persistence stays blocked across the
+  // whole save → reconcile window with no gap.
+  const [metadataSaving, setMetadataSaving] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -315,15 +319,20 @@ export function PageTemplateLayoutPanel({
             onOpenSites={selectedItem ? openSitesForSelected : undefined}
             metadataRefreshKey={editorMetadataRefreshKey}
             inactive={metadataId != null || sitesTarget != null}
+            metadataSavePending={metadataSaving}
           />
         </div>
         {metadataId ? (
           <PageTemplateMetadataPanel
             idOrName={metadataId}
-            onBack={() => setMetadataId(null)}
+            onBack={() => {
+              setMetadataId(null);
+              setMetadataSaving(false);
+            }}
             onSaved={() =>
               setEditorMetadataRefreshKey((n) => n + 1)
             }
+            onSavingChange={setMetadataSaving}
           />
         ) : null}
         {sitesDialog}
