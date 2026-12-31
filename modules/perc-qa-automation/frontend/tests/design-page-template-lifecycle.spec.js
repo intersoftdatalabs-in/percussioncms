@@ -290,6 +290,34 @@ test.describe("Design page template lifecycle (#8540)", () => {
       await expect(
         page.locator('[data-testid="design-layout-metadata-head"]'),
       ).toHaveValue(headMarker, { timeout: 20_000 });
+      // #9662: a freshly loaded (clean) panel cannot save, and leaving
+      // with unsaved edits asks for confirmation; Cancel keeps editing.
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-save"]'),
+      ).toBeDisabled();
+      await page
+        .locator('[data-testid="design-layout-metadata-head"]')
+        .fill(`${headMarker}<!-- unsaved -->`);
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-dirty"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="design-layout-metadata-back"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-confirm"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="design-layout-metadata-confirm-cancel"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-panel"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="design-layout-metadata-head"]')
+        .fill(`${headMarker}<!-- saved-9662 -->`);
+      await page.locator('[data-testid="design-layout-metadata-save"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-notice"]'),
+      ).toBeVisible({ timeout: 20_000 });
       await page.locator('[data-testid="design-layout-metadata-back"]').click();
       await expect(page.locator('[data-testid="design-layout-table"]')).toBeVisible({
         timeout: 20_000,

@@ -502,6 +502,9 @@ const KEYS = {
   PT_METADATA_SAVED: "perc.ui.design.modern@Template HTML metadata saved.",
   PT_METADATA_SAVE_ERROR:
     "perc.ui.design.modern@Could not save template HTML metadata.",
+  PT_METADATA_DIRTY: "perc.ui.design.modern@Unsaved metadata changes",
+  PT_METADATA_DIRTY_CONFIRM:
+    "perc.ui.design.modern@You have unsaved metadata changes. Leave without saving?",
   PT_METADATA_BACK: "perc.ui.design.modern@Page templates",
   PT_METADATA_BACK_ARIA:
     "perc.ui.design.modern@Back to page templates from HTML metadata",

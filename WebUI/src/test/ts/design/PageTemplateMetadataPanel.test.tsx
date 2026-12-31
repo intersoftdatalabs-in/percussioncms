@@ -18,13 +18,18 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as pageTemplateLayoutApi from "../../../main/ts/api/design/pageTemplateLayoutApi";
-import type { PageTemplateHtmlMetadata } from "../../../main/ts/api/design/types";
+import type {
+  PageTemplateHtmlMetadata,
+  PageTemplateLayout,
+} from "../../../main/ts/api/design/types";
 import { PageTemplateMetadataPanel } from "../../../main/ts/design/PageTemplateMetadataPanel";
 import { DESIGN_MSG } from "../../../main/ts/design/messages";
 
 vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", () => ({
   loadPageTemplateHtmlMetadata: vi.fn(),
   savePageTemplateHtmlMetadata: vi.fn(),
+  loadPageTemplateLayout: vi.fn(),
+  listLayoutThemes: vi.fn(),
 }));
 
 const loadPageTemplateHtmlMetadata = vi.mocked(
@@ -33,6 +38,63 @@ const loadPageTemplateHtmlMetadata = vi.mocked(
 const savePageTemplateHtmlMetadata = vi.mocked(
   pageTemplateLayoutApi.savePageTemplateHtmlMetadata,
 );
+const loadPageTemplateLayout = vi.mocked(
+  pageTemplateLayoutApi.loadPageTemplateLayout,
+);
+const listLayoutThemes = vi.mocked(pageTemplateLayoutApi.listLayoutThemes);
+
+/** Minimal layout with a real theme + region tree for preview tests (#9662). */
+function layoutFixture(): PageTemplateLayout {
+  const region = (regionId: string, cssClass: string) => ({
+    kind: "region" as const,
+    region: {
+      kind: "region" as const,
+      regionId,
+      startTag: "",
+      endTag: "",
+      cssClass,
+      attributes: [],
+      children: [],
+    },
+  });
+  return {
+    id: "tpl-1",
+    name: "tpl",
+    label: "",
+    description: "",
+    theme: "SiteTheme",
+    cssOverride: "",
+    cssRegion: "",
+    bodyMarkup: "",
+    htmlHeader: "",
+    readOnly: false,
+    rootRegion: {
+      kind: "region",
+      regionId: "root",
+      startTag: "",
+      endTag: "",
+      cssClass: "",
+      attributes: [],
+      children: [region("hero", "hero-class"), region("footer", "")],
+    },
+    regionWidgets: [
+      {
+        regionId: "hero",
+        widgets: [
+          {
+            id: "w-1",
+            definitionId: "heroDef",
+            name: "Hero",
+            description: "",
+            properties: [],
+            cssProperties: [],
+          },
+        ],
+      },
+    ],
+    sourceXml: "",
+  };
+}
 
 function metadataFixture(
   overrides?: Partial<PageTemplateHtmlMetadata>,
@@ -71,6 +133,10 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
     vi.clearAllMocks();
     loadPageTemplateHtmlMetadata.mockResolvedValue(metadataFixture());
     savePageTemplateHtmlMetadata.mockResolvedValue(undefined);
+    // Default: no layout/themes, so the preview degrades to the
+    // protected-region sketch (#9662); preview tests override these.
+    loadPageTemplateLayout.mockRejectedValue(new Error("layout unavailable"));
+    listLayoutThemes.mockResolvedValue([]);
   });
 
   it("shows the loading region until metadata resolves, then renders all fields", async () => {
@@ -140,6 +206,9 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
     expect(
       screen.queryByTestId("design-layout-metadata-doctype-custom"),
     ).toBeNull();
+    // The derived-kind snapshot must not read as dirty on load (#9662).
+    expect(screen.getByTestId("design-layout-metadata-save")).toBeDisabled();
+    expect(screen.queryByTestId("design-layout-metadata-dirty")).toBeNull();
   });
 
   it("calls onBack from the back button", async () => {
@@ -201,6 +270,9 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
   it("clears the saved notice when a field is edited afterwards", async () => {
     renderPanel();
     await screen.findByTestId("design-layout-metadata-head");
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "<meta name=\"once\">" },
+    });
     fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
     await screen.findByTestId("design-layout-metadata-notice");
     fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
@@ -213,6 +285,9 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
     savePageTemplateHtmlMetadata.mockRejectedValue(new Error("save down"));
     renderPanel();
     await screen.findByTestId("design-layout-metadata-head");
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "<meta name=\"edited\">" },
+    });
     fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
     expect(await screen.findByTestId("design-layout-metadata-error")).toHaveTextContent(
       `${DESIGN_MSG.PT_METADATA_SAVE_ERROR} save down`,
@@ -230,6 +305,9 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
     );
     renderPanel();
     await screen.findByTestId("design-layout-metadata-head");
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "<meta name=\"pending\">" },
+    });
     fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
     await waitFor(() =>
       expect(screen.getByTestId("design-layout-metadata-save")).toBeDisabled(),
@@ -237,7 +315,9 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
     expect(screen.getByTestId("design-layout-metadata-head")).toBeDisabled();
     resolveSave();
     await screen.findByTestId("design-layout-metadata-notice");
-    expect(screen.getByTestId("design-layout-metadata-save")).not.toBeDisabled();
+    // Saved state is the new baseline: fields editable, Save clean-disabled.
+    expect(screen.getByTestId("design-layout-metadata-head")).not.toBeDisabled();
+    expect(screen.getByTestId("design-layout-metadata-save")).toBeDisabled();
   });
 
   it("previews head style blocks with viewport switcher and protected region (#8965)", async () => {
@@ -280,6 +360,155 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
       target: { value: "<meta name=\"edited\">" },
     });
     await waitFor(() => expect(previewDoc()).not.toContain(".from-head"));
+  });
+
+  it("previews with the template's actual theme, theme CSS, layout regions and widgets (#9662)", async () => {
+    loadPageTemplateLayout.mockResolvedValue(layoutFixture());
+    listLayoutThemes.mockResolvedValue([
+      { name: "SiteTheme", cssFilePath: "themes/site-theme.css" },
+    ]);
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+
+    const frame = screen.getByTestId(
+      "design-layout-metadata-style-preview-frame",
+    );
+    await waitFor(() =>
+      expect(frame.getAttribute("data-theme")).toBe("SiteTheme"),
+    );
+    expect(frame.getAttribute("data-theme-stylesheet-href")).toContain(
+      "site-theme.css",
+    );
+    const previewDoc = (): string =>
+      screen
+        .getByTestId("design-layout-metadata-style-preview-iframe")
+        .getAttribute("srcdoc") ?? "";
+    await waitFor(() =>
+      expect(previewDoc()).toContain('data-region-id="hero"'),
+    );
+    expect(previewDoc()).toContain('data-region-id="footer"');
+    expect(previewDoc()).toContain("hero-class");
+    expect(previewDoc()).toContain('data-widget-id="w-1"');
+    // Protected-region fallback is superseded by the real region tree.
+    expect(previewDoc()).not.toContain('data-region-id="region-1"');
+  });
+
+  it("degrades the preview to the protected-region sketch when layout/themes are unavailable (#9662)", async () => {
+    loadPageTemplateLayout.mockRejectedValue(new Error("layout down"));
+    listLayoutThemes.mockRejectedValue(new Error("themes down"));
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+
+    const frame = screen.getByTestId(
+      "design-layout-metadata-style-preview-frame",
+    );
+    expect(frame.getAttribute("data-theme")).toBe("");
+    const previewDoc =
+      screen
+        .getByTestId("design-layout-metadata-style-preview-iframe")
+        .getAttribute("srcdoc") ?? "";
+    expect(previewDoc).toContain('data-region-id="region-1"');
+    expect(screen.getByTestId("design-layout-metadata-head")).not.toBeDisabled();
+  });
+
+  it("disables Save until an edit, tracks dirty, and is clean again after save (#9662)", async () => {
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+    const save = () => screen.getByTestId("design-layout-metadata-save");
+    expect(save()).toBeDisabled();
+    expect(screen.queryByTestId("design-layout-metadata-dirty")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "changed" },
+    });
+    expect(save()).not.toBeDisabled();
+    expect(screen.getByTestId("design-layout-metadata-dirty")).toHaveTextContent(
+      DESIGN_MSG.PT_METADATA_DIRTY,
+    );
+    expect(
+      screen
+        .getByTestId("design-layout-metadata-panel")
+        .getAttribute("data-dirty"),
+    ).toBe("true");
+
+    // Reverting to the loaded value is clean again.
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "<meta name=\"head\">" },
+    });
+    expect(save()).toBeDisabled();
+    expect(screen.queryByTestId("design-layout-metadata-dirty")).toBeNull();
+
+    // DocType kind participates in dirty state.
+    fireEvent.change(screen.getByTestId("design-layout-metadata-doctype"), {
+      target: { value: "html5" },
+    });
+    expect(save()).not.toBeDisabled();
+    fireEvent.change(screen.getByTestId("design-layout-metadata-doctype"), {
+      target: { value: "custom" },
+    });
+    expect(save()).toBeDisabled();
+
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "changed again" },
+    });
+    fireEvent.click(save());
+    await screen.findByTestId("design-layout-metadata-notice");
+    expect(save()).toBeDisabled();
+    expect(screen.queryByTestId("design-layout-metadata-dirty")).toBeNull();
+  });
+
+  it("confirms before discarding unsaved edits on Back; Cancel keeps the panel (#9662)", async () => {
+    const { onBack } = renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+
+    // Clean: Back navigates immediately, no confirmation.
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("design-layout-metadata-confirm")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "unsaved" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await screen.findByTestId("design-layout-metadata-confirm");
+    expect(
+      screen.getByTestId("design-layout-metadata-confirm-body"),
+    ).toHaveTextContent(DESIGN_MSG.PT_METADATA_DIRTY_CONFIRM);
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-confirm-cancel"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("design-layout-metadata-confirm")).toBeNull(),
+    );
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("design-layout-metadata-head")).toHaveValue(
+      "unsaved",
+    );
+
+    // Confirming the discard navigates.
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await screen.findByTestId("design-layout-metadata-confirm");
+    fireEvent.click(screen.getByTestId("design-layout-metadata-confirm-ok"));
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(2));
+  });
+
+  it("warns on tab close while metadata edits are unsaved (#9662)", async () => {
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+    const dispatchBeforeUnload = (): ReturnType<typeof vi.fn> => {
+      const event = new Event("beforeunload");
+      const preventDefault = vi.fn();
+      (event as unknown as { preventDefault: () => void }).preventDefault =
+        preventDefault;
+      window.dispatchEvent(event);
+      return preventDefault;
+    };
+    expect(dispatchBeforeUnload()).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: "unsaved" },
+    });
+    expect(dispatchBeforeUnload()).toHaveBeenCalled();
   });
 
   it("surfaces an API load failure with its status and renders no editor", async () => {

@@ -439,9 +439,13 @@ Choose **Edit layout** to open the editor:
   `javascript:`) is blocked in the preview with an explanatory message
   and is not applied. The preview is an editing aid only — saving the
   layout (or, in **HTML metadata**, the metadata) is what persists the
-  values. The **HTML metadata** panel shows the same preview for any
-  `<style>` blocks saved in the template's additional head content, with
-  the protected region sketched in the frame.
+  values. The **HTML metadata** panel shows the same preview: it uses
+  the template's actual theme, theme stylesheet, and layout regions
+  (including their widgets), plus any `<style>` blocks in the template's
+  additional head content. If the layout or theme catalog cannot be
+  loaded, the metadata preview degrades to a sketch of the protected
+  region with no theme stylesheet; the metadata fields themselves stay
+  editable.
 - **Widget palette** — search the widget catalog (by label, name, id, or
   description) and drag a widget onto a canvas region, or select a widget and
   use **Add to selected region** (keyboard-friendly: the currently selected
@@ -685,7 +689,13 @@ slots and doc type, independently of the layout editor:
 | **Protected region** / **Protected region text** | The template's protected-region markers used by the classic editor. |
 | **DocType** | `xhtml`, `html5`, or a **Custom DocType** value stored verbatim. |
 
-Choose **Save metadata**; reopening the panel shows the saved values.
+**Save metadata** stays disabled until you change a field; while edits
+are unsaved the panel shows **Unsaved metadata changes**. After a
+successful save the panel is clean again and Save disables. Leaving
+with unsaved edits — choosing **Page templates** (Back) or closing or
+reloading the browser tab — asks you to confirm discarding them first,
+so head/body code, protected-region, and doc-type edits are not lost
+silently. Reopening the panel shows the saved values.
 Metadata uses `GET /services/pagemanagement/template/loadTemplateMetadata/{id}`
 and `POST /services/pagemanagement/template/saveTemplateMetadata`.
 
