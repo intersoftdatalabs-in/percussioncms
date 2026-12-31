@@ -78,6 +78,30 @@ TBOyDumcN5+SAzH4gPe0Qc4L57iQfcgBToXbOmjFjITj3POxEsYtjPPze5aSxtyL
 // JWKS/PEM publication derives everything from the certificate above, so no real private
 // key material belongs in this spec (Erlang secrets.heuristic / DLP, #9512 round 2).
 const SPJWKS_KEY = "qa-sso-spjwks-key-placeholder";
+// Staged secondary RSA certificate fixture (#9659): a second distinct parseable certificate
+// (public material only, same no-real-key precedent as SPJWKS_KEY above) proving dual-key
+// JWKS publication and the ?role=secondary PEM download.
+const SPROLL_PROVIDER_ID = `qa-sso-sproll-${Date.now() + 12}`;
+const SPROLL_SECONDARY_CERT = `-----BEGIN CERTIFICATE-----
+MIIDHjCCAgagAwIBAgIUe8yZzXQrbteQKYL7ZLBkCqpb5lUwDQYJKoZIhvcNAQEL
+BQAwLzEtMCsGA1UEAwwkUGVyY3Vzc2lvbiBPSURDIFRlc3QgQ2xpZW50IFJvbGxv
+dmVyMB4XDTI2MTIzMTEyMzUwOVoXDTM2MTIyODEyMzUwOVowLzEtMCsGA1UEAwwk
+UGVyY3Vzc2lvbiBPSURDIFRlc3QgQ2xpZW50IFJvbGxvdmVyMIIBIjANBgkqhkiG
+9w0BAQEFAAOCAQ8AMIIBCgKCAQEAngMlipl23YkgsWpsQR/kub598OMTinyNPW0R
+NCjlR1TdgMdgAR1olq9YZXcb8lwZDgDF4V1PAcAEz/4y2NDOm+jRkv5v9FuN3A+a
+DFVatyggDiT6HzRONIlfIjlXr+stl2GUQCzox0OF8wPaa4CJuMFHJot/YOuHalR9
+eS4n3CWScbmLV03Tz5jPKBofVtrYSyu7kTs5YEVz/a+OXgAzOlNhN5s6H1mUH+bY
+qfgR0UOEc/03rq7N0aDfd7sd9U/bWLgWXBU/fGNmaub397SLBXUGiFQ8gHrQZX0i
+o+XowbHa6h36CwkQxRkZCsoqE5+VcC6Y7udD+4PV5GzOeCa+awIDAQABozIwMDAd
+BgNVHQ4EFgQUZyIL7mhF3V1J/sjboggt8PzkgxowDwYDVR0TAQH/BAUwAwEB/zAN
+BgkqhkiG9w0BAQsFAAOCAQEAVqlXEmGIV4Aj7YBCWgqsa2Z3U4zCsXh8XYwbV3AO
+dYeoDSmzqNg7OdpulcvHq6UkiKisOUAMAb1KEnyszal/GBu0k6Xm5RWk1GB9Y5RC
+zZ0DxSgeDMC6NKNvZ8x8uuscGGmsr1kECjyTJmfd1JI0GoueFUKfaVbFGand49fY
+omCS9BLMD2qLScj1mUk/T0vnyETelYdKxNlGLS+aBhpqEfTdkKnRuIr4Xc6UruXK
+KJ9f8ni7qimcHUWPOk+kfZXc8F1JurrfQS/2auYqKoaIuzvHdr2LMJXgg/cU+yLs
+ZSs1Hc2459fqyk8aQMXoCOcM+qYAXWPu/FYJNuUFnWtg5w==
+-----END CERTIFICATE-----`;
+const SPROLL_SECONDARY_KEY = "qa-sso-sproll-secondary-key-placeholder";
 const CLIENT_SECRET = "qa-sso-secret-must-not-render";
 
 function ssoTabUrl() {
@@ -744,6 +768,109 @@ test.describe("Admin SSO Providers (#8978)", () => {
       page.getByTestId(`sso-idp-delete-prompt-${SPJWKS_PROVIDER_ID}`),
     ).toBeVisible();
     await page.getByTestId(`sso-idp-delete-confirm-${SPJWKS_PROVIDER_ID}`).click();
+    await expect(row).toHaveCount(0, { timeout: 20_000 });
+  });
+
+  test("publishes staged secondary SP key in JWKS and downloads its PEM (#9659)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-id").fill(SPROLL_PROVIDER_ID);
+    await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
+    await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
+    await page
+      .getByTestId("sso-idp-token-auth-method")
+      .selectOption("private_key_jwt");
+    await page.getByTestId("sso-idp-signing-cert").fill(SPJWKS_CERT);
+    await page.getByTestId("sso-idp-signing-key").fill(SPJWKS_KEY);
+    await page.getByTestId("sso-idp-save").click();
+    const row = page.getByTestId(`sso-idp-row-${SPROLL_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Stage the secondary pair: fields sit next to the primary pair under private_key_jwt,
+    // with the rollover help and no secondary download before the save persists it.
+    await page.getByTestId(`sso-idp-edit-${SPROLL_PROVIDER_ID}`).click();
+    await expect(page.getByTestId("sso-idp-oidc-rollover-help")).toBeVisible();
+    await page.getByTestId("sso-idp-secondary-signing-cert").fill(SPROLL_SECONDARY_CERT);
+    await page.getByTestId("sso-idp-secondary-signing-key").fill(SPROLL_SECONDARY_KEY);
+    await page.getByTestId("sso-idp-save").click();
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Edit again: the saved secondary certificate drives dual-key publication.
+    await page.getByTestId(`sso-idp-edit-${SPROLL_PROVIDER_ID}`).click();
+    const secondaryCertValue = await page
+      .getByTestId("sso-idp-secondary-signing-cert")
+      .inputValue();
+    expect(secondaryCertValue.replace(/\s+/g, "")).toBe(
+      SPROLL_SECONDARY_CERT.replace(/\s+/g, ""),
+    );
+    await expect(page.getByTestId("sso-idp-secondary-sp-cert-download")).toBeVisible();
+    const jwksUrl = await page.getByTestId("sso-idp-sp-jwks-url").inputValue();
+
+    // JWKS download: primary first, secondary second, distinct kids, no private parameters.
+    const [jwksDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("sso-idp-sp-jwks-download").click(),
+    ]);
+    const jwksStream = await jwksDownload.createReadStream();
+    const jwksChunks = [];
+    for await (const chunk of jwksStream) {
+      jwksChunks.push(chunk);
+    }
+    const jwksText = Buffer.concat(jwksChunks).toString("utf-8");
+    const jwks = JSON.parse(jwksText);
+    expect(jwks.keys).toHaveLength(2);
+    expect(jwks.keys[0].kid).not.toBe(jwks.keys[1].kid);
+    for (const key of jwks.keys) {
+      expect(key.kty).toBe("RSA");
+      for (const privateParam of ["d", "p", "q", "dp", "dq", "qi"]) {
+        expect(key).not.toHaveProperty(privateParam);
+      }
+    }
+    expect(jwksText).not.toContain(SPJWKS_KEY);
+    expect(jwksText).not.toContain(SPROLL_SECONDARY_KEY);
+
+    // Secondary PEM download: the staged certificate under its own filename.
+    const [pemDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("sso-idp-secondary-sp-cert-download").click(),
+    ]);
+    expect(pemDownload.suggestedFilename()).toBe(
+      `sp-secondary-signing-certificate-${SPROLL_PROVIDER_ID}.pem`,
+    );
+    const pemStream = await pemDownload.createReadStream();
+    const pemChunks = [];
+    for await (const chunk of pemStream) {
+      pemChunks.push(chunk);
+    }
+    const pemText = Buffer.concat(pemChunks).toString("utf-8");
+    expect(pemText).toContain("-----BEGIN CERTIFICATE-----");
+    expect(pemText.replace(/\s+/g, "")).toBe(SPROLL_SECONDARY_CERT.replace(/\s+/g, ""));
+
+    // Public endpoint: the same dual-key document is served by URL for IdP registration.
+    const publicResp = await page.request.get(jwksUrl);
+    expect(publicResp.status()).toBe(200);
+    const publicJwks = await publicResp.json();
+    expect(publicJwks.keys).toHaveLength(2);
+    expect(publicJwks.keys.map((k) => k.kid)).toEqual(jwks.keys.map((k) => k.kid));
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9659-oidc-sp-rollover.png",
+      ),
+    });
+
+    await page.getByTestId("sso-idp-cancel").click();
+    await page.getByTestId(`sso-idp-delete-${SPROLL_PROVIDER_ID}`).click();
+    await expect(
+      page.getByTestId(`sso-idp-delete-prompt-${SPROLL_PROVIDER_ID}`),
+    ).toBeVisible();
+    await page.getByTestId(`sso-idp-delete-confirm-${SPROLL_PROVIDER_ID}`).click();
     await expect(row).toHaveCount(0, { timeout: 20_000 });
   });
 

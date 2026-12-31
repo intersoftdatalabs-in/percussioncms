@@ -197,6 +197,31 @@ class SsoOidcLoginServiceTest {
   }
 
   @Test
+  void buildSpJwksJsonPublishesStagedSecondaryAlongsidePrimary() throws Exception {
+    // #9659: the public (no-sign-in) JWKS document matches the Admin document — both keys with
+    // distinct kids — so JWKS-URI registrations trust the rollover key before promotion.
+    KeyMaterial primary = SsoSamlTestSupport.newKeyMaterial();
+    KeyMaterial secondary = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig body = oidcBody(false);
+    body.setEnabled(false);
+    body.setClientSecret(null);
+    body.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    body.setSigningCertificate(primary.certificatePem());
+    body.setSigningPrivateKey(primary.privateKeyPkcs8Pem());
+    body.setSecondarySigningCertificate(secondary.certificatePem());
+    body.setSecondarySigningPrivateKey(secondary.privateKeyPkcs8Pem());
+    saveProvider("corp", body);
+
+    String jwks = service.buildSpJwksJson("corp");
+    assertEquals(
+        SsoSpJwksPublisher.buildJwksJson(primary.certificatePem(), secondary.certificatePem()),
+        jwks);
+    assertEquals(2, jwks.split("\"kid\"", -1).length - 1, "two published kids expected: " + jwks);
+    assertFalse(jwks.contains(secondary.privateKeyPkcs8Pem()));
+    assertFalse(jwks.contains(primary.privateKeyPkcs8Pem()));
+  }
+
+  @Test
   void buildSpJwksJsonRejectsUnknownSamlAndCertlessProviders() throws Exception {
     KeyMaterial material = SsoSamlTestSupport.newKeyMaterial();
     SsoIdpConfig pkjwt = oidcBody(false);

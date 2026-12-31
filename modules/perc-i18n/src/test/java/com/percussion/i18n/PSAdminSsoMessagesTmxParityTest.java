@@ -63,8 +63,8 @@ import org.xml.sax.InputSource;
  * the pin to 158 TUs, plus the 2 IdP-initiated SSO keys under #9363, taking the pin to 160 TUs, plus the 3 SAML manual-binding / primary-signing-clear keys under
  * #9485, taking the pin to 163 TUs, plus the 5 SP JWKS publication keys under #9512, taking
  * the pin to 168 TUs, plus the front-channel logout endpoint label key under #9563, taking
- * the pin to 169 TUs, plus the 3 display-order keys under #9567, taking the pin to 172 TUs):
- * every TU
+ * the pin to 169 TUs, plus the 3 display-order keys under #9567, taking the pin to 172 TUs,
+ * plus the 2 OIDC private_key_jwt rollover keys under #9659, taking the pin to 174 TUs): every TU
  * in scope must ship
  * a non-blank segment for {@code en-us} and for each of the 21 ship-matrix non-en locales (same
  * {@code REQUIRED_NON_EN_LOCALES} contract as the sibling admin/assembly parity guards), with
@@ -103,9 +103,9 @@ public class PSAdminSsoMessagesTmxParityTest {
    * stable-attribute/transient-NameID keys at #9416, +2 private_key_jwt keys at #9361, plus the 2 IdP-initiated SSO keys at #9363, plus the 3 SAML
    * manual-binding/primary-signing-clear keys at #9485, plus the 5 SP JWKS publication keys at
    * #9512, plus the front-channel logout endpoint label key at #9563, plus the 3 display-order
-   * keys at #9567; 172 total).
+   * keys at #9567, plus the 2 OIDC private_key_jwt rollover keys at #9659; 174 total).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 172;
+  private static final int EXPECTED_TOTAL_COUNT = 174;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

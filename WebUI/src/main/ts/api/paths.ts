@@ -1291,10 +1291,13 @@ export const PATHS = {
   },
   /**
    * Downloadable PEM form of the stored SP signing certificate (#9512), for IdP
-   * certificate-upload registration. Admin GET.
+   * certificate-upload registration. Admin GET. With {@code secondary} the staged secondary
+   * signing certificate for zero-downtime rollover is requested instead (#9659:
+   * {@code ?role=secondary}).
    */
-  ssoIdpSpSigningCertificate(id: string) {
-    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/sp-signing-certificate`;
+  ssoIdpSpSigningCertificate(id: string, secondary?: boolean) {
+    const base = `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/sp-signing-certificate`;
+    return secondary ? `${base}?role=secondary` : base;
   },
   /**
    * OIDC claim-mapping dry-run preview for one provider (#9241): `POST` with sample claims;

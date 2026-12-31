@@ -296,7 +296,10 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
    * Public SP JWKS document (#9512): built from the stored {@code signingCertificate} only —
    * the login-safe config path ({@link SsoIdpConfigAdaptor#findConfigForLogin(String)}) carries
    * the public certificate but never secret material, and {@link SsoSpJwksPublisher} reads no
-   * private key. Mirrors SAML SP metadata publication: the provider need not be enabled for
+   * private key. A staged {@code secondarySigningCertificate} (#9659) is published alongside
+   * the primary so JWKS-URI registrations trust the rollover key before promotion — identical
+   * to the Admin {@code GET /{id}/sp-jwks} document. Mirrors SAML SP metadata publication: the
+   * provider need not be enabled for
    * sign-in (IdP registration precedes enablement), so the enabled/issuer/credential completeness
    * checks of {@code requireUsableOidcProvider} deliberately do not apply here.
    */
@@ -324,7 +327,8 @@ public class SsoOidcLoginService implements IPSSsoOidcLoginService {
           ErrorCode.CONFIG_ERROR, "No SP signing certificate is configured for this provider");
     }
     try {
-      return SsoSpJwksPublisher.buildJwksJson(cfg.getSigningCertificate());
+      return SsoSpJwksPublisher.buildJwksJson(
+          cfg.getSigningCertificate(), cfg.getSecondarySigningCertificate());
     } catch (IllegalArgumentException e) {
       // Malformed certificate / unsupported key type: safe message only, no key material echoed.
       throw new PSSsoLoginException(

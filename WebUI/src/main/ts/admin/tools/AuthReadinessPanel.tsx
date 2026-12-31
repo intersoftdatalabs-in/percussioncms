@@ -866,6 +866,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
               check.code === "SSO_SAML_SP_CERTIFICATE" ||
               check.code === "SSO_SAML_METADATA_REFRESH" ||
               check.code === "SSO_OIDC_CONFIGURATION" ||
+              check.code === "SSO_OIDC_SP_CERTIFICATE" ||
               check.code === "SSO_SCIM_TOKEN",
           ) && (
             <section

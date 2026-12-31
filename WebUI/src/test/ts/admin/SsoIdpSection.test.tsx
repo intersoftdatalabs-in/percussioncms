@@ -1278,6 +1278,104 @@ describe("SsoIdpSection", () => {
     expect(screen.queryByTestId("sso-idp-sp-jwks-url")).toBeNull();
   });
 
+  it("offers OIDC secondary signing fields and secondary PEM download (#9659)", async () => {
+    vi.mocked(api.downloadSsoSpSigningCertificate).mockResolvedValue(undefined);
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "private_key_jwt",
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+        secondarySigningCertificate: "MIICertSp2",
+        secondarySigningPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    // Staged secondary fields render next to the primary pair under private_key_jwt, prefilled
+    // from the stored (public) secondary certificate; the stored key stays write-only.
+    const secondaryCert = screen.getByTestId(
+      "sso-idp-secondary-signing-cert",
+    ) as HTMLTextAreaElement;
+    expect(secondaryCert.value).toBe("MIICertSp2");
+    expect(screen.getByTestId("sso-idp-oidc-rollover-help")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-secondary-signing-key-keep")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-secondary-signing-clear")).toBeDefined();
+
+    // Secondary PEM download acts on the saved provider's staged certificate (?role=secondary).
+    fireEvent.click(screen.getByTestId("sso-idp-secondary-sp-cert-download"));
+    await waitFor(() =>
+      expect(api.downloadSsoSpSigningCertificate).toHaveBeenCalledWith("okta", true),
+    );
+    // The primary download remains the single-argument historical call.
+    fireEvent.click(screen.getByTestId("sso-idp-sp-cert-download"));
+    await waitFor(() =>
+      expect(api.downloadSsoSpSigningCertificate).toHaveBeenCalledWith("okta"),
+    );
+
+    // Ticking the secondary clear hides the secondary download (pair about to be removed).
+    fireEvent.click(screen.getByTestId("sso-idp-secondary-signing-clear"));
+    expect(screen.queryByTestId("sso-idp-secondary-sp-cert-download")).toBeNull();
+    fireEvent.click(screen.getByTestId("sso-idp-secondary-signing-clear"));
+
+    // Saving round-trips the staged pair: certificate submitted, blank key keeps the stored
+    // key server-side (omitted), and no clear instruction rides along.
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.secondarySigningCertificate).toBe("MIICertSp2");
+    expect(payload.secondarySigningPrivateKey).toBeUndefined();
+    expect(payload.secondarySigningPrivateKeyConfigured).toBe(true);
+    expect(payload.clearSecondarySigningKeypair).toBeUndefined();
+    // The SAML-only secondary encryption pair is never submitted for OIDC.
+    expect(payload.secondaryEncryptionCertificate).toBeUndefined();
+    expect(payload.clearSecondaryEncryptionKeypair).toBeUndefined();
+  });
+
+  it("blocks OIDC save when the secondary signing cert lacks its key, then submits the pair (#9659)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+    fireEvent.change(screen.getByTestId("sso-idp-id"), {
+      target: { value: "okta-rollover" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "percussion-qa" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-token-auth-method"), {
+      target: { value: "private_key_jwt" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-signing-cert"), {
+      target: { value: "MIICertSp" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-signing-key"), {
+      target: { value: "signing-key-value" },
+    });
+    // Staged certificate without its private key is a half-pair: blocked client-side.
+    fireEvent.change(screen.getByTestId("sso-idp-secondary-signing-cert"), {
+      target: { value: "MIICertSp2" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    expect(await screen.findByTestId("sso-idp-form-errors")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-form-errors").textContent).toMatch(
+      /Secondary SP signing certificate and private key must be supplied together/,
+    );
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("sso-idp-secondary-signing-key"), {
+      target: { value: "staged-signing-key-value" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    const payload = vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0];
+    expect(payload.secondarySigningCertificate).toBe("MIICertSp2");
+    expect(payload.secondarySigningPrivateKey).toBe("staged-signing-key-value");
+    expect(payload.clearSecondarySigningKeypair).toBeUndefined();
+  });
+
   it("imports IdP metadata XML and repopulates the edited form (#9193)", async () => {
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
     const imported: SsoIdpConfig = {

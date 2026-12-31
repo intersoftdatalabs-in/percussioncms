@@ -590,13 +590,15 @@ export async function fetchSsoSpJwks(id: string): Promise<string> {
 
 /**
  * GET /sso/idp-configs/{id}/sp-signing-certificate — downloadable PEM form of the stored SP
- * signing certificate (#9512), Admin only.
+ * signing certificate (#9512), Admin only. With {@code secondary} the staged secondary signing
+ * certificate is fetched instead ({@code ?role=secondary}, #9659 rollover).
  */
 export async function fetchSsoSpSigningCertificatePem(
   id: string,
+  secondary = false,
 ): Promise<string> {
   try {
-    const raw = await get<unknown>(PATHS.ssoIdpSpSigningCertificate(id));
+    const raw = await get<unknown>(PATHS.ssoIdpSpSigningCertificate(id, secondary));
     if (typeof raw === "string" && raw.trim().length > 0) {
       return raw.endsWith("\n") ? raw : `${raw}\n`;
     }
@@ -650,12 +652,21 @@ export async function downloadSsoSpJwks(id: string): Promise<void> {
   );
 }
 
-/** Download the SP signing certificate as {@code sp-signing-certificate-{id}.pem} (#9512). */
-export async function downloadSsoSpSigningCertificate(id: string): Promise<void> {
-  const content = await fetchSsoSpSigningCertificatePem(id);
+/**
+ * Download the SP signing certificate as {@code sp-signing-certificate-{id}.pem} (#9512), or —
+ * with {@code secondary} — the staged secondary signing certificate as
+ * {@code sp-secondary-signing-certificate-{id}.pem} (#9659 rollover).
+ */
+export async function downloadSsoSpSigningCertificate(
+  id: string,
+  secondary = false,
+): Promise<void> {
+  const content = await fetchSsoSpSigningCertificatePem(id, secondary);
   triggerTextDownload(
     content,
     "application/x-pem-file;charset=utf-8",
-    `sp-signing-certificate-${id}.pem`,
+    secondary
+      ? `sp-secondary-signing-certificate-${id}.pem`
+      : `sp-signing-certificate-${id}.pem`,
   );
 }

@@ -38,8 +38,10 @@ import java.util.Objects;
 public final class PSSsoProviderReadinessInput {
 
   /**
-   * Role of a configured SAML SP certificate (#9484): primary vs staged secondary, and signing vs
-   * encryption, so readiness summaries can name exactly which certificate is expiring/expired.
+   * Role of a configured SP certificate (#9484 SAML signing/encryption; #9659 OIDC signing only):
+   * primary vs staged secondary, and signing vs encryption, so readiness summaries can name
+   * exactly which certificate is expiring/expired. OIDC providers populate only the signing
+   * kinds.
    */
   public enum SpCertificateKind {
     PRIMARY_SIGNING("primary signing"),

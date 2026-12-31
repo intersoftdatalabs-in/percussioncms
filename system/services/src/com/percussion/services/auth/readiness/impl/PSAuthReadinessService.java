@@ -75,6 +75,7 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
   public static final String CHECK_SSO_SAML_SP_CERTIFICATE = "SSO_SAML_SP_CERTIFICATE";
   public static final String CHECK_SSO_SAML_METADATA_REFRESH = "SSO_SAML_METADATA_REFRESH";
   public static final String CHECK_SSO_OIDC_CONFIGURATION = "SSO_OIDC_CONFIGURATION";
+  public static final String CHECK_SSO_OIDC_SP_CERTIFICATE = "SSO_OIDC_SP_CERTIFICATE";
   public static final String CHECK_SSO_SCIM_TOKEN = "SSO_SCIM_TOKEN";
 
   private static final String SCIM_REMEDIATION =
@@ -171,9 +172,11 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
    * {@code issuer} is FAIL (sign-in cannot even discover endpoints); missing
    * authorization/token/JWKS endpoints with an issuer present is WARN because sign-in discovers
    * them from the issuer at runtime, so the finding prompts a discovery refresh rather than
-   * claiming sign-in is broken. Disabled providers and unknown types are ignored. Always returns
-   * exactly the SAML IdP certificate, SAML SP certificate, SAML metadata refresh, and OIDC
-   * aggregated checks.
+   * claiming sign-in is broken. OIDC SP: configured OIDC SP signing certificates (primary and
+   * staged secondary, #9659) are optional; an expired certificate is FAIL, an unparseable or
+   * soon-expiring certificate (same 30-day window) is WARN. Disabled providers and unknown types
+   * are ignored. Always returns exactly the SAML IdP certificate, SAML SP certificate, SAML
+   * metadata refresh, OIDC configuration, and OIDC SP certificate checks.
    */
   @Override
   public List<PSAuthInfraCheck> evaluateSsoHealth(
@@ -187,11 +190,12 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
         }
       }
     }
-    List<PSAuthInfraCheck> checks = new ArrayList<>(4);
+    List<PSAuthInfraCheck> checks = new ArrayList<>(5);
     checks.add(checkSamlCertificates(enabled, effectiveNow));
     checks.add(checkSamlSpCertificates(enabled, effectiveNow));
     checks.add(checkSamlMetadataRefresh(enabled, effectiveNow));
     checks.add(checkOidcConfiguration(enabled));
+    checks.add(checkOidcSpCertificates(enabled, effectiveNow));
     return List.copyOf(checks);
   }
 
@@ -707,6 +711,134 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
         String.join("; ", problems),
         "Open SSO Providers, set the missing OIDC values or run discovery refresh from the"
             + " issuer, then retest the provider.");
+  }
+
+  /**
+   * OIDC SP signing certificate expiry health (#9659). OIDC SP signing keypairs are optional
+   * (secret-based client authentication needs none), so an enabled OIDC provider with no
+   * configured SP signing certificate contributes nothing. Each configured signing certificate
+   * (primary and staged secondary, distinguished by role; encryption kinds are SAML-only and
+   * ignored here) is checked against {@link #SAML_CERT_EXPIRY_WARN_DAYS}: an expired certificate
+   * is FAIL (regardless of any other certificate), while an unparseable or soon-expiring
+   * certificate is WARN. Summaries name the role ({@code primary signing} / {@code secondary
+   * signing}) with expiry instants and counts only, never material — mirroring {@link
+   * #checkSamlSpCertificates} without disturbing the existing SAML check id.
+   */
+  private PSAuthInfraCheck checkOidcSpCertificates(
+      List<PSSsoProviderReadinessInput> enabledProviders, Instant now) {
+    int oidcProviderCount = 0;
+    List<String> problems = new ArrayList<>();
+    PSAuthCheckStatus worst = PSAuthCheckStatus.PASS;
+    Instant warnThreshold = now.plusSeconds(SAML_CERT_EXPIRY_WARN_DAYS * 86_400L);
+    for (PSSsoProviderReadinessInput provider : enabledProviders) {
+      if (!isOidcProvider(provider)) {
+        continue;
+      }
+      oidcProviderCount++;
+      OidcSpOutcome outcome = evaluateOidcSpProvider(provider, now, warnThreshold);
+      if (outcome.problems().isEmpty()) {
+        continue;
+      }
+      worst = worstOf(worst, outcome.expired() ? PSAuthCheckStatus.FAIL : PSAuthCheckStatus.WARN);
+      problems.add(providerLabel(provider) + ": " + String.join("; ", outcome.problems()));
+    }
+    if (oidcProviderCount == 0) {
+      return new PSAuthInfraCheck(
+          CHECK_SSO_OIDC_SP_CERTIFICATE,
+          "OIDC SP Certificate Expiry",
+          PSAuthCheckStatus.PASS,
+          "No enabled OIDC providers are configured.",
+          "");
+    }
+    if (problems.isEmpty()) {
+      int providersWithCertificates = providersWithSigningCertificates(enabledProviders);
+      String summary =
+          providersWithCertificates == 0
+              ? "No OIDC SP signing certificates are configured."
+              : "OIDC SP signing certificates for "
+                  + providersWithCertificates
+                  + " enabled OIDC provider(s) are valid beyond "
+                  + SAML_CERT_EXPIRY_WARN_DAYS
+                  + " days.";
+      return new PSAuthInfraCheck(
+          CHECK_SSO_OIDC_SP_CERTIFICATE,
+          "OIDC SP Certificate Expiry",
+          PSAuthCheckStatus.PASS,
+          summary,
+          "");
+    }
+    return new PSAuthInfraCheck(
+        CHECK_SSO_OIDC_SP_CERTIFICATE,
+        "OIDC SP Certificate Expiry",
+        worst,
+        String.join("; ", problems),
+        "Open SSO Providers and replace or promote the expiring/expired OIDC SP signing"
+            + " keypair(s); keep staged secondary keypairs valid during rollover.");
+  }
+
+  /** Classification of one OIDC provider's SP signing certificate problems. */
+  private record OidcSpOutcome(boolean expired, List<String> problems) {}
+
+  private static boolean isOidcProvider(PSSsoProviderReadinessInput provider) {
+    return "OIDC".equalsIgnoreCase(StringUtils.trimToEmpty(provider.getProviderType()));
+  }
+
+  /** {@code true} only for the OIDC-relevant signing kinds (encryption kinds are SAML-only). */
+  private static boolean isOidcSigningCertificate(PSSsoProviderReadinessInput.SpCertificate cert) {
+    return cert != null
+        && (cert.kind() == PSSsoProviderReadinessInput.SpCertificateKind.PRIMARY_SIGNING
+            || cert.kind() == PSSsoProviderReadinessInput.SpCertificateKind.SECONDARY_SIGNING);
+  }
+
+  /** Problems for one OIDC provider's configured SP signing certificates (may be empty). */
+  private static OidcSpOutcome evaluateOidcSpProvider(
+      PSSsoProviderReadinessInput provider, Instant now, Instant warnThreshold) {
+    List<String> problems = new ArrayList<>();
+    boolean expired = false;
+    List<PSSsoProviderReadinessInput.SpCertificate> spCertificates = provider.getSpCertificates();
+    if (spCertificates == null) {
+      return new OidcSpOutcome(false, problems);
+    }
+    for (PSSsoProviderReadinessInput.SpCertificate certificate : spCertificates) {
+      if (!isOidcSigningCertificate(certificate)) {
+        continue;
+      }
+      String role = certificate.kind().label() + " certificate";
+      Instant expiry = certificate.notAfter();
+      if (expiry == null) {
+        problems.add(role + " is unparseable");
+      } else if (!expiry.isAfter(now)) {
+        expired = true;
+        problems.add(role + " expired " + expiry);
+      } else if (!expiry.isAfter(warnThreshold)) {
+        problems.add(
+            role + " expiring " + expiry + " (within " + SAML_CERT_EXPIRY_WARN_DAYS + " days)");
+      }
+    }
+    return new OidcSpOutcome(expired, problems);
+  }
+
+  /** Enabled OIDC providers carrying at least one signing certificate (for the PASS summary). */
+  private static int providersWithSigningCertificates(
+      List<PSSsoProviderReadinessInput> enabledProviders) {
+    int count = 0;
+    for (PSSsoProviderReadinessInput provider : enabledProviders) {
+      if (!isOidcProvider(provider)) {
+        continue;
+      }
+      List<PSSsoProviderReadinessInput.SpCertificate> spCertificates =
+          provider.getSpCertificates();
+      if (spCertificates == null) {
+        continue;
+      }
+      for (PSSsoProviderReadinessInput.SpCertificate certificate : spCertificates) {
+        if (isOidcSigningCertificate(certificate)) {
+          count++;
+          break;
+        }
+      }
+    }
+    return count;
   }
 
   private static List<String> missingOidcFields(PSSsoProviderReadinessInput provider) {

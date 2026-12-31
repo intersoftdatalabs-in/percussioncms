@@ -613,7 +613,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         oidc
             ? StringUtils.isNotBlank(body.getClientSecret())
                 || StringUtils.isNotBlank(body.getSigningPrivateKey())
+                || StringUtils.isNotBlank(body.getSecondarySigningPrivateKey())
                 || Boolean.TRUE.equals(body.getClearSigningKeypair())
+                || Boolean.TRUE.equals(body.getClearSecondarySigningKeypair())
             : StringUtils.isNotBlank(body.getSigningPrivateKey())
                 || StringUtils.isNotBlank(body.getEncryptionPrivateKey())
                 || StringUtils.isNotBlank(body.getSecondarySigningPrivateKey())
@@ -706,8 +708,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           "clearEncryptionKeypair cannot be combined with a new SP encryption certificate or"
               + " private key in the same save");
     }
+    // The staged secondary signing pair is shared by both protocols (#9659: OIDC private_key_jwt
+    // rollover publishes it in the SP JWKS exactly like SAML SP metadata), so its clear flag is
+    // honored for OIDC too — unlike the secondary encryption pair below, which stays SAML-only.
     boolean clearSecondarySigning =
-        !oidc && Boolean.TRUE.equals(body.getClearSecondarySigningKeypair());
+        Boolean.TRUE.equals(body.getClearSecondarySigningKeypair());
     if (clearSecondarySigning
         && (newSecondarySigningKey != null
             || StringUtils.isNotBlank(body.getSecondarySigningCertificate()))) {
@@ -741,7 +746,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         clearSecondarySigning
             ? null
             : effectiveEncryptedSecret(
-                !oidc,
+                // Shared by both protocols (#9659), like the primary signing key above.
+                true,
                 newSecondarySigningKey,
                 storedSecondarySigningKey(existing),
                 "secondary signing private key"),
@@ -828,6 +834,22 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         && existing != null) {
       signingCertificate = existing.signingCertificate();
     }
+    // Staged secondary signing certificate (#9659): same blank-keeps-stored rule as the primary
+    // certificate so an unrelated OIDC save (or a secret-method save that omits the pair) never
+    // silently drops the staged rollover key; an explicit clear removes it with its key.
+    String secondarySigningCertificate =
+        Boolean.TRUE.equals(body.getClearSecondarySigningKeypair())
+            ? null
+            : cleanText(
+                body.getSecondarySigningCertificate(),
+                "secondarySigningCertificate",
+                MAX_CERT_LENGTH,
+                null);
+    if (secondarySigningCertificate == null
+        && !Boolean.TRUE.equals(body.getClearSecondarySigningKeypair())
+        && existing != null) {
+      secondarySigningCertificate = existing.secondarySigningCertificate();
+    }
     return new StoredIdp(
         cleanDisplayName(body, key),
         body.getType(),
@@ -867,14 +889,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         cleanAcrValues(body.getAcrValues(), "acrValues"),
         cleanMaxAge(body.getMaxAge()),
         cleanAcrValues(body.getRequiredAcrValues(), "requiredAcrValues"),
-        // SAML account selection, protocol options, and staged pairs (#9422/#9317) are
-        // SAML-only; OIDC drops them.
+        // SAML account selection and protocol options (#9422) are SAML-only; OIDC drops them.
+        // The staged secondary signing pair (#9659) is shared (JWKS rollover publication).
         null,
         null,
         false,
         null,
-        null,
-        null,
+        secondarySigningCertificate,
+        secrets.encryptedSecondarySigningKey(),
         null,
         null,
         // SAML metadata refresh schedule (#9364) is SAML-only; OIDC drops it.
@@ -1375,9 +1397,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   /**
    * Public SP JWKS document for one stored OIDC provider (#9512): the JWKS built from the stored
    * {@code signingCertificate} only (never the write-only private key), for IdP {@code
-   * private_key_jwt} registration. Admin-only like every other {@code /sso/idp-configs} read; the
-   * same document is served without sign-in at {@code GET /auth/sso/{id}/jwks} by {@link
-   * SsoOidcLoginService#buildSpJwksJson(String)}.
+   * private_key_jwt} registration. When a staged {@code secondarySigningCertificate} is
+   * configured (#9659) its public key is published alongside the primary (distinct {@code kid}
+   * thumbprints) so the IdP can register the rollover key before promotion. Admin-only like
+   * every other {@code /sso/idp-configs} read; the same document is served without sign-in at
+   * {@code GET /auth/sso/{id}/jwks} by {@link SsoOidcLoginService#buildSpJwksJson(String)}.
    *
    * @return JWKS JSON, or {@code null} when no provider with that id is stored
    * @throws IllegalArgumentException non-OIDC provider, invalid id, or no usable signing
@@ -1392,7 +1416,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       return null;
     }
     requireSpPublicationOidcProvider(stored);
-    return SsoSpJwksPublisher.buildJwksJson(requireSigningCertificate(stored));
+    return SsoSpJwksPublisher.buildJwksJson(
+        requireSigningCertificate(stored), stored.secondarySigningCertificate());
   }
 
   /**
@@ -1405,6 +1430,18 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    */
   @Override
   public String getSpSigningCertificatePem(String id) {
+    return getSpSigningCertificatePem(id, false);
+  }
+
+  /**
+   * Role-selected SP signing certificate PEM (#9659): the primary certificate, or the staged
+   * secondary signing certificate ({@code ?role=secondary}) for zero-downtime rollover. A
+   * secondary request against a provider with no staged secondary certificate is a clean
+   * {@link IllegalArgumentException} (HTTP 400 via the resource mapping), mirroring the
+   * no-primary-certificate error.
+   */
+  @Override
+  public String getSpSigningCertificatePem(String id, boolean secondarySigningCertificate) {
     requireAdmin(ADMIN_REQUIRED_JWKS);
     String key = normalizeId(id);
     StoredIdp stored = readRegistry().get(key);
@@ -1412,7 +1449,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       return null;
     }
     requireSpPublicationOidcProvider(stored);
-    return SsoSpJwksPublisher.buildCertificatePem(requireSigningCertificate(stored));
+    return SsoSpJwksPublisher.buildCertificatePem(
+        secondarySigningCertificate
+            ? requireSecondarySigningCertificate(stored)
+            : requireSigningCertificate(stored));
   }
 
   private static void requireSpPublicationOidcProvider(StoredIdp stored) {
@@ -1428,6 +1468,14 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           "No SP signing certificate is configured for this provider");
     }
     return stored.signingCertificate();
+  }
+
+  private static String requireSecondarySigningCertificate(StoredIdp stored) {
+    if (StringUtils.isBlank(stored.secondarySigningCertificate())) {
+      throw new IllegalArgumentException(
+          "No secondary SP signing certificate is configured for this provider");
+    }
+    return stored.secondarySigningCertificate();
   }
 
   private SsoJwksDiagnostics buildJwksDiagnostics(
@@ -2533,6 +2581,17 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     boolean hasKey = StringUtils.isNotBlank(stored.encryptedSigningPrivateKey());
     if (hasCert != hasKey) {
       problems.add("OIDC signingCertificate and signingPrivateKey must be supplied together");
+    }
+    // Staged secondary signing pair (#9659): optional for OIDC, but all-or-nothing like the
+    // primary pair — a staged certificate without its key cannot be promoted at rollover, and
+    // a key without its certificate cannot be published for IdP registration.
+    boolean hasSecondarySigningCert = StringUtils.isNotBlank(stored.secondarySigningCertificate());
+    boolean hasSecondarySigningKey =
+        StringUtils.isNotBlank(stored.encryptedSecondarySigningPrivateKey());
+    if (hasSecondarySigningCert != hasSecondarySigningKey) {
+      problems.add(
+          "OIDC secondarySigningCertificate and secondarySigningPrivateKey must be supplied"
+              + " together");
     }
     // The shared secret is waived when asymmetric auth is certain: explicit private_key_jwt,
     // or `auto` with a complete signing pair (discovery may select private_key_jwt, #9361;

@@ -1100,8 +1100,10 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
    * notAfter}; unparseable certificates map to a {@code null} expiry. The configured SP
    * signing/encryption certificates (primary plus staged secondary, each distinguished by role)
    * are parsed the same way, and the persisted metadata URL, scheduled refresh interval,
-   * last-refresh timestamp, and sanitized last-refresh error are carried verbatim. Only public
-   * certificate material is parsed — private keys and secrets are never read here.
+   * last-refresh timestamp, and sanitized last-refresh error are carried verbatim. For OIDC
+   * providers (#9659) the SP signing certificates (primary plus staged secondary) are parsed the
+   * same way so the OIDC SP certificate expiry check can report them. Only public certificate
+   * material is parsed — private keys and secrets are never read here.
    */
   static PSSsoProviderReadinessInput toSsoReadinessInput(SsoIdpConfig config) {
     List<Instant> certificateNotAfter = new ArrayList<>();
@@ -1135,6 +1137,17 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
       metadataRefreshIntervalHours = interval != null && interval > 0 ? interval : 0;
       metadataLastRefreshedAt = config.getMetadataLastRefreshedAt();
       metadataLastRefreshError = config.getMetadataLastRefreshError();
+    } else if (config.getType() == SsoProviderType.OIDC) {
+      // OIDC SP signing certificates (#9659): primary plus staged secondary for private_key_jwt
+      // rollover, distinguished by role; no encryption keypairs or metadata state exist for OIDC.
+      addSpCertificate(
+          spCertificates,
+          PSSsoProviderReadinessInput.SpCertificateKind.PRIMARY_SIGNING,
+          config.getSigningCertificate());
+      addSpCertificate(
+          spCertificates,
+          PSSsoProviderReadinessInput.SpCertificateKind.SECONDARY_SIGNING,
+          config.getSecondarySigningCertificate());
     }
     return new PSSsoProviderReadinessInput(
         config.getId(),

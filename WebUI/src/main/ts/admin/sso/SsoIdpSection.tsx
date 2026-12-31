@@ -392,6 +392,25 @@ export const SsoIdpSection: React.FC = () => {
       if (usePrivateKeyJwt && !hasSigningPair) {
         errors.push(message(ADMIN_MSG.SSO_ERR_PRIVATE_KEY_JWT_KEY_REQUIRED));
       }
+      // Staged secondary signing pair (#9659): optional, but all-or-nothing like the primary
+      // pair — unless explicitly cleared — whenever the selected method can use the SP signing
+      // pair (private_key_jwt, or Automatic where discovery may select it). Secret-only methods
+      // omit the pair from the payload, so a stale hidden half-pair must not block their save.
+      const secondarySigningPairMethod = usePrivateKeyJwt || authMethod === "auto";
+      const secondarySigningClear = Boolean(form.clearSecondarySigningKeypair);
+      const secondarySigningCertPresent =
+        !secondarySigningClear &&
+        Boolean(cleanOptional(form.secondarySigningCertificate));
+      const secondarySigningKeyPresent =
+        !secondarySigningClear &&
+        (Boolean(cleanOptional(form.secondarySigningPrivateKey)) ||
+          Boolean(form.secondarySigningPrivateKeyConfigured));
+      if (
+        secondarySigningPairMethod &&
+        secondarySigningCertPresent !== secondarySigningKeyPresent
+      ) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_SECONDARY_SIGNING_PAIR));
+      }
       // OIDC authentication-policy controls (#9318), mirroring server save validation.
       const promptText = cleanOptional(form.prompt);
       if (promptText) {
@@ -690,23 +709,35 @@ export const SsoIdpSection: React.FC = () => {
       metadataRefreshIntervalHours: isOidc ? undefined : parsedMetadataInterval,
       metadataLastRefreshedAt: undefined,
       metadataLastRefreshError: undefined,
-      // Staged secondary SP pairs (#9317): submitted only for SAML; an explicit clear sends
-      // the clear instruction alone (no cert/key material) so the server removes the pair.
-      secondarySigningCertificate:
-        isOidc || form.clearSecondarySigningKeypair
-          ? undefined
+      // Staged secondary SP signing pair (#9317 SAML; #9659 OIDC private_key_jwt rollover):
+      // submitted for SAML always, and for OIDC under the same signing-pair methods as the
+      // primary pair (private_key_jwt / Automatic); secret-based OIDC methods omit it so the
+      // stored pair is kept server-side. An explicit clear sends the clear instruction alone
+      // (no cert/key material) for either protocol so the server removes the pair.
+      secondarySigningCertificate: form.clearSecondarySigningKeypair
+        ? undefined
+        : isOidc
+          ? isOidcSigningPairMethod
+            ? cleanOptional(form.secondarySigningCertificate)
+            : undefined
           : cleanOptional(form.secondarySigningCertificate),
       secondarySigningPrivateKeyConfigured: isOidc
-        ? undefined
+        ? isOidcSigningPairMethod
+          ? form.secondarySigningPrivateKeyConfigured
+          : undefined
         : form.secondarySigningPrivateKeyConfigured,
       secondarySigningPrivateKey:
-        isOidc || form.clearSecondarySigningKeypair
+        form.clearSecondarySigningKeypair
           ? undefined
-          : form.secondarySigningPrivateKey && form.secondarySigningPrivateKey.trim()
-            ? form.secondarySigningPrivateKey
-            : undefined,
-      clearSecondarySigningKeypair:
-        !isOidc && form.clearSecondarySigningKeypair ? true : undefined,
+          : isOidc && !isOidcSigningPairMethod
+            ? undefined
+            : form.secondarySigningPrivateKey &&
+                form.secondarySigningPrivateKey.trim()
+              ? form.secondarySigningPrivateKey
+              : undefined,
+      clearSecondarySigningKeypair: form.clearSecondarySigningKeypair
+        ? true
+        : undefined,
       secondaryEncryptionCertificate:
         isOidc || form.clearSecondaryEncryptionKeypair
           ? undefined
@@ -924,7 +955,9 @@ export const SsoIdpSection: React.FC = () => {
    * certificate, both built server-side from the stored signing certificate only. Downloads act
    * on the saved provider, never on unsaved textarea edits.
    */
-  const onDownloadSpArtifact = async (kind: "jwks" | "pem"): Promise<void> => {
+  const onDownloadSpArtifact = async (
+    kind: "jwks" | "pem" | "secondary-pem",
+  ): Promise<void> => {
     if (editingId == null) {
       return;
     }
@@ -932,6 +965,8 @@ export const SsoIdpSection: React.FC = () => {
     try {
       if (kind === "jwks") {
         await downloadSsoSpJwks(editingId);
+      } else if (kind === "secondary-pem") {
+        await downloadSsoSpSigningCertificate(editingId, true);
       } else {
         await downloadSsoSpSigningCertificate(editingId);
       }
@@ -1902,6 +1937,45 @@ export const SsoIdpSection: React.FC = () => {
                         {message(ADMIN_MSG.SSO_FORM_SIGNING_KEY_KEEP)}
                       </p>
                     )}
+                {/* Staged secondary signing pair (#9659): the OIDC counterpart of the SAML
+                    rollover fields below (same field/testid names — only one protocol branch
+                    renders at a time). Shown with the primary pair under private_key_jwt; the
+                    clear checkbox further down stays method-independent like the primary one. */}
+                <p data-testid="sso-idp-oidc-rollover-help">
+                  {message(ADMIN_MSG.SSO_FORM_OIDC_ROLLOVER_HELP)}
+                </p>
+                <label htmlFor="sso-idp-secondary-signing-cert">
+                  {message(ADMIN_MSG.SSO_FORM_SECONDARY_SIGNING_CERT)}
+                </label>
+                <textarea
+                  id="sso-idp-secondary-signing-cert"
+                  data-testid="sso-idp-secondary-signing-cert"
+                  disabled={Boolean(form.clearSecondarySigningKeypair)}
+                  value={text(form.secondarySigningCertificate)}
+                  onChange={(e) =>
+                    setForm({ ...form, secondarySigningCertificate: e.target.value })
+                  }
+                />
+                <label htmlFor="sso-idp-secondary-signing-key">
+                  {message(ADMIN_MSG.SSO_FORM_SECONDARY_SIGNING_KEY)}
+                </label>
+                <textarea
+                  id="sso-idp-secondary-signing-key"
+                  data-testid="sso-idp-secondary-signing-key"
+                  autoComplete="off"
+                  disabled={Boolean(form.clearSecondarySigningKeypair)}
+                  value={text(form.secondarySigningPrivateKey)}
+                  onChange={(e) =>
+                    setForm({ ...form, secondarySigningPrivateKey: e.target.value })
+                  }
+                />
+                {editingId != null &&
+                  form.secondarySigningPrivateKeyConfigured &&
+                  !form.clearSecondarySigningKeypair && (
+                    <p data-testid="sso-idp-secondary-signing-key-keep">
+                      {message(ADMIN_MSG.SSO_FORM_SECONDARY_SIGNING_KEY_KEEP)}
+                    </p>
+                  )}
                 </>
               )}
               {/* Clear control (#9485): rendered independently of the selected auth method
@@ -1926,6 +2000,29 @@ export const SsoIdpSection: React.FC = () => {
                   {message(ADMIN_MSG.SSO_FORM_SIGNING_CLEAR)}
                 </label>
               )}
+              {/* Secondary signing clear (#9659): method-independent like the primary clear
+                  above, whenever a stored secondary signing key exists (OIDC branch only; the
+                  SAML branch renders its own clear control next to the SAML fields). */}
+              {editingId != null &&
+                form.type === "OIDC" &&
+                form.secondarySigningPrivateKeyConfigured && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      data-testid="sso-idp-secondary-signing-clear"
+                      checked={Boolean(form.clearSecondarySigningKeypair)}
+                      onChange={(e) => {
+                        // Do NOT blank the fields here (#9659, primary-clear pattern):
+                        // unchecking must restore the administrator's cert/key exactly.
+                        setForm({
+                          ...form,
+                          clearSecondarySigningKeypair: e.target.checked,
+                        });
+                      }}
+                    />{" "}
+                    {message(ADMIN_MSG.SSO_FORM_SECONDARY_SIGNING_CLEAR)}
+                  </label>
+                )}
               {/* SP publication artifacts (#9512): rendered independently of the selected auth
                   method (like the clear control above) whenever editing an OIDC provider with a
                   certificate in the form. Downloads/URL act on the saved provider's certificate;
@@ -1972,7 +2069,20 @@ export const SsoIdpSection: React.FC = () => {
                         onClick={() => void onDownloadSpArtifact("pem")}
                       >
                         {message(ADMIN_MSG.SSO_SP_CERT_DOWNLOAD)}
-                      </button>
+                      </button>{" "}
+                      {/* Staged secondary PEM download (#9659): shown whenever the form carries
+                          a secondary certificate that is not being cleared; the download itself
+                          acts on the saved provider's secondary certificate. */}
+                      {Boolean(cleanOptional(form.secondarySigningCertificate)) &&
+                        !form.clearSecondarySigningKeypair && (
+                          <button
+                            type="button"
+                            data-testid="sso-idp-secondary-sp-cert-download"
+                            onClick={() => void onDownloadSpArtifact("secondary-pem")}
+                          >
+                            {message(ADMIN_MSG.SSO_SP_SECONDARY_CERT_DOWNLOAD)}
+                          </button>
+                        )}
                     </div>
                   </>
                 )}

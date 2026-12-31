@@ -647,15 +647,27 @@ class AuthReadinessAdaptorTest {
         SpCertificateKind.SECONDARY_ENCRYPTION, partial.getSpCertificates().get(1).kind());
     assertEquals(0, partial.getMetadataRefreshIntervalHours());
 
-    // OIDC providers never carry SAML SP certificate or metadata refresh state.
+    // OIDC providers carry SP signing certificates only (primary + staged secondary, #9659) —
+    // never SAML encryption certificates or metadata refresh state.
     SsoIdpConfig oidc = new SsoIdpConfig();
     oidc.setId("oidc-idp");
     oidc.setType(SsoProviderType.OIDC);
     oidc.setEnabled(true);
     oidc.setSigningCertificate(primarySigning.certificateBase64());
+    oidc.setSecondarySigningCertificate(secondarySigning.certificateBase64());
+    oidc.setEncryptionCertificate(primaryEncryption.certificateBase64());
     oidc.setMetadataUrl("https://idp.example.com/metadata");
     PSSsoProviderReadinessInput oidcInput = AuthReadinessAdaptor.toSsoReadinessInput(oidc);
-    assertTrue(oidcInput.getSpCertificates().isEmpty());
+    assertEquals(2, oidcInput.getSpCertificates().size());
+    assertEquals(
+        List.of(SpCertificateKind.PRIMARY_SIGNING, SpCertificateKind.SECONDARY_SIGNING),
+        oidcInput.getSpCertificates().stream()
+            .map(PSSsoProviderReadinessInput.SpCertificate::kind)
+            .toList());
+    for (PSSsoProviderReadinessInput.SpCertificate cert : oidcInput.getSpCertificates()) {
+      assertTrue(cert.notAfter() != null, "OIDC SP signing certificate must parse to an expiry");
+      assertTrue(cert.notAfter().isAfter(now), "test OIDC SP certificate starts valid");
+    }
     assertTrue(oidcInput.getMetadataUrl() == null);
     assertEquals(0, oidcInput.getMetadataRefreshIntervalHours());
   }
