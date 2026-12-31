@@ -34,6 +34,9 @@ const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
 const TOKEN_PREFIX = "playwright-9366-";
 const DEACTIVATED_PREFIX = "playwright-9660-";
+// SCIM user names created by #9660 must satisfy the CMS user-name rule
+// (4-20 characters, letters/digits with single ._- separators), so they use a short prefix.
+const TEST_USER_PREFIX = "pw9660u";
 
 // Per-test cleanup state for the #9660 deactivated-user flow (best-effort).
 let activeScimToken = null;
@@ -105,13 +108,8 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     await expect(page.getByTestId("scim-token-status"))
       .toBeVisible({ timeout: 15_000 })
       .catch(() => {});
-    await revokeTokenRows(page, TOKEN_PREFIX).catch((err) =>
-      console.warn(`scim cleanup revoke failed: ${err.message}`),
-    );
-    await revokeTokenRows(page, DEACTIVATED_PREFIX).catch((err) =>
-      console.warn(`scim cleanup revoke failed: ${err.message}`),
-    );
-    // Best-effort: remove the #9660 SCIM test user while the token is still valid.
+    // Best-effort: remove the #9660 SCIM test user while the test token is still valid
+    // (must run before the token rows are revoked below).
     if (activeScimToken && activeScimUserName) {
       const origin = BASE_URL.replace(/\/+$/, "");
       await page.request
@@ -123,9 +121,15 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     }
     activeScimToken = null;
     activeScimUserName = null;
+    await revokeTokenRows(page, TOKEN_PREFIX).catch((err) =>
+      console.warn(`scim cleanup revoke failed: ${err.message}`),
+    );
+    await revokeTokenRows(page, DEACTIVATED_PREFIX).catch((err) =>
+      console.warn(`scim cleanup revoke failed: ${err.message}`),
+    );
     // Best-effort: clear any leftover #9660 deactivated-user registry entries via the admin
     // session (the registry entry may outlive the CMS user if a run failed mid-flow).
-    await clearDeactivatedPrefix(page, DEACTIVATED_PREFIX).catch((err) =>
+    await clearDeactivatedPrefix(page, TEST_USER_PREFIX).catch((err) =>
       console.warn(`scim deactivated cleanup failed: ${err.message}`),
     );
     const enabled = page.getByTestId("scim-enabled");
@@ -252,9 +256,16 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     page,
     request,
   }) => {
-    const suffix = Date.now();
+    const consoleErrors = [];
+    page.on("pageerror", (err) =>
+      consoleErrors.push(String(err && err.message ? err.message : err)),
+    );
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    const suffix = String(Date.now()).slice(-9);
     const tokenName = `${DEACTIVATED_PREFIX}tok-${suffix}`;
-    const scimUserName = `${DEACTIVATED_PREFIX}user-${suffix}`;
+    const scimUserName = `${TEST_USER_PREFIX}${suffix}`;
     await openSsoTab(page);
     await expect(page.getByTestId("scim-token-status")).toBeVisible({ timeout: 15_000 });
 
@@ -289,7 +300,7 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
         emails: [{ value: `${scimUserName}@example.invalid`, type: "work", primary: true }],
       },
     });
-    expect(created.status()).toBe(201);
+    expect(created.status(), await created.text()).toBe(201);
 
     // Deprovision via SCIM PATCH active=false -> registry entry appears in the Admin panel.
     const deactivated = await request.patch(
@@ -346,6 +357,7 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     );
     expect(read.status()).toBe(200);
     expect((await read.json()).active).toBe(true);
+    expect(consoleErrors).toEqual([]);
   });
 
   test("enable toggle saves and reports the saved notice", async ({ page }) => {
