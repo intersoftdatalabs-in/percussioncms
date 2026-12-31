@@ -219,6 +219,36 @@ export const CONFIG_CATALOG_AUDIT_ACTION_UPDATE = "UPDATE";
 export const CONFIG_CATALOG_AUDIT_ACTION_IMPORT = "IMPORT";
 export const CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK = "ROLLBACK";
 export const CONFIG_CATALOG_AUDIT_ACTION_RESET = "RESET";
+/** Action recorded when a pending-restart record is cleared (#9704; metadata only). */
+export const CONFIG_CATALOG_AUDIT_ACTION_CLEAR = "CLEAR";
+
+/**
+ * One durable pending-restart record with cluster ownership metadata (#9704), returned by
+ * {@code GET /services/configcatalog/pending-restart}. Metadata only — key, owning {@code
+ * nodeId}, {@code changedBy} actor, and ISO-8601 {@code changedAt} — never a configuration or
+ * secret value.
+ */
+export type ConfigurationCatalogPendingRestartEntry = {
+  key?: string;
+  /** Node id that recorded the pending-restart edit; absent/blank when unknown. */
+  nodeId?: string;
+  changedBy?: string;
+  changedAt?: string;
+};
+
+/** Request body for {@code POST /services/configcatalog/pending-restart/clear} (#9704). */
+export type ConfigurationCatalogPendingRestartClearRequest = {
+  keys?: string[];
+  nodeId?: string;
+};
+
+/** Result of {@code POST /services/configcatalog/pending-restart/clear} (#9704). */
+export type ConfigurationCatalogPendingRestartClearResult = {
+  clearedKeys: string[];
+  clearedEntries: ConfigurationCatalogPendingRestartEntry[];
+  clearedCount: number;
+  remainingCount: number;
+};
 
 /**
  * One durable configuration change audit record (#9190), returned by
@@ -251,7 +281,10 @@ export type ConfigurationCatalogAuditFilters = {
   key?: string;
   actor?: string;
   sourceFile?: string;
-  /** Action filter: {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK}, or {@code RESET} (#9269/#9481). */
+  /**
+   * Action filter: {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK}, {@code RESET}, or {@code
+   * CLEAR} (#9269/#9481/#9704).
+   */
   action?: string;
   since?: string;
   until?: string;
@@ -1787,6 +1820,135 @@ export async function resetConfigurationCatalogEntry(
       throw new ConfigurationCatalogNotFoundError();
     }
     return entry;
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/** Coerce one wire pending-restart record (never throws on junk). */
+export function asConfigurationCatalogPendingRestartEntry(
+  value: unknown,
+): ConfigurationCatalogPendingRestartEntry | undefined {
+  const rec = asRecord(value);
+  if (!rec) {
+    return undefined;
+  }
+  const inner =
+    asRecord(rec.ConfigurationCatalogPendingRestartEntry) ??
+    asRecord(rec.configurationCatalogPendingRestartEntry);
+  const body = inner ?? rec;
+  const key = textField(body.key);
+  if (!key) {
+    return undefined;
+  }
+  return {
+    key,
+    nodeId: textField(body.nodeId),
+    changedBy: textField(body.changedBy),
+    changedAt: textField(body.changedAt),
+  };
+}
+
+/** Coerce a pending-restart list payload (bare array or wrapped roots) to records (#9704). */
+export function asConfigurationCatalogPendingRestartList(
+  value: unknown,
+): ConfigurationCatalogPendingRestartEntry[] {
+  if (Array.isArray(value)) {
+    return value
+      .map(asConfigurationCatalogPendingRestartEntry)
+      .filter((e): e is ConfigurationCatalogPendingRestartEntry => e != null);
+  }
+  const rec = asRecord(value);
+  if (!rec) {
+    return [];
+  }
+  for (const key of [
+    "ArrayList",
+    "ConfigurationCatalogPendingRestartEntry",
+    "configurationCatalogPendingRestartEntry",
+    "entries",
+    "items",
+  ]) {
+    const wrapped = rec[key];
+    if (Array.isArray(wrapped)) {
+      return asConfigurationCatalogPendingRestartList(wrapped);
+    }
+  }
+  const single = asConfigurationCatalogPendingRestartEntry(value);
+  return single ? [single] : [];
+}
+
+/** Coerce a clear result payload (never throws on junk) (#9704). */
+export function asConfigurationCatalogPendingRestartClearResult(
+  value: unknown,
+): ConfigurationCatalogPendingRestartClearResult {
+  const rec = asRecord(value);
+  const inner =
+    (rec &&
+      (asRecord(rec.ConfigurationCatalogPendingRestartClearResult) ??
+        asRecord(rec.configurationCatalogPendingRestartClearResult))) ??
+    rec;
+  const clearedEntries = inner
+    ? asConfigurationCatalogPendingRestartList({ entries: inner.clearedEntries })
+    : [];
+  const rawKeys = inner ? stringList(inner.clearedKeys).filter((k) => k.trim() !== "") : [];
+  const clearedKeys =
+    rawKeys.length > 0
+      ? rawKeys
+      : clearedEntries
+          .map((e) => e.key)
+          .filter((k): k is string => typeof k === "string" && k !== "");
+  const clearedCount = (inner && numberField(inner.clearedCount)) ?? clearedKeys.length;
+  const remainingCount = (inner && numberField(inner.remainingCount)) ?? 0;
+  return {
+    clearedKeys,
+    clearedEntries,
+    clearedCount: clearedCount >= 0 ? Math.floor(clearedCount) : clearedKeys.length,
+    remainingCount: remainingCount >= 0 ? Math.floor(remainingCount) : 0,
+  };
+}
+
+/**
+ * List durable pending-restart records with cluster ownership metadata (#9704):
+ * {@code GET /services/configcatalog/pending-restart}. Read requires Admin or Designer role
+ * server-side (403 → {@link ConfigurationCatalogForbiddenError}); the server applies visibility
+ * filtering so a Designer never receives records for ADMIN-visibility keys. Metadata only —
+ * never a configuration or secret value.
+ */
+export async function listConfigurationCatalogPendingRestarts(): Promise<
+  ConfigurationCatalogPendingRestartEntry[]
+> {
+  try {
+    const payload = await get<unknown>(`${PATHS.CONFIG_CATALOG}/pending-restart`);
+    return asConfigurationCatalogPendingRestartList(payload);
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/**
+ * Clear durable pending-restart records by explicit keys or owning nodeId (#9704):
+ * {@code POST /services/configcatalog/pending-restart/clear}. Admin required server-side (403 →
+ * {@link ConfigurationCatalogForbiddenError}); supplying both keys and nodeId (or neither), or a
+ * blank/invalid key, is 400 (→ {@link ConfigurationCatalogValidationError}). Metadata only — no
+ * configuration file or value is modified, and each actually cleared record is audit-logged with
+ * action {@code CLEAR}.
+ */
+export async function clearConfigurationCatalogPendingRestarts(
+  request: ConfigurationCatalogPendingRestartClearRequest,
+): Promise<ConfigurationCatalogPendingRestartClearResult> {
+  try {
+    // Root-wrapped body: CXF/Jackson UNWRAP_ROOT_VALUE binding expects the @XmlRootElement name.
+    const payload = await post<unknown>(
+      `${PATHS.CONFIG_CATALOG}/pending-restart/clear`,
+      {
+        ConfigurationCatalogPendingRestartClearRequest: {
+          keys: request?.keys,
+          nodeId: request?.nodeId,
+        },
+      },
+    );
+    return asConfigurationCatalogPendingRestartClearResult(payload);
   } catch (err) {
     rethrowMapped(err);
   }

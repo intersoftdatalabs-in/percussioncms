@@ -20,6 +20,7 @@ import {
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogValidationError,
   bulkResetConfigurationCatalog,
+  clearConfigurationCatalogPendingRestarts,
   exportConfigurationCatalogAudit,
   detectConfigurationCatalogImportFormat,
   exportRedactedConfigurationCatalog,
@@ -31,6 +32,7 @@ import {
   listConfigurationCatalog,
   listConfigurationCatalogAudit,
   listConfigurationCatalogHistory,
+  listConfigurationCatalogPendingRestarts,
   parseConfigurationCatalogImportJson,
   resetConfigurationCatalogEntry,
   rollbackConfigurationCatalogEntry,
@@ -45,6 +47,7 @@ import {
   type ConfigurationCatalogFilters,
   type ConfigurationCatalogHistoryEntry,
   type ConfigurationCatalogImportResult,
+  type ConfigurationCatalogPendingRestartEntry,
   type ConfigurationCatalogRollbackDiff,
 } from "../../api/configcatalog";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
@@ -70,6 +73,8 @@ import {
   parseListValue,
   pendingRestartDetail,
   serializeListValue,
+  tdStyle,
+  thStyle,
   type AccessFilter,
   type AuditFilterSnapshot,
 } from "./configurationCatalogShared";
@@ -221,6 +226,20 @@ export const ConfigurationCatalogSection: React.FC = () => {
     bulkResetApplying ||
     importApplying;
   const [pendingRestartKeys, setPendingRestartKeys] = useState<string[]>([]);
+  // Pending-restart cluster inspection and stale-entry clearing (#9704): the banner can expand
+  // to show the durable records with owning nodeId / changedBy / changedAt, and Admin callers
+  // can clear a stale entry through an in-app confirm (Designers never see the control).
+  const [pendingClusterOpen, setPendingClusterOpen] = useState(false);
+  const [pendingClusterEntries, setPendingClusterEntries] = useState<
+    ConfigurationCatalogPendingRestartEntry[]
+  >([]);
+  const [pendingClusterLoading, setPendingClusterLoading] = useState(false);
+  const [pendingClusterError, setPendingClusterError] = useState<string | null>(null);
+  const [pendingClearSuccess, setPendingClearSuccess] = useState<string | null>(null);
+  const [pendingClearingKey, setPendingClearingKey] = useState<string | null>(null);
+  const pendingClearDialogs = useAdminDialogs("config-pending-clear-confirm");
+  const [pendingClearConfirmOpen, setPendingClearConfirmOpen] = useState(false);
+  const pendingClusterLoadGen = useRef(0);
   // Panel trigger refs (#9562): Escape/close returns focus to the invoking control.
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
   const importButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -494,6 +513,98 @@ export const ConfigurationCatalogSection: React.FC = () => {
       pendingRestartOnly,
       matchesActiveEntryFilters,
     ],
+  );
+
+  // Pending-restart cluster details (#9704): fetched on demand when the banner expands. The
+  // generation guard drops a stale response from a previous expand/collapse.
+  const loadPendingCluster = useCallback(async () => {
+    const gen = ++pendingClusterLoadGen.current;
+    setPendingClusterLoading(true);
+    setPendingClusterError(null);
+    try {
+      const list = await listConfigurationCatalogPendingRestarts();
+      if (gen !== pendingClusterLoadGen.current) {
+        return;
+      }
+      setPendingClusterEntries(list);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (gen !== pendingClusterLoadGen.current) {
+        return;
+      }
+      if (err instanceof ConfigurationCatalogForbiddenError) {
+        setPendingClusterError(message(ADMIN_MSG.CONFIG_FORBIDDEN));
+      } else {
+        setPendingClusterError(
+          formatApiError(err, message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_ERROR)),
+        );
+      }
+    } finally {
+      if (gen === pendingClusterLoadGen.current) {
+        setPendingClusterLoading(false);
+      }
+    }
+  }, []);
+
+  const togglePendingCluster = useCallback(() => {
+    if (pendingClusterOpen) {
+      setPendingClusterOpen(false);
+      return;
+    }
+    setPendingClusterOpen(true);
+    void loadPendingCluster();
+  }, [pendingClusterOpen, loadPendingCluster]);
+
+  // Admin-only stale-entry clear (#9704): an in-app confirm guards the write. Cancel/Escape
+  // perform zero POSTs; a Designer caller (canEdit=false) never reaches the POST.
+  const requestClearPendingRestart = useCallback(
+    async (entry: ConfigurationCatalogPendingRestartEntry) => {
+      const key = entry.key;
+      if (!canEdit || !key || pendingClearingKey != null) {
+        return;
+      }
+      const nodeLabel =
+        entry.nodeId || message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_UNKNOWN_NODE);
+      setPendingClearConfirmOpen(true);
+      let confirmed: boolean;
+      try {
+        confirmed = await pendingClearDialogs.confirm(
+          message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLEAR_CONFIRM_BODY, [key, nodeLabel]),
+        );
+      } finally {
+        setPendingClearConfirmOpen(false);
+      }
+      if (!confirmed) {
+        return;
+      }
+      setPendingClearingKey(key);
+      setPendingClusterError(null);
+      setPendingClearSuccess(null);
+      try {
+        await clearConfigurationCatalogPendingRestarts({ keys: [key] });
+        setPendingClusterEntries((prev) => prev.filter((e) => e.key !== key));
+        setPendingRestartKeys((prev) => prev.filter((k) => k !== key));
+        setPendingClearSuccess(message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLEAR_OK, [key]));
+        void load();
+        void loadFacets();
+      } catch (err) {
+        if (isSessionRedirectError(err)) {
+          return;
+        }
+        if (err instanceof ConfigurationCatalogForbiddenError) {
+          setPendingClusterError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
+        } else {
+          setPendingClusterError(
+            formatApiError(err, message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLEAR_ERROR)),
+          );
+        }
+      } finally {
+        setPendingClearingKey(null);
+      }
+    },
+    [canEdit, pendingClearingKey, pendingClearDialogs, load, loadFacets],
   );
 
   useEffect(() => {
@@ -1643,6 +1754,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
       unsavedConfirmOpen ||
+      pendingClearConfirmOpen ||
       unsavedConfirmPendingRef.current
     ) {
       return false;
@@ -1685,6 +1797,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     bulkResetConfirmOpen,
     rollbackConfirmOpen,
     unsavedConfirmOpen,
+    pendingClearConfirmOpen,
     detailDirty,
     closeDetail,
     unsavedDialogs.confirm,
@@ -1712,6 +1825,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
       unsavedConfirmOpen ||
+      pendingClearConfirmOpen ||
       unsavedConfirmPendingRef.current
     ) {
       return false;
@@ -1753,6 +1867,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     bulkResetConfirmOpen,
     rollbackConfirmOpen,
     unsavedConfirmOpen,
+    pendingClearConfirmOpen,
     importDirty,
     importText,
     closeImport,
@@ -1769,13 +1884,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
       resetConfirmOpen ||
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
-      unsavedConfirmOpen
+      unsavedConfirmOpen ||
+      pendingClearConfirmOpen
     ) {
       return false;
     }
     closeAudit();
     return true;
-  }, [auditOpen, auditLoading, resetConfirmOpen, bulkResetConfirmOpen, rollbackConfirmOpen, unsavedConfirmOpen, closeAudit]);
+  }, [auditOpen, auditLoading, resetConfirmOpen, bulkResetConfirmOpen, rollbackConfirmOpen, unsavedConfirmOpen, pendingClearConfirmOpen, closeAudit]);
 
   useEscapeDismiss(auditOpen, handleAuditEscape);
 
@@ -1789,7 +1905,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
       bulkResetApplying ||
       resetConfirmOpen ||
       bulkResetConfirmOpen ||
-      rollbackConfirmOpen
+      rollbackConfirmOpen ||
+      pendingClearConfirmOpen
     ) {
       return false;
     }
@@ -1802,6 +1919,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     resetConfirmOpen,
     bulkResetConfirmOpen,
     rollbackConfirmOpen,
+    pendingClearConfirmOpen,
     closeBulkReset,
   ]);
 
@@ -1852,6 +1970,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         {dialogs.element}
         {bulkResetDialogs.element}
         {unsavedDialogs.element}
+        {pendingClearDialogs.element}
       </div>
     );
   }
@@ -1890,9 +2009,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
       {dialogs.element}
       {bulkResetDialogs.element}
       {unsavedDialogs.element}
+      {pendingClearDialogs.element}
 
       {pendingRestartKeys.length > 0 && (
-        <p
+        <div
           role="status"
           data-testid="config-pending-restart-banner"
           style={{
@@ -1918,7 +2038,130 @@ export const ConfigurationCatalogSection: React.FC = () => {
               </span>
             ) : null;
           })}
-        </p>
+          <div style={{ marginTop: 6 }}>
+            <button
+              type="button"
+              data-testid="config-pending-restart-cluster-toggle"
+              aria-expanded={pendingClusterOpen}
+              aria-controls="config-pending-restart-cluster"
+              style={buttonStyle}
+              onClick={togglePendingCluster}
+            >
+              {message(
+                pendingClusterOpen
+                  ? ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_TOGGLE_HIDE
+                  : ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_TOGGLE_SHOW,
+              )}
+            </button>
+          </div>
+          {pendingClusterOpen && (
+            <div
+              id="config-pending-restart-cluster"
+              data-testid="config-pending-restart-cluster"
+              style={{ marginTop: 6 }}
+            >
+              {pendingClusterLoading && (
+                <p
+                  data-testid="config-pending-restart-cluster-loading"
+                  style={{ margin: "4px 0" }}
+                >
+                  {message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_LOADING)}
+                </p>
+              )}
+              {pendingClusterError && (
+                <p
+                  role="alert"
+                  data-testid="config-pending-restart-cluster-error"
+                  style={{ margin: "4px 0", color: "#b91c1c" }}
+                >
+                  {pendingClusterError}
+                </p>
+              )}
+              {pendingClearSuccess && (
+                <p
+                  role="status"
+                  data-testid="config-pending-restart-clear-success"
+                  style={{ margin: "4px 0" }}
+                >
+                  {pendingClearSuccess}
+                </p>
+              )}
+              {!pendingClusterLoading &&
+                !pendingClusterError &&
+                pendingClusterEntries.length === 0 && (
+                  <p
+                    data-testid="config-pending-restart-cluster-empty"
+                    style={{ margin: "4px 0" }}
+                  >
+                    {message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_EMPTY)}
+                  </p>
+                )}
+              {pendingClusterEntries.length > 0 && (
+                <table
+                  data-testid="config-pending-restart-cluster-table"
+                  style={{ borderCollapse: "collapse", fontSize: 13, marginTop: 4 }}
+                >
+                  <thead>
+                    <tr>
+                      <th scope="col" style={thStyle}>
+                        {message(ADMIN_MSG.CONFIG_IMPORT_COL_KEY)}
+                      </th>
+                      <th scope="col" style={thStyle}>
+                        {message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_NODE)}
+                      </th>
+                      <th scope="col" style={thStyle}>
+                        {message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_CHANGED_BY)}
+                      </th>
+                      <th scope="col" style={thStyle}>
+                        {message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_CHANGED_AT)}
+                      </th>
+                      {canEdit && (
+                        <th scope="col" style={thStyle}>
+                          {message(ADMIN_MSG.CONFIG_AUDIT_COL_ACTION)}
+                        </th>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pendingClusterEntries.map((entry) => (
+                      <tr
+                        key={entry.key}
+                        data-testid={`config-pending-restart-cluster-row-${entry.key}`}
+                      >
+                        <td style={tdStyle}>{entry.key}</td>
+                        <td style={tdStyle}>
+                          {entry.nodeId ||
+                            message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_UNKNOWN_NODE)}
+                        </td>
+                        <td style={tdStyle}>
+                          {entry.changedBy || message(ADMIN_MSG.CONFIG_NOT_SET)}
+                        </td>
+                        <td style={tdStyle}>
+                          {entry.changedAt || message(ADMIN_MSG.CONFIG_NOT_SET)}
+                        </td>
+                        {canEdit && (
+                          <td style={tdStyle}>
+                            <button
+                              type="button"
+                              data-testid={`config-pending-restart-clear-${entry.key}`}
+                              style={buttonStyle}
+                              disabled={pendingClearingKey != null || writeBusy}
+                              onClick={() => void requestClearPendingRestart(entry)}
+                            >
+                              {pendingClearingKey === entry.key
+                                ? message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLEARING)
+                                : message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLEAR)}
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       <CatalogFilterBar

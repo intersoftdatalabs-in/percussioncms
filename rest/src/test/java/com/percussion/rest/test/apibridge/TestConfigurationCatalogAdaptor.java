@@ -29,6 +29,9 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
+import com.percussion.rest.configcatalog.ConfigurationCatalogPendingRestartClearRequest;
+import com.percussion.rest.configcatalog.ConfigurationCatalogPendingRestartClearResult;
+import com.percussion.rest.configcatalog.ConfigurationCatalogPendingRestartEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogRollbackDiff;
 import com.percussion.rest.configcatalog.ConfigurationCatalogRollbackDiffRow;
 import com.percussion.rest.configcatalog.IConfigurationCatalogAdaptor;
@@ -505,11 +508,12 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
     if (ConfigurationCatalogAuditEntry.ACTION_UPDATE.equals(normalized)
         || ConfigurationCatalogAuditEntry.ACTION_IMPORT.equals(normalized)
         || ConfigurationCatalogAuditEntry.ACTION_ROLLBACK.equals(normalized)
-        || ConfigurationCatalogAuditEntry.ACTION_RESET.equals(normalized)) {
+        || ConfigurationCatalogAuditEntry.ACTION_RESET.equals(normalized)
+        || ConfigurationCatalogAuditEntry.ACTION_CLEAR.equals(normalized)) {
       return normalized;
     }
     throw new IllegalArgumentException(
-        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, ROLLBACK, or RESET");
+        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, ROLLBACK, RESET, or CLEAR");
   }
 
   private static Instant parseStubInstant(String raw, String name) {
@@ -655,6 +659,64 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
   private static int countBulkStatus(
       List<ConfigurationCatalogBulkResetRow> rows, String status) {
     return (int) rows.stream().filter(r -> status.equals(r.getStatus())).count();
+  }
+
+  private static List<ConfigurationCatalogPendingRestartEntry> samplePendingRestarts() {
+    // Test stub (#9704): one deterministic pending-restart record with cluster metadata only.
+    return List.of(
+        new ConfigurationCatalogPendingRestartEntry(
+            "bindPort", "node-a", "adminUser", "2026-01-01T00:00:00Z"));
+  }
+
+  @Override
+  public List<ConfigurationCatalogPendingRestartEntry> pendingRestarts() {
+    return samplePendingRestarts();
+  }
+
+  @Override
+  public ConfigurationCatalogPendingRestartClearResult clearPendingRestarts(
+      ConfigurationCatalogPendingRestartClearRequest request) {
+    // Test stub (#9704): mirrors the production selector validation and deterministic clear.
+    if (request == null) {
+      throw new IllegalArgumentException("Clear request payload is required");
+    }
+    List<String> keys = new ArrayList<>();
+    if (request.getKeys() != null) {
+      for (String raw : request.getKeys()) {
+        if (raw == null || raw.isBlank()) {
+          throw new IllegalArgumentException("keys must not contain blank entries");
+        }
+        String trimmed = raw.trim();
+        if (!keys.contains(trimmed)) {
+          keys.add(trimmed);
+        }
+      }
+    }
+    String nodeId = request.getNodeId() == null ? null : request.getNodeId().trim();
+    if (request.getNodeId() != null && nodeId.isEmpty()) {
+      throw new IllegalArgumentException("nodeId must not be blank");
+    }
+    boolean hasKeys = !keys.isEmpty();
+    boolean hasNode = nodeId != null;
+    if (hasKeys && hasNode) {
+      throw new IllegalArgumentException("Provide either keys or nodeId, not both");
+    }
+    if (!hasKeys && !hasNode) {
+      throw new IllegalArgumentException("Provide keys or nodeId to clear");
+    }
+    List<ConfigurationCatalogPendingRestartEntry> cleared = new ArrayList<>();
+    for (ConfigurationCatalogPendingRestartEntry entry : samplePendingRestarts()) {
+      boolean matches =
+          hasNode ? nodeId.equals(entry.getNodeId()) : keys.contains(entry.getKey());
+      if (matches) {
+        cleared.add(entry);
+      }
+    }
+    return new ConfigurationCatalogPendingRestartClearResult(
+        cleared.stream().map(entry -> entry.getKey()).toList(),
+        cleared,
+        cleared.size(),
+        Math.max(0, samplePendingRestarts().size() - cleared.size()));
   }
 
   @Override

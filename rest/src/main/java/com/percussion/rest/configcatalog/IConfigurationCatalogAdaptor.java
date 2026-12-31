@@ -233,8 +233,8 @@ public interface IConfigurationCatalogAdaptor {
    * Returns a page of persisted audit entries newest first, filtered by optional exact key,
    * case-insensitive actor, case-insensitive source file, optional action, and inclusive
    * ISO-8601 {@code since} / {@code until} instants. The optional {@code action} filter (#9269)
-   * accepts {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK}, or {@code RESET} (#9481,
-   * case-insensitive); any other
+   * accepts {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK}, {@code RESET} (#9481), or {@code
+   * CLEAR} (#9704, pending-restart metadata clear, case-insensitive); any other
    * non-blank value raises {@link IllegalArgumentException} (400 at the resource) after the RBAC
    * check. Invalid instants likewise raise {@link IllegalArgumentException} (400). {@code offset}
    * is clamped to {@code >= 0}; a non-positive {@code limit} defaults to 50 and values above 200
@@ -246,8 +246,8 @@ public interface IConfigurationCatalogAdaptor {
    * @param key optional exact catalog key filter
    * @param actor optional case-insensitive actor (user name) filter
    * @param sourceFile optional case-insensitive source-file filter
-   * @param action optional action filter: {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK}, or
-   *     {@code RESET} (case-insensitive); blank/null matches all actions
+   * @param action optional action filter: {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK},
+   *     {@code RESET}, or {@code CLEAR} (case-insensitive); blank/null matches all actions
    * @param since optional inclusive lower bound as an ISO-8601 instant
    * @param until optional inclusive upper bound as an ISO-8601 instant
    * @param offset zero-based offset into the filtered, newest-first entries
@@ -279,8 +279,8 @@ public interface IConfigurationCatalogAdaptor {
    * @param key optional exact catalog key filter
    * @param actor optional case-insensitive actor (user name) filter
    * @param sourceFile optional case-insensitive source-file filter
-   * @param action optional action filter: {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK}, or
-   *     {@code RESET}
+   * @param action optional action filter: {@code UPDATE}, {@code IMPORT}, {@code ROLLBACK},
+   *     {@code RESET}, or {@code CLEAR}
    * @param since optional inclusive lower bound as an ISO-8601 instant
    * @param until optional inclusive upper bound as an ISO-8601 instant
    * @return all matching masked audit entries, newest first, never {@code null}
@@ -345,4 +345,37 @@ public interface IConfigurationCatalogAdaptor {
    * @return per-key diff/outcome rows plus summary counts, never {@code null}
    */
   ConfigurationCatalogBulkResetResult resetEntries(ConfigurationCatalogBulkResetRequest request);
+
+  /**
+   * Inspect durable pending-restart records with cluster ownership metadata (#9704, child of
+   * #9029). Read requires Admin or Designer role and honors the same visibility rules as {@link
+   * #listEntries(String, String, String, Boolean, Boolean, Boolean, String)} for keys present in
+   * the catalog: a Designer-only caller never receives records for ADMIN-visibility keys, while an
+   * Admin caller sees every pending record including orphaned records whose key is no longer in
+   * the catalog. Each entry carries only metadata — {@code key}, owning {@code nodeId}, {@code
+   * changedBy}, and ISO-8601 {@code changedAt} — never a configuration or secret value. Sorted by
+   * key; never {@code null}.
+   *
+   * @return the pending-restart records visible to the caller, never {@code null}
+   */
+  List<ConfigurationCatalogPendingRestartEntry> pendingRestarts();
+
+  /**
+   * Clear durable pending-restart records (#9704, child of #9029). Admin role required —
+   * fail-closed 403 before the payload is inspected, so Designer callers always receive 403 and can
+   * probe nothing. The request must supply exactly one selector: an explicit list of catalog keys
+   * (each matching {@code [A-Za-z0-9._-]+}) or an owning {@code nodeId} (clears every pending
+   * record recorded by that node, e.g. orphaned entries from a decommissioned cluster node).
+   * Supplying both or neither, blank/invalid keys, or a blank nodeId raises {@link
+   * IllegalArgumentException} (400 at the resource) and clears nothing. Clearing keys with no
+   * pending record is an idempotent no-op (they are not listed as cleared). The sidecar is
+   * rewritten atomically, and each actually cleared record is audit-logged with action {@code
+   * CLEAR}, actor, key, source file and timestamp — metadata-only (no configuration value is read,
+   * written, or audited; masked value fields are null). Never {@code null}.
+   *
+   * @param request keys-or-nodeId clear request; null is 400 after the RBAC check
+   * @return the cleared records and counts, never {@code null}
+   */
+  ConfigurationCatalogPendingRestartClearResult clearPendingRestarts(
+      ConfigurationCatalogPendingRestartClearRequest request);
 }
