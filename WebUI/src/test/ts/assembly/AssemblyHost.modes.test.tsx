@@ -28,6 +28,14 @@ import {
   normalizeOrigin,
 } from "../../../main/ts/visualCanvas";
 
+/**
+ * Full-suite load backstop (#9768): under the ~1400-spec Vitest suite and a
+ * busy night host the testing-library 1s waitFor default is the cliff. The
+ * catalog-arrival waits below resolve as soon as the deferred mock resolves;
+ * this budget only matters when the worker is starved.
+ */
+const CHOICE_CATALOG_WAIT_TIMEOUT = 8_000;
+
 const pageFields: ItemEditorFields = {
   contentId: "42",
   contentType: "percPage",
@@ -371,14 +379,25 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     const selectedValues = () =>
       [...currentSelect().selectedOptions].map((option) => option.value);
     expect(selectedValues()).toEqual(["a", "b"]);
+    // The catalog request must be in flight before resolving its deferred:
+    // resolving before the effect calls loadChoices would be a lost no-op.
+    await waitFor(
+      () => {
+        expect(loadChoices).toHaveBeenCalled();
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
     resolveChoices([
       { value: "a", label: "A" },
       { value: "b", label: "B" },
       { value: "c", label: "C" },
     ]);
-    await waitFor(() => {
-      expect(currentSelect().querySelector('option[value="c"]')).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(currentSelect().querySelector('option[value="c"]')).toBeTruthy();
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
     expect(selectedValues()).toEqual(["a", "b"]);
   });
 
@@ -508,16 +527,25 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     });
     // Restore while the catalog is still in flight.
     fireEvent.click(screen.getByTestId("assembly-autosave-restore"));
+    await waitFor(
+      () => {
+        expect(loadChoices).toHaveBeenCalled();
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
     resolveChoices([
       { value: "narrow", label: "Narrow" },
       { value: "wide", label: "Wide" },
     ]);
-    await waitFor(() => {
-      expect(
-        (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
-          .value,
-      ).toBe("wide");
-    });
+    await waitFor(
+      () => {
+        expect(
+          (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+            .value,
+        ).toBe("wide");
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
   });
 
   it("transfers a restored draft through the first preview paint (Codex round-3 P2)", async () => {
@@ -602,13 +630,22 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     ) as HTMLSelectElement;
     expect(select.disabled).toBe(true);
     expect(select.getAttribute("data-catalog-ready")).toBe("false");
+    await waitFor(
+      () => {
+        expect(loadChoices).toHaveBeenCalled();
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
     resolveChoices([{ value: "wide", label: "Wide" }]);
-    await waitFor(() => {
-      expect(
-        (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
-          .disabled,
-      ).toBe(false);
-    });
+    await waitFor(
+      () => {
+        expect(
+          (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+            .disabled,
+        ).toBe(false);
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
   });
 
   it("retains an unavailable restored choice in the draft when its catalog fails (Codex round-4 P1)", async () => {
@@ -719,16 +756,25 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
     expect(title.value).toBe("Draft title");
     // Newer edit after restore, while the choice catalog is still loading.
     fireEvent.change(title, { target: { value: "Newer title" } });
+    await waitFor(
+      () => {
+        expect(loadChoices).toHaveBeenCalled();
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
     resolveChoices([
       { value: "narrow", label: "Narrow" },
       { value: "wide", label: "Wide" },
     ]);
-    await waitFor(() => {
-      expect(
-        (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
-          .value,
-      ).toBe("wide");
-    });
+    await waitFor(
+      () => {
+        expect(
+          (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+            .value,
+        ).toBe("wide");
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
     expect(
       (screen.getByTestId("assembly-overlay-field-displaytitle") as HTMLInputElement)
         .value,
@@ -846,16 +892,25 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
       (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
         .value,
     ).toBe("");
+    await waitFor(
+      () => {
+        expect(loadChoices).toHaveBeenCalled();
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
     resolveChoices([
       { value: "narrow", label: "Narrow" },
       { value: "wide", label: "Wide" },
     ]);
-    await waitFor(() => {
-      expect(
-        (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
-          .disabled,
-      ).toBe(false);
-    });
+    await waitFor(
+      () => {
+        expect(
+          (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
+            .disabled,
+        ).toBe(false);
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
     expect(
       (screen.getByTestId("assembly-overlay-field-layoutKind") as HTMLSelectElement)
         .value,
