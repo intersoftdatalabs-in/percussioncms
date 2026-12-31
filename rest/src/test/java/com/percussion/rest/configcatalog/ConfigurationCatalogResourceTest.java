@@ -1385,4 +1385,100 @@ public class ConfigurationCatalogResourceTest {
                     new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), true)));
     assertEquals(503, ex.getResponse().getStatus());
   }
+
+  @Test
+  public void pendingRestartsDelegatesAndReturnsMetadataOnlyEntries() {
+    ConfigurationCatalogPendingRestartEntry pending =
+        new ConfigurationCatalogPendingRestartEntry(
+            "bindPort", "node-a", "adminUser", "2026-01-01T10:00:00Z");
+    when(adaptor.pendingRestarts()).thenReturn(List.of(pending));
+
+    List<ConfigurationCatalogPendingRestartEntry> out = resource.getPendingRestarts();
+
+    assertEquals(1, out.size());
+    assertEquals("bindPort", out.get(0).getKey());
+    assertEquals("node-a", out.get(0).getNodeId());
+    assertEquals("adminUser", out.get(0).getChangedBy());
+    assertEquals("2026-01-01T10:00:00Z", out.get(0).getChangedAt());
+    verify(adaptor).pendingRestarts();
+  }
+
+  @Test
+  public void pendingRestartsNullFromAdaptorBecomesEmpty() {
+    when(adaptor.pendingRestarts()).thenReturn(null);
+    assertTrue(resource.getPendingRestarts().isEmpty());
+  }
+
+  @Test
+  public void pendingRestartsForbiddenPassesThrough403() {
+    when(adaptor.pendingRestarts())
+        .thenThrow(new WebApplicationException("Admin or Designer role required", 403));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.getPendingRestarts());
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void clearPendingRestartsDelegatesKeysAndNormalizesNullCollections() {
+    ConfigurationCatalogPendingRestartClearRequest request =
+        new ConfigurationCatalogPendingRestartClearRequest(List.of("bindPort"), null);
+    ConfigurationCatalogPendingRestartClearResult stub =
+        new ConfigurationCatalogPendingRestartClearResult();
+    stub.setClearedCount(1);
+    stub.setRemainingCount(0);
+    when(adaptor.clearPendingRestarts(request)).thenReturn(stub);
+
+    ConfigurationCatalogPendingRestartClearResult out = resource.clearPendingRestarts(request);
+
+    assertTrue(out.getClearedKeys().isEmpty());
+    assertTrue(out.getClearedEntries().isEmpty());
+    assertEquals(1, out.getClearedCount());
+    verify(adaptor).clearPendingRestarts(request);
+  }
+
+  @Test
+  public void clearPendingRestartsInvalidRequestIs400() {
+    ConfigurationCatalogPendingRestartClearRequest request =
+        new ConfigurationCatalogPendingRestartClearRequest(List.of(), null);
+    when(adaptor.clearPendingRestarts(request))
+        .thenThrow(new IllegalArgumentException("Provide keys or nodeId to clear"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.clearPendingRestarts(request));
+    assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void clearPendingRestartsDesignerCallerIs403() {
+    ConfigurationCatalogPendingRestartClearRequest request =
+        new ConfigurationCatalogPendingRestartClearRequest(List.of("bindPort"), null);
+    when(adaptor.clearPendingRestarts(request))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.clearPendingRestarts(request));
+    assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void clearPendingRestartsNullResultIs500() {
+    ConfigurationCatalogPendingRestartClearRequest request =
+        new ConfigurationCatalogPendingRestartClearRequest(List.of("bindPort"), null);
+    when(adaptor.clearPendingRestarts(request)).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.clearPendingRestarts(request));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void clearPendingRestartsUnexpectedFailureIs500() {
+    ConfigurationCatalogPendingRestartClearRequest request =
+        new ConfigurationCatalogPendingRestartClearRequest(List.of("bindPort"), null);
+    when(adaptor.clearPendingRestarts(request)).thenThrow(new IllegalStateException("boom"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.clearPendingRestarts(request));
+    assertEquals(500, ex.getResponse().getStatus());
+  }
 }

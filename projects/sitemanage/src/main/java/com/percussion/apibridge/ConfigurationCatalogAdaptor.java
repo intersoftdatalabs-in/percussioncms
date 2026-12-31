@@ -29,6 +29,9 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogHistoryEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogImportRow;
+import com.percussion.rest.configcatalog.ConfigurationCatalogPendingRestartClearRequest;
+import com.percussion.rest.configcatalog.ConfigurationCatalogPendingRestartClearResult;
+import com.percussion.rest.configcatalog.ConfigurationCatalogPendingRestartEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogPropertiesParser;
 import com.percussion.rest.configcatalog.ConfigurationCatalogRollbackDiff;
 import com.percussion.rest.configcatalog.ConfigurationCatalogRollbackDiffRow;
@@ -55,6 +58,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -128,7 +132,10 @@ import org.w3c.dom.Element;
  * nodes sharing the rxconfig directory. A node booting strictly after an edit made on that node
  * auto-clears its stale records; entries from other nodes are kept until their own node restarts.
  * Entries expose the metadata as {@code pendingRestart}/{@code changedBy}/{@code changedAt}/
- * {@code restartRequiredSince} on the wire DTO.
+ * {@code restartRequiredSince} on the wire DTO. Cluster inspection (#9704) lists the durable
+ * records with their owning {@code nodeId} ({@link #pendingRestarts()}) and lets Admins clear
+ * selected records by key or by owning node ({@link #clearPendingRestarts}, audited as {@code
+ * CLEAR}) without touching any configuration value.
  */
 @PSSiteManageBean
 @Lazy
@@ -145,6 +152,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   static final String ACTION_ROLLBACK = "ROLLBACK";
   static final String ACTION_IMPORT = "IMPORT";
   static final String ACTION_RESET = "RESET";
+  static final String ACTION_CLEAR = "CLEAR";
 
   /** Audit page defaults (#9190): server clamps pagination like the system audit log peer. */
   static final int AUDIT_DEFAULT_LIMIT = 50;
@@ -606,6 +614,184 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       return false;
     }
     return true;
+  }
+
+  /**
+   * Pending-restart cluster inspection (#9704): durable records with owning node id, actor, and
+   * change instant — metadata only. Read RBAC and visibility apply exactly as on {@link
+   * #listEntries}: a Designer-only caller never receives records for ADMIN-visibility keys; an
+   * Admin caller also sees orphaned records whose key is no longer in the catalog (so they can be
+   * inspected and cleared).
+   */
+  @Override
+  public List<ConfigurationCatalogPendingRestartEntry> pendingRestarts() {
+    requireReadAccess();
+    boolean admin = canSeeAdminEntries();
+    Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> pending =
+        effectivePendingRestarts();
+    List<ConfigurationCatalogPendingRestartEntry> entries = new ArrayList<>();
+    for (ConfigurationCatalogPendingRestartStore.PendingRestart record :
+        new TreeMap<>(pending).values()) {
+      if (record == null || StringUtils.isBlank(record.key())) {
+        continue;
+      }
+      ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(record.key());
+      if (definition != null) {
+        if (!isVisibleToCaller(definition, admin)) {
+          continue;
+        }
+      } else if (!admin) {
+        // Unknown key (orphaned record): visibility is unknown, so only Admins see it.
+        continue;
+      }
+      entries.add(toPendingRestartEntry(record));
+    }
+    return entries;
+  }
+
+  /**
+   * Clear pending-restart records (#9704): Admin-only, fail-closed before the payload is
+   * inspected. Exactly one selector (explicit keys or owning nodeId) is accepted; the sidecar is
+   * rewritten atomically and each actually cleared record is audited with action {@code CLEAR}.
+   * Configuration values are never read, written, or audited here — metadata only.
+   */
+  @Override
+  public ConfigurationCatalogPendingRestartClearResult clearPendingRestarts(
+      ConfigurationCatalogPendingRestartClearRequest request) {
+    requireWriteAccess();
+    PendingRestartClearSelector selector = parsePendingRestartClearRequest(request);
+    synchronized (pendingRestartLock) {
+      Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> current =
+          new LinkedHashMap<>(effectivePendingRestarts());
+      Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> remaining =
+          new LinkedHashMap<>(current);
+      List<ConfigurationCatalogPendingRestartStore.PendingRestart> cleared = new ArrayList<>();
+      if (selector.nodeId() != null) {
+        for (ConfigurationCatalogPendingRestartStore.PendingRestart record : current.values()) {
+          if (record != null
+              && selector.nodeId().equals(StringUtils.trimToEmpty(record.nodeId()))) {
+            remaining.remove(record.key());
+            cleared.add(record);
+          }
+        }
+      } else {
+        for (String key : selector.keys()) {
+          ConfigurationCatalogPendingRestartStore.PendingRestart record = remaining.remove(key);
+          if (record != null) {
+            cleared.add(record);
+          }
+        }
+      }
+      if (!cleared.isEmpty()) {
+        persistClearedPendingRestarts(remaining);
+        auditClearedPendingRestarts(cleared);
+      }
+      cleared.sort(
+          Comparator.comparing(ConfigurationCatalogPendingRestartStore.PendingRestart::key));
+      List<String> clearedKeys = cleared.stream().map(record -> record.key()).toList();
+      List<ConfigurationCatalogPendingRestartEntry> clearedEntries =
+          cleared.stream()
+              .map(ConfigurationCatalogAdaptor::toPendingRestartEntry)
+              .toList();
+      return new ConfigurationCatalogPendingRestartClearResult(
+          clearedKeys, clearedEntries, cleared.size(), remaining.size());
+    }
+  }
+
+  /** Validated clear selector (#9704): either a non-empty key list or a non-blank nodeId. */
+  private record PendingRestartClearSelector(List<String> keys, String nodeId) {}
+
+  /**
+   * Validate the clear request (#9704): exactly one of keys/nodeId, non-blank keys matching the
+   * catalog key alphabet, no duplicate keys. Raises {@link IllegalArgumentException} (400).
+   */
+  private static PendingRestartClearSelector parsePendingRestartClearRequest(
+      ConfigurationCatalogPendingRestartClearRequest request) {
+    if (request == null) {
+      throw new IllegalArgumentException("Clear request payload is required");
+    }
+    List<String> keys = new ArrayList<>();
+    if (request.getKeys() != null) {
+      for (String raw : request.getKeys()) {
+        if (StringUtils.isBlank(raw)) {
+          throw new IllegalArgumentException("keys must not contain blank entries");
+        }
+        String trimmed = raw.trim();
+        if (!trimmed.matches("[A-Za-z0-9._-]+")) {
+          throw new IllegalArgumentException(
+              "Invalid configuration key '" + raw + "' in clear request");
+        }
+        if (!keys.contains(trimmed)) {
+          keys.add(trimmed);
+        }
+      }
+    }
+    String nodeId = StringUtils.trimToNull(request.getNodeId());
+    if (request.getNodeId() != null && nodeId == null) {
+      throw new IllegalArgumentException("nodeId must not be blank");
+    }
+    boolean hasKeys = !keys.isEmpty();
+    boolean hasNode = nodeId != null;
+    if (hasKeys && hasNode) {
+      throw new IllegalArgumentException("Provide either keys or nodeId, not both");
+    }
+    if (!hasKeys && !hasNode) {
+      throw new IllegalArgumentException("Provide keys or nodeId to clear");
+    }
+    return new PendingRestartClearSelector(keys, nodeId);
+  }
+
+  private static ConfigurationCatalogPendingRestartEntry toPendingRestartEntry(
+      ConfigurationCatalogPendingRestartStore.PendingRestart record) {
+    return new ConfigurationCatalogPendingRestartEntry(
+        record.key(),
+        StringUtils.trimToNull(record.nodeId()),
+        StringUtils.trimToNull(record.changedBy()),
+        record.changedAt() != null ? record.changedAt().toString() : null);
+  }
+
+  /**
+   * Persist the post-clear pending-restart state (#9704). A sidecar write failure aborts the clear
+   * (500 at the resource) before any CLEAR audit record is written, so the audit trail never
+   * claims a clear that did not become durable.
+   */
+  private void persistClearedPendingRestarts(
+      Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> remaining) {
+    Path sidecar = resolvePendingRestartPath();
+    if (sidecar != null) {
+      try {
+        ConfigurationCatalogPendingRestartStore.save(sidecar, remaining);
+      } catch (IOException | RuntimeException e) {
+        throw new IllegalStateException(
+            "Unable to persist cleared pending-restart state: " + e.getMessage(), e);
+      }
+    }
+    inMemoryPendingRestarts.clear();
+    inMemoryPendingRestarts.putAll(remaining);
+  }
+
+  /** Audit one metadata-only CLEAR record per actually cleared pending-restart key (#9704). */
+  private void auditClearedPendingRestarts(
+      List<ConfigurationCatalogPendingRestartStore.PendingRestart> cleared) {
+    String clearedBy = actor();
+    String timestamp = Instant.now(clock).toString();
+    for (ConfigurationCatalogPendingRestartStore.PendingRestart record : cleared) {
+      if (record == null || StringUtils.isBlank(record.key())) {
+        continue;
+      }
+      ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(record.key());
+      audit(
+          new ConfigurationChangeAudit(
+              clearedBy,
+              record.key(),
+              definition != null ? definition.sourceFile() : "pending-restart",
+              ACTION_CLEAR,
+              null,
+              null,
+              timestamp,
+              definition == null || definition.restartRequired(),
+              null));
+    }
   }
 
   @Override
@@ -1451,11 +1637,12 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (ACTION_UPDATE.equals(normalized)
         || ACTION_IMPORT.equals(normalized)
         || ACTION_ROLLBACK.equals(normalized)
-        || ACTION_RESET.equals(normalized)) {
+        || ACTION_RESET.equals(normalized)
+        || ACTION_CLEAR.equals(normalized)) {
       return normalized;
     }
     throw new IllegalArgumentException(
-        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, ROLLBACK, or RESET");
+        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, ROLLBACK, RESET, or CLEAR");
   }
 
   /**

@@ -4714,6 +4714,200 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     });
   });
 
+  test("pending-restart banner expands cluster details and Admin clears a stale entry (#9704)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    const nativeDialogMessages = [];
+    page.on("dialog", async (dialog) => {
+      nativeDialogMessages.push(dialog.message());
+      await dialog.dismiss();
+    });
+    const pendingEntry = {
+      ...PORT_ENTRY,
+      currentValue: "8080",
+      modifiedFromDefault: true,
+      pendingRestart: true,
+      changedBy: "adminUser",
+      changedAt: "2026-01-01T10:00:00Z",
+      restartRequiredSince: "2026-01-01T10:00:00Z",
+    };
+    let pendingCleared = false;
+    const clearRequests = [];
+    await page.route("**/configcatalog**", async (route) => {
+      const url = route.request().url();
+      if (url.includes("/configcatalog/pending-restart/clear")) {
+        clearRequests.push(route.request().postDataJSON());
+        pendingCleared = true;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            clearedKeys: ["bindPort"],
+            clearedEntries: [
+              {
+                key: "bindPort",
+                nodeId: "node-a",
+                changedBy: "adminUser",
+                changedAt: "2026-01-01T10:00:00Z",
+              },
+            ],
+            clearedCount: 1,
+            remainingCount: 0,
+          }),
+        });
+      }
+      if (url.includes("/configcatalog/pending-restart")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(
+            pendingCleared
+              ? []
+              : [
+                  {
+                    key: "bindPort",
+                    nodeId: "node-a",
+                    changedBy: "adminUser",
+                    changedAt: "2026-01-01T10:00:00Z",
+                  },
+                ],
+          ),
+        });
+      }
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const payload = url.includes("/configcatalog/bindPort")
+        ? pendingCleared
+          ? { ...pendingEntry, pendingRestart: false }
+          : { ...pendingEntry }
+        : pendingCleared
+          ? []
+          : [{ ...pendingEntry }];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await expect(page.getByTestId("config-pending-restart-banner")).toContainText("bindPort", {
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-pending-restart-cluster-toggle").click();
+    const row = page.getByTestId("config-pending-restart-cluster-row-bindPort");
+    await expect(row).toContainText("node-a");
+    await expect(row).toContainText("adminUser");
+    await expect(row).toContainText("2026-01-01T10:00:00Z");
+
+    // Cancel in the in-app confirm performs zero clears.
+    await page.getByTestId("config-pending-restart-clear-bindPort").click();
+    await expect(page.getByTestId("config-pending-clear-confirm")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByTestId("config-pending-clear-confirm-body")).toContainText("bindPort");
+    await expect(page.getByTestId("config-pending-clear-confirm-body")).toContainText("node-a");
+    expect(nativeDialogMessages).toEqual([]);
+    await page.getByTestId("config-pending-clear-confirm-cancel").click();
+    await expect(page.getByTestId("config-pending-clear-confirm")).toHaveCount(0);
+    expect(clearRequests).toEqual([]);
+
+    // Confirming posts the explicit key clear and refreshes the banner away.
+    await page.getByTestId("config-pending-restart-clear-bindPort").click();
+    await expect(page.getByTestId("config-pending-clear-confirm")).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.getByTestId("config-pending-clear-confirm-ok").click();
+    await expect.poll(() => clearRequests.length).toBe(1);
+    expect(clearRequests[0]).toEqual({
+      ConfigurationCatalogPendingRestartClearRequest: { keys: ["bindPort"] },
+    });
+    await expect(page.getByTestId("config-pending-restart-banner")).toHaveCount(0);
+    expect(nativeDialogMessages).toEqual([]);
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9704-config-pending-restart-cluster.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("read-only Designer caller sees pending-restart cluster details but no clear action (#9704)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    const pendingEntry = {
+      ...PORT_ENTRY,
+      visibility: "DEVELOPER",
+      changedBy: "adminUser",
+      changedAt: "2026-01-01T10:00:00Z",
+      pendingRestart: true,
+    };
+    await page.route("**/configcatalog**", async (route) => {
+      const url = route.request().url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ...FACETS_PAYLOAD, canEdit: false }),
+        });
+      }
+      if (url.includes("/configcatalog/pending-restart")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([
+            {
+              key: "bindPort",
+              nodeId: "node-a",
+              changedBy: "adminUser",
+              changedAt: "2026-01-01T10:00:00Z",
+            },
+          ]),
+        });
+      }
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const payload = url.includes("/configcatalog/bindPort")
+        ? { ...pendingEntry }
+        : [{ ...pendingEntry }];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    await expect(page.getByTestId("config-readonly-banner")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-pending-restart-banner")).toContainText("bindPort", {
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-pending-restart-cluster-toggle").click();
+    await expect(page.getByTestId("config-pending-restart-cluster-row-bindPort")).toContainText(
+      "node-a",
+    );
+    await expect(page.getByTestId("config-pending-restart-clear-bindPort")).toHaveCount(0);
+    assertQuietConsole(consoleErrors);
+  });
+
   test("Admin sees the config.xml operational sections (logger, cache, search, security flags) live (#9235)", async ({
     page,
   }) => {

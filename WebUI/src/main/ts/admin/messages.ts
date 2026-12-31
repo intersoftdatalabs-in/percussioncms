@@ -1089,6 +1089,36 @@ export const ADMIN_MSG = {
   CONFIG_AUDIT_EXPORT_JSON: "perc.ui.admin.configcatalog@Export JSON",
   CONFIG_AUDIT_EXPORT_OK: "perc.ui.admin.configcatalog@Audit history exported ({0} entries).",
   CONFIG_AUDIT_EXPORT_ERROR: "perc.ui.admin.configcatalog@Audit history export failed.",
+  // Pending-restart cluster inspection and clearing (#9704). TMX entries are serialized from
+  // these keys by the owning i18n pass; until then message() falls back to the English segment.
+  CONFIG_PENDING_RESTART_CLUSTER_TOGGLE_SHOW:
+    "perc.ui.admin.configcatalog@Show cluster details",
+  CONFIG_PENDING_RESTART_CLUSTER_TOGGLE_HIDE:
+    "perc.ui.admin.configcatalog@Hide cluster details",
+  CONFIG_PENDING_RESTART_CLUSTER_LOADING:
+    "perc.ui.admin.configcatalog@Loading cluster details...",
+  CONFIG_PENDING_RESTART_CLUSTER_ERROR:
+    "perc.ui.admin.configcatalog@Failed to load pending-restart cluster details.",
+  CONFIG_PENDING_RESTART_CLUSTER_EMPTY:
+    "perc.ui.admin.configcatalog@No pending-restart records found.",
+  CONFIG_PENDING_RESTART_CLUSTER_NODE:
+    "perc.ui.admin.configcatalog@Node",
+  CONFIG_PENDING_RESTART_CLUSTER_CHANGED_BY:
+    "perc.ui.admin.configcatalog@Changed by",
+  CONFIG_PENDING_RESTART_CLUSTER_CHANGED_AT:
+    "perc.ui.admin.configcatalog@Changed at",
+  CONFIG_PENDING_RESTART_CLUSTER_UNKNOWN_NODE:
+    "perc.ui.admin.configcatalog@Unknown node",
+  CONFIG_PENDING_RESTART_CLEAR:
+    "perc.ui.admin.configcatalog@Clear stale entry",
+  CONFIG_PENDING_RESTART_CLEARING:
+    "perc.ui.admin.configcatalog@Clearing...",
+  CONFIG_PENDING_RESTART_CLEAR_CONFIRM_BODY:
+    "perc.ui.admin.configcatalog@Clear the pending-restart entry for '{0}' recorded by node '{1}'? This only clears the pending-restart marker; configuration files and values are not changed. The clear is audit-logged.",
+  CONFIG_PENDING_RESTART_CLEAR_OK:
+    "perc.ui.admin.configcatalog@Pending-restart entry for {0} cleared.",
+  CONFIG_PENDING_RESTART_CLEAR_ERROR:
+    "perc.ui.admin.configcatalog@Failed to clear the pending-restart entry.",
   /**
    * Panel Escape dirty-state guard (#9562): reuses the existing cross-namespace TMX TU (no new
    * translation unit / no configcatalog parity count change).

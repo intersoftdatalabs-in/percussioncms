@@ -46,6 +46,8 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     exportRedactedConfigurationCatalog: vi.fn(),
     importConfigurationCatalog: vi.fn(),
     importConfigurationCatalogProperties: vi.fn(),
+    listConfigurationCatalogPendingRestarts: vi.fn(),
+    clearConfigurationCatalogPendingRestarts: vi.fn(),
   };
 });
 
@@ -93,6 +95,10 @@ const mockedAuditExport = vi.mocked(configApi.exportConfigurationCatalogAudit);
 const mockedExport = vi.mocked(configApi.exportRedactedConfigurationCatalog);
 const mockedImport = vi.mocked(configApi.importConfigurationCatalog);
 const mockedImportProperties = vi.mocked(configApi.importConfigurationCatalogProperties);
+const mockedPendingRestarts = vi.mocked(configApi.listConfigurationCatalogPendingRestarts);
+const mockedClearPendingRestarts = vi.mocked(
+  configApi.clearConfigurationCatalogPendingRestarts,
+);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -673,6 +679,126 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.getByTestId("config-pending-detail-bindPort").textContent).toContain(
       "makerAdmin",
     );
+  });
+
+  it("pending-restart banner expands cluster details with node id, actor, and timestamp (#9704)", async () => {
+    const pendingPort = {
+      ...PORT,
+      pendingRestart: true,
+      changedBy: "adminUser",
+      changedAt: "2026-01-01T10:00:00Z",
+      restartRequiredSince: "2026-01-01T10:00:00Z",
+    };
+    mockedList.mockResolvedValue([pendingPort]);
+    mockedPendingRestarts.mockResolvedValue([
+      {
+        key: "bindPort",
+        nodeId: "node-a",
+        changedBy: "adminUser",
+        changedAt: "2026-01-01T10:00:00Z",
+      },
+    ]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-pending-restart-banner");
+    const toggle = screen.getByTestId("config-pending-restart-cluster-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("config-pending-restart-cluster")).toBeNull();
+
+    fireEvent.click(toggle);
+    const row = await screen.findByTestId("config-pending-restart-cluster-row-bindPort");
+    expect(mockedPendingRestarts).toHaveBeenCalledTimes(1);
+    expect(row.textContent).toContain("node-a");
+    expect(row.textContent).toContain("adminUser");
+    expect(row.textContent).toContain("2026-01-01T10:00:00Z");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("config-pending-restart-cluster")).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("Admin clears a stale pending-restart entry only after in-app confirmation (#9704)", async () => {
+    const pendingPort = {
+      ...PORT,
+      pendingRestart: true,
+      changedBy: "adminUser",
+      changedAt: "2026-01-01T10:00:00Z",
+    };
+    mockedList.mockResolvedValueOnce([pendingPort]).mockResolvedValue([]);
+    mockedPendingRestarts.mockResolvedValue([
+      {
+        key: "bindPort",
+        nodeId: "node-a",
+        changedBy: "adminUser",
+        changedAt: "2026-01-01T10:00:00Z",
+      },
+    ]);
+    mockedClearPendingRestarts.mockResolvedValue({
+      clearedKeys: ["bindPort"],
+      clearedEntries: [
+        {
+          key: "bindPort",
+          nodeId: "node-a",
+          changedBy: "adminUser",
+          changedAt: "2026-01-01T10:00:00Z",
+        },
+      ],
+      clearedCount: 1,
+      remainingCount: 0,
+    });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-pending-restart-banner");
+    fireEvent.click(screen.getByTestId("config-pending-restart-cluster-toggle"));
+    fireEvent.click(await screen.findByTestId("config-pending-restart-clear-bindPort"));
+
+    const dialog = await screen.findByTestId("config-pending-clear-confirm");
+    expect(dialog.textContent).toContain("bindPort");
+    expect(dialog.textContent).toContain("node-a");
+    expect(document.activeElement).toBe(
+      screen.getByTestId("config-pending-clear-confirm-cancel"),
+    );
+    fireEvent.click(screen.getByTestId("config-pending-clear-confirm-cancel"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("config-pending-clear-confirm")).toBeNull(),
+    );
+    expect(mockedClearPendingRestarts).not.toHaveBeenCalled();
+    expect(screen.getByTestId("config-pending-restart-banner")).toBeDefined();
+
+    fireEvent.click(screen.getByTestId("config-pending-restart-clear-bindPort"));
+    await screen.findByTestId("config-pending-clear-confirm");
+    fireEvent.click(screen.getByTestId("config-pending-clear-confirm-ok"));
+    await waitFor(() =>
+      expect(mockedClearPendingRestarts).toHaveBeenCalledWith({ keys: ["bindPort"] }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("config-pending-restart-banner")).toBeNull(),
+    );
+  });
+
+  it("Designer read-only mode shows cluster details but no clear action (#9704)", async () => {
+    mockedFacets.mockResolvedValue({ ...DEFAULT_FACETS, canEdit: false });
+    const pendingPort = {
+      ...PORT,
+      visibility: "DEVELOPER",
+      pendingRestart: true,
+      changedBy: "adminUser",
+      changedAt: "2026-01-01T10:00:00Z",
+    };
+    mockedList.mockResolvedValue([pendingPort]);
+    mockedPendingRestarts.mockResolvedValue([
+      {
+        key: "bindPort",
+        nodeId: "node-a",
+        changedBy: "adminUser",
+        changedAt: "2026-01-01T10:00:00Z",
+      },
+    ]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-pending-restart-banner");
+    fireEvent.click(screen.getByTestId("config-pending-restart-cluster-toggle"));
+    const row = await screen.findByTestId("config-pending-restart-cluster-row-bindPort");
+    expect(row.textContent).toContain("node-a");
+    expect(screen.queryByTestId("config-pending-restart-clear-bindPort")).toBeNull();
   });
 
   it("server validation error (400) surfaces inline and the detail value is unchanged", async () => {
@@ -1794,7 +1920,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
     const actionSelect = screen.getByTestId("config-audit-filter-action") as HTMLSelectElement;
     const values = Array.from(actionSelect.options).map((o) => o.value);
-    expect(values).toEqual(["", "UPDATE", "IMPORT", "ROLLBACK", "RESET"]);
+    expect(values).toEqual(["", "UPDATE", "IMPORT", "ROLLBACK", "RESET", "CLEAR"]);
   });
 
   it("history panel shows masked before/after diffs and rolls back to the selected snapshot (#9121)", async () => {

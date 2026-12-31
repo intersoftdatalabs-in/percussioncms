@@ -27,10 +27,15 @@ import {
   asConfigurationCatalogHistoryList,
   asConfigurationCatalogImportResult,
   asConfigurationCatalogList,
+  asConfigurationCatalogPendingRestartClearResult,
+  asConfigurationCatalogPendingRestartEntry,
+  asConfigurationCatalogPendingRestartList,
   asConfigurationCatalogRollbackDiff,
   asConfigurationCatalogRollbackDiffRow,
   buildConfigurationCatalogExportJson,
   bulkResetConfigurationCatalog,
+  clearConfigurationCatalogPendingRestarts,
+  CONFIG_CATALOG_AUDIT_ACTION_CLEAR,
   CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
   CONFIG_CATALOG_AUDIT_ACTION_RESET,
   CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
@@ -59,6 +64,7 @@ import {
   listConfigurationCatalog,
   listConfigurationCatalogAudit,
   listConfigurationCatalogHistory,
+  listConfigurationCatalogPendingRestarts,
   parseConfigurationCatalogAuditExportFilename,
   parseConfigurationCatalogExportFilename,
   parseConfigurationCatalogImportJson,
@@ -1616,5 +1622,146 @@ describe("configcatalog api", () => {
     await expect(bulkResetConfigurationCatalog(["bindPort"], false)).rejects.toBeInstanceOf(
       ConfigurationCatalogValidationError,
     );
+  });
+
+  it("lists pending-restart cluster records and tolerates wrapped or junk payloads (#9704)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        [
+          {
+            key: "bindPort",
+            nodeId: "node-a",
+            changedBy: "adminUser",
+            changedAt: "2026-01-01T10:00:00Z",
+          },
+          { nodeId: "orphan-no-key" },
+        ],
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const list = await listConfigurationCatalogPendingRestarts();
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      "/configcatalog/pending-restart",
+    );
+    expect(list).toEqual([
+      {
+        key: "bindPort",
+        nodeId: "node-a",
+        changedBy: "adminUser",
+        changedAt: "2026-01-01T10:00:00Z",
+      },
+    ]);
+
+    expect(asConfigurationCatalogPendingRestartEntry(null)).toBeUndefined();
+    expect(asConfigurationCatalogPendingRestartList({ junk: true })).toEqual([]);
+    expect(
+      asConfigurationCatalogPendingRestartList({
+        ArrayList: [
+          {
+            ConfigurationCatalogPendingRestartEntry: {
+              key: "auth.mail.password",
+              nodeId: "node-b",
+            },
+          },
+        ],
+      }),
+    ).toEqual([{ key: "auth.mail.password", nodeId: "node-b", changedBy: undefined, changedAt: undefined }]);
+  });
+
+  it("clears pending-restart records with a root-wrapped body and coerces the result (#9704)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          ConfigurationCatalogPendingRestartClearResult: {
+            clearedKeys: ["bindPort"],
+            clearedEntries: [
+              {
+                key: "bindPort",
+                nodeId: "node-a",
+                changedBy: "adminUser",
+                changedAt: "2026-01-01T10:00:00Z",
+              },
+            ],
+            clearedCount: 1,
+            remainingCount: 2,
+          },
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await clearConfigurationCatalogPendingRestarts({ keys: ["bindPort"] });
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("/configcatalog/pending-restart/clear");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      ConfigurationCatalogPendingRestartClearRequest: { keys: ["bindPort"] },
+    });
+    expect(result.clearedCount).toBe(1);
+    expect(result.remainingCount).toBe(2);
+    expect(result.clearedKeys).toEqual(["bindPort"]);
+    expect(result.clearedEntries[0].nodeId).toBe("node-a");
+
+    const derived = asConfigurationCatalogPendingRestartClearResult({
+      clearedEntries: [
+        { key: "bindPort", nodeId: "node-a" },
+        { key: "responseCloseDelay", nodeId: "node-a" },
+      ],
+    });
+    expect(derived.clearedCount).toBe(2);
+    expect(derived.clearedKeys).toEqual(["bindPort", "responseCloseDelay"]);
+
+    // CXF/Jackson unwraps single-element lists to scalar values (live wire shape #9704).
+    const single = asConfigurationCatalogPendingRestartClearResult({
+      ConfigurationCatalogPendingRestartClearResult: {
+        clearedKeys: "bindPort",
+        clearedEntries: {
+          key: "bindPort",
+          nodeId: "node-a",
+          changedBy: "adminUser",
+          changedAt: "2026-01-01T10:00:00Z",
+        },
+        clearedCount: 1,
+        remainingCount: 0,
+      },
+    });
+    expect(single.clearedKeys).toEqual(["bindPort"]);
+    expect(single.clearedEntries).toEqual([
+      {
+        key: "bindPort",
+        nodeId: "node-a",
+        changedBy: "adminUser",
+        changedAt: "2026-01-01T10:00:00Z",
+      },
+    ]);
+    expect(single.clearedCount).toBe(1);
+    expect(asConfigurationCatalogPendingRestartClearResult(null)).toEqual({
+      clearedKeys: [],
+      clearedEntries: [],
+      clearedCount: 0,
+      remainingCount: 0,
+    });
+    expect(CONFIG_CATALOG_AUDIT_ACTION_CLEAR).toBe("CLEAR");
+  });
+
+  it("clear pending-restart maps 400/403 responses (#9704)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(
+      clearConfigurationCatalogPendingRestarts({ nodeId: "node-a" }),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogForbiddenError);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Provide keys or nodeId to clear" }, 400)),
+    );
+    await expect(
+      clearConfigurationCatalogPendingRestarts({ keys: [] }),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
   });
 });

@@ -26,8 +26,9 @@ import jakarta.xml.bind.annotation.XmlRootElement;
  * /configcatalog/audit}.
  *
  * <p>Every accepted catalog write appends one entry: {@code action} is {@code UPDATE}, {@code
- * IMPORT} (applied import rows only; dry runs are never audited), {@code ROLLBACK}, or {@code
- * RESET} (#9481). {@code
+ * IMPORT} (applied import rows only; dry runs are never audited), {@code ROLLBACK}, {@code RESET}
+ * (#9481), or {@code CLEAR} (pending-restart metadata clear, #9704; values are never involved and
+ * both masked value fields are null). {@code
  * oldValueMasked} / {@code newValueMasked} are ALWAYS secret-masked server-side — a secret key's
  * audit values are the literal mask {@code ********} (or {@code <unset>} when the value was
  * unset), never the raw secret. {@code backupFileName} is the managed backup file name (never a
@@ -54,6 +55,12 @@ public class ConfigurationCatalogAuditEntry {
   /** Action recorded when a key is reset to its shipped catalog default (#9481). */
   public static final String ACTION_RESET = "RESET";
 
+  /**
+   * Action recorded when a pending-restart record is cleared (#9704); metadata-only — no
+   * configuration value changed, so both masked value fields are null.
+   */
+  public static final String ACTION_CLEAR = "CLEAR";
+
   private String key;
   private String action;
   private String actor;
@@ -75,7 +82,7 @@ public class ConfigurationCatalogAuditEntry {
     this.key = key;
   }
 
-  @Schema(description = "Change action: UPDATE, IMPORT (apply only), ROLLBACK, or RESET")
+  @Schema(description = "Change action: UPDATE, IMPORT (apply only), ROLLBACK, RESET, or CLEAR")
   public String getAction() {
     return action;
   }

@@ -211,6 +211,122 @@ public class ConfigurationCatalogResource {
     }
   }
 
+  /**
+   * Pending-restart cluster inspection (#9704, child of #9029). The literal {@code pending-restart}
+   * segment wins over the {@code {key}} template (JAX-RS literal-over-template precedence; no
+   * catalog key is named {@code pending-restart}). Read requires Admin or Designer role; the
+   * adaptor applies the same visibility filtering as the list endpoint (a Designer-only caller
+   * never receives records for ADMIN-visibility keys), while Admin callers also see orphaned
+   * records whose key is no longer in the catalog. Metadata only — key, owning nodeId, changedBy,
+   * changedAt — never a configuration or secret value.
+   */
+  @GET
+  @Path("/pending-restart")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List pending-restart catalog records with cluster node ownership",
+      description =
+          "Returns durable pending-restart records with their owning nodeId, actor (changedBy),"
+              + " and ISO-8601 changedAt instant so operators can inspect which cluster node owns"
+              + " each pending key (and spot orphaned entries left by a decommissioned node)."
+              + " Metadata only — never a configuration or secret value. Read requires Admin or"
+              + " Designer role; Designer-only callers never receive records for ADMIN-visibility"
+              + " keys. Sorted by key.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array =
+                        @ArraySchema(
+                            schema =
+                                @Schema(
+                                    implementation =
+                                        ConfigurationCatalogPendingRestartEntry.class)))),
+        @ApiResponse(responseCode = "403", description = "Admin or Designer role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public List<ConfigurationCatalogPendingRestartEntry> getPendingRestarts() {
+    try {
+      List<ConfigurationCatalogPendingRestartEntry> entries =
+          requireAdaptor().pendingRestarts();
+      return entries != null ? entries : List.of();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Clear pending-restart records (#9704, child of #9029). Admin only: the adaptor runs the
+   * fail-closed Admin check before the payload is inspected, so Designer callers always receive
+   * 403. The request must supply exactly one selector — explicit {@code keys} or a {@code nodeId}
+   * (clears every pending record owned by that node) — otherwise 400 with nothing cleared. Each
+   * actually cleared record is audit-logged with action {@code CLEAR} (metadata only; no
+   * configuration value is touched or audited).
+   */
+  @POST
+  @Path("/pending-restart/clear")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Clear pending-restart records by explicit keys or owning nodeId",
+      description =
+          "Admin only. Clears durable pending-restart records selected by exactly one of: an"
+              + " explicit list of catalog keys (keys) or an owning nodeId (all records recorded"
+              + " by that node, e.g. orphaned entries from a decommissioned cluster node)."
+              + " Supplying both or neither is 400 and clears nothing; blank/invalid keys or a"
+              + " blank nodeId are 400. Clearing keys with no pending record is an idempotent"
+              + " no-op. The sidecar is rewritten atomically and each actually cleared record is"
+              + " audit-logged with action CLEAR (actor, key, source file, timestamp — metadata"
+              + " only, never a configuration value). Non-Admin callers receive 403 before the"
+              + " payload is inspected.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    schema =
+                        @Schema(
+                            implementation =
+                                ConfigurationCatalogPendingRestartClearResult.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Invalid request (both/neither selector, blank key, or invalid key)"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Clear failed")
+      })
+  public ConfigurationCatalogPendingRestartClearResult clearPendingRestarts(
+      ConfigurationCatalogPendingRestartClearRequest request) {
+    try {
+      ConfigurationCatalogPendingRestartClearResult result =
+          requireAdaptor().clearPendingRestarts(request);
+      if (result == null) {
+        throw new WebApplicationException(
+            "Configuration pending-restart clear returned no result",
+            Response.Status.INTERNAL_SERVER_ERROR);
+      }
+      if (result.getClearedKeys() == null) {
+        result.setClearedKeys(List.of());
+      }
+      if (result.getClearedEntries() == null) {
+        result.setClearedEntries(List.of());
+      }
+      return result;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   /** Strict optional boolean query-param parser (#9482): blank/null = absent, else true/false. */
   private static Boolean parseOptionalBoolean(String raw, String name) {
     if (raw == null || raw.isBlank()) {
@@ -577,10 +693,10 @@ public class ConfigurationCatalogResource {
       summary = "List persistent configuration change audit history (masked)",
       description =
           "Admin only. Returns a page of durable configuration change audit records (key,"
-              + " action UPDATE/IMPORT/ROLLBACK/RESET, actor, timestamp, sourceFile, masked old/new"
+              + " action UPDATE/IMPORT/ROLLBACK/RESET/CLEAR, actor, timestamp, sourceFile, masked old/new"
               + " values, restartRequired, backupFileName), newest first. Supports optional"
               + " filters: key (exact), actor (case-insensitive), sourceFile (case-insensitive),"
-              + " action (UPDATE, IMPORT, ROLLBACK, or RESET, case-insensitive; unknown values are"
+              + " action (UPDATE, IMPORT, ROLLBACK, RESET, or CLEAR, case-insensitive; unknown values are"
               + " 400), since and until (inclusive ISO-8601 instants; invalid bounds are 400), and"
               + " offset/limit pagination (non-negative offset; limit defaults to 50 and is"
               + " clamped to 200). Secret values are always masked (******** or <unset>), never"
@@ -610,7 +726,7 @@ public class ConfigurationCatalogResource {
           String sourceFile,
       @Parameter(
               description =
-                  "Action filter: UPDATE, IMPORT, ROLLBACK, or RESET (case-insensitive; unknown values are 400)")
+                  "Action filter: UPDATE, IMPORT, ROLLBACK, RESET, or CLEAR (case-insensitive; unknown values are 400)")
           @QueryParam("action")
           String action,
       @Parameter(description = "Inclusive lower bound (ISO-8601 instant)") @QueryParam("since")
@@ -669,7 +785,7 @@ public class ConfigurationCatalogResource {
       summary = "Export the redacted configuration change audit history (CSV or JSON)",
       description =
           "Admin only. Downloads every durable audit record matching the active filters (key,"
-              + " actor, sourceFile, action UPDATE/IMPORT/ROLLBACK/RESET, since, until), newest first,"
+              + " actor, sourceFile, action UPDATE/IMPORT/ROLLBACK/RESET/CLEAR, since, until), newest first,"
               + " with secret-masked old/new values only. format=csv (RFC 4180, formula-injection"
               + " safe) or format=json (default; unknown formats are 400). Unknown actions and"
               + " invalid since/until instants are 400. Sets Content-Disposition: attachment and"
@@ -699,7 +815,7 @@ public class ConfigurationCatalogResource {
           String sourceFile,
       @Parameter(
               description =
-                  "Action filter: UPDATE, IMPORT, ROLLBACK, or RESET (case-insensitive; unknown values are 400)")
+                  "Action filter: UPDATE, IMPORT, ROLLBACK, RESET, or CLEAR (case-insensitive; unknown values are 400)")
           @QueryParam("action")
           String action,
       @Parameter(description = "Inclusive lower bound (ISO-8601 instant)") @QueryParam("since")

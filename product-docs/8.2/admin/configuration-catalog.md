@@ -336,6 +336,32 @@ Pending-restart state is **durable**, not held only in server memory:
   entries carry only the mask in their value fields — the pending-restart metadata never
   includes a configuration value.
 
+### Inspect pending-restart nodes and clear orphaned entries (#9704)
+
+In a cluster (nodes sharing the rxconfig directory), an edit made on a node that is later
+decommissioned can leave an orphaned pending-restart record that no boot will ever
+auto-clear. The pending-restart banner can be expanded to inspect and clear these:
+
+- Choose **Show cluster details** in the **Restart required** banner to expand the durable
+  pending-restart records. Each row shows the catalog **Key**, the owning **Node** (`nodeId`),
+  **Changed by** (`changedBy`), and **Changed at** (`changedAt`, ISO-8601). Only metadata is
+  shown — never a configuration or secret value. Chosen again (**Hide cluster details**)
+  collapses the table.
+- **Admins** see a **Clear stale entry** action on each row. It opens an in-app confirmation
+  dialog naming the key and node; cancelling or pressing Escape performs no request, and
+  confirming clears that pending-restart record only — configuration files and live values are
+  never changed. The clear is audit-logged as action `CLEAR` (metadata only; the audit record
+  carries key, actor, source file, and timestamp, with no configuration value). The banner,
+  catalog rows, and facets refresh after a successful clear.
+- **Designer** (read-only) callers can expand the cluster details but never see the clear
+  action; the server rejects `POST /services/configcatalog/pending-restart/clear` for
+  non-Admins with HTTP `403`.
+- Programmatic clear selects records by explicit keys or by owning node id:
+  `POST /services/configcatalog/pending-restart/clear` with
+  `{ "keys": ["bindPort"] }` or `{ "nodeId": "node-a" }` (exactly one selector; supplying
+  both or neither, a blank/invalid key, or a blank `nodeId` returns `400` and clears nothing).
+  Clearing a key with no pending record is a no-op.
+
 ## Backup history, diff & targeted rollback (#9121)
 
 Choose **Backup history** in a key's detail panel to inspect every managed backup
@@ -1324,6 +1350,23 @@ REST (secrets masked in every response):
   Designer callers, derived from the same fail-closed Admin check used for
   writes). A Designer-only caller's facets are derived only from
   `DEVELOPER`-visibility entries.
+- `GET /services/configcatalog/pending-restart` (#9704) — Admin or Designer role
+  required. Returns the durable pending-restart records with cluster ownership metadata:
+  `key`, `nodeId` (the node that recorded the edit), `changedBy`, and `changedAt` (ISO-8601),
+  sorted by key. Metadata only — never a configuration or secret value. The same visibility
+  rules as the list endpoint apply (a Designer-only caller never receives records for
+  `ADMIN`-visibility keys); Admin callers also see orphaned records whose key is no longer in
+  the catalog, so they can be inspected and cleared.
+- `POST /services/configcatalog/pending-restart/clear` — **Admin only** (#9704; non-Admins
+  receive HTTP `403` before the payload is inspected). Clears pending-restart records selected
+  by exactly one of: `keys` (an explicit list of catalog keys) or `nodeId` (every record
+  recorded by that node — e.g. entries orphaned by a decommissioned cluster node). Supplying
+  both or neither, a blank/invalid key, or a blank `nodeId` returns HTTP `400` and clears
+  nothing. The sidecar is rewritten atomically; keys with no pending record are a no-op; each
+  actually cleared record is audit-logged with action `CLEAR` (actor, key, source file,
+  timestamp — metadata only, masked value fields `null`; no configuration file or value is
+  changed). The response carries `clearedKeys`, `clearedEntries`, `clearedCount`, and
+  `remainingCount`.
 - `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml>`&modifiedOnly=<true|false>&pendingRestart=<true|false>&readOnly=<true|false>&visibility=<ADMIN|DEVELOPER>&format=<json|csv|properties>`
   — **redacted download** of the filtered catalog for auditing/environment diffing (#9068;
   browse-filter parity and CSV/`.properties` formats #9558). `format=json` (the default) returns
@@ -1384,10 +1427,10 @@ REST (secrets masked in every response):
   written. Unknown keys return 404; **read-only keys return 405** with nothing
   written; a reset that would violate a cross-key rule returns 400 with
   nothing written.
-- `GET /services/configcatalog/audit?key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK|RESET>&since=<iso>&until=<iso>&offset=<n>&limit=<n>`
+- `GET /services/configcatalog/audit?key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK|RESET|CLEAR>&since=<iso>&until=<iso>&offset=<n>&limit=<n>`
   — **Admin only** (#9190; HTTP 403 fail-closed before any read or date parsing). Returns a paged
   audit history `{ "entries": [...], "total": N, "offset": O, "limit": L }`, newest first. Each
-  entry carries `key`, `action` (`UPDATE`, `IMPORT` for applied import rows only, `ROLLBACK`, or `RESET`),
+  entry carries `key`, `action` (`UPDATE`, `IMPORT` for applied import rows only, `ROLLBACK`, `RESET`, or `CLEAR` for a pending-restart clear, #9704),
   `actor`, ISO-8601 `timestamp`, `sourceFile`, secret-masked `oldValueMasked` /
   `newValueMasked` (`********` or `<unset>` for secrets, never raw), `restartRequired`, and
   `backupFileName`. Optional filters: exact `key`, case-insensitive `actor`, `sourceFile`, and
@@ -1396,7 +1439,7 @@ REST (secrets masked in every response):
   clamped to `>= 0`; a non-positive `limit` defaults to 50 and values above 200 are clamped to
   200. Unknown keys simply match no rows (empty page, never 404). Durable records live in
   `rxconfig/Server/configuration-catalog-audit.jsonl` (newest 2,000 retained).
-- `GET /services/configcatalog/audit/export?format=csv|json&key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK|RESET>&since=<iso>&until=<iso>`
+- `GET /services/configcatalog/audit/export?format=csv|json&key=<key>&actor=<actor>&sourceFile=<file>&action=<UPDATE|IMPORT|ROLLBACK|RESET|CLEAR>&since=<iso>&until=<iso>`
   — **Admin only** (#9269; HTTP 403 fail-closed before any validation or read). Downloads every
   record matching the same filters as the audit list (no paging), newest first, with
   `Content-Disposition: attachment` and `Cache-Control: no-store`. `format=csv` (the default is

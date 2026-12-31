@@ -39,6 +39,8 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     exportConfigurationCatalogAudit: vi.fn(),
     exportRedactedConfigurationCatalog: vi.fn(),
     importConfigurationCatalog: vi.fn(),
+    listConfigurationCatalogPendingRestarts: vi.fn(),
+    clearConfigurationCatalogPendingRestarts: vi.fn(),
   };
 });
 
