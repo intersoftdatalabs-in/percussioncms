@@ -53,6 +53,10 @@ import {
   type SharedAssetDragPayload,
 } from "../contentBrowser/sharedAssetDrag";
 import type { TemplatePreviewRegionInput } from "../design/pageTemplateStylePreview";
+import {
+  clampRegionColumnSpan,
+  MAX_REGION_COLUMN_SPAN,
+} from "../design/pageTemplateLayoutModel";
 
 /** Attribute marking the page-level CSS override block in {@code code.head}. */
 export const PAGE_CSS_OVERRIDE_MARKER = "data-perc-page-css-override";
@@ -715,6 +719,186 @@ export function updatePageRegionCssClass(
   return regions.map((row) =>
     row.name === regionName ? { ...row, cssClass } : row,
   );
+}
+
+/**
+ * Region column spans on page regions (#9711, parent #8960): the page
+ * counterpart of the template editor's {@code hspan_1}..{@code hspan_12}
+ * controls (#9245). A page region carries its span as a whitespace-
+ * delimited {@code hspan_N} token inside its saved {@code cssClass}
+ * (the class the server renders on the region wrapper), so the helpers
+ * below mirror {@code pageTemplateLayoutModel}'s token semantics —
+ * first token wins, out-of-range tokens report "full width", updates
+ * rewrite only the span token and preserve every custom class — over
+ * the plain {@code cssClass} string instead of a startTag. Full width
+ * is the token-less state ({@code span === null} / the select's empty
+ * option); page regions have no inline-style channel, so removing the
+ * token is the whole full-width edit. Bounds clamp through the shared
+ * {@code clampRegionColumnSpan} so page and template spans can never
+ * disagree about the valid range.
+ */
+const PAGE_REGION_COLUMN_SPAN_TOKEN_RE = /^hspan_(\d+)$/;
+const PAGE_REGION_COLUMN_SPAN_TOKEN_IN_VALUE_RE = /(^|\s)hspan_\d+(?=\s|$)/;
+
+/**
+ * The region's current valid {@code hspan_N} column span from its
+ * {@code cssClass}, or {@code null} when no valid token is present
+ * (absent, or the first span-looking token is out of range such as
+ * {@code hspan_0}/{@code hspan_16} in legacy markup) — controls report
+ * those as full width, mirroring {@code regionColumnSpan}. A token
+ * embedded in a hyphenated custom class ({@code x-hspan_6}) is not a
+ * span and never matches.
+ */
+export function pageRegionColumnSpan(
+  region: PageRegionWire,
+): number | null {
+  for (const token of (region.cssClass ?? "").split(/\s+/)) {
+    const match = PAGE_REGION_COLUMN_SPAN_TOKEN_RE.exec(token);
+    if (!match) {
+      continue;
+    }
+    const value = Number.parseInt(match[1] ?? "", 10);
+    if (
+      !Number.isInteger(value) ||
+      value < 1 ||
+      value > MAX_REGION_COLUMN_SPAN
+    ) {
+      return null;
+    }
+    return value;
+  }
+  return null;
+}
+
+/**
+ * Return {@code cssClass} with its column-span token set to the clamped
+ * {@code span}: the first existing {@code hspan_N} token is replaced in
+ * place, otherwise the token is appended. Every other token (and the
+ * original spacing around the replaced token) survives untouched.
+ */
+export function withPageRegionColumnSpan(
+  cssClass: string,
+  span: number,
+): string {
+  const token = `hspan_${clampRegionColumnSpan(span)}`;
+  if (PAGE_REGION_COLUMN_SPAN_TOKEN_IN_VALUE_RE.test(cssClass)) {
+    return cssClass.replace(
+      PAGE_REGION_COLUMN_SPAN_TOKEN_IN_VALUE_RE,
+      (_match, prefix: string) => `${prefix}${token}`,
+    );
+  }
+  return cssClass.trimEnd() ? `${cssClass.trimEnd()} ${token}` : token;
+}
+
+/**
+ * Return {@code cssClass} in the token-less full-width state: every
+ * {@code hspan_N} token (valid or legacy out-of-range) is removed and
+ * every other class token preserved in order.
+ */
+export function withoutPageRegionColumnSpan(cssClass: string): string {
+  return cssClass
+    .split(/\s+/)
+    .filter((token) => token !== "")
+    .filter((token) => !PAGE_REGION_COLUMN_SPAN_TOKEN_RE.test(token))
+    .join(" ");
+}
+
+/**
+ * Set an unlocked region's column span (#9711): {@code span} (clamped
+ * to 1–12) writes/replaces its {@code hspan_N} token inside
+ * {@code cssClass}; {@code null} selects full width and removes the
+ * token. Locked regions, unknown regions, and no-change updates
+ * (same effective class) return the input unchanged (same reference),
+ * so a no-op span edit records no undo step — the result is an
+ * ordinary immutable regions edit flowing through the Layout
+ * override undo/redo history and the style-preview sketch like the
+ * {@code cssClass} inspector edit.
+ */
+export function updatePageRegionColumnSpan(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  span: number | null,
+): PageRegionWire[] {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return regions as PageRegionWire[];
+  }
+  const current = region.cssClass ?? "";
+  const next =
+    span == null
+      ? withoutPageRegionColumnSpan(current)
+      : withPageRegionColumnSpan(current, span);
+  if (next === current) {
+    return regions as PageRegionWire[];
+  }
+  return regions.map((row) =>
+    row.name === regionName ? { ...row, cssClass: next } : row,
+  );
+}
+
+/** Keyboard resize direction for a page region column span (#9711). */
+export type PageRegionColumnSpanResizeDelta = -1 | 1;
+
+/**
+ * Resize an unlocked region's column span by one column (#9711), the
+ * model behind the panel's {@code Alt+[/Alt+]} chord: a token-less
+ * region spans the full 12 columns, so growing it (or growing at 12 /
+ * shrinking at 1) is a no-op returning the input unchanged, while
+ * shrinking a token-less region writes {@code hspan_11}. A legacy
+ * out-of-range token reports full width, so its first shrink replaces
+ * it with a valid token; every custom class token is preserved.
+ */
+export function resizePageRegionColumnSpan(
+  regions: readonly PageRegionWire[],
+  regionName: string,
+  delta: PageRegionColumnSpanResizeDelta,
+): PageRegionWire[] {
+  const region = regions.find((row) => row.name === regionName);
+  if (region == null || isPageRegionLocked(region)) {
+    return regions as PageRegionWire[];
+  }
+  const currentSpan = pageRegionColumnSpan(region);
+  const baseSpan = currentSpan ?? MAX_REGION_COLUMN_SPAN;
+  const nextSpan = clampRegionColumnSpan(baseSpan + delta);
+  if (currentSpan === nextSpan) {
+    return regions as PageRegionWire[];
+  }
+  if (currentSpan === null && nextSpan === MAX_REGION_COLUMN_SPAN) {
+    return regions as PageRegionWire[];
+  }
+  return updatePageRegionColumnSpan(regions, regionName, nextSpan);
+}
+
+/** Structural view of a keyboard event for span-resize classification (#9711). */
+export interface PageRegionColumnSpanKeyboardEvent {
+  readonly key: string;
+  readonly altKey?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+}
+
+/**
+ * Classify a keyboard event as a page-region column-span resize
+ * (#9711): {@code Alt+[} shrinks and {@code Alt+]} grows by one column,
+ * mirroring the template editor's bracket chords. Requires Alt held
+ * and neither Ctrl nor Cmd (those chords keep their browser/OS
+ * meanings). Callers apply their own focus guards (the panel only
+ * resizes from the focused region surface itself, never while typing
+ * in a field).
+ */
+export function pageRegionColumnSpanResizeDelta(
+  event: PageRegionColumnSpanKeyboardEvent,
+): PageRegionColumnSpanResizeDelta | null {
+  if (!event.altKey || event.ctrlKey || event.metaKey) {
+    return null;
+  }
+  if (event.key === "[") {
+    return -1;
+  }
+  if (event.key === "]") {
+    return 1;
+  }
+  return null;
 }
 
 /** Append a blank property row to one widget property list (#9488). */

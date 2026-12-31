@@ -1303,6 +1303,112 @@ describe("PageRegionOverridesPanel (#9198 direct tests)", () => {
     ).toContain("tpl-head");
   });
 
+  it("renders the Column span select for unlocked regions only when wired, preserving custom classes (#9711)", () => {
+    const onUpdateRegionColumnSpan = vi.fn();
+    const locked = { ...lockedRegion(), cssClass: "tpl-head hspan_3" };
+    const unlocked = { ...unlockedRegion(), cssClass: "landing hspan_4 hero" };
+    renderPanel({
+      regions: [locked, unlocked],
+      dirty: true,
+      onUpdateRegionColumnSpan,
+    });
+
+    expect(
+      screen.getByTestId("assembly-page-regions-column-span-hint").textContent,
+    ).toContain("Alt+[ / Alt+]");
+
+    const select = screen.getByTestId(
+      "assembly-region-column-span-Main",
+    ) as HTMLSelectElement;
+    expect(select.value).toBe("4");
+    expect(select.disabled).toBe(false);
+    expect(select.getAttribute("aria-label")).toContain("Column span for region Main");
+
+    fireEvent.change(select, { target: { value: "8" } });
+    expect(onUpdateRegionColumnSpan).toHaveBeenCalledWith("Main", 8);
+    fireEvent.change(select, { target: { value: "" } });
+    expect(onUpdateRegionColumnSpan).toHaveBeenLastCalledWith("Main", null);
+
+    // Locked region: no select, span shown read-only, region not focusable.
+    expect(screen.queryByTestId("assembly-region-column-span-Header")).toBeNull();
+    expect(
+      screen.getByTestId("assembly-region-column-span-Header-readonly").textContent,
+    ).toContain("3 of 12 columns");
+    expect(
+      screen.getByTestId("assembly-region-Header").getAttribute("tabindex"),
+    ).toBeNull();
+    expect(
+      screen.getByTestId("assembly-region-Main").getAttribute("tabindex"),
+    ).toBe("0");
+    expect(
+      screen.getByTestId("assembly-region-Main").getAttribute("aria-keyshortcuts"),
+    ).toBe("Alt+[ Alt+]");
+  });
+
+  it("renders no Column span controls until the host wires onUpdateRegionColumnSpan (#9711)", () => {
+    renderPanel();
+    expect(screen.queryByTestId("assembly-region-column-span-Main")).toBeNull();
+    expect(screen.queryByTestId("assembly-page-regions-column-span-hint")).toBeNull();
+    expect(
+      screen.getByTestId("assembly-region-Main").getAttribute("tabindex"),
+    ).toBeNull();
+  });
+
+  it("token-less regions report Full width in the select and resize by keyboard within 1-12 (#9711)", () => {
+    const onUpdateRegionColumnSpan = vi.fn();
+    const unlocked = { ...unlockedRegion(), cssClass: "landing" };
+    renderPanel({
+      regions: [unlocked],
+      dirty: true,
+      onUpdateRegionColumnSpan,
+    });
+    const select = screen.getByTestId(
+      "assembly-region-column-span-Main",
+    ) as HTMLSelectElement;
+    expect(select.value).toBe("");
+
+    const regionEl = screen.getByTestId("assembly-region-Main");
+    // Token-less grow is a no-op; shrink writes the first token (11).
+    fireEvent.keyDown(regionEl, { key: "]", altKey: true });
+    expect(onUpdateRegionColumnSpan).not.toHaveBeenCalled();
+    fireEvent.keyDown(regionEl, { key: "[", altKey: true });
+    expect(onUpdateRegionColumnSpan).toHaveBeenCalledWith("Main", 11);
+    // No Alt modifier: no resize.
+    fireEvent.keyDown(regionEl, { key: "]" });
+    expect(onUpdateRegionColumnSpan).toHaveBeenCalledTimes(1);
+    // Chords from descendant controls never resize (typing guard parity).
+    fireEvent.keyDown(select, { key: "]", altKey: true });
+    expect(onUpdateRegionColumnSpan).toHaveBeenCalledTimes(1);
+  });
+
+  it("keyboard resize respects span bounds and the saving state (#9711)", () => {
+    const onUpdateRegionColumnSpan = vi.fn();
+    const atMax = { ...unlockedRegion(), cssClass: "hspan_12" };
+    renderPanel({
+      regions: [atMax],
+      dirty: true,
+      onUpdateRegionColumnSpan,
+    });
+    const regionEl = screen.getByTestId("assembly-region-Main");
+    fireEvent.keyDown(regionEl, { key: "]", altKey: true });
+    expect(onUpdateRegionColumnSpan).not.toHaveBeenCalled();
+    fireEvent.keyDown(regionEl, { key: "[", altKey: true });
+    expect(onUpdateRegionColumnSpan).toHaveBeenCalledWith("Main", 11);
+  });
+
+  it("disables the Column span select while saving (#9711)", () => {
+    renderPanel({
+      regions: [{ ...unlockedRegion(), cssClass: "hspan_2" }],
+      saving: true,
+      dirty: true,
+      onUpdateRegionColumnSpan: vi.fn(),
+    });
+    const select = screen.getByTestId(
+      "assembly-region-column-span-Main",
+    ) as HTMLSelectElement;
+    expect(select.disabled).toBe(true);
+  });
+
   it("validation on touched inspector widgets blocks Save until fixed (#9488)", () => {
     const handlers = inspectorHandlers();
     const region = unlockedRegion();
