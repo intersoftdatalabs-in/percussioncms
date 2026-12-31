@@ -231,7 +231,9 @@ test.describe("Explorer search submit on product route (#3617 / #3102)", () => {
     // Checkbox multi-select syncs with shell selection state and
     // announces the count in the polite live region.
     const checkbox = page
-      .locator('[data-testid^="search-panel-select-"]')
+      .locator(
+        'input[data-testid^="search-panel-select-"]:not([data-testid="search-panel-select-all"])',
+      )
       .first();
     await expect(checkbox).toBeVisible();
     await checkbox.check();

@@ -394,6 +394,13 @@ import {
 } from "./styles";
 import { viewKey, viewLabel } from "./viewCatalog";
 import {
+  normalizeResultPageSize,
+  normalizeResultSortColumn,
+  normalizeResultSortDirection,
+  type ResultSortDirection,
+  type ResultSortState,
+} from "./resultSortControls";
+import {
   VIEW_RESULTS_PAGE_SIZE,
   ViewResultsPanel,
   type ViewRunStatus,
@@ -900,6 +907,14 @@ function ContentExplorerShellInner({
   const [error, setError] = useState<string | null>(null);
   const [viewRun, setViewRun] = useState<ViewRunStatus | null>(null);
   const [selectedViewKey, setSelectedViewKey] = useState<string | null>(null);
+  // View result sort / page-size controls (#9713, parent #4530). Blank
+  // sort column keeps the natural execute order and omits sort params.
+  const [viewSortColumn, setViewSortColumn] = useState<string>("");
+  const [viewSortOrder, setViewSortOrder] =
+    useState<ResultSortDirection>("asc");
+  const [viewPageSize, setViewPageSize] = useState<number>(
+    VIEW_RESULTS_PAGE_SIZE,
+  );
   const viewPageRef = useRef<{
     key: string;
     startIndex: number;
@@ -3226,13 +3241,38 @@ function ContentExplorerShellInner({
   }, []);
 
   const runSelectedView = useCallback(
-    async (view: ViewDef, startIndex = 1) => {
+    async (
+      view: ViewDef,
+      startIndex = 1,
+      overrides?: {
+        sortColumn?: string;
+        sortOrder?: ResultSortDirection;
+        pageSize?: number;
+      },
+    ) => {
       const key = viewKey(view);
       const label = viewLabel(view);
       if (!key) {
         return;
       }
       const pageStart = startIndex >= 1 ? startIndex : 1;
+      const sortColumn =
+        overrides?.sortColumn !== undefined
+          ? normalizeResultSortColumn(overrides.sortColumn)
+          : viewSortColumn;
+      const sortOrder = overrides?.sortOrder ?? viewSortOrder;
+      const pageSize = normalizeResultPageSize(
+        overrides?.pageSize,
+        viewPageSize,
+      );
+      const request: ViewExecuteRequest = {
+        startIndex: pageStart,
+        maxResults: pageSize,
+      };
+      if (sortColumn) {
+        request.sortColumn = sortColumn;
+        request.sortOrder = sortOrder;
+      }
       const pagingSame = viewPageRef.current?.key === key;
       if (!pagingSame) {
         viewPageRef.current = null;
@@ -3240,10 +3280,7 @@ function ContentExplorerShellInner({
       setSelectedViewKey(key);
       setViewRun({ kind: "loading", label });
       try {
-        const results = await executeView(key, {
-          startIndex: pageStart,
-          maxResults: VIEW_RESULTS_PAGE_SIZE,
-        });
+        const results = await executeView(key, request);
         const applied =
           typeof results.startIndex === "number" && results.startIndex >= 1
             ? results.startIndex
@@ -3270,7 +3307,7 @@ function ContentExplorerShellInner({
         });
       }
     },
-    [executeView],
+    [executeView, viewSortColumn, viewSortOrder, viewPageSize],
   );
 
   const handleRetryView = useCallback(() => {
@@ -3299,6 +3336,55 @@ function ContentExplorerShellInner({
       );
     },
     [viewRun, selectedViewKey, runSelectedView],
+  );
+
+  /**
+   * Sort change on the active view (#9713): store the new sort, reset to
+   * page 1, and re-issue the view execute so the whole result set sorts.
+   */
+  const handleViewSortChange = useCallback(
+    (next: ResultSortState) => {
+      const column = normalizeResultSortColumn(next.sortColumn);
+      const order = normalizeResultSortDirection(next.sortOrder);
+      setViewSortColumn(column);
+      setViewSortOrder(order);
+      if (viewRun == null || !selectedViewKey || viewRun.kind === "loading") {
+        return;
+      }
+      void runSelectedView(
+        { name: selectedViewKey, label: viewRun.label },
+        1,
+        { sortColumn: column, sortOrder: order, pageSize: viewPageSize },
+      );
+    },
+    [viewRun, selectedViewKey, viewPageSize, runSelectedView],
+  );
+
+  /**
+   * Page-size change on the active view (#9713): store the new size,
+   * reset to page 1, and re-issue the view execute with that maxResults.
+   */
+  const handleViewPageSizeChange = useCallback(
+    (nextPageSize: number) => {
+      const size = normalizeResultPageSize(
+        nextPageSize,
+        VIEW_RESULTS_PAGE_SIZE,
+      );
+      setViewPageSize(size);
+      if (viewRun == null || !selectedViewKey || viewRun.kind === "loading") {
+        return;
+      }
+      void runSelectedView(
+        { name: selectedViewKey, label: viewRun.label },
+        1,
+        {
+          sortColumn: viewSortColumn,
+          sortOrder: viewSortOrder,
+          pageSize: size,
+        },
+      );
+    },
+    [viewRun, selectedViewKey, viewSortColumn, viewSortOrder, runSelectedView],
   );
 
   const siteNameForCopy = useMemo(
@@ -5430,19 +5516,24 @@ function ContentExplorerShellInner({
           onSelectItem={handleSelectItem}
           onToggleSelectItem={handleToggleSelectItem}
           onItemContextMenu={handleItemContextMenu}
+          sortColumn={viewSortColumn}
+          sortOrder={viewSortOrder}
+          pageSize={viewPageSize}
+          onSortChange={handleViewSortChange}
+          onPageSizeChange={handleViewPageSizeChange}
           onNextPage={() => {
             const start =
               viewRun.kind === "ready" || viewRun.kind === "error"
                 ? (viewRun.startIndex ?? 1)
                 : 1;
-            handleViewPage(start + VIEW_RESULTS_PAGE_SIZE);
+            handleViewPage(start + viewPageSize);
           }}
           onPreviousPage={() => {
             const start =
               viewRun.kind === "ready" || viewRun.kind === "error"
                 ? (viewRun.startIndex ?? 1)
                 : 1;
-            handleViewPage(Math.max(1, start - VIEW_RESULTS_PAGE_SIZE));
+            handleViewPage(Math.max(1, start - viewPageSize));
           }}
         />
       ) : (
