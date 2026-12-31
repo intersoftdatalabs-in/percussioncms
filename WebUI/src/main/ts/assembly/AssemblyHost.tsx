@@ -287,10 +287,12 @@ import { EDITOR_MSG } from "../editor/messages";
 import {
   changePageTemplate,
   pageTemplateIdFromFields,
+  withPageTemplateField,
 } from "../editor/editorPageTemplate";
 import {
   isExplorerPageType,
   loadPageTemplates,
+  siteNameFromFolderPath,
   type PageTemplateChoice,
 } from "../editor/pageTemplates";
 import {
@@ -7947,7 +7949,20 @@ export function AssemblyHost({
     try {
       let folder =
         pageOverrideContextRef.current?.page.folderPath?.trim() ?? "";
-      if (!folder) {
+      // Codex P2 round 6 (#9661): the override payload's folderPath is
+      // site-relative (no Sites/<site> segment), which the catalog
+      // loader's site fallback cannot parse. Reconstruct the
+      // site-qualified CMS path (a logical folder path, never an OS
+      // join) from the payload siteName; only fall back to the item
+      // location lookup when that is impossible too.
+      if (!siteNameFromFolderPath(folder)) {
+        const siteName =
+          pageOverrideContextRef.current?.page.siteName?.trim() ?? "";
+        if (siteName) {
+          folder = `//Sites/${siteName}${folder.startsWith("/") ? folder : `/${folder}`}`;
+        }
+      }
+      if (!folder || !siteNameFromFolderPath(folder)) {
         try {
           folder = (await loadItemLocation(itemId)).path ?? "";
         } catch {
@@ -8177,6 +8192,17 @@ export function AssemblyHost({
           return;
         }
         refreshed = false;
+        // Codex P2 round 6 (#9661): the PUT already committed, so the
+        // local payload's templateid row is now stale. Patch it to
+        // the persisted target (the template write changes no other
+        // field) so a later field save can never submit the old
+        // template back and silently undo the switch; a stale
+        // revision still 409s honestly server-side.
+        setFieldPayload((prev) =>
+          prev == null
+            ? prev
+            : { ...prev, fields: withPageTemplateField(prev.fields, targetId) },
+        );
       }
       // Overrides leg: reload the page document under its own
       // generation so a late pre-switch read can never reinstall the

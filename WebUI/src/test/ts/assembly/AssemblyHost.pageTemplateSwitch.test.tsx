@@ -1048,6 +1048,92 @@ describe("AssemblyHost persisted page-template switching (#9661)", () => {
     expect(saveScheduleDates).not.toHaveBeenCalled();
   });
 
+  it("reconstructs a site-qualified folder for the template catalog (Codex P2 round 6)", async () => {
+    const loadPersistedPageTemplates = vi.fn().mockResolvedValue([
+      { id: "7", name: "Generic Page" },
+      { id: "9", name: "Landing Page" },
+    ]);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadPersistedPageTemplates }),
+    );
+    await awaitHost();
+    await openSwitchDialog();
+    // The override payload folderPath is site-relative ("/About/");
+    // the loader must receive a Sites/<site> path or its site
+    // fallback can never resolve templates.
+    expect(loadPersistedPageTemplates).toHaveBeenCalledWith(
+      expect.stringContaining("Sites/SiteA"),
+      "percPage",
+    );
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-cancel"),
+    );
+  });
+
+  it("cannot revert the switch via a later field save when the fields reload fails (Codex P2 round 6)", async () => {
+    let loadCount = 0;
+    const loadFields = vi.fn(async (id: string) => {
+      loadCount += 1;
+      if (loadCount > 1) {
+        throw new Error("fields boom");
+      }
+      return { ...pageFields, contentId: id };
+    });
+    const saveFields = vi.fn(
+      async (_id: string, payload: ItemEditorFields) => ({
+        ...payload,
+        revision: 4,
+      }),
+    );
+    const changePersistedPageTemplate = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadFields, saveFields, changePersistedPageTemplate }),
+    );
+    await awaitHost();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-overlay-field-displaytitle"),
+      ).toBeTruthy();
+    });
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/could not be refreshed/);
+    });
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("assembly-page-template-switch-dialog"),
+      ).toBeNull();
+    });
+
+    // A later Content save submits the payload as patched locally:
+    // its templateid must be the persisted target, never the stale 7.
+    fireEvent.change(screen.getByTestId("assembly-overlay-field-displaytitle"), {
+      target: { value: "Changed title" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-field-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalledTimes(1);
+    });
+    const savedPayload = saveFields.mock.calls[0]?.[1] as ItemEditorFields;
+    expect(
+      savedPayload.fields.find((field) => field.name === "templateid")?.value,
+    ).toBe("9");
+  });
+
   it("drops a late switch completion after navigating to another item", async () => {
     let releaseChange: ((value: void) => void) | null = null;
     const changeGate = new Promise<void>((resolve) => {
