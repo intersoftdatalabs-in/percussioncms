@@ -26,7 +26,9 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -58,12 +60,29 @@ final class ScimDeactivationStore {
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
+  /** Monitors shared by every store instance whose supplier resolves the same registry file. */
+  private static final Map<String, Object> REGISTRY_LOCKS = new ConcurrentHashMap<>();
+
+  private static final Object NULL_PATH_LOCK = new Object();
+
   private final Supplier<Path> registryFile;
-  private final Object registryLock = new Object();
 
   ScimDeactivationStore(Supplier<Path> registryFile) {
     this.registryFile =
         registryFile != null ? registryFile : ScimDeactivationStore::defaultRegistryFile;
+  }
+
+  /**
+   * Monitor shared by all store instances whose supplier resolves the same registry file, so the
+   * admin adaptor and provisioning adaptor cannot lose each other's read-modify-write updates
+   * (#9660 Codex review).
+   */
+  private static Object lockFor(Path file) {
+    if (file == null) {
+      return NULL_PATH_LOCK;
+    }
+    String key = file.toAbsolutePath().normalize().toString();
+    return REGISTRY_LOCKS.computeIfAbsent(key, ignored -> new Object());
   }
 
   static ScimDeactivationStore production() {
@@ -77,7 +96,7 @@ final class ScimDeactivationStore {
 
   /** Lowercased, trimmed deactivated user names; missing or unreadable registry reads as empty. */
   Set<String> deactivatedUserNames() {
-    synchronized (registryLock) {
+    synchronized (lockFor(registryFile.get())) {
       return readNames();
     }
   }
@@ -92,7 +111,7 @@ final class ScimDeactivationStore {
     if (key == null) {
       return;
     }
-    synchronized (registryLock) {
+    synchronized (lockFor(registryFile.get())) {
       Set<String> names = readNamesStrict();
       if (names.add(key)) {
         writeNames(names);
@@ -111,7 +130,7 @@ final class ScimDeactivationStore {
     if (key == null) {
       return false;
     }
-    synchronized (registryLock) {
+    synchronized (lockFor(registryFile.get())) {
       Set<String> names = readNamesStrict();
       if (names.remove(key)) {
         writeNames(names);

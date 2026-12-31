@@ -27,6 +27,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -104,5 +109,48 @@ class ScimDeactivationStoreTest {
     assertEquals("alice", ScimDeactivationStore.normalizeName("  Alice "));
     assertNull(ScimDeactivationStore.normalizeName(null));
     assertNull(ScimDeactivationStore.normalizeName("   "));
+  }
+
+  @Test
+  void concurrentMutationsAcrossStoreInstancesShareThePathLock() throws Exception {
+    // The admin adaptor and provisioning adaptor each own a store instance for the same registry
+    // file; without a path-shared monitor their read-modify-write cycles lose entries (#9660).
+    ScimDeactivationStore admin = store();
+    ScimDeactivationStore provisioning = store();
+    int perSide = 40;
+    CountDownLatch start = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> adminMarks =
+          pool.submit(
+              () -> {
+                start.await();
+                for (int i = 0; i < perSide; i++) {
+                  admin.markDeactivated("admin-" + i);
+                }
+                return null;
+              });
+      Future<?> provisioningMarks =
+          pool.submit(
+              () -> {
+                start.await();
+                for (int i = 0; i < perSide; i++) {
+                  provisioning.markDeactivated("idp-" + i);
+                }
+                return null;
+              });
+      start.countDown();
+      adminMarks.get(30, TimeUnit.SECONDS);
+      provisioningMarks.get(30, TimeUnit.SECONDS);
+    } finally {
+      pool.shutdownNow();
+    }
+
+    Set<String> names = store().deactivatedUserNames();
+    assertEquals(perSide * 2, names.size(), "concurrent stores must not lose deactivations");
+    for (int i = 0; i < perSide; i++) {
+      assertTrue(names.contains("admin-" + i), "missing admin-" + i);
+      assertTrue(names.contains("idp-" + i), "missing idp-" + i);
+    }
   }
 }
