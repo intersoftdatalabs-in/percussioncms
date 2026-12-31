@@ -1518,6 +1518,101 @@ export function removeRichLink(target: HTMLElement): boolean {
   return true;
 }
 
+/** The offered format tag for a block element, or null when not offered. */
+function formatBlockTagOf(el: Element | null): RichBlockTag | null {
+  if (el == null || !ALLOWED_BLOCK_FORMATS.has(el.tagName)) {
+    return null;
+  }
+  return el.tagName as RichBlockTag;
+}
+
+/** First offered format block in the region; Paragraph when none. */
+function firstFormatBlockTag(target: HTMLElement): RichBlockTag {
+  const first = affectedFormatBlocks(target, null)[0] ?? null;
+  return formatBlockTagOf(first) ?? "P";
+}
+
+/** True when the range meets any anchor in the region. */
+function selectionIntersectsLink(
+  target: HTMLElement,
+  range: Range,
+): boolean {
+  return [...target.querySelectorAll("a")].some((anchor) =>
+    rangeIntersectsNode(range, anchor),
+  );
+}
+
+/**
+ * True when walking from the host element up to (but not past) the region
+ * crosses a blockquote.
+ */
+function hostInsideBlockquote(
+  host: Element | null,
+  target: HTMLElement,
+): boolean {
+  let el = host;
+  while (el != null && el !== target) {
+    if (el.tagName === "BLOCKQUOTE") {
+      return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
+/** Block/link slice of the pressed-state snapshot. */
+interface SelectionBlockState {
+  blockFormat: RichBlockTag;
+  blockquote: boolean;
+  linked: boolean;
+}
+
+/**
+ * Block/link state for the current selection. Without a selection the
+ * region falls back to the first format block / any quote / any anchor.
+ * With a selection the caret's host element and nearest block decide. A
+ * non-offered heading (H1/H5/H6) or non-format block reports the default
+ * Paragraph until the author picks a format. When the caret is anchored
+ * AT the region element (selection collapsed there by a retag) the state
+ * reports whole-region signals instead, mirroring the no-selection
+ * fallback — the ancestor walks cannot see past the region anchor. A
+ * bare-text caret anchors at its text node instead and keeps the computed
+ * defaults (never whole-region, #9665 review).
+ */
+function selectionBlockState(
+  target: HTMLElement,
+  hasTag: (tag: string) => boolean,
+): SelectionBlockState {
+  const range = captureRichSelection(target);
+  if (range == null) {
+    return {
+      blockFormat: firstFormatBlockTag(target),
+      blockquote: hasTag("blockquote"),
+      linked: hasTag("a"),
+    };
+  }
+  const state: SelectionBlockState = {
+    blockFormat: "P",
+    blockquote: hostInsideBlockquote(
+      hostElementOf(range.startContainer),
+      target,
+    ),
+    linked: selectionIntersectsLink(target, range),
+  };
+  const nearest = nearestBlockAncestor(target, range.startContainer);
+  const nearestTag = formatBlockTagOf(nearest);
+  if (nearestTag != null) {
+    state.blockFormat = nearestTag;
+    return state;
+  }
+  if (nearest == null && range.startContainer === target) {
+    state.blockquote = hasTag("blockquote");
+    state.linked = hasTag("a");
+    state.blockFormat = firstFormatBlockTag(target);
+  }
+  return state;
+}
+
 /**
  * Pressed-state snapshot for toolbar buttons. Realm-safe tag checks.
  * Block/link state follows the selection caret when one lives in the
@@ -1526,63 +1621,15 @@ export function removeRichLink(target: HTMLElement): boolean {
  */
 export function richInlineState(target: HTMLElement): RichInlineState {
   const has = (tag: string): boolean => target.querySelector(tag) != null;
-  const range = captureRichSelection(target);
-  let blockFormat: RichBlockTag = "P";
-  let blockquote = has("blockquote");
-  let linked = has("a");
-  if (range != null) {
-    const host = hostElementOf(range.startContainer);
-    linked =
-      target.querySelectorAll("a").length > 0 &&
-      [...target.querySelectorAll("a")].some((anchor) =>
-        rangeIntersectsNode(range, anchor),
-      );
-    blockquote =
-      host != null &&
-      (() => {
-        let el: Element | null = host;
-        while (el != null && el !== target) {
-          if (el.tagName === "BLOCKQUOTE") {
-            return true;
-          }
-          el = el.parentElement;
-        }
-        return false;
-      })();
-    const nearest = nearestBlockAncestor(target, range.startContainer);
-    if (nearest != null && ALLOWED_BLOCK_FORMATS.has(nearest.tagName)) {
-      blockFormat = nearest.tagName as RichBlockTag;
-    } else if (nearest == null && range.startContainer === target) {
-      // Caret anchored AT the region element (selection collapsed there by
-      // a retag): report whole-region signals, mirroring the no-selection
-      // fallback below — the ancestor walks above cannot see past the
-      // region anchor. A bare-text caret anchors at its text node instead
-      // and keeps the computed defaults (never whole-region, #9665 review).
-      blockquote = has("blockquote");
-      linked = has("a");
-      const first = affectedFormatBlocks(target, null)[0];
-      if (first != null && ALLOWED_BLOCK_FORMATS.has(first.tagName)) {
-        blockFormat = first.tagName as RichBlockTag;
-      }
-    } else {
-      // A heading outside the offered set (H1/H5/H6) or a non-format block
-      // reports the default Paragraph until the author picks a format.
-      blockFormat = "P";
-    }
-  } else {
-    const first = affectedFormatBlocks(target, null)[0];
-    if (first != null && ALLOWED_BLOCK_FORMATS.has(first.tagName)) {
-      blockFormat = first.tagName as RichBlockTag;
-    }
-  }
+  const block = selectionBlockState(target, has);
   return {
     bold: has("strong") || has("b"),
     italic: has("em") || has("i"),
     underline: has("u"),
     bullet: has("ul"),
     numbered: has("ol"),
-    blockFormat,
-    blockquote,
-    linked,
+    blockFormat: block.blockFormat,
+    blockquote: block.blockquote,
+    linked: block.linked,
   };
 }
