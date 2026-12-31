@@ -6,7 +6,7 @@ Machine analysis found **0** finding(s), **0** blocking bug(s). LLM skipped (mac
 
 - Base: origin/main
 - Head: HEAD
-- Files: 19 analyzed
+- Files: 20 analyzed
 - Persona: erlang 0.1.1
 - Persona source: ~/.local/share/mkd/agents/erlang
 
@@ -25,14 +25,11 @@ _No issues._
 
 ### LLM review (agy / gemini-helium-low)
 
-No actionable regressions.
+no actionable regressions
 
-Reviewed `git diff origin/main...HEAD` (19 files, `+2076/-29` lines, commit `f306a8b085`) covering pending-restart cluster inspection and stale-entry clearing (#9704):
+Reviewed `git diff origin/main...HEAD` (commits `f306a8b085` and `e854c12f8a`, 21 files covering `ConfigurationCatalogAdaptor`, REST DTOs/resource, test stub, `WebUI/src/main/ts/api/configcatalog.ts`, `ConfigurationCatalogSection.tsx`, unit/Playwright tests, and `product-docs/8.2/admin/configuration-catalog.md`):
 
-- **Backend (`ConfigurationCatalogResource.java`, `ConfigurationCatalogAdaptor.java`, `IConfigurationCatalogAdaptor.java`, `ConfigurationCatalogAuditEntry.java`, new DTOs)**:
-  - `GET /pending-restart` enforces `requireReadAccess()`, applies `isVisibleToCaller(definition, admin)`, hides orphaned unknown keys from non-Admins, and returns metadata only.
-  - `POST /pending-restart/clear` calls `requireWriteAccess()` before payload inspection (fail-closed 403), validates mutually exclusive `keys`/`nodeId` selectors, persists atomically under `pendingRestartLock`, and writes metadata-only `CLEAR` audit entries only after sidecar persistence succeeds.
-  - `ACTION_CLEAR` is added consistently across audit filter/export docs and `TestConfigurationCatalogAdaptor.java`.
-- **Frontend (`configcatalog.ts`, `ConfigurationCatalogSection.tsx`)**:
-  - Defensive payload coercion helpers handle bare arrays and wrapped roots without throwing; POST body is root-wrapped for CXF/Jackson `UNWRAP_ROOT_VALUE`.
-  - `loadPendingCluster` uses a generation guard to drop stale responses; `requestClearPendingRestart` gates writes on `canEdit` and an in-app confirmation dialog wired into the existing Escape-dismissal guards.
+- **RBAC & metadata-only safety**: `pendingRestarts()` enforces `requireReadAccess()` and visibility filtering (hiding `ADMIN` keys and orphaned unknown keys from Designer-only callers); `clearPendingRestarts()` enforces `requireWriteAccess()` before inspecting the payload and never reads, writes, or audits configuration values.
+- **Validation & atomicity**: `parsePendingRestartClearRequest` requires exactly one selector (`keys` or `nodeId`), validates non-blank keys against `[A-Za-z0-9._-]+`, and deduplicates; `clearPendingRestarts` synchronizes on `pendingRestartLock` and calls `persistClearedPendingRestarts` (throwing before auditing on save failure) prior to writing `CLEAR` audit entries.
+- **Wire shape & UI**: `configcatalog.ts` handles both bare and CXF/Jackson-wrapped payloads including single-element list unwrapping (`e854c12f8a`), and `ConfigurationCatalogSection.tsx` guards stale responses with `pendingClusterLoadGen`, gates the Clear button on `canEdit`, and confirms via in-app dialog.
+- **Companions & tests**: Spring test stub (`TestConfigurationCatalogAdaptor`), backend unit tests (`ConfigurationCatalogPendingRestartClusterTest`, `ConfigurationCatalogResourceTest`), frontend unit tests, Playwright spec, and `product-docs/8.2/admin/configuration-catalog.md` are all present in the diff.
