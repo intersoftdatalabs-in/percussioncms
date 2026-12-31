@@ -26,6 +26,8 @@ import static org.mockito.Mockito.when;
 import com.percussion.design.objectstore.PSLocator;
 import com.percussion.server.cache.PSCacheStatisticsSnapshot;
 import com.percussion.services.catalog.PSTypeEnum;
+import com.percussion.services.filter.IPSFilterService;
+import com.percussion.services.filter.impl.PSFilterManager;
 import com.percussion.services.guidmgr.IPSGuidManager;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.services.guidmgr.data.PSLegacyGuid;
@@ -354,6 +356,18 @@ public class PSHermeticH2SpringTestConfig {
   @Bean(name = "sys_uiService")
   public IPSUiService uiService() {
     return new PSUiService();
+  }
+
+  /**
+   * Real {@link PSFilterManager} bean wired to the hermetic entity manager and Spring transactions
+   * (the production bean id {@code sys_filtermanager}); restores the archived filter-service CRUD
+   * coverage (#9760).
+   *
+   * @return transactional filter service bean
+   */
+  @Bean(name = "sys_filtermanager")
+  public IPSFilterService filterManager() {
+    return new PSFilterManager();
   }
 
   /**
