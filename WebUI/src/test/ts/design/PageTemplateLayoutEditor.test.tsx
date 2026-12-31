@@ -1930,6 +1930,13 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
     ).toBe("perc-alt");
     expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+    // Wait out the metadata-refresh reconciliation (save gate lifts).
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
 
     fireEvent.click(screen.getByTestId("design-layout-save"));
     await waitFor(() => {
@@ -1945,6 +1952,188 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     // otherwise the stale preserved-head would silently revert it.
     expect(savedLayout.sourceXml).toContain(headMarker);
     expect(savedLayout.sourceXml).not.toContain("preserved-head");
+  });
+
+  it("preserves edits made while a metadata refresh is in flight (#9663 round 2)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-head")).toBeTruthy();
+    });
+    const headMarker = "qa-9663-deferred-head";
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: headMarker },
+    });
+    // Defer the reconciliation reload so the user can return to the
+    // editor and keep editing before it completes (Codex round 2 P1).
+    let resolveRefresh: (() => void) | null = null;
+    loadPageTemplateLayout.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = () =>
+            resolve(
+              layoutApi.parsePageTemplateXml(
+                SAMPLE_TEMPLATE_XML.replace("preserved-head", headMarker),
+              ),
+            );
+        }),
+    );
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await waitFor(() => {
+      expect(savePageTemplateHtmlMetadata).toHaveBeenCalled();
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    // Save stays disabled while reconciliation is pending, even dirty.
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    resolveRefresh?.();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    // The in-flight edit survived the merge (functional update).
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const savedLayout = savePageTemplateLayout.mock.calls[0]?.[0] as {
+      theme: string;
+      sourceXml: string;
+    };
+    expect(savedLayout.theme).toBe("perc-alt");
+    expect(savedLayout.sourceXml).toContain(headMarker);
+  });
+
+  it("blocks layout save when metadata refresh fails and recovers on retry (#9663 round 2)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-head")).toBeTruthy();
+    });
+    const headMarker = "qa-9663-retry-head";
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: headMarker },
+    });
+    // The reconciliation reload after this save fails once.
+    loadPageTemplateLayout.mockRejectedValueOnce(new Error("boom"));
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await waitFor(() => {
+      expect(savePageTemplateHtmlMetadata).toHaveBeenCalled();
+    });
+    loadPageTemplateLayout.mockImplementation(async () =>
+      layoutApi.parsePageTemplateXml(
+        SAMPLE_TEMPLATE_XML.replace("preserved-head", headMarker),
+      ),
+    );
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-metadata-refresh-error"),
+      ).toBeTruthy();
+    });
+    // Fail-closed: neither save nor export may serialize stale XML.
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("design-layout-export") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(savePageTemplateLayout).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-refresh-retry"));
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("design-layout-metadata-refresh-error"),
+      ).toBeNull();
+      expect(
+        (screen.getByTestId("design-layout-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const savedLayout = savePageTemplateLayout.mock.calls[0]?.[0] as {
+      theme: string;
+      sourceXml: string;
+    };
+    expect(savedLayout.theme).toBe("perc-alt");
+    expect(savedLayout.sourceXml).toContain(headMarker);
+  });
+
+  it("suspends editor shortcuts while metadata/sites foreground is open (#9663 round 2)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+
+    // Metadata foreground: Ctrl+Z on its (non-editable) Back button
+    // must not undo the background editor.
+    fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-panel")).toBeTruthy();
+    });
+    (
+      screen.getByTestId("design-layout-metadata-back") as HTMLElement
+    ).focus();
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+    });
+
+    // Sites foreground: same suspension behind the dialog.
+    fireEvent.click(screen.getByTestId("design-layout-editor-sites"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-sites-dialog")).toBeTruthy();
+    });
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+    fireEvent.click(screen.getByTestId("design-layout-sites-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-sites-dialog")).toBeNull();
+    });
+
+    // Foreground closed: shortcuts are live again and undo applies.
+    fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement)
+          .value,
+      ).toBe("perc-default");
+    });
   });
 
   it("preserves unsaved layout edits across editor-to-sites assignment (#9663)", async () => {

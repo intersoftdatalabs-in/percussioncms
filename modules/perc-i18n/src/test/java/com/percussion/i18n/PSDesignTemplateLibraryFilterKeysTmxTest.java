@@ -42,7 +42,8 @@ import org.xml.sax.InputSource;
  * <p>{@code design/messages.ts} adds the {@code perc.ui.design.modern@} search/filter keys
  * (the All/Custom options reuse the existing {@code All templates} / {@code Custom} keys, and
  * the filter label reuses {@code Template type}). This test pins the catalog side for the
- * three new keys: each has exactly one {@code <tu>} whose {@code en-us} segment matches the
+ * five new keys (the three library-filter strings plus the round-2 metadata-refresh retry
+ * pair): each has exactly one {@code <tu>} whose {@code en-us} segment matches the
  * TypeScript fallback text. The 21-locale ship matrix for every design key is pinned by
  * {@code PSDesignMessagesTmxParityTest}.</p>
  */
@@ -53,7 +54,10 @@ public class PSDesignTemplateLibraryFilterKeysTmxTest {
       List.of(
           "perc.ui.design.modern@Search page templates",
           "perc.ui.design.modern@Read-only base",
-          "perc.ui.design.modern@No page templates match your search and filter.");
+          "perc.ui.design.modern@No page templates match your search and filter.",
+          "perc.ui.design.modern@Retry",
+          "perc.ui.design.modern@Could not refresh the saved HTML metadata. Retry before saving"
+              + " the layout.");
 
   @Test
   public void templateLibraryFilterKeys_areRegisteredWithEnglish() throws Exception {

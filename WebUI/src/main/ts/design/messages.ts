@@ -254,6 +254,10 @@ const KEYS = {
   LAYOUT_FILTER_READONLY_BASE: "perc.ui.design.modern@Read-only base",
   LAYOUT_FILTER_EMPTY:
     "perc.ui.design.modern@No page templates match your search and filter.",
+  /** Metadata-refresh failure guard (#9663 Codex round 2). */
+  LAYOUT_METADATA_REFRESH_ERROR:
+    "perc.ui.design.modern@Could not refresh the saved HTML metadata. Retry before saving the layout.",
+  LAYOUT_METADATA_REFRESH_RETRY: "perc.ui.design.modern@Retry",
   LAYOUT_COL_READONLY: "perc.ui.design.modern@Read-only",
   LAYOUT_OPEN: "perc.ui.design.modern@Edit layout",
   LAYOUT_OPEN_ARIA:

@@ -314,6 +314,7 @@ export function PageTemplateLayoutPanel({
             onOpenMetadata={() => setMetadataId(selectedId)}
             onOpenSites={selectedItem ? openSitesForSelected : undefined}
             metadataRefreshKey={editorMetadataRefreshKey}
+            inactive={metadataId != null || sitesTarget != null}
           />
         </div>
         {metadataId ? (
