@@ -532,10 +532,13 @@ class ScimConfigStore {
   }
 
   /**
-   * Single-load request authentication (#9708): reads the registry exactly once, requires
-   * provisioning to be enabled with at least one configured token, resolves the matching token,
-   * and persists the throttled {@code lastUsedAt} bookkeeping under the same per-file lock. A
-   * last-used write failure is logged at debug and never fails the authenticated request.
+   * Single-snapshot request authentication (#9708): resolves the matching token against one
+   * loaded registry snapshot, requires provisioning to be enabled with at least one configured
+   * token, and persists the throttled {@code lastUsedAt} bookkeeping. File-backed registries
+   * persist under the shared per-file lock; DB-backed registries (#9772) persist through {@link
+   * #markUsedDb} optimistic-locking semantics so the update reaches the shared database and is
+   * visible on every cluster node (never a node-local JSON file). A last-used write failure is
+   * logged at debug and never fails the authenticated request.
    *
    * @return the matched token, or {@code null} when provisioning is disabled/unconfigured or no
    *     token matches
@@ -543,6 +546,9 @@ class ScimConfigStore {
   Token authenticateForRequest(String plaintextToken, Instant now) {
     if (plaintextToken == null || plaintextToken.isBlank() || now == null) {
       return null;
+    }
+    if (dbStore != null) {
+      return authenticateForRequestDb(plaintextToken, now);
     }
     Path file = registryFile.get();
     synchronized (lockFor(file)) {
@@ -564,6 +570,32 @@ class ScimConfigStore {
       }
       return matched;
     }
+  }
+
+  /**
+   * DB-backed {@code authenticateForRequest}: the loaded snapshot alone decides authentication,
+   * and {@code withLastUsed} on that snapshot is the throttle pre-check, so the common
+   * (throttled) request performs no write. When a write is due, {@link #markUsedDb} re-reads the
+   * token by id under optimistic locking (a concurrent revocation on another node is never
+   * resurrected) and persists {@code lastUsedAt} to the shared database.
+   */
+  private Token authenticateForRequestDb(String plaintextToken, Instant now) {
+    Config config = load();
+    if (!config.enabled() || config.tokens().isEmpty()) {
+      return null;
+    }
+    Token matched = authenticate(config, plaintextToken, now);
+    if (matched == null) {
+      return null;
+    }
+    if (withLastUsed(config, matched.id(), now) != null) {
+      try {
+        markUsedDb(matched.id(), now);
+      } catch (RuntimeException e) {
+        log.debug("Unable to record SCIM token last-used timestamp: {}", e.getMessage());
+      }
+    }
+    return matched;
   }
 
   /**

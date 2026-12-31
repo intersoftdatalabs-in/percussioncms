@@ -1610,8 +1610,10 @@ bearer token, and `auth.scim.rateLimit.bulkPerTokenPerMinute` applies a stricter
 to `POST /services/scim/v2/Bulk` requests. When a budget is exhausted the request returns HTTP
 `429 Too Many Requests` with the RFC 7644 SCIM error body
 (`urn:ietf:params:scim:schemas:core:2.0:Error`, `status: "429"`) and a `Retry-After` response
-header (seconds, 60) telling the IdP when to retry. SCIM authentication loads the token registry
-once per request, so throttling also reduces registry I/O under flood or fast sync loops.
+header (seconds, 60) telling the IdP when to retry. SCIM authentication resolves tokens against a
+single loaded registry snapshot per request and persists the throttled `lastUsedAt` bookkeeping
+through the same backend (database in clustered deployments, JSON registry otherwise), so
+throttling also reduces registry I/O under flood or fast sync loops.
 
 **Deprovisioning.** Setting `active=false` (PUT/PATCH) records the user as deactivated in the
 shared `PSX_SCIM_DEACTIVATED_USER` database table (previously
