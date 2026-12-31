@@ -1249,7 +1249,11 @@ export const PATHS = {
   authAdminUserTrustedDevice(userName: string, deviceId: string) {
     return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/trusted-devices/${encodeURIComponent(deviceId)}`;
   },
-  /** Admin per-user account security policy and MFA enforcement cohort (#9400). */
+  /**
+   * Admin per-user account security policy &amp; MFA enforcement cohort (#9400).
+   * {@code GET/PUT /services/auth/admin/users/{userName}/policy}. AuthZ: Admin role only;
+   * PUT also requires recent Admin step-up MFA (428) and rejects self/system-service targets.
+   */
   authAdminUserPolicy(userName: string) {
     return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/policy`;
   },

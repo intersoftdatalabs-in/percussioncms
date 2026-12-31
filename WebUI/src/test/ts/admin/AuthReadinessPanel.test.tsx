@@ -958,6 +958,12 @@ describe("AuthReadinessPanel", () => {
     const cohortInput = screen.getByTestId("auth-policy-cohort") as HTMLInputElement;
     expect(policySelect.value).toBe("INTERACTIVE_MFA_REQUIRED");
     expect(cohortInput.value).toBe("pilot");
+    // PR #9758: current effective policy/cohort line + cohort placeholder.
+    expect(screen.getByTestId("auth-policy-current").textContent).toContain(
+      "INTERACTIVE_MFA_REQUIRED",
+    );
+    expect(screen.getByTestId("auth-policy-current").textContent).toContain("pilot");
+    expect(cohortInput.placeholder).toBe("Leave blank for no cohort");
 
     fireEvent.change(policySelect, { target: { value: "SSO_EXTERNAL_MFA" } });
     fireEvent.change(cohortInput, { target: { value: "vip-team" } });
@@ -1280,6 +1286,138 @@ describe("AuthReadinessPanel", () => {
     ).toBe("SSO_EXTERNAL_MFA");
   });
 
+
+  it("discards a late policy-save response after inspecting another user (#9400 review, PR #9758)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const aliceFactors = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "ENROLLED",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 8,
+    };
+    const bobFactors = { ...aliceFactors, userName: "bob" };
+    vi.mocked(api.fetchAdminUserFactors)
+      .mockResolvedValueOnce(aliceFactors)
+      .mockResolvedValueOnce(bobFactors);
+    const alicePolicy = defaultPolicy();
+    const bobPolicy = defaultPolicy({ userName: "bob", mfaEnforcementCohort: "bob-cohort" });
+    vi.mocked(api.fetchAdminUserPolicy)
+      .mockResolvedValueOnce(alicePolicy)
+      .mockResolvedValueOnce(bobPolicy);
+
+    let resolveAliceSave: (v: AdminUserPolicy) => void = () => undefined;
+    let aliceSaveSettled = false;
+    vi.mocked(api.updateAdminUserPolicy).mockImplementationOnce(
+      () =>
+        new Promise<AdminUserPolicy>((resolve) => {
+          resolveAliceSave = (v) => {
+            aliceSaveSettled = true;
+            resolve(v);
+          };
+        }),
+    );
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-account-policy")).toBeDefined();
+    });
+
+    // Start Alice's save and leave it pending, then inspect Bob.
+    fireEvent.change(screen.getByTestId("auth-policy-account-policy"), {
+      target: { value: "SSO_EXTERNAL_MFA" },
+    });
+    fireEvent.click(screen.getByTestId("auth-policy-save"));
+    fireEvent.click(screen.getByTestId("auth-policy-save-confirm"));
+    expect(api.updateAdminUserPolicy).toHaveBeenCalledWith("alice", {
+      accountPolicy: "SSO_EXTERNAL_MFA",
+      mfaEnforcementCohort: null,
+    });
+
+    fireEvent.click(screen.getByTestId("auth-account-inspect-bob"));
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-current").textContent).toContain("bob-cohort");
+    });
+
+    // Alice's save completes late: it must not replace Bob's editor or show saved status.
+    resolveAliceSave(
+      defaultPolicy({ accountPolicy: "NON_INTERACTIVE_SERVICE", mfaEnforcementCohort: "alice-late" }),
+    );
+    await waitFor(() => {
+      expect(aliceSaveSettled).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("auth-policy-status")).toBeNull();
+    });
+    expect(screen.getByTestId("auth-policy-current").textContent).toContain("bob-cohort");
+    expect(screen.getByTestId("auth-policy-current").textContent).not.toContain("alice-late");
+    expect((screen.getByTestId("auth-policy-cohort") as HTMLInputElement).value).toBe(
+      "bob-cohort",
+    );
+  });
+
+  it("discards a stale factor response when a newer inspection supersedes it (#9400 review, PR #9758)", async () => {
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
+    const aliceFactors = {
+      userName: "alice",
+      providerType: "INTERNAL",
+      mfaEnrollmentState: "ENROLLED",
+      passkeys: [],
+      totpFactors: [],
+      trustedDevices: [],
+      trustedDeviceCount: 0,
+      recoveryCodesRemaining: 8,
+    };
+    const bobFactors = { ...aliceFactors, userName: "bob" };
+    const bobPolicy = defaultPolicy({ userName: "bob", mfaEnforcementCohort: "bob-cohort" });
+    // Alice's factor fetch is deferred; Bob's inspection (started second) wins.
+    let resolveAlice: (v: typeof aliceFactors) => void = () => undefined;
+    let aliceSettled = false;
+    vi.mocked(api.fetchAdminUserFactors)
+      .mockImplementationOnce(
+        () =>
+          new Promise<typeof aliceFactors>((resolve) => {
+            resolveAlice = (v) => {
+              aliceSettled = true;
+              resolve(v);
+            };
+          }),
+      )
+      .mockResolvedValueOnce(bobFactors);
+    vi.mocked(api.fetchAdminUserPolicy).mockResolvedValue(bobPolicy);
+
+    render(<AuthReadinessPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-account-inspect-alice")).toBeDefined();
+    });
+    fireEvent.click(screen.getByTestId("auth-account-inspect-alice"));
+    fireEvent.click(screen.getByTestId("auth-account-inspect-bob"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-current").textContent).toContain("bob-cohort");
+    });
+
+    // Alice's slower factor response arrives last: heading, target, and policy stay Bob's.
+    resolveAlice(aliceFactors);
+    await waitFor(() => {
+      expect(aliceSettled).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-policy-current").textContent).toContain("bob-cohort");
+    });
+    expect(screen.getByTestId("auth-factor-inspector-form")).toBeDefined();
+    expect((screen.getByTestId("auth-factor-target-input") as HTMLInputElement).value).toBe(
+      "bob",
+    );
+    expect(api.fetchAdminUserPolicy).toHaveBeenLastCalledWith("bob");
+  });
 
   it("lists linked SSO accounts and force-unlinks only after inline confirmation (#9401)", async () => {
     vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());

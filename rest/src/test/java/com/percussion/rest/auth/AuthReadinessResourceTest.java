@@ -371,6 +371,102 @@ class AuthReadinessResourceTest {
   }
 
   @Test
+  void adminUserPolicyDelegateAndMapEnrichedStatuses() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    AdminUserPolicyResponse expected =
+        new AdminUserPolicyResponse(
+            "alice",
+            "INTERNAL",
+            "SSO_EXTERNAL_MFA",
+            "pilot-2026",
+            "ENROLLED",
+            false,
+            "2026-01-01T00:00:00Z");
+    when(adaptor.getAdminUserPolicy("alice")).thenReturn(expected);
+    AdminUserPolicyRequest updateReq =
+        new AdminUserPolicyRequest("SSO_EXTERNAL_MFA", "pilot-2026");
+    when(adaptor.updateAdminUserPolicy("alice", updateReq)).thenReturn(expected);
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    assertSame(expected, resource.getAdminUserPolicy("alice"));
+    assertSame(expected, resource.updateAdminUserPolicy("alice", updateReq));
+
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.updateAdminUserPolicy("alice", null))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(adaptor)
+        .updateAdminUserPolicy("alice", updateReq);
+    assertEquals(
+        428,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.updateAdminUserPolicy("alice", updateReq))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("Target user not found: ghost"))
+        .when(adaptor)
+        .updateAdminUserPolicy("ghost", updateReq);
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.updateAdminUserPolicy("ghost", updateReq))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("accountPolicy must be one of ..."))
+        .when(adaptor)
+        .updateAdminUserPolicy("alice", updateReq);
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.updateAdminUserPolicy("alice", updateReq))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalStateException("System service accounts keep forced policy"))
+        .when(adaptor)
+        .updateAdminUserPolicy("alice", updateReq);
+    assertEquals(
+        409,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.updateAdminUserPolicy("alice", updateReq))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new SecurityException("Admin role required"))
+        .when(adaptor)
+        .getAdminUserPolicy("alice");
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> resource.getAdminUserPolicy("alice"))
+            .getResponse()
+            .getStatus());
+
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> new AuthReadinessResource().getAdminUserPolicy("alice"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> new AuthReadinessResource().updateAdminUserPolicy("alice", updateReq))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
   void resetAdminUserTotpDelegatesAndMapsNotFound() {
     IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
     MfaActionResult ok = new MfaActionResult(true, "TOTP factors reset for user alice.");

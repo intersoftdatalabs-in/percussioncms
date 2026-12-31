@@ -21,6 +21,9 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.io.Serializable;
 import java.util.Date;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /** JPA entity for {@code PSX_ACCOUNT_SECURITY}. */
 @Entity
@@ -38,6 +41,59 @@ public class PSAccountSecurity implements Serializable {
   public static final String POLICY_INTERACTIVE_MFA_REQUIRED = "INTERACTIVE_MFA_REQUIRED";
   public static final String POLICY_NON_INTERACTIVE_SERVICE = "NON_INTERACTIVE_SERVICE";
   public static final String POLICY_SSO_EXTERNAL_MFA = "SSO_EXTERNAL_MFA";
+
+  /** Maximum length of {@code MFA_ENFORCEMENT_COHORT} (the DB column width). */
+  public static final int MAX_COHORT_LENGTH = 64;
+
+  /** Strict allowlist of admin-writable {@code ACCOUNT_POLICY} values (#9400). */
+  public static final Set<String> ACCOUNT_POLICIES =
+      Set.of(
+          POLICY_INTERACTIVE_MFA_REQUIRED, POLICY_SSO_EXTERNAL_MFA, POLICY_NON_INTERACTIVE_SERVICE);
+
+  /**
+   * Cohort names are matched case-insensitively against the comma-separated {@code
+   * auth.mfa.requiredCohorts} list, so commas, whitespace, and path separators are forbidden.
+   * The first character must be alphanumeric; total length is 1–64 characters (#9400).
+   */
+  private static final Pattern COHORT_PATTERN =
+      Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0," + (MAX_COHORT_LENGTH - 1) + "}");
+
+  /**
+   * Normalizes an admin-supplied account policy to its canonical allowlist value.
+   *
+   * @throws IllegalArgumentException when {@code raw} is blank or not on the allowlist
+   */
+  public static String normalizeAccountPolicy(String raw) {
+    if (raw == null || raw.isBlank()) {
+      throw new IllegalArgumentException("accountPolicy is required");
+    }
+    String normalized = raw.trim().toUpperCase(Locale.ROOT);
+    if (!ACCOUNT_POLICIES.contains(normalized)) {
+      throw new IllegalArgumentException(
+          "accountPolicy must be one of INTERACTIVE_MFA_REQUIRED, SSO_EXTERNAL_MFA,"
+              + " NON_INTERACTIVE_SERVICE");
+    }
+    return normalized;
+  }
+
+  /**
+   * Normalizes an admin-supplied MFA enforcement cohort: blank (or null) clears the cohort.
+   *
+   * @return the trimmed cohort name, or {@code null} when cleared
+   * @throws IllegalArgumentException when a non-blank cohort violates the safe-name rule
+   */
+  public static String normalizeMfaEnforcementCohort(String raw) {
+    if (raw == null || raw.isBlank()) {
+      return null;
+    }
+    String normalized = raw.trim();
+    if (!COHORT_PATTERN.matcher(normalized).matches()) {
+      throw new IllegalArgumentException(
+          "mfaEnforcementCohort must be 1-64 characters starting with a letter or digit and"
+              + " containing only letters, digits, '.', '_' or '-'");
+    }
+    return normalized;
+  }
 
   @Id
   @Column(name = "USER_NAME", nullable = false, length = 255)

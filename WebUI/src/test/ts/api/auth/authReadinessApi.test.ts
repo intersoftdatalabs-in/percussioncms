@@ -17,6 +17,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ADMIN_USER_POLICY_ROOT,
+  ADMIN_USER_SECURITY_POLICY_ROOT,
   AUTH_MAIL_TEST_RESULT_ROOT,
   AUTH_READINESS_EXPORT_DEFAULT_FILENAME,
   AUTH_READINESS_REPORT_ROOT,
@@ -26,6 +27,7 @@ import {
   exportAuthReadiness,
   fetchAdminUserFactors,
   fetchAdminUserPolicy,
+  fetchAdminUserSecurityPolicy,
   fetchAdminUserSsoLinks,
   fetchAuthReadinessReport,
   initiateAdminRecovery,
@@ -41,10 +43,12 @@ import {
   unwrapAdminRecoveryResponse,
   unwrapAdminUserFactorsResponse,
   unwrapAdminUserPolicyResponse,
+  unwrapAdminUserSecurityPolicyResponse,
   unwrapAdminUserSsoLinks,
   unwrapAuthMailTestResult,
   unwrapAuthReadinessReport,
   updateAdminUserPolicy,
+  updateAdminUserSecurityPolicy,
 } from "../../../../main/ts/api/auth/authReadinessApi";
 import * as client from "../../../../main/ts/api/client";
 
@@ -442,6 +446,66 @@ describe("authReadinessApi", () => {
     });
     expect(unwrapped.systemServiceUser).toBe(true);
     expect(unwrapped.mfaEnforcementCohort).toBeNull();
+  });
+
+  it("unwraps enriched policy fields and PR #9758 root aliases (#9400)", async () => {
+    const view = unwrapAdminUserSecurityPolicyResponse({
+      [ADMIN_USER_SECURITY_POLICY_ROOT]: {
+        userName: "alice",
+        providerType: "INTERNAL",
+        accountPolicy: "SSO_EXTERNAL_MFA",
+        mfaEnforcementCohort: "pilot-2026",
+        mfaEnrollmentState: "ENROLLED",
+        systemServiceUser: false,
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+    });
+    expect(view.providerType).toBe("INTERNAL");
+    expect(view.mfaEnrollmentState).toBe("ENROLLED");
+    expect(view.updatedAt).toBe("2026-01-01T00:00:00Z");
+
+    // Absent cohort/updatedAt stay null (cleared/never persisted), not empty strings.
+    const cleared = unwrapAdminUserPolicyResponse({
+      AdminUserPolicyResponse: { userName: "bob", accountPolicy: "NON_INTERACTIVE_SERVICE" },
+    });
+    expect(cleared.mfaEnforcementCohort).toBeNull();
+    expect(cleared.updatedAt).toBeNull();
+
+    // Alias fetch/update delegate to the unified endpoints with the main request root.
+    vi.mocked(client.get).mockResolvedValue({
+      AdminUserPolicyResponse: {
+        userName: "alice",
+        accountPolicy: "INTERACTIVE_MFA_REQUIRED",
+        mfaEnforcementCohort: null,
+      },
+    });
+    const fetched = await fetchAdminUserSecurityPolicy(" alice ");
+    expect(fetched.accountPolicy).toBe("INTERACTIVE_MFA_REQUIRED");
+    expect(client.get).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/policy"),
+    );
+
+    vi.mocked(client.put).mockResolvedValue({
+      AdminUserPolicyResponse: {
+        userName: "alice",
+        accountPolicy: "SSO_EXTERNAL_MFA",
+        mfaEnforcementCohort: "pilot-2026",
+      },
+    });
+    const updated = await updateAdminUserSecurityPolicy("alice", {
+      accountPolicy: "SSO_EXTERNAL_MFA",
+      mfaEnforcementCohort: " pilot-2026 ",
+    });
+    expect(updated.accountPolicy).toBe("SSO_EXTERNAL_MFA");
+    expect(client.put).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/policy"),
+      {
+        AdminUserPolicyRequest: {
+          accountPolicy: "SSO_EXTERNAL_MFA",
+          mfaEnforcementCohort: "pilot-2026",
+        },
+      },
+    );
   });
 
   it("unwraps admin SSO account-link metadata and drops token material (#9401)", () => {

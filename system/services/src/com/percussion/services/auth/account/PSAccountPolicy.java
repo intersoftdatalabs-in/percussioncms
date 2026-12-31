@@ -16,14 +16,41 @@
  */
 package com.percussion.services.auth.account;
 
+import com.percussion.services.auth.data.PSAccountSecurity;
+import java.time.Instant;
+
 /**
  * Read-only snapshot of one account's security policy (#9400): the effective {@code accountPolicy}
- * ({@code INTERACTIVE_MFA_REQUIRED}, {@code SSO_EXTERNAL_MFA}, or {@code NON_INTERACTIVE_SERVICE})
- * and the optional {@code mfaEnforcementCohort}. Also flags internal system service accounts whose
- * policy is platform-managed and therefore not Admin-editable.
+ * ({@code INTERACTIVE_MFA_REQUIRED}, {@code SSO_EXTERNAL_MFA}, or {@code NON_INTERACTIVE_SERVICE}),
+ * the optional {@code mfaEnforcementCohort}, enrollment metadata, and whether the target is an
+ * internal system service account whose policy is platform-managed and therefore not
+ * Admin-editable. {@code mfaEnforcementCohort} and {@code updatedAt} are {@code null} when unset
+ * (no cohort assigned / no security row persisted yet).
  */
 public record PSAccountPolicy(
     String userName,
     String accountPolicy,
     String mfaEnforcementCohort,
-    boolean systemServiceUser) {}
+    String mfaEnrollmentState,
+    Instant updatedAt,
+    boolean systemServiceUser) {
+
+  public PSAccountPolicy {
+    accountPolicy =
+        accountPolicy != null ? accountPolicy : PSAccountSecurity.POLICY_INTERACTIVE_MFA_REQUIRED;
+    mfaEnrollmentState =
+        mfaEnrollmentState != null ? mfaEnrollmentState : PSAccountSecurity.MFA_STATE_NONE;
+  }
+
+  /** Compatibility constructor for callers that only carry policy/cohort/system-flag (#9400). */
+  public PSAccountPolicy(
+      String userName, String accountPolicy, String mfaEnforcementCohort, boolean systemServiceUser) {
+    this(
+        userName,
+        accountPolicy,
+        mfaEnforcementCohort,
+        PSAccountSecurity.MFA_STATE_NONE,
+        null,
+        systemServiceUser);
+  }
+}

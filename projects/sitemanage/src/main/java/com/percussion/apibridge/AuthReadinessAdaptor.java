@@ -69,6 +69,7 @@ import com.percussion.user.data.PSUser;
 import com.percussion.user.data.PSUserList;
 import com.percussion.user.data.PSUserProviderType;
 import com.percussion.user.service.IPSUserService;
+import com.percussion.user.service.impl.PSUserService;
 import jakarta.servlet.http.HttpSession;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -552,12 +553,13 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   @Override
   public AdminUserPolicyResponse getAdminUserPolicy(String userName) {
     requireAdmin();
-    PSUser targetUser = requireTargetUser(userName);
+    PSUser targetUser = requireExactPolicyTargetUser(userName);
     String cleanTarget = targetUser.getName();
     if (accountSecurityService == null) {
       throw new IllegalStateException("Account security service is unavailable");
     }
-    return toAdminUserPolicyResponse(accountSecurityService.getAccountPolicy(cleanTarget));
+    return toAdminUserPolicyResponse(
+        targetUser, accountSecurityService.getAccountPolicy(cleanTarget));
   }
 
   @Override
@@ -589,43 +591,64 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     if (request == null) {
       throw new IllegalArgumentException("AdminUserPolicyRequest body is required");
     }
-    PSUser targetUser = requireTargetUser(userName);
+    PSUser targetUser = requireExactPolicyTargetUser(userName);
     String cleanTarget = targetUser.getName();
     String actor = requireNotSelfTarget(cleanTarget, "change the account policy");
-    requireAdminStepUp(actor);
     if (accountSecurityService == null) {
       throw new IllegalStateException("Account security service is unavailable");
     }
+    if (accountSecurityService.isSystemServiceUser(cleanTarget)) {
+      throw new IllegalStateException(
+          "System service accounts keep the forced NON_INTERACTIVE_SERVICE policy and cannot be"
+              + " changed here: "
+              + cleanTarget);
+    }
+    requireAdminStepUp(actor);
+    PSAccountPolicy before = accountSecurityService.getAccountPolicy(cleanTarget);
     PSAccountPolicy updated =
         accountSecurityService.updateAccountPolicy(
             cleanTarget, request.getAccountPolicy(), request.getMfaEnforcementCohort());
-    auditAdminPolicyAction(
-        actor, cleanTarget, updated.accountPolicy(), updated.mfaEnforcementCohort());
-    return toAdminUserPolicyResponse(updated);
+    auditAdminPolicyAction(actor, cleanTarget, before, updated);
+    return toAdminUserPolicyResponse(targetUser, updated);
   }
 
-  private static AdminUserPolicyResponse toAdminUserPolicyResponse(PSAccountPolicy src) {
+  private static AdminUserPolicyResponse toAdminUserPolicyResponse(
+      PSUser targetUser, PSAccountPolicy src) {
     if (src == null) {
       throw new IllegalStateException("Account policy snapshot is unavailable");
     }
+    String providerType =
+        targetUser != null && targetUser.getProviderType() != null
+            ? targetUser.getProviderType().name()
+            : PSUserProviderType.INTERNAL.name();
     return new AdminUserPolicyResponse(
         src.userName(),
+        providerType,
         src.accountPolicy(),
         src.mfaEnforcementCohort(),
-        src.systemServiceUser());
+        src.mfaEnrollmentState(),
+        src.systemServiceUser(),
+        src.updatedAt() != null ? src.updatedAt().toString() : null);
   }
 
   private static void auditAdminPolicyAction(
-      String actor, String target, String accountPolicy, String cohort) {
+      String actor, String target, PSAccountPolicy before, PSAccountPolicy after) {
     try {
       AuditContext.Builder builder =
           AuditContext.builder()
               .actor(actor)
               .target(target)
               .attribute("activity", "admin_account_policy_update")
-              .attribute("accountPolicy", accountPolicy == null ? "" : accountPolicy);
-      if (StringUtils.isNotBlank(cohort)) {
-        builder.attribute("mfaEnforcementCohort", cohort);
+              .attribute(
+                  "accountPolicy", after != null && after.accountPolicy() != null ? after.accountPolicy() : "")
+              .attribute(
+                  "previousAccountPolicy",
+                  before != null && before.accountPolicy() != null ? before.accountPolicy() : "");
+      if (after != null && StringUtils.isNotBlank(after.mfaEnforcementCohort())) {
+        builder.attribute("mfaEnforcementCohort", after.mfaEnforcementCohort());
+      }
+      if (before != null && StringUtils.isNotBlank(before.mfaEnforcementCohort())) {
+        builder.attribute("previousMfaEnforcementCohort", before.mfaEnforcementCohort());
       }
       PSSystemAuditLogger.log(
           UserManagementErrorCodes.UPDATE,
@@ -669,6 +692,48 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
           "SSO account link not found for target user: " + cleanTarget);
     }
     return new MfaActionResult(true, "SSO account link unlinked for user " + cleanTarget + ".");
+  }
+
+  /**
+   * Resolves the exact canonical account for policy reads/writes (#9400). {@code
+   * IPSUserService.find()} echoes the caller-supplied name while validating through a
+   * wildcard-capable lookup, so {@code ali%} can "find" {@code alice} yet name no real account —
+   * persisting policy for it would create a phantom security row and report success. The
+   * canonical name is resolved case-insensitively from the user listing instead.
+   */
+  private PSUser requireExactPolicyTargetUser(String userName) {
+    PSUser partial = requireTargetUser(userName);
+    String cleanTarget = partial.getName().trim();
+    PSUserList allUsers;
+    try {
+      allUsers = userService.getUsers();
+    } catch (PSDataServiceException ex) {
+      throw new IllegalArgumentException("Target user not found: " + cleanTarget, ex);
+    }
+    String canonical = null;
+    if (allUsers != null && allUsers.getUsers() != null) {
+      for (String candidate : allUsers.getUsers()) {
+        if (candidate != null && candidate.equalsIgnoreCase(cleanTarget)) {
+          canonical = candidate;
+          break;
+        }
+      }
+    }
+    if (canonical == null) {
+      // getUsers() strips built-in system accounts, but their forced policy view must
+      // still resolve (GET reports it; PUT reaches the system-account rejection).
+      for (String candidate : PSUserService.SYSTEM_USERS) {
+        if (candidate != null && candidate.equalsIgnoreCase(cleanTarget)) {
+          canonical = candidate;
+          break;
+        }
+      }
+    }
+    if (canonical == null) {
+      throw new IllegalArgumentException("Target user not found: " + cleanTarget);
+    }
+    partial.setName(canonical);
+    return partial;
   }
 
   private PSUser requireTargetUser(String userName) {

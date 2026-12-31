@@ -1023,6 +1023,7 @@ class AuthReadinessAdaptorTest {
         .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
     when(users.find("admin1"))
         .thenReturn(makeUser("admin1", PSUserProviderType.INTERNAL, "admin@example.com"));
+    when(users.getUsers()).thenReturn(userList("alice", "admin1"));
 
     AuthReadinessAdaptor adaptor =
         factorInspector(dao, users, mfa, accountSecurity, session);
@@ -1099,4 +1100,221 @@ class AuthReadinessAdaptorTest {
     verify(accountSecurity)
         .updateAccountPolicy("alice", "INTERACTIVE_MFA_REQUIRED", "pilot");
   }
+
+  private AuthReadinessAdaptor policyAdaptor(
+      IPSUserService users,
+      IPSMfaService mfa,
+      IPSAccountSecurityService accountSecurity,
+      HttpSession session) {
+    return factorInspector(mock(IPSAuthSecurityDao.class), users, mfa, accountSecurity, session);
+  }
+
+  private AuthReadinessAdaptor policyAdaptorAs(
+      List<String> roles,
+      String currentUser,
+      IPSUserService users,
+      IPSMfaService mfa,
+      IPSAccountSecurityService accountSecurity,
+      HttpSession session) {
+    return new AuthReadinessAdaptor(
+        mock(IPSAuthReadinessService.class),
+        mock(IPSAuthMailService.class),
+        mock(IPSAuthSecurityDao.class),
+        users,
+        mock(IPSAccountRecoveryService.class),
+        mfa,
+        accountSecurity,
+        () -> roles,
+        () -> currentUser,
+        () -> session,
+        () -> "10.0.0.1");
+  }
+
+  private static PSUserList userList(String... names) {
+    PSUserList list = new PSUserList();
+    list.setUsers(List.of(names));
+    return list;
+  }
+
+  private static PSAccountPolicy policyView(
+      String user, String policy, String cohort, boolean system) {
+    return new PSAccountPolicy(
+        user,
+        policy,
+        cohort,
+        PSAccountSecurity.MFA_STATE_ENROLLED,
+        Instant.parse("2026-01-01T00:00:00Z"),
+        system);
+  }
+
+  @Test
+  void adminUserPolicyRejectsNonAdminBeforeTouchingServices() {
+    IPSUserService users = mock(IPSUserService.class);
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    IPSAccountSecurityService accountSecurity = mock(IPSAccountSecurityService.class);
+    AuthReadinessAdaptor adaptor =
+        policyAdaptorAs(
+            List.of("Editor"), "editor1", users, mfa, accountSecurity, mock(HttpSession.class));
+
+    assertThrows(SecurityException.class, () -> adaptor.getAdminUserPolicy("alice"));
+    assertThrows(
+        SecurityException.class,
+        () ->
+            adaptor.updateAdminUserPolicy(
+                "alice", new AdminUserPolicyRequest("SSO_EXTERNAL_MFA", "pilot-2026")));
+    verifyNoInteractions(users, mfa, accountSecurity);
+  }
+
+  @Test
+  void getAdminUserPolicyMapsServiceViewAndProviderType() throws Exception {
+    IPSUserService users = mock(IPSUserService.class);
+    IPSAccountSecurityService accountSecurity = mock(IPSAccountSecurityService.class);
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.DIRECTORY, "alice@corp.example"));
+    when(users.getUsers()).thenReturn(userList("alice"));
+    when(accountSecurity.getAccountPolicy("alice"))
+        .thenReturn(policyView("alice", "SSO_EXTERNAL_MFA", "pilot-2026", false));
+
+    AuthReadinessAdaptor adaptor =
+        policyAdaptor(users, mock(IPSMfaService.class), accountSecurity, mock(HttpSession.class));
+    AdminUserPolicyResponse resp = adaptor.getAdminUserPolicy("alice");
+    assertEquals("alice", resp.getUserName());
+    assertEquals("DIRECTORY", resp.getProviderType());
+    assertEquals("SSO_EXTERNAL_MFA", resp.getAccountPolicy());
+    assertEquals("pilot-2026", resp.getMfaEnforcementCohort());
+    assertEquals("2026-01-01T00:00:00Z", resp.getUpdatedAt());
+    assertFalse(resp.isSystemServiceUser());
+
+    // Unknown target surfaces the shared not-found message (mapped to 404 by the resource).
+    when(users.find("ghost")).thenReturn(null);
+    IllegalArgumentException ex =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.getAdminUserPolicy("ghost"));
+    assertTrue(ex.getMessage().contains("not found"));
+
+    // No injected service (unwired adaptor) fails closed instead of reading the DAO directly.
+    AuthReadinessAdaptor unwired =
+        policyAdaptor(users, mock(IPSMfaService.class), null, mock(HttpSession.class));
+    assertThrows(IllegalStateException.class, () -> unwired.getAdminUserPolicy("alice"));
+  }
+
+  @Test
+  void updateAdminUserPolicyRequiresStepUpAndAuditsViaService() throws Exception {
+    IPSUserService users = mock(IPSUserService.class);
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    IPSAccountSecurityService accountSecurity = mock(IPSAccountSecurityService.class);
+    HttpSession session = mock(HttpSession.class);
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(users.getUsers()).thenReturn(userList("alice"));
+    when(accountSecurity.isSystemServiceUser("alice")).thenReturn(false);
+    when(accountSecurity.getAccountPolicy("alice"))
+        .thenReturn(policyView("alice", "INTERACTIVE_MFA_REQUIRED", null, false));
+
+    AuthReadinessAdaptor adaptor = policyAdaptor(users, mfa, accountSecurity, session);
+    AdminUserPolicyRequest req =
+        new AdminUserPolicyRequest("SSO_EXTERNAL_MFA", "pilot-2026");
+
+    // Missing step-up: the service is never asked to persist.
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(mfa)
+        .requireStepUpIfEnrolled("admin1", session);
+    assertThrows(
+        PSStepUpRequiredException.class, () -> adaptor.updateAdminUserPolicy("alice", req));
+    verify(accountSecurity, never())
+        .updateAccountPolicy(
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any());
+
+    // Step-up satisfied: delegates one update and returns the new view.
+    org.mockito.Mockito.doNothing().when(mfa).requireStepUpIfEnrolled("admin1", session);
+    when(accountSecurity.updateAccountPolicy("alice", "SSO_EXTERNAL_MFA", "pilot-2026"))
+        .thenReturn(policyView("alice", "SSO_EXTERNAL_MFA", "pilot-2026", false));
+    AdminUserPolicyResponse resp = adaptor.updateAdminUserPolicy("alice", req);
+    assertEquals("SSO_EXTERNAL_MFA", resp.getAccountPolicy());
+    assertEquals("pilot-2026", resp.getMfaEnforcementCohort());
+    verify(accountSecurity).updateAccountPolicy("alice", "SSO_EXTERNAL_MFA", "pilot-2026");
+
+    // Null body rejected before target lookup side effects beyond the admin check.
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateAdminUserPolicy("alice", null));
+  }
+
+  @Test
+  void updateAdminUserPolicyRejectsSelfAndSystemTargets() throws Exception {
+    IPSUserService users = mock(IPSUserService.class);
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    IPSAccountSecurityService accountSecurity = mock(IPSAccountSecurityService.class);
+    HttpSession session = mock(HttpSession.class);
+    when(users.find("admin1"))
+        .thenReturn(makeUser("admin1", PSUserProviderType.INTERNAL, "admin@example.com"));
+    when(users.find("rxserver"))
+        .thenReturn(makeUser("rxserver", PSUserProviderType.INTERNAL, ""));
+    // Real getUsers() strips built-in system accounts; rxserver resolves via SYSTEM_USERS.
+    when(users.getUsers()).thenReturn(userList("admin1"));
+    when(accountSecurity.isSystemServiceUser("rxserver")).thenReturn(true);
+
+    AuthReadinessAdaptor adaptor = policyAdaptor(users, mfa, accountSecurity, session);
+    AdminUserPolicyRequest req =
+        new AdminUserPolicyRequest("NON_INTERACTIVE_SERVICE", null);
+
+    IllegalArgumentException self =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.updateAdminUserPolicy("admin1", req));
+    assertTrue(self.getMessage().contains("own account"));
+
+    IllegalStateException system =
+        assertThrows(
+            IllegalStateException.class, () -> adaptor.updateAdminUserPolicy("rxserver", req));
+    assertTrue(system.getMessage().contains("NON_INTERACTIVE_SERVICE"));
+
+    // Neither guardrail reaches step-up or persistence.
+    verify(mfa, never())
+        .requireStepUpIfEnrolled(
+            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any());
+    verify(accountSecurity, never())
+        .updateAccountPolicy(
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any());
+  }
+
+  @Test
+  void adminUserPolicyRejectsWildcardNamesAndResolvesCanonicalCase() throws Exception {
+    IPSUserService users = mock(IPSUserService.class);
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    IPSAccountSecurityService accountSecurity = mock(IPSAccountSecurityService.class);
+    HttpSession session = mock(HttpSession.class);
+    // Real find() echoes the input name even when its wildcard lookup matches alice.
+    when(users.find("ali%"))
+        .thenReturn(makeUser("ali%", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(users.find("ALICE"))
+        .thenReturn(makeUser("ALICE", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(users.find("alice"))
+        .thenReturn(makeUser("alice", PSUserProviderType.INTERNAL, "alice@example.com"));
+    when(users.getUsers()).thenReturn(userList("alice"));
+    when(accountSecurity.getAccountPolicy("alice"))
+        .thenReturn(policyView("alice", "INTERACTIVE_MFA_REQUIRED", null, false));
+
+    AuthReadinessAdaptor adaptor = policyAdaptor(users, mfa, accountSecurity, session);
+    AdminUserPolicyRequest req =
+        new AdminUserPolicyRequest("SSO_EXTERNAL_MFA", "pilot-2026");
+
+    IllegalArgumentException wildcard =
+        assertThrows(IllegalArgumentException.class, () -> adaptor.getAdminUserPolicy("ali%"));
+    assertTrue(wildcard.getMessage().contains("not found"));
+    assertThrows(
+        IllegalArgumentException.class, () -> adaptor.updateAdminUserPolicy("ali%", req));
+    verify(accountSecurity, never()).getAccountPolicy(org.mockito.ArgumentMatchers.anyString());
+    verify(accountSecurity, never())
+        .updateAccountPolicy(
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.anyString(),
+            org.mockito.ArgumentMatchers.any());
+
+    // Case-variant input resolves to the canonical account name before delegation.
+    AdminUserPolicyResponse resp = adaptor.getAdminUserPolicy("ALICE");
+    assertEquals("alice", resp.getUserName());
+    verify(accountSecurity).getAccountPolicy("alice");
+}
 }

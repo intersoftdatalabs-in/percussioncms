@@ -337,6 +337,13 @@ export const ADMIN_MSG = {
   AUTH_POLICY_UPDATED: "perc.ui.admin.authreadiness@Account policy updated.",
   AUTH_POLICY_SYSTEM_USER:
     "perc.ui.admin.authreadiness@System service accounts cannot have their account policy changed.",
+  /** PR #9758 additions to the unified #9400 policy editor. */
+  AUTH_POLICY_COHORT_PLACEHOLDER:
+    "perc.ui.admin.authreadiness@Leave blank for no cohort",
+  AUTH_POLICY_BUSY_SAVE: "perc.ui.admin.authreadiness@Saving…",
+  AUTH_POLICY_SYSTEM_READONLY:
+    "perc.ui.admin.authreadiness@System service accounts keep the forced non-interactive service policy and cannot be changed here.",
+  AUTH_POLICY_CURRENT: "perc.ui.admin.authreadiness@Current policy",
   /** Admin SSO account-link inspection/force-unlink (#9401) */
   AUTH_FACTOR_SSO_LINKS_TITLE:
     "perc.ui.admin.authreadiness@Linked SSO accounts",

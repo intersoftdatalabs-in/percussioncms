@@ -1137,6 +1137,11 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       "INTERACTIVE_MFA_REQUIRED",
     );
     await expect(page.getByTestId("auth-policy-cohort")).toHaveValue("pilot");
+    // PR #9758: current effective policy/cohort line mirrors the loaded policy.
+    await expect(page.getByTestId("auth-policy-current")).toContainText(
+      "INTERACTIVE_MFA_REQUIRED",
+    );
+    await expect(page.getByTestId("auth-policy-current")).toContainText("pilot");
 
     // Unsafe cohort value fails inline validation without arming a save.
     await page.getByTestId("auth-policy-cohort").fill("bad,cohort");
@@ -1183,6 +1188,59 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     expect(consoleErrors).toEqual([]);
   });
 
+
+  test("live cell serves real policy GET and rejects self-target PUT (#9400, PR #9758)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // No route mocks: this proves the deployed rest->sitemanage->system wiring end to end.
+    const result = await page.evaluate(async () => {
+      const base = "/Rhythmyx/services/auth/admin/users";
+      const getResp = await fetch(`${base}/Admin/policy`, {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      });
+      const getBody = await getResp.text();
+      return { status: getResp.status, body: getBody };
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toContain("AdminUserPolicyResponse");
+    expect(result.body).toContain("accountPolicy");
+
+    const selfPut = await page.evaluate(async () => {
+      const token =
+        window.OWASP_CSRFTOKEN?.token ||
+        document.querySelector('meta[name="_csrf"]')?.getAttribute("content") ||
+        "";
+      const header =
+        document.querySelector('meta[name="_csrf_header"]')?.getAttribute("content") ||
+        "OWASP-CSRFTOKEN";
+      const resp = await fetch("/Rhythmyx/services/auth/admin/users/Admin/policy", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          ...(token ? { [header]: token } : {}),
+        },
+        body: JSON.stringify({
+          AdminUserPolicyRequest: {
+            accountPolicy: "NON_INTERACTIVE_SERVICE",
+            mfaEnforcementCohort: null,
+          },
+        }),
+      });
+      return resp.status;
+    });
+    // Self-lockout guardrail: an Admin cannot rewrite their own policy via this API.
+    expect(selfPut).toBe(400);
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+  });
 
   test("factor inspector lists linked SSO accounts and force-unlinks after inline confirmation (#9401)", async ({
     page,

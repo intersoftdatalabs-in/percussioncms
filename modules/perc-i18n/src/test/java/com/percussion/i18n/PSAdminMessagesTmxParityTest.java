@@ -134,9 +134,11 @@ public class PSAdminMessagesTmxParityTest {
    * plus 4 added by #9703 ({@code perc.ui.admin.configcatalog@*} selective-import keys, full
    * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 1 added by
    * #9569 ({@code perc.ui.admin.scim@SCIM bearer tokens} token-table accessible name, full
-   * 21-locale parity).
+   * 21-locale parity), plus 4 added by the #9400 rebase of PR #9758
+   * ({@code perc.ui.admin.authreadiness@*} policy-editor placeholder/busy/current/
+   * system-readonly strings, full 21-locale parity).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 577;
+  private static final int EXPECTED_TOTAL_COUNT = 581;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
@@ -157,9 +159,10 @@ public class PSAdminMessagesTmxParityTest {
    * 3 #9401 {@code perc.ui.admin.authreadiness@*} admin SSO account-link TUs (357), plus the
    * 3 #9566 {@code perc.ui.admin.authreadiness@*} readiness report export-button TUs (360),
    * plus the 6 #9660 {@code perc.ui.admin.scim@*} deactivated-user registry TUs (366), plus the
-   * 1 #9569 {@code perc.ui.admin.scim@SCIM bearer tokens} token-table accessible-name TU (367).
+   * 1 #9569 {@code perc.ui.admin.scim@SCIM bearer tokens} token-table accessible-name TU (367),
+   * plus the 4 #9400/PR #9758 policy-editor TUs (371).
    */
-  private static final int EXPECTED_BACKFILLED_COUNT = 367;
+  private static final int EXPECTED_BACKFILLED_COUNT = 371;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -263,6 +266,10 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.authreadiness@Confirm save policy",
           "perc.ui.admin.authreadiness@Account policy updated.",
           "perc.ui.admin.authreadiness@System service accounts cannot have their account policy changed.",
+          "perc.ui.admin.authreadiness@Leave blank for no cohort",
+          "perc.ui.admin.authreadiness@Saving\u2026",
+          "perc.ui.admin.authreadiness@System service accounts keep the forced non-interactive service policy and cannot be changed here.",
+          "perc.ui.admin.authreadiness@Current policy",
           "perc.ui.admin.authreadiness@Download JSON",
           "perc.ui.admin.authreadiness@Download CSV",
           "perc.ui.admin.authreadiness@Exporting…",

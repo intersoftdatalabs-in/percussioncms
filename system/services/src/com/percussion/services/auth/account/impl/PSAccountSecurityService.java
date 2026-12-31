@@ -84,21 +84,6 @@ public class PSAccountSecurityService implements IPSAccountSecurityService {
   private static final Set<String> SYSTEM_SERVICE_USERS =
       Set.of("percussionadmin", "rxserver", "internal");
 
-  /** Strict allowlist of persisted per-account security policy values (#9400). */
-  private static final Set<String> ALLOWED_ACCOUNT_POLICIES =
-      Set.of(
-          PSAccountSecurity.POLICY_INTERACTIVE_MFA_REQUIRED,
-          PSAccountSecurity.POLICY_SSO_EXTERNAL_MFA,
-          PSAccountSecurity.POLICY_NON_INTERACTIVE_SERVICE);
-
-  /**
-   * Safe cohort-name shape (#9400): 1-64 characters of letters, digits, {@code .}, {@code _}, or
-   * {@code -}, starting with a letter or digit. Rejects commas (the {@code
-   * auth.mfa.requiredCohorts} list separator), whitespace, and control characters.
-   */
-  private static final java.util.regex.Pattern COHORT_PATTERN =
-      java.util.regex.Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
-
   private final IPSAuthSecurityDao authSecurityDao;
   private final IPSAuthTokenService tokenService;
   private final IPSAuthMailService authMailService;
@@ -367,65 +352,59 @@ public class PSAccountSecurityService implements IPSAccountSecurityService {
   @Override
   public PSAccountPolicy getAccountPolicy(String userName) {
     String cleanUser = requireUserName(userName);
-    PSAccountSecurity sec =
-        authSecurityDao
-            .findAccountSecurity(cleanUser)
-            .orElseGet(() -> newSecurityRecord(cleanUser));
-    return toAccountPolicy(cleanUser, sec);
+    Optional<PSAccountSecurity> secOpt = authSecurityDao.findAccountSecurity(cleanUser);
+    if (secOpt.isEmpty()) {
+      // Read-only default view: never persist (or timestamp) a row just to inspect it (#9400).
+      boolean systemUser = isSystemServiceUser(cleanUser);
+      return new PSAccountPolicy(
+          cleanUser,
+          systemUser
+              ? PSAccountSecurity.POLICY_NON_INTERACTIVE_SERVICE
+              : PSAccountSecurity.POLICY_INTERACTIVE_MFA_REQUIRED,
+          null,
+          PSAccountSecurity.MFA_STATE_NONE,
+          null,
+          systemUser);
+    }
+    return toAccountPolicy(cleanUser, secOpt.get());
   }
 
   @Override
   public PSAccountPolicy updateAccountPolicy(
       String userName, String accountPolicy, String mfaEnforcementCohort) {
     String cleanUser = requireUserName(userName);
+    String normalizedPolicy = PSAccountSecurity.normalizeAccountPolicy(accountPolicy);
+    String normalizedCohort = PSAccountSecurity.normalizeMfaEnforcementCohort(mfaEnforcementCohort);
     if (isSystemServiceUser(cleanUser)) {
-      throw new IllegalArgumentException(
-          "Account policy for system service accounts cannot be modified: " + cleanUser);
+      throw new IllegalStateException(
+          "System service accounts keep the forced NON_INTERACTIVE_SERVICE policy and cannot be"
+              + " changed here: "
+              + cleanUser);
     }
-    String cleanPolicy = validateAccountPolicy(accountPolicy);
-    String cleanCohort = validateCohort(mfaEnforcementCohort);
     PSAccountSecurity sec = loadOrCreateSecurity(cleanUser);
-    sec.setAccountPolicy(cleanPolicy);
-    sec.setMfaEnforcementCohort(cleanCohort);
-    sec.setUpdatedAt(new Date());
+    sec.setAccountPolicy(normalizedPolicy);
+    sec.setMfaEnforcementCohort(normalizedCohort);
+    sec.setUpdatedAt(Date.from(clock.instant()));
     PSAccountSecurity saved = authSecurityDao.saveAccountSecurity(sec);
     return toAccountPolicy(cleanUser, saved != null ? saved : sec);
   }
 
   private PSAccountPolicy toAccountPolicy(String cleanUser, PSAccountSecurity sec) {
+    boolean systemUser = isSystemServiceUser(cleanUser);
     String policy =
-        sec != null && StringUtils.isNotBlank(sec.getAccountPolicy())
-            ? sec.getAccountPolicy()
-            : PSAccountSecurity.POLICY_INTERACTIVE_MFA_REQUIRED;
+        systemUser
+            ? PSAccountSecurity.POLICY_NON_INTERACTIVE_SERVICE
+            : sec != null && StringUtils.isNotBlank(sec.getAccountPolicy())
+                ? sec.getAccountPolicy()
+                : PSAccountSecurity.POLICY_INTERACTIVE_MFA_REQUIRED;
     String cohort = sec != null ? sec.getMfaEnforcementCohort() : null;
     return new PSAccountPolicy(
         cleanUser,
         policy,
         StringUtils.isBlank(cohort) ? null : cohort,
-        isSystemServiceUser(cleanUser));
-  }
-
-  private static String validateAccountPolicy(String raw) {
-    String clean = raw == null ? "" : raw.trim();
-    if (!ALLOWED_ACCOUNT_POLICIES.contains(clean)) {
-      throw new IllegalArgumentException(
-          "accountPolicy must be one of INTERACTIVE_MFA_REQUIRED, SSO_EXTERNAL_MFA, or"
-              + " NON_INTERACTIVE_SERVICE");
-    }
-    return clean;
-  }
-
-  private static String validateCohort(String raw) {
-    if (StringUtils.isBlank(raw)) {
-      return null;
-    }
-    String clean = raw.trim();
-    if (!COHORT_PATTERN.matcher(clean).matches()) {
-      throw new IllegalArgumentException(
-          "mfaEnforcementCohort must be 1-64 characters of letters, digits, '.', '_' or '-',"
-              + " starting with a letter or digit");
-    }
-    return clean;
+        sec != null ? sec.getMfaEnrollmentState() : PSAccountSecurity.MFA_STATE_NONE,
+        sec != null && sec.getUpdatedAt() != null ? sec.getUpdatedAt().toInstant() : null,
+        systemUser);
   }
 
   private PSAccountSecurity syncDirectoryViewIfChanged(

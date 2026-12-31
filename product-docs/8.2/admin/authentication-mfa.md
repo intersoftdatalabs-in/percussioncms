@@ -1668,20 +1668,31 @@ The factor inspector also shows and edits the selected user's account security p
 - **MFA enforcement cohort** is an optional name used when `auth.mfa.mode=cohort` matches
   `auth.mfa.requiredCohorts`. It must be 1–64 characters of letters, digits, `.`, `_`, or `-`,
   starting with a letter or digit (commas, whitespace, and control characters are rejected);
-  leave the field blank to clear it.
+  leave the field blank to clear it. Cohort matching is case-insensitive, so `Pilot-2026` and
+  `pilot-2026` are the same cohort. The inspector's editor shows the current effective policy
+  and cohort for the inspected user; this replaces direct SQL against `PSX_ACCOUNT_SECURITY`
+  for common operations such as tagging an unattended publishing account as a service account.
 - **Guardrails:** platform system service accounts (`PercussionAdmin`, `rxserver`, `internal`)
   are shown read-only and must be managed by the platform. Administrators cannot change the
   policy on their own account through the inspector (self-lockout guardrail — ask another
   Administrator), and every update requires the **Admin** role plus recent Admin step-up MFA
   (HTTP `428` otherwise; the panel prompts inline).
 - **Audit:** every successful update writes a `PSSystemAuditLogger` event
-  (`admin_account_policy_update`) recording the acting administrator, target user, new policy,
-  and cohort (when set). The panel requires inline confirmation before the `PUT` is sent and
-  validates the cohort pattern before arming the save.
-- **Read-only / system-account responses:** `GET` and `PUT` return `{ userName, accountPolicy,
-  mfaEnforcementCohort, systemServiceUser }`; `systemServiceUser=true` marks accounts whose policy
-  cannot be edited. Invalid policy or cohort values return `400`, unknown targets `404`, and
-  step-up gaps `428`.
+  (`admin_account_policy_update`) recording the acting administrator, target user, and the
+  previous and new policy/cohort values. The panel requires inline confirmation before the
+  `PUT` is sent and validates the cohort pattern before arming the save.
+- **Defaults without writes:** inspecting an account that has no `PSX_ACCOUNT_SECURITY` row yet
+  reports the effective defaults (`INTERACTIVE_MFA_REQUIRED`, no cohort — or
+  `NON_INTERACTIVE_SERVICE` for system accounts) without creating a row. A change takes effect
+  the next time sign-in, step-up, or non-interactive channel policy is evaluated for the target
+  user; it does not alter existing sessions.
+- **Read-only / system-account responses:** `GET` and `PUT` return `{ userName, providerType,
+  accountPolicy, mfaEnforcementCohort, mfaEnrollmentState, systemServiceUser, updatedAt }`
+  (`updatedAt` is an ISO-8601 UTC timestamp or null when never persisted);
+  `systemServiceUser=true` marks accounts whose policy cannot be edited, and updates to system
+  accounts are rejected with `409`. Invalid policy or cohort values return `400`, unknown
+  targets `404`, and step-up gaps `428`. Policy values are matched against the allowlist
+  case-insensitively after trimming and stored in canonical form.
 
 ## Admin SSO account-link management (#9401)
 

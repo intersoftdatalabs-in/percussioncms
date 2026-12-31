@@ -220,9 +220,15 @@ export interface AdminUserFactorsResponse {
 /** Per-user account security policy and MFA enforcement cohort (#9400). */
 export interface AdminUserPolicy {
   userName: string;
+  /** Provider type of the target account when the server reports it (#9400). */
+  providerType?: string;
   accountPolicy: string;
   mfaEnforcementCohort: string | null;
+  /** MFA enrollment state reported by the server when present (#9400). */
+  mfaEnrollmentState?: string;
   systemServiceUser: boolean;
+  /** ISO-8601 UTC last-update timestamp reported by the server, or null (#9400). */
+  updatedAt?: string | null;
 }
 
 /** Admin update draft for a user's account security policy and cohort (#9400). */
@@ -230,6 +236,13 @@ export interface AdminUserPolicyUpdate {
   accountPolicy: string;
   mfaEnforcementCohort: string | null;
 }
+
+/**
+ * PR #9758 naming aliases for the unified #9400 policy types (the endpoint shipped on main via
+ * #9583 as {@code AdminUserPolicy*}; #9758's refinements were ported onto that contract).
+ */
+export type AdminUserSecurityPolicyRequest = AdminUserPolicyUpdate;
+export type AdminUserSecurityPolicyResponse = AdminUserPolicy;
 
 /** One linked external SSO identity for a target user (#9401). Metadata only. */
 export interface AdminUserSsoLink {
