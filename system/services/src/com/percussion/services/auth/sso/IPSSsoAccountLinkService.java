@@ -35,11 +35,19 @@ import java.util.Optional;
  *   <li>Unlinking requires the authenticated session of the linked CMS user.
  * </ul>
  *
- * <p>The implementation lives in {@code projects/sitemanage} (bean {@code
- * sys_ssoAccountLinkService}); the system servlets and login services resolve it fail-soft so
- * plain SSO sign-in keeps working when linking storage is unavailable.
+ * <p>The production implementation lives in {@code projects/sitemanage} (bean {@code
+ * sys_ssoAccountLinkService}); it delegates to the database-backed store ({@code
+ * PSSsoAccountLinkDao}, bean {@code sys_ssoAccountLinkStore}, table {@code
+ * PSX_SSO_ACCOUNT_LINK}) when that bean is available (#9706), so links are shared across cluster
+ * nodes. Without the database bean it keeps the legacy node-local JSON registry ({@code
+ * rxconfig/SsoIdp/account-links.json}) as the unit-test/single-node seam. The system servlets and
+ * login services resolve it fail-soft so plain SSO sign-in keeps working when linking storage is
+ * unavailable.
  */
 public interface IPSSsoAccountLinkService {
+
+  /** Rejection recorded when a subject is already linked to a different CMS account. */
+  String ALREADY_LINKED_TO_OTHER = "Identity is already linked to a different CMS account";
 
   /** Find the link for one external identity, if any. */
   Optional<PSSsoLinkedIdentity> findLink(String providerId, String subject);
@@ -69,4 +77,38 @@ public interface IPSSsoAccountLinkService {
    * @return {@code true} when a link was removed
    */
   boolean unlink(String userName, String providerId, String subject);
+
+  /**
+   * True when links are persisted in the shared cluster database (#9706) rather than the legacy
+   * node-local JSON registry. The default keeps the legacy file mode so existing stubs compile.
+   */
+  default boolean isDatabaseBacked() {
+    return false;
+  }
+
+  /**
+   * Number of stored links, or {@code -1} when this implementation cannot report a count. Used
+   * only for secret-free readiness reporting (#9706); never expose link contents through it.
+   */
+  default int linkCount() {
+    return -1;
+  }
+
+  /**
+   * True when the one-time legacy JSON import has already been recorded (#9706). The default
+   * keeps the legacy file mode, where no import is needed.
+   */
+  default boolean isLegacyImportRecorded() {
+    return false;
+  }
+
+  /**
+   * Import legacy {@code rxconfig/SsoIdp/account-links.json} links into an empty database exactly
+   * once (#9706). Implementations record a database marker row so the import stays idempotent
+   * across restarts and concurrent cluster nodes, and insert nothing when the table already
+   * holds links. Returns {@code true} when this call recorded the import.
+   */
+  default boolean importLegacyLinksIfNeeded(List<PSSsoLinkedIdentity> links) {
+    return false;
+  }
 }

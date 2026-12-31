@@ -6676,6 +6676,83 @@
             <name>IMPORT_KEY</name>
         </primarykey>
     </table>
+    <table name="PSX_SSO_ACCOUNT_LINK" allowSchemaChanges="y" alter="y" delolddata="n" isView="n">
+        <row>
+            <column name="LINK_KEY">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="PROVIDER_ID">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="PROVIDER_ID_NORM">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="PROVIDER_TYPE">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>16</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="SUBJECT">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>512</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="SUBJECT_HASH">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="USER_NAME">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>255</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="USER_NAME_NORM">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>255</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="LINKED_AT">
+                <jdbctype>TIMESTAMP</jdbctype>
+                <allowsnull>no</allowsnull>
+            </column>
+        </row>
+        <primarykey>
+            <name>LINK_KEY</name>
+        </primarykey>
+        <indexdefinitions>
+            <index name="UX_SSO_LINK_PROV_SUBJ" isUnique="y">
+                <name>PROVIDER_ID_NORM</name>
+                <name>SUBJECT_HASH</name>
+            </index>
+            <index name="IX_SSO_LINK_USER_PROV" isUnique="n">
+                <name>USER_NAME_NORM</name>
+                <name>PROVIDER_ID_NORM</name>
+            </index>
+        </indexdefinitions>
+    </table>
+    <table name="PSX_SSO_ACCOUNT_LINK_IMPORT" allowSchemaChanges="y" alter="y" delolddata="n" isView="n">
+        <row>
+            <column name="IMPORT_KEY">
+                <jdbctype>VARCHAR</jdbctype>
+                <size>64</size>
+                <allowsnull>no</allowsnull>
+            </column>
+            <column name="IMPORTED_AT">
+                <jdbctype>TIMESTAMP</jdbctype>
+                <allowsnull>no</allowsnull>
+            </column>
+        </row>
+        <primarykey>
+            <name>IMPORT_KEY</name>
+        </primarykey>
+    </table>
     <table name="PSX_BINARY" allowSchemaChanges="y" alter="y"  delolddata="n" isView="n">
         <row>
             <column name="ID">

@@ -144,4 +144,15 @@ public final class PSAuthServiceLocator extends PSBaseServiceLocator {
   public static IPSScimStateStore getScimStateStore() throws PSMissingBeanConfigurationException {
     return (IPSScimStateStore) getBean("sys_scimStateStore");
   }
+
+  /**
+   * Shared SSO account-link store (#9706): database-backed user-to-IdP-subject links over {@code
+   * PSX_SSO_ACCOUNT_LINK} ({@code PSSsoAccountLinkDao}), shared across cluster nodes. The
+   * sitemanage {@code sys_ssoAccountLinkService} bean delegates to it when available and keeps
+   * the legacy JSON registry otherwise.
+   */
+  public static IPSSsoAccountLinkService getSsoAccountLinkStore()
+      throws PSMissingBeanConfigurationException {
+    return (IPSSsoAccountLinkService) getBean("sys_ssoAccountLinkStore");
+  }
 }

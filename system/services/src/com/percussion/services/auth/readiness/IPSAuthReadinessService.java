@@ -52,4 +52,18 @@ public interface IPSAuthReadinessService {
       PSScimProvisioningReadinessInput input, Instant now) {
     return List.of();
   }
+
+  /**
+   * Evaluates SSO account-link HA storage health (#9706): database-backed links with the legacy
+   * JSON import recorded are PASS; the legacy node-local JSON registry, a database store whose
+   * legacy import is not yet recorded, and an unavailable snapshot are WARN (single-node file
+   * mode still works, but multi-node clusters would diverge). The supplied snapshot is
+   * secret-free (storage mode, import flag, and link count only). The default implementation
+   * returns no checks so existing stubs keep compiling; the production service overrides it and
+   * the sitemanage adaptor appends the check to the readiness report.
+   */
+  default List<PSAuthInfraCheck> evaluateSsoAccountLinkHealth(
+      PSSsoAccountLinkReadinessInput input, Instant now) {
+    return List.of();
+  }
 }

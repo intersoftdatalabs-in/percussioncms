@@ -59,6 +59,7 @@ import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
+import com.percussion.services.auth.readiness.PSSsoAccountLinkReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput.SpCertificateKind;
 import com.percussion.services.auth.readiness.impl.PSAuthReadinessService;
@@ -929,6 +930,72 @@ class AuthReadinessAdaptorTest {
     AuthReadinessReport degraded = degradedAdaptor.getReadinessReport();
     assertFalse(
         degraded.getInfraChecks().stream().anyMatch(c -> "SSO_SCIM_TOKEN".equals(c.getCode())));
+  }
+
+  @Test
+  void readinessReportAppendsSsoAccountLinkHaCheckFromSecretFreeSnapshot() throws Exception {
+    IPSAuthReadinessService readiness = mock(IPSAuthReadinessService.class);
+    when(readiness.evaluateInfrastructure()).thenReturn(sampleInfra(PSAuthCheckStatus.PASS));
+    PSAuthInfraCheck linkWarn =
+        new PSAuthInfraCheck(
+            "SSO_ACCOUNT_LINKS",
+            "SSO Account Links (HA Storage)",
+            PSAuthCheckStatus.WARN,
+            "SSO account links are stored in the node-local legacy JSON registry.",
+            "Apply the database schema upgrade (PSX_SSO_ACCOUNT_LINK).");
+    when(readiness.evaluateSsoAccountLinkHealth(
+            org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+        .thenReturn(List.of(linkWarn));
+
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    IPSUserService users = mock(IPSUserService.class);
+    PSUserList list = new PSUserList();
+    list.setUsers(List.of("readyUser"));
+    when(users.getUsers()).thenReturn(list);
+    when(users.find("readyUser"))
+        .thenReturn(makeUser("readyUser", PSUserProviderType.INTERNAL, "ready@example.com"));
+    PSAccountSecurity readySec = new PSAccountSecurity();
+    readySec.setUserName("readyUser");
+    readySec.setEmailNormalized("ready@example.com");
+    readySec.setEmailVerified(true);
+    readySec.setMfaEnrollmentState(PSAccountSecurity.MFA_STATE_ENROLLED);
+    when(dao.findAllAccountSecurity()).thenReturn(List.of(readySec));
+    when(dao.countActiveTotpByUsers()).thenReturn(Map.of("readyUser", 1));
+    when(dao.countActivePasskeysByUsers()).thenReturn(Map.of());
+    when(dao.countUnusedRecoveryCodesByUsers()).thenReturn(Map.of("readyUser", 10));
+
+    AuthReadinessAdaptor adaptor =
+        new AuthReadinessAdaptor(
+            readiness,
+            mock(IPSAuthMailService.class),
+            dao,
+            users,
+            () -> List.of("Admin"),
+            () -> "admin1");
+    SsoAccountLinkService links = mock(SsoAccountLinkService.class);
+    when(links.isDatabaseBacked()).thenReturn(false);
+    when(links.isLegacyImportRecorded()).thenReturn(false);
+    when(links.linkCount()).thenReturn(2);
+    adaptor.setSsoAccountLinkService(links);
+
+    AuthReadinessReport report = adaptor.getReadinessReport();
+    assertEquals("WARN", report.getOverallStatus());
+    assertTrue(
+        report.getInfraChecks().stream()
+            .anyMatch(
+                c ->
+                    "SSO_ACCOUNT_LINKS".equals(c.getCode())
+                        && "WARN".equals(c.getStatus())
+                        && c.getSummary().contains("node-local legacy JSON registry")));
+
+    org.mockito.ArgumentCaptor<PSSsoAccountLinkReadinessInput> captor =
+        org.mockito.ArgumentCaptor.forClass(PSSsoAccountLinkReadinessInput.class);
+    verify(readiness)
+        .evaluateSsoAccountLinkHealth(captor.capture(), org.mockito.ArgumentMatchers.any());
+    PSSsoAccountLinkReadinessInput snapshot = captor.getValue();
+    assertFalse(snapshot.databaseBacked());
+    assertFalse(snapshot.legacyImportRecorded());
+    assertEquals(2, snapshot.linkCount());
   }
 
   @Test
