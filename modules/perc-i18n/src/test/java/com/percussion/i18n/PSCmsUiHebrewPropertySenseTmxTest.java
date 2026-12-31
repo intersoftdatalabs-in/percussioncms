@@ -70,12 +70,20 @@ public class PSCmsUiHebrewPropertySenseTmxTest {
   /** The three residual Hebrew cells pinned by #9185. */
   private static final Map<String, Map<String, String>> PINNED_9185 = new LinkedHashMap<>();
 
-  /** English source attested asset-sense TUs in CmsUi.tmx (Google Analytics properties). */
+  /**
+   * English source attested asset-sense TUs in CmsUi.tmx (Google Analytics properties). The final
+   * entry (#8487 batch-B backfill) is attested for the opposite reason: its English source
+   * contains both words -- {@code asset} renders as the asset stem {@code נכס} (matching every
+   * sibling perc.ui.explorer@* Hebrew segment) while {@code properties} renders as the attribute
+   * sense {@code מאפיינים}; the stem present in that segment therefore never translates
+   * {@code propert*}.
+   */
   private static final Set<String> ASSET_SENSE_ALLOWLIST =
       Set.of(
           "perc.ui.google.setup.gadget@Select Google Profile",
           "perc.ui.google.setup.gadget@Select Google Analytics Profile",
-          "perc.ui.google.setup.gadget@Enter API Key");
+          "perc.ui.google.setup.gadget@Enter API Key",
+          "perc.ui.explorer@Select a page, file, or asset to view or save properties.");
 
   private static final Pattern PROPERTY_SOURCE = Pattern.compile("propert", Pattern.CASE_INSENSITIVE);
 

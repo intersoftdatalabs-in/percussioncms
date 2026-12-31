@@ -99,7 +99,11 @@ public class PSCrossNamespaceVariantTmxParityTest {
    * the #9119 config-catalog backfill (Cancel hi=24 and Yes es=9 via the new
    * perc.ui.admin.configcatalog@Cancel / @Yes segments, canonical segments unchanged), plus
    * the #9240 factor-inspector backfill (Cancel hi=25 via the new
-   * perc.ui.admin.authreadiness@Cancel segment, canonical segments unchanged).
+   * perc.ui.admin.authreadiness@Cancel segment, canonical segments unchanged), plus
+   * the #8487 final batch-B explorer backfill (Content hi=9 via perc.ui.explorer@Content,
+   * Removed hi=3 via perc.ui.explorer@Removed, Remove te/zh-tw=11/11 via
+   * perc.ui.explorer@Remove; canonical segments unchanged, re-verified by
+   * adjudicatedGroups_shipCanonicalSegmentInEveryNamespace).
    */
   private static final Map<String, Map<String, Integer>> EXPECTED_COUNTS =
       Map.ofEntries(
@@ -107,15 +111,15 @@ public class PSCrossNamespaceVariantTmxParityTest {
       Map.entry("Bold", Map.ofEntries(Map.entry("uk", 4))),
       Map.entry("Cancel", Map.ofEntries(Map.entry("hi", 25))),
       Map.entry("Close", Map.ofEntries(Map.entry("bn", 13), Map.entry("hi", 13), Map.entry("pl", 13), Map.entry("ru", 13))),
-      Map.entry("Content", Map.ofEntries(Map.entry("hi", 8))),
+      Map.entry("Content", Map.ofEntries(Map.entry("hi", 9))),
       Map.entry("Enter a valid email address.", Map.ofEntries(Map.entry("lou", 2))),
       Map.entry("Folder", Map.ofEntries(Map.entry("zh-tw", 8))),
       Map.entry("Italic", Map.ofEntries(Map.entry("es", 4), Map.entry("pl", 4))),
       Map.entry("Loading workflow\u2026", Map.ofEntries(Map.entry("bn", 2))),
       Map.entry("New folder", Map.ofEntries(Map.entry("zh-tw", 3))),
       Map.entry("Preview", Map.ofEntries(Map.entry("lou", 11))),
-      Map.entry("Remove", Map.ofEntries(Map.entry("es", 11), Map.entry("te", 10), Map.entry("zh-tw", 10))),
-      Map.entry("Removed", Map.ofEntries(Map.entry("hi", 2))),
+      Map.entry("Remove", Map.ofEntries(Map.entry("es", 11), Map.entry("te", 11), Map.entry("zh-tw", 11))),
+      Map.entry("Removed", Map.ofEntries(Map.entry("hi", 3))),
       Map.entry("Slots", Map.ofEntries(Map.entry("te", 3))),
       Map.entry("Template", Map.ofEntries(Map.entry("es", 7), Map.entry("hi", 7))),
       Map.entry("This field is required.", Map.ofEntries(Map.entry("bn", 3), Map.entry("es", 3))),
