@@ -53,6 +53,8 @@ export interface LoginSsoProvider {
   id: string;
   displayName: string;
   type?: "OIDC" | "SAML";
+  /** Configured display order (#9567) when the server sends one; rows arrive pre-sorted. */
+  displayOrder?: number;
 }
 
 export interface LoginBootstrap {

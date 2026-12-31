@@ -62,8 +62,19 @@ export function sanitizeSsoProviders(payload: unknown): LoginSsoProvider[] {
     if (!id || !displayName || !PROVIDER_ID_PATTERN.test(id) || !type) {
       continue;
     }
+    // Carry a configured display order (#9567) through; non-integer/absent values are dropped
+    // so legacy payload shapes stay exact. Row order is the server's (already display-sorted);
+    // sanitizing never reorders.
+    const displayOrder =
+      typeof rec.displayOrder === "number" && Number.isInteger(rec.displayOrder)
+        ? rec.displayOrder
+        : undefined;
     // Omit `type` for OIDC rows so pre-#8981 payloads/tests comparing exact shapes hold.
-    out.push(type === "OIDC" ? { id, displayName } : { id, displayName, type });
+    out.push(
+      type === "OIDC"
+        ? { id, displayName, ...(displayOrder != null ? { displayOrder } : {}) }
+        : { id, displayName, type, ...(displayOrder != null ? { displayOrder } : {}) },
+    );
   }
   return out;
 }

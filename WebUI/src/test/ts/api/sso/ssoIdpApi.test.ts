@@ -250,6 +250,21 @@ describe("fetchSsoIdpConfigs", () => {
     expect(out[1]?.metadataLastRefreshError).toBeUndefined();
   });
 
+  it("maps displayOrder and leaves legacy configs undefined (#9567)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpConfig: [
+        { ...SAMPLE, displayOrder: -2 },
+        { ...SAMPLE, id: "legacy" },
+        { ...SAMPLE, id: "string-order", displayOrder: "3" },
+      ],
+    });
+    const out = await fetchSsoIdpConfigs();
+    expect(out[0]?.displayOrder).toBe(-2);
+    expect(out[1]?.displayOrder).toBeUndefined();
+    // Non-number wire values are dropped, never coerced into a bogus order.
+    expect(out[2]?.displayOrder).toBeUndefined();
+  });
+
   it("maps tokenEndpointAuthMethod and defaults unknown/absent values to auto (#9056, #9361)", async () => {
     const raw: unknown[] = [
       { ...SAMPLE, tokenEndpointAuthMethod: "client_secret_basic" },

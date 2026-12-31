@@ -48,6 +48,10 @@ const BIND_PROVIDER_ID = `qa-sso-bind-${Date.now() + 10}`;
 const PKJWT_CERT = "MIICertClientSigning";
 const PKJWT_KEY = "qa-sso-signing-key-placeholder";
 const SPJWKS_PROVIDER_ID = `qa-sso-spjwks-${Date.now() + 11}`;
+// Display-order providers (#9567): ids chosen so plain ID order is the opposite of the
+// configured display order (z-id carries the smaller order and must render first).
+const ORDER_FIRST_ID = `qa-sso-order-z-${Date.now() + 12}`;
+const ORDER_SECOND_ID = `qa-sso-order-a-${Date.now() + 13}`;
 // Real parseable RSA certificate fixture (#9512): SP JWKS/PEM publication parses the
 // certificate server-side, so placeholder material (above) cannot prove downloads. The
 // certificate is public material; the matching key is intentionally NOT embedded (below).
@@ -155,6 +159,8 @@ test.describe("Admin SSO Providers (#8978)", () => {
       RETRY_PROVIDER_ID,
       PKJWT_PROVIDER_ID,
       BIND_PROVIDER_ID,
+      ORDER_FIRST_ID,
+      ORDER_SECOND_ID,
     ]) {
       await deleteProviderIfPresent(page, providerId);
     }
@@ -1065,5 +1071,70 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(page.getByTestId("sso-idp-form-errors")).toContainText(/Stable Attribute/);
     await page.getByTestId("sso-idp-cancel").click();
     await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
+  });
+
+  test("orders providers by displayOrder in the Admin table and the login providers payload (#9567)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+
+    // The z-id provider carries the smaller display order: ID order alone would render it
+    // last, so configured order winning is observable in both surfaces below.
+    for (const [providerId, displayName, displayOrder] of [
+      [ORDER_FIRST_ID, "QA Order First", "10"],
+      [ORDER_SECOND_ID, "QA Order Second", "20"],
+    ]) {
+      await page.getByTestId("sso-idp-add").click();
+      await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+      await page.getByTestId("sso-idp-id").fill(providerId);
+      await page.getByTestId("sso-idp-display-name").fill(displayName);
+      await page.getByTestId("sso-idp-display-order").fill(displayOrder);
+      await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
+      await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
+      await page.getByTestId("sso-idp-client-secret").fill(CLIENT_SECRET);
+      await page.getByTestId("sso-idp-enabled").check();
+      await page.getByTestId("sso-idp-save").click();
+      await expect(page.getByTestId(`sso-idp-row-${providerId}`)).toBeVisible({
+        timeout: 20_000,
+      });
+    }
+
+    // Admin table: displayOrder 10 (z-id) renders before displayOrder 20 (a-id).
+    const tableOrder = await page
+      .locator('[data-testid^="sso-idp-row-qa-sso-order-"]')
+      .evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-testid").replace("sso-idp-row-", "")),
+      );
+    expect(tableOrder).toEqual([ORDER_FIRST_ID, ORDER_SECOND_ID]);
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9567-sso-display-order.png",
+      ),
+    });
+
+    // Edit round-trip: the stored order is prefilled in the form.
+    await page.getByTestId(`sso-idp-edit-${ORDER_FIRST_ID}`).click();
+    await expect(page.getByTestId("sso-idp-display-order")).toHaveValue("10");
+    await expect(page.getByTestId("sso-idp-display-order-help")).toBeVisible();
+    await page.getByTestId("sso-idp-cancel").click();
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0);
+
+    // Login-page wire contract: GET /auth/sso/providers (what the login page renders) lists
+    // the enabled providers in the same display order, carrying displayOrder integers.
+    const payload = await page.evaluate(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/Rhythmyx/auth/sso/providers`, {
+        credentials: "same-origin",
+      });
+      return { status: res.status, body: await res.json() };
+    }, BASE_URL);
+    expect(payload.status).toBe(200);
+    const ours = (payload.body.providers ?? []).filter((p) =>
+      [ORDER_FIRST_ID, ORDER_SECOND_ID].includes(p.id),
+    );
+    expect(ours.map((p) => p.id)).toEqual([ORDER_FIRST_ID, ORDER_SECOND_ID]);
+    expect(ours.map((p) => p.displayOrder)).toEqual([10, 20]);
   });
 });

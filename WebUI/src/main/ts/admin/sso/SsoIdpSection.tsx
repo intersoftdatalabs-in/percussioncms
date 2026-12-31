@@ -172,6 +172,8 @@ export const SsoIdpSection: React.FC = () => {
   const [acrValuesText, setAcrValuesText] = useState<string>("");
   const [requiredAcrValuesText, setRequiredAcrValuesText] = useState<string>("");
   const [maxAgeText, setMaxAgeText] = useState<string>("");
+  // Display order (#9567): blank means unordered (after every ordered provider, by ID).
+  const [displayOrderText, setDisplayOrderText] = useState<string>("");
   // SAML metadata refresh interval in hours (#9364): blank means 0 (manual refresh only).
   const [metadataIntervalText, setMetadataIntervalText] = useState<string>("");
   const [formErrors, setFormErrors] = useState<string[]>([]);
@@ -271,6 +273,7 @@ export const SsoIdpSection: React.FC = () => {
     setAcrValuesText("");
     setRequiredAcrValuesText("");
     setMaxAgeText("");
+    setDisplayOrderText("");
     setMetadataIntervalText("");
     setMetadataXmlText("");
     setMetadataUrlText("");
@@ -316,6 +319,7 @@ export const SsoIdpSection: React.FC = () => {
     setAcrValuesText((config.acrValues ?? []).join(" "));
     setRequiredAcrValuesText((config.requiredAcrValues ?? []).join(" "));
     setMaxAgeText(config.maxAge != null ? String(config.maxAge) : "");
+    setDisplayOrderText(config.displayOrder != null ? String(config.displayOrder) : "");
     setMetadataIntervalText(
       config.metadataRefreshIntervalHours != null
         ? String(config.metadataRefreshIntervalHours)
@@ -335,6 +339,21 @@ export const SsoIdpSection: React.FC = () => {
     const isCreate = editingId == null;
     if (isCreate && !ID_RE.test(form.id.trim())) {
       errors.push(message(ADMIN_MSG.SSO_ERR_ID_REQUIRED));
+    }
+    // Display order (#9567, both protocols): blank means unordered; otherwise a whole
+    // number in the server's 32-bit integer range, mirroring server save semantics.
+    const displayOrderRaw = displayOrderText.trim();
+    if (displayOrderRaw) {
+      const parsed = /^-?\d+$/.test(displayOrderRaw)
+        ? Number(displayOrderRaw)
+        : Number.NaN;
+      if (
+        !Number.isSafeInteger(parsed) ||
+        parsed < -2147483648 ||
+        parsed > 2147483647
+      ) {
+        errors.push(message(ADMIN_MSG.SSO_ERR_DISPLAY_ORDER));
+      }
     }
     if (form.type === "OIDC") {
       if (!cleanOptional(form.issuer)) {
@@ -535,6 +554,11 @@ export const SsoIdpSection: React.FC = () => {
       ...form,
       id: (editingId ?? form.id).trim(),
       displayName: cleanOptional(form.displayName),
+      // Display order (#9567): both protocols; blank sends no value, clearing any stored
+      // order server-side (unordered providers sort after ordered ones, by ID).
+      displayOrder: displayOrderText.trim()
+        ? Number.parseInt(displayOrderText.trim(), 10)
+        : undefined,
       // Role sync mode (#9316): both protocols; legacy configs without the field save ADDITIVE.
       roleSyncMode: form.roleSyncMode ?? "ADDITIVE",
       // Only fields for the selected protocol are submitted. Hidden fields for the
@@ -1634,6 +1658,19 @@ export const SsoIdpSection: React.FC = () => {
             value={text(form.displayName)}
             onChange={(e) => setForm({ ...form, displayName: e.target.value })}
           />
+
+          <label htmlFor="sso-idp-display-order">
+            {message(ADMIN_MSG.SSO_FORM_DISPLAY_ORDER)}
+          </label>
+          <input
+            id="sso-idp-display-order"
+            data-testid="sso-idp-display-order"
+            value={displayOrderText}
+            onChange={(e) => setDisplayOrderText(e.target.value)}
+          />
+          <p data-testid="sso-idp-display-order-help">
+            {message(ADMIN_MSG.SSO_DISPLAY_ORDER_HELP)}
+          </p>
 
           <label htmlFor="sso-idp-type">{message(ADMIN_MSG.SSO_FORM_TYPE)}</label>
           <select

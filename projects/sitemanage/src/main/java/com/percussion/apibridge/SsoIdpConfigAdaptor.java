@@ -487,6 +487,18 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     this.jwksCache = jwksCache != null ? jwksCache : new SsoOidcJwksCache();
   }
 
+  /**
+   * Provider display order (#9567): configured {@code displayOrder} ascending with {@code null}
+   * (unset) last, ties broken by provider id case-insensitively — so pre-existing configs
+   * without the field keep the historical id-sorted order. Shared by the Admin list and both
+   * login-page listings so the table order and the login button order always agree.
+   */
+  static final Comparator<SsoIdpConfig> DISPLAY_ORDER_COMPARATOR =
+      Comparator.comparing(
+              SsoIdpConfig::getDisplayOrder, Comparator.nullsLast(Comparator.naturalOrder()))
+          .thenComparing(
+              SsoIdpConfig::getId, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+
   @Override
   public List<SsoIdpConfig> listConfigs() {
     requireAdmin(ADMIN_REQUIRED_LIST);
@@ -494,7 +506,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     for (Map.Entry<String, StoredIdp> e : readRegistry().entrySet()) {
       out.add(toWire(e.getKey(), e.getValue()));
     }
-    out.sort(Comparator.comparing(SsoIdpConfig::getId, String.CASE_INSENSITIVE_ORDER));
+    out.sort(DISPLAY_ORDER_COMPARATOR);
     return out;
   }
 
@@ -524,7 +536,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
   /**
    * Non-admin internal seam for the login page (#8979): enabled OIDC providers only, secrets
-   * redacted, sorted by id. SAML providers and disabled providers are never offered.
+   * redacted, in display order (#9567: {@code displayOrder} ascending, unset last, id tie-break).
+   * SAML providers and disabled providers are never offered.
    *
    * @return enabled OIDC provider configurations, never {@code null}
    */
@@ -536,13 +549,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         out.add(toWire(e.getKey(), stored));
       }
     }
-    out.sort(Comparator.comparing(SsoIdpConfig::getId, String.CASE_INSENSITIVE_ORDER));
+    out.sort(DISPLAY_ORDER_COMPARATOR);
     return out;
   }
 
   /**
    * Non-admin internal seam for the login page (#8981): enabled providers of <em>both</em>
-   * types (OIDC + SAML), secrets redacted, sorted by id, so the login page can render a
+   * types (OIDC + SAML), secrets redacted, in display order (#9567), so the login page can render a
    * protocol-correct sign-in button per provider. Disabled providers are never offered.
    *
    * @return enabled provider configurations, never {@code null}
@@ -555,7 +568,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         out.add(toWire(e.getKey(), stored));
       }
     }
-    out.sort(Comparator.comparing(SsoIdpConfig::getId, String.CASE_INSENSITIVE_ORDER));
+    out.sort(DISPLAY_ORDER_COMPARATOR);
     return out;
   }
 
@@ -626,6 +639,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             + effectiveMetadataRefreshIntervalHours(candidate)
             + " allowIdpInitiated="
             + candidate.allowIdpInitiated()
+            + " displayOrder="
+            + candidate.displayOrder()
             + " secretChanged="
             + secretChanged;
     auditSso(
@@ -868,7 +883,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         null,
         null,
         // IdP-initiated SSO opt-in (#9363) is SAML-only; OIDC drops it (fail-closed false).
-        false);
+        false,
+        // Display order (#9567) applies to both protocols: full-replace semantics — an
+        // omitted/null value on save clears any stored order (ordered providers first).
+        cleanDisplayOrder(body.getDisplayOrder()));
   }
 
   private StoredIdp samlCandidate(
@@ -994,7 +1012,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             : cleanMetadataRefreshIntervalHours(body.getMetadataRefreshIntervalHours()),
         existing == null ? null : existing.metadataLastRefreshedAt(),
         existing == null ? null : existing.metadataLastRefreshError(),
-        allowIdpInitiated);
+        allowIdpInitiated,
+        // Display order (#9567): both protocols, full-replace (see the OIDC candidate).
+        cleanDisplayOrder(body.getDisplayOrder()));
   }
 
   private static String cleanDisplayName(SsoIdpConfig body, String key) {
@@ -2393,7 +2413,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.metadataRefreshIntervalHours(),
             outcome == null ? existing.metadataLastRefreshedAt() : outcome.lastRefreshedAt(),
             outcome == null ? existing.metadataLastRefreshError() : outcome.lastRefreshError(),
-            existing.allowIdpInitiated());
+            existing.allowIdpInitiated(),
+            existing.displayOrder());
     registry.put(key, candidate);
     writeRegistry(registry);
     if (outcome == null) {
@@ -3098,6 +3119,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return out;
   }
 
+  /**
+   * Normalizes the {@code displayOrder} control on save (#9567): any 32-bit integer is a valid
+   * order (negative values simply sort before positive ones); {@code null} means unordered and
+   * sorts after every ordered provider. The wire type is already {@link Integer}, so the only
+   * normalization is the pass-through — kept as a named seam mirroring {@link #cleanMaxAge}.
+   */
+  private static Integer cleanDisplayOrder(Integer value) {
+    return value;
+  }
+
   /** Normalizes the OIDC {@code maxAge} control on save (#9318): {@code null} or 0..{@value #MAX_MAX_AGE_SECONDS} seconds. */
   private static Integer cleanMaxAge(Integer value) {
     if (value == null) {
@@ -3311,6 +3342,9 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     // IdP-initiated opt-in (#9363): always carried on read (false for OIDC and legacy
     // entries without the persisted flag) so an Admin save round-trips the stored value.
     out.setAllowIdpInitiated(stored.allowIdpInitiated());
+    // Display order (#9567): carried on read (null for legacy entries) so an Admin save
+    // round-trips the stored value instead of silently clearing the ordering.
+    out.setDisplayOrder(stored.displayOrder());
     return out;
   }
 
@@ -3505,7 +3539,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         type == SsoProviderType.SAML ? textOrNull(node, "metadataLastRefreshedAt") : null,
         type == SsoProviderType.SAML ? textOrNull(node, "metadataLastRefreshError") : null,
         // IdP-initiated opt-in (#9363): absent on legacy entries reads as false (fail-closed).
-        type == SsoProviderType.SAML && booleanOrFalse(node, "allowIdpInitiated"));
+        type == SsoProviderType.SAML && booleanOrFalse(node, "allowIdpInitiated"),
+        // Display order (#9567): both protocols; absent on legacy entries reads as null
+        // (unordered — the historical id-sorted order).
+        intOrNull(node, "displayOrder"));
   }
 
   /** Tolerant registry read for the optional OIDC {@code maxAge} (#9318); absent/non-numeric is null. */
@@ -3670,6 +3707,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     putText(node, "metadataLastRefreshError", s.metadataLastRefreshError());
     if (s.allowIdpInitiated()) {
       node.put("allowIdpInitiated", true);
+    }
+    // Display order (#9567): persisted only when configured, so legacy registry documents
+    // (and providers never ordered) stay byte-identical to their pre-#9567 shape.
+    if (s.displayOrder() != null) {
+      node.put("displayOrder", s.displayOrder().intValue());
     }
     for (ClaimRoleMapping m : s.claimRoleMappings()) {
       ObjectNode mapping = node.withArrayProperty("claimRoleMappings").addObject();
@@ -3842,7 +3884,10 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       Integer metadataRefreshIntervalHours,
       String metadataLastRefreshedAt,
       String metadataLastRefreshError,
-      boolean allowIdpInitiated) {
+      boolean allowIdpInitiated,
+      // Display order (#9567) is appended last so every pre-existing positional construction
+      // site only gains one trailing argument; null means unordered (sorts last, by id).
+      Integer displayOrder) {
     StoredIdp(String displayName, SsoProviderType type, boolean enabled, SsoLoginPolicy policy,
         boolean breakGlassLocalAdminEnabled, boolean jitProvisioningEnabled, SsoRoleSyncMode roleSyncMode, String issuer, String clientId, String encryptedClientSecret,
         String authorizationEndpoint, String tokenEndpoint, String tokenEndpointAuthMethod, boolean tokenEndpointAuthMethodExplicit, String jwksUri, String userInfoEndpoint,
@@ -3858,7 +3903,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         String secondarySigningCertificate, String encryptedSecondarySigningPrivateKey,
         String secondaryEncryptionCertificate, String encryptedSecondaryEncryptionPrivateKey,
         String metadataUrl, Integer metadataRefreshIntervalHours, String metadataLastRefreshedAt,
-        String metadataLastRefreshError, boolean allowIdpInitiated) {
+        String metadataLastRefreshError, boolean allowIdpInitiated, Integer displayOrder) {
       this.displayName = displayName;
       this.type = type;
       this.enabled = enabled;
@@ -3912,6 +3957,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       this.metadataLastRefreshedAt = metadataLastRefreshedAt;
       this.metadataLastRefreshError = metadataLastRefreshError;
       this.allowIdpInitiated = allowIdpInitiated;
+      this.displayOrder = displayOrder;
     }
 
     /**
@@ -3994,7 +4040,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           metadataRefreshIntervalHours,
           metadataLastRefreshedAt,
           metadataLastRefreshError,
-          allowIdpInitiated);
+          allowIdpInitiated,
+          displayOrder);
     }
 
     /** Copy with rotated secret ciphertexts (key-rotation re-encryption). */
@@ -4055,7 +4102,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           metadataRefreshIntervalHours,
           metadataLastRefreshedAt,
           metadataLastRefreshError,
-          allowIdpInitiated);
+          allowIdpInitiated,
+          displayOrder);
     }
 
     /** Copy with the SAML metadata refresh schedule/result fields replaced (#9364). */
@@ -4115,7 +4163,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           newMetadataRefreshIntervalHours,
           newMetadataLastRefreshedAt,
           newMetadataLastRefreshError,
-          allowIdpInitiated);
+          allowIdpInitiated,
+          displayOrder);
     }
 
     /**

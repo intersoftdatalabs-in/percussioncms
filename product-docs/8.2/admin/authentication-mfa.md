@@ -506,6 +506,7 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | Allow break-glass local admin sign-in | both | When on (default), local admin sign-in always remains available so an IdP outage or misconfiguration cannot lock administrators out. |
 | Provision new users on first SSO sign-in (JIT) | both | Create CMS accounts automatically on first successful SSO sign-in. |
 | SSO Role Sync Mode | both | How sign-in reconciles an existing user's CMS roles with the roles mapped from the current IdP claims. **Additive** (default) only adds mapped roles. **Authoritative** also revokes mapped roles the user no longer gets from the IdP — see [SSO role sync modes](#sso-role-sync-modes-additive-and-authoritative). |
+| Display Order | both | Optional whole number (`displayOrder`) controlling where the provider appears in the Admin provider list and among the sign-in page buttons: providers with a value come first, lowest first; providers without one follow in Provider ID order, and ties break by Provider ID. Blank/unset means unordered — existing providers keep their historical Provider ID order until an order is configured, and clearing the field on save removes any stored order. Negative values simply sort before positive ones. |
 | Issuer URL, Client ID, Client Secret, Scopes | OIDC | Issuer and client ID are required; the client secret is required when creating a provider **unless** the provider uses `private_key_jwt` (explicitly, or under **Automatic** with a complete SP signing keypair — see [OIDC `private_key_jwt` client authentication](#oidc-private_key_jwt-client-authentication)). The client secret is **write-only** — it is encrypted at rest with the cluster encryption key, never returned by the API or shown in the UI, and blank-on-edit keeps the stored secret. |
 | Token Endpoint Auth Method | OIDC | How client credentials are presented at the token endpoint: **Automatic (from discovery)** (default), **Client secret (HTTP Basic header)** (`client_secret_basic`), **Client secret (form body)** (`client_secret_post`), or **Private key JWT** (`private_key_jwt`, RFC 7523 — no shared secret is sent; a short-lived client assertion is signed with the SP signing keypair). An explicit non-Automatic choice always wins over discovery metadata — including when explicit endpoint overrides skip discovery. Set this explicitly for IdPs that require Basic authentication but whose discovery metadata is unavailable or omits `token_endpoint_auth_methods_supported`. |
 | SP Signing Certificate, SP Signing Private Key | OIDC (`private_key_jwt`) | Signing keypair used to sign `private_key_jwt` client assertions (the same pair SAML providers use for request signing). Supplied together; the certificate is public and returned on read for IdP registration, the private key is **write-only**, encrypted at rest, never returned, and blank-on-edit keeps the stored key (RSA PKCS#8/PKCS#1 or EC P-256/P-384/P-521 PKCS#8). The certificate and private-key fields are shown in the form only when **Private key JWT** is selected. To remove the pair, switch the **Token Endpoint Auth Method** to a client-secret method (with a client secret stored) and tick **Clear the SP signing keypair on save** in the same edit — the clear checkbox is shown while editing whenever a stored pair exists, regardless of the selected auth method, so the switch and the tick can be made in either order; the save is rejected while the effective token-endpoint auth method is `private_key_jwt`, so a clear cannot silently strand the provider without usable credentials. Via the provider API, `clearSigningKeypair: true` is the same write-only instruction and is never returned on read. When editing a saved OIDC provider that has a certificate, the form also shows the public SP JWKS URL (copyable, for JWKS-URI IdP registration) and **Download SP JWKS (JSON)** / **Download signing certificate (PEM)** buttons built from the saved certificate only — see [OIDC `private_key_jwt` client authentication](#oidc-private_key_jwt-client-authentication). |
@@ -838,7 +839,10 @@ the discovery fetch, issuer check, or discovered-endpoint validation fails), ret
 field-level change summary. OIDC read responses include `tokenEndpointAuthMethodExplicit`
 (`true` only for an administrator-saved non-Automatic override, `false` for Automatic or a
 discovery-selected method); send it back unchanged on `PUT` so an unrelated edit preserves
-discovery provenance. For `private_key_jwt` providers the `signingCertificate` is returned on
+discovery provenance. Read responses also carry `displayOrder` when one is configured
+(omitted for unordered providers); like `maxAge`, it uses full-replace save semantics — omit
+it on `PUT` to clear the stored order — and list responses are sorted by it (ascending,
+unset last, Provider ID tie-break). For `private_key_jwt` providers the `signingCertificate` is returned on
 read (public, for IdP registration) while `signingPrivateKey` stays write-only with only
 `signingPrivateKeyConfigured` reported; `clientSecretConfigured` is `false` when no shared
 secret is stored. OIDC providers with a configured signing certificate also expose the public
@@ -1112,6 +1116,12 @@ with the provider's display name. Selecting a button starts that provider's hand
 (`GET /auth/sso/{id}/login` for OIDC, `GET /auth/saml/{id}/login` for SAML) and returns the
 user to the originally requested page after sign-in. If the provider list cannot be loaded,
 the local sign-in form remains available.
+
+Buttons appear in each provider's configured **Display Order** (see the field table above):
+ordered providers first, lowest first, with unordered providers following in Provider ID
+order and ties broken by Provider ID — the same deterministic order as the Admin provider
+list, so what administrators see in **Admin → SSO Providers** is the order users see at
+sign-in. Disabled providers never appear, whatever their display order.
 
 **Login policy (`SSO only`) and break-glass.** When any enabled provider uses the
 **SSO only** login policy, the local password form is hidden and local password (and

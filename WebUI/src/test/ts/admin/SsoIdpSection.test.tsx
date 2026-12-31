@@ -2249,6 +2249,66 @@ describe("SsoIdpSection", () => {
     expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
   });
 
+  // ------------------------------------------------- display order (#9567)
+
+  it("prefills display order on edit, submits it parsed, and submits undefined when cleared (#9567)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      { ...sampleConfig(), displayOrder: 7 },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    expect(
+      (screen.getByTestId("sso-idp-display-order") as HTMLInputElement).value,
+    ).toBe("7");
+    expect(screen.getByTestId("sso-idp-display-order-help")).toBeVisible();
+
+    fireEvent.change(screen.getByTestId("sso-idp-display-order"), {
+      target: { value: " -3 " },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0].displayOrder).toBe(-3);
+
+    // Clearing the field submits undefined (unordered; server clears the stored order).
+    vi.mocked(api.saveSsoIdpConfig).mockClear();
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.change(screen.getByTestId("sso-idp-display-order"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() => expect(api.saveSsoIdpConfig).toHaveBeenCalledTimes(1));
+    expect(
+      vi.mocked(api.saveSsoIdpConfig).mock.calls[0][0].displayOrder,
+    ).toBeUndefined();
+  });
+
+  it("rejects a non-integer display order locally and shows the field on create (#9567)", async () => {
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-add"));
+    expect(screen.getByTestId("sso-idp-display-order")).toBeVisible();
+
+    fireEvent.change(screen.getByTestId("sso-idp-id"), { target: { value: "okta2" } });
+    fireEvent.change(screen.getByTestId("sso-idp-issuer"), {
+      target: { value: "https://idp.example.com" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-id"), {
+      target: { value: "cms" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-client-secret"), {
+      target: { value: "secret" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-display-order"), {
+      target: { value: "1.5" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+
+    const errors = await screen.findByTestId("sso-idp-form-errors");
+    expect(errors.textContent).toMatch(/Display order/);
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+  });
+
   it("runs the dry-run preview with unsaved form values and renders matched roles (#9241)", async () => {
     render(<SsoIdpSection />);
     fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));

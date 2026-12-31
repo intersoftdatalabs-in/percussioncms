@@ -589,6 +589,12 @@ export const ADMIN_MSG = {
   SSO_ENABLED_NO: "perc.ui.admin.sso@No",
   SSO_FORM_ID: "perc.ui.admin.sso@Provider ID",
   SSO_FORM_DISPLAY_NAME: "perc.ui.admin.sso@Display Name",
+  /** Display order on the sign-in page and provider list (#9567). */
+  SSO_FORM_DISPLAY_ORDER: "perc.ui.admin.sso@Display Order (optional)",
+  SSO_DISPLAY_ORDER_HELP:
+    "perc.ui.admin.sso@Providers with a display order come first, lowest first, in this list and on the sign-in page; providers without one follow in provider ID order, and ties break by provider ID.",
+  SSO_ERR_DISPLAY_ORDER:
+    "perc.ui.admin.sso@Display order must be a whole number.",
   SSO_FORM_TYPE: "perc.ui.admin.sso@Provider Type",
   SSO_FORM_ENABLED: "perc.ui.admin.sso@Enabled for sign-in",
   SSO_FORM_POLICY: "perc.ui.admin.sso@Login Policy",

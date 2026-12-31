@@ -208,6 +208,29 @@ public class SsoIdpConfigsResourceTest {
   }
 
   /**
+   * Display-order wire contract (#9567): the integer decodes on PUT, serializes on reads when
+   * configured, and is omitted (NON_NULL) for unordered legacy configs.
+   */
+  @Test
+  public void displayOrderRoundTripsOnWireAndOmittedWhenUnset() throws Exception {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(SsoIdpConfig.class);
+
+    String putJson =
+        "{\"SsoIdpConfig\":{\"id\":\"okta\",\"type\":\"OIDC\",\"displayOrder\":-2}}";
+    SsoIdpConfig decoded = mapper.readValue(putJson, SsoIdpConfig.class);
+    assertEquals(Integer.valueOf(-2), decoded.getDisplayOrder());
+
+    SsoIdpConfig readBack = config("okta");
+    readBack.setDisplayOrder(-2);
+    String readJson = mapper.writeValueAsString(readBack);
+    assertEquals(true, readJson.contains("\"displayOrder\":-2"), readJson);
+
+    SsoIdpConfig unordered = config("adfs");
+    String unorderedJson = mapper.writeValueAsString(unordered);
+    assertEquals(false, unorderedJson.contains("displayOrder"), unorderedJson);
+  }
+
+  /**
    * SP encryption keypair wire contract (#9272): the encryption private key is write-only (never
    * serialized), the public encryption certificate round-trips, and the clear instruction decodes
    * on PUT but is never persisted/echoed on reads.

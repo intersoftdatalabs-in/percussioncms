@@ -182,6 +182,8 @@ function mapConfig(raw: unknown): SsoIdpConfig | null {
   return {
     id: rec.id,
     displayName: asString(rec.displayName),
+    // Display order (#9567): integer when configured; absent on legacy responses.
+    displayOrder: asNumber(rec.displayOrder),
     type,
     enabled: asBoolean(rec.enabled),
     policy: rec.policy === "SSO_ONLY" ? "SSO_ONLY" : "HYBRID",

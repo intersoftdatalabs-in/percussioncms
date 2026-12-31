@@ -204,6 +204,34 @@ class PSSsoAuthServletTest {
     assertTrue(res.getContentAsString().contains("\"id\":\"corp-saml\""));
     assertTrue(res.getContentAsString().contains("\"type\":\"SAML\""));
     assertTrue(res.getHeader("Cache-Control").contains("no-store"));
+    // Unordered summaries (3-arg constructor) keep the pre-#9567 payload shape exactly.
+    assertFalse(res.getContentAsString().contains("displayOrder"), res.getContentAsString());
+  }
+
+  /** Display order (#9567): configured orders ride the providers JSON as integers, in row order. */
+  @Test
+  void providersCarriesConfiguredDisplayOrderAsInteger() throws Exception {
+    when(service.listEnabledProviders())
+        .thenReturn(
+            List.of(
+                new PSSsoProviderSummary("zzz-first", "First SSO", "OIDC", 10),
+                new PSSsoProviderSummary("aaa-second", "Second SSO", "SAML", 20),
+                new PSSsoProviderSummary("mid-unordered", "Unordered SSO", "OIDC")));
+    MockHttpServletRequest req = request("/providers");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    servlet.doGet(req, res);
+
+    assertEquals(200, res.getStatus());
+    String body = res.getContentAsString();
+    assertTrue(body.contains("\"displayOrder\":10"), body);
+    assertTrue(body.contains("\"displayOrder\":20"), body);
+    // Row sequence is the service's display order, preserved verbatim.
+    assertTrue(
+        body.indexOf("zzz-first") < body.indexOf("aaa-second")
+            && body.indexOf("aaa-second") < body.indexOf("mid-unordered"),
+        body);
+    assertEquals(2, body.split("displayOrder").length - 1, body);
   }
 
   @Test
