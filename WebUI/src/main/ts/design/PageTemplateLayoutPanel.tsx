@@ -92,6 +92,9 @@ export function PageTemplateLayoutPanel({
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [metadataId, setMetadataId] = useState<string | null>(null);
+  // Bumped on every metadata save made from the editor jump (#9663):
+  // the mounted editor reconciles its sourceXml from it (Codex P1).
+  const [editorMetadataRefreshKey, setEditorMetadataRefreshKey] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -310,12 +313,16 @@ export function PageTemplateLayoutPanel({
             }}
             onOpenMetadata={() => setMetadataId(selectedId)}
             onOpenSites={selectedItem ? openSitesForSelected : undefined}
+            metadataRefreshKey={editorMetadataRefreshKey}
           />
         </div>
         {metadataId ? (
           <PageTemplateMetadataPanel
             idOrName={metadataId}
             onBack={() => setMetadataId(null)}
+            onSaved={() =>
+              setEditorMetadataRefreshKey((n) => n + 1)
+            }
           />
         ) : null}
         {sitesDialog}

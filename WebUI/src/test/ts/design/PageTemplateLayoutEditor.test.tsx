@@ -1890,6 +1890,63 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
   });
 
+  it("reconciles saved metadata so a later layout save does not revert it (#9663)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-head")).toBeTruthy();
+    });
+    const headMarker = "qa-9663-saved-head";
+    fireEvent.change(screen.getByTestId("design-layout-metadata-head"), {
+      target: { value: headMarker },
+    });
+    // The server now serves the saved head in the template XML; the
+    // editor's refresh reload (triggered by the metadata save) must
+    // pick it up. Subsequent layout loads return the marked-up XML.
+    loadPageTemplateLayout.mockImplementation(async () =>
+      layoutApi.parsePageTemplateXml(
+        SAMPLE_TEMPLATE_XML.replace("preserved-head", headMarker),
+      ),
+    );
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await waitFor(() => {
+      expect(savePageTemplateHtmlMetadata).toHaveBeenCalled();
+      expect(
+        screen.getByTestId("design-layout-metadata-notice"),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    // Unsaved theme edit survives the reconciliation refresh.
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const savedLayout = savePageTemplateLayout.mock.calls[0]?.[0] as {
+      theme: string;
+      sourceXml: string;
+    };
+    expect(savedLayout.theme).toBe("perc-alt");
+    // Regression (Codex P1): the layout save serializes from sourceXml,
+    // so the reconciled source must carry the saved metadata head —
+    // otherwise the stale preserved-head would silently revert it.
+    expect(savedLayout.sourceXml).toContain(headMarker);
+    expect(savedLayout.sourceXml).not.toContain("preserved-head");
+  });
+
   it("preserves unsaved layout edits across editor-to-sites assignment (#9663)", async () => {
     await openEditor();
     fireEvent.change(screen.getByTestId("design-layout-theme"), {

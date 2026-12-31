@@ -164,9 +164,17 @@ function metadataSnapshot(
 export function PageTemplateMetadataPanel({
   idOrName,
   onBack,
+  onSaved,
 }: {
   idOrName: string;
   onBack: () => void;
+  /**
+   * Fired after a successful metadata save (#9663). The layout panel
+   * uses it to reconcile the freshly saved metadata into a mounted
+   * layout editor kept behind this panel, so a later layout save
+   * cannot revert the metadata with stale source XML.
+   */
+  onSaved?: () => void;
 }): React.ReactElement {
   const [metadata, setMetadata] =
     useState<PageTemplateHtmlMetadata | null>(null);
@@ -328,6 +336,7 @@ export function PageTemplateMetadataPanel({
         metadataSnapshot(toSave, docTypeKind, customDocType),
       );
       setNotice(DESIGN_MSG.PT_METADATA_SAVED);
+      onSaved?.();
     } catch (e: unknown) {
       setError(metadataErrMsg(e, DESIGN_MSG.PT_METADATA_SAVE_ERROR));
     } finally {

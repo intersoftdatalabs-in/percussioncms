@@ -417,6 +417,17 @@ export interface PageTemplateLayoutEditorProps {
    * read-only templates disable it (mirrors the library row).
    */
   onOpenSites?: () => void;
+  /**
+   * Bumped by the hosting panel each time this template's HTML metadata
+   * is saved through the editor-to-metadata jump (#9663 Codex P1): the
+   * editor reloads the layout and merges only the metadata-bearing
+   * {@code sourceXml} / {@code htmlHeader} into its current state and
+   * baseline, preserving unsaved layout edits, so a subsequent layout
+   * save (which serializes from {@code sourceXml}) cannot silently
+   * revert the saved metadata with stale values. Undo history resets
+   * at the refresh boundary (snapshots carry stale source XML).
+   */
+  metadataRefreshKey?: number;
 }
 
 /**
@@ -430,6 +441,7 @@ export function PageTemplateLayoutEditor({
   onBack,
   onOpenMetadata,
   onOpenSites,
+  metadataRefreshKey = 0,
 }: PageTemplateLayoutEditorProps): React.ReactElement {
   const [layout, setLayout] = useState<PageTemplateLayout | null>(null);
   const [baseline, setBaseline] = useState<PageTemplateLayout | null>(null);
@@ -578,6 +590,66 @@ export function PageTemplateLayoutEditor({
       cancelled = true;
     };
   }, [idOrName]);
+
+  // Metadata-save reconciliation (#9663 Codex P1): when the hosting
+  // panel bumps metadataRefreshKey after a metadata save made through
+  // the editor-to-metadata jump, reload the layout and merge only the
+  // metadata-bearing sourceXml/htmlHeader into the current layout and
+  // the save baseline. Editable fields (theme, CSS, regions, widgets)
+  // keep their unsaved in-editor values — serializePageTemplateXml
+  // overlays them onto the fresh sourceXml at save time — while the
+  // metadata elements preserved verbatim from sourceXml become the
+  // just-saved values, so the layout save cannot revert them.
+  // layoutSnapshot ignores sourceXml and both sides take the same
+  // htmlHeader, so dirty state is unchanged by the merge. History
+  // resets to the merged layout because past/future snapshots still
+  // carry the stale sourceXml. The editor is hidden behind the
+  // metadata panel while this runs and cannot be edited meanwhile
+  // (keyboard shortcuts already ignore editable targets), so merging
+  // from the render-time layout cannot clobber a concurrent edit.
+  const appliedMetadataRefreshRef = useRef(0);
+  useEffect(() => {
+    if (
+      metadataRefreshKey === 0 ||
+      metadataRefreshKey === appliedMetadataRefreshRef.current
+    ) {
+      return;
+    }
+    appliedMetadataRefreshRef.current = metadataRefreshKey;
+    const current = layout;
+    if (!current) return;
+    let cancelled = false;
+    loadPageTemplateLayout(idOrName)
+      .then((fresh) => {
+        if (cancelled) return;
+        const merged: PageTemplateLayout = {
+          ...current,
+          sourceXml: fresh.sourceXml,
+          htmlHeader: fresh.htmlHeader,
+        };
+        setLayout(merged);
+        setBaseline((prev) =>
+          prev
+            ? {
+                ...prev,
+                sourceXml: fresh.sourceXml,
+                htmlHeader: fresh.htmlHeader,
+              }
+            : prev,
+        );
+        setHistory(createLayoutHistory(merged));
+      })
+      .catch(() => {
+        // Best-effort reconciliation: a failed reload leaves the
+        // editor usable; the next metadata save retries the refresh.
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Runs only when the hosting panel signals a metadata save; the
+    // render-time layout is the merge base (see above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [metadataRefreshKey, idOrName]);
 
   const readOnly = layout?.readOnly === true;
   const disabled = busy || readOnly;
