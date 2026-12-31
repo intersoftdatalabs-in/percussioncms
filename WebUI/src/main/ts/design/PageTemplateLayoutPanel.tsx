@@ -74,6 +74,480 @@ const dangerButtonStyle: React.CSSProperties = {
   color: catalogColors.error,
 };
 
+export type LayoutTypeFilter = "all" | "custom" | "readonly-base";
+
+/**
+ * Client-side library search/filter (#9663): free-text match on
+ * name/id/label plus a type filter (all / custom writable /
+ * read-only base). Extracted verbatim from the panel's useMemo
+ * (#9731, behavior-preserving).
+ */
+export function filterVisibleTemplates(
+  items: readonly PageTemplateSummary[] | null,
+  layoutSearch: string,
+  layoutTypeFilter: LayoutTypeFilter,
+): PageTemplateSummary[] {
+  if (items == null) return [];
+  const needle = layoutSearch.trim().toLowerCase();
+  return items.filter((item) => {
+    if (layoutTypeFilter === "custom" && item.readOnly) return false;
+    if (layoutTypeFilter === "readonly-base" && !item.readOnly) return false;
+    if (!needle) return true;
+    return (
+      item.name.toLowerCase().includes(needle) ||
+      item.id.toLowerCase().includes(needle) ||
+      (item.label || "").toLowerCase().includes(needle)
+    );
+  });
+}
+
+export type LayoutListEmptyKind = "empty" | "filter-empty" | null;
+
+/** Which empty state the library list shows, if any (#9663, #9731). */
+export function layoutListEmptyKind(
+  items: readonly PageTemplateSummary[],
+  visibleItems: readonly PageTemplateSummary[],
+): LayoutListEmptyKind {
+  if (items.length === 0) return "empty";
+  if (visibleItems.length === 0) return "filter-empty";
+  return null;
+}
+
+function LayoutBanner({
+  testId,
+  role,
+  color,
+  children,
+}: {
+  testId: string;
+  role: "status" | "alert";
+  color: string;
+  children: string | null | undefined;
+}): React.ReactElement | null {
+  if (!children) return null;
+  return (
+    <div
+      role={role}
+      data-testid={testId}
+      style={{ color, marginBottom: "8px" }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function LayoutToolbar({
+  onCreate,
+  onImport,
+}: {
+  onCreate: () => void;
+  onImport: () => void;
+}): React.ReactElement {
+  return (
+    <div
+      style={{
+        display: "flex",
+        gap: 8,
+        flexWrap: "wrap",
+        marginBottom: 12,
+      }}
+    >
+      <button
+        type="button"
+        data-testid="design-layout-create"
+        aria-label={DESIGN_MSG.PT_CREATE_ARIA}
+        style={{
+          background: catalogColors.accent,
+          color: "#fff",
+          border: "none",
+          borderRadius: 4,
+          padding: "8px 14px",
+          cursor: "pointer",
+          font: "inherit",
+        }}
+        onClick={onCreate}
+      >
+        {DESIGN_MSG.PT_CREATE}
+      </button>
+      <button
+        type="button"
+        data-testid="design-layout-import"
+        aria-label={DESIGN_MSG.PT_IMPORT_ARIA}
+        style={actionButtonStyle}
+        onClick={onImport}
+      >
+        {DESIGN_MSG.PT_IMPORT}
+      </button>
+    </div>
+  );
+}
+
+function LayoutFilterControls({
+  search,
+  onSearchChange,
+  typeFilter,
+  onTypeFilterChange,
+}: {
+  search: string;
+  onSearchChange: (value: string) => void;
+  typeFilter: LayoutTypeFilter;
+  onTypeFilterChange: (value: LayoutTypeFilter) => void;
+}): React.ReactElement {
+  return (
+    <div
+      data-testid="design-layout-filter"
+      style={{
+        display: "flex",
+        gap: 12,
+        flexWrap: "wrap",
+        alignItems: "end",
+        marginBottom: 12,
+      }}
+    >
+      <div>
+        <label
+          htmlFor="design-layout-search"
+          style={{ display: "block", marginBottom: 4 }}
+        >
+          {DESIGN_MSG.LAYOUT_SEARCH_LABEL}
+        </label>
+        <input
+          id="design-layout-search"
+          data-testid="design-layout-search"
+          type="search"
+          aria-label={DESIGN_MSG.LAYOUT_SEARCH_LABEL}
+          placeholder={DESIGN_MSG.LAYOUT_SEARCH_LABEL}
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+          style={{
+            padding: "7px",
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: 4,
+            font: "inherit",
+            minWidth: 220,
+          }}
+        />
+      </div>
+      <div>
+        <label
+          htmlFor="design-layout-type-filter"
+          style={{ display: "block", marginBottom: 4 }}
+        >
+          {DESIGN_MSG.LAYOUT_FILTER_LABEL}
+        </label>
+        <select
+          id="design-layout-type-filter"
+          data-testid="design-layout-type-filter"
+          aria-label={DESIGN_MSG.LAYOUT_FILTER_LABEL}
+          value={typeFilter}
+          onChange={(e) =>
+            onTypeFilterChange(e.target.value as LayoutTypeFilter)
+          }
+          style={{
+            padding: "7px",
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: 4,
+            font: "inherit",
+          }}
+        >
+          <option value="all">{DESIGN_MSG.LAYOUT_FILTER_ALL}</option>
+          <option value="custom">{DESIGN_MSG.LAYOUT_FILTER_CUSTOM}</option>
+          <option value="readonly-base">
+            {DESIGN_MSG.LAYOUT_FILTER_READONLY_BASE}
+          </option>
+        </select>
+      </div>
+    </div>
+  );
+}
+
+interface LayoutRowActionsProps {
+  item: PageTemplateSummary;
+  label: string;
+  index: number;
+  exportBusyId: string | null;
+  onOpen: (item: PageTemplateSummary) => void;
+  onClone: (item: PageTemplateSummary) => void;
+  onOpenSites: (item: PageTemplateSummary) => void;
+  onOpenMetadata: (item: PageTemplateSummary) => void;
+  onOpenUsage: (item: PageTemplateSummary) => void;
+  onExport: (item: PageTemplateSummary) => void;
+  onDelete: (item: PageTemplateSummary) => void;
+}
+
+function LayoutRowActions({
+  item,
+  label,
+  index,
+  exportBusyId,
+  onOpen,
+  onClone,
+  onOpenSites,
+  onOpenMetadata,
+  onOpenUsage,
+  onExport,
+  onDelete,
+}: LayoutRowActionsProps): React.ReactElement {
+  return (
+    <>
+      <button
+        type="button"
+        data-testid={`design-layout-open-${index}`}
+        aria-label={DESIGN_MSG.LAYOUT_OPEN_ARIA.replace("{0}", label)}
+        onClick={() => onOpen(item)}
+        style={actionButtonStyle}
+      >
+        {DESIGN_MSG.LAYOUT_OPEN}
+      </button>
+      <button
+        type="button"
+        data-testid={`design-layout-clone-${index}`}
+        aria-label={DESIGN_MSG.PT_CLONE_ARIA.replace("{0}", label)}
+        onClick={() => onClone(item)}
+        style={actionButtonStyle}
+      >
+        {DESIGN_MSG.PT_CLONE}
+      </button>
+      <button
+        type="button"
+        data-testid={`design-layout-sites-${index}`}
+        aria-label={DESIGN_MSG.PT_SITES_ARIA.replace("{0}", label)}
+        title={item.readOnly ? DESIGN_MSG.PT_SITES_READONLY_HINT : undefined}
+        disabled={item.readOnly}
+        onClick={() => onOpenSites(item)}
+        style={{
+          ...actionButtonStyle,
+          ...(item.readOnly ? { opacity: 0.5, cursor: "not-allowed" } : {}),
+        }}
+      >
+        {DESIGN_MSG.PT_SITES}
+      </button>
+      <button
+        type="button"
+        data-testid={`design-layout-metadata-${index}`}
+        aria-label={DESIGN_MSG.PT_METADATA_ARIA.replace("{0}", label)}
+        onClick={() => onOpenMetadata(item)}
+        style={actionButtonStyle}
+      >
+        {DESIGN_MSG.PT_METADATA}
+      </button>
+      <button
+        type="button"
+        data-testid={`design-layout-usage-${index}`}
+        aria-label={DESIGN_MSG.PT_USAGE_ARIA.replace("{0}", label)}
+        onClick={() => onOpenUsage(item)}
+        style={actionButtonStyle}
+      >
+        {DESIGN_MSG.PT_USAGE_OPEN}
+      </button>
+      <button
+        type="button"
+        data-testid={`design-layout-export-${index}`}
+        aria-label={DESIGN_MSG.PT_EXPORT_ARIA.replace("{0}", label)}
+        disabled={exportBusyId != null}
+        onClick={() => onExport(item)}
+        style={{
+          ...actionButtonStyle,
+          ...(exportBusyId != null
+            ? { opacity: 0.5, cursor: "not-allowed" }
+            : {}),
+        }}
+      >
+        {DESIGN_MSG.PT_EXPORT}
+      </button>
+      <button
+        type="button"
+        data-testid={`design-layout-delete-${index}`}
+        aria-label={DESIGN_MSG.PT_DELETE_ARIA.replace("{0}", label)}
+        onClick={() => onDelete(item)}
+        style={dangerButtonStyle}
+      >
+        {DESIGN_MSG.PT_DELETE}
+      </button>
+    </>
+  );
+}
+
+interface LayoutListBodyProps {
+  items: PageTemplateSummary[];
+  visibleItems: PageTemplateSummary[];
+  exportBusyId: string | null;
+  onOpen: (item: PageTemplateSummary) => void;
+  onClone: (item: PageTemplateSummary) => void;
+  onOpenSites: (item: PageTemplateSummary) => void;
+  onOpenMetadata: (item: PageTemplateSummary) => void;
+  onOpenUsage: (item: PageTemplateSummary) => void;
+  onExport: (item: PageTemplateSummary) => void;
+  onDelete: (item: PageTemplateSummary) => void;
+}
+
+function LayoutListBody({
+  items,
+  visibleItems,
+  exportBusyId,
+  onOpen,
+  onClone,
+  onOpenSites,
+  onOpenMetadata,
+  onOpenUsage,
+  onExport,
+  onDelete,
+}: LayoutListBodyProps): React.ReactElement {
+  const emptyKind = layoutListEmptyKind(items, visibleItems);
+  if (emptyKind === "empty") {
+    return (
+      <div data-testid="design-layout-empty" style={{ color: catalogColors.empty }}>
+        {DESIGN_MSG.LAYOUT_LIST_EMPTY}
+      </div>
+    );
+  }
+  if (emptyKind === "filter-empty") {
+    return (
+      <div
+        role="status"
+        data-testid="design-layout-filter-empty"
+        style={{ color: catalogColors.empty }}
+      >
+        {DESIGN_MSG.LAYOUT_FILTER_EMPTY}
+      </div>
+    );
+  }
+  return (
+    <SimpleCatalogTable
+      tableTestId="design-layout-table"
+      rowTestId="design-layout-row"
+      columns={[
+        DESIGN_MSG.FIELD_LABEL,
+        DESIGN_MSG.FIELD_NAME,
+        DESIGN_MSG.FIELD_ID,
+        DESIGN_MSG.FIELD_DESCRIPTION,
+        DESIGN_MSG.LAYOUT_COL_READONLY,
+        DESIGN_MSG.TPL_COL_ACTIONS,
+      ]}
+      rows={visibleItems.map((item, index) => {
+        const label = item.label || item.name || item.id;
+        return {
+          key: item.id,
+          cells: [
+            item.label || "—",
+            {
+              content: item.name,
+              testId: `design-layout-row-name-${index}`,
+              style: { fontFamily: "monospace" },
+            },
+            {
+              content: item.id,
+              testId: `design-layout-row-id-${index}`,
+              style: { fontFamily: "monospace" },
+            },
+            {
+              content: item.description || "",
+              style: { color: catalogColors.muted },
+            },
+            item.readOnly ? DESIGN_MSG.LAYOUT_COL_READONLY : DESIGN_MSG.NONE,
+            {
+              content: (
+                <LayoutRowActions
+                  item={item}
+                  label={label}
+                  index={index}
+                  exportBusyId={exportBusyId}
+                  onOpen={onOpen}
+                  onClone={onClone}
+                  onOpenSites={onOpenSites}
+                  onOpenMetadata={onOpenMetadata}
+                  onOpenUsage={onOpenUsage}
+                  onExport={onExport}
+                  onDelete={onDelete}
+                />
+              ),
+              style: { whiteSpace: "nowrap" },
+            },
+          ],
+        };
+      })}
+    />
+  );
+}
+
+interface LayoutEditorViewProps {
+  selectedId: string;
+  metadataId: string | null;
+  sitesOpen: boolean;
+  notice: string | null;
+  onBack: () => void;
+  onOpenMetadata: () => void;
+  onOpenSites: (() => void) | undefined;
+  metadataRefreshKey: number;
+  metadataSaving: boolean;
+  onMetadataBack: () => void;
+  onMetadataSaved: () => void;
+  onSavingChange: (saving: boolean) => void;
+  sitesDialog: React.ReactNode;
+}
+
+// Editor -> Metadata/Sites (#9663): the editor stays mounted in the
+// same wrapper at the same tree position in both states (only the
+// wrapper hides), so React preserves its state across the jump —
+// unsaved layout edits survive both the metadata panel (rendered
+// behind/below it) and the sites dialog (rendered alongside). No
+// discard confirmation is needed for either jump and no edit is
+// ever dropped silently. The editor's own Back still uses the
+// dirty-confirm guard. From the list (no editor open) metadata
+// Back returns to the list as above. Read-only base templates show
+// a disabled Sites action (mirrors the list row) and never load
+// assignments. While the Sites dialog is open the editor wrapper
+// is inert as well as inactive, so its controls (incl. Save) are
+// unreachable behind the aria-modal dialog; the dialog's own
+// focus trap contains Tab in both the editor and list flows.
+function LayoutEditorView({
+  selectedId,
+  metadataId,
+  sitesOpen,
+  notice,
+  onBack,
+  onOpenMetadata,
+  onOpenSites,
+  metadataRefreshKey,
+  metadataSaving,
+  onMetadataBack,
+  onMetadataSaved,
+  onSavingChange,
+  sitesDialog,
+}: LayoutEditorViewProps): React.ReactElement {
+  return (
+    <>
+      <div style={metadataId ? { display: "none" } : undefined} inert={sitesOpen}>
+        <PageTemplateLayoutEditor
+          idOrName={selectedId}
+          onBack={onBack}
+          onOpenMetadata={onOpenMetadata}
+          onOpenSites={onOpenSites}
+          metadataRefreshKey={metadataRefreshKey}
+          inactive={metadataId != null || sitesOpen}
+          metadataSavePending={metadataSaving}
+        />
+      </div>
+      {metadataId ? (
+        <PageTemplateMetadataPanel
+          idOrName={metadataId}
+          onBack={onMetadataBack}
+          onSaved={onMetadataSaved}
+          onSavingChange={onSavingChange}
+        />
+      ) : null}
+      {sitesDialog}
+      <LayoutBanner
+        testId="design-layout-editor-sites-notice"
+        role="status"
+        color="#276749"
+      >
+        {notice}
+      </LayoutBanner>
+    </>
+  );
+}
+
 /**
  * Design SPA CM1 Page Template Layout tab (Phase D4 / G-10, issue #8395;
  * lifecycle slice issue #8540): list CM1 page templates, open one in the
@@ -144,13 +618,10 @@ export function PageTemplateLayoutPanel({
   const [exportBusyId, setExportBusyId] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  // Library search/filter (#9663): free-text match on name/id/label plus
-  // a type filter (all / custom writable / read-only base). Client-side
-  // only — the list endpoint already returns every template.
+  // Library search/filter (#9663): see filterVisibleTemplates.
   const [layoutSearch, setLayoutSearch] = useState("");
-  const [layoutTypeFilter, setLayoutTypeFilter] = useState<
-    "all" | "custom" | "readonly-base"
-  >("all");
+  const [layoutTypeFilter, setLayoutTypeFilter] =
+    useState<LayoutTypeFilter>("all");
 
   const appliedFocusRef = useRef<string | null>(null);
 
@@ -260,20 +731,10 @@ export function PageTemplateLayoutPanel({
     [],
   );
 
-  const visibleItems = useMemo(() => {
-    if (items == null) return [];
-    const needle = layoutSearch.trim().toLowerCase();
-    return items.filter((item) => {
-      if (layoutTypeFilter === "custom" && item.readOnly) return false;
-      if (layoutTypeFilter === "readonly-base" && !item.readOnly) return false;
-      if (!needle) return true;
-      return (
-        item.name.toLowerCase().includes(needle) ||
-        item.id.toLowerCase().includes(needle) ||
-        (item.label || "").toLowerCase().includes(needle)
-      );
-    });
-  }, [items, layoutSearch, layoutTypeFilter]);
+  const visibleItems = useMemo(
+    () => filterVisibleTemplates(items, layoutSearch, layoutTypeFilter),
+    [items, layoutSearch, layoutTypeFilter],
+  );
 
   const selectedItem =
     items?.find((item) => item.id === selectedId) ?? null;
@@ -284,6 +745,83 @@ export function PageTemplateLayoutPanel({
     setSitesError(null);
     void loadSites(selectedItem.id);
   }, [loadSites, selectedItem]);
+
+  const handleCreateClick = (): void => {
+    setCreateSeed({ name: "", sourceId: "" });
+    setCreateError(null);
+    // Load sites before opening so the dialog's site picker has its
+    // default ready (a fast submit must not race the site list).
+    void loadSites(null).then((ok) => {
+      if (!ok) setCreateError(DESIGN_MSG.PT_SITES_LOAD_ERROR);
+      setCreateOpen(true);
+    });
+  };
+
+  const handleImportClick = (): void => {
+    setImportError(null);
+    void loadSites(null).then((ok) => {
+      if (!ok) setImportError(DESIGN_MSG.PT_SITES_LOAD_ERROR);
+      setImportOpen(true);
+    });
+  };
+
+  const openTemplateRow = (item: PageTemplateSummary): void => {
+    setSelectedId(item.id);
+  };
+
+  const cloneTemplateRow = (item: PageTemplateSummary): void => {
+    setCreateSeed({ name: `${item.name}.copy`, sourceId: item.id });
+    setCreateError(null);
+    void loadSites(null).then((ok) => {
+      if (!ok) {
+        setCreateError(DESIGN_MSG.PT_SITES_LOAD_ERROR);
+      }
+      setCreateOpen(true);
+    });
+  };
+
+  const openSitesForRow = (item: PageTemplateSummary): void => {
+    // Read-only base templates are assembly-library templates stored
+    // by a TEMPLATE-type GUID (0-4-N), not a site-filed legacy
+    // content id. Site assignment only applies to writable user
+    // templates: loading assignments for a base template fails
+    // server-side (PSItemSummaryService cannot load a non-legacy
+    // GUID) and logs server ERRORs (#9105).
+    if (item.readOnly) return;
+    setSitesTarget(item);
+    setSitesError(null);
+    void loadSites(item.id);
+  };
+
+  const openMetadataForRow = (item: PageTemplateSummary): void => {
+    setMetadataId(item.id);
+  };
+
+  const openUsageForRow = (item: PageTemplateSummary): void => {
+    setUsageTarget(item);
+  };
+
+  const exportTemplateRow = (item: PageTemplateSummary): void => {
+    setExportBusyId(item.id);
+    setExportError(null);
+    setNotice(null);
+    loadPageTemplateLayout(item.id)
+      .then((layout) => {
+        const filename = downloadPageTemplateXml(layout);
+        setNotice(DESIGN_MSG.PT_EXPORT_SUCCESS.replace("{0}", filename));
+      })
+      .catch((e: unknown) => {
+        setExportError(listErrMsg(e, DESIGN_MSG.PT_EXPORT_ERROR));
+      })
+      .finally(() => {
+        setExportBusyId(null);
+      });
+  };
+
+  const deleteTemplateRow = (item: PageTemplateSummary): void => {
+    setDeleteError(null);
+    setDeleteTarget(item);
+  };
 
   const sitesDialog = (
     <PageTemplateSitesDialog
@@ -345,118 +883,34 @@ export function PageTemplateLayoutPanel({
   }
 
   if (selectedId) {
-    // Editor -> Metadata/Sites (#9663): the editor stays mounted in the
-    // same wrapper at the same tree position in both states (only the
-    // wrapper hides), so React preserves its state across the jump —
-    // unsaved layout edits survive both the metadata panel (rendered
-    // behind/below it) and the sites dialog (rendered alongside). No
-    // discard confirmation is needed for either jump and no edit is
-    // ever dropped silently. The editor's own Back still uses the
-    // dirty-confirm guard. From the list (no editor open) metadata
-    // Back returns to the list as above. Read-only base templates show
-    // a disabled Sites action (mirrors the list row) and never load
-    // assignments. While the Sites dialog is open the editor wrapper
-    // is inert as well as inactive, so its controls (incl. Save) are
-    // unreachable behind the aria-modal dialog; the dialog's own
-    // focus trap contains Tab in both the editor and list flows.
     return (
-      <>
-        <div
-          style={metadataId ? { display: "none" } : undefined}
-          inert={sitesTarget != null}
-        >
-          <PageTemplateLayoutEditor
-            idOrName={selectedId}
-            onBack={() => {
-              setSelectedId(null);
-              setMetadataId(null);
-              reload();
-            }}
-            onOpenMetadata={() => setMetadataId(selectedId)}
-            onOpenSites={selectedItem ? openSitesForSelected : undefined}
-            metadataRefreshKey={editorMetadataRefreshKey}
-            inactive={metadataId != null || sitesTarget != null}
-            metadataSavePending={metadataSaving}
-          />
-        </div>
-        {metadataId ? (
-          <PageTemplateMetadataPanel
-            idOrName={metadataId}
-            onBack={() => {
-              setMetadataId(null);
-              setMetadataSaving(false);
-            }}
-            onSaved={() =>
-              setEditorMetadataRefreshKey((n) => n + 1)
-            }
-            onSavingChange={setMetadataSaving}
-          />
-        ) : null}
-        {sitesDialog}
-        {notice ? (
-          <div
-            role="status"
-            data-testid="design-layout-editor-sites-notice"
-            style={{ color: "#276749", marginBottom: "8px" }}
-          >
-            {notice}
-          </div>
-        ) : null}
-      </>
+      <LayoutEditorView
+        selectedId={selectedId}
+        metadataId={metadataId}
+        sitesOpen={sitesTarget != null}
+        notice={notice}
+        onBack={() => {
+          setSelectedId(null);
+          setMetadataId(null);
+          reload();
+        }}
+        onOpenMetadata={() => setMetadataId(selectedId)}
+        onOpenSites={selectedItem ? openSitesForSelected : undefined}
+        metadataRefreshKey={editorMetadataRefreshKey}
+        metadataSaving={metadataSaving}
+        onMetadataBack={() => {
+          setMetadataId(null);
+          setMetadataSaving(false);
+        }}
+        onMetadataSaved={() => setEditorMetadataRefreshKey((n) => n + 1)}
+        onSavingChange={setMetadataSaving}
+        sitesDialog={sitesDialog}
+      />
     );
   }
 
   const toolbar = (
-    <div
-      style={{
-        display: "flex",
-        gap: 8,
-        flexWrap: "wrap",
-        marginBottom: 12,
-      }}
-    >
-      <button
-        type="button"
-        data-testid="design-layout-create"
-        aria-label={DESIGN_MSG.PT_CREATE_ARIA}
-        style={{
-          background: catalogColors.accent,
-          color: "#fff",
-          border: "none",
-          borderRadius: 4,
-          padding: "8px 14px",
-          cursor: "pointer",
-          font: "inherit",
-        }}
-        onClick={() => {
-          setCreateSeed({ name: "", sourceId: "" });
-          setCreateError(null);
-          // Load sites before opening so the dialog's site picker has its
-          // default ready (a fast submit must not race the site list).
-          void loadSites(null).then((ok) => {
-            if (!ok) setCreateError(DESIGN_MSG.PT_SITES_LOAD_ERROR);
-            setCreateOpen(true);
-          });
-        }}
-      >
-        {DESIGN_MSG.PT_CREATE}
-      </button>
-      <button
-        type="button"
-        data-testid="design-layout-import"
-        aria-label={DESIGN_MSG.PT_IMPORT_ARIA}
-        style={actionButtonStyle}
-        onClick={() => {
-          setImportError(null);
-          void loadSites(null).then((ok) => {
-            if (!ok) setImportError(DESIGN_MSG.PT_SITES_LOAD_ERROR);
-            setImportOpen(true);
-          });
-        }}
-      >
-        {DESIGN_MSG.PT_IMPORT}
-      </button>
-    </div>
+    <LayoutToolbar onCreate={handleCreateClick} onImport={handleImportClick} />
   );
 
   const createDialog = (
@@ -569,25 +1023,21 @@ export function PageTemplateLayoutPanel({
     />
   );
 
-  const noticeBanner = notice ? (
-    <div
-      role="status"
-      data-testid="design-layout-notice"
-      style={{ color: "#276749", marginBottom: "8px" }}
-    >
+  const noticeBanner = (
+    <LayoutBanner testId="design-layout-notice" role="status" color="#276749">
       {notice}
-    </div>
-  ) : null;
+    </LayoutBanner>
+  );
 
-  const exportErrorBanner = exportError ? (
-    <div
+  const exportErrorBanner = (
+    <LayoutBanner
+      testId="design-layout-export-error"
       role="alert"
-      data-testid="design-layout-export-error"
-      style={{ color: catalogColors.error, marginBottom: "8px" }}
+      color={catalogColors.error}
     >
       {exportError}
-    </div>
-  ) : null;
+    </LayoutBanner>
+  );
 
   if (error) {
     return (
@@ -633,283 +1083,24 @@ export function PageTemplateLayoutPanel({
       >
         {DESIGN_MSG.LAYOUT_LIST_HINT}
       </p>
-      <div
-        data-testid="design-layout-filter"
-        style={{
-          display: "flex",
-          gap: 12,
-          flexWrap: "wrap",
-          alignItems: "end",
-          marginBottom: 12,
-        }}
-      >
-        <div>
-          <label
-            htmlFor="design-layout-search"
-            style={{ display: "block", marginBottom: 4 }}
-          >
-            {DESIGN_MSG.LAYOUT_SEARCH_LABEL}
-          </label>
-          <input
-            id="design-layout-search"
-            data-testid="design-layout-search"
-            type="search"
-            aria-label={DESIGN_MSG.LAYOUT_SEARCH_LABEL}
-            placeholder={DESIGN_MSG.LAYOUT_SEARCH_LABEL}
-            value={layoutSearch}
-            onChange={(e) => setLayoutSearch(e.target.value)}
-            style={{
-              padding: "7px",
-              border: `1px solid ${catalogColors.softBorder}`,
-              borderRadius: 4,
-              font: "inherit",
-              minWidth: 220,
-            }}
-          />
-        </div>
-        <div>
-          <label
-            htmlFor="design-layout-type-filter"
-            style={{ display: "block", marginBottom: 4 }}
-          >
-            {DESIGN_MSG.LAYOUT_FILTER_LABEL}
-          </label>
-          <select
-            id="design-layout-type-filter"
-            data-testid="design-layout-type-filter"
-            aria-label={DESIGN_MSG.LAYOUT_FILTER_LABEL}
-            value={layoutTypeFilter}
-            onChange={(e) =>
-              setLayoutTypeFilter(
-                e.target.value as "all" | "custom" | "readonly-base",
-              )
-            }
-            style={{
-              padding: "7px",
-              border: `1px solid ${catalogColors.softBorder}`,
-              borderRadius: 4,
-              font: "inherit",
-            }}
-          >
-            <option value="all">{DESIGN_MSG.LAYOUT_FILTER_ALL}</option>
-            <option value="custom">{DESIGN_MSG.LAYOUT_FILTER_CUSTOM}</option>
-            <option value="readonly-base">
-              {DESIGN_MSG.LAYOUT_FILTER_READONLY_BASE}
-            </option>
-          </select>
-        </div>
-      </div>
-      {items.length === 0 ? (
-        <div
-          data-testid="design-layout-empty"
-          style={{ color: catalogColors.empty }}
-        >
-          {DESIGN_MSG.LAYOUT_LIST_EMPTY}
-        </div>
-      ) : visibleItems.length === 0 ? (
-        <div
-          role="status"
-          data-testid="design-layout-filter-empty"
-          style={{ color: catalogColors.empty }}
-        >
-          {DESIGN_MSG.LAYOUT_FILTER_EMPTY}
-        </div>
-      ) : (
-        <SimpleCatalogTable
-          tableTestId="design-layout-table"
-          rowTestId="design-layout-row"
-          columns={[
-            DESIGN_MSG.FIELD_LABEL,
-            DESIGN_MSG.FIELD_NAME,
-            DESIGN_MSG.FIELD_ID,
-            DESIGN_MSG.FIELD_DESCRIPTION,
-            DESIGN_MSG.LAYOUT_COL_READONLY,
-            DESIGN_MSG.TPL_COL_ACTIONS,
-          ]}
-          rows={visibleItems.map((item, index) => {
-            const label = item.label || item.name || item.id;
-            return {
-              key: item.id,
-              cells: [
-                item.label || "—",
-                {
-                  content: item.name,
-                  testId: `design-layout-row-name-${index}`,
-                  style: { fontFamily: "monospace" },
-                },
-                {
-                  content: item.id,
-                  testId: `design-layout-row-id-${index}`,
-                  style: { fontFamily: "monospace" },
-                },
-                {
-                  content: item.description || "",
-                  style: { color: catalogColors.muted },
-                },
-                item.readOnly ? DESIGN_MSG.LAYOUT_COL_READONLY : DESIGN_MSG.NONE,
-                {
-                  content: (
-                    <>
-                      <button
-                        type="button"
-                        data-testid={`design-layout-open-${index}`}
-                        aria-label={DESIGN_MSG.LAYOUT_OPEN_ARIA.replace(
-                          "{0}",
-                          label,
-                        )}
-                        onClick={() => setSelectedId(item.id)}
-                        style={actionButtonStyle}
-                      >
-                        {DESIGN_MSG.LAYOUT_OPEN}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`design-layout-clone-${index}`}
-                        aria-label={DESIGN_MSG.PT_CLONE_ARIA.replace(
-                          "{0}",
-                          label,
-                        )}
-                        onClick={() => {
-                          setCreateSeed({
-                            name: `${item.name}.copy`,
-                            sourceId: item.id,
-                          });
-                          setCreateError(null);
-                          void loadSites(null).then((ok) => {
-                            if (!ok) {
-                              setCreateError(DESIGN_MSG.PT_SITES_LOAD_ERROR);
-                            }
-                            setCreateOpen(true);
-                          });
-                        }}
-                        style={actionButtonStyle}
-                      >
-                        {DESIGN_MSG.PT_CLONE}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`design-layout-sites-${index}`}
-                        aria-label={DESIGN_MSG.PT_SITES_ARIA.replace(
-                          "{0}",
-                          label,
-                        )}
-                        title={
-                          item.readOnly
-                            ? DESIGN_MSG.PT_SITES_READONLY_HINT
-                            : undefined
-                        }
-                        disabled={item.readOnly}
-                        onClick={() => {
-                          // Read-only base templates are assembly-library
-                          // templates stored by a TEMPLATE-type GUID (0-4-N),
-                          // not a site-filed legacy content id. Site assignment
-                          // only applies to writable user templates: loading
-                          // assignments for a base template fails server-side
-                          // (PSItemSummaryService cannot load a non-legacy
-                          // GUID) and logs server ERRORs (#9105).
-                          if (item.readOnly) return;
-                          setSitesTarget(item);
-                          setSitesError(null);
-                          void loadSites(item.id);
-                        }}
-                        style={{
-                          ...actionButtonStyle,
-                          ...(item.readOnly
-                            ? { opacity: 0.5, cursor: "not-allowed" }
-                            : {}),
-                        }}
-                      >
-                        {DESIGN_MSG.PT_SITES}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`design-layout-metadata-${index}`}
-                        aria-label={DESIGN_MSG.PT_METADATA_ARIA.replace(
-                          "{0}",
-                          label,
-                        )}
-                        onClick={() => setMetadataId(item.id)}
-                        style={actionButtonStyle}
-                      >
-                        {DESIGN_MSG.PT_METADATA}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`design-layout-usage-${index}`}
-                        aria-label={DESIGN_MSG.PT_USAGE_ARIA.replace(
-                          "{0}",
-                          label,
-                        )}
-                        onClick={() => setUsageTarget(item)}
-                        style={actionButtonStyle}
-                      >
-                        {DESIGN_MSG.PT_USAGE_OPEN}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`design-layout-export-${index}`}
-                        aria-label={DESIGN_MSG.PT_EXPORT_ARIA.replace(
-                          "{0}",
-                          label,
-                        )}
-                        disabled={exportBusyId != null}
-                        onClick={() => {
-                          setExportBusyId(item.id);
-                          setExportError(null);
-                          setNotice(null);
-                          loadPageTemplateLayout(item.id)
-                            .then((layout) => {
-                              const filename =
-                                downloadPageTemplateXml(layout);
-                              setNotice(
-                                DESIGN_MSG.PT_EXPORT_SUCCESS.replace(
-                                  "{0}",
-                                  filename,
-                                ),
-                              );
-                            })
-                            .catch((e: unknown) => {
-                              setExportError(
-                                listErrMsg(e, DESIGN_MSG.PT_EXPORT_ERROR),
-                              );
-                            })
-                            .finally(() => {
-                              setExportBusyId(null);
-                            });
-                        }}
-                        style={{
-                          ...actionButtonStyle,
-                          ...(exportBusyId != null
-                            ? { opacity: 0.5, cursor: "not-allowed" }
-                            : {}),
-                        }}
-                      >
-                        {DESIGN_MSG.PT_EXPORT}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`design-layout-delete-${index}`}
-                        aria-label={DESIGN_MSG.PT_DELETE_ARIA.replace(
-                          "{0}",
-                          label,
-                        )}
-                        onClick={() => {
-                          setDeleteError(null);
-                          setDeleteTarget(item);
-                        }}
-                        style={dangerButtonStyle}
-                      >
-                        {DESIGN_MSG.PT_DELETE}
-                      </button>
-                    </>
-                  ),
-                  style: { whiteSpace: "nowrap" },
-                },
-              ],
-            };
-          })}
-        />
-      )}
+      <LayoutFilterControls
+        search={layoutSearch}
+        onSearchChange={setLayoutSearch}
+        typeFilter={layoutTypeFilter}
+        onTypeFilterChange={setLayoutTypeFilter}
+      />
+      <LayoutListBody
+        items={items}
+        visibleItems={visibleItems}
+        exportBusyId={exportBusyId}
+        onOpen={openTemplateRow}
+        onClone={cloneTemplateRow}
+        onOpenSites={openSitesForRow}
+        onOpenMetadata={openMetadataForRow}
+        onOpenUsage={openUsageForRow}
+        onExport={exportTemplateRow}
+        onDelete={deleteTemplateRow}
+      />
       {createDialog}
       {deleteDialog}
       {usagePanel}

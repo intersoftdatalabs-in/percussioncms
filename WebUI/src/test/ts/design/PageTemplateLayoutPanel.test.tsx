@@ -19,7 +19,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as layoutApi from "../../../main/ts/api/design/pageTemplateLayoutApi";
-import { PageTemplateLayoutPanel } from "../../../main/ts/design/PageTemplateLayoutPanel";
+import {
+  filterVisibleTemplates,
+  layoutListEmptyKind,
+  PageTemplateLayoutPanel,
+} from "../../../main/ts/design/PageTemplateLayoutPanel";
 import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
 
 vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOriginal) => {
@@ -701,5 +705,34 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
       expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
     });
     expect(loadPageTemplateLayout).toHaveBeenCalledWith("src-1");
+  });
+});
+
+describe("filterVisibleTemplates / layoutListEmptyKind (#9731 extraction)", () => {
+  const base = { id: "0-4-1", name: "perc.base.Box", label: "Box", readOnly: true };
+  const user = { id: "user-1", name: "qa.user", label: "QA User", readOnly: false };
+
+  it("returns [] while the list is still loading (items null)", () => {
+    expect(filterVisibleTemplates(null, "", "all")).toEqual([]);
+  });
+
+  it("matches case-insensitively on name, id, and label", () => {
+    expect(filterVisibleTemplates([base, user], "box", "all")).toEqual([base]);
+    expect(filterVisibleTemplates([base, user], "USER-1", "all")).toEqual([user]);
+    expect(filterVisibleTemplates([base, user], "qa user", "all")).toEqual([user]);
+    expect(filterVisibleTemplates([base, user], "  ", "all")).toEqual([base, user]);
+  });
+
+  it("applies the custom / readonly-base type filters", () => {
+    expect(filterVisibleTemplates([base, user], "", "custom")).toEqual([user]);
+    expect(filterVisibleTemplates([base, user], "", "readonly-base")).toEqual([
+      base,
+    ]);
+  });
+
+  it("classifies empty vs filter-empty vs populated", () => {
+    expect(layoutListEmptyKind([], [])).toBe("empty");
+    expect(layoutListEmptyKind([base], [])).toBe("filter-empty");
+    expect(layoutListEmptyKind([base], [base])).toBeNull();
   });
 });
