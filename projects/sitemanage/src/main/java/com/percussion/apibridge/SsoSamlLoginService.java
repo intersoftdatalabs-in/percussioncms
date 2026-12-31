@@ -163,8 +163,6 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
    * ({@code SsoAccountLinkService.MAX_SUBJECT_LENGTH}), so every linkable subject survives.
    */
   private static final int MAX_NAME_ID_LENGTH = SsoAccountLinkService.MAX_SUBJECT_LENGTH;
-  private static final Pattern EMAIL =
-      Pattern.compile("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}");
   private static final Pattern LOCALE_TAG =
       Pattern.compile("[a-z]{2,8}(-[a-z0-9]{2,8})*");
 
@@ -807,40 +805,26 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
   private static String resolveAccountSelector(
       SsoIdpConfig cfg, String nameId, Map<String, List<String>> attributes)
       throws PSSsoSamlException {
-    String stableAttribute = cfg.effectiveStableAttribute();
-    if (stableAttribute == null) {
-      return nameId;
-    }
-    if (SsoIdpConfigAdaptor.isEmailAttributeName(stableAttribute)) {
-      throw new PSSsoSamlException(
-          ErrorCode.CONFIG_ERROR,
-          "SAML stable attribute must not be an email attribute");
-    }
-    // SAML attribute names are case-sensitive: select by the exact configured name only.
-    // The case-insensitive helper used for role/profile attributes would let a differently
-    // named attribute (e.g. UID for uid) select an account the administrator did not configure.
-    List<String> rawValues = attributes.get(stableAttribute);
-    Set<String> distinctValues = new LinkedHashSet<>();
-    if (rawValues != null) {
-      for (String raw : rawValues) {
-        String value = StringUtils.trimToNull(raw);
-        if (value != null) {
-          distinctValues.add(value);
-        }
+    // Shared with the Admin dry-run preview (#9564) so the two paths cannot drift.
+    SsoSamlClaimResolution.AccountSelection selection =
+        SsoSamlClaimResolution.resolveAccountSelector(
+            cfg.effectiveStableAttribute(), nameId, attributes);
+    if (selection.problem() != null) {
+      switch (selection.problem()) {
+        case EMAIL_ATTRIBUTE ->
+            throw new PSSsoSamlException(
+                ErrorCode.CONFIG_ERROR,
+                "SAML stable attribute must not be an email attribute");
+        case MISSING_OR_AMBIGUOUS ->
+            throw new PSSsoSamlException(
+                ErrorCode.INVALID_NAME_ID,
+                "SAML stable attribute is missing or ambiguous");
+        case UNUSABLE ->
+            throw new PSSsoSamlException(
+                ErrorCode.INVALID_NAME_ID, "SAML stable attribute is not usable");
       }
     }
-    if (distinctValues.size() != 1) {
-      throw new PSSsoSamlException(
-          ErrorCode.INVALID_NAME_ID,
-          "SAML stable attribute is missing or ambiguous");
-    }
-    String value = distinctValues.iterator().next();
-    if (value.length() > MAX_NAME_ID_LENGTH
-        || value.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
-      throw new PSSsoSamlException(
-          ErrorCode.INVALID_NAME_ID, "SAML stable attribute is not usable");
-    }
-    return value;
+    return selection.selector();
   }
 
   private String resolveLinkedUserName(SsoIdpConfig cfg, String subject) {
@@ -1531,15 +1515,15 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
     try {
       directory.setUserRoles(userName, mappedRoles);
-      String email = firstAttribute(attributes, SsoIdpConfigAdaptor.EMAIL_ATTRIBUTES);
-      if (email != null && EMAIL.matcher(email).matches()) {
+      String email = SsoSamlClaimResolution.resolveEmail(attributes);
+      if (email != null) {
         try {
           directory.setUserEmail(userName, email);
         } catch (RuntimeException e) {
           log.debug("SAML JIT email store skipped for {}: {}", userName, e.getMessage());
         }
       }
-      String displayName = firstAttribute(attributes, DISPLAY_NAME_ATTRIBUTES);
+      String displayName = SsoSamlClaimResolution.resolveDisplayName(attributes);
       if (displayName != null) {
         try {
           directory.setUserDisplayName(userName, displayName);
@@ -1665,85 +1649,13 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
   }
 
-  private static final String[] DISPLAY_NAME_ATTRIBUTES = {
-    "displayName",
-    "displayname",
-    "name",
-    "cn",
-    "urn:oid:2.16.840.1.113730.3.1.241",
-    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name"
-  };
-
   private static List<String> canonicalRoles(
       List<ClaimRoleMapping> mappings,
       Map<String, List<String>> attributes,
       List<String> allRoles) {
-    if (mappings == null || mappings.isEmpty()) {
-      return new ArrayList<>();
-    }
-    Set<String> roles = new LinkedHashSet<>();
-    for (ClaimRoleMapping mapping : mappings) {
-      if (mapping == null) {
-        continue;
-      }
-      String attributeName = StringUtils.trimToNull(mapping.getSourceClaim());
-      String roleName = StringUtils.trimToNull(mapping.getRoleName());
-      if (attributeName == null || roleName == null) {
-        continue;
-      }
-      List<String> values = valuesForAttribute(attributes, attributeName);
-      if (values.isEmpty()) {
-        continue;
-      }
-      String expected = StringUtils.trimToNull(mapping.getExternalValue());
-      boolean matched =
-          expected == null || values.stream().anyMatch(value -> value.trim().equals(expected));
-      if (!matched) {
-        continue;
-      }
-      String canonical = canonicalRoleName(allRoles, roleName);
-      if (canonical != null) {
-        roles.add(canonical);
-      }
-    }
-    return new ArrayList<>(roles);
-  }
-
-  private static List<String> valuesForAttribute(
-      Map<String, List<String>> attributes, String name) {
-    List<String> exact = attributes.get(name);
-    if (exact != null) {
-      return exact;
-    }
-    for (Map.Entry<String, List<String>> entry : attributes.entrySet()) {
-      if (entry.getKey().equalsIgnoreCase(name)) {
-        return entry.getValue();
-      }
-    }
-    return List.of();
-  }
-
-  private static String firstAttribute(
-      Map<String, List<String>> attributes, String[] candidates) {
-    for (String candidate : candidates) {
-      List<String> values = valuesForAttribute(attributes, candidate);
-      if (!values.isEmpty()) {
-        String value = StringUtils.trimToNull(values.get(0));
-        if (value != null && value.length() <= MAX_TEXT_LENGTH) {
-          return value;
-        }
-      }
-    }
-    return null;
-  }
-
-  private static String canonicalRoleName(List<String> allRoles, String candidate) {
-    for (String role : allRoles) {
-      if (role != null && role.trim().equalsIgnoreCase(candidate)) {
-        return role.trim();
-      }
-    }
-    return null;
+    // Shared evaluation (#9564): the dry-run preview runs the same mapping rules.
+    return SsoSamlClaimResolution.matchedRoles(
+        SsoSamlClaimResolution.evaluateMappings(mappings, attributes, allRoles));
   }
 
   private static boolean sameRoleSet(List<String> left, List<String> right) {

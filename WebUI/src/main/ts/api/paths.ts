@@ -1314,8 +1314,9 @@ export const PATHS = {
     return secondary ? `${base}?role=secondary` : base;
   },
   /**
-   * OIDC claim-mapping dry-run preview for one provider (#9241): `POST` with sample claims;
-   * strictly read-only (no user/role/configuration mutation).
+   * Claim-mapping dry-run preview for one provider (#9241 OIDC, #9564 SAML): `POST` with sample
+   * claims or sample SAML attributes plus an optional NameID; strictly read-only (no
+   * user/role/configuration mutation).
    */
   ssoIdpClaimMappingPreview(id: string) {
     return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/claim-mapping/preview`;

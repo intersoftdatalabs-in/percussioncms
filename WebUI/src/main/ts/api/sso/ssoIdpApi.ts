@@ -306,10 +306,12 @@ function mapClaimMappingPreviewResult(
     resolvedUserName: asString(rec.resolvedUserName),
     userNameSource: asString(rec.userNameSource),
     resolvedEmail: asString(rec.resolvedEmail),
+    resolvedDisplayName: asString(rec.resolvedDisplayName),
     emailVerified: asBoolean(rec.emailVerified),
     effectiveUsernameClaim: asString(rec.effectiveUsernameClaim),
     effectiveEmailClaim: asString(rec.effectiveEmailClaim),
     effectiveGroupsClaim: asString(rec.effectiveGroupsClaim),
+    effectiveStableAttribute: asString(rec.effectiveStableAttribute),
     groupValues: asStringArray(rec.groupValues),
     matchedRoles: asStringArray(rec.matchedRoles),
     unmatchedRoles: asStringArray(rec.unmatchedRoles),
@@ -619,11 +621,12 @@ export async function refreshSsoJwks(id: string): Promise<SsoJwksDiagnostics> {
 export const SSO_CLAIM_MAPPING_PREVIEW_ROOT = "SsoClaimMappingPreviewRequest";
 
 /**
- * POST /sso/idp-configs/{id}/claim-mapping/preview — OIDC claim-mapping dry-run (#9241).
- * Strictly read-only on the server: sample claims are evaluated exactly as sign-in would,
- * with no user, role, or configuration mutation. Request overrides left `undefined` fall
- * back to the stored provider values; supplied values (including `""`) preview unsaved
- * editor edits for this call only.
+ * POST /sso/idp-configs/{id}/claim-mapping/preview — claim-mapping dry-run (#9241 OIDC,
+ * #9564 SAML). Strictly read-only on the server: sample claims (OIDC) or sample assertion
+ * attributes plus an optional NameID (SAML) are evaluated exactly as sign-in would, with no
+ * user, role, or configuration mutation. Request overrides left `undefined` fall back to the
+ * stored provider values; supplied values (including `""`) preview unsaved editor edits for
+ * this call only.
  */
 export async function previewSsoClaimMapping(
   id: string,

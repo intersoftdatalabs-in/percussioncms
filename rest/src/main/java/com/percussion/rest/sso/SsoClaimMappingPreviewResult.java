@@ -24,13 +24,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Dry-run outcome for sample OIDC claims against one stored provider (#9241, parent #8977).
+ * Dry-run outcome for sample OIDC claims or SAML attributes against one stored provider (#9241,
+ * #9564, parent #8977).
  *
- * <p>Evaluation mirrors OIDC sign-in claim mapping: a configured {@code usernameClaim} is tried
- * first, then {@code preferred_username}, then the email claim (only when {@code email_verified}
- * is boolean {@code true} and the address is well-formed), then {@code sub}. Claim-role mappings
- * canonicalize against the defined CMS roles exactly as at sign-in. Evaluating a preview mutates
- * no user, role, or configuration state.
+ * <p>For OIDC, evaluation mirrors OIDC sign-in claim mapping: a configured {@code usernameClaim}
+ * is tried first, then {@code preferred_username}, then the email claim (only when {@code
+ * email_verified} is boolean {@code true} and the address is well-formed), then {@code sub}. For
+ * SAML, evaluation mirrors SAML sign-in: the account selector is the configured stable
+ * attribute's single usable value, otherwise the NameID; the email and display name resolve from
+ * the standard assertion attributes; role mappings match multi-valued attributes
+ * case-insensitively. Claim-role mappings canonicalize against the defined CMS roles exactly as
+ * at sign-in. Evaluating a preview mutates no user, role, or configuration state.
  */
 @XmlRootElement(name = "SsoClaimMappingPreviewResult")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -42,10 +46,12 @@ public class SsoClaimMappingPreviewResult {
   private String resolvedUserName;
   private String userNameSource;
   private String resolvedEmail;
+  private String resolvedDisplayName;
   private Boolean emailVerified;
   private String effectiveUsernameClaim;
   private String effectiveEmailClaim;
   private String effectiveGroupsClaim;
+  private String effectiveStableAttribute;
   private List<String> groupValues = new ArrayList<>();
   private List<String> matchedRoles = new ArrayList<>();
   private List<String> unmatchedRoles = new ArrayList<>();
@@ -64,7 +70,7 @@ public class SsoClaimMappingPreviewResult {
     this.id = id;
   }
 
-  @Schema(description = "Provider type (OIDC)")
+  @Schema(description = "Provider type (OIDC or SAML)")
   public SsoProviderType getType() {
     return type;
   }
@@ -86,8 +92,8 @@ public class SsoClaimMappingPreviewResult {
 
   @Schema(
       description =
-          "Resolution source: usernameClaim, preferred_username, verifiedEmail, or sub;"
-              + " null when unresolved")
+          "Resolution source: OIDC usernameClaim, preferred_username, verifiedEmail, or sub;"
+              + " SAML stableAttribute or nameId; null when unresolved")
   public String getUserNameSource() {
     return userNameSource;
   }
@@ -108,7 +114,21 @@ public class SsoClaimMappingPreviewResult {
     this.resolvedEmail = resolvedEmail;
   }
 
-  @Schema(description = "True only when the sample email_verified claim is JSON boolean true")
+  @Schema(
+      description =
+          "SAML providers only: display name sign-in would store for JIT provisioning, resolved"
+              + " from the standard display-name attributes; null otherwise")
+  public String getResolvedDisplayName() {
+    return resolvedDisplayName;
+  }
+
+  public void setResolvedDisplayName(String resolvedDisplayName) {
+    this.resolvedDisplayName = resolvedDisplayName;
+  }
+
+  @Schema(
+      description =
+          "OIDC only: true only when the sample email_verified claim is JSON boolean true")
   public Boolean getEmailVerified() {
     return emailVerified;
   }
@@ -144,7 +164,23 @@ public class SsoClaimMappingPreviewResult {
     this.effectiveGroupsClaim = effectiveGroupsClaim;
   }
 
-  @Schema(description = "Values asserted for the effective groups claim in the sample claims")
+  @Schema(
+      description =
+          "SAML providers only: effective stable account-selection attribute used by the"
+              + " preview (configured override or stored value); null when the NameID maps the"
+              + " account")
+  public String getEffectiveStableAttribute() {
+    return effectiveStableAttribute;
+  }
+
+  public void setEffectiveStableAttribute(String effectiveStableAttribute) {
+    this.effectiveStableAttribute = effectiveStableAttribute;
+  }
+
+  @Schema(
+      description =
+          "OIDC only: values asserted for the effective groups claim in the sample claims;"
+              + " SAML providers report attribute values per mapping instead")
   public List<String> getGroupValues() {
     return groupValues;
   }

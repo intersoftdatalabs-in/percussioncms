@@ -611,6 +611,20 @@ public class SsoIdpConfigsResourceTest {
     assertEquals("", request.getUsernameClaim());
     assertNull(request.getEmailClaim());
 
+    // SAML preview samples travel as raw JSON/string fields too (#9564).
+    String samlRequestJson =
+        "{\"SsoClaimMappingPreviewRequest\":{"
+            + "\"samlAttributesJson\":\"{\\\"uid\\\":\\\"jdoe\\\","
+            + "\\\"groups\\\":[\\\"cms-editors\\\"]}\","
+            + "\"nameId\":\"jdoe\",\"stableAttribute\":\"\"}}";
+    SsoClaimMappingPreviewRequest samlRequest =
+        mapper.readValue(samlRequestJson, SsoClaimMappingPreviewRequest.class);
+    assertEquals(
+        true, samlRequest.getSamlAttributesJson().contains("jdoe"), samlRequest.getSamlAttributesJson());
+    assertEquals("jdoe", samlRequest.getNameId());
+    assertEquals("", samlRequest.getStableAttribute());
+    assertNull(samlRequest.getClaimsJson());
+
     SsoClaimMappingPreviewResult result = new SsoClaimMappingPreviewResult();
     result.setId("okta");
     result.setType(SsoProviderType.OIDC);
@@ -621,6 +635,20 @@ public class SsoIdpConfigsResourceTest {
     assertEquals(true, readJson.contains("\"SsoClaimMappingPreviewResult\""), readJson);
     assertEquals(true, readJson.contains("\"resolvedUserName\":\"preview.user\""), readJson);
     assertEquals(true, readJson.contains("\"matchedRoles\":[\"Editor\"]"), readJson);
+
+    SsoClaimMappingPreviewResult samlResult = new SsoClaimMappingPreviewResult();
+    samlResult.setId("adfs");
+    samlResult.setType(SsoProviderType.SAML);
+    samlResult.setResolvedUserName("jdoe");
+    samlResult.setUserNameSource("stableAttribute");
+    samlResult.setResolvedDisplayName("Jane Doe");
+    samlResult.setEffectiveStableAttribute("uid");
+    String samlReadJson = mapper.writeValueAsString(samlResult);
+    assertEquals(true, samlReadJson.contains("\"type\":\"SAML\""), samlReadJson);
+    assertEquals(
+        true, samlReadJson.contains("\"resolvedDisplayName\":\"Jane Doe\""), samlReadJson);
+    assertEquals(
+        true, samlReadJson.contains("\"effectiveStableAttribute\":\"uid\""), samlReadJson);
   }
 
   @Test

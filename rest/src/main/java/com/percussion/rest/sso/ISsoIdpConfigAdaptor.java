@@ -212,20 +212,23 @@ public interface ISsoIdpConfigAdaptor {
   }
 
   /**
-   * Dry-run preview of sample OIDC claims against one stored provider's claim mapping (#9241,
-   * Admin): resolves the CMS user name/email with the configured username/email claim overrides
-   * (blank preserves the historical defaults) and evaluates claim-role mappings exactly as
-   * sign-in would, mutating no user, role, or configuration state. Optional request overrides
-   * let the Admin editor preview unsaved form edits; see {@link SsoClaimMappingPreviewRequest}.
+   * Dry-run preview of sample IdP claims (OIDC) or assertion attributes plus optional NameID
+   * (SAML) against one stored provider's claim mapping (#9241 OIDC, #9564 SAML, Admin). OIDC
+   * resolves the CMS user name/email with the configured username/email claim overrides (blank
+   * preserves the historical defaults); SAML resolves the account selector from the stable
+   * attribute when configured, otherwise the NameID, plus the standard email/display-name
+   * attributes. Claim-role mappings evaluate exactly as sign-in would, mutating no user, role,
+   * or configuration state. Optional request overrides let the Admin editor preview unsaved
+   * form edits; see {@link SsoClaimMappingPreviewRequest}.
    *
    * <p>The default implementation returns {@code null} so existing test stubs keep compiling; the
    * sitemanage production adaptor overrides this method.
    *
    * @param id provider id
-   * @param request sample claims plus optional per-preview overrides
+   * @param request sample claims or SAML attributes plus optional per-preview overrides
    * @return preview outcome, or {@code null} when no provider with that id is stored
-   * @throws IllegalArgumentException non-OIDC provider, invalid id, missing/invalid sample
-   *     claims, or invalid overrides (HTTP 400)
+   * @throws IllegalArgumentException invalid id, missing/invalid sample claims or attributes,
+   *     or invalid overrides (HTTP 400)
    */
   default SsoClaimMappingPreviewResult previewClaimMapping(
       String id, SsoClaimMappingPreviewRequest request) {

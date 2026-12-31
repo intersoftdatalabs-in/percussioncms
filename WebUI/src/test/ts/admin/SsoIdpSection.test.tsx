@@ -2527,7 +2527,7 @@ describe("SsoIdpSection", () => {
     expect(api.previewSsoClaimMapping).not.toHaveBeenCalled();
   });
 
-  it("offers no claim fields or preview panel on SAML edit (#9241)", async () => {
+  it("offers no OIDC claim fields on SAML edit but shows the SAML preview panel (#9241, #9564)", async () => {
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
       { ...sampleConfig(), id: "adfs", type: "SAML" as const },
     ]);
@@ -2541,7 +2541,137 @@ describe("SsoIdpSection", () => {
     expect(screen.queryByTestId("sso-idp-acr-values")).toBeNull();
     expect(screen.queryByTestId("sso-idp-required-acr")).toBeNull();
     expect(screen.queryByTestId("sso-idp-max-age")).toBeNull();
-    expect(screen.queryByTestId("sso-idp-claim-preview-panel")).toBeNull();
+    // SAML preview replaces the OIDC claims textarea with SAML attribute/NameID inputs.
+    expect(screen.getByTestId("sso-idp-claim-preview-panel")).toBeVisible();
+    expect(screen.queryByTestId("sso-idp-claim-preview-claims")).toBeNull();
+    expect(screen.getByTestId("sso-idp-claim-preview-saml-attributes")).toBeVisible();
+    expect(screen.getByTestId("sso-idp-claim-preview-nameid")).toBeVisible();
+    expect(screen.getByTestId("sso-idp-claim-preview-saml-hint").textContent).toContain(
+      "SAML",
+    );
+  });
+
+  it("runs the SAML dry-run preview with sample attributes and renders display name (#9564)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      { ...sampleConfig(), id: "adfs", type: "SAML" as const, stableAttribute: "uid" },
+    ]);
+    vi.mocked(api.previewSsoClaimMapping).mockResolvedValue({
+      id: "adfs",
+      type: "SAML",
+      resolvedUserName: "preview.user",
+      userNameSource: "stableAttribute",
+      resolvedEmail: "preview.user@example.com",
+      resolvedDisplayName: "Preview User",
+      effectiveStableAttribute: "uid",
+      matchedRoles: ["Editor"],
+      unmatchedRoles: [],
+      rolesCanonicalized: true,
+      mappings: [
+        {
+          sourceClaim: "groups",
+          externalValue: "cms-editors",
+          roleName: "Editor",
+          matched: true,
+          claimValues: ["cms-editors"],
+        },
+      ],
+      messages: [],
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-claim-preview-saml-attributes"), {
+      target: {
+        value: JSON.stringify({
+          uid: "preview.user",
+          mail: "preview.user@example.com",
+          displayName: "Preview User",
+          groups: ["cms-editors"],
+        }),
+      },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-claim-preview-nameid"), {
+      target: { value: "opaque-name-id" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-claim-preview-run"));
+
+    await waitFor(() =>
+      expect(api.previewSsoClaimMapping).toHaveBeenCalledTimes(1),
+    );
+    const [previewId, request] = vi.mocked(api.previewSsoClaimMapping).mock.calls[0];
+    expect(previewId).toBe("adfs");
+    expect(JSON.parse(request.samlAttributesJson ?? "{}")).toEqual({
+      uid: "preview.user",
+      mail: "preview.user@example.com",
+      displayName: "Preview User",
+      groups: ["cms-editors"],
+    });
+    expect(request.nameId).toBe("opaque-name-id");
+    // Unsaved stableAttribute from the form rides along as a three-state override.
+    expect(request.stableAttribute).toBe("uid");
+    expect(request.claimsJson).toBeUndefined();
+    expect(JSON.parse(request.claimRoleMappingsJson ?? "[]")).toEqual([
+      { sourceClaim: "groups", externalValue: "cms-editors", roleName: "Editor" },
+    ]);
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+
+    const preview = await screen.findByTestId("sso-idp-claim-preview-result");
+    expect(preview.textContent).toContain("preview.user");
+    expect(screen.getByTestId("sso-idp-claim-preview-display-name").textContent).toContain(
+      "Preview User",
+    );
+    expect(screen.getByTestId("sso-idp-claim-preview-email").textContent).toContain(
+      "preview.user@example.com",
+    );
+    expect(screen.getByTestId("sso-idp-claim-preview-matched").textContent).toContain(
+      "Editor",
+    );
+    // SAML preview has no OIDC groups-claim row.
+    expect(screen.queryByTestId("sso-idp-claim-preview-groups")).toBeNull();
+  });
+
+  it("rejects invalid SAML preview JSON locally without calling the API (#9564)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      { ...sampleConfig(), id: "adfs", type: "SAML" as const },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-claim-preview-saml-attributes"), {
+      target: { value: '["not", "an", "object"]' },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-claim-preview-run"));
+
+    expect(await screen.findByTestId("sso-idp-claim-preview-error")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-claim-preview-error").textContent).toMatch(
+      /Sample SAML attributes must be a valid JSON object/,
+    );
+    expect(api.previewSsoClaimMapping).not.toHaveBeenCalled();
+  });
+
+  it("shows the SAML-specific unresolved hint when no user name resolves (#9564)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      { ...sampleConfig(), id: "adfs", type: "SAML" as const },
+    ]);
+    vi.mocked(api.previewSsoClaimMapping).mockResolvedValue({
+      id: "adfs",
+      type: "SAML",
+      matchedRoles: [],
+      unmatchedRoles: ["Editor"],
+      rolesCanonicalized: true,
+      mappings: [],
+      messages: [],
+    });
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+    fireEvent.click(screen.getByTestId("sso-idp-claim-preview-run"));
+
+    expect(
+      (await screen.findByTestId("sso-idp-claim-preview-username")).textContent,
+    ).toContain("No user name could be resolved from the sample NameID or stable attribute.");
+    expect(screen.getByTestId("sso-idp-claim-preview-display-name").textContent).toContain(
+      "None",
+    );
   });
 
   // --------------------------------------- OIDC discovery refresh (#9273)

@@ -1361,16 +1361,17 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return result;
   }
 
-  // -------------------------------------------- OIDC claim-mapping dry-run preview (#9241)
+  // --------------------------------- claim-mapping dry-run preview (#9241, #9564)
 
   /**
-   * Dry-run preview of sample OIDC claims against one stored provider (#9241). Admin-only and
-   * strictly read-only: the registry and the role directory are read, but no user, role, or
-   * configuration state is mutated, and nothing about the sample claims is audited or logged.
-   * Evaluation delegates to {@link SsoOidcClaimResolution} — the same code sign-in uses — with
-   * the stored provider's claim-name overrides and mappings, or the request's per-preview
-   * overrides when supplied (see {@link SsoClaimMappingPreviewRequest} for the three-state
-   * null/blank semantics).
+   * Dry-run preview of sample IdP claims/attributes against one stored provider (#9241 OIDC,
+   * #9564 SAML). Admin-only and strictly read-only: the registry and the role directory are
+   * read, but no user, role, or configuration state is mutated, and nothing about the sample
+   * claims is audited or logged. Evaluation delegates to {@link SsoOidcClaimResolution} for
+   * OIDC and {@link SsoSamlClaimResolution} for SAML — the same code each sign-in path uses —
+   * with the stored provider's claim-name/stable-attribute configuration and mappings, or the
+   * request's per-preview overrides when supplied (see {@link SsoClaimMappingPreviewRequest}
+   * for the three-state null/blank semantics).
    */
   @Override
   public SsoClaimMappingPreviewResult previewClaimMapping(
@@ -1381,12 +1382,11 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     if (stored == null) {
       return null;
     }
-    if (stored.type() != SsoProviderType.OIDC) {
-      throw new IllegalArgumentException(
-          "Claim mapping preview is only available for OIDC providers");
-    }
     if (request == null) {
       throw new IllegalArgumentException("body is required");
+    }
+    if (stored.type() == SsoProviderType.SAML) {
+      return previewSamlClaimMapping(key, stored, request);
     }
     Map<String, Object> claims = parseSampleClaims(request.getClaimsJson());
     String usernameClaim =
@@ -1447,6 +1447,240 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     messages.add("Dry-run preview only: no users, roles, or configuration were changed.");
     result.setMessages(messages);
     return result;
+  }
+
+  /**
+   * Dry-run preview of sample SAML assertion attributes against one stored SAML provider
+   * (#9564, parent #8977). Evaluation delegates to {@link SsoSamlClaimResolution} — the shared
+   * helpers SAML sign-in uses — so username/NameID selection, email/display-name resolution,
+   * and multi-valued attribute role mapping cannot drift from login. Strictly read-only.
+   */
+  private SsoClaimMappingPreviewResult previewSamlClaimMapping(
+      String key, StoredIdp stored, SsoClaimMappingPreviewRequest request) {
+    Map<String, List<String>> attributes =
+        parseSampleSamlAttributes(request.getSamlAttributesJson());
+    String nameId = cleanSampleNameId(request.getNameId());
+    String stableAttribute =
+        request.getStableAttribute() != null
+            ? cleanStableAttribute(request.getStableAttribute())
+            : StringUtils.trimToNull(stored.stableAttribute());
+    List<ClaimRoleMapping> mappings =
+        request.getClaimRoleMappingsJson() != null
+            ? cleanMappings(parseClaimRoleMappingsJson(request.getClaimRoleMappingsJson()))
+            : stored.claimRoleMappings();
+    List<String> allRoles = allRolesOrNull();
+    List<SsoClaimMappingOutcome> outcomes =
+        SsoSamlClaimResolution.evaluateMappings(mappings, attributes, allRoles);
+
+    SsoClaimMappingPreviewResult result = new SsoClaimMappingPreviewResult();
+    result.setId(key);
+    result.setType(stored.type());
+    result.setEffectiveStableAttribute(stableAttribute);
+    List<String> messages = new ArrayList<>();
+    applySamlAccountSelection(result, stableAttribute, nameId, attributes, messages);
+    appendSamlPreviewWarnings(stored, stableAttribute, messages);
+    result.setResolvedEmail(SsoSamlClaimResolution.resolveEmail(attributes));
+    result.setResolvedDisplayName(SsoSamlClaimResolution.resolveDisplayName(attributes));
+    applySamlMappingOutcomes(result, outcomes, allRoles, messages);
+    return result;
+  }
+
+  /** Loads the role directory for a preview, returning null when unavailable. */
+  private List<String> allRolesOrNull() {
+    try {
+      return allRolesSupplier.get();
+    } catch (RuntimeException e) {
+      log.debug("SSO role directory unavailable for claim-mapping preview: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /** Applies SAML account selection (stable attribute or NameID) to the preview result. */
+  private static void applySamlAccountSelection(
+      SsoClaimMappingPreviewResult result,
+      String stableAttribute,
+      String nameId,
+      Map<String, List<String>> attributes,
+      List<String> messages) {
+    SsoSamlClaimResolution.AccountSelection selection =
+        SsoSamlClaimResolution.resolveAccountSelector(stableAttribute, nameId, attributes);
+    if (selection.problem() != null) {
+      messages.add(samlSelectionProblemMessage(selection.problem()));
+      return;
+    }
+    if (selection.selector() == null) {
+      messages.add(
+          "No CMS user name could be resolved from the sample NameID or stable attribute.");
+      return;
+    }
+    if (!SsoSamlClaimResolution.isUsableUserName(selection.selector())) {
+      messages.add(
+          "The SAML account selector is not usable as a CMS user name unless it is linked to an"
+              + " existing CMS account.");
+      return;
+    }
+    result.setResolvedUserName(selection.selector().trim());
+    result.setUserNameSource(selection.source());
+  }
+
+  /** Preview warning for each rejected stable-attribute selection outcome. */
+  private static String samlSelectionProblemMessage(
+      SsoSamlClaimResolution.AccountSelectorProblem problem) {
+    return switch (problem) {
+      case EMAIL_ATTRIBUTE ->
+          "SAML stable attribute must not be an email attribute: email attributes never select"
+              + " a CMS user.";
+      case MISSING_OR_AMBIGUOUS ->
+          "SAML stable attribute is missing or ambiguous in the sample attributes.";
+      case UNUSABLE -> "SAML stable attribute value is not usable as a CMS user name.";
+    };
+  }
+
+  /** Appends preview warnings that depend on the stored provider configuration. */
+  private static void appendSamlPreviewWarnings(
+      StoredIdp stored, String stableAttribute, List<String> messages) {
+    if (stableAttribute == null
+        && SsoIdpConfig.NAMEID_FORMAT_TRANSIENT.equals(stored.nameIdFormat())) {
+      messages.add(
+          "The provider requests a transient NameID without a stable attribute; account"
+              + " selection would fail at sign-in.");
+    }
+  }
+
+  /** Applies mapping outcomes, role canonicalization state, and summary messages. */
+  private static void applySamlMappingOutcomes(
+      SsoClaimMappingPreviewResult result,
+      List<SsoClaimMappingOutcome> outcomes,
+      List<String> allRoles,
+      List<String> messages) {
+    result.setMatchedRoles(SsoSamlClaimResolution.matchedRoles(outcomes));
+    result.setUnmatchedRoles(SsoSamlClaimResolution.unmatchedRoles(outcomes));
+    result.setMappings(outcomes);
+    result.setRolesCanonicalized(allRoles != null);
+    if (allRoles == null) {
+      messages.add(
+          "CMS role directory is unavailable; role names are shown as configured without"
+              + " canonicalization.");
+    }
+    messages.add("Dry-run preview only: no users, roles, or configuration were changed.");
+    result.setMessages(messages);
+  }
+
+  /**
+   * Parses the raw sample SAML attributes JSON text (#9564) into a bounded attribute map.
+   * Attributes travel as a raw JSON string for the same production-CXF binding reason as
+   * {@link #parseSampleClaims}; each attribute holds a string or an array of strings, matching
+   * the assertion {@code AttributeStatement} shape sign-in consumes.
+   */
+  private static Map<String, List<String>> parseSampleSamlAttributes(String attributesJson) {
+    JsonNode node = readSamlAttributesNode(attributesJson);
+    Map<String, List<String>> attributes = new java.util.LinkedHashMap<>();
+    int count = 0;
+    for (Map.Entry<String, JsonNode> field : node.properties()) {
+      if (++count > MAX_PREVIEW_CLAIMS) {
+        throw new IllegalArgumentException(
+            "samlAttributes exceeds the maximum of " + MAX_PREVIEW_CLAIMS + " entries");
+      }
+      String name = requireSamlAttributeName(field.getKey());
+      List<String> values = parseSamlAttributeValues(name, field.getValue());
+      if (!values.isEmpty()) {
+        attributes.put(name, values);
+      }
+    }
+    return attributes;
+  }
+
+  /** Parses and validates the sample-attributes JSON object root. */
+  private static JsonNode readSamlAttributesNode(String attributesJson) {
+    if (StringUtils.isBlank(attributesJson)) {
+      throw new IllegalArgumentException(
+          "samlAttributesJson is required: supply a JSON object of sample SAML attributes");
+    }
+    JsonNode node;
+    try {
+      node = MAPPER.readTree(attributesJson);
+    } catch (RuntimeException e) {
+      throw new IllegalArgumentException("samlAttributesJson must be a valid JSON object");
+    }
+    if (node == null || !node.isObject()) {
+      throw new IllegalArgumentException(
+          "samlAttributesJson must be a JSON object of sample SAML attributes");
+    }
+    return node;
+  }
+
+  /** Validates and normalizes one sample SAML attribute name. */
+  private static String requireSamlAttributeName(String name) {
+    if (name == null || name.isBlank() || name.length() > MAX_CLAIM_NAME_LENGTH) {
+      throw new IllegalArgumentException("Every sample SAML attribute needs a non-blank name");
+    }
+    return name.trim();
+  }
+
+  /** Parses one attribute value (string or array of strings) with length bounds. */
+  private static List<String> parseSamlAttributeValues(String name, JsonNode valueNode) {
+    List<String> values;
+    if (valueNode == null || valueNode.isNull()) {
+      // Null attribute value: treated as absent, matching an empty AttributeValue list.
+      values = List.of();
+    } else if (valueNode.isString()) {
+      String text = valueNode.stringValue().trim();
+      values = text.isEmpty() ? List.of() : List.of(text);
+    } else {
+      values = parseSamlAttributeArray(name, valueNode);
+    }
+    for (String value : values) {
+      if (value.length() > MAX_TEXT_LENGTH * 2) {
+        throw new IllegalArgumentException(
+            "samlAttributes." + name + " exceeds the maximum length " + (MAX_TEXT_LENGTH * 2));
+      }
+    }
+    return values;
+  }
+
+  /** Parses one multi-valued SAML attribute array, bounded in count and element type. */
+  private static List<String> parseSamlAttributeArray(String name, JsonNode valueNode) {
+    if (!valueNode.isArray()) {
+      throw new IllegalArgumentException(
+          "SAML attribute values must be strings or arrays of strings");
+    }
+    if (valueNode.size() > MAX_PREVIEW_CLAIM_VALUES) {
+      throw new IllegalArgumentException(
+          "samlAttributes."
+              + name
+              + " exceeds the maximum of "
+              + MAX_PREVIEW_CLAIM_VALUES
+              + " values");
+    }
+    List<String> values = new ArrayList<>();
+    valueNode.forEach(
+        item -> {
+          if (item == null || !item.isString()) {
+            throw new IllegalArgumentException(
+                "SAML attribute values must be strings or arrays of strings");
+          }
+          String text = item.stringValue().trim();
+          if (!text.isEmpty()) {
+            values.add(text);
+          }
+        });
+    return values;
+  }
+
+  /**
+   * Bounds-checks one optional sample NameID (#9564) against the same limits the assertion
+   * parser applies; blank becomes null (the preview resolves only through a stable attribute).
+   */
+  private static String cleanSampleNameId(String value) {
+    String trimmed = StringUtils.trimToNull(value);
+    if (trimmed == null) {
+      return null;
+    }
+    if (trimmed.length() > SsoSamlClaimResolution.MAX_NAME_ID_LENGTH
+        || trimmed.chars().anyMatch(c -> c < 0x20 || c == 0x7F)) {
+      throw new IllegalArgumentException("nameId is not usable");
+    }
+    return trimmed;
   }
 
   /**
