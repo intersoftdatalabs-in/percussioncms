@@ -138,7 +138,10 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
     List<PSAccountSecurity> rows =
         entityManager
             .createQuery(
-                "SELECT a FROM PSAccountSecurity a WHERE LOWER(a.userName) = LOWER(:userName)",
+                // Exact-case row wins; the userName tie-break keeps the result deterministic if
+                // legacy duplicate case-variant rows already exist (#9728 review nit).
+                "SELECT a FROM PSAccountSecurity a WHERE LOWER(a.userName) = LOWER(:userName)"
+                    + " ORDER BY CASE WHEN a.userName = :userName THEN 0 ELSE 1 END, a.userName",
                 PSAccountSecurity.class)
             .setParameter("userName", cleanUser)
             .setMaxResults(1)
