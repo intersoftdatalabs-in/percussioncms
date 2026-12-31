@@ -237,4 +237,151 @@ test.describe("Explorer list columns", () => {
       expect(page.pageErrors, page.pageErrors.join(" | ")).toEqual([]);
     },
   );
+
+  test(
+    "Reset to default clears custom columns only after in-app confirmation (#9712)",
+    { tag: ["@explorer-list-columns", "@explorer"] },
+    async ({ page }) => {
+      test.setTimeout(90_000);
+      let saved = ["sys_title", "sys_workflow"];
+      let deleteCalls = 0;
+      await page.route("**/services/explorer/list-columns**", async (route) => {
+        const method = route.request().method();
+        if (method === "GET") {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ExplorerListColumns: { folderPath: "/", columns: saved },
+            }),
+          });
+          return;
+        }
+        if (method === "DELETE") {
+          deleteCalls += 1;
+          saved = [];
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ExplorerListColumns: { folderPath: "/", columns: [] },
+            }),
+          });
+          return;
+        }
+        if (method === "PUT") {
+          const body = route.request().postDataJSON();
+          saved =
+            (body && (body.columns || (body.ExplorerListColumns || {}).columns)) || [];
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              ExplorerListColumns: { folderPath: "/", columns: saved },
+            }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      await loginAsAdmin(page);
+      await page.goto(explorerSpaUrl(BASE_URL));
+      await page.waitForLoadState("networkidle");
+      await expect(page.getByTestId("detail-col-header-workflow")).toBeVisible({
+        timeout: 15_000,
+      });
+
+      await page.getByTestId("explorer-list-columns-open").click();
+      await expect(page.getByTestId("explorer-list-columns-reset")).toBeVisible({
+        timeout: 15_000,
+      });
+
+      // Cancel: no DELETE, custom workflow column stays.
+      await page.getByTestId("explorer-list-columns-reset").click();
+      await expect(
+        page.getByTestId("explorer-list-columns-reset-confirm"),
+      ).toBeVisible({ timeout: 15_000 });
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="content-explorer-shell"]',
+      });
+      await page.getByTestId("explorer-list-columns-reset-confirm-cancel").click();
+      await expect(
+        page.getByTestId("explorer-list-columns-reset-confirm"),
+      ).toBeHidden({ timeout: 15_000 });
+      expect(deleteCalls).toBe(0);
+      await expect(page.getByTestId("detail-col-header-workflow")).toBeVisible();
+
+      // Confirm: DELETE clears the overlay and default columns reload at once.
+      await page.getByTestId("explorer-list-columns-reset").click();
+      await page.getByTestId("explorer-list-columns-reset-confirm-yes").click();
+      await expect(page.getByTestId("detail-col-header-workflow")).toBeHidden({
+        timeout: 15_000,
+      });
+      expect(deleteCalls).toBe(1);
+      // C5 live proof (#9712): default columns restored after reset.
+      await page.screenshot({
+        path: "test-results/live-proof-9712-explorer-list-columns.png",
+      });
+      expect(page.pageErrors, page.pageErrors.join(" | ")).toEqual([]);
+    },
+  );
+
+  test(
+    "REST DELETE resets the durable overlay and GET then returns defaults (#9712)",
+    { tag: ["@explorer-list-columns", "@explorer"] },
+    async ({ request }) => {
+      const root = String(BASE_URL || "").replace(/\/$/, "");
+      const folderPath = "//Sites/9712-reset-probe";
+      const headers = {
+        ...adminBasicAuthHeaders(),
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      };
+      const listColumnsUrl = `${root}/Rhythmyx/services/explorer/list-columns`;
+
+      const put = await request.put(listColumnsUrl, {
+        headers,
+        data: {
+          ExplorerListColumns: {
+            folderPath,
+            columns: ["sys_title", "sys_workflow"],
+          },
+        },
+      });
+      expect(put.status()).toBe(200);
+
+      const before = await request.get(
+        `${listColumnsUrl}?folderPath=${encodeURIComponent(folderPath)}`,
+        { headers },
+      );
+      expect(before.status()).toBe(200);
+      expect(JSON.stringify(await before.json())).toContain("sys_workflow");
+
+      const del = await request.delete(
+        `${listColumnsUrl}?folderPath=${encodeURIComponent(folderPath)}`,
+        { headers },
+      );
+      expect(del.status()).toBe(200);
+      const delBody = await del.json();
+      const delColumns =
+        (delBody.ExplorerListColumns || delBody).columns || [];
+      expect(delColumns).toEqual([]);
+
+      const after = await request.get(
+        `${listColumnsUrl}?folderPath=${encodeURIComponent(folderPath)}`,
+        { headers },
+      );
+      expect(after.status()).toBe(200);
+      const afterBody = await after.json();
+      expect((afterBody.ExplorerListColumns || afterBody).columns || []).toEqual([]);
+
+      // Idempotent: resetting again with no overlay is still 200.
+      const again = await request.delete(
+        `${listColumnsUrl}?folderPath=${encodeURIComponent(folderPath)}`,
+        { headers },
+      );
+      expect(again.status()).toBe(200);
+    },
+  );
 });

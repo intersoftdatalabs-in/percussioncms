@@ -1641,13 +1641,21 @@ without editing the shared display format. Title (`sys_title`) stays selected an
 pinned first. The dialog lists each field with a checkbox plus a **Selected column
 order** list showing the current order: **Move up** / **Move down** buttons reorder
 the selected columns (the pinned title column never moves, and no column moves
-above it). Apply saves the list for this user and folder for the server session
+above it). Apply saves the list for this user and folder
 (`PUT /Rhythmyx/services/explorer/list-columns`), and the detail-list headers and
-cells update immediately to the saved order. Opening the same folder again in that
-session restores the columns in the saved order. A missing folder, unknown field,
-or duplicate field is **HTTP 400**. A request with no signed-in user is **HTTP 403**.
-The list shows that status next to the Columns control. Restarting the server clears
-the overlay.
+cells update immediately to the saved order. Opening the same folder again restores
+the columns in the saved order. The saved list is **per user**: it is kept on the
+server, survives a server restart, and another signed-in user opening the same
+folder does not see your columns. A missing folder, unknown field, or duplicate
+field is **HTTP 400**. A request with no signed-in user is **HTTP 403**. The list
+shows that status next to the Columns control.
+
+While custom columns are active, the dialog also offers **Reset to default**.
+Reset asks for confirmation in the dialog first; **Cancel** changes nothing.
+Confirming sends `DELETE /Rhythmyx/services/explorer/list-columns?folderPath=…`,
+which clears only your saved list for that folder, and the detail list immediately
+returns to the folder's display-format (default) columns. Resetting when no custom
+columns are saved is harmless and still returns the defaults.
 
 **Sorting** — click any column header (Name, Type, Path, Title, Category, Modified,
 Workflow) to sort the loaded page by that column; click again to reverse the order.

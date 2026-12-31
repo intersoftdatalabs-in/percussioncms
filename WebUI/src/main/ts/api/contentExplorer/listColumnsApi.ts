@@ -16,12 +16,13 @@
  */
 
 /**
- * Session column overlay for the current Explorer folder (#4722).
- * PUT/GET {@code /services/explorer/list-columns}. Does not rewrite the
- * shared display format.
+ * Durable per-user column overlay for the current Explorer folder
+ * (#4722, reset #9712). GET/PUT/DELETE {@code /services/explorer/list-columns}.
+ * DELETE clears the caller's overlay so shared display-format defaults
+ * apply again. Does not rewrite the shared display format.
  */
 
-import { get, isApiError, put } from "../client";
+import { del, get, isApiError, put } from "../client";
 import { PATHS } from "../paths";
 import type { DisplayFormatColumn } from "./displayFormatsApi";
 
@@ -77,4 +78,17 @@ export async function saveExplorerListColumns(
     ExplorerListColumns: { folderPath, columns },
   });
   return unwrapExplorerListColumns(payload);
+}
+
+/** Resets the caller's custom overlay for the folder back to defaults (#9712). */
+export async function deleteExplorerListColumns(
+  folderPath: string,
+): Promise<ExplorerListColumns> {
+  const q = new URLSearchParams();
+  q.set("folderPath", folderPath);
+  const payload = await del<unknown>(`${PATHS.EXPLORER_LIST_COLUMNS}?${q.toString()}`);
+  const unwrapped = unwrapExplorerListColumns(payload);
+  return unwrapped.folderPath
+    ? unwrapped
+    : { folderPath, columns: unwrapped.columns };
 }

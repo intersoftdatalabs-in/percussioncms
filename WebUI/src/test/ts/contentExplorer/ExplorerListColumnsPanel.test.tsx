@@ -39,22 +39,27 @@ type SaveColumns = (
   columns: readonly string[],
 ) => Promise<{ columns: string[] }>;
 
+type ResetColumns = (folderPath: string) => Promise<{ columns: string[] }>;
+
 function renderPanel(
   props: Partial<{
     folderPath: string | null;
     selectedSources: readonly string[];
     onSaved: (sources: string[]) => void;
     saveColumns: SaveColumns;
+    resetColumns: ResetColumns;
   }> = {},
 ): {
   container: HTMLElement;
   onSaved: ReturnType<typeof vi.fn>;
   saveColumns: ReturnType<typeof vi.fn>;
+  resetColumns: ReturnType<typeof vi.fn>;
 } {
   const onSaved = vi.fn();
   const saveColumns = vi.fn<SaveColumns>(async (_path, columns) => ({
     columns: [...columns],
   }));
+  const resetColumns = vi.fn<ResetColumns>(async () => ({ columns: [] }));
   const folderPath =
     Object.prototype.hasOwnProperty.call(props, "folderPath")
       ? props.folderPath ?? null
@@ -65,9 +70,10 @@ function renderPanel(
       selectedSources={props.selectedSources ?? ["sys_title", "sys_workflow"]}
       onSaved={props.onSaved ?? onSaved}
       saveColumns={props.saveColumns ?? saveColumns}
+      resetColumns={props.resetColumns ?? resetColumns}
     />,
   );
-  return { container, onSaved, saveColumns };
+  return { container, onSaved, saveColumns, resetColumns };
 }
 
 function openPanel(): void {
@@ -503,6 +509,108 @@ describe("ExplorerListColumnsPanel keyboard and accessibility", () => {
     openPanel();
     fireEvent.click(screen.getByTestId("explorer-list-columns-apply"));
     await screen.findByTestId("explorer-list-columns-error");
+    await renderA11yGate(container);
+  });
+});
+
+describe("ExplorerListColumnsPanel reset-to-default (#9712)", () => {
+  it("shows Reset only while custom columns are active", () => {
+    renderPanel({ selectedSources: ["sys_title", "sys_workflow"] });
+    openPanel();
+    expect(screen.getByTestId("explorer-list-columns-reset")).toHaveTextContent(
+      message(EXPLORER_MSG.LIST_COLUMNS_RESET),
+    );
+  });
+
+  it("hides Reset when no custom columns are applied", () => {
+    renderPanel({ selectedSources: [] });
+    openPanel();
+    expect(screen.queryByTestId("explorer-list-columns-reset")).toBeNull();
+  });
+
+  it("canceling the in-app confirmation does not call reset or onSaved", async () => {
+    const { resetColumns, onSaved } = renderPanel();
+    openPanel();
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset"));
+    const confirm = await screen.findByTestId("explorer-list-columns-reset-confirm");
+    expect(confirm).toHaveAttribute("role", "alertdialog");
+    expect(confirm).toHaveTextContent(message(EXPLORER_MSG.LIST_COLUMNS_RESET_CONFIRM));
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset-confirm-cancel"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("explorer-list-columns-reset-confirm")).toBeNull(),
+    );
+    expect(resetColumns).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByTestId("explorer-list-columns-dialog")).toBeInTheDocument();
+  });
+
+  it("confirming reset calls the API with the trimmed path, applies empty sources, and closes", async () => {
+    const { resetColumns, onSaved } = renderPanel({ folderPath: "  /Sites/Demo  " });
+    openPanel();
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset"));
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset-confirm-yes"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith([]));
+    expect(resetColumns).toHaveBeenCalledTimes(1);
+    expect(resetColumns).toHaveBeenCalledWith("/Sites/Demo");
+    await waitFor(() =>
+      expect(screen.queryByTestId("explorer-list-columns-dialog")).toBeNull(),
+    );
+  });
+
+  it("shows the REST detail plus HTTP status and keeps the dialog open on reset failure", async () => {
+    const resetColumns = vi.fn<ResetColumns>(async () => {
+      throw {
+        status: 403,
+        statusText: "Forbidden",
+        body: { message: "Not authorized" },
+      };
+    });
+    const { onSaved } = renderPanel({ resetColumns });
+    openPanel();
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset"));
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset-confirm-yes"));
+    const alert = await screen.findByTestId("explorer-list-columns-error");
+    expect(alert).toHaveAttribute("data-http-status", "403");
+    expect(alert).toHaveTextContent("Not authorized (HTTP 403)");
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByTestId("explorer-list-columns-dialog")).toBeInTheDocument();
+    expect(screen.queryByTestId("explorer-list-columns-reset-confirm")).toBeNull();
+  });
+
+  it("refuses reset with a blank folder path before calling the reset API", async () => {
+    const { resetColumns, onSaved } = renderPanel({ folderPath: "   " });
+    openPanel();
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset"));
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset-confirm-yes"));
+    const alert = await screen.findByTestId("explorer-list-columns-error");
+    expect(alert).toHaveAttribute("data-http-status", "400");
+    expect(alert).toHaveTextContent(message(EXPLORER_MSG.LIST_COLUMNS_NEED_FOLDER));
+    expect(resetColumns).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("suppresses reset error chrome on a session redirect", async () => {
+    const resetColumns = vi.fn<ResetColumns>(async () => {
+      throw new SessionRedirectError();
+    });
+    const { onSaved } = renderPanel({ resetColumns });
+    openPanel();
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset"));
+    const yes = screen.getByTestId("explorer-list-columns-reset-confirm-yes");
+    fireEvent.click(yes);
+    await waitFor(() => expect(resetColumns).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByTestId("explorer-list-columns-dialog")).toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId("explorer-list-columns-error")).toBeNull();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("passes the a11y gate with the reset confirmation open", async () => {
+    const { container } = renderPanel();
+    openPanel();
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset"));
+    await screen.findByTestId("explorer-list-columns-reset-confirm");
     await renderA11yGate(container);
   });
 });
