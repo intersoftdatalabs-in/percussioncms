@@ -4714,6 +4714,90 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     });
   });
 
+  test("filtered reload prunes cleared pending keys from the banner but keeps filtered-out keys (#9733)", async ({
+    page,
+  }) => {
+    // Deterministic intercept (#9733): the mount (unfiltered) list carries three
+    // pending-restart keys. The Modified-only reload returns bindPort still pending,
+    // consoleColumns present with pendingRestart cleared, and requestTimeMax absent
+    // (filtered out). The banner must drop only consoleColumns — a filtered-out key
+    // keeps its banner entry (#9482 retention), a present-but-cleared key does not.
+    const consoleErrors = watchConsole(page);
+    const pendingPort = {
+      ...PORT_ENTRY,
+      currentValue: "8080",
+      modifiedFromDefault: true,
+      pendingRestart: true,
+    };
+    const pendingSibling = {
+      ...CONSOLE_ENTRY,
+      currentValue: "115",
+      modifiedFromDefault: true,
+      pendingRestart: true,
+    };
+    const pendingOther = {
+      ...PORT_ENTRY,
+      key: "requestTimeMax",
+      displayName: "Request time max",
+      currentValue: "60",
+      modifiedFromDefault: true,
+      pendingRestart: true,
+    };
+    await page.route("**/configcatalog**", async (route) => {
+      const url = route.request().url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (url.includes("/configcatalog/pending-restart")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([]),
+        });
+      }
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      const isFiltered = new URL(url).searchParams.get("modifiedOnly") === "true";
+      const payload = isFiltered
+        ? [{ ...pendingPort }, { ...pendingSibling, pendingRestart: false }]
+        : [{ ...pendingPort }, { ...pendingSibling }, { ...pendingOther }];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    const banner = page.getByTestId("config-pending-restart-banner");
+    await expect(banner).toContainText("bindPort", { timeout: 20_000 });
+    await expect(banner).toContainText("consoleColumns");
+    await expect(banner).toContainText("requestTimeMax");
+
+    await page.getByTestId("config-modified-only").check();
+
+    await expect(banner).not.toContainText("consoleColumns", { timeout: 20_000 });
+    await expect(banner).toContainText("bindPort");
+    await expect(banner).toContainText("requestTimeMax");
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9733-config-pending-restart-filtered-reload.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
   test("pending-restart banner expands cluster details and Admin clears a stale entry (#9704)", async ({
     page,
   }) => {

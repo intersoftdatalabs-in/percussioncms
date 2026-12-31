@@ -312,6 +312,13 @@ In the detail panel, set **New value** and choose **Save**:
   **Restart required** banner listing the pending keys and marks those rows
   *Pending restart* until the CMS is restarted. Live-reload edits apply
   immediately and raise no banner.
+- The banner always reflects the server's authoritative pending-restart
+  state for the rows shown: when a browse filter is active and a reload
+  returns a key whose pending-restart flag has cleared (for example a
+  sibling key restored by a rollback, bulk reset, or import), that key
+  leaves the banner with its row. Keys the active filter excludes from
+  the reload keep their banner entry, and after such a multi-key write
+  the banner is also reconciled for the written keys the filter hid.
 
 ### Pending-restart state survives restarts and is shared across nodes (#9189)
 

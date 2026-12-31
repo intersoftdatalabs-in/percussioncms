@@ -379,15 +379,23 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // `overrides` lets toggle handlers and Clear filters (#9358/#9482) reload with the new server
   // params in the same tick they update state, instead of reading stale closure values.
   const load = useCallback(
-    async (overrides?: {
-      query?: string;
-      category?: string;
-      sourceFile?: string;
-      modifiedOnly?: boolean;
-      visibility?: string;
-      accessFilter?: AccessFilter;
-      pendingRestartOnly?: boolean;
-    }) => {
+    async (
+      overrides?: {
+        query?: string;
+        category?: string;
+        sourceFile?: string;
+        modifiedOnly?: boolean;
+        visibility?: string;
+        accessFilter?: AccessFilter;
+        pendingRestartOnly?: boolean;
+      },
+      // Multi-key write reconciliation (#9733): keys a completed import / bulk-reset /
+      // file-wide rollback just wrote. Reloaded rows already reconcile their own keys
+      // (below); keys the active browse filter excludes from this response use the
+      // durable pending-restart list so a restored/applied sibling that is no longer
+      // pending does not linger in the banner — and a still-pending one is not dropped.
+      reconcilePendingKeys?: Iterable<string>,
+    ) => {
       const gen = ++catalogLoadGen.current;
       const loadWriteSeq = catalogWriteSeq.current;
       setLoading(true);
@@ -459,7 +467,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
         // Pending-restart banner state must survive filtered browse responses (#9482): a
         // Show=Read-only or Modified-only request legitimately omits pending writable keys,
         // but the restart warning still applies. Only an unfiltered catalog response replaces
-        // the key set; filtered responses merge new pending keys into the existing set.
+        // the key set outright; filtered responses merge new pending keys into the existing
+        // set — but a key PRESENT in the response whose authoritative pendingRestart flag
+        // has cleared is pruned (#9733), so a sibling restored by a multi-key write leaves
+        // the banner under a filtered reload exactly as its row does. Keys absent from the
+        // response stay untouched on browse reloads; after a multi-key write the caller
+        // passes reconcilePendingKeys and absent affected keys are settled against the
+        // durable pending-restart list (the same store the row flags are enriched from).
         const pendingKeysFromResult = effectiveEntries
           .filter((e) => e.pendingRestart && e.key)
           .map((e) => e.key as string);
@@ -471,18 +485,74 @@ export const ConfigurationCatalogSection: React.FC = () => {
           !filters.pendingRestart &&
           filters.readOnly === undefined &&
           !filters.visibility;
-        if (unfilteredRequest) {
-          setPendingRestartKeys(pendingKeysFromResult);
-        } else {
-          setPendingRestartKeys((prev) => {
-            const next = [...prev];
-            for (const pendingKey of pendingKeysFromResult) {
-              if (!next.includes(pendingKey)) {
-                next.push(pendingKey);
+        const clearedPendingKeys = new Set(
+          effectiveEntries
+            .filter((e) => e.key && !e.pendingRestart)
+            .map((e) => e.key as string),
+        );
+        let durablePendingKeys: Set<string> | null = null;
+        const absentReconcileKeys: string[] = [];
+        if (reconcilePendingKeys) {
+          const presentKeys = new Set(
+            effectiveEntries.map((e) => e.key).filter((k): k is string => Boolean(k)),
+          );
+          for (const key of new Set(reconcilePendingKeys)) {
+            if (key && !presentKeys.has(key)) {
+              absentReconcileKeys.push(key);
+            }
+          }
+        }
+        if (absentReconcileKeys.length > 0) {
+          try {
+            const durable = await listConfigurationCatalogPendingRestarts();
+            if (gen !== catalogLoadGen.current) {
+              return;
+            }
+            if (Array.isArray(durable)) {
+              durablePendingKeys = new Set(
+                durable
+                  .map((record) => record?.key)
+                  .filter((k): k is string => Boolean(k)),
+              );
+            }
+          } catch {
+            // Keep the existing banner entries (safe direction: an unnecessary restart
+            // prompt, never a silently dropped restart warning) when the durable list
+            // is unavailable; the next reload reconciles again.
+            durablePendingKeys = null;
+          }
+        }
+        const applyAbsentReconcile = (next: string[]): string[] => {
+          if (!durablePendingKeys) {
+            return next;
+          }
+          const reconciled = [...next];
+          for (const key of absentReconcileKeys) {
+            if (durablePendingKeys.has(key)) {
+              if (!reconciled.includes(key)) {
+                reconciled.push(key);
+              }
+            } else {
+              const index = reconciled.indexOf(key);
+              if (index >= 0) {
+                reconciled.splice(index, 1);
               }
             }
-            return next;
-          });
+          }
+          return reconciled;
+        };
+        if (unfilteredRequest) {
+          setPendingRestartKeys(applyAbsentReconcile([...pendingKeysFromResult]));
+        } else {
+          setPendingRestartKeys((prev) =>
+            applyAbsentReconcile(
+              prev
+                .filter((key) => !clearedPendingKeys.has(key))
+                .concat(
+                  pendingKeysFromResult.filter((key) => !prev.includes(key)),
+                ),
+            ),
+          );
         }
       } catch (err) {
         if (isSessionRedirectError(err)) {
@@ -1323,8 +1393,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
       setImportConfirming(false);
       setImportSuccess(message(ADMIN_MSG.CONFIG_IMPORT_APPLIED, [result.appliedCount]));
       // Reload with the LATEST applied filter snapshot (#9482): filters toggled while the
-      // import was in flight must win over this callback's captured state values.
-      await load({ ...appliedCatalogFilters.current });
+      // import was in flight must win over this callback's captured state values. Reconcile
+      // the banner for every applied key (#9733), including ones this response filters out.
+      await load({ ...appliedCatalogFilters.current }, [
+        ...selectedKeys,
+        ...result.rows.map((row) => row.key ?? ""),
+        ...result.restartRequiredKeys,
+      ]);
       void loadFacets();
       if (result.restartRequiredKeys.length > 0) {
         setPendingRestartKeys((prev) => {
@@ -1443,7 +1518,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
       if (updated.key) {
         affectedKeys.add(updated.key);
       }
-      await load({ ...appliedCatalogFilters.current });
+      // Reconcile banner keys for every restored file-mate (#9733), not only the rows
+      // this filtered reload happened to return.
+      await load({ ...appliedCatalogFilters.current }, affectedKeys);
       void loadFacets();
       // #9172: same stale-completion guard as save — catalog row always
       // updates; detail/editor/history only for the still-current inspection.
@@ -1659,7 +1736,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
         ]),
       );
       setSelectedKeys([]);
-      await load({ ...appliedCatalogFilters.current });
+      // Reconcile banner keys for every reset key (#9733), including filtered-out ones.
+      await load({ ...appliedCatalogFilters.current }, [
+        ...bulkResetKeys,
+        ...result.rows.map((row) => row.key ?? ""),
+        ...result.restartRequiredKeys,
+      ]);
       void loadFacets();
       if (result.restartRequiredKeys.length > 0) {
         setPendingRestartKeys((prev) => {
