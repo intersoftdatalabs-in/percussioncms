@@ -21,9 +21,16 @@ import { useEffect, useRef } from "react";
  * Escape-to-dismiss handling for the Configuration Catalog panels (#9562). Panels register
  * while open; Escape dismisses the most recently opened panel first (for example the import
  * panel over the detail panel), so stacked panels close one layer at a time.
+ *
+ * <p>The handler returns whether it consumed the Escape. A consumed Escape stops
+ * propagation at {@code document} (#9656): React commits a confirm dialog opened by
+ * the handler synchronously during the same keydown dispatch, so letting the event
+ * bubble on to {@code window} would instantly cancel that just-opened dialog via its
+ * own Escape handler. A handler that is suspended because a modal confirm already
+ * owns Escape returns {@code false} and propagation continues to that dialog.</p>
  */
 
-type EscapeDismissHandler = () => void;
+type EscapeDismissHandler = () => boolean;
 
 const escapeHandlers: EscapeDismissHandler[] = [];
 let listenerInstalled = false;
@@ -42,7 +49,9 @@ function onDocumentKeyDown(event: KeyboardEvent): void {
     return;
   }
   event.preventDefault();
-  handler();
+  if (handler()) {
+    event.stopPropagation();
+  }
 }
 
 function attachListener(): void {
@@ -75,9 +84,7 @@ export function useEscapeDismiss(active: boolean, onDismiss: EscapeDismissHandle
     if (!active) {
       return undefined;
     }
-    const handler: EscapeDismissHandler = () => {
-      dismissRef.current();
-    };
+    const handler: EscapeDismissHandler = () => dismissRef.current();
     escapeHandlers.push(handler);
     attachListener();
     return () => {

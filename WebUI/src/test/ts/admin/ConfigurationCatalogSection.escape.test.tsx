@@ -60,6 +60,20 @@ const PORT = {
   modifiedFromDefault: true,
 };
 
+const CONSOLE = {
+  key: "consoleColumns",
+  displayName: "Console columns",
+  category: "Server",
+  sourceFile: "server.properties",
+  dataType: "integer",
+  defaultValue: "110",
+  currentValue: "110",
+  secret: false,
+  restartRequired: false,
+  visibility: "DEVELOPER",
+  modifiedFromDefault: false,
+};
+
 const FACETS = {
   categories: ["Server"],
   sourceFiles: ["server.properties"],
@@ -95,22 +109,100 @@ describe("ConfigurationCatalogSection panel Escape/focus handling (#9562)", () =
     expect(document.activeElement).toBe(inspect);
   });
 
-  it("guards unsaved detail edits on Escape: declining keeps the panel, accepting closes it", async () => {
+  it("guards unsaved detail edits on Escape with the in-app confirm: cancel keeps edits, OK discards (#9656)", async () => {
     const inspect = await openDetail();
     const editInput = screen.getByTestId("config-edit-input");
+    editInput.focus();
     fireEvent.change(editInput, { target: { value: "9090" } });
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const nativeConfirmSpy = vi.spyOn(window, "confirm");
+    try {
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      // #9656: the shared Admin in-app dialog opens, never a native confirm.
+      const dialog = await screen.findByTestId("config-unsaved-confirm");
+      expect(dialog.getAttribute("role")).toBe("dialog");
+      expect(screen.getByTestId("config-unsaved-confirm-body").textContent).toContain(
+        "Unsaved Changes",
+      );
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
+      const cancelButton = screen.getByTestId("config-unsaved-confirm-cancel");
+      expect(document.activeElement).toBe(cancelButton);
+
+      // Cancel preserves the panel and the unsaved edit; focus returns to
+      // the editor that held it when Escape was pressed.
+      fireEvent.click(cancelButton);
+      await waitFor(() => expect(screen.queryByTestId("config-unsaved-confirm")).toBeNull());
+      expect(screen.getByTestId("config-detail")).toBeDefined();
+      expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("9090");
+      expect(document.activeElement).toBe(editInput);
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
+
+      // Escape again, then OK discards the edit and closes the panel,
+      // returning focus to the invoking row button.
+      fireEvent.keyDown(document, { key: "Escape" });
+      await screen.findByTestId("config-unsaved-confirm");
+      fireEvent.click(screen.getByTestId("config-unsaved-confirm-ok"));
+      await waitFor(() => expect(screen.queryByTestId("config-detail")).toBeNull());
+      expect(document.activeElement).toBe(inspect);
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
+    } finally {
+      nativeConfirmSpy.mockRestore();
+    }
+  });
+
+  it("Escape from the focused Cancel button cancels only the unsaved dialog, dirty detail stays (#9656)", async () => {
+    await openDetail();
+    const editInput = screen.getByTestId("config-edit-input");
+    editInput.focus();
+    fireEvent.change(editInput, { target: { value: "9090" } });
+    const nativeConfirmSpy = vi.spyOn(window, "confirm");
+    try {
+      fireEvent.keyDown(document, { key: "Escape" });
+      await screen.findByTestId("config-unsaved-confirm");
+      const cancelButton = screen.getByTestId("config-unsaved-confirm-cancel");
+      expect(document.activeElement).toBe(cancelButton);
+
+      // A real Escape originates at the focused Cancel button and bubbles
+      // document (suspended panel handler) -> window (dialog handler); it
+      // must cancel only the dialog, never discard the edits behind it.
+      fireEvent.keyDown(cancelButton, { key: "Escape" });
+
+      await waitFor(() => expect(screen.queryByTestId("config-unsaved-confirm")).toBeNull());
+      expect(screen.getByTestId("config-detail")).toBeDefined();
+      expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("9090");
+      expect(document.activeElement).toBe(editInput);
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
+    } finally {
+      nativeConfirmSpy.mockRestore();
+    }
+  });
+
+  it("a discard confirmed after inspecting another key does not close the new detail (#9656)", async () => {
+    mockedList.mockResolvedValue([PORT, CONSOLE]);
+    mockedGet.mockImplementation((key) =>
+      Promise.resolve(key === "consoleColumns" ? CONSOLE : PORT),
+    );
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
 
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    await screen.findByTestId("config-unsaved-confirm");
+
+    // The inspection is replaced while the confirm is still open (capture
+    // gen before awaiting): the stale discard answer must not close the
+    // now-current detail panel.
+    fireEvent.click(screen.getByTestId("config-inspect-consoleColumns"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("110"),
+    );
+
+    fireEvent.click(screen.getByTestId("config-unsaved-confirm-ok"));
+    await waitFor(() => expect(screen.queryByTestId("config-unsaved-confirm")).toBeNull());
     expect(screen.getByTestId("config-detail")).toBeDefined();
-
-    confirmSpy.mockReturnValue(true);
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("config-detail")).toBeNull());
-    expect(confirmSpy).toHaveBeenCalledTimes(2);
-    expect(document.activeElement).toBe(inspect);
-    confirmSpy.mockRestore();
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("110");
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("110");
   });
 
   it("closes the import panel on Escape and returns focus to the Import JSON button", async () => {
@@ -127,27 +219,79 @@ describe("ConfigurationCatalogSection panel Escape/focus handling (#9562)", () =
     expect(document.activeElement).toBe(importButton);
   });
 
-  it("confirms before discarding pasted import content on Escape", async () => {
+  it("confirms before discarding pasted import content on Escape via the in-app dialog (#9656)", async () => {
     mockedList.mockResolvedValue([PORT]);
     render(<ConfigurationCatalogSection />);
     await screen.findByTestId("config-row-bindPort");
     const importButton = screen.getByTestId("config-import-button");
 
     fireEvent.click(importButton);
+    const textarea = screen.getByTestId("config-import-textarea");
+    textarea.focus();
+    fireEvent.change(textarea, {
+      target: { value: '{"schemaVersion":"1","entries":[]}' },
+    });
+    const nativeConfirmSpy = vi.spyOn(window, "confirm");
+    try {
+      fireEvent.keyDown(document, { key: "Escape" });
+
+      // #9656: in-app Admin dialog, never a native confirm.
+      await screen.findByTestId("config-unsaved-confirm");
+      expect(screen.getByTestId("config-unsaved-confirm-body").textContent).toContain(
+        "Unsaved Changes",
+      );
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
+      const cancelButton = screen.getByTestId("config-unsaved-confirm-cancel");
+      expect(document.activeElement).toBe(cancelButton);
+
+      // Cancel preserves the panel and the pasted content; focus returns
+      // to the textarea.
+      fireEvent.click(cancelButton);
+      await waitFor(() => expect(screen.queryByTestId("config-unsaved-confirm")).toBeNull());
+      expect(screen.getByTestId("config-import-panel")).toBeDefined();
+      expect((screen.getByTestId("config-import-textarea") as HTMLTextAreaElement).value).toBe(
+        '{"schemaVersion":"1","entries":[]}',
+      );
+      expect(document.activeElement).toBe(textarea);
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
+
+      // OK discards the content, closes the panel, and returns focus to
+      // the Import toolbar button.
+      fireEvent.keyDown(document, { key: "Escape" });
+      await screen.findByTestId("config-unsaved-confirm");
+      fireEvent.click(screen.getByTestId("config-unsaved-confirm-ok"));
+      await waitFor(() => expect(screen.queryByTestId("config-import-panel")).toBeNull());
+      expect(document.activeElement).toBe(importButton);
+      expect(nativeConfirmSpy).not.toHaveBeenCalled();
+    } finally {
+      nativeConfirmSpy.mockRestore();
+    }
+  });
+
+  it("a discard confirmed after the import text changed does not discard the new text (#9656)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-import-button"));
     fireEvent.change(screen.getByTestId("config-import-textarea"), {
       target: { value: '{"schemaVersion":"1","entries":[]}' },
     });
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
 
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    await screen.findByTestId("config-unsaved-confirm");
+
+    // The text is replaced while the confirm is open: the stale discard
+    // answer was given for the old text and must not discard the new one.
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: "bindPort=9993" },
+    });
+    fireEvent.click(screen.getByTestId("config-unsaved-confirm-ok"));
+
+    await waitFor(() => expect(screen.queryByTestId("config-unsaved-confirm")).toBeNull());
     expect(screen.getByTestId("config-import-panel")).toBeDefined();
-
-    confirmSpy.mockReturnValue(true);
-    fireEvent.keyDown(document, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("config-import-panel")).toBeNull());
-    expect(document.activeElement).toBe(importButton);
-    confirmSpy.mockRestore();
+    expect((screen.getByTestId("config-import-textarea") as HTMLTextAreaElement).value).toBe(
+      "bindPort=9993",
+    );
   });
 
   it("closes the audit panel on Escape and returns focus to the Audit history button", async () => {

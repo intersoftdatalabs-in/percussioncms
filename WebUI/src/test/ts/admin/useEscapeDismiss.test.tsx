@@ -133,6 +133,43 @@ describe("useEscapeDismiss document keydown listener lifecycle (#9605)", () => {
     expect(detailDismiss).toHaveBeenCalledTimes(1);
   });
 
+  it("stops propagation to window when the handler consumes the Escape (#9656)", () => {
+    // A handler that acted (closed a panel or opened a confirm dialog) must
+    // keep the same keydown from reaching window-level dialog Escape
+    // handlers, which would instantly cancel a just-opened dialog.
+    const onDismiss = vi.fn(() => true);
+    const onWindowKeyDown = vi.fn();
+    window.addEventListener("keydown", onWindowKeyDown);
+    const { unmount } = renderHook(() => useEscapeDismiss(true, onDismiss));
+
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onWindowKeyDown).not.toHaveBeenCalled();
+
+    unmount();
+    window.removeEventListener("keydown", onWindowKeyDown);
+  });
+
+  it("lets propagation continue to window when the handler is suspended (#9656)", () => {
+    // While a modal confirm owns Escape the panel handler declines (false),
+    // so the event still reaches the dialog's window handler to cancel it.
+    const onDismiss = vi.fn(() => false);
+    const onWindowKeyDown = vi.fn();
+    window.addEventListener("keydown", onWindowKeyDown);
+    const { unmount } = renderHook(() => useEscapeDismiss(true, onDismiss));
+
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(onWindowKeyDown).toHaveBeenCalledTimes(1);
+
+    unmount();
+    window.removeEventListener("keydown", onWindowKeyDown);
+  });
+
   it("re-attaches on the next activation after the stack emptied", () => {
     const onDismiss = vi.fn();
     const first = renderHook(() => useEscapeDismiss(true, onDismiss));

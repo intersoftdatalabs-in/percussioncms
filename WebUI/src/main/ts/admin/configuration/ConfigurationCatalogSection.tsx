@@ -142,6 +142,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // ungated detail handler would also close the detail panel (and, when dirty,
   // open the native unsaved-changes confirm behind the modal).
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  // In-app unsaved-changes confirmation (#9656): both remaining native
+  // confirm calls in WebUI/src/main/ts were the Escape dirty-state
+  // guards below; they now resolve through this shared Admin dialog
+  // (Escape/Cancel keep the edits, focus returns to the editor). Suspends
+  // panel Escape exactly like the reset confirm while open, and the pending
+  // ref makes a second Escape (or a displaced request) fail closed instead
+  // of discarding edits behind the modal.
+  const unsavedDialogs = useAdminDialogs("config-unsaved-confirm");
+  const [unsavedConfirmOpen, setUnsavedConfirmOpen] = useState(false);
+  const unsavedConfirmPendingRef = useRef(false);
   // Backup history / diff panel (#9121): snapshots of the selected key's source file.
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyEntries, setHistoryEntries] = useState<ConfigurationCatalogHistoryEntry[]>([]);
@@ -1257,7 +1267,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
       !canEdit ||
       selected.readOnly ||
       selected.modifiedFromDefault !== true ||
-      writeBusy
+      writeBusy ||
+      // #9656: never stack the reset confirm behind an open unsaved-changes
+      // confirm; the modal owns the next answer.
+      unsavedConfirmPendingRef.current
     ) {
       return;
     }
@@ -1512,53 +1525,156 @@ export const ConfigurationCatalogSection: React.FC = () => {
     selected != null &&
     (editValue !== initialEditValue(selected) || listDraft.trim() !== "");
 
-  const handleDetailEscape = useCallback(() => {
-    // #9560 round 2: the reset-confirm modal owns Escape while open.
-    if (!selected || writeBusy || resetConfirmOpen || bulkResetConfirmOpen) {
-      return;
+  // Returns false only while suspended (a modal confirm owns Escape, so the
+  // event must keep bubbling to that dialog's window handler); every acted-on
+  // Escape returns true so useEscapeDismiss stops propagation before the
+  // just-opened unsaved confirm can cancel itself (#9656).
+  const handleDetailEscape = useCallback((): boolean => {
+    // #9560 round 2 / #9656: a modal confirm (reset, bulk-reset, or
+    // unsaved-changes) owns Escape while open, so the panel handler must stay
+    // suspended.
+    if (
+      !selected ||
+      writeBusy ||
+      resetConfirmOpen ||
+      bulkResetConfirmOpen ||
+      unsavedConfirmOpen ||
+      unsavedConfirmPendingRef.current
+    ) {
+      return false;
     }
-    if (detailDirty && !window.confirm(message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM))) {
-      return;
+    if (detailDirty) {
+      // Capture before awaiting (#9656, mirroring #9560 round 3): if the
+      // inspection is replaced or closed while the confirm is open, a late
+      // "discard" answer must not close the now-current detail panel.
+      const gen = inspectionGen.current;
+      unsavedConfirmPendingRef.current = true;
+      setUnsavedConfirmOpen(true);
+      void (async () => {
+        let confirmed: boolean;
+        try {
+          confirmed = await unsavedDialogs.confirm(
+            message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM),
+          );
+        } finally {
+          unsavedConfirmPendingRef.current = false;
+          setUnsavedConfirmOpen(false);
+        }
+        if (!confirmed) {
+          return;
+        }
+        // inspectionGen bumps on every close/replace (resetHistory), so a
+        // mismatch means this answer no longer belongs to the current detail.
+        if (inspectionGen.current !== gen) {
+          return;
+        }
+        closeDetail();
+      })();
+      return true;
     }
     closeDetail();
-  }, [selected, writeBusy, resetConfirmOpen, bulkResetConfirmOpen, detailDirty, closeDetail]);
+    return true;
+  }, [
+    selected,
+    writeBusy,
+    resetConfirmOpen,
+    bulkResetConfirmOpen,
+    unsavedConfirmOpen,
+    detailDirty,
+    closeDetail,
+    unsavedDialogs.confirm,
+  ]);
 
   useEscapeDismiss(selected != null, handleDetailEscape);
 
   const importDirty = importText.trim() !== "" && !importSuccess;
 
-  const handleImportEscape = useCallback(() => {
-    // #9560 round 2: the reset-confirm modal owns Escape while open.
-    if (!importOpen || importPreviewing || importApplying || resetConfirmOpen || bulkResetConfirmOpen) {
-      return;
+  // Latest import text for the async unsaved-confirm continuation (#9656):
+  // the handler closure captures the text at Escape time, so the discard
+  // answer is only honoured when the panel still holds that exact text.
+  const importTextRef = useRef(importText);
+  importTextRef.current = importText;
+
+  const handleImportEscape = useCallback((): boolean => {
+    // #9560 round 2 / #9656: a modal confirm (reset, bulk-reset, or
+    // unsaved-changes) owns Escape while open, so the panel handler must stay
+    // suspended.
+    if (
+      !importOpen ||
+      importPreviewing ||
+      importApplying ||
+      resetConfirmOpen ||
+      bulkResetConfirmOpen ||
+      unsavedConfirmOpen ||
+      unsavedConfirmPendingRef.current
+    ) {
+      return false;
     }
-    if (importDirty && !window.confirm(message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM))) {
-      return;
+    if (importDirty) {
+      const capturedText = importText;
+      unsavedConfirmPendingRef.current = true;
+      setUnsavedConfirmOpen(true);
+      void (async () => {
+        let confirmed: boolean;
+        try {
+          confirmed = await unsavedDialogs.confirm(
+            message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM),
+          );
+        } finally {
+          unsavedConfirmPendingRef.current = false;
+          setUnsavedConfirmOpen(false);
+        }
+        if (!confirmed) {
+          return;
+        }
+        // Stale answer: the panel was closed/replaced or the text changed
+        // while the confirm was open — never discard edits the user did not
+        // confirm discarding.
+        if (importTextRef.current !== capturedText) {
+          return;
+        }
+        closeImport();
+      })();
+      return true;
     }
     closeImport();
+    return true;
   }, [
     importOpen,
     importPreviewing,
     importApplying,
     resetConfirmOpen,
     bulkResetConfirmOpen,
+    unsavedConfirmOpen,
     importDirty,
+    importText,
     closeImport,
+    unsavedDialogs.confirm,
   ]);
 
   useEscapeDismiss(importOpen, handleImportEscape);
 
-  const handleAuditEscape = useCallback(() => {
-    // #9560 round 2: the reset-confirm modal owns Escape while open.
-    if (!auditOpen || auditLoading || resetConfirmOpen || bulkResetConfirmOpen) {
-      return;
+  const handleAuditEscape = useCallback((): boolean => {
+    // #9560 round 2 / #9656: a modal confirm owns Escape while open.
+    if (
+      !auditOpen ||
+      auditLoading ||
+      resetConfirmOpen ||
+      bulkResetConfirmOpen ||
+      unsavedConfirmOpen
+    ) {
+      return false;
     }
     closeAudit();
-  }, [auditOpen, auditLoading, resetConfirmOpen, bulkResetConfirmOpen, closeAudit]);
+    return true;
+  }, [auditOpen, auditLoading, resetConfirmOpen, bulkResetConfirmOpen, unsavedConfirmOpen, closeAudit]);
 
   useEscapeDismiss(auditOpen, handleAuditEscape);
 
-  const handleBulkResetEscape = useCallback(() => {
+  // #9656 rebase union: main (#9655) added this handler after the branch
+  // base; adapt it to the boolean-consumed Escape protocol (false while a
+  // modal confirm owns Escape, true when acted on).
+  const handleBulkResetEscape = useCallback((): boolean => {
     if (
       !bulkResetOpen ||
       bulkResetLoading ||
@@ -1566,9 +1682,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
       resetConfirmOpen ||
       bulkResetConfirmOpen
     ) {
-      return;
+      return false;
     }
     closeBulkReset();
+    return true;
   }, [
     bulkResetOpen,
     bulkResetLoading,
@@ -1624,6 +1741,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         </p>
         {dialogs.element}
         {bulkResetDialogs.element}
+        {unsavedDialogs.element}
       </div>
     );
   }
@@ -1661,6 +1779,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       )}
       {dialogs.element}
       {bulkResetDialogs.element}
+      {unsavedDialogs.element}
 
       {pendingRestartKeys.length > 0 && (
         <p
