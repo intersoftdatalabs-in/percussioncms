@@ -102,7 +102,7 @@ public class PSAssemblyAuthMessagesTmxParityTest {
         segsByTuid.keySet().stream().filter(t -> t.startsWith(ASSEMBLY_PREFIX)).count();
     long authCount = segsByTuid.keySet().stream().filter(t -> t.startsWith(AUTH_PREFIX)).count();
     assertEquals(
-        230,
+        235,
         assemblyCount,
         "perc.ui.assembly* TU count changed (#8833/#9017/#9048/#9197/#9244 scope; 187 -> 194"
             + " with #9197 widget-asset binary keys, 196 with #9244 viewport undo/redo keys,"
@@ -110,7 +110,9 @@ public class PSAssemblyAuthMessagesTmxParityTest {
             + " validation keys, 208 with #9577 review-revert-unavailable key, 213 with #9571"
             + " rich-text managed browse keys, 224 with #9686 page-template switch keys"
             + " (11 perc.ui.assembly@ TUs landed on main after the 213 pin), 230 with #9664"
-            + " Assembly Compare draft-vs-published preset and badge keys)");
+            + " Assembly Compare draft-vs-published preset and badge keys, 232 with #9711"
+            + " page-region Column span keys, 235 with #9710 Assembly Compare inline"
+            + " diff toggle keys)");
     assertEquals(
         81,
         authCount,

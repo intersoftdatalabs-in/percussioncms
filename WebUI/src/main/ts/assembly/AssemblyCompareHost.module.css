@@ -119,12 +119,60 @@
   padding: 12px 16px;
 }
 
+.fieldsToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
 .checkbox {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 10px;
   font-size: 0.85rem;
+}
+
+.valueMode {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.valueModeBtn {
+  background: transparent;
+  color: #cfe4f2;
+  border: 1px solid #2b5d7d;
+  border-radius: 999px;
+  padding: 3px 10px;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.valueModeBtn[aria-checked="true"] {
+  background: #1d6fa5;
+  border-color: #2b82bd;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.valueModeBtn:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+}
+
+.tokenAdded {
+  background: #14532d;
+  color: #dcfce7;
+  text-decoration: none;
+  border-radius: 2px;
+}
+
+.tokenRemoved {
+  background: #5b1a1a;
+  color: #fee2e2;
+  text-decoration: line-through;
+  border-radius: 2px;
 }
 
 .table {
@@ -236,25 +284,104 @@
 
 .rendered {
   flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  min-height: 0;
+}
+
+/* Rendered-tab responsive viewport bar (#9710): shared preset widths size
+ * both compare iframes identically; each column scrolls horizontally when
+ * the resolved frame is wider than the column. */
+.viewportBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 10px;
+  border: 1px solid #24415a;
+  border-radius: 6px;
+  background: #11253a;
+  font-size: 0.8rem;
+}
+
+.viewportLabel {
+  font-weight: 700;
+  color: #cfe4f2;
+}
+
+.viewportBtn {
+  padding: 3px 10px;
+  border: 1px solid #2b5d7d;
+  border-radius: 999px;
+  background: transparent;
+  color: #e2e8f0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.viewportBtn[aria-checked="true"] {
+  border-color: #93c5fd;
+  background: #1e3a5f;
+  font-weight: 600;
+}
+
+.viewportBtn:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 1px;
+}
+
+.viewportCustom {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.viewportCustomInput {
+  width: 6rem;
+  padding: 3px 6px;
+  border: 1px solid #2b5d7d;
+  border-radius: 4px;
+  background: #0b2239;
+  color: #e2e8f0;
+  font: inherit;
+}
+
+.viewportInvalid {
+  color: #fecaca;
+}
+
+.renderedFrames {
+  flex: 1 1 auto;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  padding: 12px 16px;
   min-height: 0;
 }
 
 .frameColumn {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
 }
 
-.previewFrame {
+.frameScroll {
   flex: 1 1 auto;
-  width: 100%;
-  min-height: 320px;
+  overflow: auto;
+  min-height: 0;
+  background: #ffffff;
   border: 1px solid #24415a;
   border-radius: 4px;
+}
+
+.previewFrame {
+  display: block;
+  flex: 0 0 auto;
+  min-height: 320px;
+  border: 0;
   background: #ffffff;
 }
 

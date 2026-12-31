@@ -176,6 +176,16 @@ export const ASSEMBLY_MSG = {
     "perc.ui.assembly@Draft and published are the same revision.",
   COMPARE_PRESET_PUBLISHED_UNAVAILABLE:
     "perc.ui.assembly@The published revision is not in the revision history.",
+  /**
+   * Inline token diff / raw toggle on the Fields tab (#9710, parent #8960).
+   * The Rendered-tab viewport switcher reuses the cataloged design keys
+   * ({@code perc.ui.design.modern@Preview viewport}, Desktop/Tablet/Mobile/
+   * Custom, Custom width), so this slice adds only the three value-mode
+   * strings below with full 21-locale TMX segments.
+   */
+  COMPARE_VALUE_MODE: "perc.ui.assembly@Field value display",
+  COMPARE_VALUE_DIFF: "perc.ui.assembly@Diff",
+  COMPARE_VALUE_RAW: "perc.ui.assembly@Raw",
   MODE_TABS_LABEL: "perc.ui.assembly@Page editor mode",
   MODE_CONTENT: "perc.ui.assembly@Content",
   MODE_LAYOUT: "perc.ui.assembly@Layout",

@@ -799,6 +799,23 @@ Explorer **Compare** action opens it directly. The view has three tabs:
 | **Slots** | Slot contents per revision: **Added**, **Removed**, **Moved**, **Template changed**, **Unchanged** snippet ids |
 | **Rendered** | The assembler render of each revision side by side |
 
+On the **Fields** tab, changed values default to an inline token diff:
+tokens removed from revision 1 are struck through and tokens added in
+revision 2 are highlighted, while surrounding text is left untouched.
+The **Diff** / **Raw** toggle switches the same cells back to plain
+strings; the diff renders field values as inert text, so HTML or script
+markup in a value is never interpreted as markup. Unchanged rows always
+show raw text.
+
+On the **Rendered** tab, the **Preview viewport** switcher applies a
+responsive preset to both revision previews at once — **Desktop**
+(1280×800), **Tablet** (768×1024), **Mobile** (375×812), or **Custom**
+with an explicit width (320–3840 px) — so `@media` queries in the
+assembled page evaluate at the same size on both sides. Each pane
+scrolls horizontally when the chosen preview is wider than its column;
+an invalid custom width keeps the last valid size and shows the
+cataloged width-range notice.
+
 Revision pickers list revisions newest first, **Swap revisions**
 exchanges the sides, and the template picker chooses which template
 renders the pair. **Compare draft vs. published** selects the current
