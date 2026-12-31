@@ -875,6 +875,15 @@ export const EXPLORER_MSG = {
   SEARCH_PAGE: "perc.ui.explorer@Page {page}",
   SEARCH_PAGE_OF_TOTAL: "perc.ui.explorer@Page {page} of {total}",
   SEARCH_PAGE_TOTAL: "perc.ui.explorer@{count} result(s)",
+  // Result sort + page-size controls (#9713 / parent #4530). Shared by
+  // Search Results and View Results; changing any of them resets to page 1
+  // and re-issues the last request with the new criteria.
+  SORT_BY: "perc.ui.explorer@Sort by",
+  SORT_DIRECTION: "perc.ui.explorer@Sort direction",
+  SORT_DEFAULT: "perc.ui.explorer@Default order",
+  SORT_ASCENDING: "perc.ui.explorer@Ascending",
+  SORT_DESCENDING: "perc.ui.explorer@Descending",
+  PAGE_SIZE: "perc.ui.explorer@Page size",
   // Advanced criteria fieldset (#8112). Drafts stay local until Submit; a
   // typed folder scope overrides the host folder, a blank scope falls back
   // to it, and blank rows are omitted from the POST searchFields map.

@@ -444,7 +444,9 @@ test.describe("Explorer Views Playwright + a11y (#3117 / #3110)", () => {
     // Checkbox multi-select syncs with shell selection state and
     // announces the count in the polite live region.
     const checkbox = page
-      .locator('[data-testid^="explorer-view-select-"]')
+      .locator(
+        'input[data-testid^="explorer-view-select-"]:not([data-testid="explorer-view-select-all"])',
+      )
       .first();
     await expect(checkbox).toBeVisible();
     await checkbox.check();

@@ -244,6 +244,23 @@ export function SelectableResultRows(
   const multiSelectEnabled = onToggleSelectItem != null;
   const checkedKeys = selectedItemIds ?? new Set<string>();
   const selectedCount = multiSelectEnabled ? checkedKeys.size : 0;
+  const rowItems = rows.map((r) => viewSearchResultToPathItem(r));
+  const visibleKeys = rowItems
+    .map((item) => explorerMultiSelectKey(item))
+    .filter((key): key is string => key != null);
+  const checkedVisibleCount = visibleKeys.filter((key) =>
+    checkedKeys.has(key),
+  ).length;
+  const allVisibleChecked =
+    multiSelectEnabled &&
+    visibleKeys.length > 0 &&
+    checkedVisibleCount === visibleKeys.length;
+  const someVisibleChecked = multiSelectEnabled && checkedVisibleCount > 0;
+  const selectAllLabel = message(
+    allVisibleChecked
+      ? EXPLORER_MSG.SELECT_ALL_CLEAR_LABEL
+      : EXPLORER_MSG.SELECT_ALL_LABEL,
+  );
 
   function focusRow(index: number): void {
     const total = rows.length;
@@ -260,6 +277,44 @@ export function SelectableResultRows(
 
   return (
     <>
+      {multiSelectEnabled ? (
+        <div
+          data-testid={`${selectTestIdPrefix}all-toolbar`}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "4px 12px 0",
+          }}
+        >
+          <input
+            type="checkbox"
+            data-testid={`${selectTestIdPrefix}all`}
+            aria-label={selectAllLabel}
+            title={selectAllLabel}
+            checked={allVisibleChecked}
+            ref={(el) => {
+              if (el) {
+                el.indeterminate = someVisibleChecked && !allVisibleChecked;
+              }
+            }}
+            disabled={visibleKeys.length === 0 || !onToggleSelectItem}
+            onChange={(e) => {
+              const next = e.currentTarget.checked;
+              rows.forEach((_r, idx) => {
+                const item = rowItems[idx]!;
+                const key = explorerMultiSelectKey(item);
+                if (key == null) return;
+                const isOn = checkedKeys.has(key);
+                if (isOn !== next) onToggleSelectItem?.(item, next);
+              });
+            }}
+          />
+          <span style={{ fontSize: 13, color: "#595959" }}>
+            {selectAllLabel}
+          </span>
+        </div>
+      ) : null}
       <ul
         ref={listRef}
         tabIndex={-1}
@@ -268,7 +323,7 @@ export function SelectableResultRows(
         aria-label={label}
       >
         {rows.map((r, idx) => {
-          const item = viewSearchResultToPathItem(r);
+          const item = rowItems[idx]!;
           const key = explorerMultiSelectKey(item);
           const isActive =
             selectedItemId != null &&

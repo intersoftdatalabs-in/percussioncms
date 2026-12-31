@@ -28,10 +28,21 @@ import {
   ResultCsvExportButton,
   SelectableResultRows,
 } from "./viewSearchResultRows";
+import {
+  normalizeResultPageSize,
+  normalizeResultSortColumn,
+  normalizeResultSortDirection,
+  ResultSortControls,
+  type ResultSortDirection,
+  type ResultSortState,
+} from "./resultSortControls";
 import { listStyle } from "./styles";
 
 /** Page size sent as execute {@code maxResults} (#4930). */
 export const VIEW_RESULTS_PAGE_SIZE = 50;
+
+/** Default sort direction offered before a column is selected (#9713). */
+export const VIEW_RESULTS_DEFAULT_SORT_ORDER: ResultSortDirection = "asc";
 
 export type ViewRunStatus =
   | { kind: "loading"; label: string }
@@ -49,6 +60,12 @@ export type ViewRunStatus =
       httpStatus?: number;
       /** Page that stayed visible when a later execute failed. */
       startIndex?: number;
+      /**
+       * 1-based startIndex of the request that failed. Retry re-issues this
+       * offset so a failed sort/page-size reset still retries page 1 with
+       * the new criteria instead of skipping its first page (#9713).
+       */
+      retryStartIndex?: number;
       retained?: ViewExecuteResult;
     };
 
@@ -74,6 +91,22 @@ export interface ViewResultsPanelProps {
     clientX: number,
     clientY: number,
   ) => void;
+  /** Active server sort column (blank keeps natural order) (#9713). */
+  sortColumn?: string;
+  /** Active sort direction (#9713). */
+  sortOrder?: string;
+  /** Active page size sent as execute {@code maxResults} (#9713). */
+  pageSize?: number;
+  /**
+   * Sort change callback; the host resets to page 1 and re-issues the
+   * last view execute with the new sort (#9713).
+   */
+  onSortChange?: (next: ResultSortState) => void;
+  /**
+   * Page-size change callback; the host resets to page 1 and re-issues
+   * the last view execute with the new {@code maxResults} (#9713).
+   */
+  onPageSizeChange?: (pageSize: number) => void;
 }
 
 export function viewResultsStartIndex(
@@ -143,6 +176,11 @@ export function ViewResultsPanel({
   onSelectItem,
   onToggleSelectItem,
   onItemContextMenu,
+  sortColumn,
+  sortOrder,
+  pageSize,
+  onSortChange,
+  onPageSizeChange,
 }: ViewResultsPanelProps): React.ReactElement {
   const shown =
     status.kind === "ready"
@@ -153,6 +191,12 @@ export function ViewResultsPanel({
   const startIndex = viewResultsStartIndex(status, shown);
   const exportRows = shown ? toViewResultRows(shown) : [];
   const exportDisabled = status.kind === "loading" || exportRows.length === 0;
+  const activeSortColumn = normalizeResultSortColumn(sortColumn);
+  const activeSortOrder = normalizeResultSortDirection(sortOrder);
+  const activePageSize = normalizeResultPageSize(
+    pageSize,
+    VIEW_RESULTS_PAGE_SIZE,
+  );
   return (
     <section
       style={listStyle}
@@ -172,6 +216,23 @@ export function ViewResultsPanel({
       >
         {status.label}
       </header>
+      <ResultSortControls
+        testIdPrefix="explorer-view-results"
+        sortColumn={activeSortColumn}
+        sortOrder={activeSortOrder}
+        pageSize={activePageSize}
+        disabled={status.kind === "loading"}
+        onSortColumnChange={(nextColumn) =>
+          onSortChange?.({ sortColumn: nextColumn, sortOrder: activeSortOrder })
+        }
+        onSortOrderChange={(nextOrder) =>
+          onSortChange?.({
+            sortColumn: activeSortColumn,
+            sortOrder: nextOrder,
+          })
+        }
+        onPageSizeChange={(nextSize) => onPageSizeChange?.(nextSize)}
+      />
       <ResultCsvExportButton
         rows={exportRows}
         disabled={exportDisabled}
@@ -196,6 +257,8 @@ export function ViewResultsPanel({
         <ViewResultsPager
           startIndex={startIndex}
           results={shown}
+          pageSize={activePageSize}
+          pagingDisabled={status.kind === "error"}
           onNextPage={onNextPage}
           onPreviousPage={onPreviousPage}
         />
@@ -204,6 +267,7 @@ export function ViewResultsPanel({
         <ViewResultsPager
           startIndex={startIndex}
           results={status.results}
+          pageSize={activePageSize}
           onNextPage={onNextPage}
           onPreviousPage={onPreviousPage}
         />
@@ -215,6 +279,13 @@ export function ViewResultsPanel({
 function ViewResultsPager(props: {
   startIndex: number;
   results: ViewExecuteResult;
+  pageSize: number;
+  /**
+   * True while an error is showing retained rows: paging stays disabled
+   * until Retry succeeds so a failed sort / page-size reset cannot be
+   * mixed with the retained page's offset (#9713).
+   */
+  pagingDisabled?: boolean;
   onNextPage?: () => void;
   onPreviousPage?: () => void;
 }): React.ReactElement | null {
@@ -222,7 +293,7 @@ function ViewResultsPager(props: {
     props.onPreviousPage != null && viewResultsHasPreviousPage(props.startIndex);
   const showNext =
     props.onNextPage != null &&
-    viewResultsHasNextPage(props.startIndex, props.results);
+    viewResultsHasNextPage(props.startIndex, props.results, props.pageSize);
   if (!showPrev && !showNext) {
     return null;
   }
@@ -236,6 +307,7 @@ function ViewResultsPager(props: {
         <button
           type="button"
           data-testid="explorer-view-results-previous"
+          disabled={props.pagingDisabled}
           onClick={() => props.onPreviousPage?.()}
         >
           {message(EXPLORER_MSG.VIEWS_PAGE_PREVIOUS)}
@@ -245,6 +317,7 @@ function ViewResultsPager(props: {
         <button
           type="button"
           data-testid="explorer-view-results-next"
+          disabled={props.pagingDisabled}
           onClick={() => props.onNextPage?.()}
         >
           {message(EXPLORER_MSG.VIEWS_PAGE_NEXT)}

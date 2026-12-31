@@ -80,6 +80,14 @@ import {
   ResultCsvExportButton,
   SelectableResultRows,
 } from "./viewSearchResultRows";
+import {
+  normalizeResultPageSize,
+  normalizeResultSortColumn,
+  normalizeResultSortDirection,
+  ResultSortControls,
+  type ResultSortDirection,
+  type ResultSortState,
+} from "./resultSortControls";
 import { toRepositorySearchFolderPath } from "./folderPath";
 import { searchQueryContainsNul } from "./searchQuery";
 
@@ -1227,17 +1235,28 @@ export function buildSearchCriteria(
   adv: SearchAdvancedCriteria,
   initialCriteria: PSSearchCriteria,
   pageSize: number,
+  sort?: ResultSortState,
 ): PSSearchCriteria {
   const folderDraft = adv.folderScope.trim();
   const searchFields = {
     ...initialCriteria.searchFields,
     ...buildAdvancedSearchFields(adv),
   };
+  const sortColumn =
+    sort !== undefined
+      ? normalizeResultSortColumn(sort.sortColumn)
+      : normalizeResultSortColumn(initialCriteria.sortColumn);
+  const sortOrder =
+    sort !== undefined
+      ? normalizeResultSortDirection(sort.sortOrder)
+      : normalizeResultSortDirection(initialCriteria.sortOrder);
   return {
     ...initialCriteria,
     query,
     startIndex,
     maxResults: pageSize,
+    sortColumn: sortColumn || undefined,
+    sortOrder: sortColumn ? sortOrder : undefined,
     folderPath: toRepositorySearchFolderPath(
       folderDraft ? folderDraft : initialCriteria.folderPath,
     ),
@@ -1579,17 +1598,26 @@ export function useSaveSearchAsDialog(opts: {
   };
 }
 
+/** Per-request sort / page-size overrides for result-control reruns (#9713). */
+export interface SearchResultOverrides {
+  sortColumn?: string;
+  sortOrder?: ResultSortDirection;
+  pageSize?: number;
+}
+
 /** Free-text + saved-search execution (extracted from {@link SearchPanel}). */
 export interface SearchExecutionApi {
   runSearch: (
     query: string,
     startIndex?: number,
     adv?: SearchAdvancedCriteria,
+    overrides?: SearchResultOverrides,
   ) => Promise<void>;
   runSavedSearch: (
     idOrName: string,
     label: string,
     startIndex?: number,
+    overrides?: SearchResultOverrides,
   ) => Promise<void>;
 }
 
@@ -1607,6 +1635,8 @@ export function useSearchExecution(opts: {
   ) => Promise<PSSearchResults | SearchExecuteResult>;
   initialCriteria: PSSearchCriteria;
   pageSize: number;
+  sortColumn: string;
+  sortOrder: ResultSortDirection;
   advanced: SearchAdvancedCriteria;
   setLastRun: React.Dispatch<React.SetStateAction<LastRun | null>>;
   setStatus: React.Dispatch<React.SetStateAction<Status>>;
@@ -1619,6 +1649,8 @@ export function useSearchExecution(opts: {
     executeSavedSearch,
     initialCriteria,
     pageSize,
+    sortColumn,
+    sortOrder,
     advanced,
     setLastRun,
     setStatus,
@@ -1631,6 +1663,7 @@ export function useSearchExecution(opts: {
     query: string,
     startIndex = 1,
     adv: SearchAdvancedCriteria = advanced,
+    overrides?: SearchResultOverrides,
   ): Promise<void> {
     // U+0000 stays in the panel and is not POSTed (#5575).
     if (searchQueryContainsNul(query)) {
@@ -1647,6 +1680,14 @@ export function useSearchExecution(opts: {
       return;
     }
     const page = normalizeSearchStartIndex(startIndex);
+    const effPageSize = normalizeResultPageSize(overrides?.pageSize, pageSize);
+    const effSort: ResultSortState = {
+      sortColumn:
+        overrides?.sortColumn !== undefined
+          ? normalizeResultSortColumn(overrides.sortColumn)
+          : sortColumn,
+      sortOrder: overrides?.sortOrder ?? sortOrder,
+    };
     setLastRun({ mode: "query", query: trimmed, startIndex: page, advanced: adv });
     setStatus({ kind: "loading", query: trimmed });
     const outcome = await executeFreeTextTransport({
@@ -1655,7 +1696,8 @@ export function useSearchExecution(opts: {
         page,
         adv,
         initialCriteria,
-        pageSize,
+        effPageSize,
+        effSort,
       ),
       search,
     });
@@ -1684,6 +1726,7 @@ export function useSearchExecution(opts: {
     idOrName: string,
     label: string,
     startIndex = 1,
+    overrides?: SearchResultOverrides,
   ): Promise<void> {
     const key = idOrName.trim();
     if (!key) {
@@ -1691,21 +1734,30 @@ export function useSearchExecution(opts: {
     }
     const display = (label || key).trim();
     const page = normalizeSearchStartIndex(startIndex);
+    const effPageSize = normalizeResultPageSize(overrides?.pageSize, pageSize);
+    const effSortColumn =
+      overrides?.sortColumn !== undefined
+        ? normalizeResultSortColumn(overrides.sortColumn)
+        : sortColumn;
+    const effSortOrder = overrides?.sortOrder ?? sortOrder;
     setLastRun({ mode: "saved", idOrName: key, label: display, startIndex: page });
     focusResultsPendingRef.current = true;
     // A fresh execute leaves the save dialog behind (its confirm only
     // applies to ad-hoc runs).
     resetSaveForExecute();
     setStatus({ kind: "loading", query: display });
+    const request: SearchExecuteRequest = {
+      folderPath: toRepositorySearchFolderPath(initialCriteria.folderPath),
+      startIndex: page,
+      maxResults: effPageSize,
+    };
+    if (effSortColumn) {
+      request.sortColumn = effSortColumn;
+      request.sortOrder = effSortOrder;
+    }
     const outcome = await executeSavedTransport({
       idOrName: key,
-      request: {
-        folderPath: toRepositorySearchFolderPath(initialCriteria.folderPath),
-        startIndex: page,
-        maxResults: pageSize,
-        sortColumn: initialCriteria.sortColumn,
-        sortOrder: initialCriteria.sortOrder,
-      },
+      request,
       executeSavedSearch,
     });
     if (!outcome.ok) {
@@ -2003,7 +2055,17 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     ...EMPTY_ADVANCED_CRITERIA,
   });
   /** Page size pinned by the host ({@code maxResults}) or the default. */
-  const pageSize = searchPageSize(initialCriteria.maxResults);
+  const [pageSize, setPageSize] = useState<number>(() =>
+    searchPageSize(initialCriteria.maxResults),
+  );
+  /** Active sort column; blank keeps the server's natural order (#9713). */
+  const [sortColumn, setSortColumn] = useState<string>(() =>
+    normalizeResultSortColumn(initialCriteria.sortColumn),
+  );
+  /** Active sort direction (#9713). */
+  const [sortOrder, setSortOrder] = useState<ResultSortDirection>(() =>
+    normalizeResultSortDirection(initialCriteria.sortOrder),
+  );
   const resultsRef = useRef<HTMLUListElement>(null);
   /** Last successful result set so a failed execute keeps prior rows (#6420). */
   const lastResultsRef = useRef<PSSearchResults | null>(null);
@@ -2064,6 +2126,8 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     executeSavedSearch,
     initialCriteria,
     pageSize,
+    sortColumn,
+    sortOrder,
     advanced,
     setLastRun,
     setStatus,
@@ -2081,6 +2145,49 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     runSearch: execution.runSearch,
     runSavedSearch: execution.runSavedSearch,
   });
+
+  /**
+   * Apply a sort / page-size change (#9713): store the new criteria and,
+   * when a run is already on screen, re-issue it from page 1 preserving
+   * the executed query / saved search and its filter drafts.
+   */
+  function applyResultControls(
+    nextSortColumn: string,
+    nextSortOrder: ResultSortDirection,
+    nextPageSize: number,
+  ): void {
+    const column = normalizeResultSortColumn(nextSortColumn);
+    const order = normalizeResultSortDirection(nextSortOrder);
+    const size = normalizeResultPageSize(
+      nextPageSize,
+      SEARCH_PAGE_SIZE_DEFAULT,
+    );
+    setSortColumn(column);
+    setSortOrder(order);
+    setPageSize(size);
+    if (lastRun == null || status.kind === "loading") {
+      return;
+    }
+    const overrides = { sortColumn: column, sortOrder: order, pageSize: size };
+    if (lastRun.mode === "saved") {
+      void execution.runSavedSearch(
+        lastRun.idOrName,
+        lastRun.label,
+        1,
+        overrides,
+      );
+      return;
+    }
+    void execution.runSearch(lastRun.query, 1, lastRun.advanced, overrides);
+  }
+
+  function handleSortChange(next: ResultSortState): void {
+    applyResultControls(next.sortColumn, next.sortOrder, pageSize);
+  }
+
+  function handlePageSizeChange(nextPageSize: number): void {
+    applyResultControls(sortColumn, sortOrder, nextPageSize);
+  }
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>): void {
     e.preventDefault();
@@ -2200,6 +2307,28 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
         onRun={handleRunSaved}
         onOpenInViews={onOpenInViews ? handleOpenInViews : undefined}
         onRetryCatalog={catalogApi.reloadCatalog}
+      />
+
+      <ResultSortControls
+        testIdPrefix="search-panel"
+        sortColumn={sortColumn}
+        sortOrder={sortOrder}
+        pageSize={pageSize}
+        disabled={status.kind === "loading"}
+        onSortColumnChange={(nextColumn) =>
+          handleSortChange({ sortColumn: nextColumn, sortOrder })
+        }
+        onSortOrderChange={(nextOrder) =>
+          handleSortChange({ sortColumn, sortOrder: nextOrder })
+        }
+        onPageSizeChange={handlePageSizeChange}
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 12,
+          marginTop: 8,
+        }}
       />
 
       <SearchStatusView

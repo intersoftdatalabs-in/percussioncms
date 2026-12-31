@@ -1422,6 +1422,16 @@ fails to load, the rows you were already looking at stay on screen and the error
 above them (Retry retries that same page). A failure on the first load, before any page
 succeeded, shows only the error.
 
+Above the loaded view results, **Sort by** orders the whole result set by **Title**
+(`sys_title`) or **Type** (`sys_contenttypename`), **Sort direction** switches
+**Ascending** / **Descending**, and **Page size** selects **25**, **50**, or **100**
+rows per page (default **50**). **Default order** keeps the view's natural result
+order and sends no sort parameters. Changing any of the three resets to page 1 and
+re-issues the view execute (`startIndex` 1, `maxResults` set to the chosen page size,
+`sortColumn` / `sortOrder` when a sort column is chosen). While the view is loading the
+selects stay visible but disabled; a failure on a sort or page-size re-issue keeps the
+rows you were already looking at with the error above them.
+
 **Export CSV** above the loaded view results downloads the rows on screen as a CSV
 file (built in the browser; no extra server request). The file has **Title**, **Name**,
 **Type**, and **Folder** columns, quotes fields with commas, quotes, or line breaks per
@@ -1434,7 +1444,11 @@ disabled while the view is loading and when the view returns no rows; the filena
 
 View result rows are actionable, like folder-list rows. Clicking a row selects it
 (the row is marked current for assistive technology); each row also has a
-**Select item** checkbox for multi-select. Checked rows feed the same shell
+**Select item** checkbox for multi-select. A **Select all items on this page**
+checkbox above the rows checks every visible view result in one click — when every
+visible row is already checked it becomes **Clear all items on this page** and clears
+the visible selection, and a partial selection shows the mixed (indeterminate) state,
+matching the folder detail list. Checked rows feed the same shell
 selection the folder list uses: the Explorer menu bar shows the selected count
 (for example "1 item selected"), the **Server actions** toolbar runs against the
 selected rows, and **right-click** (or keyboard **Shift+F10** / the context-menu
@@ -1550,6 +1564,15 @@ When the panel is open you can:
    the new row and reloads the picker so it runs from the list; HTTP **400**,
    **403**, or **409** stays on the dialog and nothing is lost.
 
+Result sort and page-size controls sit above the rows: **Sort by** (**Title** /
+**Type**, or **Default order** for the natural result order), **Sort direction**
+(**Ascending** / **Descending**), and **Page size** (**25** / **50** / **100**, default
+**25**). Changing any of them resets to page 1 and re-issues the current free-text
+query (with its structured filters) or saved search with the new criteria; clearing
+**Sort by** to **Default order** drops the sort parameters again. While a search is
+loading the selects stay visible but disabled; a failure on a sort or page-size
+re-issue keeps the rows you were already looking at with the error above them.
+
 **Export CSV** above loaded search results downloads the rows on screen as a CSV file
 (built in the browser; no extra server request). Like the detail-list and view-results
 exports, the file has **Title**, **Name**, **Type**, and **Folder** columns, RFC 4180
@@ -1566,7 +1589,11 @@ tree/list can show the destination.
 
 Search result rows are actionable, like folder-list and view rows. Clicking a
 row selects it (the row is marked current for assistive technology); each row
-also has a **Select item** checkbox for multi-select. Checked rows feed the
+also has a **Select item** checkbox for multi-select. A **Select all items on
+this page** checkbox above the rows checks every visible search result in one
+click — when every visible row is already checked it becomes **Clear all items
+on this page** and clears the visible selection, and a partial selection shows
+the mixed (indeterminate) state, matching the folder detail list. Checked rows feed the
 same shell selection the folder list uses: the Explorer menu bar shows the
 selected count, the **Server actions** toolbar runs against the selected rows,
 and **right-click** (or keyboard **Shift+F10** / the context-menu key on a
