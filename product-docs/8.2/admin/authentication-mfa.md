@@ -1822,7 +1822,9 @@ section in the user detail). Sessions are registered in the shared SSO state sto
 (`PSX_SSO_SESSION_REGISTRATION`) when an OIDC or SAML sign-in completes, on whichever cluster
 node authenticated the user, and removed when the owning HTTP session ends.
 
-Endpoints (all require the **Admin** role; `403` otherwise):
+Endpoints (all require the **Admin** role; the resource answers `403` otherwise — non-Admin REST
+callers may also be rejected earlier by the platform REST auth filter with a `404` default-error
+page before the resource runs):
 
 | Method | Endpoint | Purpose |
 |---|---|---|
