@@ -188,6 +188,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
   const [policyDraftError, setPolicyDraftError] = useState<string | null>(null);
   const [confirmPolicySave, setConfirmPolicySave] = useState<boolean>(false);
   const [policyBusy, setPolicyBusy] = useState<boolean>(false);
+  const [policyLoading, setPolicyLoading] = useState<boolean>(false);
   const [policyStatus, setPolicyStatus] = useState<string | null>(null);
   const [policyError, setPolicyError] = useState<string | null>(null);
   // Monotonic generation token so an overlapping inspect's policy response can
@@ -365,6 +366,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     setConfirmPolicySave(false);
     setPolicyStatus(null);
     setPolicyError(null);
+    setPolicyLoading(true);
     const seq = ++inspectSeq.current;
     try {
       const data = await fetchAdminUserFactors(cleanTarget);
@@ -389,6 +391,10 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
         }
         setPolicy(null);
         setPolicyError(formatApiError(policyErr, message(ADMIN_MSG.ERROR_GENERIC)));
+      } finally {
+        if (seq === inspectSeq.current) {
+          setPolicyLoading(false);
+        }
       }
       try {
         const links = await fetchAdminUserSsoLinks(data.userName);
@@ -420,6 +426,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     } finally {
       if (seq === inspectSeq.current) {
         setFactorsLoading(false);
+        setPolicyLoading(false);
       }
     }
   }, []);
@@ -624,7 +631,9 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
         setPolicyError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
       }
     } finally {
-      setPolicyBusy(false);
+      if (seq === inspectSeq.current) {
+        setPolicyBusy(false);
+      }
     }
   };
 
@@ -1188,6 +1197,12 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                   {factors.recoveryCodesRemaining}
                 </p>
 
+                {policyLoading && (
+                  <p data-testid="auth-policy-loading" style={{ color: "#64748b", fontSize: 13 }}>
+                    {message(ADMIN_MSG.LOADING)}
+                  </p>
+                )}
+
                 {policyError && (
                   <div
                     role="alert"
@@ -1206,12 +1221,20 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                     <p style={{ margin: "0 0 8px", color: "#64748b", fontSize: 13 }}>
                       {message(ADMIN_MSG.AUTH_POLICY_DESC)}
                     </p>
+                    <div data-testid="auth-policy-current" style={{ fontSize: 13 }}>
+                      <p style={{ margin: "0 0 10px", color: "#334155" }}>
+                        {message(ADMIN_MSG.AUTH_POLICY_CURRENT)}:{" "}
+                        <code>{policy.accountPolicy}</code> ·{" "}
+                        {message(ADMIN_MSG.AUTH_POLICY_COHORT_LABEL)}:{" "}
+                        <code>{policy.mfaEnforcementCohort || "—"}</code>
+                      </p>
+                    </div>
                     {policy.systemServiceUser ? (
                       <p
                         data-testid="auth-policy-system-user"
                         style={{ margin: "0 0 8px", color: "#92400e", fontSize: 13 }}
                       >
-                        {message(ADMIN_MSG.AUTH_POLICY_SYSTEM_USER)}
+                        {message(ADMIN_MSG.AUTH_POLICY_SYSTEM_READONLY)}
                       </p>
                     ) : (
                       <div data-testid="auth-policy-form">
@@ -1255,6 +1278,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                           id="auth-policy-cohort"
                           data-testid="auth-policy-cohort"
                           type="text"
+                          placeholder={message(ADMIN_MSG.AUTH_POLICY_COHORT_PLACEHOLDER)}
                           value={policyDraft.mfaEnforcementCohort}
                           disabled={policyBusy}
                           onChange={(e) => {
@@ -1292,7 +1316,9 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                                 data-testid="auth-policy-save-confirm"
                                 style={dangerButtonStyle}
                               >
-                                {message(ADMIN_MSG.AUTH_POLICY_SAVE_CONFIRM)}
+                                {policyBusy
+                                  ? message(ADMIN_MSG.AUTH_POLICY_BUSY_SAVE)
+                                  : message(ADMIN_MSG.AUTH_POLICY_SAVE_CONFIRM)}
                               </button>
                               <button
                                 type="button"

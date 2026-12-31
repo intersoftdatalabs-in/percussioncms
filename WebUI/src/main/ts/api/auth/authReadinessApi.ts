@@ -46,6 +46,9 @@ export const ADMIN_TOTP_FACTOR_ROOT = "AdminTotpFactorSummary";
 export const PASSKEY_SUMMARY_ROOT = "PasskeySummary";
 export const TRUSTED_DEVICE_SUMMARY_ROOT = "TrustedDeviceSummary";
 export const ADMIN_USER_POLICY_ROOT = "AdminUserPolicyResponse";
+/** PR #9758 alias root for the unified #9400 policy response (accepted on unwrap). */
+export const ADMIN_USER_SECURITY_POLICY_ROOT = "AdminUserSecurityPolicyResponse";
+export const ADMIN_USER_SECURITY_POLICY_REQUEST_ROOT = "AdminUserSecurityPolicyRequest";
 
 export class AuthReadinessForbiddenError extends Error {
   readonly status = 403;
@@ -653,17 +656,26 @@ export async function revokeAllAdminUserTrustedDevices(
 export function unwrapAdminUserPolicyResponse(payload: unknown): AdminUserPolicy {
   const root = asRecord(payload) ?? {};
   const wrapped = asRecord(
-    root[ADMIN_USER_POLICY_ROOT] ?? root.adminUserPolicyResponse,
+    root[ADMIN_USER_POLICY_ROOT] ??
+      root.adminUserPolicyResponse ??
+      root[ADMIN_USER_SECURITY_POLICY_ROOT] ??
+      root.adminUserSecurityPolicyResponse,
   );
   const body =
     wrapped && ("accountPolicy" in wrapped || "userName" in wrapped) ? wrapped : root;
   return {
     userName: asString(body.userName),
+    providerType: asString(body.providerType, "INTERNAL"),
     accountPolicy: asString(body.accountPolicy, "INTERACTIVE_MFA_REQUIRED"),
     mfaEnforcementCohort: asNullableString(body.mfaEnforcementCohort),
+    mfaEnrollmentState: asString(body.mfaEnrollmentState, "NONE"),
     systemServiceUser: Boolean(body.systemServiceUser),
+    updatedAt: asNullableString(body.updatedAt),
   };
 }
+
+/** PR #9758 alias for {@link unwrapAdminUserPolicyResponse}. */
+export const unwrapAdminUserSecurityPolicyResponse = unwrapAdminUserPolicyResponse;
 
 export async function fetchAdminUserPolicy(
   userName: string,
@@ -705,6 +717,10 @@ export async function updateAdminUserPolicy(
     rethrowStepUpOrForbidden(err);
   }
 }
+
+/** PR #9758 aliases for the unified #9400 policy endpoints. */
+export const fetchAdminUserSecurityPolicy = fetchAdminUserPolicy;
+export const updateAdminUserSecurityPolicy = updateAdminUserPolicy;
 
 function unwrapAdminSsoLinkArray(raw: unknown): unknown[] {
   if (Array.isArray(raw)) {

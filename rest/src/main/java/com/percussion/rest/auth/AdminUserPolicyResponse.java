@@ -24,8 +24,11 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 /**
  * Wire DTO for one user's effective per-account security policy (#9400): the {@code accountPolicy}
  * ({@code INTERACTIVE_MFA_REQUIRED}, {@code SSO_EXTERNAL_MFA}, or {@code NON_INTERACTIVE_SERVICE}),
- * the optional {@code mfaEnforcementCohort}, and whether the target is a platform-managed system
- * service account (whose policy is not Admin-editable).
+ * the optional {@code mfaEnforcementCohort}, provider/enrollment metadata, and whether the target
+ * is a platform-managed system service account (whose policy is not Admin-editable). {@code
+ * updatedAt} is an ISO-8601 UTC string (or null): the CXF Jackson provider's default mapper
+ * serializes {@code Instant} as an empty string on the live wire (#8983), so strings are
+ * mapper-proof.
  */
 @XmlRootElement(name = "AdminUserPolicyResponse")
 @JsonRootName("AdminUserPolicyResponse")
@@ -34,9 +37,14 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 public class AdminUserPolicyResponse {
 
   private String userName;
+  private String providerType;
   private String accountPolicy;
   private String mfaEnforcementCohort;
+  private String mfaEnrollmentState;
   private boolean systemServiceUser;
+
+  @Schema(description = "ISO-8601 UTC last-update timestamp, or null when never persisted")
+  private String updatedAt;
 
   public AdminUserPolicyResponse() {}
 
@@ -51,12 +59,37 @@ public class AdminUserPolicyResponse {
     this.systemServiceUser = systemServiceUser;
   }
 
+  public AdminUserPolicyResponse(
+      String userName,
+      String providerType,
+      String accountPolicy,
+      String mfaEnforcementCohort,
+      String mfaEnrollmentState,
+      boolean systemServiceUser,
+      String updatedAt) {
+    this.userName = userName;
+    this.providerType = providerType;
+    this.accountPolicy = accountPolicy;
+    this.mfaEnforcementCohort = mfaEnforcementCohort;
+    this.mfaEnrollmentState = mfaEnrollmentState;
+    this.systemServiceUser = systemServiceUser;
+    this.updatedAt = updatedAt;
+  }
+
   public String getUserName() {
     return userName;
   }
 
   public void setUserName(String userName) {
     this.userName = userName;
+  }
+
+  public String getProviderType() {
+    return providerType;
+  }
+
+  public void setProviderType(String providerType) {
+    this.providerType = providerType;
   }
 
   public String getAccountPolicy() {
@@ -75,11 +108,27 @@ public class AdminUserPolicyResponse {
     this.mfaEnforcementCohort = mfaEnforcementCohort;
   }
 
+  public String getMfaEnrollmentState() {
+    return mfaEnrollmentState;
+  }
+
+  public void setMfaEnrollmentState(String mfaEnrollmentState) {
+    this.mfaEnrollmentState = mfaEnrollmentState;
+  }
+
   public boolean isSystemServiceUser() {
     return systemServiceUser;
   }
 
   public void setSystemServiceUser(boolean systemServiceUser) {
     this.systemServiceUser = systemServiceUser;
+  }
+
+  public String getUpdatedAt() {
+    return updatedAt;
+  }
+
+  public void setUpdatedAt(String updatedAt) {
+    this.updatedAt = updatedAt;
   }
 }

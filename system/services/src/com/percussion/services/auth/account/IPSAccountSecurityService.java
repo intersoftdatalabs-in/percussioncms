@@ -52,6 +52,8 @@ public interface IPSAccountSecurityService {
   /**
    * Reads the per-user account security policy for Admin management (#9400). Returns effective
    * defaults for users without a persisted {@code PSX_ACCOUNT_SECURITY} row; never creates a row.
+   * System service accounts always report the forced {@code NON_INTERACTIVE_SERVICE} policy,
+   * regardless of any stored row.
    */
   PSAccountPolicy getAccountPolicy(String userName);
 
@@ -60,12 +62,14 @@ public interface IPSAccountSecurityService {
    * mfaEnforcementCohort} (#9400).
    *
    * @param userName target account name; must not be an internal system service account
-   * @param accountPolicy strict allowlist: {@code INTERACTIVE_MFA_REQUIRED}, {@code
-   *     SSO_EXTERNAL_MFA}, or {@code NON_INTERACTIVE_SERVICE}
+   * @param accountPolicy strict allowlist (matched case-insensitively after trimming, stored
+   *     canonical): {@code INTERACTIVE_MFA_REQUIRED}, {@code SSO_EXTERNAL_MFA}, or {@code
+   *     NON_INTERACTIVE_SERVICE}
    * @param mfaEnforcementCohort optional cohort name; blank clears it, otherwise 1-64 characters of
    *     letters, digits, {@code .}, {@code _}, or {@code -}, starting with a letter or digit
    * @return the persisted effective policy
    * @throws IllegalArgumentException when the user name, policy, or cohort is invalid
+   * @throws IllegalStateException when {@code userName} is a system service account
    */
   PSAccountPolicy updateAccountPolicy(
       String userName, String accountPolicy, String mfaEnforcementCohort);
