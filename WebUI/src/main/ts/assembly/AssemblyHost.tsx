@@ -8299,6 +8299,32 @@ export function AssemblyHost({
       if (isStale()) {
         return;
       }
+      // Slot-canvas leg (Codex P2 round 4, #9661): the canvas load
+      // effect keys on content/template identity, so an unchanged
+      // numeric preview template never reloads slots after the PUT,
+      // and a changed template's effect failure would otherwise be
+      // ignored. Claim the canvas generation here (invalidating any
+      // effect-owned read) and propagate the outcome like the
+      // revision-write refresh does.
+      const liveCanvasTemplateId = numericTarget ?? templateIdRef.current;
+      if (liveCanvasTemplateId == null) {
+        refreshed = false;
+      } else {
+        const canvasRefreshed = await applyCanvasRefresh(
+          true,
+          () => !isStale(),
+          liveCanvasTemplateId,
+        );
+        if (isStale()) {
+          return;
+        }
+        if (!canvasRefreshed) {
+          refreshed = false;
+        }
+      }
+      if (isStale()) {
+        return;
+      }
       setPreviewReloadTick((tick) => tick + 1);
       setPageTemplateSwitchOpen(false);
       setPageTemplateSwitchError("");

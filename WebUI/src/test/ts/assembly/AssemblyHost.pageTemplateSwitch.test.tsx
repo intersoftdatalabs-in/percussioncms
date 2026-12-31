@@ -782,6 +782,100 @@ describe("AssemblyHost persisted page-template switching (#9661)", () => {
     });
   });
 
+  it("reloads the slot canvas after the PUT even when the preview template is unchanged (Codex P2 round 4)", async () => {
+    const loadCanvas = vi.fn().mockResolvedValue({
+      ownerId: 42,
+      templateId: 7,
+      slots: [],
+    });
+    let loadCount = 0;
+    const loadFields = vi.fn(async (id: string) => {
+      loadCount += 1;
+      return {
+        ...pageFields,
+        contentId: id,
+        fields: [
+          { name: "displaytitle", value: "Welcome" },
+          { name: "templateid", value: loadCount > 1 ? "guid-7" : "guid-old" },
+        ],
+      };
+    });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadCanvas,
+        loadFields,
+        loadPersistedPageTemplates: vi.fn().mockResolvedValue([
+          { id: "guid-old", name: "Old Page" },
+          { id: "guid-7", name: "Generic Page" },
+        ]),
+        loadPageTemplateRegionNames: vi
+          .fn()
+          .mockResolvedValue(["Header", "Main", "Sidebar"]),
+      }),
+    );
+    await awaitHost();
+    await waitFor(() => {
+      expect(loadCanvas.mock.calls.length).toBeGreaterThanOrEqual(1);
+    });
+    const canvasCallsBefore = loadCanvas.mock.calls.length;
+
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "assembly-page-template-switch-confirm",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/Page template saved/);
+    });
+    expect(loadCanvas.mock.calls.length).toBeGreaterThan(canvasCallsBefore);
+    expect(loadCanvas).toHaveBeenCalledWith(42, 7);
+  });
+
+  it("reports saved-but-unrefreshed when the post-switch canvas reload fails (Codex P2 round 4)", async () => {
+    const loadCanvas = vi.fn(async (_ownerId: number, tid: number) => {
+      if (tid === 9) {
+        throw new Error("canvas boom");
+      }
+      return { ownerId: 42, templateId: 7, slots: [] };
+    });
+    const changePersistedPageTemplate = vi.fn().mockResolvedValue(undefined);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ loadCanvas, changePersistedPageTemplate }),
+    );
+    await awaitHost();
+    await openSwitchDialog();
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-page-template-switch-warning"),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByTestId("assembly-page-template-switch-confirm"),
+    );
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/could not be refreshed/);
+    });
+    expect(changePersistedPageTemplate).toHaveBeenCalledWith("42", "9");
+  });
+
   it("drops a late switch completion after navigating to another item", async () => {
     let releaseChange: ((value: void) => void) | null = null;
     const changeGate = new Promise<void>((resolve) => {
