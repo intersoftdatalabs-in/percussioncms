@@ -130,9 +130,11 @@ public class PSAdminMessagesTmxParityTest {
    * pinned by PSAdminConfigCatalogMessagesTmxParityTest), plus 3 added by #9566
    * ({@code perc.ui.admin.authreadiness@*} readiness report download button strings, full
    * 21-locale parity), plus 6 added by #9660
-   * ({@code perc.ui.admin.scim@*} SCIM deactivated-user registry strings, full 21-locale parity).
+   * ({@code perc.ui.admin.scim@*} SCIM deactivated-user registry strings, full 21-locale parity),
+   * plus 4 added by #9703 ({@code perc.ui.admin.configcatalog@*} selective-import keys, full
+   * 21-locale parity pinned by PSAdminConfigCatalogMessagesTmxParityTest).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 572;
+  private static final int EXPECTED_TOTAL_COUNT = 576;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";

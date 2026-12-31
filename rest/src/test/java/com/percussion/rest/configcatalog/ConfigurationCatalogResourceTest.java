@@ -26,7 +26,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.MultivaluedHashMap;
+import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.UriInfo;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -945,6 +948,8 @@ public class ConfigurationCatalogResourceTest {
     assertTrue(out.getRows().isEmpty());
     assertTrue(out.getRestartRequiredKeys().isEmpty());
     assertTrue(out.getBackupFileNames().isEmpty());
+    assertEquals(0, out.getExcludedCount());
+    assertEquals(0, out.getSelectedCount());
   }
 
   @Test
@@ -1010,31 +1015,95 @@ public class ConfigurationCatalogResourceTest {
     expected.setChangedCount(1);
     expected.setRows(List.of(row));
     String text = "# sourceFile: server.properties\nbindPort=8080\n";
-    when(adaptor.importProperties(text, Boolean.TRUE)).thenReturn(expected);
+    when(adaptor.importProperties(text, Boolean.TRUE, null)).thenReturn(expected);
 
-    ConfigurationCatalogImportResult out = resource.importCatalogProperties("true", text);
+    ConfigurationCatalogImportResult out = resource.importCatalogProperties("true", null, null, text);
 
     assertEquals(Boolean.TRUE, out.getDryRun());
     assertEquals(1, out.getRows().size());
     assertEquals("8080", out.getRows().get(0).getProposedValue());
     assertTrue(out.getRestartRequiredKeys().isEmpty(), "null collections normalize to empty");
     assertTrue(out.getBackupFileNames().isEmpty(), "null collections normalize to empty");
-    verify(adaptor).importProperties(text, Boolean.TRUE);
+    assertEquals(0, out.getExcludedCount());
+    assertEquals(1, out.getSelectedCount());
+    verify(adaptor).importProperties(text, Boolean.TRUE, null);
+  }
+
+  @Test
+  public void importPropertiesFlattensSelectedKeysQueryValues() {
+    // #9703: repeated ?selectedKeys= parameters and comma-separated values flatten into one
+    // ordered list handed to the adaptor; absent parameter stays null (legacy all-or-nothing).
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setRows(List.of());
+    String text = "bindPort=8080\nresponseCloseDelay=25\n";
+    when(adaptor.importProperties(
+            text, Boolean.FALSE, List.of("bindPort", "responseCloseDelay", "requireHTTPS")))
+        .thenReturn(expected);
+
+    ConfigurationCatalogImportResult out =
+        resource.importCatalogProperties(
+            "false", List.of("bindPort", "responseCloseDelay,requireHTTPS"), null, text);
+
+    assertEquals(Boolean.FALSE, out.getDryRun());
+    verify(adaptor)
+        .importProperties(
+            text, Boolean.FALSE, List.of("bindPort", "responseCloseDelay", "requireHTTPS"));
+  }
+
+  @Test
+  public void importPropertiesAbsentSelectedKeysStaysNullDespiteEmptyListInjection() {
+    // #9703 agy review: CXF injects an EMPTY list (not null) for an absent @QueryParam
+    // collection. Presence is decided from UriInfo, so a legacy .properties apply with no
+    // ?selectedKeys= at all still reaches the adaptor as null (all-or-nothing), never as an
+    // explicit empty selection that would silently write nothing.
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setRows(List.of());
+    String text = "bindPort=8080\n";
+    UriInfo uriInfo = mock(UriInfo.class);
+    MultivaluedMap<String, String> query = new MultivaluedHashMap<>();
+    when(uriInfo.getQueryParameters()).thenReturn(query);
+    when(adaptor.importProperties(text, Boolean.FALSE, null)).thenReturn(expected);
+
+    resource.importCatalogProperties("false", List.of(), uriInfo, text);
+
+    verify(adaptor).importProperties(text, Boolean.FALSE, null);
+  }
+
+  @Test
+  public void importPropertiesPresentEmptySelectedKeysStaysExplicitSelection() {
+    // Counterpart: ?selectedKeys= present with an empty value is an explicit selection, so
+    // the adaptor receives the (blank) token list and rejects it itself (400) — it must never
+    // be widened into a legacy all-or-nothing apply.
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setRows(List.of());
+    String text = "bindPort=8080\n";
+    UriInfo uriInfo = mock(UriInfo.class);
+    MultivaluedMap<String, String> query = new MultivaluedHashMap<>();
+    query.add("selectedKeys", "");
+    when(uriInfo.getQueryParameters()).thenReturn(query);
+    when(adaptor.importProperties(text, Boolean.FALSE, List.of(""))).thenReturn(expected);
+
+    resource.importCatalogProperties("false", List.of(""), uriInfo, text);
+
+    verify(adaptor).importProperties(text, Boolean.FALSE, List.of(""));
   }
 
   @Test
   public void importPropertiesNullResultIs500() {
-    when(adaptor.importProperties("bindPort=8080\n", null)).thenReturn(null);
+    when(adaptor.importProperties("bindPort=8080\n", null, null)).thenReturn(null);
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.importCatalogProperties(null, "bindPort=8080\n"));
+            () -> resource.importCatalogProperties(null, null, null, "bindPort=8080\n"));
     assertEquals(500, ex.getResponse().getStatus());
   }
 
   @Test
   public void importPropertiesMalformedPayloadIs400() {
-    when(adaptor.importProperties("bindPort=8080\nbindPort=9092\n", Boolean.TRUE))
+    when(adaptor.importProperties("bindPort=8080\nbindPort=9092\n", Boolean.TRUE, null))
         .thenThrow(
             new IllegalArgumentException(
                 "Duplicate configuration key in import payload: 'bindPort'"));
@@ -1043,7 +1112,7 @@ public class ConfigurationCatalogResourceTest {
             WebApplicationException.class,
             () ->
                 resource.importCatalogProperties(
-                    "true", "bindPort=8080\nbindPort=9092\n"));
+                    "true", null, null, "bindPort=8080\nbindPort=9092\n"));
     assertEquals(400, ex.getResponse().getStatus());
   }
 
@@ -1051,12 +1120,12 @@ public class ConfigurationCatalogResourceTest {
   public void importPropertiesForbiddenPassesThrough403BeforeParsing() {
     // The sitemanage adaptor runs RBAC before parsing, so non-Admins get 403 even for
     // malformed properties text (never a 400 oracle).
-    when(adaptor.importProperties("not even properties", Boolean.TRUE))
+    when(adaptor.importProperties("not even properties", Boolean.TRUE, null))
         .thenThrow(new WebApplicationException("Admin role required", 403));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.importCatalogProperties("true", "not even properties"));
+            () -> resource.importCatalogProperties("true", null, null, "not even properties"));
     assertEquals(403, ex.getResponse().getStatus());
   }
 
@@ -1067,7 +1136,7 @@ public class ConfigurationCatalogResourceTest {
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.importCatalogProperties("tru", "bindPort=8080\n"));
+            () -> resource.importCatalogProperties("tru", null, null, "bindPort=8080\n"));
     assertEquals(400, ex.getResponse().getStatus());
     org.mockito.Mockito.verifyNoInteractions(adaptor);
   }
@@ -1078,7 +1147,7 @@ public class ConfigurationCatalogResourceTest {
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> unconfigured.importCatalogProperties("true", "bindPort=8080\n"));
+            () -> unconfigured.importCatalogProperties("true", null, null, "bindPort=8080\n"));
     assertEquals(503, ex.getResponse().getStatus());
   }
 

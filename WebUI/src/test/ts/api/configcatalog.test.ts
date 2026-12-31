@@ -1037,6 +1037,62 @@ describe("configcatalog api", () => {
     expect(result.rows.map((r) => r.key)).toEqual(["bindPort", "auth.mail.password"]);
   });
 
+  it("selective import sends selectedKeys (JSON body and .properties query) and parses selected flags (#9703)", async () => {
+    const selectiveResult = {
+      dryRun: false,
+      applied: true,
+      changedCount: 1,
+      unchangedCount: 0,
+      invalidCount: 1,
+      skippedCount: 0,
+      excludedCount: 1,
+      selectedCount: 1,
+      appliedCount: 1,
+      restartRequiredKeys: [],
+      backupFileNames: [],
+      rows: [
+        { key: "bindPort", status: "CHANGED", selected: true },
+        { key: "requireHTTPS", status: "INVALID", selected: false },
+      ],
+    };
+    const fetchMock = vi.fn(async () => jsonResponse(selectiveResult, 200));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const jsonResult = await importConfigurationCatalog(
+      { entries: [{ key: "bindPort", currentValue: "8080" }] },
+      false,
+      ["bindPort"],
+    );
+    const jsonBody = JSON.parse(
+      String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(jsonBody.ConfigurationCatalogImportRequest.selectedKeys).toEqual(["bindPort"]);
+    expect(jsonResult.excludedCount).toBe(1);
+    expect(jsonResult.selectedCount).toBe(1);
+    expect(jsonResult.rows[0].selected).toBe(true);
+    expect(jsonResult.rows[1].selected).toBe(false);
+
+    await importConfigurationCatalogProperties("bindPort=8080\n", false, ["bindPort"]);
+    const propertiesUrl = String(
+      (fetchMock.mock.calls[1] as unknown as [string, RequestInit])[0],
+    );
+    expect(propertiesUrl).toContain("/configcatalog/import?");
+    expect(propertiesUrl).toContain("dryRun=false");
+    expect(propertiesUrl).toContain("selectedKeys=bindPort");
+
+    // Legacy calls keep the established shapes: no selectedKeys in JSON body or query.
+    await importConfigurationCatalog({ entries: [] }, true);
+    const legacyBody = JSON.parse(
+      String((fetchMock.mock.calls[2] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(legacyBody.ConfigurationCatalogImportRequest.selectedKeys).toBeUndefined();
+    await importConfigurationCatalogProperties("bindPort=8080\n", true);
+    const legacyUrl = String(
+      (fetchMock.mock.calls[3] as unknown as [string, RequestInit])[0],
+    );
+    expect(legacyUrl).not.toContain("selectedKeys");
+  });
+
   it("importConfigurationCatalogProperties maps 400/403 and rejects blank/NUL/oversized locally (#9561)", async () => {
     vi.stubGlobal(
       "fetch",
@@ -1077,6 +1133,8 @@ describe("configcatalog api", () => {
       unchangedCount: 0,
       invalidCount: 0,
       skippedCount: 0,
+      excludedCount: 0,
+      selectedCount: 0,
       appliedCount: 0,
       restartRequiredKeys: [],
       backupFileNames: [],

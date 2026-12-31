@@ -115,6 +115,11 @@ export type ConfigurationCatalogImportRow = {
   status?: string;
   restartRequired?: boolean;
   validationError?: string;
+  /**
+   * Selective-import membership (#9703): true when the row's key was in the request's
+   * {@code selectedKeys}; absent in legacy all-or-nothing results.
+   */
+  selected?: boolean;
 };
 
 /** Bulk reset row statuses emitted by {@code POST /configcatalog/reset-bulk} (#9655). */
@@ -158,6 +163,10 @@ export type ConfigurationCatalogImportResult = {
   unchangedCount: number;
   invalidCount: number;
   skippedCount: number;
+  /** Rows excluded by a selective {@code selectedKeys} filter (#9703); 0/absent in legacy mode. */
+  excludedCount?: number;
+  /** Rows named by a selective {@code selectedKeys} filter (#9703); all rows in legacy mode. */
+  selectedCount?: number;
   appliedCount: number;
   restartRequiredKeys: string[];
   backupFileNames: string[];
@@ -914,6 +923,7 @@ function asConfigurationCatalogImportRow(
     status: textField(body.status),
     restartRequired: boolField(body.restartRequired),
     validationError: textField(body.validationError),
+    selected: boolField(body.selected),
   };
 }
 
@@ -986,6 +996,16 @@ export function asConfigurationCatalogImportResult(
     skippedCount:
       (inner && numberField(inner.skippedCount)) ??
       countStatus(CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET),
+    // Selective counts (#9703): server-reported when present; derived from row selected flags
+    // otherwise (legacy payloads without flags derive 0 excluded / all rows selected).
+    excludedCount:
+      (inner && numberField(inner.excludedCount)) ??
+      rows.filter((r) => r.selected === false).length,
+    selectedCount:
+      (inner && numberField(inner.selectedCount)) ??
+      (rows.some((r) => r.selected !== undefined)
+        ? rows.filter((r) => r.selected === true).length
+        : rows.length),
     appliedCount: (inner && numberField(inner.appliedCount)) ?? 0,
     restartRequiredKeys: inner ? stringList(inner.restartRequiredKeys) : [],
     backupFileNames: inner ? stringList(inner.backupFileNames) : [],
@@ -1116,11 +1136,13 @@ function lineHasPropertiesSeparator(line: string): boolean {
  * and oversized payloads with 400 before any write) and runs the identical diff/apply pipeline
  * as the JSON import — masked secret sentinels are skipped server-side and unknown/read-only
  * keys surface as typed rows. Blank, NUL-bearing, and oversized texts are rejected locally with
- * the same messages the server produces, before any request is sent.
+ * the same messages the server produces, before any request is sent. {@code selectedKeys}
+ * (#9703) restricts a {@code dryRun=false} apply to exactly those payload keys.
  */
 export async function importConfigurationCatalogProperties(
   text: string,
   dryRun: boolean,
+  selectedKeys?: string[],
 ): Promise<ConfigurationCatalogImportResult> {
   if (!text || !text.trim()) {
     throw new ConfigurationCatalogValidationError("Properties import payload is required");
@@ -1136,8 +1158,17 @@ export async function importConfigurationCatalogProperties(
     throw new ConfigurationCatalogValidationError("Properties import payload must not contain NUL");
   }
   try {
+    // Selective apply (#9703): repeated ?selectedKeys= parameters; absent (undefined) keeps the
+    // legacy all-or-nothing apply, a provided list restricts the apply to those keys server-side.
+    const params = new URLSearchParams();
+    params.set("dryRun", dryRun ? "true" : "false");
+    if (selectedKeys !== undefined) {
+      for (const key of selectedKeys) {
+        params.append("selectedKeys", key);
+      }
+    }
     const wire = await postText<unknown>(
-      `${PATHS.CONFIG_CATALOG}/import?dryRun=${dryRun ? "true" : "false"}`,
+      `${PATHS.CONFIG_CATALOG}/import?${params.toString()}`,
       text,
       { "Content-Type": "text/plain" },
     );
@@ -1154,15 +1185,21 @@ export async function importConfigurationCatalogProperties(
  * {@code dryRun=true} the server returns typed per-key diff/validation rows and never modifies
  * files; with {@code dryRun=false} it applies valid changes atomically (invalid payloads are 400 →
  * {@link ConfigurationCatalogValidationError}). Masked secret sentinels are skipped server-side.
+ * {@code selectedKeys} (#9703), when provided, restricts a {@code dryRun=false} apply to exactly
+ * those keys: unselected invalid/unknown rows no longer block it, and the server validates
+ * cross-key rules against the combined post-import state. Absent keeps the legacy
+ * all-or-nothing apply.
  */
 export async function importConfigurationCatalog(
   payload: ConfigurationCatalogImportPayload,
   dryRun: boolean,
+  selectedKeys?: string[],
 ): Promise<ConfigurationCatalogImportResult> {
   const request = {
     schemaVersion: payload.schemaVersion ?? CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
     ...(payload.exportedAt ? { exportedAt: payload.exportedAt } : {}),
     dryRun,
+    ...(selectedKeys !== undefined ? { selectedKeys } : {}),
     entries: (payload.entries ?? []).map((e) => ({
       key: e.key,
       currentValue: e.currentValue ?? null,

@@ -58,6 +58,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -189,6 +190,8 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       int unchanged,
       int invalid,
       int skipped,
+      int excluded,
+      int selected,
       List<String> restartRequiredKeys,
       List<ImportPlan> applicable,
       List<String> blockingKeys) {}
@@ -659,8 +662,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       throw new IllegalArgumentException("Import payload must include entries");
     }
     boolean dryRun = request.isDryRunEnabled();
-    List<ImportPlan> plans = planImportEntries(entries, configXmlLookup.get());
-    ImportSummary summary = summarizeImportPlans(plans);
+    Set<String> selectedKeys = normalizeImportSelectedKeys(request.getSelectedKeys(), entries);
+    List<ImportPlan> plans = planImportEntries(entries, configXmlLookup.get(), selectedKeys);
+    ImportSummary summary = summarizeImportPlans(plans, selectedKeys);
     ImportApplyOutcome outcome = applyImportIfAllowed(dryRun, summary);
 
     ConfigurationCatalogImportResult result = new ConfigurationCatalogImportResult();
@@ -671,6 +675,8 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     result.setUnchangedCount(summary.unchanged());
     result.setInvalidCount(summary.invalid());
     result.setSkippedCount(summary.skipped());
+    result.setExcludedCount(summary.excluded());
+    result.setSelectedCount(summary.selected());
     result.setAppliedCount(outcome.appliedCount());
     result.setRestartRequiredKeys(summary.restartRequiredKeys());
     result.setBackupFileNames(outcome.backupFileNames());
@@ -689,9 +695,21 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
    */
   @Override
   public ConfigurationCatalogImportResult importProperties(String propertiesText, Boolean dryRun) {
+    return importProperties(propertiesText, dryRun, null);
+  }
+
+  /**
+   * Selective {@code .properties} import (#9703): same fail-closed RBAC-before-parse contract as
+   * {@link #importProperties(String, Boolean)}; the parsed request additionally carries {@code
+   * selectedKeys} ({@code null} = legacy all-or-nothing, non-null = apply only those keys with
+   * cross-key validation over the combined post-import state, exactly as the JSON path).
+   */
+  @Override
+  public ConfigurationCatalogImportResult importProperties(
+      String propertiesText, Boolean dryRun, List<String> selectedKeys) {
     requireWriteAccess();
     return importEntries(
-        ConfigurationCatalogPropertiesParser.toImportRequest(propertiesText, dryRun));
+        ConfigurationCatalogPropertiesParser.toImportRequest(propertiesText, dryRun, selectedKeys));
   }
 
   /** Default a blank schema version and reject any unsupported published schema. */
@@ -710,9 +728,56 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     return schemaVersion;
   }
 
+  /**
+   * Normalize the optional selective-apply filter (#9703). {@code null} input stays {@code null}
+   * (legacy all-or-nothing). A non-null list is trimmed and validated fail-fast (400 via {@link
+   * IllegalArgumentException}): blank entries, duplicates, and keys absent from the payload are
+   * rejected before any row is planned, so a typo can never silently apply a different set than
+   * the operator selected. An empty list is a valid explicit selection of nothing (applies zero
+   * keys). Payload keys are collected trimmed; a missing payload key is left for {@link
+   * #planImportEntries} to reject with its established message.
+   */
+  private static Set<String> normalizeImportSelectedKeys(
+      List<String> selectedKeys, List<ConfigurationCatalogEntry> entries) {
+    if (selectedKeys == null) {
+      return null;
+    }
+    Set<String> payloadKeys = new HashSet<>();
+    for (ConfigurationCatalogEntry entry : entries) {
+      String key = entry != null ? StringUtils.trimToNull(entry.getKey()) : null;
+      if (key != null) {
+        payloadKeys.add(key);
+      }
+    }
+    Set<String> selected = new LinkedHashSet<>();
+    for (String raw : selectedKeys) {
+      String key = StringUtils.trimToNull(raw);
+      if (key == null) {
+        throw new IllegalArgumentException("selectedKeys must not contain blank keys");
+      }
+      if (!selected.add(key)) {
+        throw new IllegalArgumentException(
+            "Duplicate key in selectedKeys import filter: '" + key + "'");
+      }
+      if (!payloadKeys.contains(key)) {
+        throw new IllegalArgumentException(
+            "selectedKeys contains key not in import payload: '" + key + "'");
+      }
+    }
+    return selected;
+  }
+
+  /** True when a plan participates in a selective apply (always true in legacy mode). */
+  private static boolean isImportSelected(ImportPlan plan, Set<String> selectedKeys) {
+    return selectedKeys == null
+        || (plan.row().getKey() != null && selectedKeys.contains(plan.row().getKey()));
+  }
+
   /** Plan every imported entry, rejecting missing and duplicate keys before any row is built. */
   private List<ImportPlan> planImportEntries(
-      List<ConfigurationCatalogEntry> entries, Map<String, String> xmlValues) {
+      List<ConfigurationCatalogEntry> entries,
+      Map<String, String> xmlValues,
+      Set<String> selectedKeys) {
     // Read-only masked domains (#9122): plan against the combined static + discovered
     // definitions so read-only rows restating their discovered value are UNCHANGED and
     // differing values are INVALID (see planImportRow); discovery never throws.
@@ -729,19 +794,27 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         throw new IllegalArgumentException(
             "Duplicate configuration key in import payload: '" + key + "'");
       }
-      plans.add(planImportRow(key, entry.getCurrentValue(), xmlValues, allDefinitions, discovery.rawValues()));
+      ImportPlan plan =
+          planImportRow(key, entry.getCurrentValue(), xmlValues, allDefinitions, discovery.rawValues());
+      if (selectedKeys != null) {
+        plan.row().setSelected(selectedKeys.contains(key));
+      }
+      plans.add(plan);
     }
-    return applyCorsCredentialsPairRule(applyCacheStoragePairRule(plans, xmlValues));
+    return applyCorsCredentialsPairRule(
+        applyCacheStoragePairRule(plans, xmlValues, selectedKeys), selectedKeys);
   }
 
   /**
    * Cross-key import guard for the cache byte limits: when the combined current+proposed values
    * would set both {@code maxMemory} and {@code maxDiskSpace} to {@code 0} (rejected by
    * {@code PSServerCacheSettings.fromXml}), mark the changed cache row(s) INVALID so a dry-run
-   * reports it and an apply blocks without touching disk.
+   * reports it and an apply blocks without touching disk. Selective applies (#9703) contribute
+   * only selected rows to the effective state and only selected rows can be marked INVALID here;
+   * an unselected cache row keeps its current value in the combined post-import state.
    */
   private static List<ImportPlan> applyCacheStoragePairRule(
-      List<ImportPlan> plans, Map<String, String> xmlValues) {
+      List<ImportPlan> plans, Map<String, String> xmlValues, Set<String> selectedKeys) {
     Map<String, String> effective = new HashMap<>();
     if (xmlValues != null) {
       effective.putAll(xmlValues);
@@ -761,7 +834,8 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     for (ImportPlan plan : plans) {
       if (plan.definition() != null
           && ConfigurationCatalog.isCacheStorageLimitKey(plan.definition().key())
-          && plan.normalizedValue() != null) {
+          && plan.normalizedValue() != null
+          && isImportSelected(plan, selectedKeys)) {
         effective.put(plan.definition().key(), plan.normalizedValue());
         changesCacheLimit = true;
       }
@@ -777,7 +851,8 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     for (ImportPlan plan : plans) {
       if (plan.definition() != null
           && ConfigurationCatalog.isCacheStorageLimitKey(plan.definition().key())
-          && plan.normalizedValue() != null) {
+          && plan.normalizedValue() != null
+          && isImportSelected(plan, selectedKeys)) {
         plan.row()
             .setStatus(ConfigurationCatalogImportRow.STATUS_INVALID);
         plan.row()
@@ -798,14 +873,18 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
    * (current server.properties values/defaults plus proposed normalized rows) pair
    * {@code allowCredentials=true} with an {@code allowedOrigins} wildcard ({@code *}), mark the
    * changed pair row(s) INVALID so a dry-run reports them and an apply blocks before any write.
+   * Selective applies (#9703) contribute only selected rows to the effective state and only
+   * selected rows can be marked INVALID here.
    */
-  private List<ImportPlan> applyCorsCredentialsPairRule(List<ImportPlan> plans) {
+  private List<ImportPlan> applyCorsCredentialsPairRule(
+      List<ImportPlan> plans, Set<String> selectedKeys) {
     Map<String, String> effective = currentCorsValues();
     boolean changesCorsPair = false;
     for (ImportPlan plan : plans) {
       if (plan.definition() != null
           && ConfigurationCatalog.isCorsCredentialsKey(plan.definition().key())
-          && plan.normalizedValue() != null) {
+          && plan.normalizedValue() != null
+          && isImportSelected(plan, selectedKeys)) {
         effective.put(plan.definition().key(), plan.normalizedValue());
         changesCorsPair = true;
       }
@@ -821,7 +900,8 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     for (ImportPlan plan : plans) {
       if (plan.definition() != null
           && ConfigurationCatalog.isCorsCredentialsKey(plan.definition().key())
-          && plan.normalizedValue() != null) {
+          && plan.normalizedValue() != null
+          && isImportSelected(plan, selectedKeys)) {
         String key = plan.definition().key();
         plan.row().setStatus(ConfigurationCatalogImportRow.STATUS_INVALID);
         plan.row()
@@ -838,40 +918,69 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     return adjusted;
   }
 
-  /** Tally planned rows by status and partition CHANGED rows from apply-blocking rows. */
-  private static ImportSummary summarizeImportPlans(List<ImportPlan> plans) {
+  /**
+   * Tally planned rows by status and partition rows from apply-blocking rows. Status tallies
+   * always cover every planned row (the full diff), while the applicable/blocking partitions are
+   * selection-aware (#9703): in selective mode only selected {@code CHANGED} rows are applicable
+   * (and forecast restart-required) and only selected {@code INVALID}/{@code UNKNOWN_KEY} rows
+   * block — unselected rows are counted in {@code excluded} and otherwise ignored by the apply.
+   */
+  private static ImportSummary summarizeImportPlans(
+      List<ImportPlan> plans, Set<String> selectedKeys) {
     int changed = 0;
     int unchanged = 0;
     int invalid = 0;
     int skipped = 0;
+    int excluded = 0;
+    int selected = 0;
     List<String> restartRequiredKeys = new ArrayList<>();
     List<ImportPlan> applicable = new ArrayList<>();
     List<String> blockingKeys = new ArrayList<>();
     for (ImportPlan plan : plans) {
+      boolean isSelected = isImportSelected(plan, selectedKeys);
+      if (isSelected) {
+        selected++;
+      } else {
+        excluded++;
+      }
       String status = plan.row().getStatus();
       if (ConfigurationCatalogImportRow.STATUS_CHANGED.equals(status)) {
         changed++;
-        applicable.add(plan);
-        if (Boolean.TRUE.equals(plan.row().getRestartRequired())) {
-          restartRequiredKeys.add(plan.row().getKey());
+        if (isSelected) {
+          applicable.add(plan);
+          if (Boolean.TRUE.equals(plan.row().getRestartRequired())) {
+            restartRequiredKeys.add(plan.row().getKey());
+          }
         }
       } else if (ConfigurationCatalogImportRow.STATUS_UNCHANGED.equals(status)) {
         unchanged++;
       } else if (ConfigurationCatalogImportRow.STATUS_SKIPPED_SECRET.equals(status)) {
         skipped++;
       } else {
-        // INVALID or UNKNOWN_KEY — blocks an apply; never written.
+        // INVALID or UNKNOWN_KEY — blocks a (selected) apply; never written.
         invalid++;
-        blockingKeys.add(plan.row().getKey());
+        if (isSelected) {
+          blockingKeys.add(plan.row().getKey());
+        }
       }
     }
     return new ImportSummary(
-        changed, unchanged, invalid, skipped, restartRequiredKeys, applicable, blockingKeys);
+        changed,
+        unchanged,
+        invalid,
+        skipped,
+        excluded,
+        selected,
+        restartRequiredKeys,
+        applicable,
+        blockingKeys);
   }
 
   /**
-   * All-or-nothing apply gate: a dry-run writes nothing, and any invalid/unknown row rejects the
-   * whole payload (nothing written) before the applicable rows are staged.
+   * Apply gate: a dry-run writes nothing, and any blocking row rejects the payload (nothing
+   * written) before the applicable rows are staged. Legacy mode blocks on every invalid/unknown
+   * row (all-or-nothing); selective mode (#9703) blocks only on selected ones, so unselected
+   * invalid/unknown rows no longer prevent applying the selected valid rows.
    */
   private ImportApplyOutcome applyImportIfAllowed(boolean dryRun, ImportSummary summary) {
     if (dryRun) {

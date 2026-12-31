@@ -1520,7 +1520,18 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       appliedCount: 0,
       restartRequiredKeys: [],
       backupFileNames: [],
-      rows: [],
+      // #9703: the selective Apply selected (N) gate derives from selectable CHANGED rows,
+      // so the preview fixture carries the bindPort row the counts summarize.
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "9992",
+          proposedValue: "8080",
+          status: "CHANGED",
+          restartRequired: true,
+        },
+      ],
     };
     const previewResult = {
       ...importPreviewResult,
@@ -2629,7 +2640,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     ],
   });
 
-  it("import preview calls the dry-run API, renders diff rows, and hides apply when rows are invalid (#9120)", async () => {
+  it("import preview calls the dry-run API, renders diff rows, and selects valid rows for apply despite invalid rows (#9120, #9703)", async () => {
     mockedList.mockResolvedValue([PORT]);
     mockedImport.mockResolvedValue({
       dryRun: true,
@@ -2688,7 +2699,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       screen
         .getByTestId("config-import-diff-table")
         .querySelectorAll("th"),
-    ).toHaveLength(7);
+    ).toHaveLength(8);
     expect(mockedImport).toHaveBeenCalledWith(
       {
         schemaVersion: "1",
@@ -2715,6 +2726,27 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.getByTestId("config-import-summary").textContent).toMatch(
       /1 changed, 0 unchanged, 1 invalid, 1 skipped secret/,
     );
+    // #9703: the unselected INVALID row no longer hides apply — the default selection is the
+    // CHANGED bindPort row, the INVALID row is individually selectable (server re-validates a
+    // selected-only subset), and SKIPPED_SECRET rows are not selectable.
+    const applyButton = await screen.findByTestId("config-import-apply-button");
+    expect(applyButton.textContent).toMatch(/Apply selected \(1\)/);
+    expect(
+      (screen.getByTestId("config-import-select-bindPort") as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("config-import-select-requireHTTPS") as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId("config-import-select-auth.mail.password") as HTMLInputElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("config-import-select-requireHTTPS"));
+    expect(screen.getByTestId("config-import-apply-button").textContent).toMatch(
+      /Apply selected \(2\)/,
+    );
+    fireEvent.click(screen.getByTestId("config-import-select-bindPort"));
+    fireEvent.click(screen.getByTestId("config-import-select-requireHTTPS"));
     expect(screen.queryByTestId("config-import-apply-button")).toBeNull();
   });
 
@@ -2795,6 +2827,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
         entries: [{ key: "bindPort", currentValue: "8080" }],
       },
       false,
+      ["bindPort"],
     );
     await waitFor(() =>
       expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain("bindPort"),
@@ -2929,9 +2962,130 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("config-import-success").textContent).toMatch(/1 keys changed/),
     );
-    expect(mockedImportProperties).toHaveBeenNthCalledWith(2, propertiesText, false);
+    expect(mockedImportProperties).toHaveBeenNthCalledWith(2, propertiesText, false, ["bindPort"]);
     expect(mockedImport).not.toHaveBeenCalled();
     expect(screen.queryByTestId("config-import-error")).toBeNull();
+  });
+
+  it("import changed-only filter, select-all-visible, and partial apply send only selected keys (#9703)", async () => {
+    const payloadJson = JSON.stringify({
+      schemaVersion: "1",
+      entries: [
+        { key: "bindPort", currentValue: "8080" },
+        { key: "responseCloseDelay", currentValue: "25" },
+        { key: "auth.mail.password", currentValue: "********" },
+        { key: "requireHTTPS", currentValue: "maybe" },
+      ],
+    });
+    const rows = [
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        currentValue: "9992",
+        proposedValue: "8080",
+        status: "CHANGED",
+        restartRequired: true,
+      },
+      {
+        key: "responseCloseDelay",
+        sourceFile: "server.properties",
+        currentValue: "10",
+        proposedValue: "25",
+        status: "CHANGED",
+        restartRequired: false,
+      },
+      {
+        key: "auth.mail.password",
+        sourceFile: "server.properties",
+        currentValue: "********",
+        proposedValue: "********",
+        status: "SKIPPED_SECRET",
+        restartRequired: true,
+      },
+      {
+        key: "requireHTTPS",
+        sourceFile: "server.properties",
+        currentValue: "false",
+        proposedValue: "maybe",
+        status: "INVALID",
+        restartRequired: true,
+        validationError: "Invalid value for 'requireHTTPS'",
+      },
+    ];
+    mockedList.mockResolvedValue([PORT]);
+    mockedImport
+      .mockResolvedValueOnce({
+        dryRun: true,
+        schemaVersion: "1",
+        applied: false,
+        changedCount: 2,
+        unchangedCount: 0,
+        invalidCount: 1,
+        skippedCount: 1,
+        appliedCount: 0,
+        restartRequiredKeys: ["bindPort"],
+        backupFileNames: [],
+        rows,
+      })
+      .mockResolvedValueOnce({
+        dryRun: false,
+        schemaVersion: "1",
+        applied: true,
+        changedCount: 2,
+        unchangedCount: 0,
+        invalidCount: 1,
+        skippedCount: 1,
+        appliedCount: 1,
+        restartRequiredKeys: [],
+        backupFileNames: ["server.properties.bak.20261225101530000"],
+        rows,
+      });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-import-button"));
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: payloadJson },
+    });
+    fireEvent.click(screen.getByTestId("config-import-preview-button"));
+    await screen.findByTestId("config-import-diff-table");
+    await waitFor(() =>
+      expect(screen.getByTestId("config-import-apply-button").textContent).toMatch(
+        /Apply selected \(2\)/,
+      ),
+    );
+
+    // Changed/issues-only hides the SKIPPED_SECRET row but keeps CHANGED + INVALID rows.
+    fireEvent.click(screen.getByTestId("config-import-changed-only"));
+    expect(screen.queryByTestId("config-import-row-auth.mail.password")).toBeNull();
+    expect(screen.getByTestId("config-import-row-bindPort")).toBeDefined();
+    expect(screen.getByTestId("config-import-row-requireHTTPS")).toBeDefined();
+    fireEvent.click(screen.getByTestId("config-import-changed-only"));
+    expect(screen.getByTestId("config-import-row-auth.mail.password")).toBeDefined();
+
+    // Select-all-visible toggles only the visible CHANGED rows (never the INVALID row).
+    fireEvent.click(screen.getByTestId("config-import-select-all"));
+    expect(screen.queryByTestId("config-import-apply-button")).toBeNull();
+    expect(
+      (screen.getByTestId("config-import-select-requireHTTPS") as HTMLInputElement).checked,
+    ).toBe(false);
+    fireEvent.click(screen.getByTestId("config-import-select-all"));
+    expect(screen.getByTestId("config-import-apply-button").textContent).toMatch(
+      /Apply selected \(2\)/,
+    );
+
+    // Partial apply: unchecking bindPort sends exactly the remaining selected key.
+    fireEvent.click(screen.getByTestId("config-import-select-bindPort"));
+    fireEvent.click(screen.getByTestId("config-import-apply-button"));
+    fireEvent.click(screen.getByTestId("config-import-confirm-button"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-import-success").textContent).toMatch(/1 keys changed/),
+    );
+    expect(mockedImport).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ schemaVersion: "1" }),
+      false,
+      ["responseCloseDelay"],
+    );
   });
 
   it("403 shows the forbidden message and no table", async () => {

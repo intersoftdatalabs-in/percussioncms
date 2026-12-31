@@ -41,6 +41,8 @@ public class ConfigurationCatalogImportResult {
   private Integer unchangedCount;
   private Integer invalidCount;
   private Integer skippedCount;
+  private Integer excludedCount;
+  private Integer selectedCount;
   private Integer appliedCount;
   private List<String> restartRequiredKeys;
   private List<String> backupFileNames;
@@ -103,6 +105,33 @@ public class ConfigurationCatalogImportResult {
 
   public void setSkippedCount(Integer skippedCount) {
     this.skippedCount = skippedCount;
+  }
+
+  /**
+   * Rows excluded by a selective {@code selectedKeys} filter (#9703); {@code 0} in legacy
+   * all-or-nothing mode. Excluded rows are still reported in {@code rows} but never written and
+   * (when {@code INVALID}/{@code UNKNOWN_KEY}) never block a selective apply.
+   */
+  @Schema(description = "Rows excluded by selectedKeys (0 in legacy all-or-nothing mode)")
+  public Integer getExcludedCount() {
+    return excludedCount;
+  }
+
+  public void setExcludedCount(Integer excludedCount) {
+    this.excludedCount = excludedCount;
+  }
+
+  /**
+   * Rows named by a selective {@code selectedKeys} filter (#9703); equal to the row count in
+   * legacy mode. Selected {@code CHANGED} rows are the applicable set on apply.
+   */
+  @Schema(description = "Rows named by selectedKeys (all rows in legacy mode)")
+  public Integer getSelectedCount() {
+    return selectedCount;
+  }
+
+  public void setSelectedCount(Integer selectedCount) {
+    this.selectedCount = selectedCount;
   }
 
   public Integer getAppliedCount() {

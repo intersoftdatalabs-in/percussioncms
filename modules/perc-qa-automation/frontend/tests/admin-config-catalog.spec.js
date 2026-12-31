@@ -1806,7 +1806,8 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     const proposedDelay = currentDelay === "25" ? "30" : "25";
 
     // 1. Dry-run preview: valid change + invalid value + masked secret sentinel. The server
-    //    returns typed rows, hides apply (invalid row), and never modifies the live value.
+    //    returns typed rows and never modifies the live value. #9703: apply is offered for the
+    //    selected valid row alone (Apply selected (1)) despite the unselected INVALID row.
     const previewPayload = {
       schemaVersion: "1",
       exportedAt: new Date().toISOString(),
@@ -1844,7 +1845,17 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(
       page.getByTestId("config-import-proposed-auth.mail.password"),
     ).toContainText("********");
+    // #9703 selective apply: only the CHANGED row is selected by default, so Apply selected (1)
+    // is visible even though the unselected bindPort row is INVALID; unchecking the changed
+    // row removes the apply action entirely.
+    await expect(page.getByTestId("config-import-apply-button")).toContainText(/Apply selected/);
+    await expect(page.getByTestId("config-import-apply-button")).toContainText("(1)");
+    await expect(page.getByTestId("config-import-select-responseCloseDelay")).toBeChecked();
+    await expect(page.getByTestId("config-import-select-auth.mail.password")).toBeDisabled();
+    await page.getByTestId("config-import-select-responseCloseDelay").click();
     await expect(page.getByTestId("config-import-apply-button")).toHaveCount(0);
+    await page.getByTestId("config-import-select-responseCloseDelay").click();
+    await expect(page.getByTestId("config-import-apply-button")).toBeVisible();
 
     const afterPreview = await page.request.get(
       `${BASE_URL}/Rhythmyx/services/configcatalog/responseCloseDelay`,
@@ -2021,7 +2032,8 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       String(afterApiEntry.currentValue ?? afterApiEntry.defaultValue ?? "10"),
     ).toBe(currentDelay);
 
-    // 2. UI preview with an invalid row hides apply (same structured report as JSON import).
+    // 2. UI preview with an invalid row still offers Apply selected for the valid row (#9703;
+    //    same structured report as JSON import).
     await page.getByTestId("config-import-button").click();
     await expect(page.getByTestId("config-import-panel")).toBeVisible();
     await page
@@ -2035,7 +2047,11 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       page.getByTestId("config-import-status-responseCloseDelay"),
     ).toContainText("CHANGED");
     await expect(page.getByTestId("config-import-status-bindPort")).toContainText("INVALID");
-    await expect(page.getByTestId("config-import-apply-button")).toHaveCount(0);
+    await expect(page.getByTestId("config-import-apply-button")).toContainText(
+      /Apply selected/,
+    );
+    await page.getByTestId("config-import-select-bindPort").click();
+    await expect(page.getByTestId("config-import-apply-button")).toContainText("(2)");
 
     // 3. Clean properties preview (export-style comments + masked secret), then apply.
     await page
@@ -2101,6 +2117,171 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       timeout: 20_000,
     });
     await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("Admin can filter changed/issues only and apply selected import rows despite unselected invalid rows (#9703)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    const readEntry = async (key) => {
+      const res = await page.request.get(
+        `${BASE_URL}/Rhythmyx/services/configcatalog/${key}`,
+      );
+      expect(res.ok()).toBeTruthy();
+      const body = await res.json();
+      return body.ConfigurationCatalogEntry ?? body;
+    };
+    const delayBefore = readEntry("responseCloseDelay").then((e) =>
+      String(e.currentValue ?? e.defaultValue ?? "10"),
+    );
+    const bindPortBefore = readEntry("bindPort").then((e) =>
+      String(e.currentValue ?? e.defaultValue ?? ""),
+    );
+    const currentDelay = await delayBefore;
+    const currentBindPort = await bindPortBefore;
+    const proposedDelay = currentDelay === "25" ? "30" : "25";
+
+    await page.getByTestId("config-import-button").click();
+    await expect(page.getByTestId("config-import-panel")).toBeVisible();
+    await page
+      .getByTestId("config-import-textarea")
+      .fill(
+        JSON.stringify(
+          {
+            schemaVersion: "1",
+            exportedAt: new Date().toISOString(),
+            entries: [
+              { key: "responseCloseDelay", currentValue: proposedDelay },
+              { key: "bindPort", currentValue: "70000" },
+              { key: "no.such.key", currentValue: "x" },
+              { key: "auth.mail.password", secret: true, currentValue: "********" },
+            ],
+          },
+          null,
+          2,
+        ),
+      );
+    await page.getByTestId("config-import-preview-button").click();
+    await expect(page.getByTestId("config-import-status-responseCloseDelay")).toContainText(
+      "CHANGED",
+      { timeout: 20_000 },
+    );
+    await expect(page.getByTestId("config-import-status-bindPort")).toContainText("INVALID");
+    await expect(page.getByTestId("config-import-status-no.such.key")).toContainText(
+      "UNKNOWN_KEY",
+    );
+    await expect(
+      page.getByTestId("config-import-status-auth.mail.password"),
+    ).toContainText("SKIPPED_SECRET");
+
+    // Changed/issues-only hides the SKIPPED_SECRET row but keeps changed + issue rows.
+    await page.getByTestId("config-import-changed-only").click();
+    await expect(page.getByTestId("config-import-row-auth.mail.password")).toHaveCount(0);
+    await expect(page.getByTestId("config-import-row-bindPort")).toBeVisible();
+    await page.getByTestId("config-import-changed-only").click();
+    await expect(page.getByTestId("config-import-row-auth.mail.password")).toBeVisible();
+
+    // Only the valid changed row applies: unselected INVALID/UNKNOWN_KEY rows do not block.
+    await expect(page.getByTestId("config-import-apply-button")).toContainText(
+      "Apply selected (1)",
+    );
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9703-config-selective-import.png",
+      ),
+    });
+    await page.getByTestId("config-import-apply-button").click();
+    await expect(page.getByTestId("config-import-confirm-hint")).toBeVisible();
+    await page.getByTestId("config-import-confirm-button").click();
+    await expect(page.getByTestId("config-import-success")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("config-import-close").click();
+
+    expect(
+      String(
+        (await readEntry("responseCloseDelay")).currentValue ??
+          (await readEntry("responseCloseDelay")).defaultValue ??
+          "",
+      ),
+    ).toBe(proposedDelay);
+    const bindPortAfter = await readEntry("bindPort");
+    expect(String(bindPortAfter.currentValue ?? bindPortAfter.defaultValue ?? "")).toBe(
+      currentBindPort,
+    );
+
+    // Restore the cell by rolling back the import backup from the UI (#9702 confirm dialog).
+    await page.getByTestId("config-search-input").fill("responseCloseDelay");
+    await page.getByTestId("config-refresh").click();
+    await page.getByTestId("config-inspect-responseCloseDelay").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("config-rollback-button").click();
+    await expect(page.getByTestId("config-rollback-confirm")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-rollback-confirm-ok").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-edit-input")).toHaveValue(currentDelay, {
+      timeout: 20_000,
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("legacy .properties import without selectedKeys still applies all valid rows (#9703)", async ({
+    page,
+  }) => {
+    // Regression guard for the CXF absent-@QueryParam contract: with no ?selectedKeys= at
+    // all, the resource must keep the legacy all-or-nothing apply (absent stays null, never an
+    // explicit empty selection that would silently write nothing).
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    const readDelay = async () => {
+      const res = await page.request.get(
+        `${BASE_URL}/Rhythmyx/services/configcatalog/responseCloseDelay`,
+      );
+      expect(res.ok()).toBeTruthy();
+      const body = await res.json();
+      const entry = body.ConfigurationCatalogEntry ?? body;
+      return String(entry.currentValue ?? entry.defaultValue ?? "10");
+    };
+    const postProperties = async (text) =>
+      page.evaluate(
+        async ({ baseUrl, text: bodyText }) => {
+          const meta = (name) =>
+            document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+          const token =
+            (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+          const headers = { Accept: "application/json", "Content-Type": "text/plain" };
+          if (token) {
+            headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+          }
+          const response = await fetch(
+            `${baseUrl}/Rhythmyx/services/configcatalog/import?dryRun=false`,
+            { method: "POST", headers, body: bodyText },
+          );
+          return { status: response.status, body: await response.json() };
+        },
+        { baseUrl: BASE_URL, text },
+      );
+
+    const currentDelay = await readDelay();
+    const proposedDelay = currentDelay === "25" ? "30" : "25";
+    const applied = await postProperties(`responseCloseDelay=${proposedDelay}\n`);
+    expect(applied.status).toBe(200);
+    const appliedResult =
+      applied.body.ConfigurationCatalogImportResult ?? applied.body;
+    expect(appliedResult.appliedCount).toBe(1);
+    expect(await readDelay()).toBe(proposedDelay);
+
+    const restored = await postProperties(`responseCloseDelay=${currentDelay}\n`);
+    expect(restored.status).toBe(200);
+    expect(await readDelay()).toBe(currentDelay);
     assertQuietConsole(consoleErrors);
   });
 
@@ -2174,8 +2355,9 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     const diffHeaders = page
       .getByTestId("config-import-diff-table")
       .getByRole("columnheader");
-    await expect(diffHeaders).toHaveCount(7);
-    await expect(diffHeaders.nth(3)).toContainText("Proposed value");
+    // #9703: the selective-apply checkbox column is the first header cell.
+    await expect(diffHeaders).toHaveCount(8);
+    await expect(diffHeaders.nth(4)).toContainText("Proposed value");
     await expect(
       page.getByTestId("config-import-proposed-auth.mail.password"),
     ).toContainText("********");

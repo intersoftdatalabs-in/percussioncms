@@ -57,6 +57,7 @@ public class ConfigurationCatalogImportRow {
   private String status;
   private Boolean restartRequired;
   private String validationError;
+  private Boolean selected;
 
   public ConfigurationCatalogImportRow() {}
 
@@ -121,5 +122,19 @@ public class ConfigurationCatalogImportRow {
 
   public void setValidationError(String validationError) {
     this.validationError = validationError;
+  }
+
+  /**
+   * Selective-import membership (#9703): {@code true} when the row's key was in the request's
+   * {@code selectedKeys}, {@code false} when the row was excluded from a selective apply.
+   * {@code null} on legacy all-or-nothing results (no {@code selectedKeys} supplied).
+   */
+  @Schema(description = "True when selected for a selective apply; null in legacy all-or-nothing mode")
+  public Boolean getSelected() {
+    return selected;
+  }
+
+  public void setSelected(Boolean selected) {
+    this.selected = selected;
   }
 }

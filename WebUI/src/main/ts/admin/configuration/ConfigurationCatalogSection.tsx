@@ -1151,11 +1151,18 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // .properties text is posted raw (text/plain) for the server-side parser. Either way the
   // server answers with the same typed dry-run diff (dryRun=true) and no file is touched.
   const submitImport = useCallback(
-    async (dryRun: boolean) => {
+    async (dryRun: boolean, selectedKeys?: string[]) => {
+      // Preview (selectedKeys undefined) keeps the established two-argument API calls; only a
+      // selective apply (#9703) passes the explicit key list through.
       if (detectConfigurationCatalogImportFormat(importText) === "properties") {
-        return importConfigurationCatalogProperties(importText, dryRun);
+        return selectedKeys === undefined
+          ? importConfigurationCatalogProperties(importText, dryRun)
+          : importConfigurationCatalogProperties(importText, dryRun, selectedKeys);
       }
-      return importConfigurationCatalog(parseConfigurationCatalogImportJson(importText), dryRun);
+      const payload = parseConfigurationCatalogImportJson(importText);
+      return selectedKeys === undefined
+        ? importConfigurationCatalog(payload, dryRun)
+        : importConfigurationCatalog(payload, dryRun, selectedKeys);
     },
     [importText],
   );
@@ -1188,9 +1195,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
   }, [submitImport, canEdit]);
 
-  // Apply (#9120): explicit second confirmation; sends dryRun=false so the server rejects
-  // invalid payloads, skips masked secret sentinels, backs up, and applies atomically.
-  const applyImport = useCallback(async () => {
+  // Apply (#9120, selective #9703): explicit second confirmation; sends dryRun=false with the
+  // operator-selected keys so the server applies only those rows (unselected invalid/unknown
+  // rows no longer block), rejects selected invalid payloads, skips masked secret sentinels,
+  // backs up, and applies atomically.
+  const applyImport = useCallback(async (selectedKeys: string[]) => {
     if (!canEdit || writeBusy) {
       return;
     }
@@ -1198,7 +1207,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setImportError(null);
     setImportSuccess(null);
     try {
-      const result = await submitImport(false);
+      const result = await submitImport(false, selectedKeys);
       setImportResult(result);
       setImportConfirming(false);
       setImportSuccess(message(ADMIN_MSG.CONFIG_IMPORT_APPLIED, [result.appliedCount]));
@@ -1996,7 +2005,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           onTextChange={handleImportTextChange}
           onFileChange={(e) => void handleImportFile(e)}
           onPreview={() => void previewImport()}
-          onApply={() => void applyImport()}
+          onApply={(selectedKeys) => void applyImport(selectedKeys)}
           onConfirmingChange={setImportConfirming}
         />
       )}

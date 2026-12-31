@@ -73,9 +73,29 @@ public final class ConfigurationCatalogPropertiesParser {
    *     contain payload values
    */
   public static ConfigurationCatalogImportRequest toImportRequest(String text, Boolean dryRun) {
+    return toImportRequest(text, dryRun, null);
+  }
+
+  /**
+   * As {@link #toImportRequest(String, Boolean)} plus the selective-apply key filter (#9703):
+   * {@code selectedKeys} is carried verbatim (defensively copied) onto the request — {@code
+   * null} keeps the legacy all-or-nothing apply, a non-null list (possibly empty) applies only
+   * those payload keys. Blank/duplicate/absent-from-payload validation stays downstream in the
+   * adaptor, which owns the payload-key set.
+   *
+   * @param text the raw {@code .properties} payload
+   * @param dryRun {@code true}/null for a preview-only diff, {@code false} to apply after review
+   * @param selectedKeys optional explicit key selection; {@code null} = legacy all-or-nothing
+   * @return the import request whose entries carry the parsed proposed values
+   * @throws IllegalArgumentException on any malformed payload (see class Javadoc); messages never
+   *     contain payload values
+   */
+  public static ConfigurationCatalogImportRequest toImportRequest(
+      String text, Boolean dryRun, List<String> selectedKeys) {
     ConfigurationCatalogImportRequest request = new ConfigurationCatalogImportRequest();
     request.setSchemaVersion(ConfigurationCatalogExport.SCHEMA_VERSION);
     request.setDryRun(dryRun);
+    request.setSelectedKeys(selectedKeys == null ? null : new ArrayList<>(selectedKeys));
     request.setEntries(parse(text));
     return request;
   }
