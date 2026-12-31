@@ -41,6 +41,7 @@ public class ConfigurationCatalogImportRequest {
   private String schemaVersion;
   private String exportedAt;
   private Boolean dryRun;
+  private List<String> selectedKeys;
   private List<ConfigurationCatalogEntry> entries;
 
   public ConfigurationCatalogImportRequest() {}
@@ -50,9 +51,19 @@ public class ConfigurationCatalogImportRequest {
       String exportedAt,
       Boolean dryRun,
       List<ConfigurationCatalogEntry> entries) {
+    this(schemaVersion, exportedAt, dryRun, null, entries);
+  }
+
+  public ConfigurationCatalogImportRequest(
+      String schemaVersion,
+      String exportedAt,
+      Boolean dryRun,
+      List<String> selectedKeys,
+      List<ConfigurationCatalogEntry> entries) {
     this.schemaVersion = schemaVersion;
     this.exportedAt = exportedAt;
     this.dryRun = dryRun;
+    this.selectedKeys = selectedKeys;
     this.entries = entries;
   }
 
@@ -87,6 +98,23 @@ public class ConfigurationCatalogImportRequest {
 
   public void setDryRun(Boolean dryRun) {
     this.dryRun = dryRun;
+  }
+
+  /**
+   * Optional selective-apply key filter (#9703). {@code null} (absent) keeps the legacy
+   * all-or-nothing apply: every {@code CHANGED} row is applicable and any {@code INVALID}/
+   * {@code UNKNOWN_KEY} row blocks the whole apply. A non-null list (possibly empty) selects
+   * exactly those payload keys: only selected {@code CHANGED} rows are written, only selected
+   * blocking rows reject the apply, and cross-key validation runs against the combined
+   * post-import state formed by the current values plus the selected rows only. Blank or
+   * duplicate entries, and keys absent from the payload, are 400.
+   */
+  public List<String> getSelectedKeys() {
+    return selectedKeys;
+  }
+
+  public void setSelectedKeys(List<String> selectedKeys) {
+    this.selectedKeys = selectedKeys;
   }
 
   /** Export-shaped entries; each entry's {@code currentValue} is the proposed value. */

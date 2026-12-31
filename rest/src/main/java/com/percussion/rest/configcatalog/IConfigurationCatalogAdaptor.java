@@ -140,6 +140,15 @@ public interface IConfigurationCatalogAdaptor {
    * otherwise backs up each touched source file, applies all changes atomically, audit-logs the
    * masked diff per key, and records restart-required keys pending-restart.
    *
+   * <p>Selective apply (#9703): when {@link ConfigurationCatalogImportRequest#getSelectedKeys()}
+   * is non-null, only the selected payload keys are applicable and only selected invalid/unknown
+   * rows block an apply — unselected invalid/unknown rows are reported but neither written nor
+   * blocking, so an operator can skip environment-specific or broken rows. Cross-key validation
+   * (cache byte-limit and CORS credentials pairs) is evaluated against the combined post-import
+   * state of current values plus the selected rows only. Blank/duplicate selection entries and
+   * selected keys absent from the payload are 400. A null selection keeps the legacy
+   * all-or-nothing behavior above exactly.
+   *
    * @param request the import payload and dry-run flag; null is 400 after the RBAC check
    * @return typed per-key diff/validation rows and summary counts, never {@code null}
    */
@@ -161,8 +170,29 @@ public interface IConfigurationCatalogAdaptor {
    * @return typed per-key diff/validation rows and summary counts, never {@code null}
    */
   default ConfigurationCatalogImportResult importProperties(String propertiesText, Boolean dryRun) {
+    return importProperties(propertiesText, dryRun, null);
+  }
+
+  /**
+   * Selective {@code .properties} import (#9703): identical to {@link #importProperties(String,
+   * Boolean)} except the parsed request carries {@code selectedKeys} (repeated or
+   * comma-separated {@code ?selectedKeys=} query values flattened by the resource). A {@code
+   * null} list keeps the legacy all-or-nothing apply; a non-null list (possibly empty) applies
+   * only those keys and lets unselected invalid/unknown rows pass, exactly as {@link
+   * #importEntries(ConfigurationCatalogImportRequest)} documents. Implementations should
+   * override this to run the fail-closed Admin check <em>before</em> parsing (the default
+   * parses first); the production sitemanage adaptor does.
+   *
+   * @param propertiesText the raw {@code .properties} payload
+   * @param dryRun {@code true} (also the default when {@code null}) for a preview-only diff;
+   *     {@code false} applies after review
+   * @param selectedKeys optional explicit key selection; {@code null} = legacy all-or-nothing
+   * @return typed per-key diff/validation rows and summary counts, never {@code null}
+   */
+  default ConfigurationCatalogImportResult importProperties(
+      String propertiesText, Boolean dryRun, List<String> selectedKeys) {
     return importEntries(
-        ConfigurationCatalogPropertiesParser.toImportRequest(propertiesText, dryRun));
+        ConfigurationCatalogPropertiesParser.toImportRequest(propertiesText, dryRun, selectedKeys));
   }
 
   /**

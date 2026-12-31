@@ -148,6 +148,16 @@ class ConfigurationCatalogImportTest {
         List.of(entries));
   }
 
+  private static ConfigurationCatalogImportRequest selectiveRequest(
+      Boolean dryRun, List<String> selectedKeys, ConfigurationCatalogEntry... entries) {
+    return new ConfigurationCatalogImportRequest(
+        ConfigurationCatalogExport.SCHEMA_VERSION,
+        "2026-12-24T00:00:00Z",
+        dryRun,
+        selectedKeys,
+        List.of(entries));
+  }
+
   private static ConfigurationCatalogImportRow rowByKey(
       ConfigurationCatalogImportResult result, String key) {
     return result.getRows().stream()
@@ -388,6 +398,162 @@ class ConfigurationCatalogImportTest {
     assertEquals(0, backupCount(), "rejected apply must not create backups");
     assertTrue(audits.isEmpty(), "rejected apply must not audit changes");
     assertEquals("9992", propsMap.get("bindPort"));
+  }
+
+  @Test
+  void selectiveApplyIgnoresUnselectedInvalidAndUnknownRows() throws Exception {
+    // #9703: unselected INVALID/UNKNOWN_KEY rows are reported in the diff but neither block
+    // nor are written; only the selected valid CHANGED row is applied and audited.
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    ConfigurationCatalogImportResult result =
+        adaptor.importEntries(
+            selectiveRequest(
+                Boolean.FALSE,
+                List.of("bindPort"),
+                importEntry("bindPort", "8080"),
+                importEntry("requireHTTPS", "maybe"),
+                importEntry("no.such.key", "x")));
+
+    assertTrue(result.getApplied());
+    assertEquals(1, result.getAppliedCount());
+    assertEquals(1, result.getChangedCount());
+    assertEquals(2, result.getInvalidCount(), "full-diff tally still reports every invalid row");
+    assertEquals(2, result.getExcludedCount());
+    assertEquals(1, result.getSelectedCount());
+    assertEquals(List.of("bindPort"), result.getRestartRequiredKeys());
+    assertTrue(rowByKey(result, "bindPort").getSelected());
+    assertFalse(rowByKey(result, "requireHTTPS").getSelected());
+    assertFalse(rowByKey(result, "no.such.key").getSelected());
+    assertEquals("8080", persistedProp("bindPort"));
+    assertEquals("false", propsMap.get("requireHTTPS"), "unselected invalid row is never written");
+    assertEquals(1, audits.size());
+    assertEquals("bindPort", audits.get(0).key());
+  }
+
+  @Test
+  void selectiveApplyStillBlocksOnSelectedInvalidRow() throws Exception {
+    byte[] before = Files.readAllBytes(propsPath);
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.importEntries(
+                    selectiveRequest(
+                        Boolean.FALSE,
+                        List.of("requireHTTPS"),
+                        importEntry("bindPort", "8080"),
+                        importEntry("requireHTTPS", "maybe"))));
+    assertTrue(ex.getMessage().contains("requireHTTPS"));
+    assertEquals(new String(before, StandardCharsets.UTF_8), Files.readString(propsPath));
+    assertEquals("9992", propsMap.get("bindPort"), "nothing is written when a selected row blocks");
+    assertTrue(audits.isEmpty());
+    assertEquals(0, backupCount());
+  }
+
+  @Test
+  void selectiveApplyWritesOnlySelectedKeysAndSkipsOtherChangedRows() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    ConfigurationCatalogImportResult result =
+        adaptor.importEntries(
+            selectiveRequest(
+                Boolean.FALSE,
+                List.of("responseCloseDelay"),
+                importEntry("bindPort", "8080"),
+                importEntry("responseCloseDelay", "25")));
+    assertEquals(1, result.getAppliedCount());
+    assertEquals(1, result.getExcludedCount());
+    assertEquals("9992", propsMap.get("bindPort"), "unselected CHANGED row keeps its live value");
+    assertEquals("25", persistedProp("responseCloseDelay"));
+    assertEquals(1, audits.size());
+    assertEquals("responseCloseDelay", audits.get(0).key());
+  }
+
+  @Test
+  void selectiveCrossKeyCacheGuardUsesCombinedPostImportState() throws Exception {
+    // #9703: maxMemory=0 + maxDiskSpace=0 together are INVALID legacy-wide; selecting only
+    // maxMemory validates against current (default) maxDiskSpace, so it applies alone.
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    ConfigurationCatalogImportResult legacy =
+        adaptor.importEntries(
+            request(
+                Boolean.TRUE,
+                importEntry("psxServerCacheSettings.maxMemory", "0"),
+                importEntry("psxServerCacheSettings.maxDiskSpace", "0")));
+    assertEquals(
+        ConfigurationCatalogImportRow.STATUS_INVALID,
+        rowByKey(legacy, "psxServerCacheSettings.maxMemory").getStatus());
+    assertEquals(
+        ConfigurationCatalogImportRow.STATUS_INVALID,
+        rowByKey(legacy, "psxServerCacheSettings.maxDiskSpace").getStatus());
+    assertNull(rowByKey(legacy, "psxServerCacheSettings.maxMemory").getSelected());
+
+    ConfigurationCatalogImportResult selective =
+        adaptor.importEntries(
+            selectiveRequest(
+                Boolean.FALSE,
+                List.of("psxServerCacheSettings.maxMemory"),
+                importEntry("psxServerCacheSettings.maxMemory", "0"),
+                importEntry("psxServerCacheSettings.maxDiskSpace", "0")));
+    assertEquals(1, selective.getAppliedCount());
+    ConfigurationCatalogImportRow memory = rowByKey(selective, "psxServerCacheSettings.maxMemory");
+    assertEquals(ConfigurationCatalogImportRow.STATUS_CHANGED, memory.getStatus());
+    assertTrue(memory.getSelected());
+    ConfigurationCatalogImportRow disk = rowByKey(selective, "psxServerCacheSettings.maxDiskSpace");
+    assertEquals(ConfigurationCatalogImportRow.STATUS_CHANGED, disk.getStatus());
+    assertFalse(disk.getSelected());
+    assertEquals("0", xmlMap.get("psxServerCacheSettings.maxMemory"));
+    assertFalse(
+        xmlMap.containsKey("psxServerCacheSettings.maxDiskSpace"),
+        "unselected cache row is never written");
+    assertEquals(1, audits.size());
+    assertEquals("psxServerCacheSettings.maxMemory", audits.get(0).key());
+  }
+
+  @Test
+  void selectiveFilterValidationRejectsBlankDuplicateAndAbsentKeys() {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            adaptor.importEntries(
+                selectiveRequest(
+                    Boolean.TRUE, List.of(" "), importEntry("bindPort", "8080"))));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            adaptor.importEntries(
+                selectiveRequest(
+                    Boolean.TRUE,
+                    List.of("bindPort", "bindPort"),
+                    importEntry("bindPort", "8080"))));
+    IllegalArgumentException absent =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.importEntries(
+                    selectiveRequest(
+                        Boolean.TRUE,
+                        List.of("responseCloseDelay"),
+                        importEntry("bindPort", "8080"))));
+    assertTrue(absent.getMessage().contains("responseCloseDelay"));
+    assertTrue(audits.isEmpty());
+  }
+
+  @Test
+  void selectiveEmptySelectionAppliesNothingSuccessfully() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    ConfigurationCatalogImportResult result =
+        adaptor.importEntries(
+            selectiveRequest(
+                Boolean.FALSE, List.of(), importEntry("bindPort", "8080")));
+    assertTrue(result.getApplied());
+    assertEquals(0, result.getAppliedCount());
+    assertEquals(1, result.getExcludedCount());
+    assertEquals(0, result.getSelectedCount());
+    assertEquals("9992", propsMap.get("bindPort"));
+    assertTrue(audits.isEmpty());
+    assertEquals(0, backupCount());
   }
 
   @Test

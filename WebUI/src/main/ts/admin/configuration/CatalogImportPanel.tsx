@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import type { ConfigurationCatalogImportResult } from "../../api/configcatalog";
 import { message } from "../../i18n/message";
 import {
@@ -39,7 +39,8 @@ export interface CatalogImportPanelProps {
   onTextChange: (value: string) => void;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onPreview: () => void;
-  onApply: () => void;
+  /** Selective apply (#9703): receives the operator-selected actionable row keys in diff order. */
+  onApply: (selectedKeys: string[]) => void;
   onConfirmingChange: (confirming: boolean) => void;
 }
 
@@ -64,6 +65,74 @@ export function CatalogImportPanel({
   onApply,
   onConfirmingChange,
 }: CatalogImportPanelProps): React.ReactElement {
+  // Selective import (#9703): per-row selection + changed/issues-only filter are panel-local
+  // view state; the selection is handed to onApply so the section submits exactly those keys
+  // (the server re-validates the selected-only combined state). A fresh preview defaults to
+  // every CHANGED row selected; INVALID rows (e.g. a cross-key pair member) are selectable so
+  // an operator can try a selected-only subset the server re-checks, while UNKNOWN_KEY,
+  // UNCHANGED, and SKIPPED_SECRET rows can never be written and stay unselectable.
+  const [changedOnly, setChangedOnly] = useState(false);
+  const [selectedImportKeys, setSelectedImportKeys] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const changedKeys = (importResult?.rows ?? [])
+      .filter((row) => row.key && row.status === "CHANGED")
+      .map((row) => row.key as string);
+    setSelectedImportKeys(new Set(changedKeys));
+  }, [importResult]);
+
+  const importRows = importResult?.rows ?? [];
+  const isSelectableImportRow = (status?: string): boolean =>
+    status === "CHANGED" || status === "INVALID";
+  const visibleImportRows = changedOnly
+    ? importRows.filter(
+        (row) =>
+          row.status === "CHANGED" || row.status === "INVALID" || row.status === "UNKNOWN_KEY",
+      )
+    : importRows;
+  const visibleChangedKeys = visibleImportRows
+    .filter((row) => row.key && row.status === "CHANGED")
+    .map((row) => row.key as string);
+  const allVisibleChangedSelected =
+    visibleChangedKeys.length > 0 &&
+    visibleChangedKeys.every((key) => selectedImportKeys.has(key));
+  const someVisibleChangedSelected = visibleChangedKeys.some((key) =>
+    selectedImportKeys.has(key),
+  );
+  const selectedActionableKeys = importRows
+    .filter(
+      (row) => row.key && selectedImportKeys.has(row.key) && isSelectableImportRow(row.status),
+    )
+    .map((row) => row.key as string);
+
+  const toggleImportSelection = (key: string, checked: boolean): void => {
+    setSelectedImportKeys((prev) => {
+      const next = new Set(prev);
+      if (checked) {
+        next.add(key);
+      } else {
+        next.delete(key);
+      }
+      return next;
+    });
+    // A changed selection invalidates any in-flight apply confirmation (#9703): the operator
+    // must re-confirm for the new Apply selected (N) count.
+    onConfirmingChange(false);
+  };
+  const toggleSelectAllVisible = (checked: boolean): void => {
+    setSelectedImportKeys((prev) => {
+      const next = new Set(prev);
+      for (const key of visibleChangedKeys) {
+        if (checked) {
+          next.add(key);
+        } else {
+          next.delete(key);
+        }
+      }
+      return next;
+    });
+    onConfirmingChange(false);
+  };
+
   return (
     <section
       aria-labelledby="config-import-heading"
@@ -148,8 +217,7 @@ export function CatalogImportPanel({
         </button>
         {importResult &&
           importResult.dryRun &&
-          importResult.changedCount > 0 &&
-          importResult.invalidCount === 0 &&
+          selectedActionableKeys.length > 0 &&
           !importConfirming && (
             <button
               type="button"
@@ -158,7 +226,7 @@ export function CatalogImportPanel({
               disabled={importApplying || importPreviewing || writeBlocked}
               onClick={() => onConfirmingChange(true)}
             >
-              {message(ADMIN_MSG.CONFIG_IMPORT_APPLY)}
+              {message(ADMIN_MSG.CONFIG_IMPORT_APPLY_SELECTED, [selectedActionableKeys.length])}
             </button>
           )}
         {importConfirming && (
@@ -168,7 +236,7 @@ export function CatalogImportPanel({
               data-testid="config-import-confirm-button"
               style={buttonStyle}
               disabled={importApplying || writeBlocked}
-              onClick={onApply}
+              onClick={() => onApply(selectedActionableKeys)}
             >
               {importApplying
                 ? message(ADMIN_MSG.CONFIG_IMPORT_APPLYING)
@@ -211,6 +279,21 @@ export function CatalogImportPanel({
               importResult.skippedCount,
             ])}
           </p>
+          {importResult.rows.length > 0 && (
+            <div style={{ marginBottom: 8 }}>
+              <label htmlFor="perc-config-import-changed-only" style={{ fontSize: 12 }}>
+                <input
+                  id="perc-config-import-changed-only"
+                  type="checkbox"
+                  data-testid="config-import-changed-only"
+                  checked={changedOnly}
+                  disabled={importPreviewing || importApplying}
+                  onChange={(e) => setChangedOnly(e.target.checked)}
+                />{" "}
+                {message(ADMIN_MSG.CONFIG_IMPORT_CHANGED_ONLY)}
+              </label>
+            </div>
+          )}
           {importResult.rows.length === 0 ? (
             <p data-testid="config-import-no-rows">
               {message(ADMIN_MSG.CONFIG_IMPORT_NO_ROWS)}
@@ -220,6 +303,33 @@ export function CatalogImportPanel({
               tableTestId="config-import-diff-table"
               rowTestId="config-import-row"
               columns={[
+                {
+                  label: (
+                    <input
+                      type="checkbox"
+                      data-testid="config-import-select-all"
+                      aria-label={message(ADMIN_MSG.CONFIG_IMPORT_SELECT_ALL_VISIBLE)}
+                      checked={allVisibleChangedSelected}
+                      disabled={
+                        !importResult.dryRun ||
+                        importPreviewing ||
+                        importApplying ||
+                        visibleChangedKeys.length === 0
+                      }
+                      ref={(el) => {
+                        if (el) {
+                          el.indeterminate =
+                            someVisibleChangedSelected && !allVisibleChangedSelected;
+                        }
+                      }}
+                      onChange={(e) => toggleSelectAllVisible(e.target.checked)}
+                    />
+                  ),
+                  testId: "config-import-select-all-header",
+                  ariaLabel: message(ADMIN_MSG.CONFIG_IMPORT_SELECT_ALL_VISIBLE),
+                  style: thStyle,
+                  scope: "col",
+                },
                 { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_KEY), style: thStyle },
                 { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_SOURCE), style: thStyle },
                 { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_CURRENT), style: thStyle },
@@ -228,12 +338,29 @@ export function CatalogImportPanel({
                 { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_RESTART), style: thStyle },
                 { label: message(ADMIN_MSG.CONFIG_IMPORT_COL_ERROR), style: thStyle },
               ]}
-              rows={importResult.rows.map((row, index): SimpleCatalogRow => {
+              rows={visibleImportRows.map((row, index): SimpleCatalogRow => {
                 const key = row.key ?? `row-${index}`;
+                const selectable =
+                  Boolean(row.key) && importResult.dryRun && isSelectableImportRow(row.status);
                 return {
                   key: `${key}-${index}`,
                   testId: `config-import-row-${key}`,
                   cells: [
+                    {
+                      style: tdStyle,
+                      content: (
+                        <input
+                          type="checkbox"
+                          data-testid={`config-import-select-${key}`}
+                          aria-label={message(ADMIN_MSG.CONFIG_IMPORT_SELECT_KEY, [key])}
+                          checked={selectable && selectedImportKeys.has(key)}
+                          disabled={
+                            !selectable || importPreviewing || importApplying || writeBlocked
+                          }
+                          onChange={(e) => toggleImportSelection(key, e.target.checked)}
+                        />
+                      ),
+                    },
                     { content: row.key ?? "", style: tdStyle },
                     { content: row.sourceFile ?? "", style: tdStyle },
                     {

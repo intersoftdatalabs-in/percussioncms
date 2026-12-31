@@ -459,19 +459,35 @@ identical preview/apply pipeline below:
   (`CHANGED`, `UNCHANGED`, `INVALID`, `SKIPPED_SECRET`, or `UNKNOWN_KEY`), restart-required flag,
   and validation message — without touching any file. Unknown keys and invalid values are reported
   per row with the validation error.
+- **Selectively apply part of a diff (#9703).** Each diff row has a selection checkbox (changed
+  rows are selected by default; the header checkbox selects/deselects all visible changed rows).
+  Turn on **Show changed / issues only** to hide `UNCHANGED` and `SKIPPED_SECRET` rows while you
+  review. Uncheck rows you do not want to apply here — for example environment-specific keys such
+  as `publicCmsHostname`, `bindPort`, or `auth.publicBaseUrl` when promoting staging to production —
+  and the apply button reads **Apply selected (N)** for exactly the rows still checked. Rows left
+  unchecked are reported in the diff but are never written.
 - **Secrets are never overwritten with a mask.** A secret entry whose proposed value is blank or the
   mask `********` is reported as `SKIPPED_SECRET`: the stored secret on this server is kept
   unchanged, and the mask string is never persisted as a real secret. Secret values are masked in
   every diff row, API response, and audit record — a raw secret is never echoed back.
-- **Apply requires an explicit confirmation.** Review the diff, choose **Apply changes**, then
-  **Confirm apply**. Any `INVALID` or `UNKNOWN_KEY` row blocks the whole apply (HTTP 400, nothing
-  written). Cross-key validation applies to imports too (#9268): a batch proposing
+- **Apply requires an explicit confirmation.** Review the diff, choose **Apply selected (N)**, then
+  **Confirm apply**. Only the selected rows are written: an `INVALID` or `UNKNOWN_KEY` row that you
+  left unchecked no longer blocks the apply, so you can apply the valid checked rows without first
+  hand-editing the payload to remove one broken row (HTTP 400 with nothing written still results
+  when a *selected* row is invalid or unknown). Cross-key validation applies to imports too
+  (#9268) and, for a selective apply, is checked against the combined post-import state — the
+  current values plus the selected rows only: a batch proposing
   `allowCredentials=true` together with (or against the current) wildcard `allowedOrigins=*`, or a
   negative `systemAuditLogRetentionDays`, marks the offending changed row(s) `INVALID` in the
-  dry-run preview and blocks the apply. When all rows are valid, the server backs up each touched source file
+  dry-run preview and blocks applying those selected rows. Because the preview evaluates the whole
+  payload, an `INVALID` cross-key pair row can still be checked individually; the server then
+  re-validates your selected subset on apply. When the selected rows are valid, the server backs up each touched source file
   (`<file>.bak.<timestamp>`), writes the changes atomically (restoring backups if a write fails),
   audit-logs each change with masked old/new values, and reloads the catalog with the new live
-  values.
+  values. Via the REST API, the selection is the optional `selectedKeys` list on the JSON import
+  request body, or repeated/comma-separated `?selectedKeys=` query parameters on the
+  `.properties` import; omitting it keeps the legacy all-or-nothing apply, and the result reports
+  `selectedCount`/`excludedCount` with a per-row `selected` flag.
 - **Restart-required keys raise the pending-restart banner.** Applying a change to a
   *Restart required* key marks it *Pending restart* until the CMS is restarted; live-reload keys
   apply immediately with no banner.
@@ -493,7 +509,8 @@ identical preview/apply pipeline below:
   a key, or carry a malformed `\uXXXX` escape. Error messages never echo payload values.
   Via the REST API, send the raw text with `Content-Type: text/plain` to
   `POST /services/configcatalog/import?dryRun=true|false` (the `dryRun` flag is a query parameter
-  in this mode; it defaults to `true`).
+  in this mode; it defaults to `true`; add repeatable `?selectedKeys=<key>` parameters for a
+  selective apply, #9703).
 
 ## Read-only logging and datasource domains (#9122)
 

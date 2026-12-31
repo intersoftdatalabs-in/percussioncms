@@ -254,6 +254,11 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
                     : ConfigurationCatalogImportRow.STATUS_CHANGED);
           }
         }
+        // Test stub (#9703): mirror production selective mode — mark selected membership and
+        // count only selected CHANGED rows as applied.
+        if (request != null && request.getSelectedKeys() != null) {
+          row.setSelected(key != null && request.getSelectedKeys().contains(key.trim()));
+        }
         rows.add(row);
       }
     }
@@ -264,6 +269,21 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
             + countStatus(rows, ConfigurationCatalogImportRow.STATUS_INVALID);
     int skipped = countStatus(rows, ConfigurationCatalogImportRow.STATUS_SKIPPED_SECRET);
     boolean dryRun = request == null || request.isDryRunEnabled();
+    boolean selective = request != null && request.getSelectedKeys() != null;
+    int selectedCount =
+        selective
+            ? (int) rows.stream().filter(r -> Boolean.TRUE.equals(r.getSelected())).count()
+            : rows.size();
+    int appliedChanged =
+        selective
+            ? (int)
+                rows.stream()
+                    .filter(
+                        r ->
+                            ConfigurationCatalogImportRow.STATUS_CHANGED.equals(r.getStatus())
+                                && Boolean.TRUE.equals(r.getSelected()))
+                    .count()
+            : changed;
     ConfigurationCatalogImportResult result = new ConfigurationCatalogImportResult();
     result.setSchemaVersion(ConfigurationCatalogExport.SCHEMA_VERSION);
     result.setDryRun(dryRun);
@@ -273,7 +293,9 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
     result.setUnchangedCount(unchanged);
     result.setInvalidCount(invalid);
     result.setSkippedCount(skipped);
-    result.setAppliedCount(dryRun ? 0 : changed);
+    result.setExcludedCount(rows.size() - selectedCount);
+    result.setSelectedCount(selectedCount);
+    result.setAppliedCount(dryRun ? 0 : appliedChanged);
     result.setRestartRequiredKeys(List.of());
     result.setBackupFileNames(List.of());
     return result;

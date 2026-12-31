@@ -35,8 +35,10 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.UriInfo;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.time.Instant;
 import java.util.List;
@@ -378,13 +380,20 @@ public class ConfigurationCatalogResource {
       summary = "Import a redacted configuration catalog JSON (dry-run diff, then apply)",
       description =
           "Admin only. Accepts a redacted export payload {schemaVersion, entries} plus dryRun"
-              + " (default true). Every key is validated against the catalog and diffed into"
+              + " (default true) and an optional selectedKeys list (#9703). Every key is"
+              + " validated against the catalog and diffed into"
               + " typed rows (key, sourceFile, currentValue, proposedValue, status,"
-              + " restartRequired, validationError). dryRun=true never modifies backing files."
+              + " restartRequired, validationError, selected). dryRun=true never modifies backing"
+              + " files."
               + " dryRun=false rejects invalid payloads with 400 (nothing written), skips masked"
               + " secret sentinels so stored secrets are never overwritten, takes a timestamped"
               + " backup of each touched source file, applies atomically, audits masked changes,"
-              + " and records restart-required keys as pending restart. Non-Admin callers get 403.",
+              + " and records restart-required keys as pending restart. With selectedKeys present"
+              + " (including empty), only the selected keys are applied: unselected INVALID/"
+              + " UNKNOWN_KEY rows are reported but do not block the apply, cross-key validation"
+              + " runs against the combined post-import state (current values plus selected rows"
+              + " only), and the result carries selectedCount/excludedCount. Absent selectedKeys"
+              + " keeps the legacy all-or-nothing apply. Non-Admin callers get 403.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -429,9 +438,15 @@ public class ConfigurationCatalogResource {
               + " and blank lines ignored, backslash escapes per java.util.Properties) and feeds"
               + " the identical typed diff/validation pipeline as the JSON import: per-key rows"
               + " (key, sourceFile, currentValue, proposedValue, status, restartRequired,"
-              + " validationError), masked-secret skipping, and (only with dryRun=false) backup,"
+              + " validationError, selected), masked-secret skipping, and (only with dryRun=false)"
+              + " backup,"
               + " atomic apply, masked audit, and pending-restart recording. dryRun is the"
-              + " ?dryRun= query parameter and defaults to true. Duplicate keys, CR/LF/NUL in a"
+              + " ?dryRun= query parameter and defaults to true. The optional ?selectedKeys="
+              + " query parameter (#9703, repeatable; comma-separated values also accepted)"
+              + " restricts a dryRun=false apply to exactly those keys — unselected INVALID/"
+              + " UNKNOWN_KEY rows do not block it and cross-key validation uses the combined"
+              + " post-import state (current values plus selected rows only); absent keeps the"
+              + " legacy all-or-nothing apply. Duplicate keys, CR/LF/NUL in a"
               + " parsed key or value, malformed escapes, and oversized payloads are 400 with"
               + " nothing written. Non-Admin callers get 403 before parsing.",
       responses = {
@@ -453,6 +468,14 @@ public class ConfigurationCatalogResource {
                       + " the valid changes after backup")
           @QueryParam("dryRun")
           String dryRun,
+      @Parameter(
+              description =
+                  "Optional selective-apply keys (#9703): repeatable ?selectedKeys=key, with"
+                      + " comma-separated values also accepted. Absent keeps the legacy"
+                      + " all-or-nothing apply; present applies only those keys")
+          @QueryParam("selectedKeys")
+          List<String> selectedKeys,
+      @Context UriInfo uriInfo,
       @Parameter(description = "Raw .properties payload (key=value lines)")
           String propertiesText) {
     try {
@@ -461,7 +484,10 @@ public class ConfigurationCatalogResource {
       // Only an explicit, valid false may enable writes; anything else malformed is 400 here,
       // before the adaptor (and any write) is reached.
       Boolean dryRunFlag = parseOptionalBoolean(dryRun, "dryRun");
-      return normalizeImportResult(requireAdaptor().importProperties(propertiesText, dryRunFlag));
+      return normalizeImportResult(
+          requireAdaptor()
+              .importProperties(
+                  propertiesText, dryRunFlag, flattenSelectedKeys(selectedKeys, uriInfo)));
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {
@@ -469,6 +495,42 @@ public class ConfigurationCatalogResource {
     } catch (Exception e) {
       throw new WebApplicationException(e, 500);
     }
+  }
+
+  /**
+   * Flatten {@code ?selectedKeys=} values (#9703): repeated parameters are collected by CXF into
+   * the list, and each value may itself be comma-separated ({@code ?selectedKeys=a,b}). Presence
+   * is decided by {@link UriInfo#getQueryParameters()} when available, because CXF injects an
+   * <em>empty list</em> (not {@code null}) for an absent {@code @QueryParam} collection — treating
+   * that as an explicit empty selection would silently turn every legacy {@code .properties}
+   * apply into a no-op (agy review #9703; proven live against the QA cell). Absent parameter
+   * stays {@code null} (legacy all-or-nothing); present values are comma-split and trimmed here,
+   * while blank/duplicate/absent-from-payload validation stays in the adaptor (400 there, after
+   * the fail-closed Admin check). Direct unit-test calls pass a {@code null} {@link UriInfo} and
+   * fall back to the list's own null-ness.
+   */
+  private static List<String> flattenSelectedKeys(List<String> selectedKeys, UriInfo uriInfo) {
+    boolean present =
+        uriInfo != null
+            ? uriInfo.getQueryParameters().containsKey("selectedKeys")
+            : selectedKeys != null;
+    if (!present) {
+      return null;
+    }
+    if (selectedKeys == null) {
+      return List.of();
+    }
+    List<String> flattened = new java.util.ArrayList<>();
+    for (String value : selectedKeys) {
+      if (value == null) {
+        flattened.add(null);
+        continue;
+      }
+      for (String token : value.split(",", -1)) {
+        flattened.add(token.trim());
+      }
+    }
+    return flattened;
   }
 
   /** Null-result guard plus null-collection normalization shared by both import modes (#9561). */
@@ -486,6 +548,12 @@ public class ConfigurationCatalogResource {
     }
     if (result.getBackupFileNames() == null) {
       result.setBackupFileNames(List.of());
+    }
+    if (result.getExcludedCount() == null) {
+      result.setExcludedCount(0);
+    }
+    if (result.getSelectedCount() == null) {
+      result.setSelectedCount(result.getRows().size());
     }
     return result;
   }

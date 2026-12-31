@@ -163,6 +163,22 @@ class ConfigurationCatalogPropertiesParserTest {
     ConfigurationCatalogImportRequest preview =
         ConfigurationCatalogPropertiesParser.toImportRequest("bindPort=8080\n", null);
     assertTrue(preview.isDryRunEnabled());
+    // Legacy two-arg form carries no selective filter.
+    assertEquals(null, preview.getSelectedKeys());
+  }
+
+  @Test
+  void toImportRequestCarriesSelectedKeysVerbatimCopy() {
+    // #9703: the properties pipeline carries the selective filter onto the JSON-pipeline
+    // request (defensively copied so later caller mutation cannot widen the apply set).
+    java.util.List<String> selected = new java.util.ArrayList<>(List.of("bindPort"));
+    ConfigurationCatalogImportRequest request =
+        ConfigurationCatalogPropertiesParser.toImportRequest(
+            "bindPort=8080\nresponseCloseDelay=25\n", Boolean.FALSE, selected);
+    selected.add("responseCloseDelay");
+
+    assertEquals(List.of("bindPort"), request.getSelectedKeys());
+    assertEquals(2, request.getEntries().size());
   }
 
   @Test

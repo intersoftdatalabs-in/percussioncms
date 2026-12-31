@@ -318,6 +318,40 @@ class ConfigurationCatalogPropertiesImportTest {
   }
 
   @Test
+  void selectivePropertiesApplyIgnoresUnselectedInvalidAndUnknownRows() throws Exception {
+    // #9703: .properties selective apply mirrors the JSON path — the unselected INVALID and
+    // UNKNOWN_KEY rows are reported but do not block applying the selected valid row.
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    ConfigurationCatalogImportResult result =
+        adaptor.importProperties(
+            "bindPort=8080\nrequireHTTPS=maybe\nno.such.key=x\n",
+            Boolean.FALSE,
+            List.of("bindPort"));
+
+    assertTrue(result.getApplied());
+    assertEquals(1, result.getAppliedCount());
+    assertEquals(2, result.getExcludedCount());
+    assertEquals(1, result.getSelectedCount());
+    assertEquals("8080", persistedProp("bindPort"));
+    assertEquals("false", propsMap.get("requireHTTPS"));
+    assertEquals(1, audits.size());
+    assertEquals("bindPort", audits.get(0).key());
+
+    // Selecting the invalid row instead still blocks with nothing written.
+    IllegalArgumentException blocked =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                adaptor.importProperties(
+                    "bindPort=9092\nrequireHTTPS=maybe\n",
+                    Boolean.FALSE,
+                    List.of("requireHTTPS")));
+    assertTrue(blocked.getMessage().contains("requireHTTPS"));
+    assertEquals("8080", propsMap.get("bindPort"));
+    assertEquals(1, audits.size());
+  }
+
+  @Test
   void readOnlyKeyRestatedIsUnchangedAndDifferingIsInvalid() throws Exception {
     Path log4j2 = tempDir.resolve("log4j2.xml");
     Files.writeString(
