@@ -27,15 +27,34 @@ public class ScimException extends RuntimeException {
 
   private final int httpStatus;
   private final String scimType;
+  private final long retryAfterSeconds;
 
   public ScimException(int httpStatus, String scimType, String detail) {
+    this(httpStatus, scimType, detail, 0L);
+  }
+
+  /**
+   * @param retryAfterSeconds when positive, emitted as the {@code Retry-After} response header
+   *     (used for HTTP 429 throttling responses)
+   */
+  public ScimException(
+      int httpStatus, String scimType, String detail, long retryAfterSeconds) {
     super(detail);
     this.httpStatus = httpStatus;
     this.scimType = scimType;
+    this.retryAfterSeconds = Math.max(0L, retryAfterSeconds);
   }
 
   public static ScimException unauthenticated() {
     return new ScimException(401, null, "Bearer token missing, invalid, or SCIM provisioning disabled");
+  }
+
+  /**
+   * 429 Too Many Requests: SCIM request or failed-authentication rate limit exceeded (#9708). The
+   * {@code retryAfterSeconds} value is emitted as the {@code Retry-After} header.
+   */
+  public static ScimException rateLimited(long retryAfterSeconds, String detail) {
+    return new ScimException(429, null, detail, retryAfterSeconds);
   }
 
   /**
@@ -77,6 +96,11 @@ public class ScimException extends RuntimeException {
 
   public String getScimType() {
     return scimType;
+  }
+
+  /** Seconds a throttled client should wait before retrying; {@code 0} when not applicable. */
+  public long getRetryAfterSeconds() {
+    return retryAfterSeconds;
   }
 
   public ScimError toError() {

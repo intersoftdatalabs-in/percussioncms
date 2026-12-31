@@ -56,6 +56,9 @@ Authentication and recovery settings live in `rxconfig/Server/server.properties`
 | `auth.rateLimit.emailVerifyResendPerUserPerHour` | `5` | Hourly verification link issuance limit per user account. |
 | `auth.rateLimit.mfaVerifyPerIpPerMinute` | `20` | Per-minute MFA challenge/step-up limit per client IP (returns HTTP `429`). |
 | `auth.rateLimit.mfaVerifyPerUserPerMinute` | `10` | Per-minute MFA challenge/step-up limit per user account (returns HTTP `429`). |
+| `auth.scim.rateLimit.failedAuthPerIpPerMinute` | `20` | Per-minute failed SCIM bearer authentication limit per client IP (returns SCIM `429` + `Retry-After`). |
+| `auth.scim.rateLimit.requestsPerTokenPerMinute` | `600` | Per-minute valid SCIM request limit per bearer token (returns SCIM `429` + `Retry-After`). |
+| `auth.scim.rateLimit.bulkPerTokenPerMinute` | `60` | Per-minute `POST /scim/v2/Bulk` request limit per bearer token (returns SCIM `429` + `Retry-After`). |
 
 ## Verified email lifecycle and staged email changes
 
@@ -1598,6 +1601,17 @@ write persists the named `tokens` format. Auth & MFA Readiness reports enabled S
 expired or expiring within 30 days (including a legacy previous-overlap grace token whose deadline
 is closing) as `SSO_SCIM_TOKEN`; rotate by creating a replacement token, updating the identity
 provider, then revoking the old token.
+
+<**Rate limiting and abuse protection.** SCIM provisioning enforces Bucket4j rate limits in
+`server.properties` (read live, defaults shown in the rollout policy table above):
+`auth.scim.rateLimit.failedAuthPerIpPerMinute` caps failed bearer authentication attempts from one
+client IP (401 floods), `auth.scim.rateLimit.requestsPerTokenPerMinute` caps valid requests per
+bearer token, and `auth.scim.rateLimit.bulkPerTokenPerMinute` applies a stricter per-token budget
+to `POST /services/scim/v2/Bulk` requests. When a budget is exhausted the request returns HTTP
+`429 Too Many Requests` with the RFC 7644 SCIM error body
+(`urn:ietf:params:scim:schemas:core:2.0:Error`, `status: "429"`) and a `Retry-After` response
+header (seconds, 60) telling the IdP when to retry. SCIM authentication loads the token registry
+once per request, so throttling also reduces registry I/O under flood or fast sync loops.
 
 **Deprovisioning.** Setting `active=false` (PUT/PATCH) records the user as deactivated in the
 shared `PSX_SCIM_DEACTIVATED_USER` database table (previously
