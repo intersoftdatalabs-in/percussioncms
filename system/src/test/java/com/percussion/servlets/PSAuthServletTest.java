@@ -733,6 +733,96 @@ class PSAuthServletTest {
     }
   }
 
+  @Test
+  void mfaCompletionRejectedWhenPreChallengeSessionVersionBumped() throws Exception {
+    // #9727: the challenge captured generation 1 at creation; a logout / admin force sign-out
+    // committed the bump to 2 while the challenge was pending. Completion must fail closed.
+    AtomicBoolean finalized = new AtomicBoolean(false);
+    PSAuthServlet mfaServlet =
+        new PSAuthServlet(
+            accountService,
+            mfaService,
+            recoveryService,
+            csrfGuard,
+            (req, res, sub, locale) -> {
+              finalized.set(true);
+              return req;
+            },
+            user -> List.of("Editor"));
+    MockHttpSession session = new MockHttpSession();
+    session.setAttribute(
+        PSSecurityFilter.ATTR_PENDING_MFA_TX,
+        new PSSecurityFilter.PendingMfaContext("tx-9727", "alice", null, null, false, 1L));
+    when(mfaService.getTransactionStatus("tx-9727"))
+        .thenReturn(
+            new PSMfaTxStatus(
+                true,
+                "tx-9727",
+                "MFA_CHALLENGE",
+                "alice",
+                "/cm/app/home",
+                "en-us",
+                List.of("Editor"),
+                true,
+                false,
+                8L,
+                Instant.now().plusSeconds(300)));
+    MockHttpServletRequest getReq = new MockHttpServletRequest("GET", "/auth/challenge");
+    getReq.setPathInfo("/challenge");
+    getReq.setSession(session);
+    getReq.setCookies(new Cookie(PSSecurityFilter.AUTH_TX_COOKIE_NAME, "tx-9727"));
+    mfaServlet.doGet(getReq, new MockHttpServletResponse());
+    String csrf = (String) getReq.getAttribute(PSAuthServlet.ATTR_CSRF_TOKEN);
+    when(mfaService.verifyChallengeTotp("tx-9727", "123456", "127.0.0.1"))
+        .thenReturn(
+            new PSMfaChallengeOutcome(
+                true,
+                PSMfaChallengeOutcome.STATUS_VERIFIED,
+                "ok",
+                "alice",
+                "/cm/app/home",
+                "en-us",
+                List.of("Editor"),
+                8L));
+    PSSecurityFilter.sessionVersionResolver = user -> 2L;
+    try {
+      MockHttpServletRequest post = new MockHttpServletRequest("POST", "/auth/challenge/totp");
+      post.setPathInfo("/challenge/totp");
+      post.setSession(session);
+      post.setCookies(new Cookie(PSSecurityFilter.AUTH_TX_COOKIE_NAME, "tx-9727"));
+      post.setRemoteAddr("127.0.0.1");
+      post.addHeader(PSAuthCsrfGuard.HEADER_NAME, csrf);
+      post.setContentType("application/json");
+      post.setContent("{\"code\":\"123456\"}".getBytes(StandardCharsets.UTF_8));
+      MockHttpServletResponse res = new MockHttpServletResponse();
+
+      mfaServlet.doPost(post, res);
+
+      assertEquals(401, res.getStatus());
+      assertTrue(res.getContentAsString().contains("SESSION_FINALIZE_FAILED"));
+      assertFalse(finalized.get(), "bumped session generation must never finalize a CMS session");
+    } finally {
+      PSSecurityFilter.resetAuthHooksForTest();
+    }
+  }
+
+  @Test
+  void mfaCompletionAcceptsUnchangedPreChallengeSessionVersion() throws Exception {
+    PSSecurityFilter.sessionVersionResolver = user -> 4L;
+    try {
+      MockHttpSession session =
+          mfaSession9363(
+              "tx-9727-ok",
+              "alice",
+              new PSSecurityFilter.PendingMfaContext("tx-9727-ok", "alice", null, null, false, 4L),
+              null);
+      MockHttpServletResponse res = completeTotp9363(session, "tx-9727-ok", "alice");
+      assertEquals(200, res.getStatus());
+    } finally {
+      PSSecurityFilter.resetAuthHooksForTest();
+    }
+  }
+
   private static MockHttpServletRequest newLoginPasskeyVerifyRequest(
       jakarta.servlet.http.HttpSession session, String csrf) {
     MockHttpServletRequest req =

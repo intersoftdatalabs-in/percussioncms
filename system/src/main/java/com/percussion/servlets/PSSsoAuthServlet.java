@@ -998,6 +998,16 @@ public class PSSsoAuthServlet extends HttpServlet {
         redirectLoginError(request, response, MSG_INVALID_STATE);
         return;
       }
+      // #9727: capture the account's session generation before the revocation check below and
+      // carry it through finalization (or the MFA challenge) so a logout / admin force sign-out
+      // that commits between the tombstone check and session finalization fails closed instead of
+      // being stamped into a fresh session.
+      Subject subject = buildSubject(result);
+      PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
+      String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
+      request.setAttribute(
+          PSSecurityFilter.ATTR_EXPECTED_SESSION_VERSION,
+          PSSecurityFilter.captureSessionVersion(userName));
       // Atomically check identity revocations (logout arrived during the token exchange before
       // this session was registered) and register for back-channel logout (#9192 Codex P1).
       boolean registered = true;
@@ -1025,9 +1035,6 @@ public class PSSsoAuthServlet extends HttpServlet {
           request,
           new PSSsoSessionIdentity(
               providerId, "OIDC", result.subject(), null, result.idTokenHint()));
-      Subject subject = buildSubject(result);
-      PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
-      String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
       PSLoginPolicyDecision decision = policyEvaluator.evaluate(request, response, subject, userName);
       String safeRedirect = contextPrefixedPath(request, resolvePostLoginTarget(request, pending));
       completeCallbackLogin(

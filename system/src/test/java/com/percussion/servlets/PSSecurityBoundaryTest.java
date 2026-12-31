@@ -689,6 +689,131 @@ class PSSecurityBoundaryTest {
   }
 
   @Test
+  void finalizeRejectsSignInWhenSessionVersionBumpedAfterPreCheckSnapshot() {
+    // #9727: the sign-in captured generation 1 before its revocation check, a concurrent logout /
+    // admin force sign-out committed the bump to generation 2, and finalization now reads 2:
+    // completion must fail closed without creating or stamping a session.
+    PSSecurityFilter.sessionVersionResolver = user -> 2L;
+    Subject alice = subjectFor("alice", "Admin");
+    MockHttpServletRequest req = new MockHttpServletRequest("GET", "/cm/app/home");
+    req.setAttribute(PSSecurityFilter.ATTR_EXPECTED_SESSION_VERSION, 1L);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    assertThrows(
+        LoginException.class,
+        () -> PSSecurityFilter.finalizeAuthenticatedSession(req, res, alice, null));
+
+    if (req.getSession(false) != null) {
+      assertNull(req.getSession(false).getAttribute(PSSecurityFilter.SUBJECT));
+      assertNull(req.getSession(false).getAttribute(PSSecurityFilter.ATTR_SESSION_VERSION));
+    }
+    assertFalse(PSSecurityFilter.isAuthenticated(req));
+  }
+
+  @Test
+  void finalizeAcceptsSignInWhenExpectedSessionVersionMatches() throws Exception {
+    PSSecurityFilter.sessionVersionResolver = user -> 5L;
+    Subject alice = subjectFor("alice", "Admin");
+    MockHttpServletRequest req = new MockHttpServletRequest("POST", "/login");
+    req.setScheme("https");
+    req.setServerName("cms.example.com");
+    req.setServerPort(443);
+    req.setAttribute(PSSecurityFilter.ATTR_EXPECTED_SESSION_VERSION, 5L);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    PSSecurityFilter.finalizeAuthenticatedSession(req, res, alice, null);
+
+    assertEquals(5L, req.getSession(false).getAttribute(PSSecurityFilter.ATTR_SESSION_VERSION));
+    assertTrue(PSSecurityFilter.isAuthenticated(req));
+  }
+
+  @Test
+  void beginMfaLoginChallengeCapturesPreChallengeSessionVersion() throws Exception {
+    Subject alice = subjectFor("alice", "Admin");
+    PSSecurityFilter.sessionVersionResolver = user -> 5L;
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    when(mfa.createLoginTransaction(
+            eq(PSAuthLoginTx.TYPE_MFA_CHALLENGE),
+            eq("alice"),
+            eq("/cm/app/home"),
+            eq("en-us"),
+            anyCollection()))
+        .thenReturn(
+            new PSMfaTxStatus(
+                true,
+                "tx-version-1",
+                "MFA_CHALLENGE",
+                "alice",
+                "/cm/app/home",
+                "en-us",
+                List.of("Admin"),
+                true,
+                false,
+                10L,
+                Instant.now().plusSeconds(300)));
+    PSSecurityFilter.mfaServiceOverride = mfa;
+
+    MockHttpServletRequest req = new MockHttpServletRequest("POST", "/login");
+    req.setScheme("https");
+    req.setServerName("cms.example.com");
+    req.setServerPort(443);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    PSSecurityFilter.beginMfaLoginChallenge(
+        req, res, alice, PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE, "/cm/app/home", "en-us");
+
+    PSSecurityFilter.PendingMfaContext pending =
+        (PSSecurityFilter.PendingMfaContext)
+            req.getSession().getAttribute(PSSecurityFilter.ATTR_PENDING_MFA_TX);
+    assertEquals(5L, pending.expectedSessionVersion());
+  }
+
+  @Test
+  void beginMfaLoginChallengeInheritsSsoPreCheckGenerationSnapshot() throws Exception {
+    // SSO callbacks capture the generation before their revocation check and pass it on the
+    // request; the MFA challenge must keep that earlier snapshot rather than re-reading a bumped
+    // generation at challenge creation (#9727).
+    Subject alice = subjectFor("alice", "Admin");
+    PSSecurityFilter.sessionVersionResolver = user -> 9L;
+    IPSMfaService mfa = mock(IPSMfaService.class);
+    when(mfa.createLoginTransaction(
+            eq(PSAuthLoginTx.TYPE_MFA_CHALLENGE),
+            eq("alice"),
+            eq("/cm/app/home"),
+            eq("en-us"),
+            anyCollection()))
+        .thenReturn(
+            new PSMfaTxStatus(
+                true,
+                "tx-version-2",
+                "MFA_CHALLENGE",
+                "alice",
+                "/cm/app/home",
+                "en-us",
+                List.of("Admin"),
+                true,
+                false,
+                10L,
+                Instant.now().plusSeconds(300)));
+    PSSecurityFilter.mfaServiceOverride = mfa;
+
+    MockHttpServletRequest req = new MockHttpServletRequest("POST", "/login");
+    req.setScheme("https");
+    req.setServerName("cms.example.com");
+    req.setServerPort(443);
+    req.setAttribute(PSSecurityFilter.ATTR_EXPECTED_SESSION_VERSION, 2L);
+    MockHttpServletResponse res = new MockHttpServletResponse();
+
+    PSSecurityFilter.beginMfaLoginChallenge(
+        req, res, alice, PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE, "/cm/app/home", "en-us");
+
+    PSSecurityFilter.PendingMfaContext pending =
+        (PSSecurityFilter.PendingMfaContext)
+            req.getSession().getAttribute(PSSecurityFilter.ATTR_PENDING_MFA_TX);
+    assertEquals(2L, pending.expectedSessionVersion());
+  }
+
+  @Test
   void postWithStaleSessionVersionIsRejectedAndDoesNotInvokeChain() throws Exception {
     Subject alice = subjectFor("alice", "Admin");
     PSSecurityFilter.sessionVersionResolver = user -> 2L;

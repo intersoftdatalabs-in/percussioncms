@@ -49,12 +49,20 @@ import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
 import com.intsof.percussioncms.auditlog.DefaultAuditLogService;
 import com.intsof.percussioncms.auditlog.spi.ConcurrentMemoryAuditLogRepository;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
+import com.percussion.utils.request.PSRequestInfoBase;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import jakarta.servlet.http.Cookie;
 import javax.security.auth.Subject;
@@ -293,6 +301,69 @@ class PSSsoSamlAuthServletTest {
     assertTrue(finalizedSubject.get().getPrincipals().stream()
         .anyMatch(principal -> principal.getName().contains("alice")));
     assertEquals(0, servlet.pendingLoginCount());
+  }
+
+  @Test
+  void acsCallbackFailsClosedWhenConcurrentLogoutBumpCommitsAfterPreCheckSnapshot()
+      throws Exception {
+    // #9727 interleaving: the revocation tombstone check inside stamp() passes, then a concurrent
+    // logout / admin force sign-out commits its SESSION_VERSION bump before finalization. The ACS
+    // callback must fail closed instead of stamping the bumped generation into a fresh session.
+    servlet =
+        new PSSsoSamlAuthServlet(
+            service, PSSecurityFilter::finalizeAuthenticatedSession, evaluator, mfaStarter);
+    startLogin();
+    when(service.completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString()))
+        .thenReturn(new PSSsoSamlLoginResult("alice", List.of("Editor")));
+    CountDownLatch snapshotCaptured = new CountDownLatch(1);
+    CountDownLatch bumpCommitted = new CountDownLatch(1);
+    AtomicLong generation = new AtomicLong(1L);
+    AtomicInteger reads = new AtomicInteger();
+    PSSecurityFilter.sessionVersionResolver =
+        user -> {
+          if (reads.getAndIncrement() == 0) {
+            long captured = generation.get();
+            snapshotCaptured.countDown();
+            try {
+              bumpCommitted.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+            return captured;
+          }
+          return generation.get();
+        };
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      MockHttpServletRequest req = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
+      MockHttpServletResponse res = new MockHttpServletResponse();
+
+      Future<?> acs =
+          pool.submit(
+              () -> {
+                servlet.doPost(req, res);
+                return null;
+              });
+      assertTrue(snapshotCaptured.await(5, TimeUnit.SECONDS), "pre-check snapshot not captured");
+      // Concurrent logout commits after the pre-check snapshot; the tombstone store itself stays
+      // empty, so the revocation check passes and only the generation fence can reject.
+      generation.set(2L);
+      bumpCommitted.countDown();
+      acs.get(10, TimeUnit.SECONDS);
+
+      assertTrue(
+          res.getRedirectedUrl() != null && res.getRedirectedUrl().startsWith("/login?j_error="),
+          "revoked sign-in must redirect to the clean login error: " + res.getRedirectedUrl());
+      assertNull(
+          req.getSession(true).getAttribute(PSSecurityFilter.SUBJECT),
+          "revoked sign-in must not stamp an authenticated subject");
+    } finally {
+      pool.shutdownNow();
+      PSSecurityFilter.resetAuthHooksForTest();
+      if (PSRequestInfoBase.isInited()) {
+        PSRequestInfoBase.resetRequestInfo();
+      }
+    }
   }
 
   private static ConcurrentMemoryAuditLogRepository installAuditCapture() {
