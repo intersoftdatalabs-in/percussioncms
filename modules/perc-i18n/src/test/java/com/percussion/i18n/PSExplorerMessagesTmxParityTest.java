@@ -229,7 +229,12 @@ public class PSExplorerMessagesTmxParityTest {
    * after {@code Hide items} with the next 60 keys missing {@code de}, through {@code This
    * relationship has no slot for a snippet template}. Slice 5 (issue #8486) continues in document
    * order after that key with the next 60 keys missing {@code de}, through {@code Select a slot
-   * before creating a new item}.
+   * before creating a new item}. Slice 6 (issue #8486) continues in document order after that
+   * key with the next 120 keys missing {@code de}, through {@code Loading translation locales…}
+   * (per-locale fills also cover interleaved batch-A cells already complete in {@code de} but
+   * missing in the other batch-A locales, so es/fr/it/nl/pt/sv/nb/pl/tr insertion counts exceed
+   * 120). Later #8486 slices continue in document order after that key and extend this list;
+   * 513 {@code de}-missing explorer keys remained after slice 6.
    */
   private static final List<String> BATCH_A_8486_ENGLISH =
       List.of(
@@ -542,7 +547,127 @@ public class PSExplorerMessagesTmxParityTest {
           "That content type is not allowed for this slot",
           "Choose a folder before creating.",
           "Choose a snippet template before creating.",
-          "Select a slot before creating a new item");
+          "Select a slot before creating a new item",
+          "Could not create the item in the slot",
+          "The editor did not open.",
+          "Type to search…",
+          "Searching…",
+          "No results",
+          "Search failed",
+          "That search query contains a character that cannot be stored",
+          "Reveal in folder",
+          "You do not have permission to open this item",
+          "Saved search",
+          "Select a saved search…",
+          "Run saved search",
+          "Loading saved searches…",
+          "No saved searches available",
+          "Could not load saved searches",
+          "Retry loading saved searches",
+          "Custom URL views cannot be run from the saved-search list",
+          "Open in Views",
+          "Custom URL views are managed from Developer Views",
+          "Rename saved search",
+          "Delete saved search",
+          "New display name",
+          "Enter a name for the saved search",
+          "Could not rename the saved search",
+          "Saved search renamed",
+          "Delete this saved search?",
+          "Could not delete the saved search",
+          "Saved search deleted",
+          "Edit criteria",
+          "Load this saved search into the filters",
+          "Save criteria",
+          "Save the current filters to this saved search",
+          "Saved search {name} loaded",
+          "Could not load the saved search criteria",
+          "Edit the query or filters before saving criteria",
+          "Load the saved search criteria before saving",
+          "Could not save the saved search criteria",
+          "Saved search {name} updated",
+          "Display format",
+          "Default columns",
+          "Could not load display formats",
+          "Apply columns",
+          "Select a folder before changing columns (HTTP 400)",
+          "Could not save list columns",
+          "Server actions",
+          "Could not load server actions",
+          "Could not load visibility details for this item. Menus stay fully visible.",
+          "Retry visibility details",
+          "Explorer view tools",
+          "Explorer menu bar",
+          "Content Explorer help",
+          "About Content Explorer",
+          "Percussion CMS Content Explorer — modern SPA shell (DCE parity program).",
+          "Show or hide search",
+          "Show or hide folder security",
+          "Search panel",
+          "Folder security panel",
+          "Folder Security",
+          "Open or select a folder to edit security and properties.",
+          "No folderId supplied. Append ?folderId=<id> to this URL.",
+          "Loading permissions",
+          "Failed to load folder permissions",
+          "Permissions saved",
+          "Failed to save permissions",
+          "View-only (you do not have ADMIN access)",
+          "Confirm self-lockout",
+          "Saving these changes will remove your access to this folder. Continue?",
+          "Save anyway",
+          "Add principal",
+          "Folder properties",
+          "Community id",
+          "Workflow id",
+          "Item properties",
+          "Show or hide item properties",
+          "Item properties panel",
+          "Select a page, file, or asset to view or save properties.",
+          "Loading item properties",
+          "Display title",
+          "Clear display title",
+          "Saved display title",
+          "Save properties",
+          "Properties saved",
+          "Details",
+          "State",
+          "Checked out to",
+          "Last modified by",
+          "Created",
+          "Last modified",
+          "Last published",
+          "Scheduled publish",
+          "Scheduled unpublish",
+          "Size",
+          "Summary",
+          "—",
+          "View-only (you do not have write access)",
+          "Name is required to save item properties.",
+          "Item not found.",
+          "Could not save properties (folder selected, name in use, or item locked).",
+          "Select item",
+          "Item type",
+          "Open folder",
+          "Select all items on this page",
+          "Clear all items on this page",
+          "1 item selected",
+          "{count} items selected",
+          "Show or hide clipboard",
+          "1 item added to clipboard",
+          "{count} items added to clipboard",
+          "Recent",
+          "Show or hide recent items",
+          "Recent items",
+          "No recently opened items",
+          "Clear recent items",
+          "Remove from recent items",
+          "That item is no longer available and was removed from recent items",
+          "Translations",
+          "Show or hide translations",
+          "Translations panel",
+          "Select a content item to view locales and create translation variants.",
+          "Loading translation locales…");
 
   /** Batch-A locales back-filled for issue #8486 (base tags; regionals inherit via lookup chain). */
   private static final List<String> BATCH_A_8486_LOCALES =
@@ -1335,6 +1460,104 @@ public class PSExplorerMessagesTmxParityTest {
         List.of(),
         offenders,
         "i18n_translate.json cache disagrees with #8079 slice-3 copy-edit: " + offenders);
+  }
+
+  /**
+   * Copy-edits for issue #8486 batch-A slice 6 (following the
+   * #8491/#8514/#8601/#8611/#8621 pattern): engine renderings with wrong senses — ACL "principal"
+   * as school head / money / client (es director, sv/nb rektor, tr anapara, de Auftraggeber), the
+   * field label {@code Display title} as a verb phrase and {@code Clear display title} with
+   * adjective "clear" (de klar, it chiaro, nl duidelijk) instead of the delete verb, pl {@code
+   * Searching…} as the adjective Badawczy, tr {@code Last
+   * modified by} as a date label, and nb "item" as vare (goods) against the element stem its
+   * sibling keys use. Each corrected segment uses the faithful stem already established by
+   * sibling keys in this file (Folder-ACL principals; Saved/Clear display title; element-family
+   * item sentences).
+   *
+   * <p>{@code Clear all items on this page} (PR #9690 Erlang BLOCK, Codex [P2]): the select-all
+   * checkbox aria-label in {@code DetailList.tsx} — its {@code onChange} only toggles selection
+   * via {@code onToggleSelectItem}, never deletes items. The slice-6 engine renderings described
+   * deleting/cleaning the items themselves (de Löschen, es Borrar, fr Effacer, it Cancella, nl
+   * Wis, pt Limpar, sv Rensa, nb Fjern, pl Wyczyść, tr temizle), misleading screen-reader users
+   * into expecting a destructive action. Each corrected segment now uses the explicit deselect
+   * stem already established by {@code Deselect All} in this file (de abwählen, es deseleccionar,
+   * fr désélectionner, it deseleziona, nl deselecteer, pt desmarcar, sv avmarkera, nb fjern
+   * markeringen, pl odznacz, tr seçimini kaldır), keeping the noun phrase of the shipped segment.
+   * The pre-slice {@code lou} draft predates this slice and is unchanged.
+   */
+  private static final Map<String, Map<String, String>> SLICE6_COPY_EDIT_8486 =
+      Map.of(
+          "Add principal",
+          Map.of(
+              "de", "Prinzipal hinzufügen",
+              "es", "Agregar principal",
+              "sv", "Lägg till principal",
+              "nb", "Legg til prinsipal",
+              "tr", "Asıl ekle"),
+          "Display title",
+          Map.of(
+              "de", "Anzeigetitel",
+              "it", "Titolo visualizzato",
+              "nl", "Weergavetitel",
+              "pl", "Tytuł wyświetlany",
+              "tr", "Görünen başlık"),
+          "Clear display title",
+          Map.of(
+              "de", "Anzeigetitel löschen",
+              "it", "Cancella il titolo visualizzato",
+              "nl", "Wis weergavetitel"),
+          "Searching…", Map.of("pl", "Wyszukiwanie…"),
+          "Last modified by", Map.of("tr", "Son değiştiren:"),
+          "Item properties", Map.of("nb", "Elementegenskaper"),
+          "Loading item properties", Map.of("nb", "Laster elementegenskaper"),
+          "Item not found.", Map.of("nb", "Elementet ble ikke funnet."),
+          "Clear all items on this page",
+          Map.of(
+              "de", "Wählen Sie alle Elemente auf dieser Seite ab",
+              "es", "Deseleccione todos los elementos de esta página",
+              "fr", "Désélectionnez tous les éléments de cette page",
+              "it", "Deseleziona tutti gli elementi in questa pagina",
+              "nl", "Deselecteer alle items op deze pagina",
+              "pt", "Desmarque todos os itens desta página",
+              "sv", "Avmarkera alla objekt på den här sidan",
+              "nb", "Fjern markeringen av alle elementer på denne siden",
+              "pl", "Odznacz wszystkie elementy na tej stronie",
+              "tr", "Bu sayfadaki tüm öğelerin seçimini kaldır"));
+
+  @Test
+  public void slice6CopyEdit8486_usesFaithfulUiWording() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : SLICE6_COPY_EDIT_8486.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(), offenders, "CmsUi.tmx #8486 slice-6 copy-edit wording regressed: " + offenders);
+  }
+
+  /**
+   * Guards the #7116 invariant for the #8486 slice-6 copy-edits: each corrected segment's
+   * shared-cache entry ({@code sha256(target + "\0" + source)}) must match the shipped TMX,
+   * otherwise a pipeline re-run would write the rejected engine rendering back over the copy-edit.
+   */
+  @Test
+  public void slice6CopyEdit8486Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource : SLICE6_COPY_EDIT_8486.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8486 slice-6 copy-edit: " + offenders);
   }
 
   /** Mirror of {@code i18n_translate.cache_key}: {@code sha256(target + "\0" + text)}. */
