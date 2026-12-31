@@ -39,6 +39,7 @@ import jakarta.servlet.http.HttpSession;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.BufferedOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -702,19 +703,14 @@ public class RhythmyxServlet extends PSServletBase
    private String loadRhythmyxRoles(HttpServletRequest req)
       throws ServletException
    {
-      String roleList = "";
-
       OutputStream out = null;
       PSInputStreamReader in = null;
       Socket sock = null;
       try
       {
-         
          String filepath = m_root + "/" + m_connFactory.getRoleListUrl();
-         int port = m_connFactory.getRhythmyxPort();
-         
          String statusLine = getStatusline("GET", filepath, null, "HTTP/1.0");
-               
+
          sock = getSocket();
 
          out = sock.getOutputStream();
@@ -722,44 +718,9 @@ public class RhythmyxServlet extends PSServletBase
 
          // send the request to Rhythmyx
          sendStatuslineAndHeadersToServer(statusLine, null, out);
-         
+
          // get the response
-         if (getHttpStatusCode(in) == PSHttpRequest.HTTP_STATUS_OK)
-         {
-            readHttpHeaders(in, null);
-            
-            DocumentBuilder builder = createRoleListDocumentBuilder();
-
-            Document doc = builder.parse(in); // codeql[java/xxe]
-
-            NodeList roles = doc.getElementsByTagName("Role");
-            if (roles != null)
-            {
-               for (int i=0; i<roles.getLength(); i++)
-               {
-                  Element role = (Element) roles.item(i);
-                  String roleName = role.getAttribute("name");
-                  m_logger.debug("Testing for rolename {}", roleName);
-                  if (req.isUserInRole(roleName))
-                  {
-                     roleList += roleName + DELIMITER;
-                     m_logger.debug("User is in role: {}", roleName);
-                  }
-                  else
-                  {
-                     // Also try role with spaces substituted with underscore
-                     // to deal with rolenames with embedded spaces - not
-                     // supported in some environments
-                     String testRoleName = roleName.replace(' ','_');
-                     if (req.isUserInRole(testRoleName))
-                     {
-                        roleList += roleName + DELIMITER;
-                        m_logger.debug("User is in role: {}", roleName);
-                     }
-                  }
-               }
-            }
-         }
+         return readRhythmyxRoles(req, in);
       }
       catch (Exception e)
       {
@@ -767,18 +728,124 @@ public class RhythmyxServlet extends PSServletBase
       }
       finally
       {
-         if (out != null)
-            try { out.close(); } catch (IOException e) { /*do nothing*/ }
-         if (in != null)
-            try { in.close(); } catch (IOException e) { /*do nothing*/ }
-         if (sock != null)
-            try { sock.close(); } catch (IOException e) { /*do nothing*/ }
+         closeQuietly(out);
+         closeQuietly(in);
+         closeQuietly(sock);
+      }
+   }
+
+   /**
+    * Reads the Rhythmyx role-list response and returns the roles to which the
+    * request's user belongs.
+    *
+    * @param req the request made, assumed not <code>null</code>.
+    * @param in the response stream from the Rhythmyx server, assumed not
+    *    <code>null</code>.
+    * @return a <code>DELIMITER</code> separated list of matching roles, never
+    *    <code>null</code>, possibly empty.
+    * @throws Exception if the response cannot be read or parsed.
+    */
+   String readRhythmyxRoles(HttpServletRequest req, PSInputStreamReader in)
+      throws Exception
+   {
+      if (getHttpStatusCode(in) != PSHttpRequest.HTTP_STATUS_OK)
+      {
+         return "";
       }
 
-      if (roleList.endsWith(DELIMITER))
-         roleList = roleList.substring(0, roleList.length() - DELIMITER.length());
+      readHttpHeaders(in, null);
 
-      return roleList;
+      DocumentBuilder builder = createRoleListDocumentBuilder();
+
+      Document doc = builder.parse(in); // codeql[java/xxe]
+
+      return joinRoles(collectUserRoles(req, doc));
+   }
+
+   /**
+    * Collects the names of the roles in the supplied role-list document to
+    * which the request's user belongs.
+    *
+    * @param req the request made, assumed not <code>null</code>.
+    * @param doc the parsed role-list document, assumed not <code>null</code>.
+    * @return the matching role names in document order, never
+    *    <code>null</code>, possibly empty.
+    */
+   List<String> collectUserRoles(HttpServletRequest req, Document doc)
+   {
+      List<String> matchingRoles = new ArrayList<>();
+
+      NodeList roles = doc.getElementsByTagName("Role");
+      if (roles == null)
+      {
+         return matchingRoles;
+      }
+
+      for (int i = 0; i < roles.getLength(); i++)
+      {
+         Element role = (Element) roles.item(i);
+         String roleName = role.getAttribute("name");
+         if (isUserInRole(req, roleName))
+         {
+            matchingRoles.add(roleName);
+         }
+      }
+
+      return matchingRoles;
+   }
+
+   /**
+    * Checks whether the request's user belongs to the supplied role, also
+    * trying the role name with spaces substituted with underscores to deal
+    * with role names with embedded spaces not supported in some environments.
+    *
+    * @param req the request made, assumed not <code>null</code>.
+    * @param roleName the role name to test, assumed not <code>null</code>.
+    * @return <code>true</code> if the user belongs to the role.
+    */
+   boolean isUserInRole(HttpServletRequest req, String roleName)
+   {
+      m_logger.debug("Testing for rolename {}", roleName);
+      if (req.isUserInRole(roleName)
+         || req.isUserInRole(roleName.replace(' ', '_')))
+      {
+         m_logger.debug("User is in role: {}", roleName);
+         return true;
+      }
+
+      return false;
+   }
+
+   /**
+    * Joins role names into the <code>DELIMITER</code> separated format
+    * returned by {@link #loadRhythmyxRoles(HttpServletRequest)}.
+    *
+    * @param roles the role names, assumed not <code>null</code>.
+    * @return the delimited role list, never <code>null</code>, possibly empty.
+    */
+   static String joinRoles(List<String> roles)
+   {
+      return String.join(DELIMITER, roles);
+   }
+
+   /**
+    * Closes the supplied resource, ignoring any I/O error.
+    *
+    * @param closeable the resource to close, may be <code>null</code>.
+    */
+   private static void closeQuietly(Closeable closeable)
+   {
+      if (closeable != null)
+      {
+         try
+         {
+            closeable.close();
+         }
+         catch (IOException e)
+         {
+            /*do nothing*/
+         }
+      }
    }
 
    /**
@@ -1071,11 +1138,11 @@ public class RhythmyxServlet extends PSServletBase
    private String m_soapService = null;
 
    /**
-    * The logger used to output debug messages. Initialized in
-    * {@link #init(ServletConfig)}, never <code>null</code> or changed after
-    * that.
+    * The logger used to output debug messages. Initialized for the servlet
+    * class and refreshed in {@link #init(ServletConfig)}; never
+    * <code>null</code>.
     */
-   private Logger m_logger = null;
+   private Logger m_logger = LogManager.getLogger(getClass());
 
    /**
     * The value to override the host with. Initialized in
