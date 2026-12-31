@@ -192,6 +192,26 @@ import org.w3c.dom.NodeList;
  * Admin, XML parses XXE-safely, credential-named values are masked, and absent optional files
  * contribute nothing.
  *
+ * <p>The remaining Server/JVM-Jetty and Security/Auth domains (#9761, Slice of #9029) extend the
+ * same discovery to the CMS Jetty module descriptors {@code modules/*.mod} under
+ * {@code jetty/defaults/modules} (or {@code jetty/base/modules} overrides) — {@code perc.mod},
+ * {@code perc-config.mod}, {@code perc-ds.mod}, {@code perc-logging.mod}, {@code perc-mq.mod},
+ * {@code jvm.mod}, and {@code contrast.mod} — parsing their live {@code [ini]} properties,
+ * {@code [exec]} JVM arguments, and path/dependency list sections ({@code [xml]}, {@code [lib]},
+ * {@code [files]}, {@code [depend]}/{@code [depends]}, {@code [optional]}, {@code [provides]},
+ * {@code [tags]}); {@code [description]} prose and the {@code [ini-template]} example block in
+ * {@code jvm.mod}/{@code contrast.mod} are not live configuration and are not surfaced. The slice
+ * also covers {@code rxconfig/Server/clientproxy.properties} (the legacy outbound HTTP proxy
+ * fallback; its shipped entries are commented out, so it contributes nothing until an operator
+ * uncomments {@code proxyserver}/{@code proxyport}), the {@code config.xml}
+ * {@code PSXJavaPluginConfig} attributes (the last undiscovered {@code config.xml} section), and
+ * the {@code rxconfig/secure/.key} instance encryption key plus the shipped
+ * {@code rxconfig/secure/.legacy-key} (category {@code Security}): both key files surface only as
+ * always-masked secret entries — the raw key material is carried internally as a secret raw value
+ * and never returned by list, detail, or export output. Credential-bearing {@code [exec]}
+ * arguments, {@code [ini]} properties, and Java-plugin values mask through the same heuristics as
+ * every other domain.
+ *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
  * unit/embedded contexts without a deployed logging/datasource layout simply show no read-only
  * domain entries. All path resolution uses {@link Path} joins (Windows/Linux/macOS safe).
@@ -282,6 +302,16 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_IIS_URIWORKERMAP_PROPERTIES = "uriworkermap.properties";
   static final String SOURCE_IIS_WORKERS_PROPERTIES = "workers.properties";
   static final String SOURCE_SYS_MACROS_XML = "sys_macros.xml";
+  static final String SOURCE_PERC_MOD = "perc.mod";
+  static final String SOURCE_PERC_CONFIG_MOD = "perc-config.mod";
+  static final String SOURCE_PERC_DS_MOD = "perc-ds.mod";
+  static final String SOURCE_PERC_LOGGING_MOD = "perc-logging.mod";
+  static final String SOURCE_PERC_MQ_MOD = "perc-mq.mod";
+  static final String SOURCE_JVM_MOD = "jvm.mod";
+  static final String SOURCE_CONTRAST_MOD = "contrast.mod";
+  static final String SOURCE_CLIENTPROXY_PROPERTIES = "clientproxy.properties";
+  static final String SOURCE_SECURE_KEY = ".key";
+  static final String SOURCE_SECURE_LEGACY_KEY = ".legacy-key";
 
   /** Per-handler {@code requestHandlers/*.xml} files shipped under {@code system/config} (#9399). */
   static final List<String> REQUEST_HANDLER_FILES =
@@ -312,6 +342,20 @@ final class ReadOnlyConfigDomains {
   static final String CATEGORY_IMPORT = "Import";
   static final String CATEGORY_MESSAGING = "Messaging";
   static final String CATEGORY_CACHE = "Cache";
+
+  /** One deployed CMS Jetty module descriptor (#9761): source file, catalog key token, category. */
+  private record JettyModuleSource(String sourceFile, String token, String category) {}
+
+  /** The seven Percussion CMS Jetty module descriptors shipped under {@code modules/} (#9761). */
+  private static final List<JettyModuleSource> JETTY_MODULE_SOURCES =
+      List.of(
+          new JettyModuleSource(SOURCE_PERC_MOD, "perc", CATEGORY_SERVER),
+          new JettyModuleSource(SOURCE_PERC_CONFIG_MOD, "perc-config", CATEGORY_SERVER),
+          new JettyModuleSource(SOURCE_PERC_DS_MOD, "perc-ds", CATEGORY_DATASOURCES),
+          new JettyModuleSource(SOURCE_PERC_LOGGING_MOD, "perc-logging", CATEGORY_LOGGING),
+          new JettyModuleSource(SOURCE_PERC_MQ_MOD, "perc-mq", CATEGORY_MESSAGING),
+          new JettyModuleSource(SOURCE_JVM_MOD, "jvm", CATEGORY_JVM),
+          new JettyModuleSource(SOURCE_CONTRAST_MOD, "contrast", CATEGORY_JVM));
 
   /** Object store keys whose values are credentials even though their names lack a marker. */
   private static final Set<String> OBJECTSTORE_SECRET_KEYS = Set.of("loginId", "loginPw");
@@ -2042,7 +2086,8 @@ final class ReadOnlyConfigDomains {
    * the DTS realm/Tomcat-users files and remaining {@code system/config} routing/operational
    * files #9399, plus the DTS service-webapp and CMS {@code secure}-webapp properties #9480, plus
    * the Jetty webapp defaults/descriptors, Tomcat 11 web.xml, IIS connector properties, and
-   * sys_macros.xml definitions #9559). Missing files contribute no entries.
+   * sys_macros.xml definitions #9559, plus the CMS Jetty module descriptors, clientproxy, and
+   * secure key files #9761). Missing files contribute no entries.
    */
   static Discovery discoverAll() {
     Accumulator acc = new Accumulator();
@@ -2051,6 +2096,8 @@ final class ReadOnlyConfigDomains {
     discoverSystemRouting(systemRoutingConfigFiles(), acc);
     discoverDts(dtsConfigFiles(), acc);
     discoverJettyRuntime(jettyRuntimeConfigFiles(), acc);
+    discoverJettyModules(jettyModuleConfigFiles(), acc);
+    discoverServerSecurity(serverSecurityConfigFiles(), acc);
     discoverSecureWebapp(secureWebappConfigFiles(), acc);
     discoverJettyWebapp(jettyWebappConfigFiles(), acc);
     discoverDtsWebContainer(dtsWebContainerConfigFiles(), acc);
@@ -3666,6 +3713,369 @@ final class ReadOnlyConfigDomains {
         existingIniCandidates(SOURCE_PERC_LOGGING_INI, "start.d"));
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // CMS Jetty module descriptors (modules/*.mod, #9761)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Resolved CMS Jetty module descriptor files (#9761; any component may be {@code null}/absent).
+   * Tests supply fixture paths through {@link #of}.
+   */
+  record JettyModuleConfigFiles(
+      Path percMod,
+      Path percConfigMod,
+      Path percDsMod,
+      Path percLoggingMod,
+      Path percMqMod,
+      Path jvmMod,
+      Path contrastMod) {
+
+    static JettyModuleConfigFiles of(
+        Path percMod,
+        Path percConfigMod,
+        Path percDsMod,
+        Path percLoggingMod,
+        Path percMqMod,
+        Path jvmMod,
+        Path contrastMod) {
+      return new JettyModuleConfigFiles(
+          percMod, percConfigMod, percDsMod, percLoggingMod, percMqMod, jvmMod, contrastMod);
+    }
+
+    static JettyModuleConfigFiles none() {
+      return of(null, null, null, null, null, null, null);
+    }
+
+    /** Resolve the seven CMS Jetty module descriptors under one Jetty base directory. */
+    static JettyModuleConfigFiles under(Path jettyBase) {
+      Path modules = jettyBase.resolve("modules");
+      return of(
+          modules.resolve(SOURCE_PERC_MOD),
+          modules.resolve(SOURCE_PERC_CONFIG_MOD),
+          modules.resolve(SOURCE_PERC_DS_MOD),
+          modules.resolve(SOURCE_PERC_LOGGING_MOD),
+          modules.resolve(SOURCE_PERC_MQ_MOD),
+          modules.resolve(SOURCE_JVM_MOD),
+          modules.resolve(SOURCE_CONTRAST_MOD));
+    }
+
+    private Path pathFor(JettyModuleSource source) {
+      return switch (source.sourceFile()) {
+        case SOURCE_PERC_MOD -> percMod;
+        case SOURCE_PERC_CONFIG_MOD -> percConfigMod;
+        case SOURCE_PERC_DS_MOD -> percDsMod;
+        case SOURCE_PERC_LOGGING_MOD -> percLoggingMod;
+        case SOURCE_PERC_MQ_MOD -> percMqMod;
+        case SOURCE_JVM_MOD -> jvmMod;
+        case SOURCE_CONTRAST_MOD -> contrastMod;
+        default -> null;
+      };
+    }
+  }
+
+  /**
+   * Parse the given CMS Jetty module descriptors (#9761; any may be {@code null}/absent). Absent or
+   * unreadable files contribute no entries.
+   */
+  static Discovery discoverJettyModules(JettyModuleConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverJettyModules(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverJettyModules(JettyModuleConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    for (JettyModuleSource source : JETTY_MODULE_SOURCES) {
+      Path path = files.pathFor(source);
+      if (isRegular(path)) {
+        parseJettyModuleFile(path, source, acc);
+      }
+    }
+  }
+
+  /**
+   * Production CMS Jetty module resolution (#9761): first existing {@code modules/<file>}
+   * candidate across the Jetty base/defaults directories (base overrides win).
+   */
+  static JettyModuleConfigFiles jettyModuleConfigFiles() {
+    return new JettyModuleConfigFiles(
+        firstExistingFile(jettyCandidates(SOURCE_PERC_MOD, "modules")),
+        firstExistingFile(jettyCandidates(SOURCE_PERC_CONFIG_MOD, "modules")),
+        firstExistingFile(jettyCandidates(SOURCE_PERC_DS_MOD, "modules")),
+        firstExistingFile(jettyCandidates(SOURCE_PERC_LOGGING_MOD, "modules")),
+        firstExistingFile(jettyCandidates(SOURCE_PERC_MQ_MOD, "modules")),
+        firstExistingFile(jettyCandidates(SOURCE_JVM_MOD, "modules")),
+        firstExistingFile(jettyCandidates(SOURCE_CONTRAST_MOD, "modules")));
+  }
+
+  /** List-valued {@code .mod} sections surfaced as one comma-joined {@code list} entry each. */
+  private static final Set<String> JETTY_MODULE_LIST_SECTIONS =
+      Set.of("xml", "lib", "files", "depend", "depends", "optional", "provides", "tags");
+
+  /**
+   * Parse one Jetty module descriptor ({@code modules/<name>.mod}, #9761) into read-only Admin
+   * entries: {@code [ini]} properties as {@code jettyModule.<token>.ini.<property>} (Jetty's
+   * trailing {@code ?} default-only and {@code +} append markers are stripped from the property
+   * name; a repeated property keeps Jetty's last value), each {@code [exec]} JVM argument as
+   * {@code jettyModule.<token>.exec.<index>} in file order (the argument text never appears in the
+   * display name, so a credential-bearing argument cannot leak there), and each list section
+   * ({@code [xml]}, {@code [lib]}, {@code [files]}, {@code [depend]}/{@code [depends]},
+   * {@code [optional]}, {@code [provides]}, {@code [tags]}) as one comma-joined {@code list}
+   * entry. Comment lines (including the shipped commented-out entries), blank lines, and {@code
+   * --} directives are ignored. The {@code [description]} prose and {@code [ini-template]} example
+   * blocks are not live configuration and contribute no entries.
+   */
+  private static void parseJettyModuleFile(
+      Path path, JettyModuleSource source, Accumulator acc) {
+    List<String> lines;
+    try {
+      lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+    } catch (IOException | RuntimeException e) {
+      log.debug(
+          "Unable to read {} for read-only catalog discovery: {}",
+          path.getFileName(),
+          e.getMessage());
+      return;
+    }
+    Map<String, String> iniProperties = new LinkedHashMap<>();
+    List<String> execArgs = new ArrayList<>();
+    Map<String, List<String>> listSections = new LinkedHashMap<>();
+    String section = "";
+    for (String raw : lines) {
+      String line = raw.trim();
+      if (line.isEmpty() || line.startsWith("#")) {
+        continue;
+      }
+      if (line.startsWith("[") && line.endsWith("]") && line.length() > 2) {
+        section = line.substring(1, line.length() - 1).trim().toLowerCase(Locale.ROOT);
+        continue;
+      }
+      if (line.startsWith("--")
+          || section.isEmpty()
+          || "description".equals(section)
+          || "ini-template".equals(section)) {
+        continue;
+      }
+      if ("ini".equals(section)) {
+        int eq = line.indexOf('=');
+        if (eq <= 0) {
+          continue;
+        }
+        String name = line.substring(0, eq).trim();
+        if (name.endsWith("?") || name.endsWith("+")) {
+          name = name.substring(0, name.length() - 1).trim();
+        }
+        if (!name.isEmpty()) {
+          iniProperties.put(name, line.substring(eq + 1).trim());
+        }
+      } else if ("exec".equals(section)) {
+        execArgs.add(line);
+      } else if (JETTY_MODULE_LIST_SECTIONS.contains(section)) {
+        listSections.computeIfAbsent(section, k -> new ArrayList<>()).add(line);
+      }
+    }
+    String keyPrefix = "jettyModule." + source.token() + ".";
+    for (Map.Entry<String, String> property : iniProperties.entrySet()) {
+      String name = property.getKey();
+      String value = property.getValue();
+      addJettySetting(
+          acc,
+          keyPrefix + "ini." + keyToken(name, name),
+          JETTY_DISPLAY_NAMES.getOrDefault(name, name),
+          source.category(),
+          source.sourceFile(),
+          dataTypeFor(value),
+          looksSecretKey(name),
+          value);
+    }
+    for (int i = 0; i < execArgs.size(); i++) {
+      String arg = execArgs.get(i);
+      addJettySetting(
+          acc,
+          keyPrefix + "exec." + i,
+          "JVM argument " + i,
+          CATEGORY_JVM,
+          source.sourceFile(),
+          dataTypeFor(arg),
+          false,
+          arg);
+    }
+    List<String> sectionNames = new ArrayList<>(listSections.keySet());
+    Collections.sort(sectionNames);
+    for (String sectionName : sectionNames) {
+      String joined = String.join(",", listSections.get(sectionName));
+      addJettySetting(
+          acc,
+          keyPrefix + sectionName,
+          "Jetty module " + source.token() + " [" + sectionName + "] entries",
+          source.category(),
+          source.sourceFile(),
+          "list",
+          looksSecretKey(sectionName),
+          joined);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Server security files: clientproxy.properties + rxconfig/secure key files (#9761)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Resolved Server security files (#9761; any component may be {@code null}/absent). Tests supply
+   * fixture paths through {@link #of}.
+   */
+  record ServerSecurityConfigFiles(
+      Path clientProxyProperties, Path secureKey, Path secureLegacyKey) {
+
+    static ServerSecurityConfigFiles of(
+        Path clientProxyProperties, Path secureKey, Path secureLegacyKey) {
+      return new ServerSecurityConfigFiles(clientProxyProperties, secureKey, secureLegacyKey);
+    }
+
+    static ServerSecurityConfigFiles none() {
+      return of(null, null, null);
+    }
+
+    /** Resolve the files under one install root ({@code rxconfig/Server}, {@code rxconfig/secure}). */
+    static ServerSecurityConfigFiles under(Path installRoot) {
+      Path rxconfig = installRoot.resolve("rxconfig");
+      return of(
+          rxconfig.resolve("Server").resolve(SOURCE_CLIENTPROXY_PROPERTIES),
+          rxconfig.resolve("secure").resolve(SOURCE_SECURE_KEY),
+          rxconfig.resolve("secure").resolve(SOURCE_SECURE_LEGACY_KEY));
+    }
+  }
+
+  /**
+   * Parse the given Server security files (#9761; any may be {@code null}/absent). Absent or
+   * unreadable files contribute no entries.
+   */
+  static Discovery discoverServerSecurity(ServerSecurityConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverServerSecurity(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverServerSecurity(ServerSecurityConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    if (isRegular(files.clientProxyProperties())) {
+      addClientProxyProperties(files.clientProxyProperties(), acc);
+    }
+    addSecureKeyFile(
+        files.secureKey(), "secure.instanceKey", "Instance encryption key", SOURCE_SECURE_KEY, acc);
+    addSecureKeyFile(
+        files.secureLegacyKey(),
+        "secure.legacyKey",
+        "Legacy encryption key",
+        SOURCE_SECURE_LEGACY_KEY,
+        acc);
+  }
+
+  /**
+   * Production Server security resolution (#9761): first existing candidate under {@code
+   * rxconfig/Server} / {@code rxconfig/secure} across the install roots.
+   */
+  static ServerSecurityConfigFiles serverSecurityConfigFiles() {
+    return new ServerSecurityConfigFiles(
+        firstExistingFile(outboundCandidates("Server", SOURCE_CLIENTPROXY_PROPERTIES)),
+        firstExistingFile(outboundCandidates("secure", SOURCE_SECURE_KEY)),
+        firstExistingFile(outboundCandidates("secure", SOURCE_SECURE_LEGACY_KEY)));
+  }
+
+  /**
+   * Surface the active {@code rxconfig/Server/clientproxy.properties} entries (#9761, category
+   * {@code Outbound}): the legacy outbound HTTP proxy fallback read by {@code
+   * HTTPProxyClientConfig}. The shipped file comments both entries out, so a fresh install
+   * contributes nothing until an operator uncomments {@code proxyserver}/{@code proxyport}
+   * (Java-properties semantics, so commented examples never surface as enabled).
+   */
+  private static void addClientProxyProperties(Path path, Accumulator acc) {
+    for (Map.Entry<String, String> property : parseOrderedProperties(path).entrySet()) {
+      String rawKey = StringUtils.trimToNull(property.getKey());
+      if (rawKey == null) {
+        continue;
+      }
+      String value = property.getValue() == null ? "" : property.getValue();
+      String displayName =
+          switch (rawKey) {
+            case "proxyserver" -> "Client proxy server host";
+            case "proxyport" -> "Client proxy server port";
+            default -> rawKey;
+          };
+      acc.add(
+          readOnlyDef(
+              "clientProxy." + keyToken(rawKey, rawKey),
+              displayName,
+              "Outbound proxy setting '"
+                  + rawKey
+                  + "' from "
+                  + SOURCE_CLIENTPROXY_PROPERTIES
+                  + " (read-only; edit rxconfig/Server/clientproxy.properties and restart to"
+                  + " change).",
+              CATEGORY_OUTBOUND,
+              SOURCE_CLIENTPROXY_PROPERTIES,
+              dataTypeFor(value),
+              looksSecretKey(rawKey) || valueLooksCredentialBearing(value),
+              true,
+              ConfigurationCatalog.VISIBILITY_ADMIN),
+          value);
+    }
+  }
+
+  /** Upper bound for a secure key file to surface as a (masked) catalog entry. */
+  private static final int MAX_SECURE_KEY_BYTES = 8192;
+
+  /**
+   * Surface one {@code rxconfig/secure} key file (#9761, category {@code Security}) as an
+   * always-masked secret entry: the key material is carried internally only as a secret raw value
+   * (masked by {@link ConfigurationCatalog#toEntry} in list, detail, and export output, exactly
+   * like a datasource password), and an empty file surfaces with an empty value. Files larger than
+   * {@link #MAX_SECURE_KEY_BYTES} contribute no entry rather than loading unbounded content.
+   */
+  private static void addSecureKeyFile(
+      Path path, String key, String displayName, String sourceFile, Accumulator acc) {
+    if (!isRegular(path)) {
+      return;
+    }
+    String value;
+    try {
+      byte[] bytes = Files.readAllBytes(path);
+      if (bytes.length > MAX_SECURE_KEY_BYTES) {
+        log.debug(
+            "Skipping oversized {} ({}) for read-only catalog discovery",
+            path.getFileName(),
+            bytes.length);
+        return;
+      }
+      value = new String(bytes, StandardCharsets.UTF_8).trim();
+    } catch (IOException | RuntimeException e) {
+      log.debug(
+          "Unable to read {} for read-only catalog discovery: {}",
+          path.getFileName(),
+          e.getMessage());
+      return;
+    }
+    acc.add(
+        readOnlyDef(
+            key,
+            displayName,
+            "Encryption key material in rxconfig/secure/"
+                + sourceFile
+                + " (read-only and always masked; rotate by replacing the file and restarting,"
+                + " never through the catalog).",
+            CATEGORY_SECURITY,
+            sourceFile,
+            dataTypeFor(value),
+            true,
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        value);
+  }
+
   /** Candidates for {@code broker.xml}: the shipped {@code etc/artemis/} layout, then {@code etc/}. */
   private static List<Path> brokerXmlCandidates() {
     List<Path> candidates = new ArrayList<>();
@@ -5103,6 +5513,7 @@ final class ReadOnlyConfigDomains {
     addConfigXmlSecurityProviders(doc, acc);
     addConfigXmlSearchResultExits(doc, acc);
     addConfigXmlBrowserUiSettings(doc, acc);
+    addConfigXmlJavaPluginConfig(doc, acc);
   }
 
   private static void addConfigXmlAclEntries(Document doc, Accumulator acc) {
@@ -5328,6 +5739,36 @@ final class ReadOnlyConfigDomains {
               child.getAttribute(attribute),
               "Server");
         }
+      }
+    }
+  }
+
+  /**
+   * Surface the {@code <PSXJavaPluginConfig>} attributes (#9761: each {@code PSXJavaPlugin/@browserkey}
+   * is the identity token, like the JDBC {@code driverName}; remaining attributes such as {@code
+   * downloadlocation} become read-only Admin {@code Server} entries). Credential-bearing values mask
+   * through {@link #addConfigXmlReadOnlyValue} like every other config.xml section.
+   */
+  private static void addConfigXmlJavaPluginConfig(Document doc, Accumulator acc) {
+    NodeList plugins = doc.getElementsByTagName("PSXJavaPlugin");
+    Set<String> usedIdentities = new LinkedHashSet<>();
+    for (int i = 0; i < plugins.getLength(); i++) {
+      if (!(plugins.item(i) instanceof Element plugin)) {
+        continue;
+      }
+      String browserKey = StringUtils.trimToNull(plugin.getAttribute("browserkey"));
+      String identity =
+          uniqueIdentity(keyToken(browserKey, "plugin-" + i), i, usedIdentities);
+      for (String attribute : sortedAttributeNames(plugin)) {
+        if ("browserkey".equals(attribute) || "id".equals(attribute)) {
+          continue;
+        }
+        addConfigXmlReadOnlyValue(
+            acc,
+            "psxJavaPluginConfig." + identity + "." + keyToken(attribute, attribute),
+            "Java plugin " + (browserKey != null ? browserKey : identity) + " " + attribute,
+            plugin.getAttribute(attribute),
+            CATEGORY_SERVER);
       }
     }
   }
