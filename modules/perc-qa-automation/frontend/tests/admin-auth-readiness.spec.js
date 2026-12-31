@@ -1333,7 +1333,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       `${BASE_URL}/Rhythmyx/services/auth/admin/users/Editor/sessions`,
     );
     expect(asAdmin.status()).toBe(200);
-    const sessions = await asAdmin.json();
+    const sessionsBody = await asAdmin.json();
+    // The CXF/JAXB provider wraps a top-level List in a root-named object (live body:
+    // {"AdminSsoSessionSummary":[...]}); authReadinessApi's unwrapList strips that wrapper.
+    // Accept a bare array too so the assertion tracks the wire contract either way.
+    const sessions = Array.isArray(sessionsBody)
+      ? sessionsBody
+      : sessionsBody?.AdminSsoSessionSummary;
     expect(Array.isArray(sessions)).toBe(true);
 
     const missing = await page.request.get(
