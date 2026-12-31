@@ -230,8 +230,8 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     page,
     request,
   }) => {
-    const stamp = Date.now();
-    const userName = `playwright-9660-${stamp}`;
+    const stamp = String(Date.now()).slice(-9);
+    const userName = `pw9660u${stamp}`;
     const tokenName = `${TOKEN_PREFIX}9660-${stamp}`;
     await openSsoTab(page);
     await expect(page.getByTestId("scim-token-status")).toBeVisible({ timeout: 15_000 });
@@ -260,13 +260,22 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
       const createResp = await request.post(usersUrl, {
         headers: { Authorization: `Bearer ${token}` },
         data: {
-          schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
           userName,
-          active: false,
-          emails: [{ value: `${userName}@example.com`, type: "work", primary: true }],
+          active: true,
+          emails: [{ value: `${userName}@example.invalid`, type: "work", primary: true }],
         },
       });
       expect(createResp.status()).toBe(201);
+
+      // Deprovision through SCIM PATCH active=false: records the deactivated-users entry.
+      const patchResp = await request.patch(userUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+        data: {
+          schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+          Operations: [{ op: "replace", value: { active: false } }],
+        },
+      });
+      expect(patchResp.status()).toBe(200);
 
       const deactivatedResp = await request.get(userUrl, {
         headers: { Authorization: `Bearer ${token}` },
