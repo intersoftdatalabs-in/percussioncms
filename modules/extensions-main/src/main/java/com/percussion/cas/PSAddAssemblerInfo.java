@@ -949,8 +949,9 @@ public class PSAddAssemblerInfo implements IPSResultDocumentProcessor {
       // default to using the original unmodified XSL
       if (tempSrcFile != null) fileSrc = tempSrcFile;
 
-      // Create a transform factory instance.
-      TransformerFactory tfactory = PSSecureXMLUtils.getSecuredTransformerFactory();
+      // Create a transform factory instance. assemblyedit.xsl is a trusted CMS stylesheet that
+      // declares psxi18n extension elements/functions (#9646).
+      TransformerFactory tfactory = PSSecureXMLUtils.getSecuredStylesheetTransformerFactory();
       // Create a transformer for the stylesheet.
       Transformer transformer = tfactory.newTransformer(new StreamSource(fileTransform));
 

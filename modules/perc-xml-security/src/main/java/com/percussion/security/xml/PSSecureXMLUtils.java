@@ -115,6 +115,14 @@ public class PSSecureXMLUtils {
       "http://apache.org/xml/features/nonvalidating/load-external-dtd";
 
   /**
+   * JDK JAXP feature for XSLT Java extension functions. JDK 25 ships {@code
+   * jdk.xml.enableExtensionFunctions=false} in {@code conf/jaxp.properties}; only the
+   * trusted-stylesheet factory ({@link #getSecuredStylesheetTransformerFactory()}) enables it for
+   * CMS system stylesheets that call {@code psxi18n} / {@code psxSecurity} extension functions.
+   */
+  public static final String EXTENSION_FUNCTIONS_FEATURE = "jdk.xml.enableExtensionFunctions";
+
+  /**
    * Default value used for {@link
    * javax.xml.parsers.DocumentBuilderFactory#setXIncludeAware(boolean)}. Set to {@code false} so
    * XInclude processing is disabled.
@@ -387,6 +395,28 @@ public class PSSecureXMLUtils {
         TransformerFactory.newInstance(
             "com.sun.org.apache.xalan.internal.xsltc.trax.TransformerFactoryImpl", null);
     return enableTFFeatures(tf);
+  }
+
+  /**
+   * Returns a secured TransformerFactory that additionally permits XSLT Java extension functions.
+   *
+   * <p>Intended only for trusted server-side CMS stylesheets (system / application resources such
+   * as {@code contentEdit.xsl}, {@code sys_Security.xsl}, and {@code assemblyedit.xsl}) which call
+   * Java extension functions for CSRF tokens and i18n lookups. JDK 25 ships {@code
+   * jdk.xml.enableExtensionFunctions=false} by default, failing every such transform with a {@code
+   * TransformerException} (#9646). External DTD and stylesheet access remain disabled and secure
+   * processing remains enabled.
+   *
+   * @return a secured TransformerFactory with extension functions enabled for trusted stylesheets
+   */
+  public static TransformerFactory getSecuredStylesheetTransformerFactory() {
+    TransformerFactory tf = getSecuredTransformerFactory();
+    try {
+      tf.setFeature(EXTENSION_FUNCTIONS_FEATURE, true);
+    } catch (javax.xml.transform.TransformerConfigurationException | AbstractMethodError e) {
+      log.warn("TransformerFactory does not support {}", EXTENSION_FUNCTIONS_FEATURE, e);
+    }
+    return tf;
   }
 
   /**

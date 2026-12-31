@@ -71,7 +71,9 @@ public class PSCachedStylesheet {
     m_ssTemplate = null;
     m_listener = new PSTransformErrorListener();
 
-    m_transformFactory = PSSecureXMLUtils.getSecuredTransformerFactory();
+    // Trusted CMS stylesheets import sys_Security.xsl / sys_I18nUtils.xsl, which call Java
+    // extension functions for CSRF tokens and i18n lookups (#9646).
+    m_transformFactory = PSSecureXMLUtils.getSecuredStylesheetTransformerFactory();
 
     var cr = new PSCatalogResolver();
     cr.setInternalRequestURIResolver(new PSInternalRequestURIResolver());
