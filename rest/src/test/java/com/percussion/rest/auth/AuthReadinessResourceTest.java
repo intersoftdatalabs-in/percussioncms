@@ -30,6 +30,7 @@ import com.percussion.rest.sso.SsoLinkedIdentity;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.MediaType;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
@@ -74,6 +75,100 @@ class AuthReadinessResourceTest {
         assertThrows(
             WebApplicationException.class, () -> new AuthReadinessResource().getReadinessReport());
     assertEquals(503, ex503.getResponse().getStatus());
+  }
+
+  @Test
+  void exportReadinessReportStreamsRedactedAttachmentWithSafeHeaders() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    when(adaptor.exportReadinessReport("json"))
+        .thenReturn(
+            new AuthReadinessExport(
+                AuthReadinessExport.FORMAT_JSON,
+                AuthReadinessExport.MEDIA_TYPE_JSON,
+                "{\"schemaVersion\":1,\"report\":{}}"));
+    when(adaptor.exportReadinessReport("csv"))
+        .thenReturn(
+            new AuthReadinessExport(
+                AuthReadinessExport.FORMAT_CSV,
+                AuthReadinessExport.MEDIA_TYPE_CSV,
+                "section,item,field,value\r\nreport,,overallStatus,PASS\r\n"));
+    when(adaptor.exportReadinessReport(null))
+        .thenReturn(
+            new AuthReadinessExport(
+                AuthReadinessExport.FORMAT_JSON,
+                AuthReadinessExport.MEDIA_TYPE_JSON,
+                "{\"schemaVersion\":1,\"report\":{}}"));
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+
+    jakarta.ws.rs.core.Response jsonResp = resource.exportReadinessReport("json");
+    assertEquals(200, jsonResp.getStatus());
+    assertEquals("{\"schemaVersion\":1,\"report\":{}}", jsonResp.getEntity());
+    assertEquals(
+        "attachment; filename=\"auth-readiness-report.json\"",
+        jsonResp.getHeaderString("Content-Disposition"));
+    assertEquals("no-store", jsonResp.getHeaderString("Cache-Control"));
+    assertEquals("nosniff", jsonResp.getHeaderString("X-Content-Type-Options"));
+    assertEquals(MediaType.APPLICATION_JSON, jsonResp.getMediaType().toString());
+
+    jakarta.ws.rs.core.Response csvResp = resource.exportReadinessReport("csv");
+    assertEquals(200, csvResp.getStatus());
+    assertEquals("text/csv", csvResp.getMediaType().toString());
+    assertEquals(
+        "attachment; filename=\"auth-readiness-report.csv\"",
+        csvResp.getHeaderString("Content-Disposition"));
+    assertEquals("no-store", csvResp.getHeaderString("Cache-Control"));
+    assertEquals(
+        "section,item,field,value\r\nreport,,overallStatus,PASS\r\n", csvResp.getEntity());
+
+    // Absent format delegates to the adaptor default (json) — never echoed into a filename.
+    jakarta.ws.rs.core.Response defaultResp = resource.exportReadinessReport(null);
+    assertEquals(
+        "attachment; filename=\"auth-readiness-report.json\"",
+        defaultResp.getHeaderString("Content-Disposition"));
+  }
+
+  @Test
+  void exportReadinessReportMapsStatusesAndRejectsInvalidFormat() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    doThrow(new IllegalArgumentException("format must be json or csv"))
+        .when(adaptor)
+        .exportReadinessReport("xml");
+    doThrow(new SecurityException("Admin role required"))
+        .when(adaptor)
+        .exportReadinessReport("forbidden");
+    doThrow(new RuntimeException("boom")).when(adaptor).exportReadinessReport("broken");
+    when(adaptor.exportReadinessReport("empty")).thenReturn(null);
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.exportReadinessReport("xml"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> resource.exportReadinessReport("forbidden"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        500,
+        assertThrows(WebApplicationException.class, () -> resource.exportReadinessReport("broken"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        500,
+        assertThrows(WebApplicationException.class, () -> resource.exportReadinessReport("empty"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> new AuthReadinessResource().exportReadinessReport("json"))
+            .getResponse()
+            .getStatus());
   }
 
   @Test

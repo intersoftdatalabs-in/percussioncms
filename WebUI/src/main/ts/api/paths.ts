@@ -1128,6 +1128,14 @@ export const PATHS = {
   get AUTH_ADMIN_READINESS() {
     return `${SERVICES_ROOT}/auth/admin/readiness`;
   },
+  /**
+   * Admin-only redacted readiness report download (#9566).
+   * {@code GET /services/auth/admin/readiness/export?format=json|csv} — attachment response
+   * with {@code Cache-Control: no-store}; secrets are never emitted.
+   */
+  get AUTH_ADMIN_READINESS_EXPORT() {
+    return `${SERVICES_ROOT}/auth/admin/readiness/export`;
+  },
   get AUTH_ADMIN_MAIL_TEST() {
     return `${SERVICES_ROOT}/auth/admin/mail/test`;
   },

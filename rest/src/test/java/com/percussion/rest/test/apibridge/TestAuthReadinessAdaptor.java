@@ -24,6 +24,7 @@ import com.percussion.rest.auth.AdminUserPolicyResponse;
 import com.percussion.rest.auth.AuthAccountReadinessSummary;
 import com.percussion.rest.auth.AuthMailTestRequest;
 import com.percussion.rest.auth.AuthMailTestResult;
+import com.percussion.rest.auth.AuthReadinessExport;
 import com.percussion.rest.auth.AuthReadinessReport;
 import com.percussion.rest.auth.IAuthReadinessAdaptor;
 import com.percussion.rest.auth.MfaActionResult;
@@ -51,6 +52,23 @@ public class TestAuthReadinessAdaptor implements IAuthReadinessAdaptor {
     report.setAccountSummary(new AuthAccountReadinessSummary());
     report.setAccountIssues(List.of());
     return report;
+  }
+
+  @Override
+  public AuthReadinessExport exportReadinessReport(String format) {
+    boolean csv =
+        AuthReadinessExport.FORMAT_CSV.equalsIgnoreCase(
+            format == null ? "" : format.trim());
+    if (csv) {
+      return new AuthReadinessExport(
+          AuthReadinessExport.FORMAT_CSV,
+          AuthReadinessExport.MEDIA_TYPE_CSV,
+          "section,item,field,value\r\nreport,,overallStatus,WARN\r\n");
+    }
+    return new AuthReadinessExport(
+        AuthReadinessExport.FORMAT_JSON,
+        AuthReadinessExport.MEDIA_TYPE_JSON,
+        "{\"schemaVersion\":1,\"report\":{\"overallStatus\":\"WARN\"}}");
   }
 
   @Override

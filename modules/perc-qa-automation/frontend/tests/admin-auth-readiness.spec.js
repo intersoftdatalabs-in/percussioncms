@@ -1302,4 +1302,75 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
     expect(consoleErrors).toEqual([]);
   });
+
+  test("Admin downloads the readiness report as CSV and JSON (#9566)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+
+    await mockReadinessReport(page);
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+    await expect(page.getByTestId("auth-readiness-summary")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("auth-readiness-export-json")).toBeVisible();
+    await expect(page.getByTestId("auth-readiness-export-csv")).toBeVisible();
+
+    // CSV download against the live Admin-only endpoint: 200 attachment with
+    // Cache-Control: no-store and the fixed safe filename.
+    const csvResponsePromise = page.waitForResponse((res) =>
+      res.url().includes("/auth/admin/readiness/export?format=csv"),
+    );
+    const csvDownloadPromise = page.waitForEvent("download");
+    await page.getByTestId("auth-readiness-export-csv").click();
+    const [csvResponse, csvDownload] = await Promise.all([
+      csvResponsePromise,
+      csvDownloadPromise,
+    ]);
+    expect(csvResponse.status()).toBe(200);
+    const csvHeaders = await csvResponse.allHeaders();
+    expect(csvHeaders["content-disposition"]).toContain(
+      "auth-readiness-report.csv",
+    );
+    expect(csvHeaders["cache-control"]).toContain("no-store");
+    expect(csvDownload.suggestedFilename()).toBe("auth-readiness-report.csv");
+
+    // JSON download against the same live endpoint with format=json.
+    const jsonResponsePromise = page.waitForResponse((res) =>
+      res.url().includes("/auth/admin/readiness/export?format=json"),
+    );
+    const jsonDownloadPromise = page.waitForEvent("download");
+    await page.getByTestId("auth-readiness-export-json").click();
+    const [jsonResponse, jsonDownload] = await Promise.all([
+      jsonResponsePromise,
+      jsonDownloadPromise,
+    ]);
+    expect(jsonResponse.status()).toBe(200);
+    const jsonHeaders = await jsonResponse.allHeaders();
+    expect(jsonHeaders["content-disposition"]).toContain(
+      "auth-readiness-report.json",
+    );
+    expect(jsonHeaders["cache-control"]).toContain("no-store");
+    expect(jsonDownload.suggestedFilename()).toBe("auth-readiness-report.json");
+
+    await expect(page.getByTestId("auth-readiness-export-error")).toHaveCount(0);
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+
+    // Proof capture: readiness panel with the Download JSON / Download CSV controls.
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9566-readiness-export.png",
+      ),
+    });
+  });
 });

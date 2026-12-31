@@ -423,10 +423,37 @@ success the panel shows the server message and recovery mode and reloads the rea
 the account counts reflect the change.
 
 The panel reads and writes through the Admin-only auth REST API: `GET
-/services/auth/admin/readiness`, `POST /services/auth/admin/mail/test`,
-`POST /services/auth/admin/recovery`, and — from the factor inspector user view —
-`GET`/`PUT /services/auth/admin/users/{userName}/policy` for per-user account policy and MFA
-enforcement cohort management (see **Admin passkey & MFA factor inspector** below).
+/services/auth/admin/readiness`, `GET /services/auth/admin/readiness/export?format=json|csv` for
+report downloads, `POST /services/auth/admin/mail/test`, `POST /services/auth/admin/recovery`,
+and — from the factor inspector user view — `GET`/`PUT
+/services/auth/admin/users/{userName}/policy` for per-user account policy and MFA enforcement
+cohort management (see **Admin passkey & MFA factor inspector** below).
+
+### Export a readiness report
+
+The panel header in **Admin → System Tools → Auth & MFA Readiness** offers **Download JSON** and
+**Download CSV** buttons that download a point-in-time, secret-redacted readiness report for
+compliance reviews or support tickets:
+
+- **JSON export (`format=json`, default):** a `{schemaVersion, report}` envelope containing the
+  same report fields as the panel (infrastructure checks, account summary counters, and accounts
+  requiring remediation).
+- **CSV export (`format=csv`):** an RFC 4180 table with header `section,item,field,value` — one
+  row per report field, account-summary counter, infrastructure check field, and account-issue
+  field. Every cell is spreadsheet-formula neutralized: a leading `=`, `+`, `-`, `@`, tab, or
+  carriage return is prefixed with a single quote (`'`) so a value (such as an account name or
+  email) can never execute as a formula.
+
+Both exports are Admin-only (the UI hides the panel for non-admins and the endpoint returns HTTP
+`403`), set `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and return a
+`Content-Disposition: attachment` header with a fixed safe filename (`auth-readiness-report.json`
+or `auth-readiness-report.csv`). Export generation never emits secrets, tokens, raw keys,
+`otpauth://` URIs, private-key material, or credential assignments — credential-shaped text is
+masked as `********` in both formats — and an unknown `format` value returns HTTP `400` only
+after the Admin authorization check. The REST endpoints are `GET
+/services/auth/admin/readiness/export?format=json` and `GET
+/services/auth/admin/readiness/export?format=csv`; failed downloads report an inline error in the
+panel.
 
 ## Running the Admin Auth & MFA Readiness check
 

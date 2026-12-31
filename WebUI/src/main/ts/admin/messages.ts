@@ -220,6 +220,10 @@ export const ADMIN_MSG = {
   AUTH_READINESS_DESCRIPTION:
     "perc.ui.admin.authreadiness@Inspect transactional auth mail, WebAuthn origins, cluster encryption key fingerprint, schema tables, and account email/MFA coverage before enforcing MFA.",
   AUTH_READINESS_REFRESH: "perc.ui.admin.authreadiness@Refresh",
+  /** Readiness report download buttons (#9566). */
+  AUTH_READINESS_EXPORT_JSON: "perc.ui.admin.authreadiness@Download JSON",
+  AUTH_READINESS_EXPORT_CSV: "perc.ui.admin.authreadiness@Download CSV",
+  AUTH_READINESS_EXPORTING: "perc.ui.admin.authreadiness@Exporting…",
   AUTH_READINESS_FORBIDDEN:
     "perc.ui.admin.authreadiness@Admin role is required to view authentication readiness.",
   AUTH_READINESS_OVERALL_STATUS: "perc.ui.admin.authreadiness@Overall status",
