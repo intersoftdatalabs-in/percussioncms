@@ -1563,7 +1563,10 @@ public class PSExplorerMessagesTmxParityTest {
    * remaining he take-down download-stem cells, the cash-register/exit-sense checkout-owner
    * cells (he קופה, ar الخروج), the log-out-sense ar "Checked out to {user}" cell, and the
    * log-in-sense ar optional-comment cell (its perc.ui.editor twin shares the cache key and
-   * is aligned in the TMX). TMX and cache updated together.
+   * is aligned in the TMX). The fix2 Codex dual review added the same payment-sense class
+   * for the ru/uk/zh checkout-owner cells (cash register / payment checkout) and the
+   * internal-audit-sense zh/ar IA cells (IA = information architecture, preserved as IA in
+   * sibling keys). TMX and cache updated together.
    */
   private static final Map<String, Map<String, String>> SEMANTIC_COPY_EDIT_8487_ROUND8 =
       Map.ofEntries(
@@ -1571,7 +1574,9 @@ public class PSExplorerMessagesTmxParityTest {
           Map.entry("Checked out to {user}", Map.ofEntries(Map.entry("ar", "تم السحب إلى {user}"))),
           Map.entry("Force check-in {count} selected items? Other users will lose their checkout. Folders in the selection are not force checked in.", Map.ofEntries(Map.entry("ar", "فرض إيداع {count} من العناصر المحددة؟ سيفقد المستخدمون الآخرون سحبهم. لا يتم فرض إيداع المجلدات الموجودة في التحديد."), Map.entry("he", "לאלץ צ'ק-אין {count} פריטים נבחרים? משתמשים אחרים יאבדו את הצ'ק-אאוט שלהם. תיקיות בבחירה אינן עוברות צ'ק-אין בכוח."))),
           Map.entry("Items to take down:", Map.ofEntries(Map.entry("he", "פריטים לביטול פרסום:"))),
-          Map.entry("Loading checkout owner", Map.ofEntries(Map.entry("ar", "جارٍ تحميل مالك السحب"), Map.entry("he", "בעל הצ'ק-אאוט טוען"))),
+          Map.entry("IA Relationships", Map.ofEntries(Map.entry("zh-cn", "IA 关系"), Map.entry("zh-tw", "IA 關係"))),
+          Map.entry("Loading IA relationships…", Map.ofEntries(Map.entry("ar", "جارٍ تحميل علاقات IA..."))),
+          Map.entry("Loading checkout owner", Map.ofEntries(Map.entry("ar", "جارٍ تحميل مالك السحب"), Map.entry("he", "בעל הצ'ק-אאוט טוען"), Map.entry("ru", "Загрузка владельца извлечения"), Map.entry("uk", "Завантаження власника вилучення"), Map.entry("zh-cn", "正在加载签出所有者"), Map.entry("zh-tw", "正在加載簽出所有者"))),
           Map.entry("Nothing in the selection can be taken down. Folders are not taken down.", Map.ofEntries(Map.entry("he", "לא ניתן להסיר שום דבר במבחר. לא מסירים תיקיות."))),
           Map.entry("Optional comment stored with this check-in. Leave blank to check in without a comment.", Map.ofEntries(Map.entry("ar", "تعليق اختياري مخزن مع تسجيل الوصول هذا. اتركه فارغا لتسجيل الوصول دون تعليق."))),
           Map.entry("Take down cancelled — nothing was taken down.", Map.ofEntries(Map.entry("he", "ההסרה בוטלה - שום דבר לא הוסר."))),

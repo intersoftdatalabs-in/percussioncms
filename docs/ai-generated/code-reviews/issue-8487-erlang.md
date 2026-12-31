@@ -148,7 +148,12 @@ to `38c057e92b82` (#9690 batch-A slice 6) leaving the PR CONFLICTING. Fix2 seat
   he download-stem cells (`להסיר`, `ההסרה נכשלה`, הוסר…); bounded-audit extras —
   cash-register/exit-sense `Loading checkout owner` (he קופה, ar الخروج), log-out-sense
   ar `Checked out to {user}`, log-in-sense ar optional-comment cell (editor twin aligned,
-  same cache key). 17 TMX cells (16 explorer + 1 editor twin), 16 cache keys.
+  same cache key). The fix2 Codex dual review (`codex review --base origin/main`,
+  exit 0, suite 398 green) added 2 same-class [P2]s, also fixed here: checkout-owner
+  ru/uk/zh cash-register/payment senses (владельца кассы / каси / 结帐) → content-checkout
+  stems (извлечения / вилучення / 签出), and IA internal-audit senses (zh 内审关系,
+  ar التدقيق الداخلي) → IA preserved as in sibling keys (`IA 关系`, `علاقات IA`).
+  24 TMX cells (23 explorer + 1 editor twin), 23 cache keys.
   Reviewed-not-changed: ar إنزال take-down cells (bring-down sense, not download تنزيل);
   pre-existing main he `not taken down` = לא הורידו (not PR-added).
 - **Independent scan** on the rebased+fixed tip: 1,136 explorer TUs × 10 batch-B
