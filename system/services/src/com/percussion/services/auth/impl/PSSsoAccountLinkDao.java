@@ -301,27 +301,7 @@ public class PSSsoAccountLinkDao implements IPSSsoAccountLinkService {
                   // legacy registry can perform the import later.
                   return false;
                 }
-                Set<String> seen = new LinkedHashSet<>();
-                for (PSSsoLinkedIdentity link : valid) {
-                  String key = linkKey(link.providerId(), link.subject());
-                  if (!seen.add(key)) {
-                    continue;
-                  }
-                  if (entityManager.find(PSSsoAccountLink.class, key) != null) {
-                    continue;
-                  }
-                  long linkedAt =
-                      link.linkedAtEpochMs() > 0L
-                          ? link.linkedAtEpochMs()
-                          : System.currentTimeMillis();
-                  entityManager.persist(
-                      toRow(
-                          link.providerId().trim(),
-                          link.providerType().trim().toUpperCase(Locale.ROOT),
-                          link.subject().trim(),
-                          link.userName().trim(),
-                          linkedAt));
-                }
+                insertLegacyLinks(valid);
                 recordMarker();
                 entityManager.flush();
                 return true;
@@ -338,6 +318,26 @@ public class PSSsoAccountLinkDao implements IPSSsoAccountLinkService {
   }
 
   // ---------------------------------------------------------------- internals
+
+  /** Persists deduped legacy links in payload order; the first entry per identity wins. */
+  private void insertLegacyLinks(List<PSSsoLinkedIdentity> valid) {
+    Set<String> seen = new LinkedHashSet<>();
+    for (PSSsoLinkedIdentity link : valid) {
+      String key = linkKey(link.providerId(), link.subject());
+      if (!seen.add(key) || entityManager.find(PSSsoAccountLink.class, key) != null) {
+        continue;
+      }
+      long linkedAt =
+          link.linkedAtEpochMs() > 0L ? link.linkedAtEpochMs() : System.currentTimeMillis();
+      entityManager.persist(
+          toRow(
+              link.providerId().trim(),
+              link.providerType().trim().toUpperCase(Locale.ROOT),
+              link.subject().trim(),
+              link.userName().trim(),
+              linkedAt));
+    }
+  }
 
   private void recordMarker() {
     PSSsoAccountLinkImport marker = new PSSsoAccountLinkImport();
