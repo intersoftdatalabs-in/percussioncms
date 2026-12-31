@@ -34,6 +34,7 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 const { explorerSpaUrl } = require("./helpers/explorer-menu-bar");
 const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
+const { stubMockedItemLookups } = require("./helpers/explorer-mock-lookups");
 
 const KB_MENU = {
   ActionMenu: [
@@ -85,7 +86,7 @@ const KB_MENU = {
 };
 
 const ITEM = {
-  id: "a-9714",
+  id: "9714",
   name: "Home",
   path: "/Assets/Home",
   type: "percSimpleTextAsset",
@@ -95,6 +96,17 @@ const ITEM = {
 };
 
 async function installRoutes(page) {
+  // Benign lookups so the mocked row id never hits the real server for
+  // checkout owner / templates / workflow transitions / identity batch
+  // (fake ids log server ERROR and trip the console-clean assertion).
+  await stubMockedItemLookups(page);
+  await page.route("**/rest/explorer/identity/batch", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
   await page.route("**/actions/find**", async (route) => {
     const reqUrl = route.request().url();
     if (/\/actions\/find\/(types|templates)/i.test(reqUrl)) {
@@ -206,6 +218,10 @@ test.describe("Content Explorer keyboard shortcuts (#9714)", () => {
         page.locator('[data-testid="action-toolbar-item-kb_gamma"]'),
       ).toBeFocused();
 
+      await page.screenshot({
+        path: "test-results/live-proof-9714-dropdown-type-ahead.png",
+      });
+
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="content-explorer-shell"]',
       });
@@ -221,12 +237,12 @@ test.describe("Content Explorer keyboard shortcuts (#9714)", () => {
       await installRoutes(page);
       await openExplorer(page);
 
-      const row = page.locator('[data-testid="detail-row-a-9714"]');
+      const row = page.locator('[data-testid="detail-row-9714"]');
       await expect(row).toBeVisible({ timeout: 20_000 });
       await row.click();
       await expect(
         page.locator(
-          '[data-testid="content-explorer-shell"][data-selected-item-id="a-9714"]',
+          '[data-testid="content-explorer-shell"][data-selected-item-id="9714"]',
         ),
       ).toBeVisible({ timeout: 10_000 });
 
@@ -283,6 +299,10 @@ test.describe("Content Explorer keyboard shortcuts (#9714)", () => {
         page.locator('[data-testid="explorer-rename-item-prompt"]'),
       ).toHaveCount(0);
       await expect(input).toHaveValue("Home");
+
+      await page.screenshot({
+        path: "test-results/live-proof-9714-shell-shortcuts.png",
+      });
 
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="content-explorer-shell"]',
