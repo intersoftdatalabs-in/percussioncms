@@ -25,6 +25,7 @@ import {
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
   getConfigurationCatalogFacets,
+  getConfigurationCatalogRollbackDiff,
   importConfigurationCatalog,
   importConfigurationCatalogProperties,
   listConfigurationCatalog,
@@ -44,6 +45,7 @@ import {
   type ConfigurationCatalogFilters,
   type ConfigurationCatalogHistoryEntry,
   type ConfigurationCatalogImportResult,
+  type ConfigurationCatalogRollbackDiff,
 } from "../../api/configcatalog";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import { message } from "../../i18n/message";
@@ -55,6 +57,7 @@ import { CatalogDetailPanel } from "./CatalogDetailPanel";
 import { CatalogEntriesTable } from "./CatalogEntriesTable";
 import { CatalogFilterBar } from "./CatalogFilterBar";
 import { CatalogImportPanel } from "./CatalogImportPanel";
+import { CatalogRollbackConfirmDialog } from "./CatalogRollbackConfirmDialog";
 import {
   AUDIT_PAGE_SIZE,
   EMPTY_AUDIT_FILTERS,
@@ -158,6 +161,19 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [rollingBackId, setRollingBackId] = useState<string | null>(null);
+  // File-wide rollback confirmation (#9702): clicking rollback (last-change or a history
+  // snapshot) first fetches the masked affected-keys diff; the confirm dialog is the only path
+  // to the rollback API write, and Escape/Cancel perform zero writes. The pending backupId is
+  // the server-resolved snapshot from the preview, so confirming restores exactly the previewed
+  // file even if a newer backup lands while the dialog is open.
+  const [pendingRollback, setPendingRollback] = useState<{
+    key: string;
+    backupId?: string;
+    targeted: boolean;
+    diff: ConfigurationCatalogRollbackDiff;
+  } | null>(null);
+  const [rollbackPreviewLoading, setRollbackPreviewLoading] = useState(false);
+  const rollbackConfirmOpen = pendingRollback != null;
   // History-load generation (#9121 race guard, mirrors RuntimeSection's
   // editionLoadGen): every reset/new load bumps it, and a completion whose
   // generation is stale is discarded — including its loading/error updates —
@@ -201,6 +217,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     rollingBack ||
     resetting ||
     rollingBackId != null ||
+    rollbackPreviewLoading ||
     bulkResetApplying ||
     importApplying;
   const [pendingRestartKeys, setPendingRestartKeys] = useState<string[]>([]);
@@ -1217,23 +1234,93 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
   }, [submitImport, load, loadFacets, canEdit, writeBusy]);
 
+  // Rollback preview (#9702): fetch the masked file-wide affected-keys diff and open the
+  // confirmation dialog. No rollback API write runs here — only the explicit confirm does.
+  const requestRollbackPreview = useCallback(
+    async (backupId?: string, targeted = false) => {
+      if (
+        !selected?.key ||
+        !canEdit ||
+        selected.readOnly ||
+        writeBusy ||
+        pendingRollback != null ||
+        unsavedConfirmPendingRef.current
+      ) {
+        return;
+      }
+      const inspectedKey = selected.key;
+      const gen = inspectionGen.current;
+      setRollbackPreviewLoading(true);
+      try {
+        const diff = await getConfigurationCatalogRollbackDiff(inspectedKey, backupId);
+        // #9172 pattern: a stale preview (another key inspected or the detail closed while
+        // the diff was in flight) must never open a dialog for the wrong key.
+        if (inspectionGen.current !== gen) {
+          return;
+        }
+        setPendingRollback({
+          key: inspectedKey,
+          backupId: diff.backupId ?? backupId,
+          targeted,
+          diff,
+        });
+      } catch (err) {
+        if (inspectionGen.current === gen) {
+          handleEditFailure(err);
+        }
+      } finally {
+        setRollbackPreviewLoading(false);
+      }
+    },
+    [selected, canEdit, writeBusy, pendingRollback, handleEditFailure],
+  );
+
   const rollbackEdit = useCallback(async () => {
-    if (!selected?.key || !canEdit || selected.readOnly || writeBusy) {
+    await requestRollbackPreview(undefined, false);
+  }, [requestRollbackPreview]);
+
+  // Confirmed rollback (#9702): executes exactly the snapshot the operator previewed.
+  const performPendingRollback = useCallback(async () => {
+    const pending = pendingRollback;
+    if (
+      !pending ||
+      !selected?.key ||
+      selected.key !== pending.key ||
+      !canEdit ||
+      selected.readOnly ||
+      writeBusy
+    ) {
       return;
     }
-    const inspectedKey = selected.key;
+    const inspectedKey = pending.key;
     const gen = inspectionGen.current;
-    setRollingBack(true);
+    setPendingRollback(null);
+    if (pending.targeted) {
+      setRollingBackId(pending.backupId ?? null);
+    } else {
+      setRollingBack(true);
+    }
     setEditError(null);
     setEditSuccess(null);
     try {
-      const updated = await rollbackConfigurationCatalogEntry(inspectedKey);
+      const updated = await rollbackConfigurationCatalogEntry(
+        inspectedKey,
+        pending.backupId,
+      );
       // #9172: same stale-completion guard as save — catalog row always
       // updates; detail/editor/history only for the still-current inspection.
       if (inspectionGen.current === gen) {
         applyUpdatedEntry(updated);
-        setEditSuccess(message(ADMIN_MSG.CONFIG_ROLLBACK_OK));
-        if (historyOpen) {
+        setEditSuccess(
+          message(
+            pending.targeted
+              ? ADMIN_MSG.CONFIG_HISTORY_ROLLBACK_OK
+              : ADMIN_MSG.CONFIG_ROLLBACK_OK,
+          ),
+        );
+        if (pending.targeted) {
+          await loadHistoryFor(updated.key ?? inspectedKey);
+        } else if (historyOpen) {
           void loadHistoryFor(updated.key ?? inspectedKey);
         }
       } else {
@@ -1245,17 +1332,24 @@ export const ConfigurationCatalogSection: React.FC = () => {
       }
     } finally {
       setRollingBack(false);
+      setRollingBackId(null);
     }
   }, [
+    pendingRollback,
     selected,
+    canEdit,
+    writeBusy,
     applyUpdatedEntry,
     applyUpdatedEntryToCatalog,
     handleEditFailure,
     historyOpen,
     loadHistoryFor,
-    writeBusy,
-    canEdit,
   ]);
+
+  // Cancel/Escape (#9702): zero API writes — the preview fetch was read-only.
+  const cancelPendingRollback = useCallback(() => {
+    setPendingRollback(null);
+  }, []);
 
   // One-click reset to the shipped catalog default (#9481): the server backs up the prior
   // file first (so the reset can be undone by rolling back) and audits it as RESET. A
@@ -1466,50 +1560,17 @@ export const ConfigurationCatalogSection: React.FC = () => {
     canEdit,
   ]);
 
-  // Targeted rollback to one history snapshot (#9121): the server takes a safety backup of
-  // the pre-rollback file first, so this action can itself be undone by rolling back again.
+  // Targeted rollback to one history snapshot (#9121): preview first (#9702) — the server
+  // takes a safety backup of the pre-rollback file first on the confirmed rollback, so this
+  // action can itself be undone by rolling back again.
   const rollbackToBackup = useCallback(
     async (entry: ConfigurationCatalogHistoryEntry) => {
-      if (!selected?.key || !canEdit || selected.readOnly || !entry.backupId || writeBusy) {
+      if (!entry.backupId) {
         return;
       }
-      const inspectedKey = selected.key;
-      const gen = inspectionGen.current;
-      setRollingBackId(entry.backupId);
-      setEditError(null);
-      setEditSuccess(null);
-      try {
-        const updated = await rollbackConfigurationCatalogEntry(inspectedKey, entry.backupId);
-        // #9172: a stale completion (detail closed or another key inspected
-        // while this rollback was pending) must not flip selection back to
-        // the rolled-back key, discard the current editor state, surface
-        // this key's success/error in the current panel, or restart this
-        // key's history load into the current panel. The catalog row and
-        // the rollingBackId lock clear (finally) stay unconditional.
-        if (inspectionGen.current === gen) {
-          applyUpdatedEntry(updated);
-          setEditSuccess(message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACK_OK));
-          await loadHistoryFor(updated.key ?? inspectedKey);
-        } else {
-          applyUpdatedEntryToCatalog(updated);
-        }
-      } catch (err) {
-        if (inspectionGen.current === gen) {
-          handleEditFailure(err);
-        }
-      } finally {
-        setRollingBackId(null);
-      }
+      await requestRollbackPreview(entry.backupId, true);
     },
-    [
-      selected,
-      applyUpdatedEntry,
-      applyUpdatedEntryToCatalog,
-      handleEditFailure,
-      loadHistoryFor,
-      writeBusy,
-      canEdit,
-    ],
+    [requestRollbackPreview],
   );
 
   const closeDetail = useCallback(() => {
@@ -1538,6 +1599,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       writeBusy ||
       resetConfirmOpen ||
       bulkResetConfirmOpen ||
+      rollbackConfirmOpen ||
       unsavedConfirmOpen ||
       unsavedConfirmPendingRef.current
     ) {
@@ -1579,6 +1641,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     writeBusy,
     resetConfirmOpen,
     bulkResetConfirmOpen,
+    rollbackConfirmOpen,
     unsavedConfirmOpen,
     detailDirty,
     closeDetail,
@@ -1605,6 +1668,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       importApplying ||
       resetConfirmOpen ||
       bulkResetConfirmOpen ||
+      rollbackConfirmOpen ||
       unsavedConfirmOpen ||
       unsavedConfirmPendingRef.current
     ) {
@@ -1645,6 +1709,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     importApplying,
     resetConfirmOpen,
     bulkResetConfirmOpen,
+    rollbackConfirmOpen,
     unsavedConfirmOpen,
     importDirty,
     importText,
@@ -1661,13 +1726,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
       auditLoading ||
       resetConfirmOpen ||
       bulkResetConfirmOpen ||
+      rollbackConfirmOpen ||
       unsavedConfirmOpen
     ) {
       return false;
     }
     closeAudit();
     return true;
-  }, [auditOpen, auditLoading, resetConfirmOpen, bulkResetConfirmOpen, unsavedConfirmOpen, closeAudit]);
+  }, [auditOpen, auditLoading, resetConfirmOpen, bulkResetConfirmOpen, rollbackConfirmOpen, unsavedConfirmOpen, closeAudit]);
 
   useEscapeDismiss(auditOpen, handleAuditEscape);
 
@@ -1680,7 +1746,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
       bulkResetLoading ||
       bulkResetApplying ||
       resetConfirmOpen ||
-      bulkResetConfirmOpen
+      bulkResetConfirmOpen ||
+      rollbackConfirmOpen
     ) {
       return false;
     }
@@ -1692,6 +1759,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     bulkResetApplying,
     resetConfirmOpen,
     bulkResetConfirmOpen,
+    rollbackConfirmOpen,
     closeBulkReset,
   ]);
 
@@ -2029,6 +2097,18 @@ export const ConfigurationCatalogSection: React.FC = () => {
           onResetEdit={() => void resetEdit()}
           onToggleHistory={toggleHistory}
           onRollbackToBackup={(entry) => void rollbackToBackup(entry)}
+        />
+      )}
+      {pendingRollback && (
+        <CatalogRollbackConfirmDialog
+          diff={pendingRollback.diff}
+          confirmLabel={message(
+            pendingRollback.targeted
+              ? ADMIN_MSG.CONFIG_HISTORY_ROLLBACK
+              : ADMIN_MSG.CONFIG_ROLLBACK,
+          )}
+          onConfirm={() => void performPendingRollback()}
+          onCancel={cancelPendingRollback}
         />
       )}
     </div>

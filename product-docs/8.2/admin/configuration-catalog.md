@@ -255,7 +255,16 @@ In the detail panel, set **New value** and choose **Save**:
   be undone by rolling back again. Note rollback is per source *file*: it
   also reverts any other keys changed in that file after the backup. To
   restore an *older* snapshot instead of the latest, use **Backup history**
-  (next section).
+  (next section). Clicking rollback first opens a confirmation dialog showing
+  the masked affected-keys diff for the whole file (#9702) — the requested key
+  plus any sibling keys that will revert, with a warning when siblings are
+  affected — and nothing is written until you confirm (**Cancel** or
+  **Escape** aborts with no request). On confirm, every key in the file whose
+  value actually changes gets its live value refreshed, is flagged *Pending
+  restart* when restart-required, and is audit-logged (`ROLLBACK`, masked
+  values) — not only the requested key. Concurrent writes to the same source
+  file are serialized with a per-file lock, so simultaneous Admin edits
+  cannot interleave and clobber each other.
 - **Reset to default** (#9481) restores the key's shipped catalog default in
   one click. The button is enabled only when the current value differs from
   the shipped default, and resetting a modified value asks for confirmation
@@ -342,7 +351,11 @@ Choose **Backup history** in a key's detail panel to inspect every managed backu
   can itself be undone by rolling back again; the restore is atomic and audit-logged
   with the masked old/new values. As with *Roll back last change*, the restore is
   per source *file* — other keys in the same file also return to that snapshot's
-  values. Restart-required keys are flagged *Pending restart* afterwards.
+  values. Restart-required keys are flagged *Pending restart* afterwards. Like
+  *Roll back last change*, a targeted rollback first shows the masked
+  affected-keys confirmation dialog (#9702) and executes only on confirm, and
+  every key whose value actually changes is live-refreshed, pending-restart
+  flagged, and audit-logged.
 - History is **Admin only** (HTTP 403 for Designer callers) because snapshots can
   reveal past non-secret values. Read-only domain entries (`log4j2.xml` /
   `perc-datasources`) have no managed backups and show an empty history.
@@ -1323,12 +1336,22 @@ REST (secrets masked in every response):
   (`currentValue` = live value, `backupValue` = snapshot value, `changed`, `secret`,
   `restartRequired`). Secret values are always `********` (or `null` when unset).
   Unknown keys return 404; read-only keys return an empty list.
+- `GET /services/configcatalog/{key}/history/diff?backupId=<backupId>` —
+  **Admin only** (#9702). Previews a file-wide rollback: every catalog key in
+  the key's source file whose live value differs from the selected snapshot
+  (the requested key plus sibling keys that would revert), secret-masked, with
+  the resolved `backupId`, `changedCount`, and `siblingChangedCount`. The
+  optional `backupId` selects a specific history snapshot; omitted/blank
+  previews the latest backup. Computing the preview writes nothing. Malformed
+  backupIds return 400, unknown backupIds and keys with no backup return 404,
+  and read-only keys return 405.
 - `POST /services/configcatalog/{key}/rollback` — **Admin only**; restores
   the latest `<file>.bak.<timestamp>` backup for the key's source file
   (404 when no backup exists; **405 for read-only keys**). The optional
   `?backupId=<backupId>` query parameter restores that specific history snapshot
   instead (#9121); the pre-rollback file is backed up first and the restore is audited with
-  masked values. Malformed backupIds (path traversal, separators, unrelated file
+  masked values — one `ROLLBACK` record per key in the file whose value actually
+  changes (#9702), with matching live refresh and pending-restart flagging. Malformed backupIds (path traversal, separators, unrelated file
   names) return 400 with nothing restored; well-formed unknown backupIds return 404.
 - `POST /services/configcatalog/{key}/reset` — **Admin only** (#9481); restores
   the key's shipped catalog default in one click. The prior source file is

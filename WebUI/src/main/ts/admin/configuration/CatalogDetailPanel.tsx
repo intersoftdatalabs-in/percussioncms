@@ -401,6 +401,7 @@ export function CatalogDetailPanel({
                           data-testid={`config-history-rollback-${rowId}`}
                           style={buttonStyle}
                           disabled={
+                            writeBusy ||
                             rollingBack ||
                             rollingBackId != null ||
                             saving ||

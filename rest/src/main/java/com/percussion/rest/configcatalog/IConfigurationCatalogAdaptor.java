@@ -210,6 +210,24 @@ public interface IConfigurationCatalogAdaptor {
   List<ConfigurationCatalogHistoryEntry> history(String key);
 
   /**
+   * File-wide rollback preview (#9702): every catalog key sharing {@code key}'s source file whose
+   * live value differs from the selected backup snapshot — the requested key plus any sibling keys
+   * a file restore would revert. Admin role required (fail-closed before any lookup, exactly like
+   * {@link #history(String)}). A {@code null}/blank {@code backupId} previews the latest backup
+   * (the #9062 default); a supplied ID is validated strictly inside the managed backup directory
+   * (traversal shapes raise {@link IllegalArgumentException}, 400 at the resource; unknown
+   * well-formed IDs and keys with no backup are 404). Read-only domain keys are rejected with
+   * {@code 405}, mirroring {@link #rollback(String, String)}. Secret values are always masked.
+   * Computing the diff never modifies a backing file.
+   *
+   * @param key exact catalog key
+   * @param backupId managed backup file name, or {@code null}/blank for the latest backup
+   * @return the masked affected-keys diff, never {@code null}; or {@code null} when the key is not
+   *     in the catalog
+   */
+  ConfigurationCatalogRollbackDiff rollbackDiff(String key, String backupId);
+
+  /**
    * Durable configuration change audit history (#9190). Admin role required (fail-closed before
    * any read or date parsing — non-Admin callers always receive 403, so no audit metadata leaks).
    * Returns a page of persisted audit entries newest first, filtered by optional exact key,
@@ -276,8 +294,11 @@ public interface IConfigurationCatalogAdaptor {
    * backupId} must be a managed backup file name from {@link #history(String)} — path-traversal
    * shapes are rejected with {@link IllegalArgumentException} (400 at the resource) and unknown
    * well-formed IDs with 404. The pre-rollback file is backed up first (a safety backup, subject
-   * to the same retention bound), the restore is atomic, and the action is audit-logged with
-   * masked old/new values. Admin role required.
+   * to the same retention bound) and the restore is atomic and file-wide: every catalog key in
+   * the source file whose value actually changes gets its live value refreshed, is marked
+   * pending-restart when restart-required, and is audit-logged with action {@code ROLLBACK} and
+   * masked old/new values (#9702; see {@link #rollbackDiff(String, String)} for the preview).
+   * Admin role required.
    *
    * @param key exact catalog key
    * @param backupId managed backup file name, or {@code null}/blank for the latest backup

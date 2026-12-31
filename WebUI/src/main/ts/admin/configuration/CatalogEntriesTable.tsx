@@ -211,6 +211,7 @@ export function CatalogEntriesTable({
             testId: "config-select-all-header",
             ariaLabel: message(ADMIN_MSG.CONFIG_BULK_SELECT_ALL),
             style: thStyle,
+            scope: "col",
           },
           sortableColumn("key", message(ADMIN_MSG.CONFIG_COL_KEY)),
           { label: message(ADMIN_MSG.CONFIG_COL_CURRENT), style: thStyle },

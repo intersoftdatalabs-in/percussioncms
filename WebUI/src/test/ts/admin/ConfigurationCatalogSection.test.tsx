@@ -37,6 +37,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     getConfigurationCatalogEntry: vi.fn(),
     updateConfigurationCatalogEntry: vi.fn(),
     rollbackConfigurationCatalogEntry: vi.fn(),
+    getConfigurationCatalogRollbackDiff: vi.fn(),
     resetConfigurationCatalogEntry: vi.fn(),
     bulkResetConfigurationCatalog: vi.fn(),
     listConfigurationCatalogHistory: vi.fn(),
@@ -53,6 +54,37 @@ const mockedFacets = vi.mocked(configApi.getConfigurationCatalogFacets);
 const mockedGet = vi.mocked(configApi.getConfigurationCatalogEntry);
 const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
 const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
+const mockedRollbackDiff = vi.mocked(configApi.getConfigurationCatalogRollbackDiff);
+
+/** Resolved snapshot id the default preview mock reports (#9702). */
+const ROLLBACK_DIFF_BACKUP_ID = "server.properties.bak.20260101000000000";
+
+/** Default file-wide rollback preview (#9702): echoes the requested backupId (latest when blank). */
+function rollbackDiffFor(key: string, backupId?: string) {
+  return {
+    key,
+    sourceFile: "server.properties",
+    backupId: backupId?.trim() ? backupId.trim() : ROLLBACK_DIFF_BACKUP_ID,
+    timestamp: "2026-01-01T00:00:00Z",
+    changedCount: 1,
+    siblingChangedCount: 0,
+    rows: [
+      {
+        key,
+        sourceFile: "server.properties",
+        currentValue: "8080",
+        backupValue: "9992",
+        secret: false,
+        restartRequired: true,
+      },
+    ],
+  };
+}
+
+/** Confirm the #9702 rollback dialog that a rollback click opens (preview is async). */
+async function confirmRollbackDialog() {
+  fireEvent.click(await screen.findByTestId("config-rollback-confirm-ok"));
+}
 const mockedReset = vi.mocked(configApi.resetConfigurationCatalogEntry);
 const mockedBulkReset = vi.mocked(configApi.bulkResetConfigurationCatalog);
 const mockedHistory = vi.mocked(configApi.listConfigurationCatalogHistory);
@@ -230,6 +262,10 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mockedFacets.mockResolvedValue(DEFAULT_FACETS);
+    // #9702: rollback clicks preview first; default to a one-key diff echoing the request.
+    mockedRollbackDiff.mockImplementation(async (key, backupId) =>
+      rollbackDiffFor(key, backupId),
+    );
   });
 
   it("renders rows with restart indicator and masked secret (never raw)", async () => {
@@ -691,11 +727,149 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await screen.findByTestId("config-detail");
 
     fireEvent.click(screen.getByTestId("config-rollback-button"));
+    await confirmRollbackDialog();
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
     );
-    expect(mockedRollback).toHaveBeenCalledWith("bindPort");
+    // #9702: confirming rolls back to the exact snapshot the preview resolved.
+    expect(mockedRollback).toHaveBeenCalledWith("bindPort", ROLLBACK_DIFF_BACKUP_ID);
     expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
+  });
+
+  it("rollback previews the masked affected-keys table and Cancel makes zero writes (#9702)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedRollback.mockResolvedValue({ ...PORT, currentValue: "9992", pendingRestart: true });
+    mockedRollbackDiff.mockResolvedValue({
+      key: "bindPort",
+      sourceFile: "server.properties",
+      backupId: ROLLBACK_DIFF_BACKUP_ID,
+      timestamp: "2026-01-01T00:00:00Z",
+      changedCount: 3,
+      siblingChangedCount: 2,
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "8080",
+          backupValue: "9992",
+          secret: false,
+          restartRequired: true,
+        },
+        {
+          key: "requireHTTPS",
+          sourceFile: "server.properties",
+          currentValue: "true",
+          backupValue: "false",
+          secret: false,
+          restartRequired: true,
+        },
+        {
+          key: "auth.mail.password",
+          sourceFile: "server.properties",
+          currentValue: "********",
+          backupValue: "********",
+          secret: true,
+          restartRequired: true,
+        },
+      ],
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-rollback-button"));
+
+    // The dialog previews every key the file restore would revert, secrets masked, and warns
+    // that sibling keys revert too — before any rollback API write runs.
+    const dialog = await screen.findByTestId("config-rollback-confirm");
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(screen.getByTestId("config-rollback-confirm-body").textContent).toMatch(/server\.properties/);
+    expect(screen.getByTestId("config-rollback-confirm-siblings").textContent).toMatch(/2 sibling/);
+    const table = screen.getByTestId("config-rollback-diff-table");
+    expect(table.textContent).toContain("bindPort");
+    expect(table.textContent).toContain("requireHTTPS");
+    expect(table.textContent).toContain("8080");
+    expect(table.textContent).toContain("9992");
+    expect(screen.getByTestId("config-rollback-diff-row-auth.mail.password").textContent).toContain(
+      "********",
+    );
+    expect(mockedRollback).not.toHaveBeenCalled();
+    // Focus lands on Cancel so an accidental Enter cannot roll back.
+    expect(document.activeElement).toBe(screen.getByTestId("config-rollback-confirm-cancel"));
+
+    // Cancel: zero writes, dialog gone, detail and value untouched.
+    fireEvent.click(screen.getByTestId("config-rollback-confirm-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("config-rollback-confirm")).toBeNull());
+    expect(mockedRollback).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("config-edit-success")).toBeNull();
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+
+    // Re-open and confirm: exactly the previewed snapshot is rolled back.
+    fireEvent.click(screen.getByTestId("config-rollback-button"));
+    await screen.findByTestId("config-rollback-confirm");
+    fireEvent.click(screen.getByTestId("config-rollback-confirm-ok"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
+    );
+    expect(mockedRollback).toHaveBeenCalledTimes(1);
+    expect(mockedRollback).toHaveBeenCalledWith("bindPort", ROLLBACK_DIFF_BACKUP_ID);
+    expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
+  });
+
+  it("Escape cancels the rollback confirmation with zero writes and keeps the detail (#9702)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    const rollbackButton = screen.getByTestId("config-rollback-button") as HTMLButtonElement;
+    rollbackButton.focus();
+    fireEvent.click(rollbackButton);
+    await screen.findByTestId("config-rollback-confirm");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    await waitFor(() => expect(screen.queryByTestId("config-rollback-confirm")).toBeNull());
+    expect(mockedRollback).not.toHaveBeenCalled();
+    // The panel Escape handler stayed suspended behind the modal: the detail survives.
+    expect(screen.getByTestId("config-detail")).toBeDefined();
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+  });
+
+  it("disables writes while the rollback preview loads, then re-enables on Cancel (#9702)", async () => {
+    const pendingDiff = deferred<ReturnType<typeof rollbackDiffFor>>();
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedRollbackDiff.mockImplementationOnce(() => pendingDiff.promise);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-rollback-button"));
+    const saveButton = screen.getByTestId("config-save-button") as HTMLButtonElement;
+    const rollbackButton = screen.getByTestId("config-rollback-button") as HTMLButtonElement;
+    await waitFor(() => expect(saveButton.disabled).toBe(true));
+    expect(rollbackButton.disabled).toBe(true);
+    expect(screen.queryByTestId("config-rollback-confirm")).toBeNull();
+    expect(mockedRollback).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pendingDiff.resolve(rollbackDiffFor("bindPort"));
+    });
+    await screen.findByTestId("config-rollback-confirm");
+    fireEvent.click(screen.getByTestId("config-rollback-confirm-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("config-rollback-confirm")).toBeNull());
+    await waitFor(() => expect(saveButton.disabled).toBe(false));
+    expect(mockedRollback).not.toHaveBeenCalled();
+  });
+
+  it("sets scope=col on the select-all header (#9702)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    expect(screen.getByTestId("config-select-all-header").getAttribute("scope")).toBe("col");
   });
 
   it("reset to default confirms in-app first, then restores the shipped default (#9481, #9560)", async () => {
@@ -1518,6 +1692,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.getByTestId(`config-history-backup-${oldestId}`).textContent).toContain("9992");
 
     fireEvent.click(screen.getByTestId(`config-history-rollback-${newestId}`));
+    await confirmRollbackDialog();
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
     );
@@ -1702,6 +1877,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(rollbackButton.disabled).toBe(false);
 
     fireEvent.click(screen.getByTestId(`config-history-rollback-${backupId}`));
+    await confirmRollbackDialog();
 
     // While the targeted rollback is in flight, no competing write may start.
     await waitFor(() => expect(saveButton.disabled).toBe(true));
@@ -1774,6 +1950,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await screen.findByTestId("config-history-table");
 
     fireEvent.click(screen.getByTestId(`config-history-rollback-${backupId}`));
+    await confirmRollbackDialog();
     await waitFor(() =>
       expect(
         (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
@@ -1858,6 +2035,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.click(screen.getByTestId("config-history-button"));
     await screen.findByTestId("config-history-table");
     fireEvent.click(screen.getByTestId(`config-history-rollback-${backupId}`));
+    await confirmRollbackDialog();
     await waitFor(() =>
       expect(
         (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
@@ -1941,6 +2119,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
     await screen.findByTestId("config-detail");
     fireEvent.click(screen.getByTestId("config-rollback-button"));
+    await confirmRollbackDialog();
     await waitFor(() =>
       expect(
         (screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled,

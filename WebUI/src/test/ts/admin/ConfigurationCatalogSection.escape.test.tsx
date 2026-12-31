@@ -32,6 +32,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     getConfigurationCatalogEntry: vi.fn(),
     updateConfigurationCatalogEntry: vi.fn(),
     rollbackConfigurationCatalogEntry: vi.fn(),
+    getConfigurationCatalogRollbackDiff: vi.fn(),
     resetConfigurationCatalogEntry: vi.fn(),
     listConfigurationCatalogHistory: vi.fn(),
     listConfigurationCatalogAudit: vi.fn(),

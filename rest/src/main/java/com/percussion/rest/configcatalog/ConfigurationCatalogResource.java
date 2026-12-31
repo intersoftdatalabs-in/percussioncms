@@ -807,6 +807,72 @@ public class ConfigurationCatalogResource {
     }
   }
 
+  /**
+   * File-wide rollback preview (#9702). Admin only (stricter than reads — the diff reveals past
+   * non-secret values of sibling keys in the same source file): the adaptor runs the fail-closed
+   * Admin check before any key or backup lookup, so non-Admins always receive 403. Returns every
+   * catalog key in the source file whose live value differs from the selected snapshot (the
+   * requested key plus siblings a restore would revert), secret-masked, so the UI can show an
+   * affected-keys confirmation before any write. Computing the diff writes nothing.
+   */
+  @GET
+  @Path("/{key}/history/diff")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Preview the file-wide affected-keys diff of a rollback (masked)",
+      description =
+          "Admin only. Returns every catalog key sharing the key's source file whose live value"
+              + " differs from the selected backup snapshot — the requested key and any sibling"
+              + " keys a file restore would revert — with masked current/backup values, the"
+              + " resolved backupId, changedCount, and siblingChangedCount. The optional"
+              + " backupId query parameter selects a specific snapshot from"
+              + " GET /configcatalog/{key}/history; omitted/blank previews the latest backup."
+              + " Malformed backupIds (path traversal, separators, unrelated file names) are"
+              + " 400; well-formed but unknown backupIds and keys with no backup are 404."
+              + " Secret values are always masked (******** or null), never raw. Computing the"
+              + " diff never modifies a backing file.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    schema = @Schema(implementation = ConfigurationCatalogRollbackDiff.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid backupId"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Unknown key or no such backup"),
+        @ApiResponse(
+            responseCode = "405",
+            description = "Configuration key is read-only (log4j2.xml / perc-datasources)"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ConfigurationCatalogRollbackDiff getRollbackDiff(
+      @PathParam("key") String key, @QueryParam("backupId") String backupId) {
+    try {
+      ConfigurationCatalogRollbackDiff diff = requireAdaptor().rollbackDiff(key, backupId);
+      if (diff == null) {
+        throw new WebApplicationException("Configuration key not found", 404);
+      }
+      if (diff.getRows() == null) {
+        diff.setRows(List.of());
+      }
+      if (diff.getChangedCount() == null) {
+        diff.setChangedCount(diff.getRows().size());
+      }
+      if (diff.getSiblingChangedCount() == null) {
+        diff.setSiblingChangedCount(0);
+      }
+      return diff;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   @POST
   @Path("/{key}/rollback")
   @Produces({MediaType.APPLICATION_JSON})
