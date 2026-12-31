@@ -54,6 +54,7 @@ function renderPanel(
   onSaved: ReturnType<typeof vi.fn>;
   saveColumns: ReturnType<typeof vi.fn>;
   resetColumns: ReturnType<typeof vi.fn>;
+  rerender: (folderPath: string) => void;
 } {
   const onSaved = vi.fn();
   const saveColumns = vi.fn<SaveColumns>(async (_path, columns) => ({
@@ -64,16 +65,23 @@ function renderPanel(
     Object.prototype.hasOwnProperty.call(props, "folderPath")
       ? props.folderPath ?? null
       : "/Sites/Demo";
-  const { container } = render(
+  const element = (path: string | null) => (
     <ExplorerListColumnsPanel
-      folderPath={folderPath}
+      folderPath={path}
       selectedSources={props.selectedSources ?? ["sys_title", "sys_workflow"]}
       onSaved={props.onSaved ?? onSaved}
       saveColumns={props.saveColumns ?? saveColumns}
       resetColumns={props.resetColumns ?? resetColumns}
-    />,
+    />
   );
-  return { container, onSaved, saveColumns, resetColumns };
+  const { container, rerender } = render(element(folderPath));
+  return {
+    container,
+    onSaved,
+    saveColumns,
+    resetColumns,
+    rerender: (path: string) => rerender(element(path)),
+  };
 }
 
 function openPanel(): void {
@@ -542,8 +550,10 @@ describe("ExplorerListColumnsPanel reset-to-default (#9712)", () => {
       expect(screen.queryByTestId("explorer-list-columns-reset-confirm")).toBeNull(),
     );
     // ... and returns to the Reset trigger on cancel.
-    expect(document.activeElement).toBe(
-      screen.getByTestId("explorer-list-columns-reset"),
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("explorer-list-columns-reset"),
+      ),
     );
     expect(resetColumns).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();
@@ -581,6 +591,35 @@ describe("ExplorerListColumnsPanel reset-to-default (#9712)", () => {
     expect(onSaved).not.toHaveBeenCalled();
     expect(screen.getByTestId("explorer-list-columns-dialog")).toBeInTheDocument();
     expect(screen.queryByTestId("explorer-list-columns-reset-confirm")).toBeNull();
+    // Focus returns to the Reset trigger once the busy state clears
+    // (#9712 Codex round-2 P2): focusing the still-disabled button fails.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("explorer-list-columns-reset"),
+      ),
+    );
+  });
+
+  it("clears a pending confirmation when the folder changes and binds the next reset to the new folder (#9712 Codex round-2 P2)", async () => {
+    const { resetColumns, onSaved, rerender } = renderPanel({
+      folderPath: "/Sites/First",
+    });
+    openPanel();
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset"));
+    await screen.findByTestId("explorer-list-columns-reset-confirm");
+
+    // Navigating away dismisses the confirmation bound to the old folder.
+    rerender("/Sites/Second");
+    await waitFor(() =>
+      expect(screen.queryByTestId("explorer-list-columns-reset-confirm")).toBeNull(),
+    );
+    expect(resetColumns).not.toHaveBeenCalled();
+
+    // A fresh reset now binds to the new folder.
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset"));
+    fireEvent.click(screen.getByTestId("explorer-list-columns-reset-confirm-yes"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith([]));
+    expect(resetColumns).toHaveBeenCalledWith("/Sites/Second");
   });
 
   it("refuses reset with a blank folder path before calling the reset API", async () => {

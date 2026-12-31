@@ -98,23 +98,47 @@ export function ExplorerListColumnsPanel({
   const [busy, setBusy] = useState(false);
   /** In-app reset confirmation (#9712); never a native window.confirm. */
   const [confirmingReset, setConfirmingReset] = useState(false);
+  /**
+   * Folder the confirmation was opened for (#9712 Codex round-2 P2). The
+   * shell reuses this panel across folder navigation, so confirming must
+   * target the folder that opened the confirmation — never a folder the
+   * operator navigated to afterwards.
+   */
+  const [confirmFolder, setConfirmFolder] = useState<string | null>(null);
   /** Custom columns active = a saved overlay is currently applied. */
   const hasCustomColumns = selectedSources.length > 0;
   const resetTriggerRef = useRef<HTMLButtonElement>(null);
   const resetConfirmRef = useRef<HTMLDivElement>(null);
+  const restoreResetFocusRef = useRef(false);
+  const folderPathRef = useRef(folderPath);
+  folderPathRef.current = folderPath;
 
   // Move keyboard focus into the alertdialog when it opens so assistive
-  // technology announces the confirmation (#9712 Codex P2); cancel/error
-  // paths return focus to the Reset trigger below.
+  // technology announces the confirmation (#9712 Codex P2). Cancel/error
+  // paths restore focus to the Reset trigger once it is enabled again:
+  // focusing a still-busy (disabled) button is ignored, so the restore is
+  // deferred until busy clears.
   useEffect(() => {
+    if (!busy && restoreResetFocusRef.current) {
+      restoreResetFocusRef.current = false;
+      resetTriggerRef.current?.focus();
+    }
     if (confirmingReset) {
       resetConfirmRef.current?.focus();
     }
-  }, [confirmingReset]);
+  }, [busy, confirmingReset]);
+
+  // Navigating to another folder dismisses a pending reset confirmation
+  // bound to the previous folder.
+  useEffect(() => {
+    setConfirmingReset(false);
+    setConfirmFolder(null);
+  }, [folderPath]);
 
   function closeResetConfirm(): void {
     setConfirmingReset(false);
-    resetTriggerRef.current?.focus();
+    setConfirmFolder(null);
+    restoreResetFocusRef.current = true;
   }
 
   const selected = useMemo(() => new Set(draft.map((s) => s.toLowerCase())), [draft]);
@@ -167,7 +191,8 @@ export function ExplorerListColumnsPanel({
   async function confirmReset(): Promise<void> {
     setError(null);
     setHttpStatus(null);
-    const path = folderPath?.trim() ?? "";
+    // Bind to the folder that opened the confirmation, not the current prop.
+    const path = confirmFolder ?? folderPath?.trim() ?? "";
     if (!path) {
       closeResetConfirm();
       setHttpStatus(400);
@@ -178,8 +203,13 @@ export function ExplorerListColumnsPanel({
     try {
       await resetColumns(path);
       setConfirmingReset(false);
-      // Empty sources reload the shared display-format defaults immediately.
-      onSaved([]);
+      setConfirmFolder(null);
+      // If the operator navigated mid-flight, the cleared overlay belongs
+      // to the captured folder; do not blank the new folder's columns.
+      if ((folderPathRef.current?.trim() ?? "") === path) {
+        // Empty sources reload the shared display-format defaults immediately.
+        onSaved([]);
+      }
       setOpen(false);
     } catch (err) {
       if (isSessionRedirectError(err)) return;
@@ -207,6 +237,7 @@ export function ExplorerListColumnsPanel({
           setError(null);
           setHttpStatus(null);
           setConfirmingReset(false);
+          setConfirmFolder(null);
           setOpen((v) => !v);
         }}
       >
@@ -308,6 +339,7 @@ export function ExplorerListColumnsPanel({
                 onClick={() => {
                   setError(null);
                   setHttpStatus(null);
+                  setConfirmFolder(folderPath?.trim() ?? "");
                   setConfirmingReset(true);
                 }}
               >
