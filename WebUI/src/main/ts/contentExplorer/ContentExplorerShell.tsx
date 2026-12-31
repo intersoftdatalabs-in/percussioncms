@@ -356,7 +356,13 @@ import {
   ReducedActions,
   defaultReducedActionHandlers,
   type ReducedActionHandlers,
+  type ReducedActionsHandle,
 } from "./ReducedActions";
+import {
+  hasOpenExplorerModalDialog,
+  isExplorerShellEditableTarget,
+  resolveExplorerShellShortcut,
+} from "./explorerShellShortcuts";
 import { isCloneRenamePartialError } from "./cloneItemToFolder";
 import { SearchPanel, type SearchPanelProps } from "./SearchPanel";
 import { resolvePublishKind } from "./itemPublish";
@@ -921,6 +927,16 @@ function ContentExplorerShellInner({
     results: ViewExecuteResult;
   } | null>(null);
   const [showSearch, setShowSearch] = useState(false);
+  /**
+   * Shell keyboard shortcut plumbing (#9714, parent #4530): the reduced
+   * actions bar owns rename/delete dialogs, so the shell dispatches F2 /
+   * Delete through its imperative handle. Ctrl+F / Cmd+F opens the search
+   * panel and increments the focus request; the effect below focuses the
+   * query input once it is mounted and consumes each request once.
+   */
+  const reducedActionsRef = useRef<ReducedActionsHandle | null>(null);
+  const [focusSearchRequest, setFocusSearchRequest] = useState(0);
+  const consumedFocusSearchRequest = useRef(0);
   const [showSecurity, setShowSecurity] = useState(false);
   const [showItemProperties, setShowItemProperties] = useState(false);
   const [itemPropertiesReadOnly, setItemPropertiesReadOnly] = useState(false);
@@ -3392,6 +3408,89 @@ function ContentExplorerShellInner({
     [viewRun, selectedViewKey, viewSortColumn, viewSortOrder, runSelectedView],
   );
 
+  /**
+   * F5 refresh target (#9714): when a View run is on screen, re-run that
+   * active view; otherwise refresh the open folder list and tree.
+   */
+  const refreshActiveExplorerView = useCallback(() => {
+    if (viewRun != null && selectedViewKey) {
+      handleRetryView();
+      return;
+    }
+    handleRefreshListAndTree();
+  }, [viewRun, selectedViewKey, handleRetryView, handleRefreshListAndTree]);
+
+  /**
+   * Focus the Explorer search input after Ctrl+F / Cmd+F (#9714). Each
+   * request is consumed once so a later manual View → Search open does not
+   * steal focus.
+   */
+  useEffect(() => {
+    if (focusSearchRequest === 0) {
+      return;
+    }
+    if (consumedFocusSearchRequest.current === focusSearchRequest) {
+      return;
+    }
+    if (!showSearch) {
+      return;
+    }
+    const input = document.getElementById("search-panel-input");
+    if (!(input instanceof HTMLInputElement)) {
+      return;
+    }
+    consumedFocusSearchRequest.current = focusSearchRequest;
+    input.focus({ preventScroll: true });
+  }, [focusSearchRequest, showSearch]);
+
+  /**
+   * Document-level shell shortcuts (#9714, parent #4530): F2 rename,
+   * F5 refresh the active view/list, Delete delete/recycle the selected
+   * writable item, Ctrl+F / Cmd+F focus search. Events from form controls,
+   * contenteditable regions, or any open modal dialog are ignored so the
+   * shortcuts never hijack typing or escape a focus-trapped dialog.
+   */
+  useEffect(() => {
+    function onShellShortcutKeyDown(e: KeyboardEvent): void {
+      if (e.defaultPrevented) {
+        return;
+      }
+      if (isExplorerShellEditableTarget(e.target)) {
+        return;
+      }
+      if (hasOpenExplorerModalDialog()) {
+        return;
+      }
+      const shortcut = resolveExplorerShellShortcut(e);
+      if (!shortcut) {
+        return;
+      }
+      switch (shortcut) {
+        case "focus-search":
+          e.preventDefault();
+          setShowSearch(true);
+          setFocusSearchRequest((n) => n + 1);
+          return;
+        case "refresh":
+          e.preventDefault();
+          refreshActiveExplorerView();
+          return;
+        case "rename":
+          if (reducedActionsRef.current?.requestRename()) {
+            e.preventDefault();
+          }
+          return;
+        case "delete":
+          if (reducedActionsRef.current?.requestDelete()) {
+            e.preventDefault();
+          }
+          return;
+      }
+    }
+    document.addEventListener("keydown", onShellShortcutKeyDown);
+    return () => document.removeEventListener("keydown", onShellShortcutKeyDown);
+  }, [refreshActiveExplorerView]);
+
   const siteNameForCopy = useMemo(
     () =>
       resolveSiteNameFromSelection(
@@ -4903,6 +5002,7 @@ function ContentExplorerShellInner({
           />
           <div style={toolRowStyle}>
             <ReducedActions
+              ref={reducedActionsRef}
               item={selection.item}
               folder={folderForActions}
               handlers={handlers}
@@ -5011,6 +5111,7 @@ function ContentExplorerShellInner({
               aria-expanded={showSearch}
               aria-controls="explorer-search-panel"
               aria-label={message(EXPLORER_MSG.TOGGLE_SEARCH_ARIA)}
+              aria-keyshortcuts="Control+F Meta+F"
               title={message(EXPLORER_MSG.TOGGLE_SEARCH_ARIA)}
               onClick={() => handleMenuBarCommand("view-search")}
             >
@@ -5048,7 +5149,8 @@ function ContentExplorerShellInner({
               type="button"
               data-testid="explorer-refresh-list"
               aria-label={message(EXPLORER_MSG.ACTION_REFRESH_ARIA)}
-              title={message(EXPLORER_MSG.ACTION_REFRESH_ARIA)}
+              aria-keyshortcuts="F5"
+              title={message(EXPLORER_MSG.SHORTCUT_REFRESH_HINT)}
               onClick={handleRefreshListAndTree}
             >
               {message(EXPLORER_MSG.ACTION_REFRESH)}
@@ -5585,6 +5687,7 @@ function ContentExplorerShellInner({
           aria-label={message(EXPLORER_MSG.SEARCH_PANEL_REGION)}
         >
           <SearchPanel
+            searchShortcutHint={message(EXPLORER_MSG.SHORTCUT_FOCUS_SEARCH_HINT)}
             onOpenInViews={(view) => {
               // Custom URL views run on the Views panel (#9668): leave the
               // search side panel so the view results own the main area.

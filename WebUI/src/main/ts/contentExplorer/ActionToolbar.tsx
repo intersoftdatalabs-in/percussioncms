@@ -40,8 +40,13 @@
  * {@code ArrowUp} on the parent button opens the menu and lands on the
  * first/last item, and {@code Escape} closes the menu and returns focus
  * to the parent button (#6824). The one-click Workflow group answers the
- * same movement keys across its buttons. Character type-ahead is
- * intentionally deferred (documented in the operator help).</p>
+ * same movement keys across its buttons. Open dropdowns also implement
+ * buffered character type-ahead (#9714): printable keys typed within the
+ * type-ahead window accumulate into a prefix and move focus to the next
+ * enabled menu item whose label starts with it (wrapping at the end);
+ * modified keys are ignored and a pause resets the buffer. The tree
+ * type-ahead helpers (#5841) are reused so both surfaces share one
+ * matching contract.</p>
  *
  * <p>Slot-dependent children render {@code aria-disabled} with a tooltip
  * naming the missing slot context when no Active Assembly slot (or no
@@ -73,6 +78,12 @@ import {
   unwrapMenuActionChildren,
 } from "./actionEnablement";
 import { EXPLORER_MSG } from "./messages";
+import {
+  EXPLORER_TREE_TYPE_AHEAD_TIMEOUT_MS,
+  appendExplorerTreeTypeAhead,
+  isExplorerTreeTypeAheadKey,
+  matchExplorerTreeTypeAhead,
+} from "./ExplorerTree";
 import { WORKFLOW_MENU_NAME } from "./workflowMenuActions";
 
 export interface ActionToolbarProps {
@@ -303,6 +314,16 @@ export function ActionToolbar(props: ActionToolbarProps): React.JSX.Element {
    * by the {@code [openMenu]} effect below.
    */
   const pendingMenuFocus = useRef<{ menu: string; index: number } | null>(null);
+  /**
+   * Buffered character type-ahead for the open dropdown (#9714). Printable
+   * keys typed within {@link EXPLORER_TREE_TYPE_AHEAD_TIMEOUT_MS} accumulate
+   * into one prefix; a pause or opening/closing a menu resets it. Shared
+   * with the tree helper contract (#5841).
+   */
+  const menuTypeAhead = useRef<{
+    buffer: string;
+    timer: ReturnType<typeof setTimeout> | null;
+  }>({ buffer: "", timer: null });
 
   /** Live (non-detached) item buttons for a menu, in render order (#6827). */
   function liveMenuItems(menuName: string): HTMLButtonElement[] {
@@ -353,6 +374,51 @@ export function ActionToolbar(props: ActionToolbarProps): React.JSX.Element {
     items[target]?.focus({ preventScroll: true });
   }
 
+  /**
+   * Buffered character type-ahead across an open dropdown's enabled items
+   * (#9714). Disabled slot-less children stay renderable (#6915) but are
+   * skipped so type-ahead never lands keyboard focus on an unavailable
+   * action. Wraps around the enabled list via the shared tree matcher
+   * (#5841).
+   */
+  function handleMenuTypeAheadKey(
+    e: React.KeyboardEvent,
+    menuName: string,
+    kids: MenuAction[],
+    activeIdx: number,
+  ): void {
+    if (e.defaultPrevented || !isExplorerTreeTypeAheadKey(e)) {
+      return;
+    }
+    const enabled = kids
+      .map((child, index) => ({ child, index }))
+      .filter(
+        (entry) => slotActionDisabledReason(entry.child.name, slot) == null,
+      );
+    if (enabled.length === 0) {
+      return;
+    }
+    const state = menuTypeAhead.current;
+    if (state.timer) {
+      clearTimeout(state.timer);
+    }
+    state.buffer = appendExplorerTreeTypeAhead(state.buffer, e.key);
+    state.timer = setTimeout(() => {
+      state.buffer = "";
+      state.timer = null;
+    }, EXPLORER_TREE_TYPE_AHEAD_TIMEOUT_MS);
+    const rows = enabled.map((entry) => ({
+      label: entry.child.label ?? entry.child.name ?? "",
+    }));
+    const startPos = enabled.findIndex((entry) => entry.index === activeIdx);
+    const hit = matchExplorerTreeTypeAhead(rows, state.buffer, startPos);
+    if (hit < 0) {
+      return;
+    }
+    e.preventDefault();
+    focusMenuItem(menuName, enabled[hit].index);
+  }
+
   useEffect(() => {
     // A selection refresh replaces the actions array while a menu is open.
     // Keep that menu when its parent is still present so the click is not
@@ -364,6 +430,24 @@ export function ActionToolbar(props: ActionToolbarProps): React.JSX.Element {
       return actions.some((a) => a.name === prev) ? prev : null;
     });
   }, [actions]);
+
+  useEffect(() => {
+    // Reset the type-ahead buffer whenever the open menu changes (or the
+    // toolbar unmounts) so a stale prefix never matches the next menu (#9714).
+    const state = menuTypeAhead.current;
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = null;
+    }
+    state.buffer = "";
+    return () => {
+      if (state.timer) {
+        clearTimeout(state.timer);
+        state.timer = null;
+      }
+      state.buffer = "";
+    };
+  }, [openMenu]);
 
   useEffect(() => {
     // Land keyboard focus inside a newly opened menu (#6827). Mouse opens
@@ -564,11 +648,12 @@ export function ActionToolbar(props: ActionToolbarProps): React.JSX.Element {
                         activeIdx,
                         kids.length,
                       );
-                      if (target === null) {
+                      if (target !== null) {
+                        e.preventDefault();
+                        focusMenuItem(a.name, target);
                         return;
                       }
-                      e.preventDefault();
-                      focusMenuItem(a.name, target);
+                      handleMenuTypeAheadKey(e, a.name, kids, activeIdx);
                     }}
                   >
                     {kids.map((child, childIdx) => {

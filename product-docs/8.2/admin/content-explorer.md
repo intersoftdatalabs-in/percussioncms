@@ -204,7 +204,10 @@ handling, and empty/error text-first chrome are unchanged). The **menu bar**
 (Content / View / Help dropdowns) and the row **context menu** share that same icon
 vocabulary, so a server action looks identical in the toolbar and the context menu;
 menu-bar shell commands (search, security, clipboard, refresh, help, site/folder
-operations) each carry their own matching glyph. Unmapped commands and the empty
+operations) each carry their own matching glyph. Dropdown menus also support
+character type-ahead and the shell answers **F2** / **F5** / **Delete** /
+**Ctrl+F** shortcuts (see **Action toolbar dropdown keyboard map** and
+**Shell keyboard shortcuts** below). Unmapped commands and the empty
 context-menu state stay label-only; the empty text uses the same i18n key as the
 toolbar empty text (`perc.ui.explorer@No actions`), so it is locale-resolved
 instead of hardcoded English. A failed context-menu catalog load is an error,
@@ -259,6 +262,38 @@ moving onto a category group or the Views root moves focus only —
 **Enter**, **Space**, **ArrowRight**, and **ArrowLeft** still expand and
 collapse groups. The focused row shows the same visible outline as the
 folder tree; mouse clicks do not leave a sticky ring.
+
+### Action toolbar dropdown keyboard map
+
+Server-action dropdowns in the **Server actions** toolbar follow the same
+WAI-ARIA menu-button contract: **ArrowDown** / **ArrowUp** on the parent
+button open the menu on the first / last item, **ArrowDown** / **ArrowUp**
+move across items (wrapping at the ends), **Home** / **End** jump to the
+first / last item, **Enter** or **Space** runs the focused item, and
+**Escape** closes the menu and returns focus to the parent button. Typing
+printable characters inside an open dropdown starts **type-ahead**: keys
+typed within about one second accumulate into a prefix, focus jumps to the
+next enabled item whose label starts with that prefix (wrapping at the end),
+and a pause resets the buffer. Slot-only items that are unavailable without
+an Active Assembly slot are skipped (they stay visible but disabled), and
+modified keys (**Ctrl**, **Cmd**, **Alt**) never trigger type-ahead.
+
+### Shell keyboard shortcuts
+
+While focus is not inside a form control or open dialog, the Explorer shell
+answers these document-level shortcuts:
+
+| Shortcut | Action |
+|----------|--------|
+| **Ctrl+F** / **Cmd+F** | Opens the **Search** side panel and focuses the query input |
+| **F2** | **Rename** the selected writable item or folder (opens the same prompt or folder dialog as the **Rename** button) |
+| **F5** | Refreshes the active view — re-runs the open View results, or refreshes the open folder list and tree when no View is displayed |
+| **Delete** | **Delete** (recycle) the selected writable item or folder after the same confirm dialog as the **Delete** button |
+
+The shortcuts never fire while focus is inside an `<input>`, `<textarea>`,
+`<select>`, or `contenteditable` region, and they stay suspended while any
+Explorer modal dialog is open so typing and focus-trapped dialogs keep their
+own keys. With no writable selection, **F2** and **Delete** do nothing.
 
 ### Classic DCE icon vocabulary (retire-or-map)
 

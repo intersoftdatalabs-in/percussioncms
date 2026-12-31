@@ -92,6 +92,12 @@ import { toRepositorySearchFolderPath } from "./folderPath";
 import { searchQueryContainsNul } from "./searchQuery";
 
 export interface SearchPanelProps {
+  /**
+   * Optional shortcut hint/title for the query input when the host binds a
+   * focus-search shortcut (#9714). Hosts without the shortcut omit it so the
+   * input keeps no misleading key hint.
+   */
+  searchShortcutHint?: string;
   /** Optional initial query (e.g. URL hash / deep-link). */
   initialQuery?: string;
   /** Optional initial criteria (folder scope + sortColumn + maxResults). */
@@ -2038,6 +2044,7 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     onItemContextMenu,
     ariaLabel,
     className,
+    searchShortcutHint,
   } = props;
   const [status, setStatus] = useState<Status>({
     kind: "idle",
@@ -2270,7 +2277,10 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleQueryKeyDown}
-          aria-keyshortcuts="Escape"
+          aria-keyshortcuts={
+            searchShortcutHint ? "Escape Control+F Meta+F" : "Escape"
+          }
+          title={searchShortcutHint}
           style={{ flex: 1, padding: "4px 8px" }}
         />
         <button

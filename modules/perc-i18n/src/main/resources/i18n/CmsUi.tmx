@@ -39359,6 +39359,19 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Context menu">
       <tuv xml:lang="en-us"><seg>Context menu</seg></tuv>
     <tuv xml:lang="lou"><seg>Context menu</seg></tuv></tu>
+    <!-- #9714 (parent #4530): Content Explorer shell keyboard shortcut hints (en-us + lou draft mirror, #8823/#8900 pattern). -->
+    <tu tuid="perc.ui.explorer@Focus search (Ctrl+F)">
+      <tuv xml:lang="en-us"><seg>Focus search (Ctrl+F)</seg></tuv>
+    <tuv xml:lang="lou"><seg>Focus chèche (Ctrl+F)</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Rename selected item (F2)">
+      <tuv xml:lang="en-us"><seg>Rename selected item (F2)</seg></tuv>
+    <tuv xml:lang="lou"><seg>Rénomé séléksyon item (F2)</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Delete selected item (Delete)">
+      <tuv xml:lang="en-us"><seg>Delete selected item (Delete)</seg></tuv>
+    <tuv xml:lang="lou"><seg>Déléte séléksyon item (Delete)</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Refresh (F5)">
+      <tuv xml:lang="en-us"><seg>Refresh (F5)</seg></tuv>
+    <tuv xml:lang="lou"><seg>Fresh (F5)</seg></tuv></tu>
     <!-- #8921 (parent #4530): LogsSection purge-dialog prompt + Confirm button externalized (en-us only, #8823 pattern; Cancel reuses the existing perc.ui.publish.modern@Cancel TU, non-en back-fill via i18n_translate.py). -->
     <tu tuid="perc.ui.publish.sections.logs@Confirm purge of {0} log(s)?">
       <tuv xml:lang="en-us"><seg>Confirm purge of {0} log(s)?</seg></tuv><tuv xml:lang="de"><seg>Löschung von {0} Protokoll(en) bestätigen?</seg></tuv><tuv xml:lang="ar"><seg>هل تريد تأكيد إزالة {0} من السجل (السجلات)؟</seg></tuv><tuv xml:lang="bn"><seg>{0}টি লগ(গুলি) পরিস্কার করা নিশ্চিত করবেন?</seg></tuv><tuv xml:lang="es"><seg>¿Confirmar la eliminación de {0} registros?</seg></tuv><tuv xml:lang="fr"><seg>Confirmer la purge de {0} journaux ?</seg></tuv><tuv xml:lang="he"><seg>לאשר ניקוי של {0} יומנים?</seg></tuv><tuv xml:lang="hi"><seg>{0} लॉग हटाने की पुष्टि करें?</seg></tuv><tuv xml:lang="it"><seg>Confermare l'eliminazione di {0} registro/i?</seg></tuv><tuv xml:lang="ja-jp"><seg>{0} 個のログのパージを確認しますか?</seg></tuv><tuv xml:lang="nb"><seg>Bekreft tømming av {0} logg(er)?</seg></tuv><tuv xml:lang="nl"><seg>Opschonen van {0} log(s) bevestigen?</seg></tuv><tuv xml:lang="pl"><seg>Potwierdzić usunięcie dzienników ({0})?</seg></tuv><tuv xml:lang="pt"><seg>Confirmar a limpeza de {0} registros?</seg></tuv><tuv xml:lang="ru"><seg>Подтвердить очистку журналов ({0})?</seg></tuv><tuv xml:lang="zh-cn"><seg>确认清除 {0} 条日志?</seg></tuv><tuv xml:lang="uk"><seg>Підтвердити очищення журналів ({0})?</seg></tuv><tuv xml:lang="tr"><seg>{0} günlüğün temizlenmesi onaylansın mı?</seg></tuv><tuv xml:lang="te"><seg>{0} లాగ్‌లను తుడిచివేయాలని నిర్ధారించాలా?</seg></tuv><tuv xml:lang="sv"><seg>Bekräfta rensning av {0} logg(ar)?</seg></tuv><tuv xml:lang="zh-tw"><seg>確認清除 {0} 條日誌?</seg></tuv><tuv xml:lang="lou"><seg>Konfirmé purge a {0} log(s)?</seg></tuv></tu>
