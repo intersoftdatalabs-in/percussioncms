@@ -299,6 +299,15 @@ public class PSSecurityFilter implements Filter {
   public static final String ATTR_TRUSTED_DEVICE_SESSION_VERSION =
       "RX_TRUSTED_DEVICE_SESSION_VERSION";
 
+  /**
+   * Request attribute carrying the account's {@code SESSION_VERSION} snapshot captured before a
+   * sign-in's revocation checks (#9727). {@link #finalizeAuthenticatedSession} fails closed when
+   * the account's current generation differs from this snapshot, so a logout or admin force
+   * sign-out that commits between the revocation check and session finalization cannot be stamped
+   * into the freshly issued session.
+   */
+  public static final String ATTR_EXPECTED_SESSION_VERSION = "RX_EXPECTED_SESSION_VERSION";
+
   @FunctionalInterface
   interface LoginVerifier {
     Subject verify(HttpServletRequest request, String userId, String password) throws LoginException;
@@ -313,16 +322,34 @@ public class PSSecurityFilter implements Filter {
    * {@code clearStaleIdentityOnCompletion} is set explicitly by local-password sign-in
    * challenges: a verified replacement login drops any prior SSO identity, while
    * SSO/OIDC sign-in challenges (fresh stamp) and step-up challenges (established
-   * session) preserve theirs.
+   * session) preserve theirs. {@code expectedSessionVersion} (#9727) is the account's
+   * {@code SESSION_VERSION} captured at challenge creation (or inherited from the SSO callback's
+   * pre-revocation snapshot): MFA completion fails closed when the current generation no longer
+   * matches, so a logout / force sign-out that commits while the challenge is pending cannot be
+   * stamped into the new session.
    */
   record PendingMfaContext(
-      String txId, String userName, Subject subject, String idpInitiatedProviderId,
-      boolean clearStaleIdentityOnCompletion)
+      String txId,
+      String userName,
+      Subject subject,
+      String idpInitiatedProviderId,
+      boolean clearStaleIdentityOnCompletion,
+      Long expectedSessionVersion)
       implements Serializable {
 
     /** Back-compat constructor for callers predating the IdP-initiated marker (#9363). */
     PendingMfaContext(String txId, String userName, Subject subject) {
-      this(txId, userName, subject, null, false);
+      this(txId, userName, subject, null, false, null);
+    }
+
+    /** Back-compat constructor for callers predating the session-generation fence (#9727). */
+    PendingMfaContext(
+        String txId,
+        String userName,
+        Subject subject,
+        String idpInitiatedProviderId,
+        boolean clearStaleIdentityOnCompletion) {
+      this(txId, userName, subject, idpInitiatedProviderId, clearStaleIdentityOnCompletion, null);
     }
   }
 
@@ -1662,16 +1689,18 @@ public class PSSecurityFilter implements Filter {
       PSRequestInfo.initRequestInfo(request);
     }
 
-    HttpSession sess = request.getSession(true);
-    sess.removeAttribute(ATTR_PENDING_MFA_TX);
-    sess = rotateHttpSession(request, sess);
-    if (StringUtils.isNotBlank(locale)) {
-      sess.setAttribute(PSI18nUtils.USER_SESSION_OBJECT_SYS_LANG, locale.trim());
-    }
-
     PSServletRequestWrapper wrappedReq = new PSServletRequestWrapper(request, sub);
     String userName = extractSubjectUserName(wrappedReq, sub);
     long sessionVersion = sessionVersionResolver.apply(userName);
+
+    // #9727: a sign-in is bound to the SESSION_VERSION generation captured before its revocation
+    // checks. If a logout / admin force sign-out bump committed in between, the current generation
+    // no longer matches and issuance must fail closed instead of stamping the newer version into a
+    // fresh session that would survive the revocation.
+    Long expectedVersion = readExpectedSessionVersion(request);
+    if (expectedVersion != null && expectedVersion.longValue() != sessionVersion) {
+      throw new LoginException("Session was revoked during sign-in. Please sign in again.");
+    }
 
     // #9320 Codex round-2 P1: a trusted-device bypass validated against an earlier
     // SESSION_VERSION must not survive a revocation bump that landed between
@@ -1681,6 +1710,13 @@ public class PSSecurityFilter implements Filter {
         && trustedValidatedVersion.longValue() != sessionVersion) {
       throw new LoginException(
           "Trusted device was revoked during sign-in. Please sign in again.");
+    }
+
+    HttpSession sess = request.getSession(true);
+    sess.removeAttribute(ATTR_PENDING_MFA_TX);
+    sess = rotateHttpSession(request, sess);
+    if (StringUtils.isNotBlank(locale)) {
+      sess.setAttribute(PSI18nUtils.USER_SESSION_OBJECT_SYS_LANG, locale.trim());
     }
 
     sess.setAttribute(SUBJECT, sub);
@@ -1895,6 +1931,13 @@ public class PSSecurityFilter implements Filter {
     }
     PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, sub);
     String userName = extractSubjectUserName(wrapped, sub);
+    // #9727: capture the pre-challenge generation before the shared login transaction is created
+    // so MFA completion can reject a logout / force sign-out that commits while the challenge is
+    // pending. An explicit snapshot from the SSO callback (taken before its revocation check) wins.
+    Long expectedSessionVersion = readExpectedSessionVersion(request);
+    if (expectedSessionVersion == null && StringUtils.isNotBlank(userName)) {
+      expectedSessionVersion = captureSessionVersion(userName);
+    }
     String txType =
         decision == PSLoginPolicyDecision.REQUIRE_MFA_ENROLLMENT
             ? PSAuthLoginTx.TYPE_MFA_ENROLL
@@ -1908,7 +1951,12 @@ public class PSSecurityFilter implements Filter {
     sess.setAttribute(
         ATTR_PENDING_MFA_TX,
         new PendingMfaContext(
-            tx.txId(), userName, sub, idpInitiatedProviderId, clearStaleIdentityOnCompletion));
+            tx.txId(),
+            userName,
+            sub,
+            idpInitiatedProviderId,
+            clearStaleIdentityOnCompletion,
+            expectedSessionVersion));
     new PSAuthCsrfGuard().ensureSessionToken(request);
 
     setAuthTxCookie(request, response, tx.txId(), 600);
@@ -2029,6 +2077,21 @@ public class PSSecurityFilter implements Filter {
     } catch (RuntimeException ex) {
       return null;
     }
+  }
+
+  /**
+   * Captures the account's current {@code SESSION_VERSION} generation for a sign-in handshake
+   * (#9727). Package-visible so the SSO/MFA/credential servlets can snapshot it before their
+   * revocation checks and pass it to finalization.
+   */
+  static long captureSessionVersion(String userName) {
+    return sessionVersionResolver.apply(userName);
+  }
+
+  /** Returns the expected-generation snapshot carried on the request, or {@code null} (#9727). */
+  static Long readExpectedSessionVersion(HttpServletRequest request) {
+    Object raw = request != null ? request.getAttribute(ATTR_EXPECTED_SESSION_VERSION) : null;
+    return raw instanceof Number n ? Long.valueOf(n.longValue()) : null;
   }
 
   static void resetAuthHooksForTest() {

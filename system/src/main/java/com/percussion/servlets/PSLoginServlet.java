@@ -668,6 +668,12 @@ public class PSLoginServlet extends HttpServlet {
         }
         throw new LoginException("Local sign-in denied by SSO-only policy");
       }
+      // #9727: bind session issuance (direct or MFA completion) to the generation captured after
+      // credential verification; a logout / force sign-out bump that commits before finalization
+      // fails closed instead of being stamped into the new session.
+      request.setAttribute(
+          PSSecurityFilter.ATTR_EXPECTED_SESSION_VERSION,
+          PSSecurityFilter.captureSessionVersion(resolvedUser));
       PSLoginPolicyDecision decision =
           PSSecurityFilter.evaluateInteractivePolicy(roleReq, resolvedUser, false);
       String safeRedirect = resolveSafePostLoginRedirect(request, redirect);

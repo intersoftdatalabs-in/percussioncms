@@ -649,6 +649,11 @@ public class PSAuthServlet extends HttpServlet {
       String locale = PSLoginServlet.firstNonBlankLocale(params.get("j_locale"));
       String safeRedirect =
           PSLoginServlet.resolveSafePostLoginRedirect(request, params.get("sys_redirect"));
+      // #9727: fence finalization to the account's generation at verification time so a logout /
+      // force sign-out bump committed before finalization fails closed.
+      request.setAttribute(
+          PSSecurityFilter.ATTR_EXPECTED_SESSION_VERSION,
+          PSSecurityFilter.captureSessionVersion(userName));
       HttpServletRequest authReq;
       try {
         authReq = sessionFinalizer.finalizeSession(request, response, subject, locale);
@@ -1002,6 +1007,7 @@ public class PSAuthServlet extends HttpServlet {
     // would never find the marker.
     String idpInitiatedProviderId = null;
     boolean clearStaleIdentityOnCompletion = false;
+    Long expectedSessionVersion = null;
     HttpSession mfaSessionForAudit = request.getSession(false);
     if (mfaSessionForAudit != null
         && mfaSessionForAudit.getAttribute(PSSecurityFilter.ATTR_PENDING_MFA_TX)
@@ -1009,6 +1015,19 @@ public class PSAuthServlet extends HttpServlet {
         && StringUtils.equals(txId, pending.txId())) {
       idpInitiatedProviderId = pending.idpInitiatedProviderId();
       clearStaleIdentityOnCompletion = pending.clearStaleIdentityOnCompletion();
+      expectedSessionVersion = pending.expectedSessionVersion();
+    }
+    // #9727: bind MFA completion to the pre-challenge session generation. A logout / admin force
+    // sign-out bump committed while the challenge was pending must reject completion instead of
+    // stamping the newer generation into a fresh session. The request attribute is also handed to
+    // the finalizer so a bump landing between this check and finalization still fails closed.
+    if (expectedSessionVersion != null) {
+      if (PSSecurityFilter.captureSessionVersion(userName)
+          != expectedSessionVersion.longValue()) {
+        throw new LoginException("Session was revoked during sign-in. Please sign in again.");
+      }
+      request.setAttribute(
+          PSSecurityFilter.ATTR_EXPECTED_SESSION_VERSION, expectedSessionVersion);
     }
     Subject subject = resolveSubjectForTx(request, txId, userName, roles);
     HttpServletRequest authReq =

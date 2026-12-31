@@ -510,6 +510,15 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
     // IdP-initiated completions have no pending login, so their start is the ACS receipt.
     long signInStartedAt =
         pending != null ? pending.createdAtEpochMs() : System.currentTimeMillis();
+    // #9727: capture the account's session generation before the revocation check inside stamp()
+    // and carry it to finalization, so a logout / force sign-out bump that commits after the
+    // tombstone check fails closed rather than being stamped into the new session.
+    Subject subject = buildSubject(result);
+    PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
+    String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
+    request.setAttribute(
+        PSSecurityFilter.ATTR_EXPECTED_SESSION_VERSION,
+        PSSecurityFilter.captureSessionVersion(userName));
     boolean registered =
         PSSsoSessionAttributes.stamp(
             request,
@@ -530,9 +539,6 @@ public class PSSsoSamlAuthServlet extends HttpServlet {
       redirectLoginError(request, response, MSG_INVALID_STATE);
       return;
     }
-    Subject subject = buildSubject(result);
-    PSServletRequestWrapper wrapped = new PSServletRequestWrapper(request, subject);
-    String userName = PSSecurityFilter.extractSubjectUserName(wrapped, subject);
     PSLoginPolicyDecision decision =
         policyEvaluator.evaluate(request, response, subject, userName);
     String safeRedirect =

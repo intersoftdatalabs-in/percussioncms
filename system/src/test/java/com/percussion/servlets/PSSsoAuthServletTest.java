@@ -53,6 +53,7 @@ import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.services.security.PSJaasUtils;
 import com.percussion.services.security.PSServletRequestWrapper;
+import com.percussion.utils.request.PSRequestInfoBase;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -62,8 +63,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.security.auth.Subject;
 import org.junit.jupiter.api.AfterEach;
@@ -747,6 +753,103 @@ class PSSsoAuthServletTest {
     assertNull(finalizedSubject.get());
     assertEquals(List.of(PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE), mfaDecisions);
     assertEquals(List.of("/cm/app/"), mfaRedirects);
+  }
+
+  @Test
+  void callbackRoutesToMfaChallengeCarryingPreCheckGenerationSnapshot() throws Exception {
+    // #9727: the generation snapshot captured before the revocation tombstone check must reach
+    // the MFA challenge starter so challenge completion can fence against a later bump.
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginResult("oidc-user", List.of("Editor")));
+    policyDecision = PSLoginPolicyDecision.REQUIRE_MFA_CHALLENGE;
+    PSSecurityFilter.sessionVersionResolver = user -> 3L;
+    AtomicReference<Long> carried = new AtomicReference<>();
+    mfaStarter =
+        (req, res, sub, decision, safeRedirect, locale) ->
+            carried.set(PSSecurityFilter.readExpectedSessionVersion(req));
+    servlet = new PSSsoAuthServlet(service, finalizer, evaluator, mfaStarter);
+    servlet.setStateStore(stateStore);
+    try {
+      MockHttpServletRequest start = startRequest();
+      MockHttpServletRequest req = request("/corp/callback");
+      req.setSession(start.getSession());
+      req.setParameter("code", "code-1");
+      req.setParameter("state", STATE);
+      MockHttpServletResponse res = new MockHttpServletResponse();
+
+      servlet.doGet(req, res);
+
+      assertEquals(Long.valueOf(3L), carried.get());
+    } finally {
+      PSSecurityFilter.resetAuthHooksForTest();
+    }
+  }
+
+  @Test
+  void callbackFailsClosedWhenConcurrentLogoutBumpCommitsAfterPreCheckSnapshot() throws Exception {
+    // #9727 interleaving: the revocation tombstone check passes, then a concurrent logout /
+    // admin force sign-out commits its SESSION_VERSION bump before finalization. The callback
+    // must fail closed instead of stamping the bumped generation into a fresh session.
+    when(service.completeLogin(anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginResult("oidc-user", List.of("Editor")));
+    PSSsoAuthServlet realFinalizeServlet =
+        new PSSsoAuthServlet(
+            service, PSSecurityFilter::finalizeAuthenticatedSession, evaluator, mfaStarter);
+    realFinalizeServlet.setStateStore(stateStore);
+    CountDownLatch snapshotCaptured = new CountDownLatch(1);
+    CountDownLatch bumpCommitted = new CountDownLatch(1);
+    AtomicLong generation = new AtomicLong(1L);
+    AtomicInteger reads = new AtomicInteger();
+    PSSecurityFilter.sessionVersionResolver =
+        user -> {
+          if (reads.getAndIncrement() == 0) {
+            long captured = generation.get();
+            snapshotCaptured.countDown();
+            try {
+              bumpCommitted.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+            return captured;
+          }
+          return generation.get();
+        };
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      MockHttpServletRequest start = startRequest();
+      MockHttpServletRequest req = request("/corp/callback");
+      req.setSession(start.getSession());
+      req.setParameter("code", "code-1");
+      req.setParameter("state", STATE);
+      MockHttpServletResponse res = new MockHttpServletResponse();
+
+      Future<?> callback =
+          pool.submit(
+              () -> {
+                realFinalizeServlet.doGet(req, res);
+                return null;
+              });
+      assertTrue(snapshotCaptured.await(5, TimeUnit.SECONDS), "pre-check snapshot not captured");
+      // Concurrent logout commits after the pre-check snapshot; the tombstone store itself stays
+      // empty, so the revocation check passes and only the generation fence can reject.
+      generation.set(2L);
+      bumpCommitted.countDown();
+      callback.get(10, TimeUnit.SECONDS);
+
+      assertTrue(
+          res.getRedirectedUrl() != null && res.getRedirectedUrl().startsWith("/login?j_error="),
+          "revoked sign-in must redirect to the clean login error: " + res.getRedirectedUrl());
+      assertNull(
+          req.getSession(false).getAttribute(PSSecurityFilter.SUBJECT),
+          "revoked sign-in must not stamp an authenticated subject");
+      assertFalse(PSSecurityFilter.isAuthenticated(req));
+    } finally {
+      pool.shutdownNow();
+      PSSecurityFilter.resetAuthHooksForTest();
+      if (PSRequestInfoBase.isInited()) {
+        PSRequestInfoBase.resetRequestInfo();
+      }
+    }
   }
 
   @Test
