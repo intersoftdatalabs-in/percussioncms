@@ -339,131 +339,197 @@ public class PSFUDFileNode extends PSFUDAbstractNode {
   public void upload()
       throws IOException, PSFUDServerException, PSFUDAuthenticationFailureException {
     try (FileInputStream fis = new FileInputStream(m_LocalFile)) {
-      int nPort = MainFrame.getConfig().getPort();
-      URL postURL = null;
-      String urlString = getUploadURL();
-      String sHost = MainFrame.getConfig().getHost();
-      if (nPort > 0) sHost += ":" + Integer.toString(nPort);
+      URL postURL = resolveTargetUrl(getUploadURL(), MainFrame.getConfig().getPort());
+      byte[] body = buildUploadBody(fis, getFileName(), getMimeType());
+      sendUploadRequest(postURL, body);
+    }
+  }
 
-      if (urlString.toLowerCase().startsWith("http://")
-          || urlString.toLowerCase().startsWith("https://")) // Absolute URL specified
-      {
-        postURL = new URL(urlString);
-      } else {
-        if (nPort > 0)
-          postURL =
-              new URL(
-                  MainFrame.getConfig().getProtocol(),
-                  MainFrame.getConfig().getHost(),
-                  nPort,
-                  urlString);
-        else
-          postURL =
-              new URL(
-                  MainFrame.getConfig().getProtocol(), MainFrame.getConfig().getHost(), urlString);
+  /**
+   * Resolves an upload (or download) target specified in the content metadata to a {@link URL}.
+   * Absolute {@code http://} / {@code https://} values are used as-is; relative values are resolved
+   * against the configured protocol and host, including the port when it is positive.
+   *
+   * @param urlString the target as stored in the metadata, never {@code null}
+   * @param nPort the configured server port, or a non-positive value when no port is configured
+   * @return the resolved URL
+   * @throws MalformedURLException if the resulting URL is malformed
+   */
+  static URL resolveTargetUrl(String urlString, int nPort) throws MalformedURLException {
+    String lowerCaseUrl = urlString.toLowerCase();
+    if (lowerCaseUrl.startsWith("http://") || lowerCaseUrl.startsWith("https://")) {
+      // Absolute URL specified
+      return new URL(urlString);
+    }
+    PSFUDConfig config = MainFrame.getConfig();
+    if (nPort > 0) {
+      return new URL(config.getProtocol(), config.getHost(), nPort, urlString);
+    }
+    return new URL(config.getProtocol(), config.getHost(), urlString);
+  }
+
+  /**
+   * Returns the {@code HOST} header value for the upload request: the configured host, suffixed
+   * with {@code :port} when a positive port is configured.
+   *
+   * @param nPort the configured server port, or a non-positive value when no port is configured
+   * @return the host header value, never {@code null}
+   */
+  static String hostHeaderValue(int nPort) {
+    String sHost = MainFrame.getConfig().getHost();
+    if (nPort > 0) sHost += ":" + Integer.toString(nPort);
+    return sHost;
+  }
+
+  /**
+   * Builds the multipart form body posted by {@link #upload()}: the content header, the file
+   * contents, and the {@code UPDATE} trailer, in that order.
+   *
+   * @param fileContent the local file contents to embed
+   * @param fileName the file name recorded in the content disposition header
+   * @param mimeType the mime type recorded in the content type header
+   * @return the complete request body
+   * @throws IOException if the file contents cannot be read
+   */
+  static byte[] buildUploadBody(InputStream fileContent, String fileName, String mimeType)
+      throws IOException {
+    ByteArrayOutputStream header = new ByteArrayOutputStream();
+    PrintStream ps = new PrintStream(header);
+    writeUploadHeader(ps, fileName, mimeType);
+    ps.flush();
+
+    ByteArrayOutputStream body = new ByteArrayOutputStream();
+    try (SequenceInputStream sis =
+        new SequenceInputStream(new ByteArrayInputStream(header.toByteArray()), fileContent)) {
+      PSCopyStream.copyStream(sis, body);
+    }
+
+    PrintStream trailer = new PrintStream(body);
+    writeUploadTrailer(trailer);
+    trailer.flush();
+    return body.toByteArray();
+  }
+
+  /** Writes the leading multipart block identifying the uploaded file content. */
+  private static void writeUploadHeader(PrintStream ps, String fileName, String mimeType) {
+    ps.println(); // blank line
+    ps.println(UPLOAD_BOUNDARY);
+    ps.println(
+        "Content-Disposition: form-data; name=\"contentbody\"; " + "filename=\"" + fileName + "\"");
+    ps.println("Content-Type: " + mimeType);
+    ps.println(); // blank line
+  }
+
+  /** Writes the trailing multipart block carrying the {@code UPDATE} database action. */
+  private static void writeUploadTrailer(PrintStream ps) {
+    ps.println(); // blank line
+    ps.println(UPLOAD_BOUNDARY);
+    ps.println("Content-Disposition: form-data; name=\"DBActionType\"");
+    ps.println(); // blank line
+    ps.println("UPDATE");
+    ps.println(UPLOAD_BOUNDARY + "--"); // end
+  }
+
+  /**
+   * Sends the upload body as a multipart POST to {@code postURL}, verifies the response status,
+   * and applies the server status document returned in the response.
+   *
+   * @param postURL the resolved upload target
+   * @param body the multipart request body built by {@link #buildUploadBody}
+   * @throws IOException if the request or its response cannot be read
+   * @throws PSFUDServerException when the server returns any non-OK status, or the status
+   *     document is not parseable
+   * @throws PSFUDAuthenticationFailureException when the server returns an authentication failure
+   */
+  private void sendUploadRequest(URL postURL, byte[] body)
+      throws IOException, PSFUDServerException, PSFUDAuthenticationFailureException {
+    try (ByteArrayInputStream bodyStream = new ByteArrayInputStream(body)) {
+      PSHttpRequest postRequest = new PSHttpRequest(postURL.toString(), "POST", bodyStream);
+      postRequest.addRequestHeader(
+          "Content-Type", "multipart/form-data; boundary=" + UPLOAD_BOUNDARYX);
+      postRequest.addRequestHeader("HOST", hostHeaderValue(MainFrame.getConfig().getPort()));
+      postRequest.addRequestHeader("REFERER", postURL.toString());
+      if (MainFrame.getConfig().getIsAuthenticationRequired()) {
+        postRequest.addRequestHeader(
+            "Authorization", "Basic " + MainFrame.getConfig().getEncryptedUseridPassword());
       }
+      postRequest.addRequestHeader("USER_AGENT", PSFUDApplication.HTTP_USERAGENT);
+      postRequest.addRequestHeader("Content-Length", Integer.toString(body.length));
+      postRequest.sendRequest();
 
-      try (ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-        PrintStream ps = new PrintStream(bos);
-        ps.println(); // blank line
+      checkUploadStatus(postRequest.getResponseCode(), postURL);
 
-        ps.println(UPLOAD_BOUNDARY);
-        ps.println(
-            "Content-Disposition: form-data; name=\"contentbody\"; "
-                + "filename=\""
-                + getFileName()
-                + "\"");
-        ps.println("Content-Type: " + getMimeType());
-        ps.println(); // blank line
-        try (ByteArrayInputStream bais = new ByteArrayInputStream(bos.toByteArray())) {
-          try (SequenceInputStream sis = new SequenceInputStream(bais, fis)) {
-            try (ByteArrayOutputStream bos2 = new ByteArrayOutputStream()) {
-              PSCopyStream.copyStream(sis, bos2);
-              ps = new PrintStream(bos2);
-
-              ps.println(); // blank line
-              ps.println(UPLOAD_BOUNDARY);
-              ps.println("Content-Disposition: form-data; name=\"DBActionType\"");
-              ps.println(); // blank line
-              ps.println("UPDATE");
-
-              ps.println(UPLOAD_BOUNDARY + "--"); // end
-              try (ByteArrayInputStream bais2 = new ByteArrayInputStream(bos2.toByteArray())) {
-                PSHttpRequest postRequest = new PSHttpRequest(postURL.toString(), "POST", bais2);
-                postRequest.addRequestHeader(
-                    "Content-Type", "multipart/form-data; boundary=" + UPLOAD_BOUNDARYX);
-                postRequest.addRequestHeader("HOST", sHost);
-                postRequest.addRequestHeader("REFERER", postURL.toString());
-                if (MainFrame.getConfig().getIsAuthenticationRequired()) {
-                  postRequest.addRequestHeader(
-                      "Authorization",
-                      "Basic " + MainFrame.getConfig().getEncryptedUseridPassword());
-                }
-                postRequest.addRequestHeader("USER_AGENT", PSFUDApplication.HTTP_USERAGENT);
-                postRequest.addRequestHeader("Content-Length", Integer.toString(bos2.size()));
-                postRequest.sendRequest();
-
-                int nStatus = postRequest.getResponseCode();
-                if (nStatus == PSFUDConfig.HTTP_STATUS_BASIC_AUTHENTICATION_FAILED) {
-                  String sError =
-                      MessageFormat.format(
-                          MainFrame.getRes().getString("errorHTTPAuthentication"),
-                          new String[] {Integer.toString(nStatus), postURL.toString()});
-
-                  throw new PSFUDAuthenticationFailureException(sError);
-                }
-
-                if (PSFUDConfig.HTTP_STATUS_OK != nStatus) {
-                  String sError =
-                      MessageFormat.format(
-                          MainFrame.getRes().getString("errorHTTP"),
-                          new String[] {Integer.toString(nStatus), postURL.toString()});
-
-                  throw new PSFUDServerException(sError);
-                }
-
-                try (InputStream content = postRequest.getResponseContent()) {
-                  if (null != content) {
-                    try {
-                      DocumentBuilder db = RXFileTracker.getDocumentBuilder();
-                      Document doc = null;
-                      Element elem = null;
-                      Node node = null;
-                      NodeList nl = null;
-
-                      doc = db.parse(new InputSource(content)); // codeql[java/xxe]
-                      if (doc != null) nl = doc.getElementsByTagName(PSFUDApplication.ELEM_SIZE);
-                      if (null != nl && nl.getLength() > 0) {
-                        elem = (Element) nl.item(0);
-                        node = elem.getFirstChild();
-                        if (node instanceof Text)
-                          m_Element.setAttribute(
-                              PSFUDApplication.ATTRIB_SIZE, ((Text) node).getData());
-                      }
-                      if (doc != null)
-                        nl = doc.getElementsByTagName(PSFUDApplication.ELEM_MODIFIED);
-                      if (null != nl && nl.getLength() > 0) {
-                        elem = (Element) nl.item(0);
-                        node = elem.getFirstChild();
-                        if (node instanceof Text)
-                          m_Element.setAttribute(
-                              PSFUDApplication.ATTRIB_MODIFIED, ((Text) node).getData());
-                      }
-                      this.updateTimestamp();
-                    }
-
-                    // status  document (as InputStream) received from the server is
-                    // not parseable
-                    catch (SAXException e) {
-                      throw new PSFUDServerException(e.getMessage());
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
+      try (InputStream content = postRequest.getResponseContent()) {
+        applyUploadResponse(content);
       }
+    }
+  }
+
+  /**
+   * Verifies an upload response status code, translating authentication failures and other
+   * non-OK statuses into the exceptions declared by {@link #upload()}.
+   *
+   * @param nStatus the HTTP status code returned by the server
+   * @param postURL the upload target, recorded in the error message
+   * @throws PSFUDServerException when the status is not OK
+   * @throws PSFUDAuthenticationFailureException when the status is an authentication failure
+   */
+  static void checkUploadStatus(int nStatus, URL postURL)
+      throws PSFUDServerException, PSFUDAuthenticationFailureException {
+    if (nStatus == PSFUDConfig.HTTP_STATUS_BASIC_AUTHENTICATION_FAILED) {
+      String sError =
+          MessageFormat.format(
+              MainFrame.getRes().getString("errorHTTPAuthentication"),
+              new String[] {Integer.toString(nStatus), postURL.toString()});
+      throw new PSFUDAuthenticationFailureException(sError);
+    }
+    if (PSFUDConfig.HTTP_STATUS_OK != nStatus) {
+      String sError =
+          MessageFormat.format(
+              MainFrame.getRes().getString("errorHTTP"),
+              new String[] {Integer.toString(nStatus), postURL.toString()});
+      throw new PSFUDServerException(sError);
+    }
+  }
+
+  /**
+   * Applies the server status document returned for an upload: the reported size and modified
+   * date are copied onto this node's element, and the timestamps are refreshed. A {@code null}
+   * response leaves the node unchanged.
+   *
+   * @param content the response content, may be {@code null}
+   * @throws IOException if the response cannot be read
+   * @throws PSFUDServerException when the status document is not parseable
+   */
+  void applyUploadResponse(InputStream content) throws IOException, PSFUDServerException {
+    if (null == content) return;
+    try {
+      DocumentBuilder db = RXFileTracker.getDocumentBuilder();
+      Document doc = db.parse(new InputSource(content)); // codeql[java/xxe]
+      applyResponseValue(doc, PSFUDApplication.ELEM_SIZE, PSFUDApplication.ATTRIB_SIZE, m_Element);
+      applyResponseValue(
+          doc, PSFUDApplication.ELEM_MODIFIED, PSFUDApplication.ATTRIB_MODIFIED, m_Element);
+      this.updateTimestamp();
+    }
+    // status document (as InputStream) received from the server is not parseable
+    catch (SAXException e) {
+      throw new PSFUDServerException(e.getMessage());
+    }
+  }
+
+  /**
+   * Copies the text of the first {@code tagName} element in {@code doc} onto {@code target} as
+   * attribute {@code attributeName}. Missing documents, missing elements, and non-text first
+   * children leave {@code target} unchanged.
+   */
+  static void applyResponseValue(
+      Document doc, String tagName, String attributeName, Element target) {
+    if (null == doc) return;
+    NodeList nl = doc.getElementsByTagName(tagName);
+    if (null == nl || nl.getLength() == 0) return;
+    Node node = ((Element) nl.item(0)).getFirstChild();
+    if (node instanceof Text text) {
+      target.setAttribute(attributeName, text.getData());
     }
   }
 
