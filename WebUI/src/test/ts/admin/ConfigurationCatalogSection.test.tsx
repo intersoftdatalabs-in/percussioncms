@@ -24,6 +24,7 @@ import {
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogValidationError,
 } from "../../../main/ts/api/configcatalog";
+import type { ConfigurationCatalogFacets } from "../../../main/ts/api/configcatalog";
 
 vi.mock("../../../main/ts/api/configcatalog", async () => {
   const actual = await vi.importActual<
@@ -220,6 +221,7 @@ const DEFAULT_FACETS = {
   pendingRestartCount: 0,
   readOnlyCount: 1,
   writableCount: 2,
+  canEdit: true,
 };
 
 describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
@@ -3682,6 +3684,103 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     ).not.toBeNull();
     // No facets counts when the facets request failed.
     expect(screen.getByTestId("config-access-all").textContent).not.toContain("(");
+  });
+
+  it("renders read-only Designer mode from facets canEdit=false (#9653)", async () => {
+    mockedFacets.mockResolvedValue({ ...DEFAULT_FACETS, canEdit: false });
+    const designerRow = { ...CONSOLE_COLUMNS, modifiedFromDefault: true };
+    mockedList.mockResolvedValue([designerRow]);
+    mockedGet.mockResolvedValue(designerRow);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-consoleColumns");
+
+    // Clear read-only notice for Designer callers.
+    expect(screen.getByTestId("config-readonly-banner").textContent).toMatch(/Read-only mode/);
+    // Admin-only toolbar actions are hidden.
+    expect(screen.queryByTestId("config-import-button")).toBeNull();
+    expect(screen.queryByTestId("config-audit-button")).toBeNull();
+    // No ADMIN option in the Visibility filter; DEVELOPER stays selectable.
+    const visibilitySelect = screen.getByTestId("config-visibility-filter");
+    expect(visibilitySelect.querySelector('option[value="ADMIN"]')).toBeNull();
+    expect(visibilitySelect.querySelector('option[value="DEVELOPER"]')).not.toBeNull();
+    // Export remains available (Admin-or-Designer read capability).
+    expect(screen.getByTestId("config-export-button")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("config-inspect-consoleColumns"));
+    await screen.findByTestId("config-detail");
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect((screen.getByTestId("config-reset-button") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-history-button") as HTMLButtonElement).disabled).toBe(true);
+
+    // Programmatic submit cannot bypass the read-only guard.
+    fireEvent.submit(screen.getByTestId("config-save-button").closest("form") as HTMLElement);
+    expect(mockedUpdate).not.toHaveBeenCalled();
+    expect(mockedHistory).not.toHaveBeenCalled();
+  });
+
+  it("keeps Admin edit controls and ADMIN visibility option when facets canEdit is true (#9653)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    expect(screen.queryByTestId("config-readonly-banner")).toBeNull();
+    expect(screen.getByTestId("config-import-button")).toBeTruthy();
+    expect(screen.getByTestId("config-audit-button")).toBeTruthy();
+    expect(
+      screen.getByTestId("config-visibility-filter").querySelector('option[value="ADMIN"]'),
+    ).not.toBeNull();
+  });
+
+  it("treats absent facets canEdit as editable for legacy payloads (#9653)", async () => {
+    const legacyFacets: Partial<ConfigurationCatalogFacets> = { ...DEFAULT_FACETS };
+    delete legacyFacets.canEdit;
+    mockedFacets.mockResolvedValue(legacyFacets as ConfigurationCatalogFacets);
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    expect(screen.queryByTestId("config-readonly-banner")).toBeNull();
+    expect(screen.getByTestId("config-import-button")).toBeTruthy();
+    expect(
+      screen.getByTestId("config-visibility-filter").querySelector('option[value="ADMIN"]'),
+    ).not.toBeNull();
+  });
+
+  it("closes Admin-only panels opened before read-only facets resolve (#9653)", async () => {
+    const facets = deferred<ConfigurationCatalogFacets>();
+    mockedFacets.mockReturnValueOnce(facets.promise);
+    mockedAudit.mockResolvedValue({ entries: [], total: 0, offset: 0, limit: 25 });
+    mockedList.mockResolvedValue([PORT]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    // Before facets resolve the screen still looks editable, so a caller can open
+    // the Admin-only Import and Audit panels.
+    fireEvent.click(screen.getByTestId("config-import-button"));
+    expect(screen.getByTestId("config-import-panel")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: '{"entries":[{"key":"bindPort","currentValue":"9090"}]}' },
+    });
+    fireEvent.click(screen.getByTestId("config-audit-button"));
+    expect(screen.getByTestId("config-audit-panel")).toBeTruthy();
+
+    await act(async () => {
+      facets.resolve({ ...DEFAULT_FACETS, canEdit: false });
+    });
+    await screen.findByTestId("config-readonly-banner");
+
+    // Read-only capability closes both open panels and hides their triggers, so no
+    // Admin-only import/audit request remains reachable.
+    expect(screen.queryByTestId("config-import-panel")).toBeNull();
+    expect(screen.queryByTestId("config-audit-panel")).toBeNull();
+    expect(screen.queryByTestId("config-import-button")).toBeNull();
+    expect(screen.queryByTestId("config-audit-button")).toBeNull();
+    expect(mockedImport).not.toHaveBeenCalled();
+    expect(mockedImportProperties).not.toHaveBeenCalled();
   });
 
   it("reconciles a filtered-out row when a save makes it match the active filter (#9482)", async () => {

@@ -96,6 +96,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [pendingRestartOnly, setPendingRestartOnly] = useState(false);
   // Server-driven catalog facets (#9482): category/source filter options + pill counts.
   const [facets, setFacets] = useState<ConfigurationCatalogFacets | null>(null);
+  // Role-aware read-only state (#9653): facets.canEdit === false means the caller (Designer) may
+  // browse/export but not edit; absent (legacy payloads / facets unavailable) stays editable.
+  const canEdit = facets?.canEdit !== false;
   const [entries, setEntries] = useState<ConfigurationCatalogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -445,6 +448,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Role-aware read-only mode (#9653): if facets resolve canEdit=false while an ADMIN
+  // visibility filter is active (only possible in the brief window before facets load),
+  // drop that filter back to all so a Designer never sits on an empty ADMIN query.
+  useEffect(() => {
+    if (facets?.canEdit === false && visibility === "ADMIN") {
+      setVisibility("");
+      void load({ visibility: "" });
+    }
+  }, [facets, visibility, load]);
+
   // Clear filters (#9358): reset every browse filter — the server draft filters
   // (search/category/source file) plus the client-side modified/visibility/access/
   // pending-restart filters — and reload with cleared server params.
@@ -649,6 +662,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   }, []);
 
   const toggleHistory = useCallback(() => {
+    // History is Admin-only server-side (#9653): ignore activation in read-only caller mode.
+    if (!canEdit) {
+      return;
+    }
     // While a detail load is pending `selected` still names the PREVIOUS key;
     // starting its history load now would make that stale load the current
     // generation and populate the next key's panel (#9121). The button is also
@@ -664,7 +681,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     if (selected?.key) {
       void loadHistoryFor(selected.key);
     }
-  }, [historyOpen, selected, loadHistoryFor, detailLoading]);
+  }, [historyOpen, selected, loadHistoryFor, detailLoading, canEdit]);
 
   // Audit history load (#9190): Admin-only server-side; failures surface inline in the audit
   // panel and never blank the browsable catalog. Filters/pagination go to the server.
@@ -721,6 +738,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // (#9215). Errors surface inline in the audit panel and never trigger a download.
   const handleAuditExport = useCallback(
     async (format: ConfigurationCatalogAuditExportFormat) => {
+      if (!canEdit) {
+        return;
+      }
       setAuditExportingFormat(format);
       setAuditExportError(null);
       setAuditExportSuccess(null);
@@ -744,7 +764,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         setAuditExportingFormat(null);
       }
     },
-    [appliedAuditFilters],
+    [appliedAuditFilters, canEdit],
   );
 
   const closeAudit = useCallback(() => {
@@ -758,6 +778,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   }, []);
 
   const toggleAudit = useCallback(() => {
+    if (!canEdit) {
+      return;
+    }
     if (auditOpen) {
       closeAudit();
       return;
@@ -766,13 +789,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
     // Reopening reloads the applied snapshot at offset 0; unapplied draft
     // edits stay in the inputs until the admin submits the audit form.
     void loadAuditPage(0, appliedAuditFilters);
-  }, [auditOpen, closeAudit, loadAuditPage, appliedAuditFilters]);
+  }, [auditOpen, closeAudit, loadAuditPage, appliedAuditFilters, canEdit]);
 
   // Chip editor (#9483): add the draft entry (or a comma-pasted batch of entries) as chips.
   // Blank or duplicate candidates are rejected inline with nothing added; on success the pending
   // save value (editValue) is re-serialized comma-separated and the draft clears.
   const addListTokens = useCallback(() => {
-    if (!selected || selected.readOnly || !isListEntry(selected)) {
+    if (!canEdit || !selected || selected.readOnly || !isListEntry(selected)) {
       return;
     }
     const segments = listDraft.split(",").map((token) => token.trim());
@@ -785,25 +808,25 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setEditValue(serializeListValue([...existing, ...segments]));
     setListDraft("");
     setListError(null);
-  }, [selected, listDraft, editValue]);
+  }, [selected, listDraft, editValue, canEdit]);
 
   /** Chip editor (#9483): remove one chip by index; the pending save value re-serializes cleanly. */
   const removeListToken = useCallback(
     (index: number) => {
-      if (!selected || selected.readOnly || !isListEntry(selected)) {
+      if (!canEdit || !selected || selected.readOnly || !isListEntry(selected)) {
         return;
       }
       const tokens = parseListValue(editValue).filter((_, i) => i !== index);
       setEditValue(serializeListValue(tokens));
       setListError(null);
     },
-    [selected, editValue],
+    [selected, editValue, canEdit],
   );
 
   const saveEdit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!selected?.key || selected.readOnly || writeBusy) {
+      if (!selected?.key || !canEdit || selected.readOnly || writeBusy) {
         return;
       }
       const inspectedKey = selected.key;
@@ -865,6 +888,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       historyOpen,
       loadHistoryFor,
       writeBusy,
+      canEdit,
     ],
   );
 
@@ -938,12 +962,43 @@ export const ConfigurationCatalogSection: React.FC = () => {
   }, [resetImportState]);
 
   const toggleImport = useCallback(() => {
+    if (!canEdit) {
+      return;
+    }
     if (importOpen) {
       closeImport();
     } else {
       setImportOpen(true);
     }
-  }, [importOpen, closeImport]);
+  }, [importOpen, closeImport, canEdit]);
+
+  // Role-aware read-only mode (#9653): if facets establish canEdit=false after mount, close any
+  // Admin-only panel a caller opened during the pre-facets loading window (Import / Audit /
+  // History) and discard stale draft/result state so no Admin-only request remains reachable.
+  useEffect(() => {
+    if (facets?.canEdit !== false) {
+      return;
+    }
+    if (importOpen) {
+      setImportOpen(false);
+      resetImportState();
+    }
+    if (auditOpen) {
+      auditLoadGen.current += 1;
+      setAuditOpen(false);
+      setAuditLoading(false);
+      setAuditError(null);
+      setAuditExportError(null);
+      setAuditExportSuccess(null);
+    }
+    if (historyOpen) {
+      historyLoadGen.current += 1;
+      setHistoryOpen(false);
+      setHistoryEntries([]);
+      setHistoryLoading(false);
+      setHistoryError(null);
+    }
+  }, [facets, importOpen, auditOpen, historyOpen, resetImportState]);
 
   const handleImportTextChange = useCallback((value: string) => {
     setImportText(value);
@@ -987,6 +1042,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   );
 
   const previewImport = useCallback(async () => {
+    if (!canEdit) {
+      return;
+    }
     setImportPreviewing(true);
     setImportError(null);
     setImportSuccess(null);
@@ -1009,11 +1067,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setImportPreviewing(false);
     }
-  }, [submitImport]);
+  }, [submitImport, canEdit]);
 
   // Apply (#9120): explicit second confirmation; sends dryRun=false so the server rejects
   // invalid payloads, skips masked secret sentinels, backs up, and applies atomically.
   const applyImport = useCallback(async () => {
+    if (!canEdit) {
+      return;
+    }
     setImportApplying(true);
     setImportError(null);
     setImportSuccess(null);
@@ -1052,10 +1113,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setImportApplying(false);
     }
-  }, [submitImport, load, loadFacets]);
+  }, [submitImport, load, loadFacets, canEdit]);
 
   const rollbackEdit = useCallback(async () => {
-    if (!selected?.key || selected.readOnly || writeBusy) {
+    if (!selected?.key || !canEdit || selected.readOnly || writeBusy) {
       return;
     }
     const inspectedKey = selected.key;
@@ -1091,6 +1152,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     historyOpen,
     loadHistoryFor,
     writeBusy,
+    canEdit,
   ]);
 
   // One-click reset to the shipped catalog default (#9481): the server backs up the prior
@@ -1098,7 +1160,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // in-app confirmation dialog is shown before resetting a modified value; the button is disabled
   // for read-only or unmodified entries, so the prompt guards every reachable invocation.
   const resetEdit = useCallback(async () => {
-    if (!selected?.key || selected.readOnly || selected.modifiedFromDefault !== true || writeBusy) {
+    if (
+      !selected?.key ||
+      !canEdit ||
+      selected.readOnly ||
+      selected.modifiedFromDefault !== true ||
+      writeBusy
+    ) {
       return;
     }
     const inspectedKey = selected.key;
@@ -1153,13 +1221,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
     loadHistoryFor,
     writeBusy,
     dialogs.confirm,
+    canEdit,
   ]);
 
   // Targeted rollback to one history snapshot (#9121): the server takes a safety backup of
   // the pre-rollback file first, so this action can itself be undone by rolling back again.
   const rollbackToBackup = useCallback(
     async (entry: ConfigurationCatalogHistoryEntry) => {
-      if (!selected?.key || selected.readOnly || !entry.backupId || writeBusy) {
+      if (!selected?.key || !canEdit || selected.readOnly || !entry.backupId || writeBusy) {
         return;
       }
       const inspectedKey = selected.key;
@@ -1197,6 +1266,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       handleEditFailure,
       loadHistoryFor,
       writeBusy,
+      canEdit,
     ],
   );
 
@@ -1320,6 +1390,22 @@ export const ConfigurationCatalogSection: React.FC = () => {
       <p style={{ color: "#475569", margin: "0 0 12px" }}>
         {message(ADMIN_MSG.CONFIG_DESCRIPTION)}
       </p>
+      {!canEdit && (
+        <p
+          role="status"
+          data-testid="config-readonly-banner"
+          style={{
+            background: "#f1f5f9",
+            border: "1px solid #cbd5e1",
+            borderRadius: 6,
+            color: "#334155",
+            padding: "8px 12px",
+            margin: "0 0 12px",
+          }}
+        >
+          {message(ADMIN_MSG.CONFIG_READ_ONLY_CALLER)}
+        </p>
+      )}
       {dialogs.element}
 
       {pendingRestartKeys.length > 0 && (
@@ -1365,6 +1451,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
         sourceFileOptions={sourceFileOptions}
         loading={loading}
         exporting={exporting}
+        exportFormat={exportFormat}
+        readOnly={!canEdit}
         importOpen={importOpen}
         auditOpen={auditOpen}
         importButtonRef={importButtonRef}
@@ -1393,14 +1481,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
           void load();
           void loadFacets();
         }}
-        exportFormat={exportFormat}
         onExportFormatChange={setExportFormat}
         onExport={() => void handleExport()}
         onToggleImport={toggleImport}
         onToggleAudit={toggleAudit}
       />
 
-      {importOpen && (
+      {importOpen && canEdit && (
         <CatalogImportPanel
           importText={importText}
           importError={importError}
@@ -1418,7 +1505,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         />
       )}
 
-      {auditOpen && (
+      {auditOpen && canEdit && (
         <CatalogAuditPanel
           auditKeyFilter={auditKeyFilter}
           auditActorFilter={auditActorFilter}
@@ -1510,6 +1597,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           historyError={historyError}
           rollingBackId={rollingBackId}
           writeBusy={writeBusy}
+          readOnly={!canEdit}
           detailLoading={detailLoading}
           editError={editError}
           editSuccess={editSuccess}

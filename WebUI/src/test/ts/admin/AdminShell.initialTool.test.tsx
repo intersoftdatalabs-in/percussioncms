@@ -20,6 +20,17 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { AdminShell } from "../../../main/ts/admin/AdminShell";
+import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
+
+const ADMIN_BOOTSTRAP = {
+  userName: "Admin",
+  locale: "en-us",
+  entry: "admin",
+  isAdmin: true,
+  isDesigner: false,
+  isWidgetBuilderActive: false,
+  allowExternalAvatarFetch: true,
+};
 
 // Mock child components; ToolsSection captures the forwarded initialTool.
 vi.mock("../../../main/ts/admin/TasksSection", () => ({
@@ -74,7 +85,9 @@ describe("AdminShell initialTool (?tool= deep-link, #8266)", () => {
   it("forwards initialTool to ToolsSection on the tools tab", () => {
     render(
       <MemoryRouter basename="/cm/app" initialEntries={["/cm/app/admin/tools"]}>
-        <AdminShell initialTab="tools" initialTool="server-console" />
+        <BootstrapProvider value={ADMIN_BOOTSTRAP}>
+          <AdminShell initialTab="tools" initialTool="server-console" />
+        </BootstrapProvider>
       </MemoryRouter>,
     );
     const tools = screen.getByTestId("mock-tools-section");
@@ -84,7 +97,9 @@ describe("AdminShell initialTool (?tool= deep-link, #8266)", () => {
   it("defaults initialTool to security-audit when absent", () => {
     render(
       <MemoryRouter basename="/cm/app" initialEntries={["/cm/app/admin/tools"]}>
-        <AdminShell initialTab="tools" />
+        <BootstrapProvider value={ADMIN_BOOTSTRAP}>
+          <AdminShell initialTab="tools" />
+        </BootstrapProvider>
       </MemoryRouter>,
     );
     const tools = screen.getByTestId("mock-tools-section");

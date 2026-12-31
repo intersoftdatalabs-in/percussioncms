@@ -23,7 +23,18 @@ import {
   type AdminTab,
 } from "../../../main/ts/admin/AdminShell";
 import * as client from "../../../main/ts/api/client";
+import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
 import { renderA11yGate } from "../contentExplorer/a11y";
+
+const ADMIN_BOOTSTRAP = {
+  userName: "Admin",
+  locale: "en-us",
+  entry: "admin",
+  isAdmin: true,
+  isDesigner: false,
+  isWidgetBuilderActive: false,
+  allowExternalAvatarFetch: true,
+};
 
 /**
  * WCAG 2.1 AA audit for SC-004 (issue #6099 / spec 993 T084).
@@ -74,7 +85,9 @@ const TABS: readonly { tab: AdminTab; sectionTestId: string }[] = [
 function renderTab(tab: AdminTab) {
   return render(
     <MemoryRouter basename="/cm/app" initialEntries={["/cm/app/admin"]}>
-      <AdminShell initialTab={tab} />
+      <BootstrapProvider value={ADMIN_BOOTSTRAP}>
+        <AdminShell initialTab={tab} />
+      </BootstrapProvider>
     </MemoryRouter>,
   );
 }

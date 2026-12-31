@@ -118,4 +118,27 @@ describe("AdminRoute (#9278)", () => {
     });
     expect(screen.queryByTestId("admin-shell-stub")).toBeNull();
   });
+
+  it("allows designers to open the Configuration Catalog tab read-only (#9653)", async () => {
+    bootstrapState.isAdmin = false;
+    bootstrapState.isDesigner = true;
+    renderAt("/admin/configuration");
+    await waitFor(() => {
+      expect(screen.getByTestId("admin-shell-stub")).toBeTruthy();
+    });
+    expect(screen.getByTestId("admin-shell-stub").getAttribute("data-initial-tab")).toBe(
+      "configuration",
+    );
+    expect(screen.queryByTestId("home-redirect")).toBeNull();
+  });
+
+  it("redirects designers home from the bare /admin landing", async () => {
+    bootstrapState.isAdmin = false;
+    bootstrapState.isDesigner = true;
+    renderAt("/admin");
+    await waitFor(() => {
+      expect(screen.getByTestId("home-redirect")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("admin-shell-stub")).toBeNull();
+  });
 });

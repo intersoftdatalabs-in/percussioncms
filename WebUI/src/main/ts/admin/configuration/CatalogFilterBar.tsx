@@ -44,6 +44,8 @@ export interface CatalogFilterBarProps {
   loading: boolean;
   exporting: boolean;
   exportFormat: ConfigurationCatalogExportFormat;
+  /** Caller is read-only (Designer, facets.canEdit=false, #9653): hide Admin-only actions. */
+  readOnly?: boolean;
   importOpen: boolean;
   auditOpen: boolean;
   importButtonRef: React.RefObject<HTMLButtonElement | null>;
@@ -93,6 +95,7 @@ export function CatalogFilterBar({
   loading,
   exporting,
   exportFormat,
+  readOnly = false,
   importOpen,
   auditOpen,
   importButtonRef,
@@ -111,6 +114,10 @@ export function CatalogFilterBar({
   onToggleImport,
   onToggleAudit,
 }: CatalogFilterBarProps): React.ReactElement {
+  // Role-aware read-only mode (#9653): Designer callers cannot request ADMIN-visibility rows.
+  const visibilityOptions = VISIBILITY_OPTIONS.filter(
+    (v) => Boolean(v) && !(readOnly && v === "ADMIN"),
+  );
   return (
     <form
       style={{
@@ -189,7 +196,7 @@ export function CatalogFilterBar({
           onChange={(e) => onVisibilityChange(e.target.value)}
         >
           <option value="">{message(ADMIN_MSG.CONFIG_VISIBILITY_ALL)}</option>
-          {VISIBILITY_OPTIONS.filter(Boolean).map((v) => (
+          {visibilityOptions.map((v) => (
             <option key={v} value={v}>
               {visibilityLabel(v)}
             </option>
@@ -324,26 +331,30 @@ export function CatalogFilterBar({
               ? message(ADMIN_MSG.CONFIG_EXPORT_PROPERTIES)
               : message(ADMIN_MSG.CONFIG_EXPORT)}
       </button>
-      <button
-        type="button"
-        data-testid="config-import-button"
-        ref={importButtonRef}
-        style={buttonStyle}
-        aria-expanded={importOpen}
-        onClick={onToggleImport}
-      >
-        {message(ADMIN_MSG.CONFIG_IMPORT)}
-      </button>
-      <button
-        type="button"
-        data-testid="config-audit-button"
-        ref={auditButtonRef}
-        style={buttonStyle}
-        aria-expanded={auditOpen}
-        onClick={onToggleAudit}
-      >
-        {message(ADMIN_MSG.CONFIG_AUDIT)}
-      </button>
+      {!readOnly && (
+        <button
+          type="button"
+          data-testid="config-import-button"
+          ref={importButtonRef}
+          style={buttonStyle}
+          aria-expanded={importOpen}
+          onClick={onToggleImport}
+        >
+          {message(ADMIN_MSG.CONFIG_IMPORT)}
+        </button>
+      )}
+      {!readOnly && (
+        <button
+          type="button"
+          data-testid="config-audit-button"
+          ref={auditButtonRef}
+          style={buttonStyle}
+          aria-expanded={auditOpen}
+          onClick={onToggleAudit}
+        >
+          {message(ADMIN_MSG.CONFIG_AUDIT)}
+        </button>
+      )}
     </form>
   );
 }

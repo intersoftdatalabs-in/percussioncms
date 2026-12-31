@@ -47,6 +47,7 @@ public class ConfigurationCatalogFacets {
   private int pendingRestartCount;
   private int readOnlyCount;
   private int writableCount;
+  private Boolean canEdit;
 
   public ConfigurationCatalogFacets() {}
 
@@ -118,5 +119,23 @@ public class ConfigurationCatalogFacets {
 
   public void setWritableCount(int writableCount) {
     this.writableCount = writableCount;
+  }
+
+  /**
+   * Caller write capability (#9653): {@code true} when the calling user may modify catalog values
+   * (Admin role), {@code false} for read-only Designer callers (who may browse/export only). The
+   * Admin UI uses this to render the role-aware read-only state without waiting for a 403.
+   * {@code null} only on legacy payloads that do not report it; clients treat absent as editable.
+   */
+  @Schema(
+      description =
+          "True when the calling role can edit catalog values (Admin); false for read-only"
+              + " Designer callers")
+  public Boolean getCanEdit() {
+    return canEdit;
+  }
+
+  public void setCanEdit(Boolean canEdit) {
+    this.canEdit = canEdit;
   }
 }

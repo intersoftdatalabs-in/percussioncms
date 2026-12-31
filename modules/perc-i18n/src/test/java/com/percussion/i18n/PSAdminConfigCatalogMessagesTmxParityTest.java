@@ -106,7 +106,8 @@ import org.xml.sax.InputSource;
  * Issue #9558 added the 2 export-format keys in the same lockstep (138 TUs; 19 MT locales via
  * `i18n_translate_direct.py`, `zh-tw` derived from `zh-cn` via OpenCC `s2tw`). Issue #9561
  * added 1 .properties import format hint key in the same lockstep (139 TUs; `zh-tw` derived
- * from `zh-cn` via OpenCC `s2tw`).
+ * from `zh-cn` via OpenCC `s2tw`). Issue #9653 added 1 role-aware read-only mode key for Designer
+ * callers (canEdit=false), bringing the namespace to 140 TUs in the same lockstep.
  */
 public class PSAdminConfigCatalogMessagesTmxParityTest {
 
@@ -126,9 +127,10 @@ public class PSAdminConfigCatalogMessagesTmxParityTest {
    * by #9358 plus 5 constraint-editor keys added by #9397 plus 4 reset-to-default keys
    * added by #9481 plus 7 list chip-editor keys added by #9483 plus 1 wildcard-free WebAuthn
    * origin hint key added by the #9483 Erlang-fix follow-up, plus 2 export-format keys added
-   * by #9558, plus 1 .properties import format hint key added by #9561.
+   * by #9558, plus 1 .properties import format hint key added by #9561, plus 1 role-aware
+   * read-only mode key added by #9653.
    */
-  private static final int EXPECTED_TOTAL_COUNT = 139;
+  private static final int EXPECTED_TOTAL_COUNT = 140;
 
   /** Message placeholders such as {@code {0}} that must survive translation. */
   private static final Pattern PLACEHOLDER = Pattern.compile("\\{[^{}]*\\}");

@@ -19,6 +19,17 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { AdminShell } from "../../../main/ts/admin/AdminShell";
+import { BootstrapProvider } from "../../../main/ts/app/bootstrap/BootstrapContext";
+
+const ADMIN_BOOTSTRAP = {
+  userName: "Admin",
+  locale: "en-us",
+  entry: "admin",
+  isAdmin: true,
+  isDesigner: false,
+  isWidgetBuilderActive: false,
+  allowExternalAvatarFetch: true,
+};
 
 vi.mock("../../../main/ts/admin/TasksSection", () => ({
   TasksSection: () => <div data-testid="mock-tasks-section">Tasks Content</div>,
@@ -63,7 +74,7 @@ vi.mock("../../../main/ts/workflowAdmin/category/CategoriesSection", () => ({
 function renderShell(ui: React.ReactElement) {
   return render(
     <MemoryRouter basename="/cm/app" initialEntries={["/cm/app/admin"]}>
-      {ui}
+      <BootstrapProvider value={ADMIN_BOOTSTRAP}>{ui}</BootstrapProvider>
     </MemoryRouter>,
   );
 }

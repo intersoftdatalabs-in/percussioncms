@@ -1299,6 +1299,7 @@ describe("configcatalog api", () => {
             pendingRestartCount: 0,
             readOnlyCount: "1",
             writableCount: 2,
+            canEdit: false,
           },
         },
         200,
@@ -1314,6 +1315,8 @@ describe("configcatalog api", () => {
     expect(facets.pendingRestartCount).toBe(0);
     expect(facets.readOnlyCount).toBe(1);
     expect(facets.writableCount).toBe(2);
+    // #9653: caller write capability is coerced from the facets payload.
+    expect(facets.canEdit).toBe(false);
   });
 
   it("facets coercion degrades junk payloads to empty lists and zero counts (#9482)", () => {
@@ -1322,6 +1325,19 @@ describe("configcatalog api", () => {
     expect(junk.sourceFiles).toEqual(["x"]);
     expect(junk.total).toBe(0);
     expect(asConfigurationCatalogFacets(null).categories).toEqual([]);
+  });
+
+  it("facets canEdit coercion preserves true/false and leaves absent undefined (#9653)", () => {
+    expect(asConfigurationCatalogFacets({ canEdit: true }).canEdit).toBe(true);
+    expect(asConfigurationCatalogFacets({ canEdit: false }).canEdit).toBe(false);
+    // Non-boolean / absent values degrade to undefined (legacy payload => treated editable).
+    expect(asConfigurationCatalogFacets({ canEdit: "false" }).canEdit).toBeUndefined();
+    expect(asConfigurationCatalogFacets({ total: 1 }).canEdit).toBeUndefined();
+    expect(asConfigurationCatalogFacets(null).canEdit).toBeUndefined();
+    // Root-wrapped CXF payload shape.
+    expect(
+      asConfigurationCatalogFacets({ ConfigurationCatalogFacets: { canEdit: false } }).canEdit,
+    ).toBe(false);
   });
 
   it("facets maps 403 to forbidden (#9482)", async () => {

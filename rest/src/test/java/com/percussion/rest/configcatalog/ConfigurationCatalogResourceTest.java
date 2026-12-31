@@ -1094,6 +1094,7 @@ public class ConfigurationCatalogResourceTest {
     expected.setPendingRestartCount(0);
     expected.setReadOnlyCount(1);
     expected.setWritableCount(2);
+    expected.setCanEdit(true);
     when(adaptor.facets()).thenReturn(expected);
     ConfigurationCatalogFacets out = resource.getFacets();
     assertEquals(List.of("Logging", "Server"), out.getCategories());
@@ -1103,6 +1104,21 @@ public class ConfigurationCatalogResourceTest {
     assertEquals(0, out.getPendingRestartCount());
     assertEquals(1, out.getReadOnlyCount());
     assertEquals(2, out.getWritableCount());
+    assertEquals(Boolean.TRUE, out.getCanEdit());
+  }
+
+  @Test
+  public void facetsReturnsCanEditFalseForReadOnlyDesignerCaller() {
+    ConfigurationCatalogFacets expected = new ConfigurationCatalogFacets();
+    expected.setCategories(List.of("Server"));
+    expected.setSourceFiles(List.of("server.properties"));
+    expected.setTotal(1);
+    expected.setWritableCount(1);
+    expected.setCanEdit(false);
+    when(adaptor.facets()).thenReturn(expected);
+    ConfigurationCatalogFacets out = resource.getFacets();
+    assertEquals(Boolean.FALSE, out.getCanEdit());
+    assertEquals(1, out.getTotal());
   }
 
   @Test
@@ -1112,6 +1128,7 @@ public class ConfigurationCatalogResourceTest {
     assertTrue(out.getCategories().isEmpty());
     assertTrue(out.getSourceFiles().isEmpty());
     assertEquals(0, out.getTotal());
+    assertNull(out.getCanEdit());
   }
 
   @Test
