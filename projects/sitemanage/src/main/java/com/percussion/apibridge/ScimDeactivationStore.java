@@ -29,6 +29,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
+import com.percussion.services.auth.scim.IPSScimStateStore;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import tools.jackson.databind.JsonNode;
@@ -74,13 +75,26 @@ final class ScimDeactivationStore {
 
   private final Supplier<Path> registryFile;
 
+  /** Database store shared across cluster nodes (#9705); {@code null} keeps the JSON registry. */
+  private final IPSScimStateStore dbStore;
+
   ScimDeactivationStore(Supplier<Path> registryFile) {
     this.registryFile =
         registryFile != null ? registryFile : ScimDeactivationStore::defaultRegistryFile;
+    this.dbStore = null;
+  }
+
+  /** Database-backed store shared across cluster nodes (#9705). */
+  ScimDeactivationStore(IPSScimStateStore dbStore) {
+    this.registryFile = ScimDeactivationStore::defaultRegistryFile;
+    this.dbStore = dbStore;
   }
 
   static ScimDeactivationStore production() {
-    return new ScimDeactivationStore(ScimDeactivationStore::defaultRegistryFile);
+    IPSScimStateStore db = ScimStateStoreResolver.dbStore();
+    return db != null
+        ? new ScimDeactivationStore(db)
+        : new ScimDeactivationStore(ScimDeactivationStore::defaultRegistryFile);
   }
 
   static Path defaultRegistryFile() {
@@ -99,6 +113,14 @@ final class ScimDeactivationStore {
 
   /** Lowercased, trimmed deactivated user names; missing or unreadable registry reads as empty. */
   Set<String> deactivatedUserNames() {
+    if (dbStore != null) {
+      try {
+        return new LinkedHashSet<>(dbStore.deactivatedUserNames());
+      } catch (RuntimeException e) {
+        log.error("SCIM deactivation registry unreadable, treating as no deactivations", e);
+        return new LinkedHashSet<>();
+      }
+    }
     Path file = registryFile.get();
     synchronized (lockFor(file)) {
       return readNames(file);
@@ -113,6 +135,10 @@ final class ScimDeactivationStore {
   void markDeactivated(String userName) {
     String key = normalizeName(userName);
     if (key == null) {
+      return;
+    }
+    if (dbStore != null) {
+      dbStore.markDeactivated(key);
       return;
     }
     Path file = registryFile.get();
@@ -132,6 +158,9 @@ final class ScimDeactivationStore {
     String key = normalizeName(userName);
     if (key == null) {
       return false;
+    }
+    if (dbStore != null) {
+      return dbStore.clearDeactivated(key);
     }
     Path file = registryFile.get();
     synchronized (lockFor(file)) {

@@ -32,6 +32,7 @@ import com.percussion.services.auth.sso.IPSSsoLoginPolicyService;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
 import com.percussion.services.auth.sso.IPSSsoStateStore;
+import com.percussion.services.auth.scim.IPSScimStateStore;
 import com.percussion.services.auth.token.IPSAuthTokenService;
 
 /** Service locator for authentication, MFA, mail, and readiness Spring beans. */
@@ -133,5 +134,14 @@ public final class PSAuthServiceLocator extends PSBaseServiceLocator {
    */
   public static IPSSsoStateStore getSsoStateStore() throws PSMissingBeanConfigurationException {
     return (IPSSsoStateStore) getBean("sys_ssoStateStore");
+  }
+
+  /**
+   * Shared SCIM provisioning state store (#9705): database-backed SCIM configuration/tokens,
+   * deactivated users, and resource metadata shared across cluster nodes ({@code
+   * PSScimStateStoreDao}).
+   */
+  public static IPSScimStateStore getScimStateStore() throws PSMissingBeanConfigurationException {
+    return (IPSScimStateStore) getBean("sys_scimStateStore");
   }
 }

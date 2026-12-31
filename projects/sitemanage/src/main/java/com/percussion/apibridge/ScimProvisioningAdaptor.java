@@ -181,7 +181,7 @@ public class ScimProvisioningAdaptor implements IScimProvisioningAdaptor {
         clock);
   }
 
-  private ScimProvisioningAdaptor(
+  ScimProvisioningAdaptor(
       ScimConfigStore store, ScimDeactivationStore deactivations,
       ScimResourceMetadataStore metadata, IPSUserService userService, PSRoleService roleService,
       Consumer<String> sessionVersionBumper, Supplier<Instant> clock) {

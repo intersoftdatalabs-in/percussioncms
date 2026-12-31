@@ -1410,9 +1410,9 @@ accepted and normalized to `{value}`). The extension is advertised as optional
 (`schemaExtensions` with `required: false`) on the `User` resource type and is listed by the
 `Schemas` discovery endpoint. `POST`, `PUT`, and `PATCH` values round-trip on `GET` and list
 responses (the extension URN is added to `schemas` while present); a `PUT` that omits the extension
-clears it, as with `externalId`. Like `externalId`, enterprise attributes are stored beside the
-SCIM configuration in `rxconfig/Scim/scim-resource-metadata.json` because CMS users have no
-enterprise fields, and are cleared when the user is deleted. `PATCH` supports enterprise scalar
+clears it, as with `externalId`. Like `externalId`, enterprise attributes are stored in the shared
+`PSX_SCIM_RESOURCE_METADATA` database table because CMS users have no enterprise fields, and are
+cleared when the user is deleted. `PATCH` supports enterprise scalar
 paths (bare, e.g. `department`, or schema-qualified, e.g.
 `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department`), `manager` whole-value
 and dot-path targets (`manager.value`, `manager.displayName`, `manager.$ref`), whole-extension
@@ -1439,10 +1439,12 @@ attribute is present and non-empty; a comparison against an absent attribute eva
 | Users | `emails[type eq "work"].value`, `groups[value eq "Editors"]` | value-path — matches when any entry satisfies the bracketed filter (bare form and `pr` test presence); plain dotted forms such as `groups.value eq "Editors"` also match any entry |
 | Groups | `members[value eq "alice"]` | value-path — matches when any member satisfies the bracketed filter; `members.value eq "alice"` likewise matches any member |
 
-An `externalId` sent on `POST`, `PUT`, or `PATCH` is returned on the resource and stored beside
-the SCIM configuration in `rxconfig/Scim/scim-resource-metadata.json`; `meta.lastModified` records
-the last SCIM write, so both are filterable (for example `externalId eq "00u1abc"` or
-`displayName sw "Eng" and active eq true`).
+An `externalId` sent on `POST`, `PUT`, or `PATCH` is returned on the resource and stored in the
+shared `PSX_SCIM_RESOURCE_METADATA` database table (previously the node-local
+`rxconfig/Scim/scim-resource-metadata.json` file); `meta.lastModified` records the last SCIM
+write, so both are filterable (for example `externalId eq "00u1abc"` or `displayName sw "Eng"
+and active eq true`). Because the sidecar is database-backed, metadata written on one cluster node
+is immediately visible on every other node.
 
 **PATCH operations.** `PATCH` follows RFC 7644 §3.5.2, including the shapes Microsoft Entra ID
 and Okta send: pathless `add`/`replace` operations whose `value` is an attribute object (for
@@ -1547,26 +1549,43 @@ The discovery endpoints (`ServiceProviderConfig`, `ResourceTypes`, `Schemas`) ac
 unexpired token regardless of scope. A valid token that lacks the scope an endpoint requires gets
 `403 Forbidden` (SCIM error schema), and the denial is written to the security audit log; an
 expired or revoked token gets `401`. The token plaintext is shown exactly once on creation; only
-its SHA-256 hash is stored in `rxconfig/Scim/scim-config.json` and verification is constant-time.
+its SHA-256 hash is stored in the shared `PSX_SCIM_CONFIG` / `PSX_SCIM_TOKEN` database tables
+(previously `rxconfig/Scim/scim-config.json`) and verification is constant-time.
 The panel lists each token's name, scopes, created time, expiry, and last-used time (never token
 values), and **Revoke token** removes one token immediately without affecting the others. Copy
 the displayed SCIM base URL (`https://<cms-host>/Rhythmyx/services/scim/v2`) and discovery
 endpoint URLs into the IdP, and enable provisioning.
 
+**Clustered persistence and legacy JSON migration.** SCIM configuration and named bearer-token
+hashes, deactivated users, and resource metadata (including `externalId`, `meta.lastModified`, and
+Enterprise User extension values) persist in shared database tables (`PSX_SCIM_CONFIG`,
+`PSX_SCIM_TOKEN`, `PSX_SCIM_DEACTIVATED_USER`, `PSX_SCIM_RESOURCE_METADATA`) rather than
+node-local files, so every cluster node sees token revocations, deactivations, and metadata
+updates immediately and the state survives restarts. On first startup with empty SCIM tables,
+any existing `rxconfig/Scim/scim-config.json`, `rxconfig/Scim/scim-deactivated-users.json`, and
+`rxconfig/Scim/scim-resource-metadata.json` files from a pre-clustered deployment are imported
+once into the database (tracked by the `PSX_SCIM_LEGACY_IMPORT` marker row); token hashes,
+expiry, deactivation entries, and metadata are preserved, and no plaintext bearer token is stored
+or logged. Re-running the import never duplicates rows or restores entries that were later revoked
+or reactivated. The JSON files remain only as the migration source (and for isolated unit tests);
+after migration the database is authoritative. Database unavailable fails closed (SCIM requests
+are treated as unconfigured rather than falling back to node-local files).
+
 **Legacy single-token configs.** Existing `rxconfig/Scim/scim-config.json` files written before
 named tokens (a single `tokenHash`, optional expiry, and the #9239 `previousTokenHash` overlap
-slot) are migrated on load into named full-scope entries (`Legacy token` and, when present,
-`Legacy previous token` whose expiry is the overlap deadline), so existing integrations keep
-working until the administrator revokes or replaces them. A `previousTokenHash` without an
-overlap deadline is not migrated: under the legacy format it never authenticated, so it is
-dropped rather than upgraded to a permanent token. The next configuration write persists
-the named `tokens` format. Auth & MFA Readiness reports enabled SCIM tokens that are expired or
-expiring within 30 days (including a legacy previous-overlap grace token whose deadline is
-closing) as `SSO_SCIM_TOKEN`; rotate by creating a replacement token, updating the identity
+slot) are migrated into named full-scope entries (`Legacy token` and, when present,
+`Legacy previous token` whose expiry is the overlap deadline) during the one-time import, so
+existing integrations keep working until the administrator revokes or replaces them. A
+`previousTokenHash` without an overlap deadline is not migrated: under the legacy format it never
+authenticated, so it is dropped rather than upgraded to a permanent token. The next configuration
+write persists the named `tokens` format. Auth & MFA Readiness reports enabled SCIM tokens that are
+expired or expiring within 30 days (including a legacy previous-overlap grace token whose deadline
+is closing) as `SSO_SCIM_TOKEN`; rotate by creating a replacement token, updating the identity
 provider, then revoking the old token.
 
-**Deprovisioning.** Setting `active=false` (PUT/PATCH) records the user as deactivated in
-`rxconfig/Scim/scim-deactivated-users.json` and revokes the user's active CMS sessions
+**Deprovisioning.** Setting `active=false` (PUT/PATCH) records the user as deactivated in the
+shared `PSX_SCIM_DEACTIVATED_USER` database table (previously
+`rxconfig/Scim/scim-deactivated-users.json`) and revokes the user's active CMS sessions
 immediately via a `SESSION_VERSION` bump; `GET` and list responses then report `active: false`
 and `filter=active eq "false"` matches, until the IdP sets `active=true` (PUT/PATCH), which
 clears the deactivation record. `DELETE` revokes sessions, deletes the CMS user, and clears its
@@ -1589,8 +1608,8 @@ example after an IdP migration) and the user will be reported `active: true` aga
 cleared entry writes a `SCIM-3104` audit event (`USER_UPDATE`) naming the acting administrator.
 
 **Deactivated users.** The **Admin → SSO Providers → SCIM Provisioning** panel includes a
-separate **Deactivated users** table listing every user name in the SCIM deactivation registry
-(`rxconfig/Scim/scim-deactivated-users.json`). Each row has a **Reactivate** action gated by an
+separate **Deactivated users** table listing every user name in the shared SCIM deactivation
+registry (`PSX_SCIM_DEACTIVATED_USER`). Each row has a **Reactivate** action gated by an
 in-app confirmation; clearing removes the row, writes the `SCIM-3104` audit event, and makes the
 user report `active: true` over SCIM again. Only Administrators can view or clear entries.
 

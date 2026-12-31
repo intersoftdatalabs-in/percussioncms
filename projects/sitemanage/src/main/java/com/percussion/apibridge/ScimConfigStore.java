@@ -18,6 +18,9 @@ package com.percussion.apibridge;
 
 import com.percussion.rest.scim.ScimScopes;
 import com.percussion.server.PSServer;
+import com.percussion.services.auth.scim.IPSScimStateStore;
+import com.percussion.services.auth.scim.PSScimConfigState;
+import com.percussion.services.auth.scim.PSScimTokenRecord;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -90,7 +93,13 @@ final class ScimConfigStore {
 
   private static final Object NULL_PATH_LOCK = new Object();
 
+  /** Maximum optimistic-locking retries for a database configuration mutation. */
+  static final int MAX_DB_UPDATE_ATTEMPTS = 10;
+
   private final Supplier<Path> registryFile;
+
+  /** Database store shared across cluster nodes (#9705); {@code null} keeps the JSON registry. */
+  private final IPSScimStateStore dbStore;
 
   /**
    * One named bearer token. {@code hashHex} is the SHA-256 hex digest of the token plaintext;
@@ -199,18 +208,34 @@ final class ScimConfigStore {
 
   ScimConfigStore(Supplier<Path> registryFile) {
     this.registryFile = registryFile;
+    this.dbStore = null;
+  }
+
+  /** Database-backed store shared across cluster nodes (#9705). */
+  ScimConfigStore(IPSScimStateStore dbStore) {
+    this.registryFile = ScimConfigStore::defaultRegistryFile;
+    this.dbStore = dbStore;
   }
 
   static ScimConfigStore production() {
-    return new ScimConfigStore(ScimConfigStore::defaultRegistryFile);
+    IPSScimStateStore db = ScimStateStoreResolver.dbStore();
+    return db != null
+        ? new ScimConfigStore(db)
+        : new ScimConfigStore(ScimConfigStore::defaultRegistryFile);
   }
 
-  static Path defaultRegistryFile() {
+  /** Directory of the legacy JSON registries below the Rx dir, or {@code null} if unavailable. */
+  static Path defaultRegistryDir() {
     Path base = rxDirFromServer();
     if (base == null) {
       return null;
     }
-    return base.resolve("rxconfig").resolve(REGISTRY_DIR_NAME).resolve(REGISTRY_FILE_NAME);
+    return base.resolve("rxconfig").resolve(REGISTRY_DIR_NAME);
+  }
+
+  static Path defaultRegistryFile() {
+    Path dir = defaultRegistryDir();
+    return dir == null ? null : dir.resolve(REGISTRY_FILE_NAME);
   }
 
   private static Path rxDirFromServer() {
@@ -233,6 +258,14 @@ final class ScimConfigStore {
   }
 
   Config load() {
+    if (dbStore != null) {
+      try {
+        return toConfig(dbStore.loadConfig());
+      } catch (RuntimeException e) {
+        log.warn("SCIM registry unreadable; treating provisioning as disabled: {}", e.getMessage());
+        return EMPTY;
+      }
+    }
     Path file = registryFile.get();
     synchronized (lockFor(file)) {
       if (file == null || !Files.exists(file)) {
@@ -244,34 +277,43 @@ final class ScimConfigStore {
 
   private static Config loadLocked(Path file) {
     try {
-      JsonNode root = MAPPER.readTree(Files.readString(file, StandardCharsets.UTF_8));
-      if (root == null || !root.isObject()) {
-        return EMPTY;
-      }
-      boolean enabled = root.path("enabled").asBoolean(false);
-      JsonNode tokensNode = root.get("tokens");
-      if (tokensNode != null && tokensNode.isArray()) {
-        List<Token> tokens = new ArrayList<>();
-        for (JsonNode entry : tokensNode) {
-          Token token = parseToken(entry);
-          if (token != null) {
-            tokens.add(token);
-          }
-        }
-        return new Config(enabled, tokens);
-      }
-      // Legacy pre-#9366 format: single token hash plus optional previous overlap slot.
-      return new Config(
-          enabled,
-          textOrNull(root.get("tokenHash")),
-          textOrNull(root.get("tokenCreatedAt")),
-          textOrNull(root.get("tokenExpiresAt")),
-          textOrNull(root.get("previousTokenHash")),
-          textOrNull(root.get("previousTokenExpiresAt")));
+      return parseConfigJson(Files.readString(file, StandardCharsets.UTF_8));
     } catch (IOException | RuntimeException e) {
       log.warn("SCIM registry unreadable; treating provisioning as disabled: {}", e.getMessage());
       return EMPTY;
     }
+  }
+
+  /**
+   * Parse a persisted SCIM configuration JSON document (current {@code tokens} array format or the
+   * legacy single-token / previous-overlap shape). Malformed JSON propagates as a runtime
+   * exception so callers can decide between fail-closed empty and skipping a legacy import.
+   */
+  static Config parseConfigJson(String text) {
+    JsonNode root = MAPPER.readTree(text);
+    if (root == null || !root.isObject()) {
+      return EMPTY;
+    }
+    boolean enabled = root.path("enabled").asBoolean(false);
+    JsonNode tokensNode = root.get("tokens");
+    if (tokensNode != null && tokensNode.isArray()) {
+      List<Token> tokens = new ArrayList<>();
+      for (JsonNode entry : tokensNode) {
+        Token token = parseToken(entry);
+        if (token != null) {
+          tokens.add(token);
+        }
+      }
+      return new Config(enabled, tokens);
+    }
+    // Legacy pre-#9366 format: single token hash plus optional previous overlap slot.
+    return new Config(
+        enabled,
+        textOrNull(root.get("tokenHash")),
+        textOrNull(root.get("tokenCreatedAt")),
+        textOrNull(root.get("tokenExpiresAt")),
+        textOrNull(root.get("previousTokenHash")),
+        textOrNull(root.get("previousTokenExpiresAt")));
   }
 
   /**
@@ -280,6 +322,9 @@ final class ScimConfigStore {
    * {@code markUsed()} or admin write can interleave between load and save.
    */
   Config update(UnaryOperator<Config> mutator) {
+    if (dbStore != null) {
+      return updateDb(mutator);
+    }
     Path file = registryFile.get();
     synchronized (lockFor(file)) {
       Config current = load();
@@ -287,6 +332,71 @@ final class ScimConfigStore {
       save(next);
       return next;
     }
+  }
+
+  /**
+   * Database read-modify-write with optimistic-locking retries (#9705): when another node saves
+   * first, re-read its document and re-apply the mutation so no token is lost or resurrected.
+   */
+  private Config updateDb(UnaryOperator<Config> mutator) {
+    for (int attempt = 0; attempt < MAX_DB_UPDATE_ATTEMPTS; attempt++) {
+      PSScimConfigState state = dbStore.loadConfig();
+      Config next = mutator.apply(toConfig(state));
+      if (dbStore.saveConfigIfVersion(state.version(), next.enabled(), toRecords(next.tokens()))) {
+        return next;
+      }
+    }
+    throw new IllegalStateException("Unable to persist SCIM configuration: concurrent updates");
+  }
+
+  private static Config toConfig(PSScimConfigState state) {
+    List<Token> tokens = new ArrayList<>();
+    for (PSScimTokenRecord record : state.tokens()) {
+      String id = record.id();
+      if (id == null || id.isBlank()) {
+        continue;
+      }
+      String name = record.name() != null ? record.name() : id;
+      tokens.add(
+          new Token(
+              id,
+              name,
+              normalizeScopes(record.scopes()),
+              record.hashHex(),
+              record.createdAt(),
+              record.expiresAt(),
+              record.lastUsedAt()));
+    }
+    return new Config(state.enabled(), tokens);
+  }
+
+  private static List<String> normalizeScopes(List<String> raw) {
+    List<String> scopes = new ArrayList<>();
+    if (raw != null) {
+      for (String scope : raw) {
+        String normalized = ScimScopes.normalize(scope);
+        if (normalized != null && !scopes.contains(normalized)) {
+          scopes.add(normalized);
+        }
+      }
+    }
+    return scopes;
+  }
+
+  private static List<PSScimTokenRecord> toRecords(List<Token> tokens) {
+    List<PSScimTokenRecord> records = new ArrayList<>();
+    for (Token token : tokens) {
+      records.add(
+          new PSScimTokenRecord(
+              token.id(),
+              token.name(),
+              token.scopes(),
+              token.hashHex(),
+              token.createdAt(),
+              token.expiresAt(),
+              token.lastUsedAt()));
+    }
+    return records;
   }
 
   private static Token parseToken(JsonNode entry) {
@@ -322,6 +432,10 @@ final class ScimConfigStore {
   }
 
   void save(Config config) {
+    if (dbStore != null) {
+      dbStore.saveConfig(config.enabled(), toRecords(config.tokens()));
+      return;
+    }
     Path file = registryFile.get();
     if (file == null) {
       throw new IllegalStateException("Rx dir unavailable for SCIM registry");
@@ -417,6 +531,10 @@ final class ScimConfigStore {
     if (tokenId == null || now == null) {
       return;
     }
+    if (dbStore != null) {
+      markUsedDb(tokenId, now);
+      return;
+    }
     Path file = registryFile.get();
     synchronized (lockFor(file)) {
       Config config = load();
@@ -440,6 +558,49 @@ final class ScimConfigStore {
         save(new Config(config.enabled(), tokens));
       }
     }
+  }
+
+  /**
+   * Database-backed {@code lastUsedAt} update with optimistic retries (#9705): a concurrent
+   * revocation on another node makes the version check fail, the token is re-read (missing = no
+   * resurrection), and the throttled timestamp update is re-applied.
+   */
+  private void markUsedDb(String tokenId, Instant now) {
+    for (int attempt = 0; attempt < MAX_DB_UPDATE_ATTEMPTS; attempt++) {
+      PSScimConfigState state = dbStore.loadConfig();
+      List<PSScimTokenRecord> tokens = new ArrayList<>(state.tokens());
+      boolean changed = false;
+      for (int i = 0; i < tokens.size(); i++) {
+        PSScimTokenRecord token = tokens.get(i);
+        if (!tokenId.equals(token.id())) {
+          continue;
+        }
+        Instant previous = parseInstantOrNull(token.lastUsedAt());
+        if (previous != null
+            && !now.isAfter(previous.plusSeconds(LAST_USED_THROTTLE_SECONDS))) {
+          return;
+        }
+        tokens.set(
+            i,
+            new PSScimTokenRecord(
+                token.id(),
+                token.name(),
+                token.scopes(),
+                token.hashHex(),
+                token.createdAt(),
+                token.expiresAt(),
+                now.toString()));
+        changed = true;
+        break;
+      }
+      if (!changed) {
+        return;
+      }
+      if (dbStore.saveConfigIfVersion(state.version(), state.enabled(), tokens)) {
+        return;
+      }
+    }
+    throw new IllegalStateException("Unable to persist SCIM token last-used timestamp");
   }
 
   /** True when {@code expiresAtIso} is present, corrupt, or not after {@code now}. */
