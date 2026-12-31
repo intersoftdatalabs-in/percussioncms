@@ -107,6 +107,30 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
     expect(document.body.textContent).not.toContain("fresh-plaintext-token");
   });
 
+  it("gives the token table a localized accessible name and column-scoped headers (#9569)", async () => {
+    render(<ScimProvisioningSection />);
+
+    const table = await screen.findByTestId("scim-token-table");
+    expect(table.tagName).toBe("TABLE");
+    expect(table.getAttribute("aria-label")).toBe("SCIM bearer tokens");
+
+    const headers = Array.from(table.querySelectorAll("thead th"));
+    expect(headers.map((header) => header.textContent)).toEqual([
+      "Name",
+      "Scopes",
+      "Created at",
+      "Expires",
+      "Last used at",
+      "",
+    ]);
+    for (const header of headers) {
+      expect(header.getAttribute("scope")).toBe("col");
+    }
+    // The revoke-action header carries an accessible name instead of aria-hidden.
+    expect(headers[5].getAttribute("aria-hidden")).toBeNull();
+    expect(headers[5].getAttribute("aria-label")).toBe("Revoke token");
+  });
+
   it("shows the forbidden message for non-Admin callers", async () => {
     vi.mocked(api.fetchScimAdminConfig).mockRejectedValue(new ScimForbiddenError());
 
