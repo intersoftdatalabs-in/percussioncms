@@ -31,6 +31,7 @@ import com.nimbusds.jwt.SignedJWT;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableException;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
@@ -39,6 +40,7 @@ import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
 import com.percussion.services.auth.sso.PSSsoSamlSpEndpoints;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.system.utils.PSSiteManageBean;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -64,7 +66,6 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -101,6 +102,12 @@ import tools.jackson.databind.json.JsonMapper;
  * allowlist shared with the login flows ({@link SsoIdpConfigAdaptor#isSafeServiceUrl} plus
  * same-origin checks); any failure yields {@link Optional#empty()} so local logout always
  * completes.
+ *
+ * <p>The OIDC back-channel {@code jti} replay guard and the SAML pending-logout correlations live
+ * in the shared {@link IPSSsoStateStore} (#9658, database-backed in production) instead of
+ * JVM-local maps, so a replayed token is rejected on every node and after a restart and a {@code
+ * LogoutResponse} correlates on whichever node receives it. Tests and contexts without the store
+ * bean fall back to a per-instance in-memory store.
  */
 @PSSiteManageBean("sys_ssoSingleLogoutService")
 @Lazy
@@ -180,20 +187,23 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
   private final Clock clock;
   private final int maxReplayEntries;
   private transient SsoOidcJwksCache jwksCache;
-  private final Map<String, Long> seenLogoutJtis = new LinkedHashMap<>();
+  // Shared SSO state store (#9658): the logout-token replay guard and pending SAML logout
+  // correlations live here instead of JVM-local maps so they hold across cluster nodes and
+  // restarts. The production Spring wiring injects the database-backed store; tests and contexts
+  // without the store bean fall back to a per-instance in-memory store.
+  private transient IPSSsoStateStore stateStore;
 
   private static final long PENDING_LOGOUT_TTL_MILLIS = 10L * 60L * 1000L;
-  private static final int MAX_PENDING_LOGOUTS = 10_000;
   private static final String STATUS_SUCCESS = "urn:oasis:names:tc:SAML:2.0:status:Success";
-
-  /** SP-initiated LogoutRequest ids awaiting a LogoutResponse (#9193 correlation, single-use). */
-  private record PendingLogout(String providerId, long expiresAtMs) {}
-
-  private final Map<String, PendingLogout> pendingLogouts = new LinkedHashMap<>();
 
   @Autowired
   public SsoSingleLogoutService(SsoIdpConfigAdaptor configAdaptor) {
-    this(configAdaptor, defaultHttpClient(), Clock.systemUTC());
+    this(
+        configAdaptor,
+        defaultHttpClient(),
+        Clock.systemUTC(),
+        DEFAULT_MAX_REPLAY_ENTRIES,
+        new PSInMemorySsoStateStore());
   }
 
   /** Package-visible constructor for isolated tests (mock discovery server). */
@@ -207,6 +217,16 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       HttpClient httpClient,
       Clock clock,
       int maxReplayEntries) {
+    this(configAdaptor, httpClient, clock, maxReplayEntries, new PSInMemorySsoStateStore());
+  }
+
+  /** Package-visible constructor with a shared state store (cross-node tests, #9658). */
+  SsoSingleLogoutService(
+      SsoIdpConfigAdaptor configAdaptor,
+      HttpClient httpClient,
+      Clock clock,
+      int maxReplayEntries,
+      IPSSsoStateStore stateStore) {
     if (configAdaptor == null) {
       throw new IllegalArgumentException("configAdaptor may not be null");
     }
@@ -215,6 +235,29 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
     this.clock = clock != null ? clock : Clock.systemUTC();
     this.maxReplayEntries = maxReplayEntries > 0 ? maxReplayEntries : DEFAULT_MAX_REPLAY_ENTRIES;
     this.jwksCache = new SsoOidcJwksCache();
+    this.stateStore = stateStore != null ? stateStore : new PSInMemorySsoStateStore();
+  }
+
+  /**
+   * Shared SSO state store (#9658), injected by Spring; {@code null} keeps the current store. The
+   * database-backed {@code sys_ssoStateStore} bean is the production default so the logout replay
+   * guard and pending-logout correlation are cluster-wide and survive restarts.
+   */
+  @Autowired(required = false)
+  public void setSsoStateStore(IPSSsoStateStore stateStore) {
+    if (stateStore != null) {
+      this.stateStore = stateStore;
+    }
+  }
+
+  /** The active shared store, lazily falling back to a per-instance in-memory store. */
+  private IPSSsoStateStore stateStore() {
+    IPSSsoStateStore store = this.stateStore;
+    if (store == null) {
+      store = new PSInMemorySsoStateStore();
+      this.stateStore = store;
+    }
+    return store;
   }
 
   /**
@@ -472,35 +515,22 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
         + "</form></body></html>";
   }
 
-  /** Record one SP-initiated LogoutRequest id for later LogoutResponse correlation (#9193). */
+  /**
+   * Record one SP-initiated LogoutRequest id for later LogoutResponse correlation (#9193) in the
+   * shared store (#9658), so the response correlates on whichever node receives it.
+   */
   private void recordPendingLogout(String providerId, String requestId) {
     long nowMs = clock.millis();
-    synchronized (pendingLogouts) {
-      pendingLogouts.entrySet().removeIf(e -> e.getValue().expiresAtMs() <= nowMs);
-      while (pendingLogouts.size() >= MAX_PENDING_LOGOUTS) {
-        var iterator = pendingLogouts.entrySet().iterator();
-        if (!iterator.hasNext()) {
-          break;
-        }
-        iterator.next();
-        iterator.remove();
-      }
-      pendingLogouts.put(requestId, new PendingLogout(providerId, nowMs + PENDING_LOGOUT_TTL_MILLIS));
-    }
+    stateStore()
+        .storePendingLogout(providerId, requestId, nowMs, nowMs + PENDING_LOGOUT_TTL_MILLIS);
   }
 
   /**
-   * Consume (single-use) one pending LogoutRequest id. Returns true only when the id exists, is
-   * unexpired, and belongs to {@code providerId}.
+   * Consume (single-use) one pending LogoutRequest id from the shared store (#9658). Returns true
+   * only when the id exists, is unexpired, and belongs to {@code providerId}.
    */
   private boolean consumePendingLogout(String providerId, String requestId) {
-    long nowMs = clock.millis();
-    synchronized (pendingLogouts) {
-      PendingLogout pending = pendingLogouts.remove(requestId);
-      return pending != null
-          && pending.expiresAtMs() > nowMs
-          && pending.providerId().equals(providerId);
-    }
+    return stateStore().consumePendingLogout(providerId, requestId, clock.millis());
   }
 
   // ---------------------------------------------------------------- IdP-initiated logout
@@ -1227,10 +1257,7 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
       if (jti == null) {
         return;
       }
-      String key = id + "\u0000" + jti;
-      synchronized (seenLogoutJtis) {
-        seenLogoutJtis.remove(key);
-      }
+      stateStore().releaseLogoutJti(id, jti);
     } catch (ParseException | RuntimeException e) {
       log.debug("OIDC back-channel logout replay release skipped: {}", e.getMessage());
     }
@@ -1583,31 +1610,32 @@ public class SsoSingleLogoutService implements IPSSsoSingleLogoutService {
   }
 
   /**
-   * Single-use {@code jti} guard keyed by provider. Entries live at least as long as the maximum
-   * accepted token age plus clock skew. At capacity, unexpired entries are never evicted (which
-   * would reopen a replay window); instead new admissions fail closed with a retryable {@link
-   * PSSsoBackChannelLogoutUnavailableException} (#9192 Codex P2).
+   * Single-use {@code jti} guard keyed by provider, backed by the shared store (#9658) so a token
+   * accepted on one node is a replay on every node and after a restart. Entries live at least as
+   * long as the maximum accepted token age plus clock skew. At capacity, unexpired entries are
+   * never evicted (which would reopen a replay window); instead new admissions fail closed with a
+   * retryable {@link PSSsoBackChannelLogoutUnavailableException} (#9192 Codex P2), as does a
+   * shared-store outage.
    */
   private boolean markLogoutJtiFresh(String providerId, String jti, long nowMs) {
-    String key = providerId + "\u0000" + jti;
-    synchronized (seenLogoutJtis) {
-      long expiryCutoff = clock.millis();
-      var it = seenLogoutJtis.entrySet().iterator();
-      while (it.hasNext()) {
-        if (it.next().getValue() <= expiryCutoff) {
-          it.remove();
-        }
-      }
-      if (seenLogoutJtis.containsKey(key)) {
-        return false;
-      }
-      if (seenLogoutJtis.size() >= maxReplayEntries) {
-        throw new PSSsoBackChannelLogoutUnavailableException(
-            "OIDC logout replay cache is at capacity");
-      }
-      seenLogoutJtis.put(key, nowMs + LOGOUT_REPLAY_TTL_MILLIS);
-      return true;
+    IPSSsoStateStore.LogoutJtiInsertOutcome outcome;
+    try {
+      outcome =
+          stateStore()
+              .insertLogoutJtiIfAbsent(
+                  providerId, jti, nowMs + LOGOUT_REPLAY_TTL_MILLIS, nowMs, maxReplayEntries);
+    } catch (RuntimeException e) {
+      // Transient shared-store failure: retryable 5xx (still fail-closed) rather than
+      // misclassifying a valid token as permanently invalid. The jti is never logged.
+      log.debug("OIDC logout replay store unavailable: {}", e.getMessage());
+      throw new PSSsoBackChannelLogoutUnavailableException(
+          "OIDC logout replay store is unavailable");
     }
+    if (outcome == IPSSsoStateStore.LogoutJtiInsertOutcome.AT_CAPACITY) {
+      throw new PSSsoBackChannelLogoutUnavailableException(
+          "OIDC logout replay cache is at capacity");
+    }
+    return outcome == IPSSsoStateStore.LogoutJtiInsertOutcome.INSERTED;
   }
 
   // ---------------------------------------------------------------- helpers

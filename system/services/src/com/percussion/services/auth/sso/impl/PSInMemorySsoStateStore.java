@@ -42,8 +42,12 @@ import org.apache.commons.lang3.StringUtils;
  * RelayState on correlation mismatch or expiry). Session registrations and revocation tombstones
  * (#9534) keep the legacy per-registry bounds with oldest-first eviction per protocol and the
  * legacy matching predicates (every supplied criterion must match; a tombstone's {@code null}
- * criterion is a wildcard). State is per-instance and lost on restart — two instances sharing one
- * store instance model two cluster nodes over the database-backed store.
+ * criterion is a wildcard). Single-logout records (#9658) keep the legacy {@code
+ * SsoSingleLogoutService} JVM-local semantics: logout-token {@code jti} records fail closed at the
+ * caller-supplied bound without evicting unexpired records, and pending SAML logouts are
+ * single-use, provider-bound, and evict oldest first. State is per-instance and lost on restart —
+ * two instances sharing one store instance model two cluster nodes over the database-backed
+ * store.
  */
 public class PSInMemorySsoStateStore implements IPSSsoStateStore {
 
@@ -62,7 +66,15 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
   /** Revocation id hash -> cross-node revocation tombstone (#9534). Insertion-ordered. */
   private final Map<String, SessionRevocation> sessionRevocations = new LinkedHashMap<>();
 
+  /** Logout-token jti composite hash -> retention expiry (epoch ms) (#9658). Insertion-ordered. */
+  private final Map<String, Long> logoutJtis = new LinkedHashMap<>();
+
+  /** LogoutRequest id hash -> pending SAML logout correlation (#9658). Insertion-ordered. */
+  private final Map<String, PendingLogout> pendingLogouts = new LinkedHashMap<>();
+
   private record PendingSaml(PSSsoSamlLoginState state, String correlationHash) {}
+
+  private record PendingLogout(String providerId, long expiresAtEpochMs) {}
 
   private record SessionRegistration(
       SessionProtocol protocol,
@@ -293,6 +305,86 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
   }
 
   @Override
+  public synchronized LogoutJtiInsertOutcome insertLogoutJtiIfAbsent(
+      String providerId, String jti, long expiryEpochMs, long nowMs, int maxEntries) {
+    String provider = StringUtils.trimToNull(providerId);
+    String tokenId = StringUtils.trimToNull(jti);
+    if (provider == null || tokenId == null) {
+      return LogoutJtiInsertOutcome.REPLAY;
+    }
+    pruneLogoutJtis(nowMs);
+    String key = logoutJtiHash(provider, tokenId);
+    if (logoutJtis.containsKey(key)) {
+      return LogoutJtiInsertOutcome.REPLAY;
+    }
+    int bound = maxEntries > 0 ? maxEntries : MAX_LOGOUT_JTI_REPLAY_ENTRIES;
+    if (logoutJtis.size() >= bound) {
+      // Fail closed: never evict an unexpired jti to make room (legacy #9192 semantics).
+      return LogoutJtiInsertOutcome.AT_CAPACITY;
+    }
+    logoutJtis.put(key, expiryEpochMs);
+    return LogoutJtiInsertOutcome.INSERTED;
+  }
+
+  @Override
+  public synchronized void releaseLogoutJti(String providerId, String jti) {
+    String provider = StringUtils.trimToNull(providerId);
+    String tokenId = StringUtils.trimToNull(jti);
+    if (provider == null || tokenId == null) {
+      return;
+    }
+    logoutJtis.remove(logoutJtiHash(provider, tokenId));
+  }
+
+  @Override
+  public synchronized int logoutJtiReplayCount() {
+    return logoutJtis.size();
+  }
+
+  @Override
+  public synchronized void storePendingLogout(
+      String providerId, String requestId, long createdAtEpochMs, long expiryEpochMs) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      throw new IllegalArgumentException("pending logout providerId is required");
+    }
+    String trimmedRequestId = StringUtils.trimToNull(requestId);
+    if (trimmedRequestId == null) {
+      throw new IllegalArgumentException("pending logout requestId is required");
+    }
+    prunePendingLogouts(createdAtEpochMs);
+    while (pendingLogouts.size() >= MAX_PENDING_LOGOUTS) {
+      Iterator<String> it = pendingLogouts.keySet().iterator();
+      if (!it.hasNext()) {
+        break;
+      }
+      pendingLogouts.remove(it.next());
+    }
+    pendingLogouts.put(
+        sha256HexOf(trimmedRequestId), new PendingLogout(provider, expiryEpochMs));
+  }
+
+  @Override
+  public synchronized boolean consumePendingLogout(
+      String providerId, String requestId, long nowMs) {
+    String trimmedRequestId = StringUtils.trimToNull(requestId);
+    if (trimmedRequestId == null) {
+      return false;
+    }
+    // Single-use: remove first so an expired or provider-mismatched attempt also burns the record.
+    PendingLogout stored = pendingLogouts.remove(sha256HexOf(trimmedRequestId));
+    if (stored == null || stored.expiresAtEpochMs() <= nowMs) {
+      return false;
+    }
+    return stored.providerId().equals(StringUtils.trimToNull(providerId));
+  }
+
+  @Override
+  public synchronized int pendingLogoutCount() {
+    return pendingLogouts.size();
+  }
+
+  @Override
   public synchronized int sessionRegistrationCount() {
     return sessionRegistrations.size();
   }
@@ -309,6 +401,8 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
     prunePendingOidc(nowMs);
     pruneSessionRegistrations(nowMs);
     pruneSessionRevocations(nowMs);
+    pruneLogoutJtis(nowMs);
+    prunePendingLogouts(nowMs);
   }
 
   @Override
@@ -333,6 +427,8 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
     pendingOidc.clear();
     sessionRegistrations.clear();
     sessionRevocations.clear();
+    logoutJtis.clear();
+    pendingLogouts.clear();
   }
 
   private void pruneAssertionReplays(long nowMs) {
@@ -373,6 +469,22 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
 
   private void pruneSessionRevocations(long nowMs) {
     sessionRevocations.entrySet().removeIf(entry -> entry.getValue().expiresAtEpochMs() <= nowMs);
+  }
+
+  private void pruneLogoutJtis(long nowMs) {
+    logoutJtis.entrySet().removeIf(entry -> entry.getValue() <= nowMs);
+  }
+
+  private void prunePendingLogouts(long nowMs) {
+    pendingLogouts.entrySet().removeIf(entry -> entry.getValue().expiresAtEpochMs() <= nowMs);
+  }
+
+  /**
+   * Composite replay key for one logout token: SHA-256 of provider and {@code jti} joined by NUL
+   * (mirrors the legacy in-service map key, hashed so neither value is retained raw).
+   */
+  private static String logoutJtiHash(String providerId, String jti) {
+    return sha256HexOf(providerId + "\u0000" + jti);
   }
 
   /** Evicts the oldest registration of {@code protocol} when that protocol is at its bound. */

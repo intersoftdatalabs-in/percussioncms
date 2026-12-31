@@ -47,6 +47,12 @@ import java.util.Optional;
  *       and the CMS user name, which is what cross-node enforcement needs: tombstone checks at
  *       sign-in completion and {@code SESSION_VERSION} bumps for users resolved from registrations
  *       recorded on other nodes.
+ *   <li>Single-logout records (#9658) — OIDC back-channel {@code logout_token} {@code jti} replay
+ *       records and SAML SP-initiated pending {@code LogoutRequest} correlations, as dedicated
+ *       kinds on {@code PSX_SSO_PENDING_LOGIN} keyed by SHA-256 hashes. Without this a replayed
+ *       logout token could be accepted on a second node (or after a restart) and a SAML {@code
+ *       LogoutResponse} landing on a different node than the one that sent the {@code
+ *       LogoutRequest} would fail {@code InResponseTo} correlation.
  * </ul>
  *
  * <p>Implementations: {@code PSSsoStateStoreDao} (database-backed default, shared across cluster
@@ -74,6 +80,16 @@ public interface IPSSsoStateStore {
 
   /** Maximum live session revocation tombstones retained per protocol. */
   int MAX_SESSION_REVOCATIONS = 10_000;
+
+  /**
+   * Default maximum live OIDC logout-token {@code jti} replay records retained before new tokens
+   * fail closed; used when a caller passes a non-positive bound to {@link
+   * #insertLogoutJtiIfAbsent}. Matches the single-logout service's legacy default replay bound.
+   */
+  int MAX_LOGOUT_JTI_REPLAY_ENTRIES = 100_000;
+
+  /** Maximum live SAML pending logout correlations retained (oldest evicted first). */
+  int MAX_PENDING_LOGOUTS = 10_000;
 
   /**
    * Revocation tombstone retention: the full pending-login lifetime ({@link
@@ -246,13 +262,84 @@ public interface IPSSsoStateStore {
       long signInStartedAtEpochMs,
       long nowMs);
 
+  /** Outcome of an atomic OIDC logout-token {@code jti} insert (#9658). */
+  enum LogoutJtiInsertOutcome {
+    /** The {@code jti} was newly recorded (first sighting — accept). */
+    INSERTED,
+    /** An unexpired record already exists for this provider + {@code jti} (replay — reject). */
+    REPLAY,
+    /**
+     * The replay store is at its bound; nothing was recorded or evicted. Callers must fail closed
+     * retryably so the IdP redelivers instead of treating the token as permanently invalid.
+     */
+    AT_CAPACITY
+  }
+
+  /**
+   * Atomically records one OIDC back-channel {@code logout_token} {@code jti} for {@code
+   * providerId} until {@code expiryEpochMs} when no live record exists (#9658). The record is
+   * keyed on the SHA-256 of the provider + {@code jti} pair (neither value is persisted raw as a
+   * key). Expired records are pruned first; at {@code maxEntries} live records a new {@code jti}
+   * fails closed ({@link LogoutJtiInsertOutcome#AT_CAPACITY}) instead of evicting an unexpired
+   * record, which would reopen a replay window.
+   *
+   * @param providerId OIDC provider id the token was verified for (trimmed; blank rejects)
+   * @param jti {@code logout_token} {@code jti} claim (blank rejects as {@code REPLAY})
+   * @param expiryEpochMs retention deadline in epoch milliseconds (acceptance window end)
+   * @param nowMs current time in epoch milliseconds
+   * @param maxEntries live-record bound; non-positive means {@link #MAX_LOGOUT_JTI_REPLAY_ENTRIES}
+   */
+  LogoutJtiInsertOutcome insertLogoutJtiIfAbsent(
+      String providerId, String jti, long expiryEpochMs, long nowMs, int maxEntries);
+
+  /**
+   * Releases the replay record for a verified {@code logout_token} whose downstream session
+   * invalidation failed (or was incomplete), so a retried delivery is accepted again (#9658). The
+   * retry still has to pass every signature and claim validation. No-op when no record exists.
+   */
+  void releaseLogoutJti(String providerId, String jti);
+
+  /**
+   * Stored OIDC logout-token replay record count.
+   */
+  int logoutJtiReplayCount();
+
+  /**
+   * Stores one SP-initiated SAML pending logout correlation (#9658) keyed by the SHA-256 of the
+   * {@code LogoutRequest} id (the raw id is never persisted as a key). Expired records are pruned
+   * first and the oldest record is evicted at {@link #MAX_PENDING_LOGOUTS} so growth stays bounded.
+   *
+   * @param providerId SAML provider that issued the {@code LogoutRequest} (trimmed)
+   * @param requestId {@code LogoutRequest} {@code ID} minted by this SP
+   * @param createdAtEpochMs when the request was sent
+   * @param expiryEpochMs correlation deadline in epoch milliseconds
+   */
+  void storePendingLogout(
+      String providerId, String requestId, long createdAtEpochMs, long expiryEpochMs)
+      throws IllegalArgumentException;
+
+  /**
+   * Single-use consume of one pending SAML logout correlation (#9658): the record is removed
+   * whether or not it validates, so consumption is strictly once-only across nodes.
+   *
+   * @return {@code true} only when the record existed, is unexpired, and belongs to {@code
+   *     providerId}
+   */
+  boolean consumePendingLogout(String providerId, String requestId, long nowMs);
+
+  /** Stored pending SAML logout correlation count. */
+  int pendingLogoutCount();
+
   /** Stored session registration count. */
   int sessionRegistrationCount();
 
   /** Stored session revocation tombstone count. */
   int sessionRevocationCount();
 
-  /** Deletes every expired replay, pending, registration, and revocation record as of {@code nowMs}. */
+  /**
+   * Deletes every expired replay (assertion and logout-token), pending (login and logout),
+   * registration, and revocation record as of {@code nowMs}.
+   */
   void pruneExpired(long nowMs);
 
   /** Live (unexpired records may linger until pruned) assertion replay record count. */

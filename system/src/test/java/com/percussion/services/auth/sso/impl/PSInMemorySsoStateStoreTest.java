@@ -19,6 +19,7 @@ package com.percussion.services.auth.sso.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.services.auth.sso.IPSSsoStateStore;
@@ -167,6 +168,104 @@ class PSInMemorySsoStateStoreTest {
     assertEquals(
         SamlConsumeOutcome.FOUND,
         store.consumePendingSaml("relay-overflow", TOKEN, NOW + 1).outcome());
+  }
+
+  // ---- Single-logout replay & pending logout records (#9658) ----
+
+  private static final IPSSsoStateStore.LogoutJtiInsertOutcome INSERTED =
+      IPSSsoStateStore.LogoutJtiInsertOutcome.INSERTED;
+  private static final IPSSsoStateStore.LogoutJtiInsertOutcome REPLAY =
+      IPSSsoStateStore.LogoutJtiInsertOutcome.REPLAY;
+  private static final IPSSsoStateStore.LogoutJtiInsertOutcome AT_CAPACITY =
+      IPSSsoStateStore.LogoutJtiInsertOutcome.AT_CAPACITY;
+
+  @Test
+  void logoutJtiIsAcceptedOnceAcrossInstancesScopedByProvider() {
+    IPSSsoStateStore nodeA = new PSInMemorySsoStateStore();
+    IPSSsoStateStore nodeB = nodeA; // second node over the same shared backing store
+    long expiry = NOW + 60_000L;
+
+    assertEquals(INSERTED, nodeA.insertLogoutJtiIfAbsent("corp", "jti-1", expiry, NOW, 0));
+    assertEquals(REPLAY, nodeB.insertLogoutJtiIfAbsent("corp", "jti-1", expiry, NOW + 1, 0));
+    // The guard is keyed by provider: the same jti from another provider is a first sighting.
+    assertEquals(INSERTED, nodeB.insertLogoutJtiIfAbsent("other", "jti-1", expiry, NOW + 1, 0));
+    assertEquals(2, nodeA.logoutJtiReplayCount());
+    // Blank provider/jti rejects without recording.
+    assertEquals(REPLAY, nodeA.insertLogoutJtiIfAbsent(" ", "jti-2", expiry, NOW, 0));
+    assertEquals(REPLAY, nodeA.insertLogoutJtiIfAbsent("corp", " ", expiry, NOW, 0));
+    assertEquals(2, nodeA.logoutJtiReplayCount());
+  }
+
+  @Test
+  void logoutJtiExpiresReleasesAndFailsClosedAtCapacityWithoutEvicting() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    long expiry = NOW + 60_000L;
+
+    assertEquals(INSERTED, store.insertLogoutJtiIfAbsent("corp", "jti-a", expiry, NOW, 2));
+    assertEquals(INSERTED, store.insertLogoutJtiIfAbsent("corp", "jti-b", expiry, NOW, 2));
+    assertEquals(AT_CAPACITY, store.insertLogoutJtiIfAbsent("corp", "jti-c", expiry, NOW, 2));
+    // At capacity the live records are retained, never evicted to admit a new token.
+    assertEquals(REPLAY, store.insertLogoutJtiIfAbsent("corp", "jti-a", expiry, NOW + 1, 2));
+
+    // Release (failed downstream invalidation) lets the same token retry on any node.
+    store.releaseLogoutJti("corp", "jti-a");
+    assertEquals(INSERTED, store.insertLogoutJtiIfAbsent("corp", "jti-a", expiry, NOW + 2, 2));
+    store.releaseLogoutJti("corp", "jti-unknown"); // no-op, must not throw
+
+    // At expiry the records prune (<= now semantics; both shared the same expiry) and a jti can
+    // be recorded again.
+    assertEquals(
+        INSERTED, store.insertLogoutJtiIfAbsent("corp", "jti-b", expiry + 60_000L, expiry, 2));
+    assertEquals(1, store.logoutJtiReplayCount());
+  }
+
+  @Test
+  void pendingLogoutConsumesOnceAcrossInstancesBoundToProvider() {
+    IPSSsoStateStore nodeA = new PSInMemorySsoStateStore();
+    IPSSsoStateStore nodeB = nodeA; // second node over the same shared backing store
+    nodeA.storePendingLogout("corp", "_logoutReq1", NOW, NOW + 60_000L);
+
+    // Recorded on A, consumed on B.
+    assertTrue(nodeB.consumePendingLogout("corp", "_logoutReq1", NOW + 1_000L));
+    // Strictly single-use: replaying the correlation finds nothing on either node.
+    assertFalse(nodeA.consumePendingLogout("corp", "_logoutReq1", NOW + 1_000L));
+    assertFalse(nodeB.consumePendingLogout("corp", "_logoutReq1", NOW + 1_000L));
+    assertEquals(0, nodeA.pendingLogoutCount());
+    assertFalse(nodeB.consumePendingLogout("corp", "_neverIssued", NOW + 1_000L));
+  }
+
+  @Test
+  void pendingLogoutWrongProviderAndExpiryBurnTheRecord() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    store.storePendingLogout("corp", "_logoutReq2", NOW, NOW + 60_000L);
+    // Provider mismatch still burns the single-use record (legacy semantics).
+    assertFalse(store.consumePendingLogout("other", "_logoutReq2", NOW + 1_000L));
+    assertFalse(store.consumePendingLogout("corp", "_logoutReq2", NOW + 1_000L));
+
+    store.storePendingLogout("corp", "_logoutReq3", NOW, NOW + 1_000L);
+    assertFalse(store.consumePendingLogout("corp", "_logoutReq3", NOW + 2_000L));
+    assertEquals(0, store.pendingLogoutCount());
+
+    // Blank values are rejected at store time.
+    assertThrows(
+        IllegalArgumentException.class, () -> store.storePendingLogout(" ", "_logoutReq4", NOW, NOW));
+    assertThrows(
+        IllegalArgumentException.class, () -> store.storePendingLogout("corp", " ", NOW, NOW));
+  }
+
+  @Test
+  void pendingLogoutCapacityEvictsOldestOnly() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    for (int i = 0; i < IPSSsoStateStore.MAX_PENDING_LOGOUTS; i++) {
+      store.storePendingLogout("corp", "_logoutReq-" + i, NOW, NOW + 60_000L);
+    }
+    assertEquals(IPSSsoStateStore.MAX_PENDING_LOGOUTS, store.pendingLogoutCount());
+
+    store.storePendingLogout("corp", "_logoutReq-overflow", NOW, NOW + 60_000L);
+
+    assertEquals(IPSSsoStateStore.MAX_PENDING_LOGOUTS, store.pendingLogoutCount());
+    assertFalse(store.consumePendingLogout("corp", "_logoutReq-0", NOW + 1));
+    assertTrue(store.consumePendingLogout("corp", "_logoutReq-overflow", NOW + 1));
   }
 
   // ---- Session registrations & revocation tombstones (#9534) ----
