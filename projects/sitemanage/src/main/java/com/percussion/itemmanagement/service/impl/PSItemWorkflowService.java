@@ -386,7 +386,14 @@ public class PSItemWorkflowService implements IPSItemWorkflowService {
     try {
       rejectIfBlank("getTransitions", "id", id);
 
-      PSComponentSummary sum = workflowHelper.getComponentSummary(id);
+      // Unknown ids (deleted/stale rows, fixture probes) surface as
+      // OBJECT_NOT_FOUND from the summary loader, not PSValidationException;
+      // answer 404 like the delegation lookups below instead of letting the
+      // runtime mapper turn a missing item into HTTP 500 (#9724).
+      PSComponentSummary sum = componentSummaryOrNull(id);
+      if (sum == null) {
+        throw new WebApplicationException("Item not found: " + id, Response.Status.NOT_FOUND);
+      }
       int wfId = sum.getWorkflowAppId();
 
       List<String> userRoles = getUserRoles();
