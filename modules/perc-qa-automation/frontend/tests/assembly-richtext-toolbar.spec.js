@@ -773,6 +773,163 @@ test.describe("assembly host rich-text toolbar", () => {
     },
   );
 
+  // #9665 legs are split one-command-per-test (the bold peer shape): a
+  // select-then-toggle sequence in one session races the host inline-commit
+  // repaint on blur, which transiently rewrites the region from the last
+  // committed value (observed live; each leg below passes its polls when run
+  // as the single command after opening the toolbar).
+  test(
+    "block format selector switches P to H2 and persists through Save (#9665)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const html = { current: OLD_HTML };
+      const puts = await installAssemblyRoutes(page, { html });
+      const { body } = await openToolbar(page);
+
+      const blockFormat = page.locator('[data-testid="assembly-rich-block-format"]');
+      await expect(blockFormat).toBeVisible();
+      await expect(blockFormat).toHaveValue("P");
+
+      // P -> H2 via the semantic block-format selector.
+      await blockFormat.selectOption("H2");
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML))
+        .toContain("<h2>About the site</h2>");
+      await expect(blockFormat).toHaveValue("H2");
+      expect(puts, "formatting without Save must not write").toEqual([]);
+
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(/saved/i, {
+        timeout: 10_000,
+      });
+      expect(puts.some((bodyText) => bodyText.includes("<h2>"))).toBeTruthy();
+
+      // Reload keeps the heading markup.
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloaded = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      await expect
+        .poll(async () =>
+          reloaded
+            .locator('[data-testid="assembly-inline-field-description"]')
+            .evaluate((el) => el.innerHTML.trim()),
+        )
+        .toContain("<h2>About the site</h2>");
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "blockquote toggle wraps a heading, persists, and unwraps after reload (#9665)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const html = { current: "<h2>About the site</h2>" };
+      const puts = await installAssemblyRoutes(page, { html });
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      const frame = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const body = frame.locator('[data-testid="assembly-inline-field-description"]');
+      await expect(body).toBeVisible({ timeout: 20_000 });
+      await body.locator("h2").click();
+      const toolbar = page.locator('[data-testid="assembly-rich-toolbar"]');
+      await expect(toolbar).toBeVisible({ timeout: 10_000 });
+
+      const quote = page.locator('[data-testid="assembly-rich-blockquote"]');
+      await expect(quote).toHaveAttribute("aria-pressed", "false");
+      await quote.click();
+      await expect
+        .poll(async () =>
+          body.evaluate((el) => el.querySelector("blockquote h2")?.textContent ?? ""),
+        )
+        .toBe("About the site");
+      await expect(quote).toHaveAttribute("aria-pressed", "true");
+      expect(puts, "formatting without Save must not write").toEqual([]);
+
+      // C5 Live Proof (#9665): capture the passing surface with the
+      // block-format selector on H2 and the blockquote toggle pressed.
+      // Committed copy: docs/ai-generated/proofs/issue-9665-richtext-block-format.png
+      await page.screenshot({
+        path: "test-results/live-proof-9665-richtext-block-format.png",
+        fullPage: true,
+      });
+
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(/saved/i, {
+        timeout: 10_000,
+      });
+      expect(puts.some((bodyText) => bodyText.includes("<blockquote>"))).toBeTruthy();
+      expect(puts.some((bodyText) => bodyText.includes("<h2>"))).toBeTruthy();
+
+      // After reload the quote is still there; toggling off restores the
+      // bare heading in place.
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloadedFrame = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const reloadedBody = reloadedFrame.locator(
+        '[data-testid="assembly-inline-field-description"]',
+      );
+      await expect
+        .poll(async () =>
+          reloadedBody.evaluate((el) => el.querySelector("blockquote h2")?.textContent ?? ""),
+        )
+        .toBe("About the site");
+      await reloadedBody.locator("h2").click();
+      await expect(toolbar).toBeVisible({ timeout: 10_000 });
+      await quote.click();
+      await expect
+        .poll(async () =>
+          reloadedBody.evaluate((el) => el.querySelector("blockquote") === null),
+        )
+        .toBe(true);
+      await expect
+        .poll(async () => reloadedBody.evaluate((el) => el.innerHTML))
+        .toContain("<h2>About the site</h2>");
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "Unlink is enabled inside a link and removes it, keeping the text (#9665)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const linkedHtml = '<p>About <a href="https://example.com">the site</a></p>';
+      const html = { current: linkedHtml };
+      const puts = await installAssemblyRoutes(page, { html });
+      const { body } = await openToolbar(page);
+
+      const unlink = page.locator('[data-testid="assembly-rich-unlink"]');
+      await expect(unlink).toBeVisible();
+      // Unlink carries no pressed state (action button).
+      await expect(unlink).not.toHaveAttribute("aria-pressed", /./);
+
+      // Caret inside the anchor arms Unlink; clicking it drops the anchor
+      // but keeps the linked text in place.
+      await body.locator("a").click();
+      await expect(unlink).toBeEnabled();
+      await unlink.click();
+      await expect
+        .poll(async () => body.evaluate((el) => el.textContent?.trim() ?? ""))
+        .toBe("About the site");
+      await expect
+        .poll(async () => body.evaluate((el) => el.querySelector("a") === null))
+        .toBe(true);
+      expect(puts, "unlink without Save must not write").toEqual([]);
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(/saved/i, {
+        timeout: 10_000,
+      });
+      expect(puts.some((bodyText) => bodyText.includes("the site"))).toBeTruthy();
+      expect(puts.some((bodyText) => bodyText.includes('<a '))).toBe(false);
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
   test(
     "a delayed pick landing after Cancel fields is dropped, not applied (#9571)",
     { tag: ["@assembly-richtext-toolbar", "@explorer"] },

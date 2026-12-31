@@ -457,16 +457,21 @@ appears for that region:
 
 | Control | Effect |
 |---------|--------|
+| Paragraph / H2 / H3 / H4 | Switches the block at the cursor (or every block the selection spans) between a paragraph and a level-2, level-3, or level-4 heading; bare inline text is wrapped in the chosen block |
+| Blockquote | Toggles a blockquote around the current block; toggling again unwraps it, and the block keeps its paragraph/heading format inside the quote |
 | Bold, Italic, Underline | Toggle inline emphasis on the selection |
 | Bulleted list, Numbered list | Toggle list formatting |
 | Link | Applies the typed address; only `http`, `https`, `mailto`, or a site path is accepted — anything else shows **That link address cannot be used** |
 | Browse managed link | Opens the content picker; picking a managed page or asset links the current selection to it (with its dependent-id reference) without leaving the editor |
 | Insert image | Opens the content picker; picking a managed image inserts it at the cursor/selection with its alt text and dependent-id reference |
+| Unlink | Removes the link at the cursor/selection, keeping the linked text; enabled only while the cursor or selection is inside a link |
 | Clear formatting | Removes inline formatting from the selection |
 
-The toolbar is one Tab stop with arrow-key travel; toggle buttons report
-their pressed state, **Escape** returns focus to the edited region, and
-applying a link with an empty address moves focus to the address field.
+The toolbar is one Tab stop with arrow-key travel (the block-format
+selector travels with the buttons; open its dropdown with the keyboard or
+mouse to change the format); toggle buttons report their pressed state,
+**Escape** returns focus to the edited region, and applying a link with an
+empty address moves focus to the address field.
 Closing or canceling a browse picker restores focus and the text
 selection to the region; a picked item whose resolved address uses an
 unsafe scheme (`javascript:`, `data:`, …) is refused with a notice and

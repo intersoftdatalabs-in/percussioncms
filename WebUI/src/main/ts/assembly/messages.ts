@@ -142,6 +142,17 @@ export const ASSEMBLY_MSG = {
   RICH_IMAGE_BROWSE_TITLE: "perc.ui.assembly@Insert an image",
   RICH_BROWSE_FAILED: "perc.ui.assembly@That page or asset cannot be inserted here.",
   RICH_CLEAR: "perc.ui.assembly@Clear formatting",
+  /**
+   * Block-format parity (#9665): the Paragraph/H2–H4 selector aria label
+   * and Paragraph option, the blockquote toggle, and the Unlink action
+   * (enabled only inside a link). H2/H3/H4 option text stays literal,
+   * mirroring the TipTap style select. Full 21-locale segments ship in
+   * CmsUi.tmx.
+   */
+  RICH_BLOCK_FORMAT: "perc.ui.assembly@Block format",
+  RICH_BLOCK_PARAGRAPH: "perc.ui.assembly@Paragraph",
+  RICH_BLOCKQUOTE: "perc.ui.assembly@Blockquote",
+  RICH_UNLINK: "perc.ui.assembly@Unlink",
   COMPARE_TITLE: "perc.ui.assembly@Compare revisions",
   COMPARE_TAB_FIELDS: "perc.ui.assembly@Fields",
   COMPARE_TAB_SLOTS: "perc.ui.assembly@Slots",

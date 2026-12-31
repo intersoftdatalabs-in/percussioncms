@@ -19,16 +19,20 @@
  * Inline rich-text commands for the Active Assembly HTML overlay (spec 996,
  * R15 / #8118). The assembled HTML node stays a plain contenteditable; this
  * module applies small deterministic DOM transforms (bold, italic, underline,
- * bullet/numbered lists, links, clear formatting) and sanitizes the resulting
- * markup with the same unsafe-HTML contract as the React Content Editor
- * (script/style removed, inline event handlers removed, {@code javascript:}
- * URLs rejected). Numeric node-type constants are used instead of
- * {@code instanceof} so the helpers work in the preview-iframe realm.
+ * bullet/numbered lists, links, clear formatting, block formats) and
+ * sanitizes the resulting markup with the same unsafe-HTML contract as the
+ * React Content Editor (script/style removed, inline event handlers removed,
+ * {@code javascript:} URLs rejected). Numeric node-type constants are used
+ * instead of {@code instanceof} so the helpers work in the preview-iframe
+ * realm.
  */
 
 export type RichInlineTag = "STRONG" | "EM" | "U";
 
 export type RichListTag = "UL" | "OL";
+
+/** Block formats offered by the inline toolbar selector (#9665). */
+export type RichBlockTag = "P" | "H2" | "H3" | "H4";
 
 export interface RichInlineState {
   bold: boolean;
@@ -36,6 +40,12 @@ export interface RichInlineState {
   underline: boolean;
   bullet: boolean;
   numbered: boolean;
+  /** Current block format at the selection/caret (#9665). */
+  blockFormat: RichBlockTag;
+  /** Selection/caret sits inside a blockquote (#9665). */
+  blockquote: boolean;
+  /** Selection/caret is inside (or spans) a link; gates Unlink (#9665). */
+  linked: boolean;
 }
 
 const UNSAFE_ELEMENTS = new Set([
@@ -1032,14 +1042,499 @@ export function clearRichFormatting(target: HTMLElement): void {
   target.textContent = joinTextRuns(parts);
 }
 
-/** Pressed-state snapshot for toolbar buttons. Realm-safe tag checks. */
+/**
+ * Block containers whose inline run can be retagged as a paragraph/heading
+ * or wrapped in a blockquote (#9665). Wrappers (DIV/SECTION/BLOCKQUOTE with
+ * block children, LI, table parts) are never retagged themselves — their
+ * inner format blocks are the candidates instead.
+ */
+const BLOCK_TAGS = new Set<string>([
+  ...LIST_BLOCK_TAGS,
+  "UL",
+  "OL",
+  "TABLE",
+  "TR",
+  "TD",
+  "TH",
+]);
+
+/** Tags {@link setRichBlockFormat} may retag (never LI/table parts). */
+const FORMAT_BLOCK_TAGS = new Set([
+  "P",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "DIV",
+  "BLOCKQUOTE",
+  "SECTION",
+  "ARTICLE",
+  "HEADER",
+  "FOOTER",
+]);
+
+const ALLOWED_BLOCK_FORMATS = new Set<string>(["P", "H2", "H3", "H4"]);
+
+/** Host element for a selection endpoint (text node → its parent element). */
+function hostElementOf(node: Node | null): Element | null {
+  if (node == null) {
+    return null;
+  }
+  return node.nodeType === 3 ? node.parentElement : (node as Element);
+}
+
+/** Nearest block-level ancestor of an endpoint, inside the region. */
+function nearestBlockAncestor(
+  target: HTMLElement,
+  node: Node | null,
+): Element | null {
+  let el = hostElementOf(node);
+  while (el != null && el !== target) {
+    if (BLOCK_TAGS.has(el.tagName)) {
+      return el;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+/** True when the range meets the node; endpoint fallback where unsupported. */
+function rangeIntersectsNode(range: Range, node: Node): boolean {
+  const candidate = range as unknown as {
+    intersectsNode?: (next: Node) => boolean;
+  };
+  if (typeof candidate.intersectsNode === "function") {
+    try {
+      return candidate.intersectsNode(node);
+    } catch {
+      // Fall through to the endpoint check below.
+    }
+  }
+  const inside = (endpoint: Node | null): boolean =>
+    endpoint != null && (endpoint === node || node.contains(endpoint));
+  return inside(range.startContainer) || inside(range.endContainer);
+}
+
+/** True when the element carries block-level children (a wrapper). Tables
+ * count: a DIV holding a table must never retag around it (#9665 review). */
+function hasBlockChild(el: Element): boolean {
+  return [...el.children].some((child) => BLOCK_TAGS.has(child.tagName));
+}
+
+/**
+ * Format blocks a block-format/blockquote command may act on: every
+ * retaggable candidate the range intersects. Wrapper candidates carrying
+ * block children drop out, so a DIV/BLOCKQUOTE wrapper yields its inner
+ * paragraphs. With no selection the region follows the whole-region
+ * fallback of the inline commands: every retaggable block.
+ */
+function affectedFormatBlocks(
+  target: HTMLElement,
+  range: Range | null,
+): Element[] {
+  const candidates = [...target.querySelectorAll("*")].filter((el) =>
+    FORMAT_BLOCK_TAGS.has(el.tagName),
+  );
+  const picked = candidates.filter((el) => {
+    if (range != null && !rangeIntersectsNode(range, el)) {
+      return false;
+    }
+    if (el.tagName === "LI") {
+      return false;
+    }
+    if (hasBlockChild(el)) {
+      return false;
+    }
+    return true;
+  });
+  if (
+    range != null &&
+    picked.length === 0 &&
+    (range.startContainer === target || range.endContainer === target)
+  ) {
+    // The selection anchors at the region element itself (browsers collapse
+    // it there when a retag replaces the block that held the caret). No
+    // block owns the range, so follow the whole-region fallback. A caret in
+    // bare top-level text anchors at the TEXT node (its parent is the
+    // region) and must not take this path — it wraps its own phrasing run
+    // instead (#9665 review).
+    return affectedFormatBlocks(target, null);
+  }
+  return picked;
+}
+
+/** True for nodes that may sit inside a paragraph/heading/blockquote run. */
+function isPhrasingNode(node: Node): boolean {
+  if (node.nodeType === 3) {
+    return true;
+  }
+  if (node.nodeType !== 1) {
+    return false;
+  }
+  return !BLOCK_TAGS.has((node as Element).tagName);
+}
+
+/** Contiguous top-level phrasing runs, in document order. */
+function topLevelPhrasingRuns(target: HTMLElement): Node[][] {
+  const runs: Node[][] = [];
+  let currentRun: Node[] = [];
+  for (const child of [...target.childNodes]) {
+    if (isPhrasingNode(child)) {
+      currentRun.push(child);
+    } else {
+      if (currentRun.length > 0) {
+        runs.push(currentRun);
+        currentRun = [];
+      }
+    }
+  }
+  if (currentRun.length > 0) {
+    runs.push(currentRun);
+  }
+  return runs;
+}
+
+/** Wrap each recorded run in a fresh {@code tag} element (DOM moves only). */
+function wrapPhrasingRuns(
+  target: HTMLElement,
+  doc: Document,
+  tag: string,
+  runs: Node[][],
+): boolean {
+  if (runs.length === 0) {
+    return false;
+  }
+  for (const run of runs) {
+    const wrapper = doc.createElement(tag);
+    // Insert before moving the run: appendChild detaches each node from the
+    // region, so the first-run anchor must be consumed while it still sits
+    // there.
+    target.insertBefore(wrapper, run[0]);
+    for (const node of run) {
+      wrapper.appendChild(node);
+    }
+  }
+  return true;
+}
+
+/**
+ * Wrap the phrasing runs a block command also owes formatting (#9665 review
+ * round 2): with a range, every run the range intersects (a select-all over
+ * {@code before<p>middle</p>after} formats the bare runs as well as the
+ * block); without one, all runs — each wrapped in place, never merged
+ * across intervening blocks (which would reorder content).
+ */
+function wrapIntersectingPhrasingRuns(
+  target: HTMLElement,
+  doc: Document,
+  tag: string,
+  range: Range | null,
+  runs: Node[][],
+): boolean {
+  const picked =
+    range == null
+      ? runs
+      : runs.filter((run) => run.some((node) => rangeIntersectsNode(range, node)));
+  return wrapPhrasingRuns(target, doc, tag, picked);
+}
+
+/**
+ * Retag one format block in place by moving its children into a fresh
+ * element (attributes copied through {@code setAttribute}, so values are
+ * escaped by construction). A blockquote holding only phrasing content
+ * keeps its quote wrapper and gains the format block inside it. Returns
+ * whether the markup changed; the caller sanitizes the region afterwards.
+ */
+function retagBlock(doc: Document, el: Element, tag: RichBlockTag): Element | null {
+  const wanted = tag;
+  if (el.tagName === wanted) {
+    return null;
+  }
+  if (el.tagName === "BLOCKQUOTE") {
+    const inner = doc.createElement(wanted.toLowerCase());
+    while (el.firstChild != null) {
+      inner.appendChild(el.firstChild);
+    }
+    el.appendChild(inner);
+    return inner;
+  }
+  const replacement = doc.createElement(wanted.toLowerCase());
+  for (const attr of [...el.attributes]) {
+    replacement.setAttribute(attr.name, attr.value);
+  }
+  while (el.firstChild != null) {
+    replacement.appendChild(el.firstChild);
+  }
+  el.replaceWith(replacement);
+  return replacement;
+}
+
+/**
+ * Switch the block(s) touched by the selection/caret to {@code tag}
+ * (Paragraph/H2/H3/H4, #9665). A caret in bare top-level inline content
+ * wraps that inline run; with no selection every outermost format block in
+ * the region switches (mirroring the whole-region fallback of the inline
+ * commands). Blocks inside a blockquote keep the quote and reformat the
+ * inner block. List/table blocks are never retagged. Content moves through
+ * DOM APIs only and the region is sanitized in place (#9619). Returns
+ * whether anything changed.
+ */
+/** Selection endpoints recorded by node reference (Ranges mutate live). */
+interface SelectionPoints {
+  startNode: Node;
+  startOffset: number;
+  endNode: Node;
+  endOffset: number;
+}
+
+function recordSelectionPoints(range: Range | null): SelectionPoints | null {
+  if (range == null) {
+    return null;
+  }
+  return {
+    startNode: range.startContainer,
+    startOffset: range.startOffset,
+    endNode: range.endContainer,
+    endOffset: range.endOffset,
+  };
+}
+
+/**
+ * Re-apply recorded selection endpoints after a DOM move replaced the block
+ * that held them. Browsers collapse the live selection to the region
+ * element when {@code replaceWith} removes the caret's block, which would
+ * retarget the next command at the whole region; a cloned Range collapses
+ * with it (Ranges track DOM mutations), so raw node+offset pairs — the text
+ * nodes themselves are moved, not recreated — are replayed into a fresh
+ * Range instead (#9665 review).
+ */
+function restoreSnapshotSelection(
+  target: HTMLElement,
+  points: SelectionPoints | null,
+): void {
+  if (points == null) {
+    return;
+  }
+  const inside = (node: Node): boolean => node === target || target.contains(node);
+  if (!inside(points.startNode) || !inside(points.endNode)) {
+    return;
+  }
+  const doc = target.ownerDocument;
+  let selection: Selection | null = null;
+  try {
+    selection = doc.getSelection();
+  } catch {
+    return;
+  }
+  if (selection == null) {
+    return;
+  }
+  try {
+    const range = doc.createRange();
+    range.setStart(points.startNode, points.startOffset);
+    range.setEnd(points.endNode, points.endOffset);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  } catch {
+    // The live selection stays wherever the browser left it.
+  }
+}
+
+export function setRichBlockFormat(
+  target: HTMLElement,
+  tag: RichBlockTag,
+): boolean {
+  const doc = target.ownerDocument;
+  const range = captureRichSelection(target);
+  const points = recordSelectionPoints(range);
+  const blocks = affectedFormatBlocks(target, range);
+  const phrasingRuns = topLevelPhrasingRuns(target);
+  let changed = false;
+  for (const block of blocks) {
+    const held = retagBlock(doc, block, tag);
+    if (held != null) {
+      changed = true;
+      // Element-anchored endpoints (selectNodeContents) pointed at the
+      // replaced block itself: remap them onto its replacement, whose
+      // child list mirrors the original (#9665 review round 2).
+      if (points != null) {
+        if (points.startNode === block) {
+          points.startNode = held;
+        }
+        if (points.endNode === block) {
+          points.endNode = held;
+        }
+      }
+    }
+  }
+  // Bare phrasing runs the selection touches format alongside the blocks
+  // (select-all over mixed content, or a caret in bare top-level text). A
+  // list/table-only region has no runs and stays untouched.
+  changed =
+    wrapIntersectingPhrasingRuns(target, doc, tag.toLowerCase(), range, phrasingRuns) ||
+    changed;
+  if (!changed) {
+    return false;
+  }
+  sanitizeRichDom(target);
+  restoreSnapshotSelection(target, points);
+  return true;
+}
+
+/** Nearest blockquote wrapping (or being) a block, inside the region. */
+function quoteAncestorOf(target: HTMLElement, block: Element): Element | null {
+  let el: Element | null = block;
+  while (el != null && el !== target) {
+    if (el.tagName === "BLOCKQUOTE") {
+      return el;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+/**
+ * Toggle a blockquote around the block(s) touched by the selection/caret
+ * (#9665). When every affected block already sits in a blockquote, that
+ * quote unwraps (its blocks take its place); otherwise each unquoted block
+ * gains a blockquote wrapper, so a heading inside the quote keeps its
+ * format. With no selection the outermost format blocks form the set, and
+ * bare inline content wraps as one quoted run. DOM moves only, sanitized
+ * in place (#9619). Returns whether anything changed.
+ */
+export function toggleRichBlockquote(target: HTMLElement): boolean {
+  const doc = target.ownerDocument;
+  const range = captureRichSelection(target);
+  const points = recordSelectionPoints(range);
+  const blocks = affectedFormatBlocks(target, range);
+  const phrasingRuns = topLevelPhrasingRuns(target);
+  let changed = false;
+  if (blocks.length > 0) {
+    const quotes = blocks.map((block) => quoteAncestorOf(target, block));
+    if (quotes.every((quote) => quote != null)) {
+      for (const quote of new Set(quotes as Element[])) {
+        unwrapElement(quote);
+        changed = true;
+      }
+    } else {
+      for (const [index, block] of blocks.entries()) {
+        if (quotes[index] != null) {
+          continue;
+        }
+        const quote = doc.createElement("blockquote");
+        block.replaceWith(quote);
+        quote.appendChild(block);
+        changed = true;
+      }
+      // Bare runs the selection touches quote alongside the blocks
+      // (#9665 review round 2, same omission as the format command).
+      changed =
+        wrapIntersectingPhrasingRuns(target, doc, "blockquote", range, phrasingRuns) ||
+        changed;
+    }
+  } else {
+    changed = wrapIntersectingPhrasingRuns(target, doc, "blockquote", range, phrasingRuns);
+  }
+  if (!changed) {
+    return false;
+  }
+  sanitizeRichDom(target);
+  restoreSnapshotSelection(target, points);
+  return true;
+}
+
+/**
+ * Remove link(s) at the selection/caret (#9665): anchors the range
+ * intersects (a collapsed caret inside a link counts) unwrap in place,
+ * keeping their children and any inline formatting on the text. With no
+ * selection every anchor in the region unwraps, mirroring the whole-region
+ * fallback of {@link applyRichLink}. Returns false when there is no anchor
+ * to remove, leaving the markup untouched.
+ */
+export function removeRichLink(target: HTMLElement): boolean {
+  const range = captureRichSelection(target);
+  const anchors = [...target.querySelectorAll("a")].filter(
+    (anchor) => range == null || rangeIntersectsNode(range, anchor),
+  );
+  if (anchors.length === 0) {
+    return false;
+  }
+  for (const anchor of anchors) {
+    if (anchor.parentNode != null) {
+      unwrapElement(anchor);
+    }
+  }
+  sanitizeRichDom(target);
+  return true;
+}
+
+/**
+ * Pressed-state snapshot for toolbar buttons. Realm-safe tag checks.
+ * Block/link state follows the selection caret when one lives in the
+ * region (the state shown while editing); without a selection it falls
+ * back to the first format block / any quote / any anchor in the region.
+ */
 export function richInlineState(target: HTMLElement): RichInlineState {
   const has = (tag: string): boolean => target.querySelector(tag) != null;
+  const range = captureRichSelection(target);
+  let blockFormat: RichBlockTag = "P";
+  let blockquote = has("blockquote");
+  let linked = has("a");
+  if (range != null) {
+    const host = hostElementOf(range.startContainer);
+    linked =
+      target.querySelectorAll("a").length > 0 &&
+      [...target.querySelectorAll("a")].some((anchor) =>
+        rangeIntersectsNode(range, anchor),
+      );
+    blockquote =
+      host != null &&
+      (() => {
+        let el: Element | null = host;
+        while (el != null && el !== target) {
+          if (el.tagName === "BLOCKQUOTE") {
+            return true;
+          }
+          el = el.parentElement;
+        }
+        return false;
+      })();
+    const nearest = nearestBlockAncestor(target, range.startContainer);
+    if (nearest != null && ALLOWED_BLOCK_FORMATS.has(nearest.tagName)) {
+      blockFormat = nearest.tagName as RichBlockTag;
+    } else if (nearest == null && range.startContainer === target) {
+      // Caret anchored AT the region element (selection collapsed there by
+      // a retag): report whole-region signals, mirroring the no-selection
+      // fallback below — the ancestor walks above cannot see past the
+      // region anchor. A bare-text caret anchors at its text node instead
+      // and keeps the computed defaults (never whole-region, #9665 review).
+      blockquote = has("blockquote");
+      linked = has("a");
+      const first = affectedFormatBlocks(target, null)[0];
+      if (first != null && ALLOWED_BLOCK_FORMATS.has(first.tagName)) {
+        blockFormat = first.tagName as RichBlockTag;
+      }
+    } else {
+      // A heading outside the offered set (H1/H5/H6) or a non-format block
+      // reports the default Paragraph until the author picks a format.
+      blockFormat = "P";
+    }
+  } else {
+    const first = affectedFormatBlocks(target, null)[0];
+    if (first != null && ALLOWED_BLOCK_FORMATS.has(first.tagName)) {
+      blockFormat = first.tagName as RichBlockTag;
+    }
+  }
   return {
     bold: has("strong") || has("b"),
     italic: has("em") || has("i"),
     underline: has("u"),
     bullet: has("ul"),
     numbered: has("ol"),
+    blockFormat,
+    blockquote,
+    linked,
   };
 }
