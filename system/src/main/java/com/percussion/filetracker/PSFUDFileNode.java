@@ -17,6 +17,7 @@
 
 package com.percussion.filetracker;
 
+import com.percussion.cms.IPSConstants;
 import com.percussion.tools.PSCopyStream;
 import com.percussion.tools.PSHttpRequest;
 import java.io.ByteArrayInputStream;
@@ -35,6 +36,8 @@ import java.text.MessageFormat;
 import java.util.Date;
 import javax.xml.parsers.DocumentBuilder;
 import org.apache.commons.lang3.time.FastDateFormat;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -51,6 +54,8 @@ import org.xml.sax.SAXException;
  * @see IPSFUDNode for node states.
  */
 public class PSFUDFileNode extends PSFUDAbstractNode {
+  private static final Logger log = LogManager.getLogger(IPSConstants.ASSEMBLY_LOG);
+
   /**
    * Constructor takes the parent node and current element that is encapsulated by this class.
    * Validation of these parameters is handled by the base class.
@@ -203,7 +208,7 @@ public class PSFUDFileNode extends PSFUDAbstractNode {
         return Long.toString(m_LocalFile.length());
       } catch (NumberFormatException e) {
         // conversion fails, size is 0
-        e.printStackTrace();
+        log.warn("Failed to convert local file size for {}, reporting 0", m_LocalFile, e);
         return "0";
       }
     }
@@ -484,7 +489,7 @@ public class PSFUDFileNode extends PSFUDAbstractNode {
       m_ElementTimestamp.removeAttribute(PSFUDApplication.ATTRIB_LOCAL);
       return true;
     } catch (IOException e) {
-      e.printStackTrace();
+      log.warn("Failed to delete local file {}", m_LocalFile, e);
     }
     return false;
   }
