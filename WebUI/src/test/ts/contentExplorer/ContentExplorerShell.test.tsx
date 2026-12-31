@@ -5602,6 +5602,12 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("explorer-view-results-error")).toBeInTheDocument();
     });
+    // The retained page-2 rows cannot be paged under the selected page-1
+    // sort until Retry succeeds.
+    expect(
+      (screen.getByTestId("explorer-view-results-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
     // Retained rows are from page 2, but Retry must re-issue the failed
     // page-1 sorted request rather than offset 51 in the new order.
     fireEvent.click(screen.getByTestId("explorer-view-results-retry"));

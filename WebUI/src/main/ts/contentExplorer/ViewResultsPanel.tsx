@@ -258,6 +258,7 @@ export function ViewResultsPanel({
           startIndex={startIndex}
           results={shown}
           pageSize={activePageSize}
+          pagingDisabled={status.kind === "error"}
           onNextPage={onNextPage}
           onPreviousPage={onPreviousPage}
         />
@@ -279,6 +280,12 @@ function ViewResultsPager(props: {
   startIndex: number;
   results: ViewExecuteResult;
   pageSize: number;
+  /**
+   * True while an error is showing retained rows: paging stays disabled
+   * until Retry succeeds so a failed sort / page-size reset cannot be
+   * mixed with the retained page's offset (#9713).
+   */
+  pagingDisabled?: boolean;
   onNextPage?: () => void;
   onPreviousPage?: () => void;
 }): React.ReactElement | null {
@@ -300,6 +307,7 @@ function ViewResultsPager(props: {
         <button
           type="button"
           data-testid="explorer-view-results-previous"
+          disabled={props.pagingDisabled}
           onClick={() => props.onPreviousPage?.()}
         >
           {message(EXPLORER_MSG.VIEWS_PAGE_PREVIOUS)}
@@ -309,6 +317,7 @@ function ViewResultsPager(props: {
         <button
           type="button"
           data-testid="explorer-view-results-next"
+          disabled={props.pagingDisabled}
           onClick={() => props.onNextPage?.()}
         >
           {message(EXPLORER_MSG.VIEWS_PAGE_NEXT)}

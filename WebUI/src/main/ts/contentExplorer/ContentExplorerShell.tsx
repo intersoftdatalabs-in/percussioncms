@@ -3332,7 +3332,7 @@ function ContentExplorerShellInner({
 
   const handleViewPage = useCallback(
     (nextStart: number) => {
-      if (viewRun == null || !selectedViewKey || viewRun.kind === "loading") {
+      if (viewRun == null || !selectedViewKey || viewRun.kind !== "ready") {
         return;
       }
       void runSelectedView(

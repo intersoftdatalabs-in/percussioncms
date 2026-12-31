@@ -159,6 +159,45 @@ describe("ViewResultsPanel result sort + page-size controls (#9713)", () => {
     ).toBe(true);
   });
 
+  it("disables paging on an error that keeps retained rows", () => {
+    const onNextPage = vi.fn();
+    const { rerender } = render(
+      <ViewResultsPanel
+        status={{
+          kind: "error",
+          label: "All Content",
+          message: "boom",
+          startIndex: 1,
+          retained: { children: rowsOf(25), totalCount: 60, startIndex: 1 },
+        }}
+        pageSize={25}
+        onNextPage={onNextPage}
+      />,
+    );
+    expect(
+      (screen.getByTestId("explorer-view-results-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("explorer-view-results-next"));
+    expect(onNextPage).not.toHaveBeenCalled();
+    rerender(
+      <ViewResultsPanel
+        status={{
+          kind: "ready",
+          label: "All Content",
+          startIndex: 1,
+          results: { children: rowsOf(25), totalCount: 60, startIndex: 1 },
+        }}
+        pageSize={25}
+        onNextPage={onNextPage}
+      />,
+    );
+    expect(
+      (screen.getByTestId("explorer-view-results-next") as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+
   it("select all checks every visible view result and clears on toggle", () => {
     const onToggleSelectItem = vi.fn();
     const { rerender } = render(
