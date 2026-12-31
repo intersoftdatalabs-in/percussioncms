@@ -17,6 +17,7 @@
 
 package com.percussion.services.auth.impl;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -61,6 +62,28 @@ class PSSsoStateStoreDaoTest {
     assertThrows(
         IllegalStateException.class,
         () -> dao.insertAssertionIfAbsent("_assert-outage", 1_700_000_060_000L, 1_700_000_000_000L));
+  }
+
+  @Test
+  void logoutJtiConstraintViolationOnInsertReadsAsReplay() {
+    PSSsoStateStoreDao dao =
+        daoFailingTransactionWith(new DataIntegrityViolationException("duplicate key"));
+
+    assertEquals(
+        com.percussion.services.auth.sso.IPSSsoStateStore.LogoutJtiInsertOutcome.REPLAY,
+        dao.insertLogoutJtiIfAbsent("corp", "jti-race", 1_700_000_060_000L, 1_700_000_000_000L, 0));
+  }
+
+  @Test
+  void logoutJtiStoreOutagePropagatesInsteadOfReadingAsReplay() {
+    PSSsoStateStoreDao dao =
+        daoFailingTransactionWith(new IllegalStateException("database unavailable"));
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            dao.insertLogoutJtiIfAbsent(
+                "corp", "jti-outage", 1_700_000_060_000L, 1_700_000_000_000L, 0));
   }
 
   @Test

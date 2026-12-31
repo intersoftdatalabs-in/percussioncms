@@ -18,8 +18,8 @@ package com.percussion.services.auth.sso;
 
 /**
  * Transient inability to verify an OIDC Back-Channel Logout {@code logout_token} (#9192, parent
- * #8977 Track A): the provider JWKS (or its discovery document) could not be retrieved, or the
- * single-use replay cache is at capacity.
+ * #8977 Track A): the provider JWKS (or its discovery document) could not be retrieved, the
+ * single-use replay cache is at capacity, or the shared replay store (#9658) is unavailable.
  *
  * <p>Distinct from an invalid token: the servlet answers a retryable HTTP 5xx so the IdP
  * redelivers the same valid token instead of treating it as permanently rejected (and does not

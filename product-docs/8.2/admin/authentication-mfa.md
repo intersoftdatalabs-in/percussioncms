@@ -1038,7 +1038,7 @@ are created only when **Provision new users on first SSO sign-in (JIT)** is enab
 one CMS role maps. Break-glass local administrator sign-in remains governed by the provider's
 policy toggle.
 
-### HA / clustered SSO state (SAML replay records, pending logins, session registries and revocations)
+### HA / clustered SSO state (SAML replay records, pending logins, session registries, revocations, and single logout)
 
 In a multi-node (HA/clustered) deployment every node shares one CMS database, and short-lived SSO
 state is stored there so sign-in works without sticky sessions, replay protection survives
@@ -1068,6 +1068,26 @@ restarts, and a logout processed on one node is enforced on the others:
   verifier is a
   short-lived, single-use secret stored only in this table, never logged, and the table must be
   protected by the same database access controls as the CMS credential tables.
+- **Single-logout replay and correlation records** (`PSX_SSO_PENDING_LOGIN`, dedicated
+  single-logout kinds): the two short-lived records behind single logout are shared the same way,
+  so they hold on every node and survive restarts. (1) **OIDC back-channel logout-token replay
+  records**: when a node accepts an IdP-signed `logout_token`, it records the token's `jti` scoped
+  to its provider (as a SHA-256 hash of the provider + `jti` pair — the raw `jti` is never stored
+  as the key) until the token's full acceptance window (maximum token age plus clock skew) has
+  passed. A replay of the same `logout_token` is then rejected on every other node and after a
+  restart, not just on the node that first accepted it. At most 100,000 live records are retained;
+  when that bound is reached, new logout tokens fail closed with a retryable server error rather
+  than evicting a live record (evicting would reopen a replay window), so the IdP redelivers
+  later. If session invalidation then fails downstream, the receiving node releases the record so
+  the IdP's retry of the same token is accepted again after full revalidation. (2) **SAML pending
+  logout correlations**: when this SP sends a `LogoutRequest`, it records the request ID (as a
+  SHA-256 hash) bound to its provider for 10 minutes. The IdP's `LogoutResponse` can therefore
+  land on a different node than the one that sent the request and still correlate by
+  `InResponseTo`; consumption is strictly single-use, so a replayed response verifies on no node.
+  At most 10,000 live correlations are retained (oldest evicted first after expired rows are
+  pruned). A database outage makes back-channel logout-token processing fail retryably (the IdP
+  can redeliver) instead of silently succeeding on one node only; local sign-out still completes
+  when single logout cannot be started.
 - **SSO session registrations and revocation tombstones** (`PSX_SSO_SESSION_REGISTRATION`,
   `PSX_SSO_SESSION_REVOCATION`): when an OIDC or SAML sign-in completes, the node records a
   registration row (provider, SHA-256 hashes of the subject — OIDC `sub` / SAML NameID — and the
@@ -1094,14 +1114,17 @@ notification, or a SAML single-logout request is processed, the
 
 All four tables are created by the installer/upgrade schema steps (`allowSchemaChanges`) like the
 other `PSX_AUTH_*`/`PSX_MFA_*` tables, and the Admin Auth & MFA Readiness report's schema check
-covers them. If the shared store is unavailable, SAML sign-in fails closed — the assertion is
-rejected and no session is issued — and OIDC login start/callback fail closed with the standard
-sign-in error rather than falling back to weaker per-node state. Unit tests and single-node
-deployments without the store bean use an equivalent in-memory store with the same bounds and
-semantics; that fallback is JVM-local and loses pending logins, replay records, registrations, and
-tombstones on restart, so clustered production nodes must use the database-backed store. OIDC
-pending transactions, assertion replay protection, session registrations, and revocation tombstones
-are fully shared across nodes; an OIDC callback creates/captures its own HTTP session on whichever
+covers them (the single-logout records above reuse `PSX_SSO_PENDING_LOGIN` under dedicated kinds,
+so no additional table is required). If the shared store is unavailable, SAML sign-in fails closed
+— the assertion is rejected and no session is issued — and OIDC login start/callback fail closed
+with the standard sign-in error rather than falling back to weaker per-node state. Unit tests and
+single-node deployments without the store bean use an equivalent in-memory store with the same
+bounds and semantics; that fallback is JVM-local and loses pending logins, replay records,
+registrations, tombstones, logout-token replay records, and pending logout correlations on
+restart, so clustered production nodes must use the database-backed store. OIDC pending
+transactions, assertion replay protection, session registrations, revocation tombstones, and the
+single-logout replay/correlation records are fully shared across nodes; an OIDC callback
+creates/captures its own HTTP session on whichever
 node receives it (the normal servlet-container session management — sticky sessions or session
 replication — still governs subsequent requests to the authenticated session).
 
@@ -1164,7 +1187,8 @@ never affect another user's session. When the IdP answers an SP-initiated logout
 XML signature, or redirect binding with a signed query string): the server verifies the signature
 against a trusted IdP certificate (primary or staged), the Issuer, the Destination, and — when
 present — the `InResponseTo` correlation with the pending SP-initiated `LogoutRequest` it issued
-(single-use, 10-minute lifetime), then clears the local session and returns to sign-in. A verified
+(single-use, 10-minute lifetime, and shared across cluster nodes — see **HA / clustered SSO
+state** above), then clears the local session and returns to sign-in. A verified
 non-`Success` status is reported the same clean way; unsigned, tampered, or uncorrelated responses
 never keep the browser signed in. Local-only sign-out (password/passkey sessions, or
 providers without an SLO endpoint) behaves as before and shows the signed-out page.

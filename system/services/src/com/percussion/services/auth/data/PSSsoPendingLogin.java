@@ -30,6 +30,12 @@ import java.util.Date;
  * correlation token; OIDC rows carry {@code nonce} and the PKCE code verifier. Rows are
  * single-use (deleted on consume, match or not) and expire after the 10-minute login-state TTL.
  * Never expose {@code correlationHash}, {@code nonce}, or {@code codeVerifier} in {@code toString}.
+ *
+ * <p>Since #9658 this table also carries the two single-logout record kinds: {@link #KIND_OIDC_LOGOUT_JTI}
+ * (OIDC back-channel {@code logout_token} {@code jti} replay records, keyed by the SHA-256 of the
+ * provider + {@code jti} pair) and {@link #KIND_SAML_LOGOUT} (SAML SP-initiated pending {@code
+ * LogoutRequest} correlations, keyed by the SHA-256 of the request ID). Neither kind persists its
+ * raw token/ID as the state key.
  */
 @Entity
 @Table(name = "PSX_SSO_PENDING_LOGIN")
@@ -39,6 +45,12 @@ public class PSSsoPendingLogin implements Serializable {
 
   public static final String KIND_SAML = "SAML";
   public static final String KIND_OIDC = "OIDC";
+
+  /** OIDC back-channel logout-token {@code jti} replay records (#9658). */
+  public static final String KIND_OIDC_LOGOUT_JTI = "OIDC_LOGOUT_JTI";
+
+  /** SAML SP-initiated pending logout correlations (#9658). */
+  public static final String KIND_SAML_LOGOUT = "SAML_LOGOUT";
 
   @Id
   @Column(name = "STATE_KEY", nullable = false, length = 64)

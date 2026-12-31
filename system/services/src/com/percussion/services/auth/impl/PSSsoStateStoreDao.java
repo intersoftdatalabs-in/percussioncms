@@ -55,6 +55,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  * {@link IPSSsoStateStore#MAX_ASSERTION_REPLAY_ENTRIES} live rows a new assertion fails closed
  * instead of evicting an unexpired record (legacy #9363 semantics). Pending-login capacity evicts
  * the oldest row(s) of the same kind after pruning expired rows, matching the legacy servlet maps.
+ * Single-logout records (#9658) reuse the pending-login table under dedicated kinds ({@code
+ * OIDC_LOGOUT_JTI} replay rows keyed by the SHA-256 of provider + {@code jti}, {@code SAML_LOGOUT}
+ * pending correlations keyed by the SHA-256 of the request ID) with the same fail-closed replay
+ * bound and single-use consume semantics as their legacy in-JVM counterparts.
  *
  * <p>Failures propagate as {@link RuntimeException} so callers fail closed (no session is issued);
  * this store never silently falls back to weaker in-JVM state. Single-node/test deployments that
@@ -487,6 +491,151 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
   }
 
   @Override
+  public LogoutJtiInsertOutcome insertLogoutJtiIfAbsent(
+      String providerId, String jti, long expiryEpochMs, long nowMs, int maxEntries) {
+    String provider = StringUtils.trimToNull(providerId);
+    String tokenId = StringUtils.trimToNull(jti);
+    if (provider == null || tokenId == null) {
+      return LogoutJtiInsertOutcome.REPLAY;
+    }
+    requireReady();
+    String key = logoutJtiHash(provider, tokenId);
+    Date now = new Date(nowMs);
+    int bound = maxEntries > 0 ? maxEntries : MAX_LOGOUT_JTI_REPLAY_ENTRIES;
+    try {
+      LogoutJtiInsertOutcome outcome =
+          writeTransactionTemplate.execute(
+              status -> {
+                deleteExpiredPending(now);
+                Optional<PSSsoPendingLogin> existing = findPending(key);
+                if (existing.isPresent()) {
+                  // Any live row for this composite hash is a replay sighting; fail closed also
+                  // when the row somehow carries a different kind (hash-space collision guard).
+                  return LogoutJtiInsertOutcome.REPLAY;
+                }
+                Long count =
+                    entityManager
+                        .createQuery(
+                            "SELECT COUNT(p) FROM PSSsoPendingLogin p WHERE p.kind = :kind",
+                            Long.class)
+                        .setParameter("kind", PSSsoPendingLogin.KIND_OIDC_LOGOUT_JTI)
+                        .getSingleResult();
+                if (count != null && count >= bound) {
+                  // Fail closed: never evict an unexpired jti to admit a new token.
+                  return LogoutJtiInsertOutcome.AT_CAPACITY;
+                }
+                PSSsoPendingLogin row = new PSSsoPendingLogin();
+                row.setStateKey(key);
+                row.setKind(PSSsoPendingLogin.KIND_OIDC_LOGOUT_JTI);
+                row.setProviderId(provider);
+                row.setCreatedAt(now);
+                row.setExpiresAt(new Date(expiryEpochMs));
+                entityManager.persist(row);
+                entityManager.flush();
+                return LogoutJtiInsertOutcome.INSERTED;
+              });
+      return outcome == null ? LogoutJtiInsertOutcome.REPLAY : outcome;
+    } catch (RuntimeException e) {
+      if (!isConstraintViolation(e)) {
+        // Genuine store failure: propagate so the caller answers retryably (5xx), still
+        // fail-closed, instead of misclassifying every token as a replay.
+        throw e;
+      }
+      // Lost the primary-key race: another node recorded this jti first. Never log the jti.
+      log.debug("OIDC logout jti insert rejected for a recorded token id: {}", e.getMessage());
+      return LogoutJtiInsertOutcome.REPLAY;
+    }
+  }
+
+  @Override
+  public void releaseLogoutJti(String providerId, String jti) {
+    String provider = StringUtils.trimToNull(providerId);
+    String tokenId = StringUtils.trimToNull(jti);
+    if (provider == null || tokenId == null) {
+      return;
+    }
+    requireReady();
+    String key = logoutJtiHash(provider, tokenId);
+    writeTransactionTemplate.executeWithoutResult(
+        status ->
+            entityManager
+                .createQuery(
+                    "DELETE FROM PSSsoPendingLogin p WHERE p.stateKey = :key AND p.kind = :kind")
+                .setParameter("key", key)
+                .setParameter("kind", PSSsoPendingLogin.KIND_OIDC_LOGOUT_JTI)
+                .executeUpdate());
+  }
+
+  @Override
+  public int logoutJtiReplayCount() {
+    return pendingCount(PSSsoPendingLogin.KIND_OIDC_LOGOUT_JTI);
+  }
+
+  @Override
+  public void storePendingLogout(
+      String providerId, String requestId, long createdAtEpochMs, long expiryEpochMs) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      throw new IllegalArgumentException("pending logout providerId is required");
+    }
+    String trimmedRequestId = StringUtils.trimToNull(requestId);
+    if (trimmedRequestId == null) {
+      throw new IllegalArgumentException("pending logout requestId is required");
+    }
+    requireReady();
+    String key = IPSSsoStateStore.sha256Hex(trimmedRequestId);
+    Date created = new Date(createdAtEpochMs);
+    writeTransactionTemplate.executeWithoutResult(
+        status -> {
+          deleteExpiredPending(created);
+          evictOldestPending(PSSsoPendingLogin.KIND_SAML_LOGOUT, key, MAX_PENDING_LOGOUTS);
+          PSSsoPendingLogin row = new PSSsoPendingLogin();
+          row.setStateKey(key);
+          row.setKind(PSSsoPendingLogin.KIND_SAML_LOGOUT);
+          row.setProviderId(provider);
+          row.setCreatedAt(created);
+          row.setExpiresAt(new Date(expiryEpochMs));
+          entityManager.merge(row);
+          entityManager.flush();
+        });
+  }
+
+  @Override
+  public boolean consumePendingLogout(String providerId, String requestId, long nowMs) {
+    String trimmedRequestId = StringUtils.trimToNull(requestId);
+    if (trimmedRequestId == null) {
+      return false;
+    }
+    requireReady();
+    String key = IPSSsoStateStore.sha256Hex(trimmedRequestId);
+    Date now = new Date(nowMs);
+    Boolean consumed =
+        writeTransactionTemplate.execute(
+            status -> {
+              Optional<PSSsoPendingLogin> found = findPending(key);
+              if (found.isEmpty()
+                  || !PSSsoPendingLogin.KIND_SAML_LOGOUT.equals(found.get().getKind())) {
+                // No pending logout for this hash (a different kind owns the key: leave it be).
+                return false;
+              }
+              PSSsoPendingLogin row = found.get();
+              // Single-use: delete before validation so mismatch/expiry also burns the record.
+              entityManager.remove(row);
+              entityManager.flush();
+              if (row.getExpiresAt() == null || !row.getExpiresAt().after(now)) {
+                return false;
+              }
+              return providerEquals(row.getProviderId(), providerId);
+            });
+    return Boolean.TRUE.equals(consumed);
+  }
+
+  @Override
+  public int pendingLogoutCount() {
+    return pendingCount(PSSsoPendingLogin.KIND_SAML_LOGOUT);
+  }
+
+  @Override
   public int sessionRegistrationCount() {
     requireReady();
     Long count =
@@ -664,13 +813,18 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
 
   /** Evicts oldest rows of {@code kind} so storing one more stays within the pending bound. */
   private void evictOldestPending(String kind, String incomingStateKey) {
+    evictOldestPending(kind, incomingStateKey, MAX_PENDING_LOGINS);
+  }
+
+  /** Evicts oldest rows of {@code kind} so storing one more stays within {@code maxEntries}. */
+  private void evictOldestPending(String kind, String incomingStateKey, int maxEntries) {
     Long count =
         entityManager
             .createQuery(
                 "SELECT COUNT(p) FROM PSSsoPendingLogin p WHERE p.kind = :kind", Long.class)
             .setParameter("kind", kind)
             .getSingleResult();
-    long excess = (count == null ? 0L : count) - MAX_PENDING_LOGINS + 1L;
+    long excess = (count == null ? 0L : count) - maxEntries + 1L;
     if (excess <= 0) {
       return;
     }
@@ -704,6 +858,21 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
   private static String hashOrNull(String value) {
     String trimmed = StringUtils.trimToNull(value);
     return trimmed == null ? null : IPSSsoStateStore.sha256Hex(trimmed);
+  }
+
+  /**
+   * Composite replay key for one logout token: SHA-256 of provider and {@code jti} joined by NUL
+   * (mirrors the legacy in-service map key, hashed so neither value is retained raw). Must stay in
+   * lockstep with the in-memory store's identical helper.
+   */
+  private static String logoutJtiHash(String providerId, String jti) {
+    return IPSSsoStateStore.sha256Hex(providerId + "\u0000" + jti);
+  }
+
+  /** Provider comparison with the same trim-to-null normalization used when recording. */
+  private static boolean providerEquals(String storedProviderId, String presentedProviderId) {
+    String presented = StringUtils.trimToNull(presentedProviderId);
+    return presented != null && presented.equals(storedProviderId);
   }
 
   private void requireReady() {

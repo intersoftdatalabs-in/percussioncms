@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import com.percussion.rest.sso.SsoIdpCertificate;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoBackChannelLogoutUnavailableException;
 import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
 import com.percussion.services.auth.sso.PSSsoLogoutStart;
@@ -40,6 +41,7 @@ import com.percussion.services.auth.sso.PSSsoSamlLogoutIdentity;
 import com.percussion.services.auth.sso.PSSsoSamlLogoutResponse;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
 import com.percussion.services.auth.sso.SsoSamlTestSupport;
+import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.services.auth.sso.SsoSamlTestSupport.KeyMaterial;
 import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
@@ -1221,6 +1223,42 @@ class SsoSingleLogoutServiceTest {
   }
 
   @Test
+  void backChannelLogoutReplayRejectedAcrossInstancesSharingStateStore() throws Exception {
+    // #9658 acceptance 1: two service instances over one shared store model two cluster nodes
+    // (and a restart onto a fresh instance): a jti accepted on node A is a replay on node B.
+    RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
+    startMockOidcIdp(key);
+    saveBackChannelOidc("corp", true);
+    String token = signLogoutToken(key, validLogoutClaims("jti-cluster"));
+
+    IPSSsoStateStore sharedStore = new PSInMemorySsoStateStore();
+    SsoSingleLogoutService nodeA =
+        new SsoSingleLogoutService(
+            adaptor,
+            SsoSingleLogoutService.defaultHttpClient(),
+            Clock.systemUTC(),
+            SsoSingleLogoutService.DEFAULT_MAX_REPLAY_ENTRIES,
+            sharedStore);
+    SsoSingleLogoutService nodeB =
+        new SsoSingleLogoutService(
+            adaptor,
+            SsoSingleLogoutService.defaultHttpClient(),
+            Clock.systemUTC(),
+            SsoSingleLogoutService.DEFAULT_MAX_REPLAY_ENTRIES,
+            sharedStore);
+    nodeA.setJwksCache(new SsoOidcJwksCache(SsoOidcJwksCache.defaultFetcher()));
+    nodeB.setJwksCache(new SsoOidcJwksCache(SsoOidcJwksCache.defaultFetcher()));
+
+    assertTrue(nodeA.verifyOidcBackChannelLogout("corp", token).isPresent());
+    assertTrue(
+        nodeB.verifyOidcBackChannelLogout("corp", token).isEmpty(),
+        "jti accepted on node A must be rejected as a replay on node B");
+    // Release from node B (failed invalidation) lets node A accept the redelivery.
+    nodeB.releaseOidcBackChannelLogoutReplay("corp", token);
+    assertTrue(nodeA.verifyOidcBackChannelLogout("corp", token).isPresent());
+  }
+
+  @Test
   void backChannelLogoutRejectsExpiredExpWhenPresent() throws Exception {
     RSAKey key = new RSAKeyGenerator(2048).keyID("kid-1").generate();
     startMockOidcIdp(key);
@@ -1425,6 +1463,60 @@ class SsoSingleLogoutServiceTest {
     // Single-use correlation: replaying the same response must not verify again.
     assertTrue(
         service
+            .verifySamlLogoutResponse("corp", base64, null, "https://cms.example.com/Rhythmyx")
+            .isEmpty());
+  }
+
+  @Test
+  void verifySamlLogoutResponseCorrelatesAcrossInstancesSharingStateStore() throws Exception {
+    // #9658 acceptance 2: the LogoutRequest starts on node A, the signed LogoutResponse lands
+    // on node B (separate service instance over the same shared store) and still correlates;
+    // consumption is strictly single-use across both instances.
+    KeyMaterial idpKey = SsoSamlTestSupport.newKeyMaterial();
+    saveSamlWithIdpCertificate("corp", "https://idp.example.com/saml/slo", idpKey.certificatePem());
+
+    IPSSsoStateStore sharedStore = new PSInMemorySsoStateStore();
+    SsoSingleLogoutService nodeA =
+        new SsoSingleLogoutService(
+            adaptor,
+            SsoSingleLogoutService.defaultHttpClient(),
+            Clock.systemUTC(),
+            SsoSingleLogoutService.DEFAULT_MAX_REPLAY_ENTRIES,
+            sharedStore);
+    SsoSingleLogoutService nodeB =
+        new SsoSingleLogoutService(
+            adaptor,
+            SsoSingleLogoutService.defaultHttpClient(),
+            Clock.systemUTC(),
+            SsoSingleLogoutService.DEFAULT_MAX_REPLAY_ENTRIES,
+            sharedStore);
+
+    Optional<String> redirect =
+        nodeA.buildLogoutRedirect(
+            new PSSsoSessionIdentity("corp", "SAML", "alice@idp", "sess-9", null), POST_LOGOUT);
+    assertTrue(redirect.isPresent());
+    String requestId = pendingRequestIdFromRedirect(redirect.get());
+
+    String xml =
+        buildLogoutResponseXml(
+            "_logoutRespCluster", requestId, "urn:oasis:names:tc:SAML:2.0:status:Success");
+    String signed = signLogoutRequestXml(xml, "_logoutRespCluster", idpKey);
+    String base64 = Base64.getEncoder().encodeToString(signed.getBytes(StandardCharsets.UTF_8));
+
+    Optional<PSSsoSamlLogoutResponse> verified =
+        nodeB.verifySamlLogoutResponse(
+            "corp", base64, null, "https://cms.example.com/Rhythmyx");
+    assertTrue(verified.isPresent(), "LogoutResponse on node B must correlate to node A's request");
+    assertTrue(verified.get().correlated());
+    assertEquals(requestId, verified.get().inResponseTo());
+
+    // Single-use across nodes: replaying the same response verifies on neither instance.
+    assertTrue(
+        nodeB
+            .verifySamlLogoutResponse("corp", base64, null, "https://cms.example.com/Rhythmyx")
+            .isEmpty());
+    assertTrue(
+        nodeA
             .verifySamlLogoutResponse("corp", base64, null, "https://cms.example.com/Rhythmyx")
             .isEmpty());
   }

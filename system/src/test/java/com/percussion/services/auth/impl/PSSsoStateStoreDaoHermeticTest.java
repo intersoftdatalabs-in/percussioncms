@@ -39,12 +39,14 @@ import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.transaction.PlatformTransactionManager;
 
 /**
- * Hermetic H2 proof of the database-backed SSO state store (#9533/#9534): two DAO instances over
- * one database model two cluster nodes. An assertion recorded on node A is rejected as a replay
- * on node B and by a fresh DAO instance (restart), pending logins consume single-use across
+ * Hermetic H2 proof of the database-backed SSO state store (#9533/#9534/#9658): two DAO instances
+ * over one database model two cluster nodes. An assertion recorded on node A is rejected as a
+ * replay on node B and by a fresh DAO instance (restart), pending logins consume single-use across
  * instances, expired rows prune without touching live records, a session registration recorded
- * on A resolves its user on B, and a revocation tombstone written on B revokes an in-flight
- * sign-in checked on A (and by a fresh DAO after restart).
+ * on A resolves its user on B, a revocation tombstone written on B revokes an in-flight sign-in
+ * checked on A (and by a fresh DAO after restart), an OIDC logout-token {@code jti} recorded on A
+ * is a replay on B and after restart (and releases for redelivery), and a SAML pending logout
+ * recorded on A consumes exactly once on B.
  */
 public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSupport {
 
@@ -258,6 +260,88 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
     assertFalse(
         nodeA.isSessionRevoked(
             IPSSsoStateStore.SessionProtocol.SAML, "corp", "sub-1", "sid-1", started, recorded + 1));
+  }
+
+  @Test
+  public void logoutJtiAcceptedOnNodeAIsReplayOnNodeBAndAfterRestart() {
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    String jti = "jti-" + UUID.randomUUID();
+    long expiry = NOW + 60_000L;
+
+    assertEquals(
+        IPSSsoStateStore.LogoutJtiInsertOutcome.INSERTED,
+        nodeA.insertLogoutJtiIfAbsent("corp", jti, expiry, NOW, 0));
+    assertEquals(
+        IPSSsoStateStore.LogoutJtiInsertOutcome.REPLAY,
+        nodeB.insertLogoutJtiIfAbsent("corp", jti, expiry, NOW + 1, 0));
+    // "Restart": a brand-new DAO instance with no JVM state still rejects the replay.
+    assertEquals(
+        IPSSsoStateStore.LogoutJtiInsertOutcome.REPLAY,
+        newNode().insertLogoutJtiIfAbsent("corp", jti, expiry, NOW + 2, 0));
+    // Provider-scoped: the same jti from another provider is a first sighting.
+    assertEquals(
+        IPSSsoStateStore.LogoutJtiInsertOutcome.INSERTED,
+        nodeB.insertLogoutJtiIfAbsent("other", jti, expiry, NOW + 1, 0));
+
+    // Release (failed downstream invalidation) from any node lets the token redeliver.
+    nodeB.releaseLogoutJti("corp", jti);
+    assertEquals(
+        IPSSsoStateStore.LogoutJtiInsertOutcome.INSERTED,
+        nodeA.insertLogoutJtiIfAbsent("corp", jti, expiry, NOW + 3, 0));
+  }
+
+  @Test
+  public void logoutJtiExpiryPrunesAndCapacityFailsClosedWithoutEvicting() {
+    PSSsoStateStoreDao dao = newNode();
+    // The hermetic database is shared across this class: clear every kind first so the
+    // capacity bound below is deterministic regardless of test order.
+    dao.pruneExpired(NOW + 3_650L * 24L * 60L * 60L * 1000L);
+    String jti1 = "jti-cap-" + UUID.randomUUID();
+    String jti2 = "jti-cap2-" + UUID.randomUUID();
+    long expiry = NOW + 60_000L;
+
+    assertEquals(
+        IPSSsoStateStore.LogoutJtiInsertOutcome.INSERTED,
+        dao.insertLogoutJtiIfAbsent("corp", jti1, NOW + 1_000L, NOW, 1));
+    assertEquals(
+        IPSSsoStateStore.LogoutJtiInsertOutcome.AT_CAPACITY,
+        dao.insertLogoutJtiIfAbsent("corp", jti2, expiry, NOW, 1));
+    // The live record is retained at capacity, never evicted to admit the new token.
+    assertEquals(
+        IPSSsoStateStore.LogoutJtiInsertOutcome.REPLAY,
+        dao.insertLogoutJtiIfAbsent("corp", jti1, expiry, NOW + 1, 1));
+
+    // After expiry the record prunes on insert and the bound frees up.
+    assertEquals(
+        IPSSsoStateStore.LogoutJtiInsertOutcome.INSERTED,
+        dao.insertLogoutJtiIfAbsent("corp", jti2, expiry, NOW + 2_000L, 1));
+    // pruneExpired removes the short-lived logout rows too.
+    dao.pruneExpired(NOW + 2_000L);
+    assertEquals(1, dao.logoutJtiReplayCount());
+  }
+
+  @Test
+  public void pendingLogoutOnNodeAConsumesOnceOnNodeBAndBurnsOnMismatch() {
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    String requestId = "_logoutReq-" + UUID.randomUUID().toString().replace("-", "");
+
+    nodeA.storePendingLogout("corp", requestId, NOW, NOW + 60_000L);
+    assertTrue(nodeB.pendingLogoutCount() >= 1);
+    // Wrong provider on B: rejected and burned (single-use semantics).
+    assertFalse(nodeB.consumePendingLogout("other", requestId, NOW + 1_000L));
+    assertFalse(nodeA.consumePendingLogout("corp", requestId, NOW + 1_000L));
+
+    // Happy path across nodes: store on A, consume on B, second consume finds nothing.
+    nodeA.storePendingLogout("corp", requestId, NOW, NOW + 60_000L);
+    assertTrue(nodeB.consumePendingLogout("corp", requestId, NOW + 1_000L));
+    assertFalse(nodeA.consumePendingLogout("corp", requestId, NOW + 1_000L));
+    assertFalse(nodeB.consumePendingLogout("corp", "_neverIssuedReq", NOW + 1_000L));
+
+    // Expired correlation is rejected (and burned).
+    nodeA.storePendingLogout("corp", requestId, NOW, NOW + 1_000L);
+    assertFalse(nodeB.consumePendingLogout("corp", requestId, NOW + 2_000L));
   }
 
   @Test
