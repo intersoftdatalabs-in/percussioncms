@@ -117,6 +117,10 @@
  * persists through changeTemplate with fields/overrides/preview
  * refresh (route-mocked catalog, fields, layout XML, and PUT).</p>
  *
+ * <p>#9664 adds the Assembly Compare one-click draft-vs-published preset
+ * with Draft/Published badges on the revision selects and pane headers,
+ * plus the inline never-published / single-revision disable reasons.</p>
+ *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/assembly-editor-modes.spec.js}
  * from {@code modules/perc-qa-automation/frontend}.</p>
@@ -1726,6 +1730,190 @@ test.describe("assembly host editor modes and unified session", () => {
 
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="assembly-host"]',
+      });
+      assertQuietConsole(consoleErrors);
+    },
+  );
+
+  test(
+    "assembly compare one-click draft vs. published preset badges revisions and explains disabled states (#9664)",
+    { tag: ["@assembly-editor-modes", "@assembly-compare"] },
+    async ({ page }) => {
+      const consoleErrors = watchConsole(page);
+      await installAssemblyRoutes(page);
+      const liveRevision = {
+        revId: 1,
+        lastModifiedDate: "2026-12-01T00:00:00Z",
+        lastModifier: "Admin",
+        status: "Live",
+      };
+      const draftRevision = {
+        revId: 3,
+        lastModifiedDate: "2026-12-03T00:00:00Z",
+        lastModifier: "Admin",
+        status: "Draft",
+      };
+      const middleRevision = {
+        revId: 2,
+        lastModifiedDate: "2026-12-02T00:00:00Z",
+        lastModifier: "Admin",
+        status: "Draft",
+      };
+      const revisionPayload = (publishedRevision, revisions, currentRevision) => ({
+        restorable: true,
+        currentRevision,
+        publishedRevision,
+        revisions,
+        comments: [],
+      });
+      let revisionBody = revisionPayload(
+        1,
+        [liveRevision, middleRevision, draftRevision],
+        3,
+      );
+      // Registered after installAssemblyRoutes so these handlers win
+      // (Playwright matches routes last-registered first).
+      await page.route("**/itemmanagement/item/revisions/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(revisionBody),
+        });
+      });
+      await page.route("**/assembly/revision-compare**", async (route) => {
+        const u = new URL(route.request().url());
+        const rev1 = Number(u.searchParams.get("rev1"));
+        const rev2 = Number(u.searchParams.get("rev2"));
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            contentId: 42,
+            templateId: 7,
+            rev1,
+            rev2,
+            leftPreviewUrl: `/assembler/render?sys_contentid=42&sys_template=7&sys_revision=${rev1}`,
+            rightPreviewUrl: `/assembler/render?sys_contentid=42&sys_template=7&sys_revision=${rev2}`,
+            fields: [
+              {
+                name: "sys_title",
+                label: "Title",
+                leftValue: `Home r${rev1}`,
+                rightValue: `Home r${rev2}`,
+                changed: true,
+              },
+            ],
+            slots: [
+              {
+                slotId: 5,
+                name: "main",
+                label: "Main",
+                changed: false,
+                leftItems: [],
+                rightItems: [],
+                added: [],
+                removed: [],
+                moved: [],
+                retemplated: [],
+              },
+            ],
+          }),
+        });
+      });
+
+      await page.goto(
+        assemblySpaUrl(BASE_URL, "contentId=42&templateId=7&mode=compare"),
+      );
+      await expect(page.locator('[data-testid="assembly-compare"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(
+        page.locator('[data-testid="assembly-compare-fields"]'),
+      ).toBeVisible({ timeout: 15_000 });
+      // Default pair is draft 2 -> draft 3; the preset picks published 1 (left)
+      // vs. draft 3 (right).
+      await expect(
+        page.locator('[data-testid="assembly-compare-preset-draft-published"]'),
+      ).toBeEnabled();
+      await expect(
+        page.locator('[data-testid="assembly-compare-preset-reason"]'),
+      ).toHaveCount(0);
+      await page
+        .locator('[data-testid="assembly-compare-preset-draft-published"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-compare-rev1"]'),
+      ).toHaveValue("1");
+      await expect(
+        page.locator('[data-testid="assembly-compare-rev2"]'),
+      ).toHaveValue("3");
+      await expect(
+        page.locator('[data-testid="assembly-compare-rev1-badge-published"]'),
+      ).toHaveText("Published");
+      await expect(
+        page.locator('[data-testid="assembly-compare-rev1-badge-draft"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-compare-rev2-badge-draft"]'),
+      ).toHaveText("Draft");
+      await expect(
+        page.locator('[data-testid="assembly-compare-rev2-badge-published"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-compare-field-rev1-badge-published"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="assembly-compare-field-rev2-badge-draft"]'),
+      ).toBeVisible();
+      await page.locator('[data-testid="assembly-compare-tab-slots"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-compare-slot-5-rev1-badge-published"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="assembly-compare-slot-5-rev2-badge-draft"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="assembly-compare-tab-rendered"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="assembly-compare-frame-rev1-badge-published"]'),
+      ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="assembly-compare-frame-rev2-badge-draft"]'),
+      ).toBeVisible();
+
+      // Never published: disabled with an inline reason and no Published badge.
+      revisionBody = revisionPayload(
+        0,
+        [liveRevision, middleRevision, draftRevision],
+        3,
+      );
+      await page.reload();
+      await expect(
+        page.locator('[data-testid="assembly-compare-preset-reason"]'),
+      ).toContainText(/never been published/i, { timeout: 15_000 });
+      await expect(
+        page.locator('[data-testid="assembly-compare-preset-draft-published"]'),
+      ).toBeDisabled();
+      await expect(
+        page.locator('[data-testid="assembly-compare-rev1-badge-published"]'),
+      ).toHaveCount(0);
+      await expect(
+        page.locator('[data-testid="assembly-compare-rev2-badge-draft"]'),
+      ).toBeVisible();
+
+      // Single revision: disabled with the two-revision explanation.
+      revisionBody = revisionPayload(1, [liveRevision], 1);
+      await page.reload();
+      await expect(
+        page.locator('[data-testid="assembly-compare-preset-reason"]'),
+      ).toContainText(/fewer than two revisions/i, { timeout: 15_000 });
+      await expect(
+        page.locator('[data-testid="assembly-compare-preset-draft-published"]'),
+      ).toBeDisabled();
+
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="assembly-compare"]',
       });
       assertQuietConsole(consoleErrors);
     },

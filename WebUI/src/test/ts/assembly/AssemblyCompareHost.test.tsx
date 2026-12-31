@@ -22,7 +22,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AssemblyCompareHost,
   defaultRevisionPair,
+  draftPublishedPreset,
+  publishedRevisionId,
   resolveComparePreviewHref,
+  revisionBadges,
   revisionIds,
 } from "../../../main/ts/assembly/AssemblyCompareHost";
 import type { AssemblyRevisionCompare } from "../../../main/ts/api/contentExplorer/assemblyCompareApi";
@@ -42,10 +45,12 @@ const TEMPLATES: MenuAction[] = [
 function summary(
   revisions: number[],
   current: number = revisions[revisions.length - 1] ?? 0,
+  published: number = 0,
 ): ItemRevisionsSummary {
   return {
     restorable: true,
     currentRevision: current,
+    publishedRevision: published,
     revisions: revisions.map((revId) => ({
       revId,
       lastModifiedDate: "2026-12-01T00:00:00Z",
@@ -304,6 +309,160 @@ describe("AssemblyCompareHost", () => {
       expect(loadCompare).toHaveBeenCalledWith(42, 7, 2, 1);
     });
   });
+
+  it("one-click preset compares published (left) vs. draft (right) and badges the panes", async () => {
+    const loadCompare = vi.fn((id, template, rev1, rev2) =>
+      Promise.resolve(comparePayload(rev1, rev2)),
+    );
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2, 3], 3, 2)),
+      loadCompare,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-fields")).toBeTruthy();
+    });
+    const preset = screen.getByTestId(
+      "assembly-compare-preset-draft-published",
+    ) as HTMLButtonElement;
+    expect(preset.disabled).toBe(false);
+    expect(screen.queryByTestId("assembly-compare-preset-reason")).toBeNull();
+    // Move off the preset pair first so the click proves the preset sets both.
+    fireEvent.change(screen.getByTestId("assembly-compare-rev1"), {
+      target: { value: "1" },
+    });
+    await waitFor(() => {
+      expect(loadCompare).toHaveBeenLastCalledWith(42, 7, 1, 3);
+    });
+    fireEvent.click(preset);
+    await waitFor(() => {
+      expect(loadCompare).toHaveBeenLastCalledWith(42, 7, 2, 3);
+    });
+    expect(
+      screen.getByTestId("assembly-compare-rev1-badge-published"),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("assembly-compare-rev1-badge-draft")).toBeNull();
+    expect(screen.getByTestId("assembly-compare-rev2-badge-draft")).toBeTruthy();
+    expect(screen.queryByTestId("assembly-compare-rev2-badge-published")).toBeNull();
+    expect(
+      screen.getByTestId("assembly-compare-field-rev1-badge-published"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-compare-field-rev2-badge-draft"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByTestId("assembly-compare-tab-slots"));
+    expect(
+      screen.getByTestId("assembly-compare-slot-5-rev1-badge-published"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-compare-slot-5-rev2-badge-draft"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByTestId("assembly-compare-tab-rendered"));
+    expect(
+      screen.getByTestId("assembly-compare-frame-rev1-badge-published"),
+    ).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-compare-frame-rev2-badge-draft"),
+    ).toBeTruthy();
+  });
+
+  it("disables the preset with an inline reason when the item was never published", async () => {
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2], 2, 0)),
+      loadCompare: vi.fn((id, template, rev1, rev2) =>
+        Promise.resolve(comparePayload(rev1, rev2)),
+      ),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-preset-reason")).toBeTruthy();
+    });
+    const preset = screen.getByTestId(
+      "assembly-compare-preset-draft-published",
+    ) as HTMLButtonElement;
+    expect(preset.disabled).toBe(true);
+    expect(preset.getAttribute("aria-describedby")).toBe(
+      "assembly-compare-preset-reason",
+    );
+    expect(
+      screen.getByTestId("assembly-compare-preset-reason").textContent,
+    ).toMatch(/never been published/i);
+    expect(screen.queryByTestId("assembly-compare-rev1-badge-published")).toBeNull();
+    expect(screen.queryByTestId("assembly-compare-rev2-badge-published")).toBeNull();
+    expect(screen.getByTestId("assembly-compare-rev2-badge-draft")).toBeTruthy();
+  });
+
+  it("disables the preset with an inline reason when only one revision exists", async () => {
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1], 1, 1)),
+      loadCompare: vi.fn(),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-preset-reason")).toBeTruthy();
+    });
+    const preset = screen.getByTestId(
+      "assembly-compare-preset-draft-published",
+    ) as HTMLButtonElement;
+    expect(preset.disabled).toBe(true);
+    expect(
+      screen.getByTestId("assembly-compare-preset-reason").textContent,
+    ).toMatch(/fewer than two revisions/i);
+  });
+
+  it("disables the preset when draft and published are the same revision and badges both", async () => {
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2], 2, 2)),
+      loadCompare: vi.fn((id, template, rev1, rev2) =>
+        Promise.resolve(comparePayload(rev1, rev2)),
+      ),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-fields")).toBeTruthy();
+    });
+    const preset = screen.getByTestId(
+      "assembly-compare-preset-draft-published",
+    ) as HTMLButtonElement;
+    expect(preset.disabled).toBe(true);
+    expect(
+      screen.getByTestId("assembly-compare-preset-reason").textContent,
+    ).toMatch(/same revision/i);
+    expect(screen.getByTestId("assembly-compare-rev2-badge-draft")).toBeTruthy();
+    expect(
+      screen.getByTestId("assembly-compare-rev2-badge-published"),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("assembly-compare-rev1-badge-draft")).toBeNull();
+    expect(
+      screen.queryByTestId("assembly-compare-rev1-badge-published"),
+    ).toBeNull();
+  });
+
+  it("disables the preset when the published revision is not in the revision history", async () => {
+    renderHost("?contentId=42&mode=compare", {
+      loadTemplates: vi.fn().mockResolvedValue(TEMPLATES),
+      loadRevisions: vi.fn().mockResolvedValue(summary([1, 2], 2, 9)),
+      loadCompare: vi.fn((id, template, rev1, rev2) =>
+        Promise.resolve(comparePayload(rev1, rev2)),
+      ),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-compare-preset-reason")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId(
+        "assembly-compare-preset-draft-published",
+      ) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      screen.getByTestId("assembly-compare-preset-reason").textContent,
+    ).toMatch(/revision history/i);
+  });
 });
 
 describe("compare revision helpers", () => {
@@ -333,6 +492,42 @@ describe("compare revision helpers", () => {
     expect(defaultRevisionPair(summary([1, 2, 3], 2), null, null)).toEqual({
       rev1: 1,
       rev2: 2,
+    });
+  });
+
+  it("resolves the published revision and draft/published badges", () => {
+    const s = summary([1, 2, 3], 3, 2);
+    expect(publishedRevisionId(s)).toBe(2);
+    expect(publishedRevisionId(summary([1, 2], 2, 0))).toBeNull();
+    expect(publishedRevisionId(summary([1, 2], 2, 9))).toBeNull();
+    expect(revisionBadges(s, 2)).toEqual({ draft: false, published: true });
+    expect(revisionBadges(s, 3)).toEqual({ draft: true, published: false });
+    expect(revisionBadges(s, 1)).toEqual({ draft: false, published: false });
+    expect(revisionBadges(null, 2)).toEqual({ draft: false, published: false });
+  });
+
+  it("builds the draft-vs-published preset or an inline reason", () => {
+    expect(draftPublishedPreset(summary([1, 2, 3], 3, 2))).toEqual({
+      enabled: true,
+      rev1: 2,
+      rev2: 3,
+      reasonKey: null,
+    });
+    expect(draftPublishedPreset(summary([1], 1, 1)).enabled).toBe(false);
+    expect(draftPublishedPreset(summary([1, 2], 2, 0)).reasonKey).toMatch(
+      /never been published/i,
+    );
+    expect(draftPublishedPreset(summary([1, 2], 2, 2)).reasonKey).toMatch(
+      /same revision/i,
+    );
+    expect(draftPublishedPreset(summary([1, 2], 2, 9)).reasonKey).toMatch(
+      /revision history/i,
+    );
+    expect(draftPublishedPreset(null)).toEqual({
+      enabled: false,
+      rev1: null,
+      rev2: null,
+      reasonKey: null,
     });
   });
 

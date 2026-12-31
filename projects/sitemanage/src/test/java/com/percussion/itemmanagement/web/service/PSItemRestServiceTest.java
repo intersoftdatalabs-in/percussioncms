@@ -147,8 +147,37 @@ class PSItemRestServiceTest {
       assertEquals("Draft", revision.getStatus());
       assertEquals("admin", revision.getLastModifier());
       assertEquals(1, result.getCurrentRevision());
+      assertEquals(0, result.getPublishedRevision(), "never published reports no public revision");
       assertTrue(result.getComments().isEmpty());
     }
+  }
+
+  @Test
+  void getRevisionsReportsTheDistinctPublishedRevision() throws Exception {
+    IPSGuid guid = guid(ITEM_ID);
+    PSComponentSummary summary = summaryMock(42, 301, 42, 3, "admin", "");
+    when(summary.getPublicRevision()).thenReturn(2);
+    when(idMapper.getGuid(ITEM_ID)).thenReturn(guid);
+    when(workflowHelper.getComponentSummary(ITEM_ID)).thenReturn(summary);
+    when(workflowHelper.isPage(ITEM_ID)).thenReturn(true);
+    when(systemService.getContentAssignmentTypes(anyList()))
+        .thenReturn(List.of(PSAssignmentTypeEnum.ASSIGNEE));
+    when(folderHelper.getParentFolderId(guid)).thenReturn(guid);
+    when(folderHelper.getFolderAccessLevel(ITEM_ID)).thenReturn(PSFolderPermission.Access.WRITE);
+
+    Date first = new Date(1_700_000_000_000L);
+    Date live = new Date(1_700_000_060_000L);
+    Date draft = new Date(1_700_000_120_000L);
+    PSContentStatusHistory published = history(101L, 2, "Live", "Approve", live, "admin", "");
+    PSContentStatusHistory working =
+        history(102L, 3, "Draft", "CheckOut", draft, "admin", "");
+    when(systemService.findContentStatusHistory(guid))
+        .thenReturn(List.of(published, working));
+
+    PSRevisionsSummary result = service.getRevisions(ITEM_ID);
+
+    assertEquals(3, result.getCurrentRevision());
+    assertEquals(2, result.getPublishedRevision());
   }
 
   @Test

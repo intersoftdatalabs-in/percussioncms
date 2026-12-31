@@ -116,6 +116,24 @@ describe("itemRevisionsApi", () => {
     ).toBe(3);
   });
 
+  it("parses the published revision and defaults it to zero", () => {
+    const published = unwrapRevisionsSummary({
+      RevisionsSummary: {
+        restorable: true,
+        currentRevision: 3,
+        publishedRevision: 2,
+        revisions: [
+          { revId: 2, lastModifiedDate: "d", lastModifier: "u", status: "Live" },
+          { revId: 3, lastModifiedDate: "d", lastModifier: "u", status: "Draft" },
+        ],
+        comments: [],
+      },
+    });
+    expect(published.publishedRevision).toBe(2);
+    expect(unwrapRevisionsSummary({ restorable: false }).publishedRevision).toBe(0);
+    expect(unwrapRevisionsSummary(null).publishedRevision).toBe(0);
+  });
+
   it("fetchItemRevisions GETs the revisions path", async () => {
     vi.spyOn(global, "fetch").mockResolvedValueOnce(
       new Response(

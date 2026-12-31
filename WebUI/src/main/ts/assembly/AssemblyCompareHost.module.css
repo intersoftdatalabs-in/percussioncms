@@ -268,3 +268,51 @@
   color: #b6c9d8;
   padding: 20px;
 }
+
+.button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.paneHeader {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.badge {
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.badgeDraft {
+  background: #334155;
+  color: #e2e8f0;
+  border: 1px solid #64748b;
+}
+
+.badgePublished {
+  background: #14532d;
+  color: #dcfce7;
+  border: 1px solid #22c55e;
+}
+
+.presetReason {
+  font-size: 0.78rem;
+  color: #f8d38a;
+}
