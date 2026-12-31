@@ -1554,6 +1554,70 @@ public class PSExplorerMessagesTmxParityTest {
   }
 
   /**
+   * Semantic copy-edits for issue #8487 (Erlang re-review BLOCK on PR #9671, Codex [P2]s):
+   * the bulk force-check-in ar/he cells used payment senses (ar عملية الدفع, he התשלום) for
+   * "lose their checkout" instead of the checkout stems of the adjacent single-item key
+   * (ar سحبهم, he הצ'ק-אאוט שלהם); the Hebrew bulk take-down dialog cells used download
+   * senses (הורד / להורדה / תוריד) for the unpublish operation instead of the remove/unpublish
+   * stems of sibling keys (הסר / הוסר / ביטול פרסום). Bounded same-family audit added the
+   * remaining he take-down download-stem cells, the cash-register/exit-sense checkout-owner
+   * cells (he קופה, ar الخروج), the log-out-sense ar "Checked out to {user}" cell, and the
+   * log-in-sense ar optional-comment cell (its perc.ui.editor twin shares the cache key and
+   * is aligned in the TMX). TMX and cache updated together.
+   */
+  private static final Map<String, Map<String, String>> SEMANTIC_COPY_EDIT_8487_ROUND8 =
+      Map.ofEntries(
+          Map.entry("Cannot take down {name}: checked out to {user}", Map.ofEntries(Map.entry("he", "לא ניתן להסיר את {name}: יצא ל-{user}"))),
+          Map.entry("Checked out to {user}", Map.ofEntries(Map.entry("ar", "تم السحب إلى {user}"))),
+          Map.entry("Force check-in {count} selected items? Other users will lose their checkout. Folders in the selection are not force checked in.", Map.ofEntries(Map.entry("ar", "فرض إيداع {count} من العناصر المحددة؟ سيفقد المستخدمون الآخرون سحبهم. لا يتم فرض إيداع المجلدات الموجودة في التحديد."), Map.entry("he", "לאלץ צ'ק-אין {count} פריטים נבחרים? משתמשים אחרים יאבדו את הצ'ק-אאוט שלהם. תיקיות בבחירה אינן עוברות צ'ק-אין בכוח."))),
+          Map.entry("Items to take down:", Map.ofEntries(Map.entry("he", "פריטים לביטול פרסום:"))),
+          Map.entry("Loading checkout owner", Map.ofEntries(Map.entry("ar", "جارٍ تحميل مالك السحب"), Map.entry("he", "בעל הצ'ק-אאוט טוען"))),
+          Map.entry("Nothing in the selection can be taken down. Folders are not taken down.", Map.ofEntries(Map.entry("he", "לא ניתן להסיר שום דבר במבחר. לא מסירים תיקיות."))),
+          Map.entry("Optional comment stored with this check-in. Leave blank to check in without a comment.", Map.ofEntries(Map.entry("ar", "تعليق اختياري مخزن مع تسجيل الوصول هذا. اتركه فارغا لتسجيل الوصول دون تعليق."))),
+          Map.entry("Take down cancelled — nothing was taken down.", Map.ofEntries(Map.entry("he", "ההסרה בוטלה - שום דבר לא הוסר."))),
+          Map.entry("Take down failed: {detail}", Map.ofEntries(Map.entry("he", "ההסרה נכשלה: {detail}"))),
+          Map.entry("Take down results", Map.ofEntries(Map.entry("he", "תוצאות ביטול הפרסום"))),
+          Map.entry("Take down selected items", Map.ofEntries(Map.entry("he", "בטל פרסום של פריטים נבחרים"))),
+          Map.entry("Take down {count} selected items from their sites? Folders in the selection are not taken down.", Map.ofEntries(Map.entry("he", "להסיר {count} פריטים נבחרים מהאתרים שלהם? תיקיות בבחירה אינן מוסרות."))),
+          Map.entry("Taken down", Map.ofEntries(Map.entry("he", "הוסר"))),
+          Map.entry("Taking down {count} items…", Map.ofEntries(Map.entry("he", "מסיר {count} פריטים..."))));
+
+  @Test
+  public void semanticCopyEdit8487Round8_usesCorrectSense() throws Exception {
+    Path cmsUi = resolveCmsUiTmx();
+    assertNotNull(cmsUi, "CmsUi.tmx not found");
+    Map<String, Map<String, String>> nonEnSegs =
+        parseExplorerSegs(cmsUi).nonEnSegsByTuid();
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND8.entrySet()) {
+      Map<String, String> actual =
+          nonEnSegs.getOrDefault(PREFIX + bySource.getKey(), Map.of());
+      collectCopyEditWordingOffenders(bySource, actual, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "CmsUi.tmx #8487 round-8 semantic copy-edit regressed: " + offenders);
+  }
+
+  @Test
+  public void semanticCopyEdit8487Round8Cache_agreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    List<String> offenders = new ArrayList<>();
+    for (Map.Entry<String, Map<String, String>> bySource :
+        SEMANTIC_COPY_EDIT_8487_ROUND8.entrySet()) {
+      collectCopyEditCacheOffenders(bySource, cached, offenders);
+    }
+    assertEquals(
+        List.of(),
+        offenders,
+        "i18n_translate.json cache disagrees with #8487 round-8 semantic copy-edit: " + offenders);
+  }
+
+  /**
    * Review-driven copy-edit for issue #8514 (follow-up to #8502 batch-A nit): the machine
    * translation for {@code perc.ui.explorer@Use Rename Site to rename a site. Folder Rename does
    * not rename sites.} left the English UI action label "Folder Rename" in the {@code fr}, {@code
