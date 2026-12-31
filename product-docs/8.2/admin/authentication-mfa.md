@@ -206,7 +206,7 @@ Authentication and MFA security events record structured entries under `Authenti
 SSO configuration, account linking, just-in-time provisioning, and SCIM provisioning mutations also write structured audit entries, under the dedicated **`SSO`** and **`SCIM`** audit modules. Review them in **Admin → System Tools → Security Audit Log** using the **SSO events** and **SCIM events** quick-filter presets, or by filtering on the module code directly.
 
 - **SSO (`SSO-2001`–`SSO-2011`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded; admin-initiated force-unlinks record the acting administrator as `actor` and `admin=true` in the detail), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail.
-- **SCIM admin (`SCIM-3001`–`SCIM-3006`):** provisioning **enabled / disabled**, named bearer token **created / revoked**, and **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
+- **SCIM admin (`SCIM-3001`–`SCIM-3007`):** provisioning **enabled / disabled**, named bearer token **created / revoked**, **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope), and **deactivated-user entry cleared / reactivated** (`SCIM-3007`). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; the deactivation clear event records only the target user name; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
 - **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted** and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
 
 Raw secrets, bearer tokens, token hashes, private keys, certificates, SAML assertions, ID tokens, claim values, and user passwords never appear in audit records. The audit redactor additionally scrubs credential-like patterns from every field before an entry is written to `server.log` or the durable audit store.
@@ -1451,7 +1451,26 @@ deactivation record. If the session revocation fails, the request returns `500` 
 error schema instead of a success response (`DELETE` leaves the user in place; a failed
 inactive create is rolled back, so a retried `POST` can complete it) — configure the
 IdP to retry deprovisioning requests that fail this way. System groups (`System`, `Default`)
-cannot be deleted via SCIM. Admin configuration REST (`/services/scim/admin/*`, Admin-only,
+cannot be deleted via SCIM.
+
+**Deactivated-user registry visibility and reactivation.** Administrators can inspect the
+SCIM-deactivated registry and clear individual entries to mark a user active in SCIM again
+(for example after restoring a user locally or migrating from another IdP). In **Admin → SSO
+Providers → SCIM Provisioning**, the **Deactivated users** table lists the normalized user
+names only (no credentials or token material) and offers an in-app confirmation-gated **Clear
+deactivation** action. The same operations are available over Admin-only session REST:
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/services/scim/admin/deactivated-users` | List SCIM-deactivated user names (`{users: [{userName}], count}`). |
+| `DELETE` | `/services/scim/admin/deactivated-users/{userName}` | Clear one deactivation entry (`204 No Content`). `404` when the user is not in the registry, `400` for a blank name. |
+
+Non-Admin callers receive `403 Forbidden` from both endpoints. Clearing writes a `SCIM-3007`
+security audit event with the Admin actor and target user name. Clearing only removes the SCIM
+`active=false` marker: the `SESSION_VERSION` bump applied during deprovisioning stays in effect,
+so previously revoked sessions and remembered devices remain invalid and no password, session,
+or other credential is restored. The IdP can also clear the entry by sending `active=true`
+(PUT/PATCH) over SCIM. Admin configuration REST (`/services/scim/admin/*`, Admin-only,
 session authenticated): `GET`/`PUT /services/scim/admin/config` (enable/disable and list
 non-secret token summaries: id, name, scopes, created, expires, last-used timestamps),
 `POST /services/scim/admin/tokens` (create a named scoped token; body `{name, scopes,

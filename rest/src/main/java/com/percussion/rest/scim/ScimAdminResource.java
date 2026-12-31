@@ -35,10 +35,11 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * Admin SCIM provisioning configuration (#9124, #9366, parent #8977): enable/disable plus named,
- * scoped, independently revocable bearer-token management. Session-authenticated and Admin-only
- * (unlike the bearer-authenticated {@code /scim/v2/*} provisioning resources); each token's
- * plaintext is returned exactly once on creation.
+ * Admin SCIM provisioning configuration (#9124, #9366, #9660, parent #8977): enable/disable plus
+ * named, scoped, independently revocable bearer-token management and the deactivated-user
+ * registry (list and clear/reactivate entries). Session-authenticated and Admin-only (unlike the
+ * bearer-authenticated {@code /scim/v2/*} provisioning resources); each token's plaintext is
+ * returned exactly once on creation, and the deactivated-user endpoints expose user names only.
  */
 @PSSiteManageBean(value = "restScimAdminResource")
 @Path("/scim/admin")
@@ -150,6 +151,56 @@ public class ScimAdminResource {
   public Response revokeToken(@PathParam("tokenId") String tokenId) {
     try {
       requireAdaptor().revokeToken(tokenId);
+      return Response.noContent().build();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @GET
+  @Path("/deactivated-users")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List SCIM-deactivated users",
+      description =
+          "Lists the user names an identity provider deprovisioned over SCIM (active=false)."
+              + " Names only; no credentials or token material.",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured")
+      })
+  public ScimDeactivatedUserList listDeactivatedUsers() {
+    try {
+      return requireAdaptor().listDeactivatedUsers();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @DELETE
+  @Path("/deactivated-users/{userName}")
+  @Operation(
+      summary = "Clear one SCIM deactivation entry (reactivate in SCIM)",
+      description =
+          "Removes the SCIM deactivation registry entry so SCIM reports the user active again."
+              + " Does not restore sessions or credentials revoked by deprovisioning.",
+      responses = {
+        @ApiResponse(responseCode = "204", description = "Deactivation entry cleared"),
+        @ApiResponse(responseCode = "400", description = "Invalid user name"),
+        @ApiResponse(responseCode = "404", description = "Deactivated user not found"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured")
+      })
+  public Response clearDeactivatedUser(@PathParam("userName") String userName) {
+    try {
+      requireAdaptor().clearDeactivatedUser(userName);
       return Response.noContent().build();
     } catch (WebApplicationException e) {
       throw e;

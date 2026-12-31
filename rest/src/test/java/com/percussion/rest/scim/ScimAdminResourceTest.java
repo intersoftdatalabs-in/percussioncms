@@ -104,5 +104,61 @@ public class ScimAdminResourceTest {
     WebApplicationException thrown =
         assertThrows(WebApplicationException.class, () -> bare.revokeToken("tok-id"));
     assertEquals(503, thrown.getResponse().getStatus());
+    assertEquals(
+        503,
+        assertThrows(WebApplicationException.class, bare::listDeactivatedUsers)
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        503,
+        assertThrows(WebApplicationException.class, () -> bare.clearDeactivatedUser("alice"))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  public void listDeactivatedUsersPassesThroughAdaptorList() {
+    ScimDeactivatedUserList expected =
+        new ScimDeactivatedUserList(
+            List.of(
+                new ScimDeactivatedUserSummary("alice"),
+                new ScimDeactivatedUserSummary("bob")));
+    when(adaptor.listDeactivatedUsers()).thenReturn(expected);
+
+    ScimDeactivatedUserList actual = resource.listDeactivatedUsers();
+
+    assertEquals(2, actual.getCount());
+    assertEquals(
+        List.of("alice", "bob"),
+        actual.getUsers().stream().map(ScimDeactivatedUserSummary::getUserName).toList());
+    verify(adaptor).listDeactivatedUsers();
+  }
+
+  @Test
+  public void clearDeactivatedUserReturns204AndPropagates403And404() {
+    Response response = resource.clearDeactivatedUser("alice");
+    assertEquals(204, response.getStatus());
+    verify(adaptor).clearDeactivatedUser("alice");
+
+    org.mockito.Mockito.doThrow(new WebApplicationException("missing", 404))
+        .when(adaptor)
+        .clearDeactivatedUser("ghost");
+    WebApplicationException missing =
+        assertThrows(WebApplicationException.class, () -> resource.clearDeactivatedUser("ghost"));
+    assertEquals(404, missing.getResponse().getStatus());
+
+    org.mockito.Mockito.doThrow(new WebApplicationException("forbidden", 403))
+        .when(adaptor)
+        .clearDeactivatedUser("denied");
+    WebApplicationException forbidden =
+        assertThrows(WebApplicationException.class, () -> resource.clearDeactivatedUser("denied"));
+    assertEquals(403, forbidden.getResponse().getStatus());
+
+    org.mockito.Mockito.doThrow(new WebApplicationException("forbidden", 403))
+        .when(adaptor)
+        .listDeactivatedUsers();
+    WebApplicationException listForbidden =
+        assertThrows(WebApplicationException.class, resource::listDeactivatedUsers);
+    assertEquals(403, listForbidden.getResponse().getStatus());
   }
 }

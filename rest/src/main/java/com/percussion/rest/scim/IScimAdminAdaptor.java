@@ -46,4 +46,22 @@ public interface IScimAdminAdaptor {
    * @throws jakarta.ws.rs.WebApplicationException 404 when no token has this id
    */
   void revokeToken(String tokenId);
+
+  /**
+   * List every user currently recorded as SCIM-deactivated ({@code active=false} from an IdP),
+   * sorted by normalized user name. Only names are returned — never credentials or tokens.
+   *
+   * @throws jakarta.ws.rs.WebApplicationException 403 for non-Admins
+   */
+  ScimDeactivatedUserList listDeactivatedUsers();
+
+  /**
+   * Clear the SCIM deactivation record for one user so SCIM reports the user active again. This
+   * only removes the registry marker; it does not restore the user's sessions, remembered
+   * devices, or password (the deprovisioning {@code SESSION_VERSION} bump stays in effect).
+   *
+   * @throws jakarta.ws.rs.WebApplicationException 400 on a blank user name, 403 for non-Admins,
+   *     404 when the user is not currently in the deactivated registry
+   */
+  void clearDeactivatedUser(String userName);
 }

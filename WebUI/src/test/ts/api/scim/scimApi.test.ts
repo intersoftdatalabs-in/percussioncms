@@ -17,9 +17,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
+  clearScimDeactivatedUser,
   createScimToken,
   fetchScimAdminConfig,
+  fetchScimDeactivatedUsers,
   revokeScimToken,
+  ScimForbiddenError,
   scimDiscoveryUrls,
   setScimEnabled,
 } from "../../../../main/ts/api/scim/scimApi";
@@ -169,6 +172,48 @@ describe("scimApi (#9124, #9366)", () => {
 
     expect(client.del).toHaveBeenCalledWith(
       expect.stringContaining("/scim/admin/tokens/tok%2F1"),
+    );
+  });
+
+  it("lists SCIM-deactivated user names from the wrapped registry response (#9660)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      ScimDeactivatedUserList: {
+        users: [
+          { userName: "alice", token: "should-not-surface" },
+          { userName: "bob" },
+          { userName: "  " },
+        ],
+        count: 2,
+      },
+    });
+
+    const out = await fetchScimDeactivatedUsers();
+
+    expect(out).toEqual([{ userName: "alice" }, { userName: "bob" }]);
+    expect(JSON.stringify(out)).not.toContain("should-not-surface");
+    expect(client.get).toHaveBeenCalledWith(
+      expect.stringContaining("/scim/admin/deactivated-users"),
+    );
+  });
+
+  it("clears one deactivated user via DELETE /scim/admin/deactivated-users/{encoded name}", async () => {
+    vi.mocked(client.del).mockResolvedValue(undefined);
+
+    await clearScimDeactivatedUser("alice@example.com");
+
+    expect(client.del).toHaveBeenCalledWith(
+      expect.stringContaining("/scim/admin/deactivated-users/alice%40example.com"),
+    );
+  });
+
+  it("maps a 403 on the deactivated-user registry to ScimForbiddenError (#9660)", async () => {
+    vi.mocked(client.get).mockRejectedValue({ status: 403, message: "forbidden" });
+
+    await expect(fetchScimDeactivatedUsers()).rejects.toBeInstanceOf(ScimForbiddenError);
+
+    vi.mocked(client.del).mockRejectedValue({ status: 403, message: "forbidden" });
+    await expect(clearScimDeactivatedUser("alice")).rejects.toBeInstanceOf(
+      ScimForbiddenError,
     );
   });
 

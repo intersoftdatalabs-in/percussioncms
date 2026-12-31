@@ -29,9 +29,11 @@ vi.mock("../../../main/ts/api/scim/scimApi", async () => {
   return {
     ...actual,
     fetchScimAdminConfig: vi.fn(),
+    fetchScimDeactivatedUsers: vi.fn(),
     setScimEnabled: vi.fn(),
     createScimToken: vi.fn(),
     revokeScimToken: vi.fn(),
+    clearScimDeactivatedUser: vi.fn(),
   };
 });
 
@@ -70,6 +72,7 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(sampleConfig());
+    vi.mocked(api.fetchScimDeactivatedUsers).mockResolvedValue([]);
     vi.mocked(api.setScimEnabled).mockResolvedValue(sampleConfig({ enabled: true }));
     vi.mocked(api.createScimToken).mockResolvedValue({
       token: "fresh-plaintext-token",
@@ -79,6 +82,7 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
       createdAt: "2026-01-02T00:00:00Z",
     });
     vi.mocked(api.revokeScimToken).mockResolvedValue(undefined);
+    vi.mocked(api.clearScimDeactivatedUser).mockResolvedValue(undefined);
   });
 
   it("renders base URL, discovery endpoints, and the named token table without token values", async () => {
@@ -337,5 +341,61 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
     expect(screen.getByTestId("scim-token-last-used-soon").textContent).toContain(
       "2026-01-05T00:00:00Z",
     );
+  });
+
+  it("lists SCIM-deactivated users and clears one only after in-app confirmation (#9660)", async () => {
+    vi.mocked(api.fetchScimDeactivatedUsers).mockResolvedValue([
+      { userName: "alice" },
+      { userName: "bob" },
+    ]);
+    render(<ScimProvisioningSection />);
+
+    const table = await screen.findByTestId("scim-deactivated-table");
+    expect(table.getAttribute("aria-label")).toBe("Deactivated users");
+    expect(screen.getByTestId("scim-deactivated-user-alice").textContent).toBe("alice");
+    expect(screen.getByTestId("scim-deactivated-user-bob").textContent).toBe("bob");
+    expect(screen.queryByTestId("scim-deactivated-empty")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("scim-deactivated-clear-alice"));
+    expect(api.clearScimDeactivatedUser).not.toHaveBeenCalled();
+    expect((await screen.findByTestId("scim-deactivated-clear-prompt-alice")).textContent).toBe(
+      "Clear deactivation for alice? The user will appear active in SCIM again; sessions revoked by deprovisioning stay revoked.",
+    );
+    fireEvent.click(screen.getByTestId("scim-deactivated-clear-confirm-alice"));
+
+    await waitFor(() => expect(api.clearScimDeactivatedUser).toHaveBeenCalledWith("alice"));
+    expect(api.clearScimDeactivatedUser).toHaveBeenCalledTimes(1);
+    expect((await screen.findByTestId("scim-notice")).textContent).toContain(
+      "Deactivated user entry cleared.",
+    );
+    await waitFor(() => expect(api.fetchScimDeactivatedUsers).toHaveBeenCalledTimes(2));
+  });
+
+  it("cancels a pending deactivated-user clear without calling the API (#9660)", async () => {
+    vi.mocked(api.fetchScimDeactivatedUsers).mockResolvedValue([{ userName: "alice" }]);
+    render(<ScimProvisioningSection />);
+
+    fireEvent.click(await screen.findByTestId("scim-deactivated-clear-alice"));
+    fireEvent.click(screen.getByTestId("scim-deactivated-clear-cancel-alice"));
+
+    expect(api.clearScimDeactivatedUser).not.toHaveBeenCalled();
+    expect(screen.getByTestId("scim-deactivated-clear-alice")).toBeDefined();
+  });
+
+  it("shows the empty deactivated-users state when the registry is empty (#9660)", async () => {
+    render(<ScimProvisioningSection />);
+
+    expect((await screen.findByTestId("scim-deactivated-empty")).textContent).toContain(
+      "No SCIM-deactivated users.",
+    );
+    expect(screen.queryByTestId("scim-deactivated-table")).toBeNull();
+  });
+
+  it("shows the forbidden message when the deactivated-user registry is forbidden (#9660)", async () => {
+    vi.mocked(api.fetchScimDeactivatedUsers).mockRejectedValue(new ScimForbiddenError());
+    render(<ScimProvisioningSection />);
+
+    expect(await screen.findByTestId("scim-forbidden")).toBeDefined();
+    expect(screen.queryByTestId("scim-deactivated-table")).toBeNull();
   });
 });

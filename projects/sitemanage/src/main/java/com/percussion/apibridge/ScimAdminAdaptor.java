@@ -19,6 +19,8 @@ package com.percussion.apibridge;
 import com.intsof.percussioncms.auditlog.codes.ScimAuditErrorCodes;
 import com.percussion.rest.scim.IScimAdminAdaptor;
 import com.percussion.rest.scim.ScimAdminConfig;
+import com.percussion.rest.scim.ScimDeactivatedUserList;
+import com.percussion.rest.scim.ScimDeactivatedUserSummary;
 import com.percussion.rest.scim.ScimScopes;
 import com.percussion.rest.scim.ScimTokenCreateRequest;
 import com.percussion.rest.scim.ScimTokenResult;
@@ -78,32 +80,66 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   private static final int TOKEN_ID_BYTES = 12;
 
   private final ScimConfigStore store;
+  private final ScimDeactivationStore deactivations;
   private final BooleanSupplier adminChecker;
   private final Supplier<Instant> clock;
 
   @Autowired private IPSUserService userService;
 
   public ScimAdminAdaptor() {
-    this(ScimConfigStore.production(), null);
+    this(
+        ScimConfigStore.production(),
+        ScimDeactivationStore.production(),
+        null,
+        Instant::now);
   }
 
   ScimAdminAdaptor(ScimConfigStore store, BooleanSupplier adminChecker) {
-    this(store, adminChecker, Instant::now);
+    this(store, ScimDeactivationStore.production(), adminChecker, Instant::now);
   }
 
   ScimAdminAdaptor(ScimConfigStore store, BooleanSupplier adminChecker, Supplier<Instant> clock) {
+    this(store, ScimDeactivationStore.production(), adminChecker, clock);
+  }
+
+  ScimAdminAdaptor(
+      ScimConfigStore store,
+      ScimDeactivationStore deactivations,
+      BooleanSupplier adminChecker,
+      Supplier<Instant> clock) {
     this.store = store != null ? store : ScimConfigStore.production();
+    this.deactivations =
+        deactivations != null ? deactivations : ScimDeactivationStore.production();
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.clock = clock != null ? clock : Instant::now;
   }
 
   ScimAdminAdaptor(Supplier<Path> registryFile, BooleanSupplier adminChecker) {
-    this(new ScimConfigStore(registryFile), adminChecker);
+    this(
+        new ScimConfigStore(registryFile),
+        deactivationStoreFor(registryFile),
+        adminChecker,
+        Instant::now);
   }
 
   ScimAdminAdaptor(
       Supplier<Path> registryFile, BooleanSupplier adminChecker, Supplier<Instant> clock) {
-    this(new ScimConfigStore(registryFile), adminChecker, clock);
+    this(
+        new ScimConfigStore(registryFile),
+        deactivationStoreFor(registryFile),
+        adminChecker,
+        clock);
+  }
+
+  /** Derive the deactivation registry beside the SCIM config file (same {@code rxconfig/Scim}). */
+  private static ScimDeactivationStore deactivationStoreFor(Supplier<Path> registryFile) {
+    return new ScimDeactivationStore(
+        () -> {
+          Path configFile = registryFile == null ? null : registryFile.get();
+          return configFile == null
+              ? null
+              : configFile.resolveSibling(ScimDeactivationStore.REGISTRY_FILE_NAME);
+        });
   }
 
   @Override
@@ -207,6 +243,45 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
         ScimAuditErrorCodes.TOKEN_REVOKED,
         "scim/token/" + tokenId,
         "tokenId=" + tokenId + " name=" + revoked.name());
+  }
+
+  @Override
+  public ScimDeactivatedUserList listDeactivatedUsers() {
+    requireAdmin();
+    List<String> sorted = new ArrayList<>(deactivations.deactivatedUserNames());
+    sorted.sort(String::compareTo);
+    List<ScimDeactivatedUserSummary> users = new ArrayList<>();
+    for (String userName : sorted) {
+      users.add(new ScimDeactivatedUserSummary(userName));
+    }
+    return new ScimDeactivatedUserList(users);
+  }
+
+  @Override
+  public void clearDeactivatedUser(String userName) {
+    requireAdmin();
+    String normalized = ScimDeactivationStore.normalizeName(userName);
+    if (normalized == null) {
+      throw new WebApplicationException("userName is required", 400);
+    }
+    boolean removed;
+    try {
+      removed = deactivations.clearDeactivated(normalized);
+    } catch (IllegalStateException e) {
+      throw new WebApplicationException("SCIM deactivation registry is unreadable", 500);
+    }
+    if (!removed) {
+      throw new WebApplicationException(
+          "SCIM-deactivated user not found: " + normalized, 404);
+    }
+    // Clearing only removes the active=false registry marker. The SESSION_VERSION bump applied
+    // during deprovisioning remains, so previously revoked sessions and remembered devices are
+    // not restored and no password or other credential is resurrected.
+    log.info("SCIM deactivated user cleared by Admin (userName={})", normalized);
+    auditScim(
+        ScimAuditErrorCodes.DEACTIVATED_USER_CLEARED,
+        normalized,
+        "userName=" + normalized);
   }
 
   private static String validateName(ScimTokenCreateRequest request) {

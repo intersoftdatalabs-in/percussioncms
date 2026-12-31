@@ -65,3 +65,9 @@ export interface ScimCreateTokenOptions {
   /** Days until the new token expires; omit for a token that never expires. */
   expiresInDays?: number;
 }
+
+/** One SCIM-deactivated user registry entry (#9660). Name only — never credentials. */
+export interface ScimDeactivatedUserSummary {
+  /** Normalized (lowercased) CMS user name recorded by the deactivation registry. */
+  userName: string;
+}

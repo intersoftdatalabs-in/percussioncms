@@ -125,13 +125,13 @@ public class PSAdminMessagesTmxParityTest {
    * 21-locale parity), plus 1 added by #9653 ({@code perc.ui.admin.configcatalog@*} role-aware
    * read-only mode banner for Designer callers, full 21-locale parity).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 547;
+  private static final int EXPECTED_TOTAL_COUNT = 555;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
 
   /** Total {@code perc.ui.admin.scim@*} translation units in {@code CmsUi.tmx} (#9142, #9194, #9239, #9366). */
-  private static final int EXPECTED_SCIM_COUNT = 33;
+  private static final int EXPECTED_SCIM_COUNT = 41;
 
   /**
    * TUs backfilled by #8892 (incomplete on {@code main} at the slice start; 289), plus the 17
@@ -145,7 +145,7 @@ public class PSAdminMessagesTmxParityTest {
    * 12 #9400 {@code perc.ui.admin.authreadiness@*} admin account-policy TUs (354), plus the
    * 3 #9401 {@code perc.ui.admin.authreadiness@*} admin SSO account-link TUs (357).
    */
-  private static final int EXPECTED_BACKFILLED_COUNT = 357;
+  private static final int EXPECTED_BACKFILLED_COUNT = 365;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -435,6 +435,14 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.scim@Revoke previous token",
           "perc.ui.admin.scim@Revoke the previous token now? Identity providers still using it will fail with 401.",
           "perc.ui.admin.scim@Previous token revoked.",
+          "perc.ui.admin.scim@Deactivated users",
+          "perc.ui.admin.scim@Users deprovisioned by an identity provider over SCIM. Clearing an entry marks the user active in SCIM again; sessions revoked by deprovisioning stay revoked.",
+          "perc.ui.admin.scim@User name",
+          "perc.ui.admin.scim@No SCIM-deactivated users.",
+          "perc.ui.admin.scim@Clear deactivation",
+          "perc.ui.admin.scim@Clear deactivation for {0}? The user will appear active in SCIM again; sessions revoked by deprovisioning stay revoked.",
+          "perc.ui.admin.scim@Clear entry",
+          "perc.ui.admin.scim@Deactivated user entry cleared.",
           "perc.ui.admin.serverconsole@Append command output",
           "perc.ui.admin.serverconsole@Clear",
           "perc.ui.admin.serverconsole@Command",

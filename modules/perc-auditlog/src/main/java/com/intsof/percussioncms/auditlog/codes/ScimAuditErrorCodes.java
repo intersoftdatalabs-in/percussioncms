@@ -83,6 +83,14 @@ public enum ScimAuditErrorCodes implements SystemErrorCode {
       "SCIM bearer token denied by scope",
       "SCIM token scope denied actor={} target={} detail={}"),
 
+  DEACTIVATED_USER_CLEARED(
+      3007,
+      true,
+      AuditEventType.CONFIG_CHANGE,
+      AuditOutcome.SUCCESS,
+      "SCIM deactivated user cleared by {}",
+      "SCIM deactivated user cleared actor={} target={} detail={}"),
+
   USER_CREATED(
       3101,
       true,

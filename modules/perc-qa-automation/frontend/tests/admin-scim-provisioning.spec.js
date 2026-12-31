@@ -15,11 +15,13 @@
  */
 
 /**
- * Admin SCIM Provisioning panel (#9124, #9366, parent #8977): the panel renders on the SSO tab,
- * displays the SCIM base URL and discovery endpoints, creates a named scoped token (plaintext
- * shown once), lists it in the token table (name, scopes, created, expires, last used), enforces
- * the token's scope live over the SCIM endpoints, tracks last-used, and revokes the named token
- * independently (self-cleaning).
+ * Admin SCIM Provisioning panel (#9124, #9366, #9660, parent #8977): the panel renders on the SSO
+ * tab, displays the SCIM base URL and discovery endpoints, creates a named scoped token
+ * (plaintext shown once), lists it in the token table (name, scopes, created, expires, last
+ * used), enforces the token's scope live over the SCIM endpoints, tracks last-used, and revokes
+ * the named token independently (self-cleaning). The deactivated-users registry (#9660) lists
+ * SCIM-deprovisioned user names and clears an entry only after an in-app confirmation so the user
+ * reports active in SCIM again.
  *
  * Surface-filtered only:
  *   npm run test:surface -- --path tests/admin-scim-provisioning.spec.js
@@ -222,5 +224,94 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     await page.getByTestId("scim-save-enabled").click();
     await expect(page.getByTestId("scim-notice")).toBeVisible({ timeout: 15_000 });
     expect(await enabled.isChecked()).toBe(wasChecked);
+  });
+
+  test("lists SCIM-deactivated users and clears one after in-app confirmation (#9660)", async ({
+    page,
+    request,
+  }) => {
+    const stamp = Date.now();
+    const userName = `playwright-9660-${stamp}`;
+    const tokenName = `${TOKEN_PREFIX}9660-${stamp}`;
+    await openSsoTab(page);
+    await expect(page.getByTestId("scim-token-status")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("scim-deactivated-empty")).toBeVisible();
+
+    // Create a scoped token so the SCIM Users endpoint can create an inactive user.
+    await page.getByTestId("scim-token-name").fill(tokenName);
+    await page.getByTestId("scim-scope-users-read").check();
+    await page.getByTestId("scim-scope-users-write").check();
+    await page.getByTestId("scim-generate-token").click();
+    const freshValue = page.getByTestId("scim-fresh-token-value");
+    await expect(freshValue).toBeVisible({ timeout: 15_000 });
+    const token = await freshValue.inputValue();
+
+    const enabled = page.getByTestId("scim-enabled");
+    if (!(await enabled.isChecked())) {
+      await enabled.check();
+      await page.getByTestId("scim-save-enabled").click();
+      await expect(page.getByTestId("scim-notice")).toBeVisible({ timeout: 15_000 });
+    }
+
+    const origin = BASE_URL.replace(/\/+$/, "");
+    const usersUrl = `${origin}/Rhythmyx/services/scim/v2/Users`;
+    const userUrl = `${usersUrl}/${encodeURIComponent(userName)}`;
+    try {
+      const createResp = await request.post(usersUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+        data: {
+          schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+          userName,
+          active: false,
+          emails: [{ value: `${userName}@example.com`, type: "work", primary: true }],
+        },
+      });
+      expect(createResp.status()).toBe(201);
+
+      const deactivatedResp = await request.get(userUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(deactivatedResp.status()).toBe(200);
+      expect((await deactivatedResp.json()).active).toBe(false);
+
+      // Reload the SSO tab: the deactivated users table lists the registry entry.
+      await openSsoTab(page);
+      const row = page.locator(`[data-testid="scim-deactivated-row-${userName}"]`);
+      await expect(row).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId(`scim-deactivated-user-${userName}`)).toHaveText(userName);
+      await expect(page.getByTestId("scim-deactivated-table")).toHaveAttribute(
+        "aria-label",
+        "Deactivated users",
+      );
+      await page.screenshot({
+        path: "test-results/live-proof-9660-admin-scim-deactivated.png",
+      });
+
+      // Clearing requires an in-app confirmation; the entry stays until confirmed.
+      await page.getByTestId(`scim-deactivated-clear-${userName}`).click();
+      await expect(
+        page.getByTestId(`scim-deactivated-clear-prompt-${userName}`),
+      ).toContainText(userName);
+      await expect(row).toBeVisible();
+      await page.getByTestId(`scim-deactivated-clear-confirm-${userName}`).click();
+      await expect(page.locator(`[data-testid="scim-deactivated-row-${userName}"]`)).toHaveCount(
+        0,
+        { timeout: 15_000 },
+      );
+      await expect(page.getByTestId("scim-notice")).toContainText(
+        "Deactivated user entry cleared.",
+      );
+
+      // Clearing marks the user active in SCIM again.
+      const activeResp = await request.get(userUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(activeResp.status()).toBe(200);
+      expect((await activeResp.json()).active).toBe(true);
+    } finally {
+      await request
+        .delete(userUrl, { headers: { Authorization: `Bearer ${token}` } })
+        .catch(() => {});
+    }
   });
 });

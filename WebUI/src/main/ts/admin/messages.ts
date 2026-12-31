@@ -830,6 +830,18 @@ export const ADMIN_MSG = {
   SCIM_REVOKE_NAMED_PROMPT:
     "perc.ui.admin.scim@Revoke token {0}? Identity providers still using it will fail with 401.",
 
+  /** SCIM deactivated-user registry visibility & reactivation (#9660, parent #8977) */
+  SCIM_DEACTIVATED_TITLE: "perc.ui.admin.scim@Deactivated users",
+  SCIM_DEACTIVATED_DESCRIPTION:
+    "perc.ui.admin.scim@Users deprovisioned by an identity provider over SCIM. Clearing an entry marks the user active in SCIM again; sessions revoked by deprovisioning stay revoked.",
+  SCIM_DEACTIVATED_COL_USER: "perc.ui.admin.scim@User name",
+  SCIM_DEACTIVATED_EMPTY: "perc.ui.admin.scim@No SCIM-deactivated users.",
+  SCIM_DEACTIVATED_CLEAR: "perc.ui.admin.scim@Clear deactivation",
+  SCIM_DEACTIVATED_CLEAR_PROMPT:
+    "perc.ui.admin.scim@Clear deactivation for {0}? The user will appear active in SCIM again; sessions revoked by deprovisioning stay revoked.",
+  SCIM_DEACTIVATED_CONFIRM_CLEAR: "perc.ui.admin.scim@Clear entry",
+  SCIM_DEACTIVATED_CLEARED: "perc.ui.admin.scim@Deactivated user entry cleared.",
+
   /** Configuration catalog tab & browser (#9029 Slice 1, read-only Server/JVM domain) */
   TAB_CONFIGURATION: "perc.ui.admin.configcatalog@Configuration",
   CONFIG_TITLE: "perc.ui.admin.configcatalog@Configuration",

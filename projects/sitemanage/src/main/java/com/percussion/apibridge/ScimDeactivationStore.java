@@ -100,16 +100,24 @@ final class ScimDeactivationStore {
     }
   }
 
-  void clearDeactivated(String userName) {
+  /**
+   * Remove one deactivated user name.
+   *
+   * @return {@code true} when a registry entry was removed, {@code false} when the name was
+   *     absent (or blank); refuses to mutate an unreadable registry
+   */
+  boolean clearDeactivated(String userName) {
     String key = normalizeName(userName);
     if (key == null) {
-      return;
+      return false;
     }
     synchronized (registryLock) {
       Set<String> names = readNamesStrict();
       if (names.remove(key)) {
         writeNames(names);
+        return true;
       }
+      return false;
     }
   }
 

@@ -25,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.rest.scim.ScimAdminConfig;
+import com.percussion.rest.scim.ScimDeactivatedUserList;
+import com.percussion.rest.scim.ScimDeactivatedUserSummary;
 import com.percussion.rest.scim.ScimScopes;
 import com.percussion.rest.scim.ScimTokenCreateRequest;
 import com.percussion.rest.scim.ScimTokenResult;
@@ -100,6 +102,80 @@ class ScimAdminAdaptorTest {
         assertThrows(WebApplicationException.class, () -> adaptor.revokeToken("tok"))
             .getResponse()
             .getStatus());
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, adaptor::listDeactivatedUsers)
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> adaptor.clearDeactivatedUser("alice"))
+            .getResponse()
+            .getStatus());
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // SCIM deactivated-user registry visibility and reactivation (#9660)
+  // -------------------------------------------------------------------------------------------
+
+  private ScimDeactivationStore deactivationStore() {
+    return new ScimDeactivationStore(
+        () -> tempDir.resolve(ScimDeactivationStore.REGISTRY_FILE_NAME));
+  }
+
+  @Test
+  void listsAndClearsDeactivatedUsersFromRegistry() throws Exception {
+    ScimDeactivationStore deactivations = deactivationStore();
+    deactivations.markDeactivated("Bob");
+    deactivations.markDeactivated("Alice");
+
+    com.percussion.rest.scim.ScimDeactivatedUserList listed = adaptor.listDeactivatedUsers();
+    assertEquals(2, listed.getCount());
+    assertEquals(
+        List.of("alice", "bob"),
+        listed.getUsers().stream().map(ScimDeactivatedUserSummary::getUserName).toList());
+
+    adaptor.clearDeactivatedUser("ALICE");
+    ScimDeactivatedUserList afterClear = adaptor.listDeactivatedUsers();
+    assertEquals(1, afterClear.getCount());
+    assertEquals("bob", afterClear.getUsers().get(0).getUserName());
+    assertFalse(deactivations.isDeactivated("alice"), "cleared entry must leave the registry");
+    assertTrue(deactivations.isDeactivated("bob"), "other entries must stay deactivated");
+    String fileText =
+        Files.readString(
+            tempDir.resolve(ScimDeactivationStore.REGISTRY_FILE_NAME), StandardCharsets.UTF_8);
+    assertFalse(fileText.contains("alice"), fileText);
+    assertTrue(fileText.contains("bob"), fileText);
+  }
+
+  @Test
+  void clearingMissingBlankOrUnreadableDeactivationEntriesMapsStatuses() throws Exception {
+    assertEquals(
+        404,
+        assertThrows(WebApplicationException.class, () -> adaptor.clearDeactivatedUser("alice"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        404,
+        assertThrows(WebApplicationException.class, () -> adaptor.clearDeactivatedUser("ghost"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> adaptor.clearDeactivatedUser("   "))
+            .getResponse()
+            .getStatus());
+
+    Path registry = tempDir.resolve(ScimDeactivationStore.REGISTRY_FILE_NAME);
+    Files.writeString(registry, "{not json", StandardCharsets.UTF_8);
+    assertTrue(adaptor.listDeactivatedUsers().getUsers().isEmpty(), "corrupt registry reads empty");
+    assertEquals(
+        500,
+        assertThrows(WebApplicationException.class, () -> adaptor.clearDeactivatedUser("alice"))
+            .getResponse()
+            .getStatus());
+    assertEquals("{not json", Files.readString(registry, StandardCharsets.UTF_8));
   }
 
   @Test

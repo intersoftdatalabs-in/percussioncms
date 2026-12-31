@@ -19,6 +19,7 @@ import { PATHS } from "../paths";
 import type {
   ScimAdminConfig,
   ScimCreateTokenOptions,
+  ScimDeactivatedUserSummary,
   ScimTokenResult,
   ScimTokenSummary,
 } from "./types";
@@ -54,7 +55,7 @@ function unwrapOne(raw: unknown): Record<string, unknown> | null {
   if (!rec) {
     return null;
   }
-  for (const key of ["ScimAdminConfig", "ScimTokenResult"]) {
+  for (const key of ["ScimAdminConfig", "ScimTokenResult", "ScimDeactivatedUserList"]) {
     const inner = asRecord(rec[key]);
     if (inner) {
       return inner;
@@ -174,6 +175,43 @@ export async function createScimToken(
 export async function revokeScimToken(tokenId: string): Promise<void> {
   try {
     await del<unknown>(PATHS.scimAdminToken(tokenId));
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+function mapDeactivatedUsers(raw: unknown): ScimDeactivatedUserSummary[] {
+  const rec = unwrapOne(raw) ?? {};
+  if (!Array.isArray(rec.users)) {
+    return [];
+  }
+  const users: ScimDeactivatedUserSummary[] = [];
+  for (const entry of rec.users) {
+    const entryRec = asRecord(entry);
+    const userName = entryRec ? asString(entryRec.userName) : undefined;
+    if (userName) {
+      users.push({ userName });
+    }
+  }
+  return users;
+}
+
+/** GET /scim/admin/deactivated-users — Admin-only SCIM-deactivated registry names (#9660). */
+export async function fetchScimDeactivatedUsers(): Promise<ScimDeactivatedUserSummary[]> {
+  try {
+    return mapDeactivatedUsers(await get<unknown>(PATHS.SCIM_ADMIN_DEACTIVATED_USERS));
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * DELETE /scim/admin/deactivated-users/{userName} — clear one SCIM deactivation entry (Admin,
+ * #9660). Marks the user active in SCIM again without restoring sessions or credentials.
+ */
+export async function clearScimDeactivatedUser(userName: string): Promise<void> {
+  try {
+    await del<unknown>(PATHS.scimAdminDeactivatedUser(userName));
   } catch (err) {
     rethrowIfForbidden(err);
   }

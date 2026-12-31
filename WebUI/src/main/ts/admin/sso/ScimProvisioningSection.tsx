@@ -17,8 +17,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import {
+  clearScimDeactivatedUser,
   createScimToken,
   fetchScimAdminConfig,
+  fetchScimDeactivatedUsers,
   isScimForbiddenError,
   revokeScimToken,
   scimBaseUrl,
@@ -26,12 +28,14 @@ import {
   setScimEnabled,
 } from "../../api/scim/scimApi";
 import { SCIM_SCOPES } from "../../api/scim/types";
-import type { ScimAdminConfig } from "../../api/scim/types";
+import type { ScimAdminConfig, ScimDeactivatedUserSummary } from "../../api/scim/types";
+import { SimpleCatalogTable } from "../../components/CatalogTable";
+import type { SimpleCatalogRow } from "../../components/CatalogTable";
 import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
 
 /**
- * Admin → SSO Providers tab, SCIM 2.0 panel (#9124, #9366, parent #8977).
+ * Admin → SSO Providers tab, SCIM 2.0 panel (#9124, #9366, #9660, parent #8977).
  *
  * <p>Enables/disables SCIM provisioning, displays the copyable SCIM base URL plus the RFC 7644
  * discovery endpoint URLs (ServiceProviderConfig, ResourceTypes, Schemas, #9194), and manages
@@ -39,6 +43,11 @@ import { ADMIN_MSG } from "../messages";
  * expiry; view the token table (name, scopes, created, expires, last used); revoke any token
  * independently. The plaintext is shown exactly once on creation and never rendered again; the
  * server stores only its SHA-256 hash.
+ *
+ * <p>Also lists the SCIM-deactivated user registry (names only — never credentials) with an
+ * in-app confirmation-gated **Clear deactivation** action (#9660) so an administrator can
+ * reactivate a stale entry in SCIM after a local restore or IdP migration without restoring any
+ * sessions or credentials revoked by deprovisioning.
  */
 
 /** Milliseconds in one day — the near-expiry warning window for a token (#9239, #9366). */
@@ -75,6 +84,8 @@ export const ScimProvisioningSection: React.FC = () => {
   const [enabledDraft, setEnabledDraft] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [pendingRevokeId, setPendingRevokeId] = useState<string | null>(null);
+  const [deactivatedUsers, setDeactivatedUsers] = useState<ScimDeactivatedUserSummary[]>([]);
+  const [pendingClearUser, setPendingClearUser] = useState<string | null>(null);
   const [freshToken, setFreshToken] = useState<string | null>(null);
   // Id of the token whose plaintext is in freshToken, so revoking that same token clears the
   // shown-once field; revoking any other token leaves a still-valid fresh token untouched.
@@ -92,8 +103,12 @@ export const ScimProvisioningSection: React.FC = () => {
     setError(null);
     setForbidden(false);
     try {
-      const loaded = await fetchScimAdminConfig();
+      const [loaded, deactivated] = await Promise.all([
+        fetchScimAdminConfig(),
+        fetchScimDeactivatedUsers(),
+      ]);
       setConfig(loaded);
+      setDeactivatedUsers(deactivated);
       setEnabledDraft(loaded.enabled);
     } catch (err) {
       if (isSessionRedirectError(err)) {
@@ -208,6 +223,22 @@ export const ScimProvisioningSection: React.FC = () => {
       }
       setPendingRevokeId(null);
       setNotice(message(ADMIN_MSG.SCIM_TOKEN_REVOKED));
+      await load();
+    } catch (err) {
+      report(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onClearDeactivated = async (userName: string): Promise<void> => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await clearScimDeactivatedUser(userName);
+      setPendingClearUser(null);
+      setNotice(message(ADMIN_MSG.SCIM_DEACTIVATED_CLEARED));
       await load();
     } catch (err) {
       report(err);
@@ -447,6 +478,77 @@ export const ScimProvisioningSection: React.FC = () => {
               </tbody>
             </table>
           )}
+
+          <div data-testid="scim-deactivated-section">
+            <h3>{message(ADMIN_MSG.SCIM_DEACTIVATED_TITLE)}</h3>
+            <p>{message(ADMIN_MSG.SCIM_DEACTIVATED_DESCRIPTION)}</p>
+            {deactivatedUsers.length === 0 ? (
+              <p data-testid="scim-deactivated-empty">
+                {message(ADMIN_MSG.SCIM_DEACTIVATED_EMPTY)}
+              </p>
+            ) : (
+              <SimpleCatalogTable
+                tableTestId="scim-deactivated-table"
+                rowTestId="scim-deactivated-row"
+                tableAriaLabel={message(ADMIN_MSG.SCIM_DEACTIVATED_TITLE)}
+                columns={[
+                  message(ADMIN_MSG.SCIM_DEACTIVATED_COL_USER),
+                  { label: "", ariaLabel: message(ADMIN_MSG.SCIM_DEACTIVATED_CLEAR) },
+                ]}
+                rows={deactivatedUsers.map(
+                  (entry): SimpleCatalogRow => ({
+                    key: entry.userName,
+                    testId: `scim-deactivated-row-${entry.userName}`,
+                    cells: [
+                      {
+                        content: entry.userName,
+                        testId: `scim-deactivated-user-${entry.userName}`,
+                      },
+                      {
+                        content:
+                          pendingClearUser === entry.userName ? (
+                            <>
+                              <span
+                                data-testid={`scim-deactivated-clear-prompt-${entry.userName}`}
+                              >
+                                {fillPlaceholders(
+                                  message(ADMIN_MSG.SCIM_DEACTIVATED_CLEAR_PROMPT),
+                                  [entry.userName],
+                                )}
+                              </span>{" "}
+                              <button
+                                type="button"
+                                data-testid={`scim-deactivated-clear-confirm-${entry.userName}`}
+                                disabled={saving}
+                                onClick={() => void onClearDeactivated(entry.userName)}
+                              >
+                                {message(ADMIN_MSG.SCIM_DEACTIVATED_CONFIRM_CLEAR)}
+                              </button>{" "}
+                              <button
+                                type="button"
+                                data-testid={`scim-deactivated-clear-cancel-${entry.userName}`}
+                                onClick={() => setPendingClearUser(null)}
+                              >
+                                {message(ADMIN_MSG.CANCEL)}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid={`scim-deactivated-clear-${entry.userName}`}
+                              disabled={saving}
+                              onClick={() => setPendingClearUser(entry.userName)}
+                            >
+                              {message(ADMIN_MSG.SCIM_DEACTIVATED_CLEAR)}
+                            </button>
+                          ),
+                      },
+                    ],
+                  }),
+                )}
+              />
+            )}
+          </div>
         </>
       )}
     </section>

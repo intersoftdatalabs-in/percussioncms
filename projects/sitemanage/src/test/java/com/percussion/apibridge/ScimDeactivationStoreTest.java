@@ -66,6 +66,19 @@ class ScimDeactivationStoreTest {
   }
 
   @Test
+  void clearDeactivatedReportsWhetherAnEntryWasRemoved() {
+    ScimDeactivationStore store = store();
+
+    assertFalse(store.clearDeactivated("alice"), "missing registry has nothing to clear");
+    assertFalse(store.clearDeactivated("   "), "blank name removes nothing");
+
+    store.markDeactivated("Alice");
+    assertTrue(store.clearDeactivated("alice"));
+    assertFalse(store.clearDeactivated("alice"), "second clear finds no entry");
+    assertEquals(Set.of(), store.deactivatedUserNames());
+  }
+
+  @Test
   void missingRegistryReadsAsNoDeactivations() {
     ScimDeactivationStore store = store();
 

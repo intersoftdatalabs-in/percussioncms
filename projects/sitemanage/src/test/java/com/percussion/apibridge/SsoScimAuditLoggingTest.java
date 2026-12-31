@@ -232,6 +232,17 @@ class SsoScimAuditLoggingTest {
     scimAdmin.setEnabled(false);
     assertEquals(1, recordsWithCode("SCIM-3002").size());
 
+    ScimDeactivationStore deactivations =
+        new ScimDeactivationStore(
+            () -> tempDir.resolve(ScimDeactivationStore.REGISTRY_FILE_NAME));
+    deactivations.markDeactivated("Alice");
+    assertEquals(1, scimAdmin.listDeactivatedUsers().getCount());
+    scimAdmin.clearDeactivatedUser("ALICE");
+    List<AuditRecord> cleared = recordsWithCode("SCIM-3007");
+    assertEquals(1, cleared.size());
+    assertEquals("alice", cleared.get(0).target().orElseThrow());
+    assertTrue(cleared.get(0).attributes().get("detail").contains("userName=alice"));
+
     assertNoRecordContains(issued.getToken());
     assertNoRecordContains(ScimConfigStore.sha256Hex(issued.getToken()));
     for (AuditRecord record : auditRepo.findAll()) {
