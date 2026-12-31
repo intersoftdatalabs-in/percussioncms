@@ -503,6 +503,144 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
     });
   });
 
+  it("filters the library by search text on name and id (#9663)", async () => {
+    listPageTemplates.mockReset().mockResolvedValue([SOURCE_ROW, WRITABLE_ROW]);
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-0").textContent).toBe(
+        "perc.base.Box",
+      );
+      expect(screen.getByTestId("design-layout-row-name-1").textContent).toBe(
+        "qa.user",
+      );
+    });
+    expect(screen.getByTestId("design-layout-search")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-type-filter")).toBeTruthy();
+
+    // Name fragment, case-insensitive.
+    fireEvent.change(screen.getByTestId("design-layout-search"), {
+      target: { value: "QA.USER" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-0").textContent).toBe(
+        "qa.user",
+      );
+    });
+    expect(screen.queryByTestId("design-layout-row-name-1")).toBeNull();
+
+    // Id fragment.
+    fireEvent.change(screen.getByTestId("design-layout-search"), {
+      target: { value: "SRC-1" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-0").textContent).toBe(
+        "perc.base.Box",
+      );
+    });
+    expect(screen.queryByTestId("design-layout-row-name-1")).toBeNull();
+
+    // Clearing the search restores every row.
+    fireEvent.change(screen.getByTestId("design-layout-search"), {
+      target: { value: "" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-1").textContent).toBe(
+        "qa.user",
+      );
+    });
+  });
+
+  it("filters the library by template type All / Custom / Read-only Base (#9663)", async () => {
+    listPageTemplates.mockReset().mockResolvedValue([SOURCE_ROW, WRITABLE_ROW]);
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-1").textContent).toBe(
+        "qa.user",
+      );
+    });
+
+    fireEvent.change(screen.getByTestId("design-layout-type-filter"), {
+      target: { value: "custom" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-0").textContent).toBe(
+        "qa.user",
+      );
+    });
+    expect(screen.queryByTestId("design-layout-row-name-1")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("design-layout-type-filter"), {
+      target: { value: "readonly-base" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-0").textContent).toBe(
+        "perc.base.Box",
+      );
+    });
+    expect(screen.queryByTestId("design-layout-row-name-1")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("design-layout-type-filter"), {
+      target: { value: "all" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-1").textContent).toBe(
+        "qa.user",
+      );
+    });
+  });
+
+  it("shows a clear empty-filter state and recovers when the filter clears (#9663)", async () => {
+    listPageTemplates.mockReset().mockResolvedValue([SOURCE_ROW, WRITABLE_ROW]);
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-0")).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByTestId("design-layout-search"), {
+      target: { value: "no-such-template" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-filter-empty")).toBeTruthy();
+    });
+    expect(
+      screen.getByTestId("design-layout-filter-empty").textContent,
+    ).toContain("No page templates match your search and filter.");
+    expect(screen.queryByTestId("design-layout-table")).toBeNull();
+    expect(screen.queryByTestId("design-layout-row-0")).toBeNull();
+    // The never-loaded empty state is distinct from the filter empty state.
+    expect(screen.queryByTestId("design-layout-empty")).toBeNull();
+
+    // Combined search + type filter can also land on the empty state.
+    fireEvent.change(screen.getByTestId("design-layout-search"), {
+      target: { value: "box" },
+    });
+    fireEvent.change(screen.getByTestId("design-layout-type-filter"), {
+      target: { value: "custom" },
+    });
+    expect(screen.getByTestId("design-layout-filter-empty")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("design-layout-search"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByTestId("design-layout-type-filter"), {
+      target: { value: "all" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-table")).toBeTruthy();
+      expect(screen.queryByTestId("design-layout-filter-empty")).toBeNull();
+    });
+  });
+
+  it("keeps the library empty state (not filter-empty) when no templates exist (#9663)", async () => {
+    listPageTemplates.mockReset().mockResolvedValue([]);
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-empty")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("design-layout-filter-empty")).toBeNull();
+    expect(screen.getByTestId("design-layout-search")).toBeTruthy();
+  });
+
   it("opens the layout editor for the focus template name (jump target)", async () => {
     render(<PageTemplateLayoutPanel initialSelectedName="PERC.BASE.BOX" />);
     await waitFor(() => {

@@ -402,6 +402,21 @@ function ActionButton({
 export interface PageTemplateLayoutEditorProps {
   idOrName: string;
   onBack: () => void;
+  /**
+   * Direct jump to this template's HTML metadata panel (#9663). The
+   * hosting panel keeps this editor mounted behind the metadata panel,
+   * so unsaved layout edits survive the jump; when a host instead
+   * unmounts the editor it must guard the callback with the same
+   * dirty confirmation Back uses. Absent hides the action.
+   */
+  onOpenMetadata?: () => void;
+  /**
+   * Direct jump to this template's site-assignment dialog (#9663). The
+   * hosting panel renders the dialog alongside the mounted editor, so
+   * unsaved layout edits are preserved. Absent hides the action;
+   * read-only templates disable it (mirrors the library row).
+   */
+  onOpenSites?: () => void;
 }
 
 /**
@@ -413,6 +428,8 @@ export interface PageTemplateLayoutEditorProps {
 export function PageTemplateLayoutEditor({
   idOrName,
   onBack,
+  onOpenMetadata,
+  onOpenSites,
 }: PageTemplateLayoutEditorProps): React.ReactElement {
   const [layout, setLayout] = useState<PageTemplateLayout | null>(null);
   const [baseline, setBaseline] = useState<PageTemplateLayout | null>(null);
@@ -1683,25 +1700,71 @@ export function PageTemplateLayoutEditor({
     );
   }
 
+  const editorTemplateLabel = layout?.label || layout?.name || idOrName;
+  const headerActionStyle: React.CSSProperties = {
+    background: "transparent",
+    border: `1px solid ${catalogColors.softBorder}`,
+    borderRadius: "4px",
+    padding: "6px 12px",
+    cursor: "pointer",
+    font: "inherit",
+  };
+
   return (
     <div data-testid="design-layout-editor" data-dirty={dirty || undefined}>
-      <button
-        type="button"
-        data-testid="design-layout-back"
-        aria-label={DESIGN_MSG.LAYOUT_BACK_ARIA}
-        onClick={() => void handleBack()}
+      <div
         style={{
+          display: "flex",
+          gap: 8,
+          flexWrap: "wrap",
           marginBottom: "12px",
-          background: "transparent",
-          border: `1px solid ${catalogColors.softBorder}`,
-          borderRadius: "4px",
-          padding: "6px 12px",
-          cursor: "pointer",
-          font: "inherit",
         }}
       >
-        {DESIGN_MSG.LAYOUT_BACK}
-      </button>
+        <button
+          type="button"
+          data-testid="design-layout-back"
+          aria-label={DESIGN_MSG.LAYOUT_BACK_ARIA}
+          onClick={() => void handleBack()}
+          style={headerActionStyle}
+        >
+          {DESIGN_MSG.LAYOUT_BACK}
+        </button>
+        {onOpenMetadata ? (
+          <button
+            type="button"
+            data-testid="design-layout-editor-metadata"
+            aria-label={DESIGN_MSG.PT_METADATA_ARIA.replace(
+              "{0}",
+              editorTemplateLabel,
+            )}
+            onClick={onOpenMetadata}
+            style={headerActionStyle}
+          >
+            {DESIGN_MSG.PT_METADATA}
+          </button>
+        ) : null}
+        {onOpenSites ? (
+          <button
+            type="button"
+            data-testid="design-layout-editor-sites"
+            aria-label={DESIGN_MSG.PT_SITES_ARIA.replace(
+              "{0}",
+              editorTemplateLabel,
+            )}
+            title={
+              readOnly ? DESIGN_MSG.PT_SITES_READONLY_HINT : undefined
+            }
+            disabled={readOnly}
+            onClick={onOpenSites}
+            style={{
+              ...headerActionStyle,
+              ...(readOnly ? { opacity: 0.5, cursor: "not-allowed" } : {}),
+            }}
+          >
+            {DESIGN_MSG.PT_SITES}
+          </button>
+        ) : null}
+      </div>
 
       {error ? (
         <div

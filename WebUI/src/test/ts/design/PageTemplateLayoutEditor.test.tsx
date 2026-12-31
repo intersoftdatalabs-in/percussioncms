@@ -51,6 +51,13 @@ vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOrigin
     downloadPageTemplateXml: vi.fn(),
     listLayoutThemes: vi.fn(),
     listLayoutWidgets: vi.fn(),
+    // Editor -> metadata/sites jumps (#9663) exercise the panel-hosted
+    // metadata panel and sites dialog alongside the editor.
+    listPageTemplateSites: vi.fn(),
+    listPageTemplateSiteIds: vi.fn(),
+    assignPageTemplateToSites: vi.fn(),
+    loadPageTemplateHtmlMetadata: vi.fn(),
+    savePageTemplateHtmlMetadata: vi.fn(),
   };
 });
 
@@ -66,6 +73,16 @@ const downloadPageTemplateXml = layoutApi.downloadPageTemplateXml as ReturnType<
 >;
 const listLayoutThemes = layoutApi.listLayoutThemes as ReturnType<typeof vi.fn>;
 const listLayoutWidgets = layoutApi.listLayoutWidgets as ReturnType<typeof vi.fn>;
+const listPageTemplateSites =
+  layoutApi.listPageTemplateSites as ReturnType<typeof vi.fn>;
+const listPageTemplateSiteIds =
+  layoutApi.listPageTemplateSiteIds as ReturnType<typeof vi.fn>;
+const assignPageTemplateToSites =
+  layoutApi.assignPageTemplateToSites as ReturnType<typeof vi.fn>;
+const loadPageTemplateHtmlMetadata =
+  layoutApi.loadPageTemplateHtmlMetadata as ReturnType<typeof vi.fn>;
+const savePageTemplateHtmlMetadata =
+  layoutApi.savePageTemplateHtmlMetadata as ReturnType<typeof vi.fn>;
 
 function freshLayout() {
   return layoutApi.parsePageTemplateXml(SAMPLE_TEMPLATE_XML);
@@ -120,6 +137,35 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       sourceXml: layout.sourceXml,
     }));
     downloadPageTemplateXml.mockReset().mockReturnValue("sample.layout.xml");
+    listPageTemplateSites.mockReset().mockResolvedValue([
+      { id: "Demo", name: "Demo" },
+      { id: "Other", name: "Other" },
+    ]);
+    listPageTemplateSiteIds.mockReset().mockResolvedValue(["Demo"]);
+    assignPageTemplateToSites.mockReset().mockResolvedValue([
+      { id: "1-101-7", name: "sample.layout" },
+    ]);
+    loadPageTemplateHtmlMetadata.mockReset().mockResolvedValue({
+      id: "1-101-7",
+      additionalHeadContent: "",
+      afterBodyStartContent: "",
+      beforeBodyCloseContent: "",
+      protectedRegion: "",
+      protectedRegionText: "",
+      description: "",
+      docType: {
+        selected: "html5",
+        options: [
+          {
+            option: "xhtml",
+            value: '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0">',
+          },
+          { option: "html5", value: "<!DOCTYPE html>" },
+          { option: "custom", value: "" },
+        ],
+      },
+    });
+    savePageTemplateHtmlMetadata.mockReset().mockResolvedValue(undefined);
   });
 
   it("exports the open layout as downloadable XML (#9246)", async () => {
@@ -1794,6 +1840,128 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     } finally {
       nativeConfirm.mockRestore();
     }
+  });
+
+  it("jumps from a clean editor directly to metadata and back to the editor (#9663)", async () => {
+    await openEditor();
+    expect(screen.getByTestId("design-layout-editor-metadata")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-editor-sites")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-panel")).toBeTruthy();
+    });
+    expect(loadPageTemplateHtmlMetadata).toHaveBeenCalledWith("1-101-7");
+
+    // Clean metadata Back returns to the still-mounted editor.
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-default");
+  });
+
+  it("preserves unsaved layout edits across an editor-to-metadata jump (#9663)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-panel")).toBeTruthy();
+    });
+    // No discard confirmation is needed for the jump itself: the editor
+    // is kept mounted behind the metadata panel, edits intact.
+    expect(screen.queryByTestId("design-layout-confirm")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+  });
+
+  it("preserves unsaved layout edits across editor-to-sites assignment (#9663)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-editor-sites"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-sites-dialog")).toBeTruthy();
+      expect(listPageTemplateSiteIds).toHaveBeenCalledWith("1-101-7");
+    });
+    // The editor stays mounted behind the dialog — no discard confirm.
+    expect(screen.queryByTestId("design-layout-confirm")).toBeNull();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-site-0") as HTMLInputElement)
+          .checked,
+      ).toBe(true);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-site-1"));
+    fireEvent.click(screen.getByTestId("design-layout-sites-save"));
+    await waitFor(() => {
+      expect(assignPageTemplateToSites).toHaveBeenCalledWith(
+        "1-101-7",
+        "sample.layout",
+        ["Demo", "Other"],
+      );
+      expect(screen.queryByTestId("design-layout-sites-dialog")).toBeNull();
+    });
+    expect(screen.getByTestId("design-layout-editor-sites-notice")).toBeTruthy();
+    expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+  });
+
+  it("disables the editor Sites action for a read-only template (#9663)", async () => {
+    listPageTemplates.mockReset().mockResolvedValue([
+      {
+        id: "1-101-7",
+        name: "sample.layout",
+        label: "Sample Layout",
+        description: "Sample page template",
+        readOnly: true,
+      },
+    ]);
+    loadPageTemplateLayout.mockImplementation(async () => ({
+      ...freshLayout(),
+      readOnly: true,
+    }));
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-open-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-open-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    const sitesButton = screen.getByTestId(
+      "design-layout-editor-sites",
+    ) as HTMLButtonElement;
+    expect(sitesButton.disabled).toBe(true);
+    fireEvent.click(sitesButton);
+    expect(listPageTemplateSites).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("design-layout-sites-dialog")).toBeNull();
+    // Metadata stays reachable for read-only templates (list parity).
+    expect(
+      (screen.getByTestId(
+        "design-layout-editor-metadata",
+      ) as HTMLButtonElement).disabled,
+    ).toBe(false);
   });
 
   it("warns on tab close while edits are unsaved (#8963 T006)", async () => {

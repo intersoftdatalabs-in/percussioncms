@@ -634,6 +634,53 @@ The **Page templates** tab also manages the full template lifecycle. All
 actions run against the existing CM1 template services (plus the site-filed
 save used by XML import).
 
+### Search and filter the page template library
+
+Above the list, **Search page templates** narrows the rows by template
+**name, ID, or label** (case-insensitive substring match). The **Template
+type** filter narrows the list further:
+
+| Filter | Rows shown |
+|--------|------------|
+| **All templates** (default) | Every page template |
+| **Custom** | Writable user templates only |
+| **Read-only base** | Read-only system/base templates only (for example `perc.base.Box`) |
+
+Search and type filter combine (both must match). When templates exist but
+none match the current search/filter, the list area shows **No page
+templates match your search and filter.** instead of an empty table —
+clear the search text or choose a broader type filter to bring the rows
+back. This is distinct from the **No page templates found.** state shown
+when the CMS has no page templates at all. Filtering is instant and
+client-side; create, clone, import, and delete still operate on the full
+library as before.
+
+### Jump from the layout editor to metadata and site assignment
+
+The layout editor header (next to **Page templates** back) offers two
+direct actions for the template being edited, so you do not have to return
+to the list and re-locate the row:
+
+- **HTML metadata** opens the template's metadata panel (head/body code,
+  protected region, doc type — see [Edit HTML metadata](#edit-html-metadata)
+  below). **Page templates** (back) in that panel returns to the layout
+  editor.
+- **Sites** opens the site-assignment dialog over the editor (see
+  [Assign a page template to sites](#assign-a-page-template-to-sites)
+  below). For **read-only base** templates the Sites action is disabled,
+  matching the library row: clone the template first to create an
+  assignable copy.
+
+Unsaved layout edits are **preserved** across both jumps: the assignment
+dialog opens over the still-open editor, and the metadata panel opens
+with the editor kept behind it, so choosing back from either surface
+returns to the editor with your edits (and its **Unsaved changes**
+warning) intact. Save the layout with **Save** in the editor and save
+metadata with **Save metadata** in its panel — each surface persists its
+own changes. The editor's **Page templates** (back) navigation itself is
+unchanged: leaving the editor with unsaved edits still asks you to
+confirm discarding them.
+
 ### Create or clone a page template
 
 1. Choose **Create / clone page template**.
