@@ -5569,6 +5569,166 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     assertQuietConsole(consoleErrors);
   });
 
+  test("Panel Escape asks in-app before discarding dirty detail/import edits and restores focus (#9562, #9656)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: one modified bindPort entry (same pattern as
+    // the #9560 reset test above). No write endpoints are expected on the
+    // Escape paths below; any non-GET is passed through and counted nowhere.
+    const consoleErrors = watchConsole(page);
+    const modifiedPort = {
+      ...PORT_ENTRY,
+      currentValue: "8080",
+      modifiedFromDefault: true,
+    };
+    const entries = [modifiedPort];
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      const request = route.request();
+      if (request.method() !== "GET") {
+        return route.continue();
+      }
+      const url = request.url();
+      const single = entries.find((e) => url.includes(`/configcatalog/${e.key}`));
+      if (single && !url.includes("/history")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(single),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    // #9656: discarding dirty edits must use the in-app Admin dialog, never
+    // a native browser dialog. Record any native dialog so the assertions
+    // below can prove none fired (dismissing defensively so a regression
+    // cannot hang the run).
+    const nativeDialogMessages = [];
+    page.on("dialog", async (dialog) => {
+      nativeDialogMessages.push(dialog.message());
+      await dialog.dismiss();
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // --- Detail panel: dirty edit + Escape asks in-app first (#9656). ---
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("config-edit-input").fill("9090");
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("config-unsaved-confirm")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("config-unsaved-confirm-body")).toContainText(
+      "unsaved changes",
+    );
+    await expect(page.getByTestId("config-unsaved-confirm-cancel")).toBeFocused();
+    expect(nativeDialogMessages).toEqual([]);
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9656-config-unsaved-confirm.png",
+      ),
+    });
+
+    // Cancel preserves the panel and the unsaved edit, focus back in the editor.
+    await page.getByTestId("config-unsaved-confirm-cancel").click();
+    await expect(page.getByTestId("config-unsaved-confirm")).toHaveCount(0);
+    await expect(page.getByTestId("config-detail")).toBeVisible();
+    await expect(page.getByTestId("config-edit-input")).toHaveValue("9090");
+    await expect(page.getByTestId("config-edit-input")).toBeFocused();
+    expect(nativeDialogMessages).toEqual([]);
+
+    // OK discards the edit, closes the panel, and returns focus to the
+    // invoking row inspect button (#9562 focus restoration).
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("config-unsaved-confirm")).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("config-unsaved-confirm-ok").click();
+    await expect(page.getByTestId("config-detail")).toHaveCount(0);
+    await expect(page.getByTestId("config-inspect-bindPort")).toBeFocused();
+    expect(nativeDialogMessages).toEqual([]);
+
+    // --- Detail panel: clean Escape closes directly, no dialog (#9562). ---
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("config-detail")).toHaveCount(0);
+    await expect(page.getByTestId("config-unsaved-confirm")).toHaveCount(0);
+    await expect(page.getByTestId("config-inspect-bindPort")).toBeFocused();
+    expect(nativeDialogMessages).toEqual([]);
+
+    // --- Import panel: dirty content + Escape asks in-app first (#9656). ---
+    await page.getByTestId("config-import-button").click();
+    await expect(page.getByTestId("config-import-panel")).toBeVisible({ timeout: 20_000 });
+    await page
+      .getByTestId("config-import-textarea")
+      .fill('{"schemaVersion":"1","entries":[]}');
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("config-unsaved-confirm")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("config-unsaved-confirm-body")).toContainText(
+      "unsaved changes",
+    );
+    expect(nativeDialogMessages).toEqual([]);
+
+    // Escape on the focused Cancel button cancels only the dialog: the
+    // pasted content survives and focus returns to the textarea.
+    await expect(page.getByTestId("config-unsaved-confirm-cancel")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("config-unsaved-confirm")).toHaveCount(0);
+    await expect(page.getByTestId("config-import-panel")).toBeVisible();
+    await expect(page.getByTestId("config-import-textarea")).toHaveValue(
+      '{"schemaVersion":"1","entries":[]}',
+    );
+    await expect(page.getByTestId("config-import-textarea")).toBeFocused();
+    expect(nativeDialogMessages).toEqual([]);
+
+    // OK discards the content and returns focus to the Import toolbar button.
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("config-unsaved-confirm")).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("config-unsaved-confirm-ok").click();
+    await expect(page.getByTestId("config-import-panel")).toHaveCount(0);
+    await expect(page.getByTestId("config-import-button")).toBeFocused();
+    expect(nativeDialogMessages).toEqual([]);
+
+    // --- Import panel: clean Escape closes directly, no dialog (#9562). ---
+    await page.getByTestId("config-import-button").click();
+    await expect(page.getByTestId("config-import-panel")).toBeVisible({ timeout: 20_000 });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("config-import-panel")).toHaveCount(0);
+    await expect(page.getByTestId("config-unsaved-confirm")).toHaveCount(0);
+    await expect(page.getByTestId("config-import-button")).toBeFocused();
+
+    // --- Stacked panels: Escape closes the top-most panel first (#9562). ---
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("config-import-button").click();
+    await expect(page.getByTestId("config-import-panel")).toBeVisible({ timeout: 20_000 });
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("config-import-panel")).toHaveCount(0);
+    await expect(page.getByTestId("config-detail")).toBeVisible();
+    await expect(page.getByTestId("config-import-button")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("config-detail")).toHaveCount(0);
+    await expect(page.getByTestId("config-inspect-bindPort")).toBeFocused();
+    expect(nativeDialogMessages).toEqual([]);
+
+    assertQuietConsole(consoleErrors);
+  });
+
   test("live reset restores the shipped default and audits RESET (#9481)", async ({ page }) => {
     const consoleErrors = watchConsole(page);
     // #9560: the live reset must use the in-app dialog, never a native one.

@@ -172,11 +172,13 @@ detail panel repeats it, so you can see at a glance who can see a key.
 - Select a key to inspect its detail: current and default values, data
   type, visibility, restart behavior, and secret state, and to edit it.
 - **Escape closes the open panel (#9562).** Press **Escape** in the detail
-  panel, the **Import JSON** panel, or the **Audit history** panel to dismiss
+  panel, the **Import** panel, or the **Audit history** panel to dismiss
   it and return focus to the control that opened it (the row's inspect button
   for the detail panel, or the corresponding toolbar button). If the detail
-  panel has unsaved edits or the import panel has unapplied content, a
-  confirmation asks before those edits are discarded; while a request is in
+  panel has unsaved edits or the import panel has unapplied content, an
+  in-app confirmation dialog (#9656) asks before those edits are discarded —
+  **Cancel** or **Escape** keeps the edits and returns focus to the editor,
+  **OK** discards them and closes the panel; while a request is in
   flight Escape is ignored. When panels are stacked, Escape closes the most
   recently opened panel first.
 - The **Restart** column flags each key as *Restart required* or *No
@@ -395,8 +397,8 @@ leaving the screen:
 
 - **JSON** (the default) is an envelope — `{ "schemaVersion": "1", "exportedAt": "<ISO-8601
   instant>", "entries": [ ... ] }` — saved as `configuration-catalog-export.json`. Each entry
-  carries the same typed metadata shown in the table, and this is the format the Import action
-  accepts.
+  carries the same typed metadata shown in the table. JSON is one of the two formats the
+  Import action accepts; the other is the `.properties` export below (#9561).
 - **CSV** is a spreadsheet-ready table (`configuration-catalog-export.csv`) with one row per
   entry (`key`, display name, description, category, source file, data type, current/default
   values, secret and restart flags, visibility, modified/pending-restart/read-only flags).
@@ -428,7 +430,8 @@ default when `format` is omitted).
 
 ## Importing a redacted snapshot (#9120)
 
-Choose **Import JSON**, paste a redacted export (or pick the downloaded `.json` file), and choose
+Choose **Import** in the toolbar, paste a redacted export — JSON or `.properties` (or pick the
+downloaded `.json`/`.properties` file) — and choose
 **Preview diff** to safely move a configuration snapshot from another environment onto this server.
 A redacted `.properties` export (`format=properties`, #9558) can be pasted or chosen instead —
 the panel detects JSON vs `.properties` automatically (#9561) and both formats run through the
