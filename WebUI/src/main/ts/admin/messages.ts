@@ -833,6 +833,15 @@ export const ADMIN_MSG = {
   SCIM_SCOPE_REQUIRED: "perc.ui.admin.scim@Select at least one scope.",
   SCIM_REVOKE_NAMED_PROMPT:
     "perc.ui.admin.scim@Revoke token {0}? Identity providers still using it will fail with 401.",
+  /** SCIM deactivated-user registry visibility and reactivation (#9660, parent #8977) */
+  SCIM_DEACTIVATED_TITLE: "perc.ui.admin.scim@Deactivated users",
+  SCIM_DEACTIVATED_DESCRIPTION:
+    "perc.ui.admin.scim@Users deprovisioned by the identity provider over SCIM (active=false). Clear an entry to reactivate a user after their account is restored locally.",
+  SCIM_DEACTIVATED_EMPTY: "perc.ui.admin.scim@No SCIM-deactivated users.",
+  SCIM_REACTIVATE_USER: "perc.ui.admin.scim@Reactivate",
+  SCIM_REACTIVATE_PROMPT:
+    "perc.ui.admin.scim@Clear the SCIM deactivation for {0}? The user can sign in again after their account is restored.",
+  SCIM_REACTIVATED: "perc.ui.admin.scim@Deactivated user cleared.",
 
   /** Configuration catalog tab & browser (#9029 Slice 1, read-only Server/JVM domain) */
   TAB_CONFIGURATION: "perc.ui.admin.configcatalog@Configuration",

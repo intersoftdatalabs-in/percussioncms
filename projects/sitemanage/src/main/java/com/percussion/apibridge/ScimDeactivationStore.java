@@ -100,16 +100,22 @@ final class ScimDeactivationStore {
     }
   }
 
-  void clearDeactivated(String userName) {
+  /**
+   * Remove a deactivated user name. Returns {@code true} when an existing entry was removed,
+   * {@code false} when the name was blank or had no entry.
+   */
+  boolean clearDeactivated(String userName) {
     String key = normalizeName(userName);
     if (key == null) {
-      return;
+      return false;
     }
     synchronized (registryLock) {
       Set<String> names = readNamesStrict();
-      if (names.remove(key)) {
-        writeNames(names);
+      if (!names.remove(key)) {
+        return false;
       }
+      writeNames(names);
+      return true;
     }
   }
 

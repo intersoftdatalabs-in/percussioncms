@@ -32,6 +32,8 @@ vi.mock("../../../main/ts/api/scim/scimApi", async () => {
     setScimEnabled: vi.fn(),
     createScimToken: vi.fn(),
     revokeScimToken: vi.fn(),
+    fetchScimDeactivatedUsers: vi.fn(),
+    clearScimDeactivatedUser: vi.fn(),
   };
 });
 
@@ -79,6 +81,8 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
       createdAt: "2026-01-02T00:00:00Z",
     });
     vi.mocked(api.revokeScimToken).mockResolvedValue(undefined);
+    vi.mocked(api.fetchScimDeactivatedUsers).mockResolvedValue({ users: [], count: 0 });
+    vi.mocked(api.clearScimDeactivatedUser).mockResolvedValue(undefined);
   });
 
   it("renders base URL, discovery endpoints, and the named token table without token values", async () => {
@@ -337,5 +341,72 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
     expect(screen.getByTestId("scim-token-last-used-soon").textContent).toContain(
       "2026-01-05T00:00:00Z",
     );
+  });
+
+  it("lists SCIM-deactivated users in accessible table markup and clears one only after in-app confirmation (#9660)", async () => {
+    vi.mocked(api.fetchScimDeactivatedUsers)
+      .mockResolvedValueOnce({
+        users: [{ userName: "alice" }, { userName: "bob" }],
+        count: 2,
+      })
+      .mockResolvedValue({ users: [{ userName: "bob" }], count: 1 });
+    render(<ScimProvisioningSection />);
+
+    const table = await screen.findByTestId("scim-deactivated-table");
+    expect(table.tagName).toBe("TABLE");
+    expect(table.getAttribute("aria-label")).toBe("Deactivated users");
+    expect(screen.getByTestId("scim-deactivated-row-alice").textContent).toContain("alice");
+    expect(screen.getByTestId("scim-deactivated-row-bob").textContent).toContain("bob");
+
+    // First click only opens the inline confirm prompt; nothing is cleared yet.
+    fireEvent.click(screen.getByTestId("scim-reactivate-alice"));
+    expect(api.clearScimDeactivatedUser).not.toHaveBeenCalled();
+    expect((await screen.findByTestId("scim-reactivate-prompt-alice")).textContent).toBe(
+      "Clear the SCIM deactivation for alice? The user can sign in again after their account is restored.",
+    );
+
+    // Cancel closes the prompt without calling the API.
+    fireEvent.click(screen.getByTestId("scim-reactivate-cancel-alice"));
+    expect(api.clearScimDeactivatedUser).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("scim-reactivate-prompt-alice")).toBeNull();
+    expect(screen.getByTestId("scim-reactivate-alice")).toBeDefined();
+
+    // Confirming calls DELETE for that user and reloads the list.
+    fireEvent.click(screen.getByTestId("scim-reactivate-alice"));
+    fireEvent.click(await screen.findByTestId("scim-reactivate-confirm-alice"));
+    await waitFor(() => expect(api.clearScimDeactivatedUser).toHaveBeenCalledWith("alice"));
+    expect(api.clearScimDeactivatedUser).toHaveBeenCalledTimes(1);
+    expect((await screen.findByTestId("scim-notice")).textContent).toContain(
+      "Deactivated user cleared.",
+    );
+    await waitFor(() => expect(screen.queryByTestId("scim-deactivated-row-alice")).toBeNull());
+    expect(screen.getByTestId("scim-deactivated-row-bob")).toBeDefined();
+    expect(api.fetchScimDeactivatedUsers).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the empty state when no users are deactivated by SCIM (#9660)", async () => {
+    render(<ScimProvisioningSection />);
+
+    expect((await screen.findByTestId("scim-deactivated-empty")).textContent).toContain(
+      "No SCIM-deactivated users.",
+    );
+    expect(screen.queryByTestId("scim-deactivated-table")).toBeNull();
+  });
+
+  it("surfaces an error and keeps the row when clearing a deactivated user fails (#9660)", async () => {
+    vi.mocked(api.fetchScimDeactivatedUsers).mockResolvedValue({
+      users: [{ userName: "alice" }],
+      count: 1,
+    });
+    vi.mocked(api.clearScimDeactivatedUser).mockRejectedValue(new Error("boom"));
+    render(<ScimProvisioningSection />);
+
+    fireEvent.click(await screen.findByTestId("scim-reactivate-alice"));
+    fireEvent.click(await screen.findByTestId("scim-reactivate-confirm-alice"));
+
+    await waitFor(() => expect(api.clearScimDeactivatedUser).toHaveBeenCalledWith("alice"));
+    expect((await screen.findByTestId("scim-error")).textContent).toContain("boom");
+    // The list reloads after the failed clear; the entry is still present server-side.
+    expect(await screen.findByTestId("scim-deactivated-row-alice")).toBeDefined();
   });
 });

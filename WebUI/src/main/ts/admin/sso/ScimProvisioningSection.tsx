@@ -17,8 +17,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
 import {
+  clearScimDeactivatedUser,
   createScimToken,
   fetchScimAdminConfig,
+  fetchScimDeactivatedUsers,
   isScimForbiddenError,
   revokeScimToken,
   scimBaseUrl,
@@ -26,7 +28,8 @@ import {
   setScimEnabled,
 } from "../../api/scim/scimApi";
 import { SCIM_SCOPES } from "../../api/scim/types";
-import type { ScimAdminConfig } from "../../api/scim/types";
+import type { ScimAdminConfig, ScimDeactivatedUser } from "../../api/scim/types";
+import { SimpleCatalogTable, type SimpleCatalogRow } from "../../components/CatalogTable";
 import { message } from "../../i18n/message";
 import { ADMIN_MSG } from "../messages";
 
@@ -39,6 +42,10 @@ import { ADMIN_MSG } from "../messages";
  * expiry; view the token table (name, scopes, created, expires, last used); revoke any token
  * independently. The plaintext is shown exactly once on creation and never rendered again; the
  * server stores only its SHA-256 hash.
+ *
+ * <p>Also lists the users SCIM has deactivated ({@code active=false}, #9660) in a separate
+ * Deactivated Users table so an Administrator can clear a stale entry after a user is restored
+ * locally; clearing is gated by an inline in-app confirmation and written to the audit log.
  */
 
 /** Milliseconds in one day — the near-expiry warning window for a token (#9239, #9366). */
@@ -86,6 +93,10 @@ export const ScimProvisioningSection: React.FC = () => {
   // exposing an empty value; read the live validity at submit so an incomplete draft is never
   // mistaken for blank.
   const expiresInputRef = useRef<HTMLInputElement | null>(null);
+  // SCIM deactivated-user registry (#9660): rows come from the Admin-only list endpoint.
+  const [deactivated, setDeactivated] = useState<ScimDeactivatedUser[]>([]);
+  const [deactivatedLoading, setDeactivatedLoading] = useState<boolean>(true);
+  const [pendingReactivateName, setPendingReactivateName] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -109,9 +120,29 @@ export const ScimProvisioningSection: React.FC = () => {
     }
   }, []);
 
+  const loadDeactivated = useCallback(async () => {
+    setDeactivatedLoading(true);
+    try {
+      const loaded = await fetchScimDeactivatedUsers();
+      setDeactivated(loaded.users);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isScimForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setDeactivatedLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadDeactivated();
+  }, [load, loadDeactivated]);
 
   // Tick every 30s so expiry warning states stay current while the panel remains open.
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
@@ -213,6 +244,22 @@ export const ScimProvisioningSection: React.FC = () => {
       report(err);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const onReactivate = async (userName: string): Promise<void> => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await clearScimDeactivatedUser(userName);
+      setPendingReactivateName(null);
+      setNotice(message(ADMIN_MSG.SCIM_REACTIVATED));
+    } catch (err) {
+      report(err);
+    } finally {
+      setSaving(false);
+      await loadDeactivated();
     }
   };
 
@@ -449,6 +496,74 @@ export const ScimProvisioningSection: React.FC = () => {
           )}
         </>
       )}
+
+      <section
+        data-testid="scim-deactivated-section"
+        aria-label={message(ADMIN_MSG.SCIM_DEACTIVATED_TITLE)}
+      >
+        <h3>{message(ADMIN_MSG.SCIM_DEACTIVATED_TITLE)}</h3>
+        <p>{message(ADMIN_MSG.SCIM_DEACTIVATED_DESCRIPTION)}</p>
+        {deactivatedLoading ? (
+          <p data-testid="scim-deactivated-loading">{message(ADMIN_MSG.LOADING)}</p>
+        ) : deactivated.length === 0 ? (
+          <p data-testid="scim-deactivated-empty">{message(ADMIN_MSG.SCIM_DEACTIVATED_EMPTY)}</p>
+        ) : (
+          <SimpleCatalogTable
+            tableTestId="scim-deactivated-table"
+            tableAriaLabel={message(ADMIN_MSG.SCIM_DEACTIVATED_TITLE)}
+            rowTestId="scim-deactivated-row"
+            columns={[
+              message(ADMIN_MSG.SSO_COL_NAME),
+              { label: "", ariaLabel: message(ADMIN_MSG.SCIM_REACTIVATE_USER) },
+            ]}
+            rows={deactivated.map(
+              (entry): SimpleCatalogRow => ({
+                key: entry.userName,
+                testId: `scim-deactivated-row-${entry.userName}`,
+                cells: [
+                  entry.userName,
+                  {
+                    content:
+                      pendingReactivateName === entry.userName ? (
+                        <>
+                          <span data-testid={`scim-reactivate-prompt-${entry.userName}`}>
+                            {fillPlaceholders(message(ADMIN_MSG.SCIM_REACTIVATE_PROMPT), [
+                              entry.userName,
+                            ])}
+                          </span>{" "}
+                          <button
+                            type="button"
+                            data-testid={`scim-reactivate-confirm-${entry.userName}`}
+                            disabled={saving}
+                            onClick={() => void onReactivate(entry.userName)}
+                          >
+                            {message(ADMIN_MSG.SCIM_REACTIVATE_USER)}
+                          </button>{" "}
+                          <button
+                            type="button"
+                            data-testid={`scim-reactivate-cancel-${entry.userName}`}
+                            onClick={() => setPendingReactivateName(null)}
+                          >
+                            {message(ADMIN_MSG.CANCEL)}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={`scim-reactivate-${entry.userName}`}
+                          disabled={saving}
+                          onClick={() => setPendingReactivateName(entry.userName)}
+                        >
+                          {message(ADMIN_MSG.SCIM_REACTIVATE_USER)}
+                        </button>
+                      ),
+                  },
+                ],
+              }),
+            )}
+          />
+        )}
+      </section>
     </section>
   );
 };

@@ -17,9 +17,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
+  clearScimDeactivatedUser,
   createScimToken,
   fetchScimAdminConfig,
+  fetchScimDeactivatedUsers,
   revokeScimToken,
+  ScimForbiddenError,
   scimDiscoveryUrls,
   setScimEnabled,
 } from "../../../../main/ts/api/scim/scimApi";
@@ -170,6 +173,48 @@ describe("scimApi (#9124, #9366)", () => {
     expect(client.del).toHaveBeenCalledWith(
       expect.stringContaining("/scim/admin/tokens/tok%2F1"),
     );
+  });
+
+  it("lists SCIM-deactivated users from flat or wrapped payloads (#9660)", async () => {
+    vi.mocked(client.get).mockResolvedValueOnce({
+      users: [{ userName: "alice" }, { userName: "bob" }],
+      count: 2,
+    });
+
+    const flat = await fetchScimDeactivatedUsers();
+
+    expect(flat).toEqual({
+      users: [{ userName: "alice" }, { userName: "bob" }],
+      count: 2,
+    });
+    expect(client.get).toHaveBeenCalledWith(
+      expect.stringContaining("/scim/admin/deactivated-users"),
+    );
+
+    vi.mocked(client.get).mockResolvedValueOnce({
+      ScimDeactivatedUsers: { users: [{ userName: "carol" }], count: 1 },
+    });
+    const wrapped = await fetchScimDeactivatedUsers();
+    expect(wrapped.users).toEqual([{ userName: "carol" }]);
+    expect(wrapped.count).toBe(1);
+  });
+
+  it("clears one deactivated user via DELETE with an encoded user name (#9660)", async () => {
+    vi.mocked(client.del).mockResolvedValue(undefined);
+
+    await clearScimDeactivatedUser("jane.doe@example.com");
+
+    expect(client.del).toHaveBeenCalledWith(
+      expect.stringContaining("/scim/admin/deactivated-users/jane.doe%40example.com"),
+    );
+  });
+
+  it("maps 403 on the deactivated-user endpoints to ScimForbiddenError (#9660)", async () => {
+    vi.mocked(client.get).mockRejectedValue({ status: 403 });
+    await expect(fetchScimDeactivatedUsers()).rejects.toBeInstanceOf(ScimForbiddenError);
+
+    vi.mocked(client.del).mockRejectedValue({ status: 403 });
+    await expect(clearScimDeactivatedUser("alice")).rejects.toBeInstanceOf(ScimForbiddenError);
   });
 
   it("derives the RFC 7644 discovery endpoint URLs from the SCIM base URL (#9194)", () => {

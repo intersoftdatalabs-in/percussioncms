@@ -59,9 +59,15 @@ class ScimDeactivationStoreTest {
     assertTrue(reopened.isDeactivated("ALICE"));
     assertEquals(Set.of("alice", "bob"), reopened.deactivatedUserNames());
 
-    reopened.clearDeactivated("ALICE");
+    assertTrue(reopened.clearDeactivated("ALICE"));
     assertFalse(reopened.isDeactivated("alice"));
     assertTrue(reopened.isDeactivated("bob"));
+    assertEquals(Set.of("bob"), store().deactivatedUserNames());
+
+    // Clearing a missing/blank name reports false and leaves the registry untouched (#9660).
+    assertFalse(reopened.clearDeactivated("alice"));
+    assertFalse(reopened.clearDeactivated("   "));
+    assertFalse(reopened.clearDeactivated(null));
     assertEquals(Set.of("bob"), store().deactivatedUserNames());
   }
 

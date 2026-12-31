@@ -100,6 +100,73 @@ class ScimAdminAdaptorTest {
         assertThrows(WebApplicationException.class, () -> adaptor.revokeToken("tok"))
             .getResponse()
             .getStatus());
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, adaptor::listDeactivatedUsers)
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(WebApplicationException.class, () -> adaptor.clearDeactivatedUser("alice"))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  void deactivatedUsersListAndClearUseRegistryBesideConfig() throws Exception {
+    // The adaptor derives rxconfig/Scim/scim-deactivated-users.json beside the config file, the
+    // same sibling the provisioning adaptor writes deactivations to (#9660).
+    ScimDeactivationStore deactivations =
+        new ScimDeactivationStore(
+            () -> tempDir.resolve(ScimDeactivationStore.REGISTRY_FILE_NAME));
+    deactivations.markDeactivated("Bob");
+    deactivations.markDeactivated("alice");
+
+    assertEquals(2, adaptor.listDeactivatedUsers().getCount(), "Admin lists deactivated users");
+    assertEquals("alice", adaptor.listDeactivatedUsers().getUsers().get(0).getUserName());
+    assertEquals("bob", adaptor.listDeactivatedUsers().getUsers().get(1).getUserName());
+
+    // Clearing is case-insensitive (the registry normalizes names) and persists.
+    adaptor.clearDeactivatedUser("ALICE");
+    assertEquals(1, adaptor.listDeactivatedUsers().getCount());
+    assertFalse(deactivations.isDeactivated("alice"));
+    assertTrue(deactivations.isDeactivated("bob"));
+    Path registryFileOnDisk = tempDir.resolve(ScimDeactivationStore.REGISTRY_FILE_NAME);
+    assertFalse(
+        Files.readString(registryFileOnDisk, StandardCharsets.UTF_8).contains("\"alice\""));
+
+    // Unknown and already-cleared users are 404; a blank name is 400.
+    assertEquals(
+        404,
+        assertThrows(WebApplicationException.class, () -> adaptor.clearDeactivatedUser("alice"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class, () -> adaptor.clearDeactivatedUser("nobody"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> adaptor.clearDeactivatedUser("  "))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> adaptor.clearDeactivatedUser(null))
+            .getResponse()
+            .getStatus());
+
+    // A corrupt registry lists empty (fail-soft read) but refuses mutations with 500.
+    Files.writeString(registryFileOnDisk, "{not json", StandardCharsets.UTF_8);
+    assertEquals(0, adaptor.listDeactivatedUsers().getCount());
+    assertEquals(
+        500,
+        assertThrows(WebApplicationException.class, () -> adaptor.clearDeactivatedUser("bob"))
+            .getResponse()
+            .getStatus());
+    assertEquals("{not json", Files.readString(registryFileOnDisk, StandardCharsets.UTF_8));
   }
 
   @Test

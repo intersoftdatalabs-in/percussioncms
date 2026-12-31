@@ -61,7 +61,7 @@ class SsoScimAuditErrorCodesTest {
       assertTrue(code.qualifiedCode().startsWith("SCIM-"), code.name());
       assertEquals(3, countPlaceholders(code.logMessageTemplate()), code.name());
     }
-    assertEquals(12, ScimAuditErrorCodes.values().length);
+    assertEquals(13, ScimAuditErrorCodes.values().length);
   }
 
   @Test
@@ -98,6 +98,10 @@ class SsoScimAuditErrorCodesTest {
     assertEquals(3005, ScimAuditErrorCodes.PREVIOUS_TOKEN_REVOKED.numericCode());
     assertEquals(
         "SCIM-3005", ScimAuditErrorCodes.PREVIOUS_TOKEN_REVOKED.qualifiedCode());
+    assertEquals(
+        AuditEventType.USER_UPDATE, ScimAuditErrorCodes.USER_REACTIVATED.eventType());
+    assertEquals(3104, ScimAuditErrorCodes.USER_REACTIVATED.numericCode());
+    assertEquals("SCIM-3104", ScimAuditErrorCodes.USER_REACTIVATED.qualifiedCode());
     assertEquals(AuditEventType.ACCESS_DENIED, ScimAuditErrorCodes.SCOPE_DENIED.eventType());
     assertEquals(3006, ScimAuditErrorCodes.SCOPE_DENIED.numericCode());
     assertEquals("SCIM-3006", ScimAuditErrorCodes.SCOPE_DENIED.qualifiedCode());
