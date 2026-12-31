@@ -56,6 +56,8 @@ import com.webauthn4j.verifier.attestation.statement.u2f.FIDOU2FAttestationState
 import com.webauthn4j.verifier.attestation.trustworthiness.certpath.DefaultCertPathTrustworthinessVerifier;
 import com.webauthn4j.verifier.attestation.trustworthiness.self.DefaultSelfAttestationTrustworthinessVerifier;
 import com.webauthn4j.verifier.exception.VerificationException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.TrustAnchor;
 import java.time.Clock;
@@ -341,6 +343,8 @@ public class PSPasskeyService implements IPSPasskeyService {
             .filter(p -> expectedUserName.equalsIgnoreCase(p.getUserName()))
             .orElseThrow(() -> new IllegalArgumentException("Unrecognized passkey credential."));
 
+    verifyUserHandleCrossCheck(parsed, stored);
+
     CredentialRecord credentialRecord = toCredentialRecord(stored);
     List<byte[]> allowCredentials = List.of(Base64UrlUtil.decode(stored.getCredentialId()));
     AuthenticationParameters authParams =
@@ -367,6 +371,33 @@ public class PSPasskeyService implements IPSPasskeyService {
     stored.setBackupState(bs);
     stored.setLastUsedAt(usedAt);
     return stored;
+  }
+
+  /**
+   * WebAuthn §7.2 step 6 cross-check (#9565): when the authenticator returned a user handle
+   * and the stored credential carries one, fail closed unless they match, before signature
+   * verification or any sign-count update. The stored handle is persisted as the base64url
+   * encoding of the raw handle bytes sent at registration (see {@code
+   * resolveOrCreateUserHandle}), while {@code parsed.getUserHandle()} holds the raw bytes, so
+   * the authenticator value is re-encoded into the stored form before the constant-time
+   * comparison. Assertions from non-discoverable authenticators return no handle (and legacy
+   * rows may carry none); those stay compatible. Rejection uses the same generic message as
+   * an unrecognized credential — no handle bytes appear in messages or logs.
+   */
+  private static void verifyUserHandleCrossCheck(AuthenticationData parsed, PSMfaPasskey stored) {
+    byte[] authenticatorUserHandle = parsed.getUserHandle();
+    String storedUserHandle = stored.getUserHandle();
+    if (authenticatorUserHandle == null
+        || authenticatorUserHandle.length == 0
+        || StringUtils.isBlank(storedUserHandle)) {
+      return;
+    }
+    byte[] expected = storedUserHandle.trim().getBytes(StandardCharsets.UTF_8);
+    byte[] actual =
+        Base64UrlUtil.encodeToString(authenticatorUserHandle).getBytes(StandardCharsets.UTF_8);
+    if (!MessageDigest.isEqual(expected, actual)) {
+      throw new IllegalArgumentException("Unrecognized passkey credential.");
+    }
   }
 
   @Override

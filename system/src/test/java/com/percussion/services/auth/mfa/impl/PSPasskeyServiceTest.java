@@ -60,6 +60,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -358,6 +359,22 @@ class PSPasskeyServiceTest {
       byte flags,
       boolean corruptSignature)
       throws Exception {
+    return buildAuthenticationResponse(
+        oc, rpId, origin, challenge, credId, kp, signCount, flags, corruptSignature, null);
+  }
+
+  private String buildAuthenticationResponse(
+      ObjectConverter oc,
+      String rpId,
+      String origin,
+      String challenge,
+      byte[] credId,
+      KeyPair kp,
+      long signCount,
+      byte flags,
+      boolean corruptSignature,
+      byte[] userHandle)
+      throws Exception {
     byte[] clientDataBytes =
         JSON.writeValueAsString(
                 Map.of("type", "webauthn.get", "challenge", challenge, "origin", origin, "crossOrigin", false))
@@ -378,16 +395,19 @@ class PSPasskeyServiceTest {
     }
 
     String credIdB64Url = Base64UrlUtil.encodeToString(credId);
+    Map<String, Object> response = new LinkedHashMap<>();
+    response.put("clientDataJSON", Base64UrlUtil.encodeToString(clientDataBytes));
+    response.put("authenticatorData", Base64UrlUtil.encodeToString(authDataBytes));
+    response.put("signature", Base64UrlUtil.encodeToString(sig));
+    if (userHandle != null) {
+      response.put("userHandle", Base64UrlUtil.encodeToString(userHandle));
+    }
     return JSON.writeValueAsString(
         Map.of(
             "id", credIdB64Url,
             "rawId", credIdB64Url,
             "type", "public-key",
-            "response",
-                Map.of(
-                    "clientDataJSON", Base64UrlUtil.encodeToString(clientDataBytes),
-                    "authenticatorData", Base64UrlUtil.encodeToString(authDataBytes),
-                    "signature", Base64UrlUtil.encodeToString(sig)),
+            "response", response,
             "clientExtensionResults", Map.of()));
   }
 
@@ -555,6 +575,150 @@ class PSPasskeyServiceTest {
         () ->
             f.service()
                 .verifyLoginAuthentication(badSig.challengeTxId(), badAssertion, ORIGIN));
+  }
+
+  /**
+   * WebAuthn §7.2 step 6 (#9565): an assertion whose returned user handle matches the stored
+   * credential's handle verifies; a mismatched handle fails closed with the generic
+   * unrecognized-credential error (no handle material in the message, no sign-count update)
+   * on both the step-up and discoverable login paths; absent/empty authenticator handles and
+   * blank stored handles remain compatible with non-discoverable authenticators.
+   */
+  @Test
+  void assertionUserHandleCrossCheckRejectsMismatchAndToleratesAbsentHandles() throws Exception {
+    TestFixture f = createFixture();
+    KeyPair kp = generateEcKeyPair();
+    byte[] credId = new byte[] {9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11, 12, 13, 14, 15, 16};
+    String storedUserHandle = registerPasskey(f, kp, credId);
+    assertFalse(storedUserHandle.isBlank());
+    byte[] matchingHandle = Base64UrlUtil.decode(storedUserHandle);
+    byte[] foreignHandle = "someone-elses-handle".getBytes(StandardCharsets.UTF_8);
+    byte authFlags = (byte) (AuthenticatorData.BIT_UP | AuthenticatorData.BIT_UV);
+    PSMfaPasskey stored = f.passkeysById().values().stream().findFirst().orElseThrow();
+
+    // Matching returned userHandle verifies.
+    PSPasskeyOptions authMatch = f.service().startAuthentication("alice", ORIGIN);
+    String matchChallenge = (String) JSON.readValue(authMatch.optionsJson(), MAP_TYPE).get("challenge");
+    String matchAssertion =
+        buildAuthenticationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, matchChallenge, credId, kp, 1L, authFlags, false,
+            matchingHandle);
+    assertEquals(
+        1L,
+        f.service()
+            .verifyAuthentication("alice", authMatch.challengeTxId(), matchAssertion, ORIGIN)
+            .getSignCount());
+
+    // Mismatched returned userHandle fails closed on the step-up path, generically.
+    PSPasskeyOptions authMismatch = f.service().startAuthentication("alice", ORIGIN);
+    String mismatchChallenge =
+        (String) JSON.readValue(authMismatch.optionsJson(), MAP_TYPE).get("challenge");
+    String mismatchAssertion =
+        buildAuthenticationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, mismatchChallenge, credId, kp, 2L, authFlags, false,
+            foreignHandle);
+    IllegalArgumentException mismatch =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                f.service()
+                    .verifyAuthentication(
+                        "alice", authMismatch.challengeTxId(), mismatchAssertion, ORIGIN));
+    assertEquals("Unrecognized passkey credential.", mismatch.getMessage());
+    assertFalse(mismatch.getMessage().contains(storedUserHandle));
+    assertFalse(
+        mismatch.getMessage().contains(Base64UrlUtil.encodeToString(foreignHandle)));
+    assertEquals(1L, stored.getSignCount());
+
+    // Mismatched returned userHandle also fails closed on the discoverable login path.
+    PSPasskeyOptions loginMismatch = f.service().startLoginAuthentication(null, ORIGIN);
+    String loginMismatchChallenge =
+        (String) JSON.readValue(loginMismatch.optionsJson(), MAP_TYPE).get("challenge");
+    String loginMismatchAssertion =
+        buildAuthenticationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, loginMismatchChallenge, credId, kp, 2L, authFlags,
+            false, foreignHandle);
+    IllegalArgumentException loginRejected =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                f.service()
+                    .verifyLoginAuthentication(
+                        loginMismatch.challengeTxId(), loginMismatchAssertion, ORIGIN));
+    assertEquals("Unrecognized passkey credential.", loginRejected.getMessage());
+    assertEquals(1L, stored.getSignCount());
+
+    // Absent authenticator userHandle (non-discoverable) remains compatible.
+    PSPasskeyOptions authAbsent = f.service().startAuthentication("alice", ORIGIN);
+    String absentChallenge = (String) JSON.readValue(authAbsent.optionsJson(), MAP_TYPE).get("challenge");
+    String absentAssertion =
+        buildAuthenticationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, absentChallenge, credId, kp, 2L, authFlags, false);
+    assertEquals(
+        2L,
+        f.service()
+            .verifyAuthentication("alice", authAbsent.challengeTxId(), absentAssertion, ORIGIN)
+            .getSignCount());
+
+    // Empty authenticator userHandle remains compatible.
+    PSPasskeyOptions authEmpty = f.service().startAuthentication("alice", ORIGIN);
+    String emptyChallenge = (String) JSON.readValue(authEmpty.optionsJson(), MAP_TYPE).get("challenge");
+    String emptyAssertion =
+        buildAuthenticationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, emptyChallenge, credId, kp, 3L, authFlags, false,
+            new byte[0]);
+    assertEquals(
+        3L,
+        f.service()
+            .verifyAuthentication("alice", authEmpty.challengeTxId(), emptyAssertion, ORIGIN)
+            .getSignCount());
+
+    // Matching returned userHandle verifies on the discoverable login path too.
+    PSPasskeyOptions loginMatch = f.service().startLoginAuthentication(null, ORIGIN);
+    String loginMatchChallenge =
+        (String) JSON.readValue(loginMatch.optionsJson(), MAP_TYPE).get("challenge");
+    String loginMatchAssertion =
+        buildAuthenticationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, loginMatchChallenge, credId, kp, 4L, authFlags,
+            false, matchingHandle);
+    assertEquals(
+        4L,
+        f.service()
+            .verifyLoginAuthentication(loginMatch.challengeTxId(), loginMatchAssertion, ORIGIN)
+            .getSignCount());
+
+    // Blank stored userHandle (legacy row) remains compatible with a returned handle.
+    stored.setUserHandle("");
+    PSPasskeyOptions authBlankStored = f.service().startAuthentication("alice", ORIGIN);
+    String blankStoredChallenge =
+        (String) JSON.readValue(authBlankStored.optionsJson(), MAP_TYPE).get("challenge");
+    String blankStoredAssertion =
+        buildAuthenticationResponse(
+            f.objectConverter(), RP_ID, ORIGIN, blankStoredChallenge, credId, kp, 5L, authFlags,
+            false, foreignHandle);
+    assertEquals(
+        5L,
+        f.service()
+            .verifyAuthentication(
+                "alice", authBlankStored.challengeTxId(), blankStoredAssertion, ORIGIN)
+            .getSignCount());
+  }
+
+  private String registerPasskey(TestFixture f, KeyPair kp, byte[] credId) throws Exception {
+    PSPasskeyOptions regOpts = f.service().startRegistration("alice", "Alice", "Laptop", ORIGIN);
+    String regChallenge = (String) JSON.readValue(regOpts.optionsJson(), MAP_TYPE).get("challenge");
+    byte regFlags =
+        (byte)
+            (AuthenticatorData.BIT_UP
+                | AuthenticatorData.BIT_UV
+                | AuthenticatorData.BIT_AT);
+    String regResp =
+        buildRegistrationResponse(f.objectConverter(), RP_ID, ORIGIN, regChallenge, credId, kp, 0L, regFlags);
+    f.service().finishRegistration("alice", regOpts.challengeTxId(), "Laptop", regResp, ORIGIN);
+    return f.passkeysById().values().stream()
+        .findFirst()
+        .orElseThrow(() -> new AssertionError("passkey was not stored"))
+        .getUserHandle();
   }
 
   @Test
