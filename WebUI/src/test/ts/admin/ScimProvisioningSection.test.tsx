@@ -45,8 +45,15 @@ vi.mock("../../../main/ts/api/auth/authMfaApi", async () => {
   return {
     ...actual,
     verifyMfaStepUp: vi.fn(),
+    getMyMfaStatus: vi.fn(),
   };
 });
+
+// jsdom has no WebAuthn; report support so the prompt's passkey option renders (#9777).
+vi.mock("@simplewebauthn/browser", () => ({
+  browserSupportsWebAuthn: () => true,
+  startAuthentication: vi.fn(),
+}));
 
 /** HTTP 428 body the REST layer returns when recent-MFA step-up is required (#9707). */
 function stepUpRequiredBody(): unknown {
@@ -107,6 +114,7 @@ function sampleConfig(overrides: Partial<ScimAdminConfig> = {}): ScimAdminConfig
 describe("ScimProvisioningSection (#9124, #9366)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({ passkeyCount: 0 } as never);
     vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(sampleConfig());
     vi.mocked(api.setScimEnabled).mockResolvedValue(sampleConfig({ enabled: true }));
     vi.mocked(api.createScimToken).mockResolvedValue({
@@ -510,6 +518,21 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
     await waitFor(() => expect(api.revokeScimToken).toHaveBeenCalledTimes(2));
     expect(api.revokeScimToken).toHaveBeenLastCalledWith("tok1");
     expect((await screen.findByTestId("scim-notice")).textContent).toContain("revoked");
+  });
+
+  it("offers the passkey step-up option when the admin has a passkey (#9777)", async () => {
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({ passkeyCount: 1 } as never);
+    vi.mocked(api.setScimEnabled)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue(sampleConfig({ enabled: true }));
+    mockStepUpVerified();
+    render(<ScimProvisioningSection />);
+
+    fireEvent.click(await screen.findByTestId("scim-enabled"));
+    fireEvent.click(screen.getByTestId("scim-save-enabled"));
+
+    expect(await screen.findByTestId("scim-stepup-passkey")).toBeDefined();
+    expect(mfaApi.getMyMfaStatus).toHaveBeenCalled();
   });
 
   it("shows the empty state when no users are deactivated by SCIM (#9660)", async () => {

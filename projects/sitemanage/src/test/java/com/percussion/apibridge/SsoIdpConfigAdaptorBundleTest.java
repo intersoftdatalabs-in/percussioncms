@@ -30,7 +30,11 @@ import com.percussion.rest.sso.SsoIdpConfigImportRequest;
 import com.percussion.rest.sso.SsoIdpConfigImportResult;
 import com.percussion.rest.sso.SsoIdpConfigImportRow;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.mfa.IPSMfaService;
+import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import jakarta.ws.rs.WebApplicationException;
+import org.mockito.Mockito;
+import org.springframework.mock.web.MockHttpSession;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -432,6 +436,48 @@ class SsoIdpConfigAdaptorBundleTest {
     assertEquals(Boolean.TRUE, applied.getApplied());
     assertEquals(0, applied.getAppliedCount());
     assertFalse(Files.exists(registryFile.get()), "no registry write for an empty bundle");
+  }
+
+  /** Adaptor wired with a mock MFA service + fixed session for step-up tests (#9777). */
+  private SsoIdpConfigAdaptor stepUpAdaptor(IPSMfaService mfaService, MockHttpSession session) {
+    SsoIdpConfigAdaptor stepUp =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    stepUp.setMfaService(mfaService);
+    stepUp.setSessionSupplier(() -> session);
+    return stepUp;
+  }
+
+  @Test
+  void bundleApplyRequiresRecentStepUpWhenEnrolledButDryRunIsExempt() {
+    // Enrolled admin without recent MFA: the read-only dry-run preview is NOT blocked...
+    IPSMfaService gatedMfa = Mockito.mock(IPSMfaService.class);
+    MockHttpSession gatedSession = new MockHttpSession();
+    Mockito.doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(gatedMfa)
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(gatedSession));
+    SsoIdpConfigAdaptor gated = stepUpAdaptor(gatedMfa, gatedSession);
+
+    SsoIdpConfigImportResult preview = gated.importBundle(request(true, oidcBody("Okta")));
+    assertEquals(Boolean.TRUE, preview.getDryRun());
+    assertEquals(1, preview.getCreatedCount());
+    Mockito.verify(gatedMfa, Mockito.never())
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(gatedSession));
+
+    // ...but the apply is blocked before anything is written.
+    assertThrows(
+        PSStepUpRequiredException.class,
+        () -> gated.importBundle(request(false, oidcBody("Okta"))));
+    assertNull(adaptor.getConfig("okta"));
+
+    // Satisfied step-up: the apply proceeds.
+    IPSMfaService satisfiedMfa = Mockito.mock(IPSMfaService.class);
+    MockHttpSession satisfiedSession = new MockHttpSession();
+    SsoIdpConfigAdaptor satisfied = stepUpAdaptor(satisfiedMfa, satisfiedSession);
+    SsoIdpConfigImportResult applied = satisfied.importBundle(request(false, oidcBody("Okta")));
+    assertEquals(Boolean.TRUE, applied.getApplied());
+    assertNotNull(adaptor.getConfig("okta"));
+    Mockito.verify(satisfiedMfa, Mockito.times(1))
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(satisfiedSession));
   }
 
   @Test
