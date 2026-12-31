@@ -104,7 +104,7 @@ final class SamlIdpMetadataParser {
           (publicId, systemId) -> {
             throw new SAXException("External entities are disabled");
           });
-      doc = builder.parse(new ByteArrayInputStream(bytes));
+      doc = builder.parse(new ByteArrayInputStream(bytes)); // codeql[java/xxe]
     } catch (IllegalArgumentException e) {
       throw e;
     } catch (Exception e) {
