@@ -313,7 +313,14 @@ export function ViewsCatalogTree({
       if (!container) {
         return;
       }
-      const items = Array.from(container.querySelectorAll('[role="treeitem"]'));
+      // Skip the non-focusable empty-group placeholder treeitem (#9676):
+      // it is not a navigable catalog row, so it must not occupy an index
+      // in the visible-row mapping below.
+      const items = Array.from(
+        container.querySelectorAll(
+          '[role="treeitem"]:not([data-views-empty="true"])',
+        ),
+      );
       if (items.length === 0) {
         return;
       }
@@ -521,16 +528,30 @@ export function ViewsCatalogTree({
                     );
                   })}
                 {open && children.length === 0 && (
+                  // Ownership stops at the non-focusable treeitem wrapper
+                  // (#9676): a role=tree may only own treeitem/group, and
+                  // axe aria-required-children flags a nested role=status as
+                  // a direct semantic child (same pattern as the inline
+                  // new-folder row #5882). The live region keeps its
+                  // role=status announcement inside the wrapper.
                   <div
-                    role="status"
-                    data-testid={`explorer-views-group-${cat}-empty`}
+                    role="treeitem"
+                    aria-selected={false}
+                    aria-level={3}
+                    data-views-empty="true"
+                    data-testid={`explorer-views-group-${cat}-empty-row`}
                     style={nodeRowStyle(false, 2)}
                   >
-                    <span
-                      style={{ ...nodeLabelStyle, color: "#555", fontStyle: "italic" }}
+                    <div
+                      role="status"
+                      data-testid={`explorer-views-group-${cat}-empty`}
                     >
-                      {message(EXPLORER_MSG.VIEWS_GROUP_EMPTY)}
-                    </span>
+                      <span
+                        style={{ ...nodeLabelStyle, color: "#555", fontStyle: "italic" }}
+                      >
+                        {message(EXPLORER_MSG.VIEWS_GROUP_EMPTY)}
+                      </span>
+                    </div>
                   </div>
                 )}
               </div>

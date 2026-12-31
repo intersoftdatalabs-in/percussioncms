@@ -221,6 +221,32 @@ describe("ViewsCatalogTree arrow-key navigation (#7043)", () => {
     expect(document.activeElement).toBe(catalogRow("explorer-views-leaf-View_All"));
   });
 
+  it("arrow moves skip an expanded empty group placeholder", { timeout: KEYBOARD_NAV_TEST_TIMEOUT }, async () => {
+    // Empty catalog: group 1 still shows the Inbox leaf, groups 2-4 are
+    // empty. Expanding group 2 renders the non-focusable empty-row
+    // placeholder treeitem; the ArrowDown move must skip it and land on
+    // the next navigable row (group 3), not stall on or index the
+    // placeholder (#9676).
+    const rendered = render(
+      <ViewsCatalogTree listViews={async () => []} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("explorer-views-group-2")).toBeInTheDocument(),
+      { timeout: KEYBOARD_NAV_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(catalogRow("explorer-views-group-2-row"));
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("explorer-views-group-2-empty-row"),
+      ).toBeInTheDocument(),
+      { timeout: KEYBOARD_NAV_ROUND_TRIP_TIMEOUT },
+    );
+    focusCatalogRow("explorer-views-group-2-row");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(catalogRow("explorer-views-group-3-row"));
+    await renderA11yGate(rendered.container);
+  });
+
   it("moves the tab stop to the selected leaf after an external selection change", { timeout: KEYBOARD_NAV_TEST_TIMEOUT }, async () => {
     const onSelectView = vi.fn();
     const rendered = render(
