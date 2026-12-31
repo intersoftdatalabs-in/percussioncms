@@ -165,6 +165,17 @@ class PSRegionCSSFileServiceTest {
   }
 
   @Test
+  void copyFileNullSourceCreatesDummyTargetFile() throws Exception {
+    Path target = themesRoot.toPath().resolve("theme").resolve("perc").resolve("perc_region.css");
+
+    service.copyFile(null, target.toString());
+
+    assertTrue(Files.exists(target));
+    String content = Files.readString(target);
+    assertTrue(content.contains(".percDummyRule"), content);
+  }
+
+  @Test
   void mergeFileOverridesMatchingTreeRegionsAndKeepsUnrelatedTargetRegions() throws Exception {
     Path source = regionCssFile(Path.of("source.css").toString());
     Files.writeString(

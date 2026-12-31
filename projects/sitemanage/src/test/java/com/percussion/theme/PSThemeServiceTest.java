@@ -741,6 +741,26 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void prepareForEditRegionCssCreatesCacheWhenThemeHasNoPersistedFile() throws Exception {
+    // A theme folder without perc/perc_region.css (fresh install) must still
+    // allow the editor to prepare an empty cache (issue #9648).
+    Path themeDir = themesRoot.resolve("FreshTheme");
+    Files.createDirectories(themeDir);
+    Files.writeString(themeDir.resolve("FreshTheme.css"), THEME_CSS);
+
+    service.prepareForEditRegionCSS("FreshTheme", "tpl");
+
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("FreshTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    assertTrue(Files.exists(cached));
+    assertTrue(Files.readString(cached).contains(".percDummyRule"));
+  }
+
+  @Test
   void mergeRegionCssIgnoresDeletionAfterCancelRestoresCache() throws Exception {
     createTheme(themesRoot, "MyTheme", THEME_CSS);
     String original = regionCss(cssRegion("outer", "oldInner", "color", "red"));

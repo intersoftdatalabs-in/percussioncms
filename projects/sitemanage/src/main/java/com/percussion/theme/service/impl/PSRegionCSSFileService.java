@@ -858,9 +858,11 @@ public class PSRegionCSSFileService {
    * @param targetPath the path of the target file. It may not be empty.
    */
   public void copyFile(String srcPath, String targetPath) throws PSThemeNotFoundException {
-    notEmpty(srcPath);
     notEmpty(targetPath);
-    if (srcPath != null) validatePath(srcPath);
+    if (srcPath != null) {
+      notEmpty(srcPath);
+      validatePath(srcPath);
+    }
     validatePath(targetPath);
 
     File srcFile = getSourceFile(srcPath);
