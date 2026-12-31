@@ -54,6 +54,7 @@ const SPJWKS_PROVIDER_ID = `qa-sso-spjwks-${Date.now() + 11}`;
 // configured display order (z-id carries the smaller order and must render first).
 const ORDER_FIRST_ID = `qa-sso-order-z-${Date.now() + 12}`;
 const STEPUP_PROVIDER_ID = `qa-sso-stepup-${Date.now() + 13}`;
+const REFRESH_STEPUP_PROVIDER_ID = `qa-sso-refresh-stepup-${Date.now() + 14}`;
 const ORDER_SECOND_ID = `qa-sso-order-a-${Date.now() + 13}`;
 const BUNDLE_PROVIDER_ID = `qa-sso-bundle-${Date.now() + 12}`;
 const BUNDLE_SECRET = "qa-sso-bundle-secret-must-not-export";
@@ -1493,5 +1494,104 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await expect(page.getByTestId("sso-idp-notice")).toContainText(/deleted/i, {
       timeout: 15_000,
     });
+  });
+
+  test("SAML metadata refresh prompts for step-up on HTTP 428 and retries (#9777)", async ({
+    page,
+  }) => {
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await page.getByTestId("sso-idp-id").fill(REFRESH_STEPUP_PROVIDER_ID);
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    await page.getByTestId("sso-idp-save").click();
+
+    const row = page.getByTestId(`sso-idp-row-${REFRESH_STEPUP_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId(`sso-idp-edit-${REFRESH_STEPUP_PROVIDER_ID}`).click();
+    await page
+      .getByTestId("sso-idp-metadata-url")
+      .fill("https://idp.example.com/stepup-metadata.xml");
+
+    // Simulate the enrolled-admin server response (#9777): the first manual metadata
+    // refresh answers HTTP 428 STEP_UP_REQUIRED, the step-up verify call succeeds, and
+    // the UI retry goes to the real server (same interception pattern as the delete
+    // step-up spec above). The QA admin itself is not MFA-enrolled, so the server
+    // would not 428 on its own. The retry fetch fails (host does not resolve) exactly
+    // like the #9449 spec, which is itself proof the retry reached the server: only a
+    // real fetch failure persists the retry target and records the sanitized error.
+    let stepUpAnswered = false;
+    await page.route("**/services/sso/idp-configs/**", async (route) => {
+      if (
+        route.request().method() === "POST" &&
+        route.request().url().includes("/metadata/refresh") &&
+        !stepUpAnswered
+      ) {
+        stepUpAnswered = true;
+        return route.fulfill({
+          status: 428,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "STEP_UP_REQUIRED",
+            message: "Recent MFA verification is required",
+          }),
+        });
+      }
+      return route.continue();
+    });
+    await page.route("**/services/auth/mfa/step-up", async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          verified: true,
+          expiresAtEpochMs: Date.now() + 300_000,
+          message: "Step-up verification succeeded.",
+        }),
+      });
+    });
+
+    await page.getByTestId("sso-idp-metadata-refresh-btn").click();
+
+    // The paused refresh prompts inline instead of surfacing a generic error, and the
+    // passkey-agnostic prompt is present (QA admin has no passkey status stub, so only
+    // the TOTP path is asserted here; Vitest covers the passkey option wiring).
+    await page.getByTestId("sso-idp-stepup-input").fill("123456");
+    await page.getByTestId("sso-idp-stepup-submit").click();
+
+    // After verification the refresh is retried against the real server: the ad-hoc URL
+    // is persisted as the retry target and the sanitized fetch error is reconciled.
+    await expect(page.getByTestId("sso-idp-stepup-input")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("sso-idp-config-metadata-url")).toHaveValue(
+      "https://idp.example.com/stepup-metadata.xml",
+      { timeout: 30_000 },
+    );
+    await expect(page.getByTestId("sso-idp-metadata-last-error")).toContainText(
+      /Metadata fetch failed/i,
+      { timeout: 30_000 },
+    );
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9777-saml-refresh-stepup.png",
+      ),
+    });
+
+    await page.getByTestId("sso-idp-cancel").click();
+    await page.getByTestId(`sso-idp-delete-${REFRESH_STEPUP_PROVIDER_ID}`).click();
+    await page
+      .getByTestId(`sso-idp-delete-confirm-${REFRESH_STEPUP_PROVIDER_ID}`)
+      .click();
+    await expect(row).toHaveCount(0, { timeout: 20_000 });
   });
 });

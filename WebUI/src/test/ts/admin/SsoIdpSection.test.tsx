@@ -54,8 +54,15 @@ vi.mock("../../../main/ts/api/auth/authMfaApi", async () => {
   return {
     ...actual,
     verifyMfaStepUp: vi.fn(),
+    getMyMfaStatus: vi.fn(),
   };
 });
+
+// jsdom has no WebAuthn; report support so the prompt's passkey option renders (#9777).
+vi.mock("@simplewebauthn/browser", () => ({
+  browserSupportsWebAuthn: () => true,
+  startAuthentication: vi.fn(),
+}));
 
 /** HTTP 428 body the REST layer returns when recent-MFA step-up is required (#9707). */
 function stepUpRequiredBody(): unknown {
@@ -103,6 +110,7 @@ function sampleConfig(): SsoIdpConfig {
 
 describe("SsoIdpSection", () => {
   beforeEach(() => {
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({ passkeyCount: 0 } as never);
     vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleConfig()]);
     vi.mocked(api.saveSsoIdpConfig).mockImplementation(async (c) => ({
       ...c,
@@ -3438,6 +3446,105 @@ describe("SsoIdpSection", () => {
       ).toBe("https://idp2.example.com/saml"),
     );
     expect(screen.getByTestId("sso-idp-notice").textContent).toMatch(/imported/i);
+  });
+
+  it("prompts for step-up on HTTP 428 and retries the metadata refresh (#9777)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([sampleSamlConfig()]);
+    vi.mocked(api.refreshSamlMetadata)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue({ ...sampleSamlConfig(), type: "SAML" });
+    mockStepUpVerified();
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-url"), {
+      target: { value: "https://idp.example.com/metadata.xml" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-metadata-refresh-btn"));
+
+    await submitStepUpCode("sso-idp-stepup");
+
+    await waitFor(() => expect(api.refreshSamlMetadata).toHaveBeenCalledTimes(2));
+    expect(api.refreshSamlMetadata).toHaveBeenLastCalledWith(
+      "adfs",
+      "https://idp.example.com/metadata.xml",
+    );
+    expect((await screen.findByTestId("sso-idp-notice")).textContent).toMatch(/refreshed/i);
+  });
+
+  it("prompts for step-up on HTTP 428 and retries the discovery refresh (#9777)", async () => {
+    vi.mocked(api.refreshSsoOidcDiscovery).mockRejectedValueOnce(stepUpRequiredBody());
+    mockStepUpVerified();
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+
+    await submitStepUpCode("sso-idp-stepup");
+
+    await waitFor(() => expect(api.refreshSsoOidcDiscovery).toHaveBeenCalledTimes(2));
+    expect(api.refreshSsoOidcDiscovery).toHaveBeenLastCalledWith("okta");
+    await screen.findByTestId("sso-idp-discovery-result");
+  });
+
+  it("prompts for step-up on HTTP 428 applying a bundle and retries the apply (#9777)", async () => {
+    const bundleJson = JSON.stringify({
+      format: "percussion-sso-idp-config-bundle",
+      schemaVersion: "1",
+      providers: [{ id: "okta", type: "OIDC", clientSecret: "***REDACTED***" }],
+    });
+    vi.mocked(api.importSsoIdpConfigBundle)
+      .mockResolvedValueOnce({
+        dryRun: true,
+        applied: false,
+        createdCount: 0,
+        updatedCount: 1,
+        errorCount: 0,
+        appliedCount: 0,
+        rows: [{ id: "okta", action: "UPDATE", secretPreserved: true }],
+      })
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValueOnce({
+        dryRun: false,
+        applied: true,
+        createdCount: 0,
+        updatedCount: 1,
+        errorCount: 0,
+        appliedCount: 1,
+        rows: [{ id: "okta", action: "UPDATE", secretPreserved: true, applied: true }],
+      });
+    mockStepUpVerified();
+    render(<SsoIdpSection />);
+    await screen.findByTestId("sso-idp-row-okta");
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-toggle"));
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("sso-idp-bundle-file"), {
+        target: { files: [{ text: async () => bundleJson }] },
+      });
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-preview"));
+    await screen.findByTestId("sso-idp-bundle-result");
+
+    fireEvent.click(screen.getByTestId("sso-idp-bundle-apply"));
+    await submitStepUpCode("sso-idp-stepup");
+
+    await waitFor(() => expect(api.importSsoIdpConfigBundle).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(api.importSsoIdpConfigBundle).mock.calls[2][1]).toBe(false);
+    expect((await screen.findByTestId("sso-idp-notice")).textContent).toContain("applied");
+  });
+
+  it("offers the passkey step-up option when the admin has a passkey (#9777)", async () => {
+    vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({ passkeyCount: 1 } as never);
+    vi.mocked(api.deleteSsoIdpConfig)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue(undefined);
+    mockStepUpVerified();
+    render(<SsoIdpSection />);
+
+    fireEvent.click(await screen.findByTestId("sso-idp-delete-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-delete-confirm-okta"));
+
+    expect(await screen.findByTestId("sso-idp-stepup-passkey")).toBeDefined();
+    expect(mfaApi.getMyMfaStatus).toHaveBeenCalled();
   });
 
   it("hides the apply button when the preview reports validation errors (#9568)", async () => {
