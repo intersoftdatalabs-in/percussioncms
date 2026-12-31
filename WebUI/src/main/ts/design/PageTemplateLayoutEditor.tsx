@@ -402,6 +402,50 @@ function ActionButton({
 export interface PageTemplateLayoutEditorProps {
   idOrName: string;
   onBack: () => void;
+  /**
+   * Direct jump to this template's HTML metadata panel (#9663). The
+   * hosting panel keeps this editor mounted behind the metadata panel,
+   * so unsaved layout edits survive the jump; when a host instead
+   * unmounts the editor it must guard the callback with the same
+   * dirty confirmation Back uses. Absent hides the action.
+   */
+  onOpenMetadata?: () => void;
+  /**
+   * Direct jump to this template's site-assignment dialog (#9663). The
+   * hosting panel renders the dialog alongside the mounted editor, so
+   * unsaved layout edits are preserved. Absent hides the action;
+   * read-only templates disable it (mirrors the library row).
+   */
+  onOpenSites?: () => void;
+  /**
+   * Bumped by the hosting panel each time this template's HTML metadata
+   * is saved through the editor-to-metadata jump (#9663 Codex P1): the
+   * editor reloads the layout and merges only the metadata-bearing
+   * {@code sourceXml} / {@code htmlHeader} into its current state and
+   * baseline, preserving unsaved layout edits, so a subsequent layout
+   * save (which serializes from {@code sourceXml}) cannot silently
+   * revert the saved metadata with stale values. History snapshots
+   * are refreshed in place, and Save/Export stay disabled until a
+   * refresh succeeds (fail-closed on reload errors).
+   */
+  metadataRefreshKey?: number;
+  /**
+   * Suspends editor keyboard shortcuts and canvas interaction while a
+   * foreground surface (metadata panel / sites dialog, #9663 Codex
+   * round 2) owns the user: document-level shortcuts (undo/redo,
+   * duplicate/copy/paste) use non-editable targets such as the
+   * dialog's Back button or checkboxes, which the editable-target
+   * guard does not cover, so they must not mutate the background
+   * editor. While inactive the editor still renders its state.
+   */
+  inactive?: boolean;
+  /**
+   * True while a metadata save made through the editor jump is in
+   * flight (#9663 Codex round 3): layout persistence stays blocked
+   * from save start until the reconciliation reload settles, so no
+   * save can serialize stale source XML in that window.
+   */
+  metadataSavePending?: boolean;
 }
 
 /**
@@ -413,6 +457,11 @@ export interface PageTemplateLayoutEditorProps {
 export function PageTemplateLayoutEditor({
   idOrName,
   onBack,
+  onOpenMetadata,
+  onOpenSites,
+  metadataRefreshKey = 0,
+  inactive = false,
+  metadataSavePending = false,
 }: PageTemplateLayoutEditorProps): React.ReactElement {
   const [layout, setLayout] = useState<PageTemplateLayout | null>(null);
   const [baseline, setBaseline] = useState<PageTemplateLayout | null>(null);
@@ -561,6 +610,81 @@ export function PageTemplateLayoutEditor({
       cancelled = true;
     };
   }, [idOrName]);
+
+  // Metadata-save reconciliation (#9663 Codex rounds 1-2): when the
+  // hosting panel bumps metadataRefreshKey after a metadata save made
+  // through the editor-to-metadata jump, reload the layout and merge
+  // only the metadata-bearing sourceXml/htmlHeader into the current
+  // layout, the save baseline, and every history snapshot. Editable
+  // fields (theme, CSS, regions, widgets) keep their in-editor values
+  // — serializePageTemplateXml overlays them onto the fresh sourceXml
+  // at save time — while the metadata elements preserved verbatim
+  // from sourceXml become the just-saved values, so a layout save
+  // cannot revert them. layoutSnapshot ignores sourceXml and every
+  // snapshot takes the same htmlHeader, so dirty state is unchanged.
+  //
+  // Round-2 hardening: merges use functional updates against the
+  // LATEST state (a slow reload must not clobber edits made after
+  // returning to the editor, and history snapshots are refreshed in
+  // place rather than reset), a sequence guard discards superseded
+  // reloads, and a failed reload fails closed — Save/Export stay
+  // disabled behind a Retry banner until reconciliation succeeds,
+  // because saving from stale sourceXml would overwrite the metadata
+  // that was just saved on the server.
+  const [metadataRefreshState, setMetadataRefreshState] = useState<
+    "idle" | "pending" | "failed"
+  >("idle");
+  const appliedMetadataRefreshRef = useRef(0);
+  const metadataReconcileSeqRef = useRef(0);
+
+  async function reconcileSavedMetadata(): Promise<void> {
+    const seq = ++metadataReconcileSeqRef.current;
+    setMetadataRefreshState("pending");
+    try {
+      const fresh = await loadPageTemplateLayout(idOrName);
+      if (seq !== metadataReconcileSeqRef.current) return;
+      const refreshSnapshot = (
+        snapshot: PageTemplateLayout,
+      ): PageTemplateLayout => ({
+        ...snapshot,
+        sourceXml: fresh.sourceXml,
+        htmlHeader: fresh.htmlHeader,
+      });
+      setLayout((prev) => (prev ? refreshSnapshot(prev) : prev));
+      setBaseline((prev) => (prev ? refreshSnapshot(prev) : prev));
+      setHistory((prev) =>
+        prev
+          ? {
+              past: prev.past.map(refreshSnapshot),
+              present: refreshSnapshot(prev.present),
+              future: prev.future.map(refreshSnapshot),
+            }
+          : prev,
+      );
+      setMetadataRefreshState("idle");
+    } catch {
+      if (seq !== metadataReconcileSeqRef.current) return;
+      setMetadataRefreshState("failed");
+    }
+  }
+
+  useEffect(() => {
+    if (
+      metadataRefreshKey === 0 ||
+      metadataRefreshKey === appliedMetadataRefreshRef.current
+    ) {
+      return;
+    }
+    appliedMetadataRefreshRef.current = metadataRefreshKey;
+    void reconcileSavedMetadata();
+    // Re-runs only when the hosting panel signals a metadata save.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [metadataRefreshKey, idOrName]);
+
+  const metadataRefreshPending = metadataRefreshState === "pending";
+  const metadataRefreshFailed = metadataRefreshState === "failed";
+  const persistenceBlocked =
+    metadataRefreshPending || metadataRefreshFailed || metadataSavePending;
 
   const readOnly = layout?.readOnly === true;
   const disabled = busy || readOnly;
@@ -892,9 +1016,11 @@ export function PageTemplateLayoutEditor({
   // bookmark/copy chords are never hijacked. The listener is fully
   // suspended while the discard-confirmation modal is open: its Cancel
   // button is a non-editable target, so the editable guard alone would let
-  // Ctrl+D/Ctrl+V/Ctrl+Z mutate the layout behind the modal.
+  // Ctrl+D/Ctrl+V/Ctrl+Z mutate the layout behind the modal. Likewise
+  // suspended while `inactive` (metadata panel / sites dialog foreground,
+  // #9663 round 2) for the same non-editable-target reason.
   useEffect(() => {
-    if (!layout || disabled || confirmDialogOpen) return;
+    if (!layout || disabled || confirmDialogOpen || inactive) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       const action = layoutWidgetShortcutAction(
         event,
@@ -950,6 +1076,7 @@ export function PageTemplateLayoutEditor({
     layout,
     disabled,
     confirmDialogOpen,
+    inactive,
     history,
     widgetClipboard,
     selectedWidgetLocation,
@@ -1504,7 +1631,7 @@ export function PageTemplateLayoutEditor({
     event: React.KeyboardEvent<HTMLDivElement>,
     row: FlatRegionRow,
   ): void {
-    if (disabled) return;
+    if (disabled || inactive) return;
     if (event.target !== event.currentTarget) return;
     if (handleAltArrowKey(event, row)) return;
     if (handleColumnSpanKey(event, row)) return;
@@ -1523,7 +1650,7 @@ export function PageTemplateLayoutEditor({
   }
 
   async function handleSave(): Promise<void> {
-    if (!layout) return;
+    if (!layout || persistenceBlocked) return;
     const result = validatePageTemplateLayout(
       layout,
       knownWidgetIds.size > 0 ? knownWidgetIds : undefined,
@@ -1540,6 +1667,11 @@ export function PageTemplateLayoutEditor({
     setValidation(null);
     setIssues([]);
     setNotice(null);
+    // Capture the reconciliation epoch (#9663 Codex round 4): if a
+    // metadata refresh lands while this save is in flight, the
+    // response below is stale w.r.t. sourceXml and must be
+    // re-reconciled after applying it instead of silently winning.
+    const reconcileSeqAtStart = metadataReconcileSeqRef.current;
     try {
       const saved = await savePageTemplateLayout(layout);
       setLayout(saved);
@@ -1547,6 +1679,9 @@ export function PageTemplateLayoutEditor({
       // Persisted state starts a fresh undo history epoch.
       setHistory(createLayoutHistory(saved));
       setNotice(DESIGN_MSG.LAYOUT_SAVED);
+      if (reconcileSeqAtStart !== metadataReconcileSeqRef.current) {
+        void reconcileSavedMetadata();
+      }
     } catch (e: unknown) {
       setError(editorErrMsg(e, DESIGN_MSG.LAYOUT_SAVE_ERROR));
     } finally {
@@ -1555,7 +1690,7 @@ export function PageTemplateLayoutEditor({
   }
 
   function handleExport(): void {
-    if (!layout) return;
+    if (!layout || persistenceBlocked) return;
     try {
       const filename = downloadPageTemplateXml(layout);
       setError(null);
@@ -1683,25 +1818,81 @@ export function PageTemplateLayoutEditor({
     );
   }
 
+  const editorTemplateLabel = layout?.label || layout?.name || idOrName;
+  const headerActionStyle: React.CSSProperties = {
+    background: "transparent",
+    border: `1px solid ${catalogColors.softBorder}`,
+    borderRadius: "4px",
+    padding: "6px 12px",
+    cursor: "pointer",
+    font: "inherit",
+  };
+
   return (
     <div data-testid="design-layout-editor" data-dirty={dirty || undefined}>
-      <button
-        type="button"
-        data-testid="design-layout-back"
-        aria-label={DESIGN_MSG.LAYOUT_BACK_ARIA}
-        onClick={() => void handleBack()}
+      <div
         style={{
+          display: "flex",
+          gap: 8,
+          flexWrap: "wrap",
           marginBottom: "12px",
-          background: "transparent",
-          border: `1px solid ${catalogColors.softBorder}`,
-          borderRadius: "4px",
-          padding: "6px 12px",
-          cursor: "pointer",
-          font: "inherit",
         }}
       >
-        {DESIGN_MSG.LAYOUT_BACK}
-      </button>
+        <button
+          type="button"
+          data-testid="design-layout-back"
+          aria-label={DESIGN_MSG.LAYOUT_BACK_ARIA}
+          onClick={() => void handleBack()}
+          style={headerActionStyle}
+        >
+          {DESIGN_MSG.LAYOUT_BACK}
+        </button>
+        {onOpenMetadata ? (
+          // Disabled while a layout save is in flight or the initial
+          // load has not settled: overlapping saves and a metadata
+          // save reconciled into a null layout both race on stale
+          // sourceXml (#9663 rounds 4-5).
+          <button
+            type="button"
+            data-testid="design-layout-editor-metadata"
+            aria-label={DESIGN_MSG.PT_METADATA_ARIA.replace(
+              "{0}",
+              editorTemplateLabel,
+            )}
+            disabled={busy || loading}
+            onClick={onOpenMetadata}
+            style={{
+              ...headerActionStyle,
+              ...(busy || loading
+                ? { opacity: 0.5, cursor: "not-allowed" }
+                : {}),
+            }}
+          >
+            {DESIGN_MSG.PT_METADATA}
+          </button>
+        ) : null}
+        {onOpenSites ? (
+          <button
+            type="button"
+            data-testid="design-layout-editor-sites"
+            aria-label={DESIGN_MSG.PT_SITES_ARIA.replace(
+              "{0}",
+              editorTemplateLabel,
+            )}
+            title={
+              readOnly ? DESIGN_MSG.PT_SITES_READONLY_HINT : undefined
+            }
+            disabled={readOnly}
+            onClick={onOpenSites}
+            style={{
+              ...headerActionStyle,
+              ...(readOnly ? { opacity: 0.5, cursor: "not-allowed" } : {}),
+            }}
+          >
+            {DESIGN_MSG.PT_SITES}
+          </button>
+        ) : null}
+      </div>
 
       {error ? (
         <div
@@ -1719,6 +1910,31 @@ export function PageTemplateLayoutEditor({
           style={{ color: catalogColors.error, marginBottom: "8px" }}
         >
           {validation}
+        </div>
+      ) : null}
+      {metadataRefreshFailed ? (
+        <div
+          role="alert"
+          data-testid="design-layout-metadata-refresh-error"
+          style={{ color: catalogColors.error, marginBottom: "8px" }}
+        >
+          {DESIGN_MSG.LAYOUT_METADATA_REFRESH_ERROR}{" "}
+          <button
+            type="button"
+            data-testid="design-layout-metadata-refresh-retry"
+            onClick={() => void reconcileSavedMetadata()}
+            style={{
+              background: "transparent",
+              border: `1px solid ${catalogColors.error}`,
+              color: catalogColors.error,
+              borderRadius: 4,
+              padding: "2px 8px",
+              cursor: "pointer",
+              font: "inherit",
+            }}
+          >
+            {DESIGN_MSG.LAYOUT_METADATA_REFRESH_RETRY}
+          </button>
         </div>
       ) : null}
       {notice ? (
@@ -1910,7 +2126,7 @@ export function PageTemplateLayoutEditor({
             widgetOptions={widgetOptions}
             selectedRegionId={selectedRegionId || ""}
             selectedWidgetId={selectedWidgetId || ""}
-            disabled={disabled}
+            disabled={disabled || inactive}
             onSelectRegion={selectRegion}
             onSelectWidget={selectWidget}
             onDropRegion={handleDropRegion}
@@ -2910,7 +3126,7 @@ export function PageTemplateLayoutEditor({
                 "{0}",
                 layout.label || layout.name || idOrName,
               )}
-              disabled={busy}
+              disabled={busy || persistenceBlocked}
               onClick={handleExport}
             >
               {DESIGN_MSG.PT_EXPORT}
@@ -2939,16 +3155,21 @@ export function PageTemplateLayoutEditor({
               type="button"
               data-testid="design-layout-save"
               aria-label={DESIGN_MSG.EDITOR_SAVE}
-              disabled={disabled || !dirty}
+              disabled={disabled || !dirty || persistenceBlocked}
               onClick={() => void handleSave()}
               style={{
                 padding: "8px 16px",
-                background: dirty ? catalogColors.accent : catalogColors.disabled,
+                background:
+                  dirty && !persistenceBlocked
+                    ? catalogColors.accent
+                    : catalogColors.disabled,
                 color: "#fff",
                 border: "none",
                 borderRadius: "4px",
                 cursor:
-                  disabled || !dirty ? "not-allowed" : "pointer",
+                  disabled || !dirty || persistenceBlocked
+                    ? "not-allowed"
+                    : "pointer",
                 font: "inherit",
               }}
             >

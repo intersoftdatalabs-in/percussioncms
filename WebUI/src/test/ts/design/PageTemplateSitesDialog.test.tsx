@@ -15,7 +15,7 @@
  */
 
 import { fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
+import React, { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageTemplateSiteOption } from "../../../main/ts/api/design/types";
 import { PageTemplateSitesDialog } from "../../../main/ts/design/PageTemplateSitesDialog";
@@ -119,6 +119,132 @@ describe("PageTemplateSitesDialog (#8825)", () => {
     expect(screen.getByTestId("design-layout-site-0")).toBeDisabled();
     expect(screen.getByTestId("design-layout-sites-cancel")).toBeDisabled();
     expect(screen.getByTestId("design-layout-sites-save")).toBeDisabled();
+  });
+
+  it("moves initial focus into the dialog (first site checkbox)", () => {
+    renderDialog();
+    expect(screen.getByTestId("design-layout-site-0")).toHaveFocus();
+  });
+
+  it("cycles Tab/Shift+Tab within the dialog and never reaches the background", () => {
+    render(
+      <>
+        <button type="button" data-testid="background-save">
+          background Save
+        </button>
+        <PageTemplateSitesDialog
+          open
+          busy={false}
+          loading={false}
+          error={null}
+          label="Homepage Layout"
+          sites={SITES}
+          selectedSiteIds={["site-2"]}
+          onToggle={vi.fn()}
+          onCancel={vi.fn()}
+          onSave={vi.fn()}
+        />
+      </>,
+    );
+    const dialog = screen.getByTestId("design-layout-sites-dialog");
+    const background = screen.getByTestId("background-save");
+
+    // Tab from the last control (Save) wraps to the first (site-0),
+    // instead of reaching the enabled background control behind the
+    // aria-modal dialog.
+    screen.getByTestId("design-layout-sites-save").focus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(screen.getByTestId("design-layout-site-0")).toHaveFocus();
+    expect(background).not.toHaveFocus();
+
+    // Shift+Tab from the first control wraps to the last (Save).
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(screen.getByTestId("design-layout-sites-save")).toHaveFocus();
+    expect(background).not.toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("pulls focus into the dialog when the async site load settles", () => {
+    const { rerender } = render(
+      <>
+        <button type="button" data-testid="background-opener">
+          Sites
+        </button>
+        <PageTemplateSitesDialog
+          open
+          busy={false}
+          loading
+          error={null}
+          label="Homepage Layout"
+          sites={[]}
+          selectedSiteIds={[]}
+          onToggle={vi.fn()}
+          onCancel={vi.fn()}
+          onSave={vi.fn()}
+        />
+      </>,
+    );
+    // While loading, every dialog control is disabled so the trap has
+    // nothing to focus and focus remains on the background opener.
+    screen.getByTestId("background-opener").focus();
+    rerender(
+      <>
+        <button type="button" data-testid="background-opener">
+          Sites
+        </button>
+        <PageTemplateSitesDialog
+          open
+          busy={false}
+          loading={false}
+          error={null}
+          label="Homepage Layout"
+          sites={SITES}
+          selectedSiteIds={["site-2"]}
+          onToggle={vi.fn()}
+          onCancel={vi.fn()}
+          onSave={vi.fn()}
+        />
+      </>,
+    );
+    expect(screen.getByTestId("design-layout-site-0")).toHaveFocus();
+  });
+
+  it("restores focus to the opener on Escape close", () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="sites-opener"
+            onClick={() => setOpen(true)}
+          >
+            Sites
+          </button>
+          <PageTemplateSitesDialog
+            open={open}
+            busy={false}
+            loading={false}
+            error={null}
+            label="Homepage Layout"
+            sites={SITES}
+            selectedSiteIds={[]}
+            onToggle={vi.fn()}
+            onCancel={() => setOpen(false)}
+            onSave={vi.fn()}
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+    const opener = screen.getByTestId("sites-opener");
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getByTestId("design-layout-site-0")).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("design-layout-sites-dialog")).toBeNull();
+    expect(opener).toHaveFocus();
   });
 
   it("calls onSave and onCancel, and onCancel on Escape when idle", () => {

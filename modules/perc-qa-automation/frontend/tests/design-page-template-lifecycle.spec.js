@@ -416,4 +416,183 @@ test.describe("Design page template lifecycle (#8540)", () => {
       await deleteTemplateQuietly(page, importedId);
     }
   });
+
+  test("filters library by search/type and jumps editor to metadata/sites preserving edits @smoke @ui", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const marker = String(Date.now());
+    const createdName = `qa.pt9663.${marker}`;
+    let createdId = null;
+    try {
+      await openPageTemplatesTab(page);
+      if (await page.locator('[data-testid="design-layout-empty"]').isVisible()) {
+        test.skip(true, "No CM1 page templates installed on this QA cell");
+        return;
+      }
+      const summaries = await listTemplateSummaries(page);
+      const source = summaries.find((row) => row && row.id);
+      if (!source) {
+        test.skip(true, "No source CM1 page template on this QA cell");
+        return;
+      }
+
+      // --- Create a custom (writable) clone via UI so type filters are deterministic ---
+      await page.locator('[data-testid="design-layout-create"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-create-dialog"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      const sourceSelect = page.locator(
+        '[data-testid="design-layout-create-source"]',
+      );
+      await sourceSelect.selectOption(source.id);
+      const createSiteSelect = page.locator(
+        '[data-testid="design-layout-create-site"]',
+      );
+      await expect(createSiteSelect.locator("option").first()).toBeAttached({
+        timeout: 20_000,
+      });
+      await page
+        .locator('[data-testid="design-layout-create-name"]')
+        .fill(createdName);
+      await page.locator('[data-testid="design-layout-create-submit"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-create-dialog"]'),
+      ).toHaveCount(0, { timeout: 20_000 });
+      await expect(
+        page
+          .locator('tr[data-testid^="design-layout-row-"]')
+          .filter({ hasText: createdName }),
+      ).toHaveCount(1, { timeout: 20_000 });
+      createdId = await findTemplateIdByName(page, createdName);
+      expect(createdId, "created template id from list API").toBeTruthy();
+
+      // --- Search by name narrows to the unique clone; nonsense search shows filter-empty ---
+      await page.locator('[data-testid="design-layout-search"]').fill(createdName);
+      await expect(
+        page.locator('[data-testid="design-layout-row-name-0"]'),
+      ).toHaveText(createdName, { timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="design-layout-row-name-1"]'),
+      ).toHaveCount(0);
+      await page
+        .locator('[data-testid="design-layout-search"]')
+        .fill("qa-no-such-9663-template");
+      await expect(
+        page.locator('[data-testid="design-layout-filter-empty"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="design-layout-table"]'),
+      ).toHaveCount(0);
+      await page.locator('[data-testid="design-layout-search"]').fill("");
+
+      // --- Type filter: clone is Custom, so Read-only Base hides it ---
+      await page
+        .locator('[data-testid="design-layout-type-filter"]')
+        .selectOption("readonly-base");
+      await expect(
+        page
+          .locator('tr[data-testid^="design-layout-row-"]')
+          .filter({ hasText: createdName }),
+      ).toHaveCount(0, { timeout: 10_000 });
+      await page
+        .locator('[data-testid="design-layout-type-filter"]')
+        .selectOption("custom");
+      await expect(
+        page
+          .locator('tr[data-testid^="design-layout-row-"]')
+          .filter({ hasText: createdName }),
+      ).toHaveCount(1, { timeout: 10_000 });
+      await page
+        .locator('[data-testid="design-layout-type-filter"]')
+        .selectOption("all");
+
+      // --- Editor -> Sites/Metadata jumps preserve unsaved CSS edits (#9663) ---
+      const rowIndex = await rowIndexForTemplateName(page, createdName);
+      await page.locator(`[data-testid="design-layout-open-${rowIndex}"]`).click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 30_000,
+      });
+      const cssMarker = `.qa9663 { color: rgb(1, 2, 3); } /* ${marker} */`;
+      await page.locator('[data-testid="design-layout-css-override"]').fill(cssMarker);
+      await expect(
+        page.locator('[data-testid="design-layout-dirty"]'),
+      ).toBeVisible({ timeout: 10_000 });
+
+      await page.locator('[data-testid="design-layout-editor-sites"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-sites-dialog"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      // Keyboard focus is trapped in the aria-modal Sites dialog: it
+      // starts on the first site checkbox, Shift+Tab/Tab wrap inside the
+      // dialog (never reaching the background editor Save), and closing
+      // restores focus to the editor Sites opener (PR #9720 Erlang P2).
+      await expect(
+        page.locator('[data-testid="design-layout-site-0"]'),
+      ).toBeFocused({ timeout: 10_000 });
+      await page.keyboard.press("Shift+Tab");
+      await expect(
+        page.locator('[data-testid="design-layout-sites-save"]'),
+      ).toBeFocused({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="design-layout-save"]'),
+      ).not.toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(
+        page.locator('[data-testid="design-layout-site-0"]'),
+      ).toBeFocused({ timeout: 10_000 });
+      await page.locator('[data-testid="design-layout-sites-cancel"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-sites-dialog"]'),
+      ).toHaveCount(0, { timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="design-layout-editor-sites"]'),
+      ).toBeFocused({ timeout: 10_000 });
+      await expect(page.locator('[data-testid="design-layout-css-override"]')).toHaveValue(
+        cssMarker,
+      );
+
+      await page.locator('[data-testid="design-layout-editor-metadata"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-panel"]'),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-head"]'),
+      ).toBeVisible({ timeout: 20_000 });
+      await page.locator('[data-testid="design-layout-metadata-back"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-css-override"]')).toHaveValue(
+        cssMarker,
+      );
+      await expect(
+        page.locator('[data-testid="design-layout-dirty"]'),
+      ).toBeVisible();
+      // Live-proof capture at the passing assertion point (#9663 C5):
+      // filtered library -> dirty editor -> metadata/sites jumps intact.
+      await page.screenshot({
+        path: "test-results/live-proof-9663-template-library.png",
+      });
+
+      // Editor Back still guards the discard with the in-app confirm.
+      await page.locator('[data-testid="design-layout-back"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-confirm"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="design-layout-confirm-ok"]').click();
+      await expect(page.locator('[data-testid="design-layout-table"]')).toBeVisible({
+        timeout: 20_000,
+      });
+
+      expect(filterConsoleNoise(consoleErrors)).toEqual([]);
+    } finally {
+      await deleteTemplateQuietly(page, createdId);
+    }
+  });
 });

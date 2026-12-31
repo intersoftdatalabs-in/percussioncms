@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   extractRestErrorMessage,
   isApiError,
@@ -92,6 +92,13 @@ export function PageTemplateLayoutPanel({
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [metadataId, setMetadataId] = useState<string | null>(null);
+  // Bumped on every metadata save made from the editor jump (#9663):
+  // the mounted editor reconciles its sourceXml from it (Codex P1).
+  const [editorMetadataRefreshKey, setEditorMetadataRefreshKey] = useState(0);
+  // True from metadata-save start until it settles (#9663 round 3):
+  // handed to the editor so persistence stays blocked across the
+  // whole save → reconcile window with no gap.
+  const [metadataSaving, setMetadataSaving] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -122,6 +129,14 @@ export function PageTemplateLayoutPanel({
 
   const [exportBusyId, setExportBusyId] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+
+  // Library search/filter (#9663): free-text match on name/id/label plus
+  // a type filter (all / custom writable / read-only base). Client-side
+  // only — the list endpoint already returns every template.
+  const [layoutSearch, setLayoutSearch] = useState("");
+  const [layoutTypeFilter, setLayoutTypeFilter] = useState<
+    "all" | "custom" | "readonly-base"
+  >("all");
 
   const appliedFocusRef = useRef<string | null>(null);
 
@@ -194,7 +209,82 @@ export function PageTemplateLayoutPanel({
     [],
   );
 
-  if (metadataId) {
+  const visibleItems = useMemo(() => {
+    if (items == null) return [];
+    const needle = layoutSearch.trim().toLowerCase();
+    return items.filter((item) => {
+      if (layoutTypeFilter === "custom" && item.readOnly) return false;
+      if (layoutTypeFilter === "readonly-base" && !item.readOnly) return false;
+      if (!needle) return true;
+      return (
+        item.name.toLowerCase().includes(needle) ||
+        item.id.toLowerCase().includes(needle) ||
+        (item.label || "").toLowerCase().includes(needle)
+      );
+    });
+  }, [items, layoutSearch, layoutTypeFilter]);
+
+  const selectedItem =
+    items?.find((item) => item.id === selectedId) ?? null;
+
+  const openSitesForSelected = useCallback(() => {
+    if (!selectedItem || selectedItem.readOnly) return;
+    setSitesTarget(selectedItem);
+    setSitesError(null);
+    void loadSites(selectedItem.id);
+  }, [loadSites, selectedItem]);
+
+  const sitesDialog = (
+    <PageTemplateSitesDialog
+      open={sitesTarget != null}
+      busy={sitesBusy}
+      loading={sitesLoading}
+      error={sitesError}
+      label={sitesTarget?.label || sitesTarget?.name || ""}
+      sites={sites}
+      selectedSiteIds={selectedSiteIds}
+      onToggle={(siteId, checked) => {
+        setSelectedSiteIds((prev) =>
+          checked
+            ? [...new Set([...prev, siteId])]
+            : prev.filter((id) => id !== siteId),
+        );
+      }}
+      onCancel={() => {
+        if (!sitesBusy) {
+          setSitesTarget(null);
+          setSitesError(null);
+        }
+      }}
+      onSave={() => {
+        if (!sitesTarget) return;
+        setSitesBusy(true);
+        setSitesError(null);
+        assignPageTemplateToSites(
+          sitesTarget.id,
+          sitesTarget.name,
+          selectedSiteIds,
+        )
+          .then(() => {
+            setNotice(
+              DESIGN_MSG.PT_SITES_SAVED.replace(
+                "{0}",
+                sitesTarget.label || sitesTarget.name,
+              ),
+            );
+            setSitesTarget(null);
+          })
+          .catch((e: unknown) => {
+            setSitesError(listErrMsg(e, DESIGN_MSG.PT_SITES_ERROR));
+          })
+          .finally(() => {
+            setSitesBusy(false);
+          });
+      }}
+    />
+  );
+
+  if (metadataId && !selectedId) {
     return (
       <PageTemplateMetadataPanel
         idOrName={metadataId}
@@ -204,14 +294,64 @@ export function PageTemplateLayoutPanel({
   }
 
   if (selectedId) {
+    // Editor -> Metadata/Sites (#9663): the editor stays mounted in the
+    // same wrapper at the same tree position in both states (only the
+    // wrapper hides), so React preserves its state across the jump —
+    // unsaved layout edits survive both the metadata panel (rendered
+    // behind/below it) and the sites dialog (rendered alongside). No
+    // discard confirmation is needed for either jump and no edit is
+    // ever dropped silently. The editor's own Back still uses the
+    // dirty-confirm guard. From the list (no editor open) metadata
+    // Back returns to the list as above. Read-only base templates show
+    // a disabled Sites action (mirrors the list row) and never load
+    // assignments. While the Sites dialog is open the editor wrapper
+    // is inert as well as inactive, so its controls (incl. Save) are
+    // unreachable behind the aria-modal dialog; the dialog's own
+    // focus trap contains Tab in both the editor and list flows.
     return (
-      <PageTemplateLayoutEditor
-        idOrName={selectedId}
-        onBack={() => {
-          setSelectedId(null);
-          reload();
-        }}
-      />
+      <>
+        <div
+          style={metadataId ? { display: "none" } : undefined}
+          inert={sitesTarget != null}
+        >
+          <PageTemplateLayoutEditor
+            idOrName={selectedId}
+            onBack={() => {
+              setSelectedId(null);
+              setMetadataId(null);
+              reload();
+            }}
+            onOpenMetadata={() => setMetadataId(selectedId)}
+            onOpenSites={selectedItem ? openSitesForSelected : undefined}
+            metadataRefreshKey={editorMetadataRefreshKey}
+            inactive={metadataId != null || sitesTarget != null}
+            metadataSavePending={metadataSaving}
+          />
+        </div>
+        {metadataId ? (
+          <PageTemplateMetadataPanel
+            idOrName={metadataId}
+            onBack={() => {
+              setMetadataId(null);
+              setMetadataSaving(false);
+            }}
+            onSaved={() =>
+              setEditorMetadataRefreshKey((n) => n + 1)
+            }
+            onSavingChange={setMetadataSaving}
+          />
+        ) : null}
+        {sitesDialog}
+        {notice ? (
+          <div
+            role="status"
+            data-testid="design-layout-editor-sites-notice"
+            style={{ color: "#276749", marginBottom: "8px" }}
+          >
+            {notice}
+          </div>
+        ) : null}
+      </>
     );
   }
 
@@ -335,56 +475,6 @@ export function PageTemplateLayoutPanel({
     />
   );
 
-  const sitesDialog = (
-    <PageTemplateSitesDialog
-      open={sitesTarget != null}
-      busy={sitesBusy}
-      loading={sitesLoading}
-      error={sitesError}
-      label={sitesTarget?.label || sitesTarget?.name || ""}
-      sites={sites}
-      selectedSiteIds={selectedSiteIds}
-      onToggle={(siteId, checked) => {
-        setSelectedSiteIds((prev) =>
-          checked
-            ? [...new Set([...prev, siteId])]
-            : prev.filter((id) => id !== siteId),
-        );
-      }}
-      onCancel={() => {
-        if (!sitesBusy) {
-          setSitesTarget(null);
-          setSitesError(null);
-        }
-      }}
-      onSave={() => {
-        if (!sitesTarget) return;
-        setSitesBusy(true);
-        setSitesError(null);
-        assignPageTemplateToSites(
-          sitesTarget.id,
-          sitesTarget.name,
-          selectedSiteIds,
-        )
-          .then(() => {
-            setNotice(
-              DESIGN_MSG.PT_SITES_SAVED.replace(
-                "{0}",
-                sitesTarget.label || sitesTarget.name,
-              ),
-            );
-            setSitesTarget(null);
-          })
-          .catch((e: unknown) => {
-            setSitesError(listErrMsg(e, DESIGN_MSG.PT_SITES_ERROR));
-          })
-          .finally(() => {
-            setSitesBusy(false);
-          });
-      }}
-    />
-  );
-
   const importDialog = (
     <PageTemplateImportDialog
       open={importOpen}
@@ -478,12 +568,86 @@ export function PageTemplateLayoutPanel({
       >
         {DESIGN_MSG.LAYOUT_LIST_HINT}
       </p>
+      <div
+        data-testid="design-layout-filter"
+        style={{
+          display: "flex",
+          gap: 12,
+          flexWrap: "wrap",
+          alignItems: "end",
+          marginBottom: 12,
+        }}
+      >
+        <div>
+          <label
+            htmlFor="design-layout-search"
+            style={{ display: "block", marginBottom: 4 }}
+          >
+            {DESIGN_MSG.LAYOUT_SEARCH_LABEL}
+          </label>
+          <input
+            id="design-layout-search"
+            data-testid="design-layout-search"
+            type="search"
+            aria-label={DESIGN_MSG.LAYOUT_SEARCH_LABEL}
+            placeholder={DESIGN_MSG.LAYOUT_SEARCH_LABEL}
+            value={layoutSearch}
+            onChange={(e) => setLayoutSearch(e.target.value)}
+            style={{
+              padding: "7px",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: 4,
+              font: "inherit",
+              minWidth: 220,
+            }}
+          />
+        </div>
+        <div>
+          <label
+            htmlFor="design-layout-type-filter"
+            style={{ display: "block", marginBottom: 4 }}
+          >
+            {DESIGN_MSG.LAYOUT_FILTER_LABEL}
+          </label>
+          <select
+            id="design-layout-type-filter"
+            data-testid="design-layout-type-filter"
+            aria-label={DESIGN_MSG.LAYOUT_FILTER_LABEL}
+            value={layoutTypeFilter}
+            onChange={(e) =>
+              setLayoutTypeFilter(
+                e.target.value as "all" | "custom" | "readonly-base",
+              )
+            }
+            style={{
+              padding: "7px",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: 4,
+              font: "inherit",
+            }}
+          >
+            <option value="all">{DESIGN_MSG.LAYOUT_FILTER_ALL}</option>
+            <option value="custom">{DESIGN_MSG.LAYOUT_FILTER_CUSTOM}</option>
+            <option value="readonly-base">
+              {DESIGN_MSG.LAYOUT_FILTER_READONLY_BASE}
+            </option>
+          </select>
+        </div>
+      </div>
       {items.length === 0 ? (
         <div
           data-testid="design-layout-empty"
           style={{ color: catalogColors.empty }}
         >
           {DESIGN_MSG.LAYOUT_LIST_EMPTY}
+        </div>
+      ) : visibleItems.length === 0 ? (
+        <div
+          role="status"
+          data-testid="design-layout-filter-empty"
+          style={{ color: catalogColors.empty }}
+        >
+          {DESIGN_MSG.LAYOUT_FILTER_EMPTY}
         </div>
       ) : (
         <SimpleCatalogTable
@@ -497,7 +661,7 @@ export function PageTemplateLayoutPanel({
             DESIGN_MSG.LAYOUT_COL_READONLY,
             DESIGN_MSG.TPL_COL_ACTIONS,
           ]}
-          rows={items.map((item, index) => {
+          rows={visibleItems.map((item, index) => {
             const label = item.label || item.name || item.id;
             return {
               key: item.id,

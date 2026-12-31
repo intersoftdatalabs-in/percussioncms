@@ -246,6 +246,18 @@ const KEYS = {
   LAYOUT_LIST_LOADING: "perc.ui.design.modern@Loading page templates…",
   LAYOUT_LIST_EMPTY: "perc.ui.design.modern@No page templates found.",
   LAYOUT_LIST_ERROR: "perc.ui.design.modern@Could not load page templates.",
+  /** Library search/filter chrome (#9663); All/Custom reuse existing TMX keys. */
+  LAYOUT_SEARCH_LABEL: "perc.ui.design.modern@Search page templates",
+  LAYOUT_FILTER_LABEL: "perc.ui.design.modern@Template type",
+  LAYOUT_FILTER_ALL: "perc.ui.design.modern@All templates",
+  LAYOUT_FILTER_CUSTOM: "perc.ui.design.modern@Custom",
+  LAYOUT_FILTER_READONLY_BASE: "perc.ui.design.modern@Read-only base",
+  LAYOUT_FILTER_EMPTY:
+    "perc.ui.design.modern@No page templates match your search and filter.",
+  /** Metadata-refresh failure guard (#9663 Codex round 2). */
+  LAYOUT_METADATA_REFRESH_ERROR:
+    "perc.ui.design.modern@Could not refresh the saved HTML metadata. Retry before saving the layout.",
+  LAYOUT_METADATA_REFRESH_RETRY: "perc.ui.design.modern@Retry",
   LAYOUT_COL_READONLY: "perc.ui.design.modern@Read-only",
   LAYOUT_OPEN: "perc.ui.design.modern@Edit layout",
   LAYOUT_OPEN_ARIA:
