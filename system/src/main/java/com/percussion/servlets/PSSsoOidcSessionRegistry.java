@@ -273,7 +273,7 @@ final class PSSsoOidcSessionRegistry {
     // Fast abort on a cross-node tombstone already visible before mutating local state; the
     // authoritative check is the post-insert re-check below (see there).
     if (callbackStartedAt != null
-        && storeIsRevoked(providerId, subject, sessionId, callbackStartedAt)) {
+        && storeIsRevoked(providerId, subject, sessionId, userName, callbackStartedAt)) {
       return false;
     }
     List<Entry> evicted = new ArrayList<>();
@@ -327,7 +327,7 @@ final class PSSsoOidcSessionRegistry {
       }
       storeRecordRegistration(newEntry);
       if (callbackStartedAt != null
-          && storeIsRevoked(providerId, subject, sessionId, callbackStartedAt)) {
+          && storeIsRevoked(providerId, subject, sessionId, userName, callbackStartedAt)) {
         synchronized (ENTRIES) {
           ENTRIES.remove(newEntry.id());
         }
@@ -382,19 +382,24 @@ final class PSSsoOidcSessionRegistry {
    * Cross-node tombstone check; {@code false} when the shared store cannot answer (the local
    * revocation list inside {@code ENTRIES} remains the same-node authority, and the {@code
    * SESSION_VERSION} bump shares the store's database so an outage there already fails the
-   * logout retryably upstream).
+   * logout retryably upstream). Checks both the provider/subject/session tombstone (#9534) and
+   * the account-scoped tombstone recorded by an administrator force sign-out (#9657), so an
+   * in-flight handshake for that account aborts even when it had no registration row yet.
    */
   private static boolean storeIsRevoked(
-      String providerId, String subject, String sessionId, long callbackStartedAt) {
+      String providerId, String subject, String sessionId, String userName, long callbackStartedAt) {
     try {
-      return stateStore()
-          .isSessionRevoked(
+      IPSSsoStateStore store = stateStore();
+      long now = System.currentTimeMillis();
+      return store.isSessionRevoked(
               IPSSsoStateStore.SessionProtocol.OIDC,
               providerId,
               subject,
               sessionId,
               callbackStartedAt,
-              System.currentTimeMillis());
+              now)
+          || store.isAccountSessionRevoked(
+              IPSSsoStateStore.SessionProtocol.OIDC, userName, callbackStartedAt, now);
     } catch (RuntimeException e) {
       log.debug("OIDC shared revocation check skipped: {}", e.getMessage());
       return false;

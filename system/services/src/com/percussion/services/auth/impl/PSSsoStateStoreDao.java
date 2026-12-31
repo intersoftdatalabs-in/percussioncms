@@ -462,9 +462,6 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
                           PSSsoSessionRegistration.class)
                       .setParameter("user", user)
                       .getResultList();
-              if (rows.isEmpty()) {
-                return 0;
-              }
               // Subject-only tombstone per removed row (#9657): blocks in-flight sign-ins for
               // the same subject that started before now on every node, reusing the stored
               // subject hash directly. The session-key hash is deliberately dropped so the
@@ -473,23 +470,118 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
               for (PSSsoSessionRegistration row : rows) {
                 if (row.getSubjectHash() != null) {
                   evictOldestSessionRevocations(row.getProtocol());
-                  PSSsoSessionRevocation tombstone = new PSSsoSessionRevocation();
-                  tombstone.setRevocationIdHash(
-                      IPSSsoStateStore.sha256Hex(UUID.randomUUID().toString()));
-                  tombstone.setProtocol(row.getProtocol());
-                  tombstone.setProviderId(row.getProviderId());
-                  tombstone.setSubjectHash(row.getSubjectHash());
-                  tombstone.setSessionKeyHash(null);
-                  tombstone.setRecordedAt(now);
-                  tombstone.setExpiresAt(new Date(nowMs + SESSION_REVOCATION_TTL_MILLIS));
-                  entityManager.persist(tombstone);
+                  entityManager.persist(
+                      newSessionRevocation(
+                          SessionProtocol.valueOf(row.getProtocol()),
+                          row.getProviderId(),
+                          row.getSubjectHash(),
+                          null,
+                          nowMs));
                 }
                 entityManager.remove(row);
               }
+              // Account-scoped tombstones (#9657): recorded independently of existing rows so an
+              // in-flight handshake with no registration yet (first sign-in, linked identity not
+              // yet registered) is revoked at callback completion on every node.
+              persistAccountRevocations(user, nowMs);
               entityManager.flush();
               return rows.size();
             });
     return removed == null ? 0 : removed;
+  }
+
+  @Override
+  public int recordAccountSessionRevocation(
+      String userName, long recordedAtEpochMs, long expiryEpochMs) {
+    String key = IPSSsoStateStore.accountRevocationProviderKey(userName);
+    if (key == null) {
+      return 0;
+    }
+    requireReady();
+    Date recorded = new Date(recordedAtEpochMs);
+    Integer inserted =
+        writeTransactionTemplate.execute(
+            status -> {
+              deleteExpiredSessionRevocations(recorded);
+              int count = 0;
+              for (SessionProtocol protocol : SessionProtocol.values()) {
+                evictOldestSessionRevocations(protocol.name());
+                PSSsoSessionRevocation row = new PSSsoSessionRevocation();
+                row.setRevocationIdHash(IPSSsoStateStore.sha256Hex(UUID.randomUUID().toString()));
+                row.setProtocol(protocol.name());
+                row.setProviderId(key);
+                row.setSubjectHash(null);
+                row.setSessionKeyHash(null);
+                row.setRecordedAt(recorded);
+                row.setExpiresAt(new Date(expiryEpochMs));
+                entityManager.persist(row);
+                count++;
+              }
+              entityManager.flush();
+              return count;
+            });
+    return inserted == null ? 0 : inserted;
+  }
+
+  @Override
+  public boolean isAccountSessionRevoked(
+      SessionProtocol protocol, String userName, long signInStartedAtEpochMs, long nowMs) {
+    if (protocol == null) {
+      return false;
+    }
+    String key = IPSSsoStateStore.accountRevocationProviderKey(userName);
+    if (key == null) {
+      return false;
+    }
+    requireReady();
+    Boolean revoked =
+        writeTransactionTemplate.execute(
+            status -> {
+              deleteExpiredSessionRevocations(new Date(nowMs));
+              Long count =
+                  entityManager
+                      .createQuery(
+                          "SELECT COUNT(v) FROM PSSsoSessionRevocation v WHERE v.protocol = :protocol"
+                              + " AND v.providerId = :provider AND v.recordedAt >= :started"
+                              + " AND v.expiresAt > :now",
+                          Long.class)
+                      .setParameter("protocol", protocol.name())
+                      .setParameter("provider", key)
+                      .setParameter("started", new Date(signInStartedAtEpochMs))
+                      .setParameter("now", new Date(nowMs))
+                      .getSingleResult();
+              return count != null && count > 0L;
+            });
+    return Boolean.TRUE.equals(revoked);
+  }
+
+  /** Records one wildcard account-scoped tombstone per protocol for {@code userName} (#9657). */
+  private void persistAccountRevocations(String userName, long recordedAtEpochMs) {
+    String key = IPSSsoStateStore.accountRevocationProviderKey(userName);
+    if (key == null) {
+      return;
+    }
+    for (SessionProtocol protocol : SessionProtocol.values()) {
+      evictOldestSessionRevocations(protocol.name());
+      entityManager.persist(newSessionRevocation(protocol, key, null, null, recordedAtEpochMs));
+    }
+  }
+
+  private static PSSsoSessionRevocation newSessionRevocation(
+      SessionProtocol protocol,
+      String providerId,
+      String subjectHash,
+      String sessionKeyHash,
+      long recordedAtEpochMs) {
+    PSSsoSessionRevocation tombstone = new PSSsoSessionRevocation();
+    tombstone.setRevocationIdHash(IPSSsoStateStore.sha256Hex(UUID.randomUUID().toString()));
+    tombstone.setProtocol(protocol.name());
+    tombstone.setProviderId(providerId);
+    tombstone.setSubjectHash(subjectHash);
+    tombstone.setSessionKeyHash(sessionKeyHash);
+    tombstone.setRecordedAt(new Date(recordedAtEpochMs));
+    tombstone.setExpiresAt(new Date(recordedAtEpochMs + SESSION_REVOCATION_TTL_MILLIS));
+    return tombstone;
   }
 
   @Override

@@ -305,7 +305,60 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
               nowMs,
               nowMs + SESSION_REVOCATION_TTL_MILLIS));
     }
+    // Account-scoped tombstones (#9657): recorded independently of existing rows so an in-flight
+    // handshake with no registration yet (first sign-in, linked identity not yet registered) is
+    // revoked at callback completion.
+    putAccountRevocations(user, nowMs, nowMs + SESSION_REVOCATION_TTL_MILLIS);
     return removed.size();
+  }
+
+  @Override
+  public synchronized int recordAccountSessionRevocation(
+      String userName, long recordedAtEpochMs, long expiryEpochMs) {
+    String user = StringUtils.trimToNull(userName);
+    if (user == null) {
+      return 0;
+    }
+    pruneSessionRevocations(recordedAtEpochMs);
+    putAccountRevocations(user, recordedAtEpochMs, expiryEpochMs);
+    return SessionProtocol.values().length;
+  }
+
+  @Override
+  public synchronized boolean isAccountSessionRevoked(
+      SessionProtocol protocol, String userName, long signInStartedAtEpochMs, long nowMs) {
+    if (protocol == null) {
+      return false;
+    }
+    String key = IPSSsoStateStore.accountRevocationProviderKey(userName);
+    if (key == null) {
+      return false;
+    }
+    pruneSessionRevocations(nowMs);
+    for (SessionRevocation tombstone : sessionRevocations.values()) {
+      if (tombstone.protocol() == protocol
+          && key.equals(tombstone.providerId())
+          && tombstone.recordedAtEpochMs() >= signInStartedAtEpochMs) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Puts one wildcard account-scoped tombstone per protocol for {@code userName} (#9657). */
+  private void putAccountRevocations(
+      String userName, long recordedAtEpochMs, long expiryEpochMs) {
+    String key = IPSSsoStateStore.accountRevocationProviderKey(userName);
+    if (key == null) {
+      return;
+    }
+    for (SessionProtocol protocol : SessionProtocol.values()) {
+      evictOldestSessionRevocation(protocol);
+      sessionRevocations.put(
+          sha256HexOf(UUID.randomUUID().toString()),
+          new SessionRevocation(
+              protocol, key, null, null, recordedAtEpochMs, expiryEpochMs));
+    }
   }
 
   @Override

@@ -169,4 +169,29 @@ class PSSsoSamlSessionRegistryTest {
     assertEquals(0, PSSsoSamlSessionRegistry.terminateSessionsForUser("alice"));
     assertEquals(0, PSSsoSamlSessionRegistry.terminateSessionsForUser("  "));
   }
+
+  @Test
+  void accountScopedForceSignOutRevocationBlocksInFlightSignInWithoutRegistration() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoSamlSessionRegistry.setStateStoreForTest(shared);
+    long signInStartedAt = System.currentTimeMillis() - 1_000L;
+    // Administrator force sign-out on another node for an account with no registration row yet
+    // (#9657 Codex P1): account-scoped tombstones are recorded and enforced at AXS completion.
+    assertEquals(0, shared.removeSessionRegistrationsByUser("alice", System.currentTimeMillis()));
+
+    MockHttpSession raced = new MockHttpSession();
+    assertFalse(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            raced, "corp", "alice@idp", "sess-brand-new", "alice", signInStartedAt),
+        "account-scoped tombstone must revoke an in-flight SAML sign-in for the target account");
+    assertTrue(
+        PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-brand-new").isEmpty());
+    assertEquals(0, shared.sessionRegistrationCount());
+
+    // Another account's in-flight sign-in is unaffected.
+    MockHttpSession bob = new MockHttpSession();
+    assertTrue(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            bob, "corp", "bob@idp", "sess-bob", "bob", signInStartedAt));
+  }
 }

@@ -825,14 +825,18 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     }
     requireAdminVerifiedStepUp(actor);
 
-    // Shared registrations first (this also records subject-only revocation tombstones so an
-    // in-flight sign-in started before now cannot complete on any node), then the
-    // SESSION_VERSION bump that ends every remaining session on its next request everywhere,
-    // then this node's local SSO sessions immediately.
+    // Shared registrations first (this also records subject-only and account-scoped revocation
+    // tombstones so an in-flight sign-in started before now cannot complete on any node, even
+    // for an account with no registration row yet), then the cluster-wide cancellation of any
+    // pending MFA/passkey login transactions (shared PSX_AUTH_LOGIN_TX state, so a challenge
+    // already in progress on another node cannot complete afterwards), then the SESSION_VERSION
+    // bump that ends every remaining session on its next request everywhere, then this node's
+    // local SSO sessions immediately.
     int removed = store.removeSessionRegistrationsByUser(cleanTarget, System.currentTimeMillis());
+    int pendingCancelled = cancelPendingLoginTx(cleanTarget);
     authSecurityDao.incrementSessionVersion(cleanTarget);
     int localTerminated = terminateLocalSsoSessions(cleanTarget);
-    auditAdminSsoSessionsRevoked(actor, cleanTarget, removed, localTerminated);
+    auditAdminSsoSessionsRevoked(actor, cleanTarget, removed, localTerminated, pendingCancelled);
     String what =
         removed == 1 ? "1 active SSO session" : removed + " active SSO sessions";
     return new MfaActionResult(
@@ -855,8 +859,30 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     }
   }
 
+  /**
+   * Cancels the target's pending MFA / passkey login transactions cluster-wide (#9657). The
+   * transactions live in the shared database, so this reaches a challenge started on any node;
+   * best effort — the SESSION_VERSION bump and store revocation remain the primary enforcement,
+   * so a failure here is logged, never surfaced.
+   */
+  private int cancelPendingLoginTx(String cleanTarget) {
+    try {
+      return authSecurityDao.cancelPendingLoginTxForUser(cleanTarget);
+    } catch (RuntimeException ex) {
+      log.warn(
+          "Pending login transaction cancellation skipped for {}: {}",
+          cleanTarget,
+          ex.getMessage());
+      return 0;
+    }
+  }
+
   private static void auditAdminSsoSessionsRevoked(
-      String actor, String target, int registrationsRemoved, int localSessionsTerminated) {
+      String actor,
+      String target,
+      int registrationsRemoved,
+      int localSessionsTerminated,
+      int pendingLoginTransactionsCancelled) {
     try {
       // Counts only: never provider/subject/session-key material (#9657, mirroring #9401).
       PSSystemAuditLogger.ssoEvent(
@@ -866,7 +892,9 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
           "registrationsRemoved="
               + registrationsRemoved
               + " localSessionsTerminated="
-              + localSessionsTerminated);
+              + localSessionsTerminated
+              + " pendingLoginTxCancelled="
+              + pendingLoginTransactionsCancelled);
     } catch (RuntimeException ex) {
       log.debug("Audit emission skipped for SSO sessions revoked: {}", ex.getMessage());
     }

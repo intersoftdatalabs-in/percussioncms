@@ -460,4 +460,49 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
             IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-bob", "sid-9", NOW, forcedAt + 1));
     assertEquals(0, nodeB.removeSessionRegistrationsByUser(alice9657, forcedAt + 1));
   }
+
+  @Test
+  public void accountScopedForceSignOutRevocationCoversInFlightSignInsWithoutRegistrations() {
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    // Unique names: the hermetic database is shared across this class's tests.
+    String carol9657 = "carol9657";
+    String dave9657 = "dave9657";
+
+    // A forced sign-out for an account with no registration row still records account-scoped
+    // tombstones (both protocols) that node A observes for pre-sign-out in-flight sign-ins.
+    long forcedAt = NOW + 60_000L;
+    assertEquals(0, nodeB.removeSessionRegistrationsByUser(carol9657, forcedAt));
+    boolean[] seen = new boolean[4];
+    int idx = 0;
+    seen[idx++] = nodeA.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.OIDC, carol9657, NOW, forcedAt + 1);
+    seen[idx++] = nodeA.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.SAML, carol9657, NOW, forcedAt + 1);
+    // Sign-in started after the forced sign-out is fresh; other accounts are untouched.
+    seen[idx++] = nodeA.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.OIDC, carol9657, forcedAt + 1, forcedAt + 2);
+    seen[idx] = nodeA.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.OIDC, dave9657, NOW, forcedAt + 1);
+    assertTrue(seen[0]);
+    assertTrue(seen[1]);
+    assertFalse(seen[2]);
+    assertFalse(seen[3]);
+
+    // Explicit account-scoped record is visible cross-node and rejects blank user names.
+    assertEquals(
+        0,
+        nodeA.recordAccountSessionRevocation(
+            "  ", forcedAt, forcedAt + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS));
+    assertEquals(2, nodeA.recordAccountSessionRevocation("erin9657", forcedAt, forcedAt + 60_000L));
+    assertTrue(nodeB.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.SAML, "erin9657", NOW, forcedAt + 1));
+    // Expires with the handshake window.
+    long afterTtl = forcedAt + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS + 1L;
+    assertFalse(nodeB.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.OIDC, "erin9657", NOW, afterTtl));
+    assertFalse(nodeA.isAccountSessionRevoked(null, "erin9657", NOW, forcedAt + 1));
+    assertFalse(nodeA.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.OIDC, "  ", NOW, forcedAt + 1));
+  }
 }

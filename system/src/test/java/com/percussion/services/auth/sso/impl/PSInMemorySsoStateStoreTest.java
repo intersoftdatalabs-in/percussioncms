@@ -421,8 +421,41 @@ class PSInMemorySsoStateStoreTest {
     assertTrue(store.isSessionRevoked(OIDC, "corp", "sub-1", "sid-new", NOW, forcedAt + 1));
     assertFalse(store.isSessionRevoked(OIDC, "corp", "sub-1", "sid-new", forcedAt + 1, forcedAt + 2));
     assertFalse(store.isSessionRevoked(OIDC, "corp", "sub-bob", "sid-9", NOW, forcedAt + 1));
-    assertEquals(2, store.sessionRevocationCount());
+    assertEquals(4, store.sessionRevocationCount());
     assertEquals(0, store.removeSessionRegistrationsByUser("alice", forcedAt + 1));
     assertEquals(0, store.removeSessionRegistrationsByUser("  ", forcedAt));
+  }
+
+  @Test
+  void removeSessionRegistrationsByUserRecordsAccountRevocationEvenWithNoRegistrations() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    long forcedAt = NOW + 60_000L;
+
+    // No registration rows at all (first handshake in flight, or a linked identity that has not
+    // registered yet): the account-scoped tombstones are still recorded and enforced at callback
+    // completion for the target account only.
+    assertEquals(0, store.removeSessionRegistrationsByUser("carol", forcedAt));
+    assertEquals(2, store.sessionRevocationCount());
+    assertTrue(store.isAccountSessionRevoked(OIDC, "carol", NOW, forcedAt + 1));
+    assertTrue(store.isAccountSessionRevoked(SAML, "carol", NOW, forcedAt + 1));
+    assertTrue(store.isAccountSessionRevoked(OIDC, " CAROL ", NOW, forcedAt + 1));
+    // A sign-in started after the forced sign-out is fresh; other accounts are untouched.
+    assertFalse(store.isAccountSessionRevoked(OIDC, "carol", forcedAt + 1, forcedAt + 2));
+    assertFalse(store.isAccountSessionRevoked(OIDC, "dave", NOW, forcedAt + 1));
+    assertFalse(store.isAccountSessionRevoked(null, "carol", NOW, forcedAt + 1));
+    assertFalse(store.isAccountSessionRevoked(OIDC, "  ", NOW, forcedAt + 1));
+    // Account tombstones expire with the handshake window.
+    long afterTtl = forcedAt + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS + 1L;
+    assertFalse(store.isAccountSessionRevoked(OIDC, "carol", NOW, afterTtl));
+
+    // Explicit account-scoped record returns one tombstone per protocol.
+    assertEquals(
+        0,
+        store.recordAccountSessionRevocation(
+            "  ", NOW, NOW + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS));
+    assertEquals(
+        2,
+        store.recordAccountSessionRevocation("erin", NOW + 1_000L, NOW + 61_000L));
+    assertTrue(store.isAccountSessionRevoked(SAML, "erin", NOW, NOW + 2_000L));
   }
 }

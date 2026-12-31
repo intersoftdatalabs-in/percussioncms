@@ -177,7 +177,7 @@ final class PSSsoSamlSessionRegistry {
       return true;
     }
     if (signInStartedAt != null
-        && storeIsRevoked(providerId, subject, sessionIndex, signInStartedAt)) {
+        && storeIsRevoked(providerId, subject, sessionIndex, userName, signInStartedAt)) {
       return false;
     }
     long id = IDS.incrementAndGet();
@@ -218,7 +218,7 @@ final class PSSsoSamlSessionRegistry {
     }
     storeRecordRegistration(newEntry);
     if (signInStartedAt != null
-        && storeIsRevoked(providerId, subject, sessionIndex, signInStartedAt)) {
+        && storeIsRevoked(providerId, subject, sessionIndex, userName, signInStartedAt)) {
       synchronized (ENTRIES) {
         ENTRIES.remove(newEntry.id());
       }
@@ -264,18 +264,25 @@ final class PSSsoSamlSessionRegistry {
     }
   }
 
-  /** Cross-node tombstone check; {@code false} when the shared store cannot answer. */
+  /**
+   * Cross-node tombstone check; {@code false} when the shared store cannot answer. Checks both
+   * the provider/subject/session-index tombstone (#9534) and the account-scoped tombstone
+   * recorded by an administrator force sign-out (#9657).
+   */
   private static boolean storeIsRevoked(
-      String providerId, String subject, String sessionIndex, long signInStartedAt) {
+      String providerId, String subject, String sessionIndex, String userName, long signInStartedAt) {
     try {
-      return stateStore()
-          .isSessionRevoked(
+      IPSSsoStateStore store = stateStore();
+      long now = System.currentTimeMillis();
+      return store.isSessionRevoked(
               IPSSsoStateStore.SessionProtocol.SAML,
               providerId,
               subject,
               sessionIndex,
               signInStartedAt,
-              System.currentTimeMillis());
+              now)
+          || store.isAccountSessionRevoked(
+              IPSSsoStateStore.SessionProtocol.SAML, userName, signInStartedAt, now);
     } catch (RuntimeException e) {
       log.debug("SAML shared revocation check skipped: {}", e.getMessage());
       return false;

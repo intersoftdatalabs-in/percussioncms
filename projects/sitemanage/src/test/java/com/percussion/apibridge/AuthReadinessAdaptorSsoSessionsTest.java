@@ -228,6 +228,8 @@ class AuthReadinessAdaptorSsoSessionsTest {
     assertTrue(system.getMessage().contains("System service accounts"));
     assertEquals(2, store.findSessionRegistrationsByUser("alice", System.currentTimeMillis()).size());
     verify(dao, never()).incrementSessionVersion(org.mockito.ArgumentMatchers.anyString());
+    verify(dao, never())
+        .cancelPendingLoginTxForUser(org.mockito.ArgumentMatchers.anyString());
   }
 
   @Test
@@ -270,6 +272,9 @@ class AuthReadinessAdaptorSsoSessionsTest {
     assertEquals(1, store.findSessionRegistrationsByUser("bob", System.currentTimeMillis()).size());
     // Every remaining session (including non-SSO ones, on every node) ends via the bump.
     verify(dao).incrementSessionVersion("alice");
+    // Pending MFA/passkey challenges for the target are cancelled in the shared login-tx table
+    // so a challenge already in progress on another node cannot complete after force sign-out.
+    verify(dao).cancelPendingLoginTxForUser("alice");
 
     // Structured SSO audit: acting administrator, target user, counts only — SSO-2012.
     List<AuditRecord> records =
@@ -282,6 +287,7 @@ class AuthReadinessAdaptorSsoSessionsTest {
     String detail = record.attributes().get("detail");
     assertTrue(detail.contains("registrationsRemoved=2"));
     assertTrue(detail.contains("localSessionsTerminated="));
+    assertTrue(detail.contains("pendingLoginTxCancelled=0"));
     assertFalse(detail.contains("sub-alice"));
     assertFalse(detail.contains("sid-1"));
   }

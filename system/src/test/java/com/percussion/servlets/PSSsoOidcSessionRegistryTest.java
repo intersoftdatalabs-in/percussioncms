@@ -257,4 +257,30 @@ class PSSsoOidcSessionRegistryTest {
     assertEquals(0, PSSsoOidcSessionRegistry.terminateSessionsForUser("alice"));
     assertEquals(0, PSSsoOidcSessionRegistry.terminateSessionsForUser("  "));
   }
+
+  @Test
+  void accountScopedForceSignOutRevocationBlocksInFlightSignInWithoutRegistration() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoOidcSessionRegistry.setStateStoreForTest(shared);
+    long signInStartedAt = System.currentTimeMillis() - 1_000L;
+    // Administrator force sign-out on another node for an account with no registration row yet
+    // (first handshake in flight, #9657 Codex P1): account-scoped tombstones are recorded and
+    // enforced at callback completion here.
+    assertEquals(0, shared.removeSessionRegistrationsByUser("alice", System.currentTimeMillis()));
+
+    MockHttpSession raced = new MockHttpSession();
+    assertFalse(
+        PSSsoOidcSessionRegistry.registerUnlessRevoked(
+            raced, "corp", "sub-brand-new", "sid-brand-new", "alice", signInStartedAt),
+        "account-scoped tombstone must revoke an in-flight first handshake");
+    assertTrue(
+        PSSsoOidcSessionRegistry.findMatching("corp", "sub-brand-new", "sid-brand-new").isEmpty());
+    assertEquals(0, shared.sessionRegistrationCount());
+
+    // Another account's in-flight sign-in is unaffected.
+    MockHttpSession bob = new MockHttpSession();
+    assertTrue(
+        PSSsoOidcSessionRegistry.registerUnlessRevoked(
+            bob, "corp", "sub-bob-new", "sid-bob-new", "bob", signInStartedAt));
+  }
 }
