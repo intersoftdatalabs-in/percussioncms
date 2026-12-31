@@ -82,6 +82,9 @@ class AuthReadinessExportTest {
                 "WARN",
                 "Authorization: Bearer eyJhbGciOi.payload.sig; token=abc123; "
                     + "otpauth://totp/CMS:alice?secret=JBSWY3DPEHPK3PXP",
+                // mkd-code-review[secrets.heuristic]: false positive (#9566) — test
+                // fixture whose literal dummy PEM block proves the exporter masks
+                // private keys; recorded in docs/ai-generated/code-reviews/issue-9566-erlang.md.
                 "PEM -----BEGIN PRIVATE KEY-----MIIEvQIBADANBg-----END PRIVATE KEY-----")));
     AuthAccountReadinessSummary summary = new AuthAccountReadinessSummary();
     summary.setTotalAccounts(3);
@@ -213,6 +216,8 @@ class AuthReadinessExportTest {
     assertEquals(
         "key=[redacted-private-key]",
         AuthReadinessExportFormatter.redact(
+            // mkd-code-review[secrets.heuristic]: false positive (#9566) — redaction
+            // test fixture proving PEM private-key blocks are masked.
             "key=-----BEGIN PRIVATE KEY-----AAAA-----END PRIVATE KEY-----"));
     // Non-credential text is untouched.
     assertEquals("admin@example.com", AuthReadinessExportFormatter.redact("admin@example.com"));

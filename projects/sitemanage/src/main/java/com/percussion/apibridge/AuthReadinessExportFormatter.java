@@ -64,6 +64,9 @@ final class AuthReadinessExportFormatter {
 
   private static final Pattern PRIVATE_KEY_BLOCK =
       Pattern.compile(
+          // mkd-code-review[secrets.heuristic]: false positive (#9566) — this literal is the
+          // redaction pattern that MATCHES PEM private-key blocks so they can be masked; it is
+          // not key material. Recorded in docs/ai-generated/code-reviews/issue-9566-erlang.md.
           "-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
           Pattern.DOTALL);
 
@@ -238,71 +241,91 @@ final class AuthReadinessExportFormatter {
     map.put("mailSource", nullableRedact(str(report.getMailSource())));
     map.put("clusterKeyFingerprint", nullableRedact(str(report.getClusterKeyFingerprint())));
     map.put("overallStatus", nullableRedact(str(report.getOverallStatus())));
-
-    List<Map<String, Object>> infra = new ArrayList<>();
-    if (report.getInfraChecks() != null) {
-      for (AuthInfraCheck check : report.getInfraChecks()) {
-        if (check == null) {
-          continue;
-        }
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("code", nullableRedact(str(check.getCode())));
-        row.put("label", nullableRedact(str(check.getLabel())));
-        row.put("status", nullableRedact(str(check.getStatus())));
-        row.put("summary", nullableRedact(str(check.getSummary())));
-        row.put("remediation", nullableRedact(str(check.getRemediation())));
-        infra.add(row);
-      }
-    }
-    map.put("infraChecks", infra);
-
-    AuthAccountReadinessSummary summary =
-        report.getAccountSummary() != null
-            ? report.getAccountSummary()
-            : new AuthAccountReadinessSummary();
-    Map<String, Object> summaryMap = new LinkedHashMap<>();
-    summaryMap.put("totalAccounts", summary.getTotalAccounts());
-    summaryMap.put("internalAccounts", summary.getInternalAccounts());
-    summaryMap.put("directoryAccounts", summary.getDirectoryAccounts());
-    summaryMap.put("readyCount", summary.getReadyCount());
-    summaryMap.put("missingEmailCount", summary.getMissingEmailCount());
-    summaryMap.put("malformedEmailCount", summary.getMalformedEmailCount());
-    summaryMap.put("duplicateEmailCount", summary.getDuplicateEmailCount());
-    summaryMap.put("unverifiedEmailCount", summary.getUnverifiedEmailCount());
-    summaryMap.put("mfaEnrolledCount", summary.getMfaEnrolledCount());
-    summaryMap.put("totpEnrolledCount", summary.getTotpEnrolledCount());
-    summaryMap.put("passkeyEnrolledCount", summary.getPasskeyEnrolledCount());
-    map.put("accountSummary", summaryMap);
-
-    List<Map<String, Object>> accountIssues = new ArrayList<>();
-    if (report.getAccountIssues() != null) {
-      for (AuthAccountReadinessItem item : report.getAccountIssues()) {
-        if (item == null) {
-          continue;
-        }
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("userName", nullableRedact(str(item.getUserName())));
-        row.put("providerType", nullableRedact(str(item.getProviderType())));
-        row.put("email", nullableRedact(str(item.getEmail())));
-        row.put("emailVerified", item.isEmailVerified());
-        row.put("mfaEnrollmentState", nullableRedact(str(item.getMfaEnrollmentState())));
-        row.put("totpCount", item.getTotpCount());
-        row.put("passkeyCount", item.getPasskeyCount());
-        row.put("recoveryCodeCount", item.getRecoveryCodeCount());
-        List<String> issueList = new ArrayList<>();
-        if (item.getIssues() != null) {
-          for (String issue : item.getIssues()) {
-            if (issue != null && !issue.isBlank()) {
-              issueList.add(redact(issue));
-            }
-          }
-        }
-        row.put("issues", issueList);
-        accountIssues.add(row);
-      }
-    }
-    map.put("accountIssues", accountIssues);
+    map.put("infraChecks", infraCheckMaps(report.getInfraChecks()));
+    map.put("accountSummary", accountSummaryMap(report.getAccountSummary()));
+    map.put("accountIssues", accountIssueMaps(report.getAccountIssues()));
     return map;
+  }
+
+  private static List<Map<String, Object>> infraCheckMaps(List<AuthInfraCheck> checks) {
+    List<Map<String, Object>> rows = new ArrayList<>();
+    if (checks == null) {
+      return rows;
+    }
+    for (AuthInfraCheck check : checks) {
+      if (check != null) {
+        rows.add(infraCheckMap(check));
+      }
+    }
+    return rows;
+  }
+
+  private static Map<String, Object> infraCheckMap(AuthInfraCheck check) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("code", nullableRedact(str(check.getCode())));
+    row.put("label", nullableRedact(str(check.getLabel())));
+    row.put("status", nullableRedact(str(check.getStatus())));
+    row.put("summary", nullableRedact(str(check.getSummary())));
+    row.put("remediation", nullableRedact(str(check.getRemediation())));
+    return row;
+  }
+
+  private static Map<String, Object> accountSummaryMap(AuthAccountReadinessSummary given) {
+    AuthAccountReadinessSummary summary =
+        given != null ? given : new AuthAccountReadinessSummary();
+    Map<String, Object> map = new LinkedHashMap<>();
+    map.put("totalAccounts", summary.getTotalAccounts());
+    map.put("internalAccounts", summary.getInternalAccounts());
+    map.put("directoryAccounts", summary.getDirectoryAccounts());
+    map.put("readyCount", summary.getReadyCount());
+    map.put("missingEmailCount", summary.getMissingEmailCount());
+    map.put("malformedEmailCount", summary.getMalformedEmailCount());
+    map.put("duplicateEmailCount", summary.getDuplicateEmailCount());
+    map.put("unverifiedEmailCount", summary.getUnverifiedEmailCount());
+    map.put("mfaEnrolledCount", summary.getMfaEnrolledCount());
+    map.put("totpEnrolledCount", summary.getTotpEnrolledCount());
+    map.put("passkeyEnrolledCount", summary.getPasskeyEnrolledCount());
+    return map;
+  }
+
+  private static List<Map<String, Object>> accountIssueMaps(List<AuthAccountReadinessItem> items) {
+    List<Map<String, Object>> rows = new ArrayList<>();
+    if (items == null) {
+      return rows;
+    }
+    for (AuthAccountReadinessItem item : items) {
+      if (item != null) {
+        rows.add(accountIssueMap(item));
+      }
+    }
+    return rows;
+  }
+
+  private static Map<String, Object> accountIssueMap(AuthAccountReadinessItem item) {
+    Map<String, Object> row = new LinkedHashMap<>();
+    row.put("userName", nullableRedact(str(item.getUserName())));
+    row.put("providerType", nullableRedact(str(item.getProviderType())));
+    row.put("email", nullableRedact(str(item.getEmail())));
+    row.put("emailVerified", item.isEmailVerified());
+    row.put("mfaEnrollmentState", nullableRedact(str(item.getMfaEnrollmentState())));
+    row.put("totpCount", item.getTotpCount());
+    row.put("passkeyCount", item.getPasskeyCount());
+    row.put("recoveryCodeCount", item.getRecoveryCodeCount());
+    row.put("issues", redactedIssueList(item.getIssues()));
+    return row;
+  }
+
+  private static List<String> redactedIssueList(List<String> issues) {
+    List<String> out = new ArrayList<>();
+    if (issues == null) {
+      return out;
+    }
+    for (String issue : issues) {
+      if (issue != null && !issue.isBlank()) {
+        out.add(redact(issue));
+      }
+    }
+    return out;
   }
 
   /**
