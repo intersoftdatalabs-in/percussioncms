@@ -18,6 +18,7 @@ package com.percussion.hooks.servlet;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringReader;
 import java.nio.file.Files;
@@ -51,18 +52,28 @@ class RhythmyxServletXxeTest {
   void xxeDoctypeIsRejected(@TempDir Path tempDir) throws Exception {
     Path secret = tempDir.resolve("secret.txt");
     Files.writeString(secret, "XXE_SECRET_MUST_NOT_LEAK");
+    // The entity reference must sit in element content, not in an attribute
+    // value: external general entities are illegal in attribute values even
+    // for an unsecured parser, so an attribute payload would fail to parse
+    // with or without secure() hardening and prove nothing (#9615; the
+    // identical pattern was BLOCKed in sibling #9609). In content this
+    // payload is well-formed and parses fine unsecured, so the rejection
+    // below can only come from secure() disallowing DOCTYPE.
     String payload =
         "<?xml version=\"1.0\"?>"
             + "<!DOCTYPE RoleList [<!ENTITY xxe SYSTEM \""
             + secret.toUri()
             + "\">]>"
-            + "<RoleList><Role name=\"&xxe;\"/></RoleList>";
+            + "<RoleList><Role name=\"Admin\">&xxe;</Role></RoleList>";
 
     var builder = RhythmyxServlet.createRoleListDocumentBuilder();
     SAXException thrown =
         assertThrows(SAXException.class, () -> builder.parse(new InputSource(new StringReader(payload))));
-    // DOCTYPE is disallowed by PSXmlSecurityOptions.secure(); the external
-    // entity is never resolved, so the secret content cannot appear.
+    // secure() disallows DOCTYPE outright, so the parse fails before any
+    // external entity could be resolved and the secret never appears.
+    assertTrue(
+        String.valueOf(thrown.getMessage()).contains("DOCTYPE"),
+        "expected a DOCTYPE rejection, got: " + thrown.getMessage());
     assertFalse(String.valueOf(thrown.getMessage()).contains("XXE_SECRET_MUST_NOT_LEAK"));
   }
 }
