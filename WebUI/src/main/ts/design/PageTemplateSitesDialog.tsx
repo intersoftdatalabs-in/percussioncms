@@ -15,8 +15,11 @@
  * limitations under the License.
  */
 
-import React from "react";
-import { useDialogEscape } from "../architecture/useDialogEscape";
+import React, { useEffect, useRef } from "react";
+import {
+  useDialogEscape,
+  useDialogFocusTrap,
+} from "../architecture/useDialogEscape";
 import type { PageTemplateSiteOption } from "../api/design/types";
 import { catalogColors } from "../developer/catalogStyles";
 import { DESIGN_MSG } from "./messages";
@@ -73,7 +76,32 @@ export function PageTemplateSitesDialog({
   onCancel,
   onSave,
 }: PageTemplateSitesDialogProps): React.ReactElement | null {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const firstSiteRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
   useDialogEscape(open, busy, onCancel);
+  // Keep Tab/Shift+Tab inside this aria-modal dialog and move initial
+  // focus to the first site checkbox (shared pattern, e.g.
+  // ChangePageTemplateDialog), so keyboard users cannot reach the live
+  // background editor (incl. its Save control) behind the dialog.
+  useDialogFocusTrap(open, rootRef, firstSiteRef);
+
+  // The panel opens this dialog while the site list is still loading:
+  // at open time every control is disabled, so the trap's initial-focus
+  // pass finds nothing to focus and focus stays on the background
+  // opener. Once loading/busy settles, pull focus into the dialog if it
+  // escaped (or never arrived) — the already-focused case is untouched.
+  useEffect(() => {
+    if (!open || loading || busy) {
+      return;
+    }
+    const root = rootRef.current;
+    if (!root || root.contains(document.activeElement)) {
+      return;
+    }
+    (firstSiteRef.current ?? cancelRef.current)?.focus();
+  }, [open, loading, busy]);
 
   if (!open) {
     return null;
@@ -84,6 +112,7 @@ export function PageTemplateSitesDialog({
 
   return (
     <div
+      ref={rootRef}
       style={overlayStyle}
       data-testid="design-layout-sites-dialog"
       role="dialog"
@@ -123,6 +152,7 @@ export function PageTemplateSitesDialog({
                 }}
               >
                 <input
+                  ref={index === 0 ? firstSiteRef : undefined}
                   id={`design-layout-site-${index}`}
                   data-testid={`design-layout-site-${index}`}
                   type="checkbox"
@@ -146,6 +176,7 @@ export function PageTemplateSitesDialog({
         ) : null}
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
           <button
+            ref={cancelRef}
             type="button"
             data-testid="design-layout-sites-cancel"
             disabled={disabled}

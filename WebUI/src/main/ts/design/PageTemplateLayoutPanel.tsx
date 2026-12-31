@@ -304,10 +304,16 @@ export function PageTemplateLayoutPanel({
     // dirty-confirm guard. From the list (no editor open) metadata
     // Back returns to the list as above. Read-only base templates show
     // a disabled Sites action (mirrors the list row) and never load
-    // assignments.
+    // assignments. While the Sites dialog is open the editor wrapper
+    // is inert as well as inactive, so its controls (incl. Save) are
+    // unreachable behind the aria-modal dialog; the dialog's own
+    // focus trap contains Tab in both the editor and list flows.
     return (
       <>
-        <div style={metadataId ? { display: "none" } : undefined}>
+        <div
+          style={metadataId ? { display: "none" } : undefined}
+          inert={sitesTarget != null}
+        >
           <PageTemplateLayoutEditor
             idOrName={selectedId}
             onBack={() => {

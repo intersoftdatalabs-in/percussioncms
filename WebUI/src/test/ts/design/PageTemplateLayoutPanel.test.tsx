@@ -406,6 +406,60 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
     });
   });
 
+  it("traps keyboard focus in the editor Sites dialog and restores it on close (#9663)", async () => {
+    listPageTemplates.mockReset().mockResolvedValue([WRITABLE_ROW]);
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-open-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-open-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-editor-sites")).toBeTruthy();
+    });
+    const sitesButton = screen.getByTestId(
+      "design-layout-editor-sites",
+    ) as HTMLButtonElement;
+    await waitFor(() => {
+      expect(sitesButton.disabled).toBe(false);
+    });
+    sitesButton.focus();
+    fireEvent.click(sitesButton);
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-site-0") as HTMLInputElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    // Background editor is inert while the modal is open, and initial
+    // focus lands inside the dialog once the site load settles.
+    expect(
+      screen.getByTestId("design-layout-editor").closest("[inert]"),
+    ).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-site-0")).toHaveFocus();
+    });
+
+    // Tab from the dialog's last control wraps to its first instead of
+    // reaching the live background editor Save behind the dialog.
+    const dialog = screen.getByTestId("design-layout-sites-dialog");
+    screen.getByTestId("design-layout-sites-save").focus();
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(screen.getByTestId("design-layout-site-0")).toHaveFocus();
+    expect(screen.getByTestId("design-layout-save")).not.toHaveFocus();
+
+    // Shift+Tab from the first control wraps back to the dialog Save.
+    fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
+    expect(screen.getByTestId("design-layout-sites-save")).toHaveFocus();
+
+    // Escape closes the dialog and focus returns to the Sites opener.
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-sites-dialog")).toBeNull();
+    });
+    expect(sitesButton).toHaveFocus();
+  });
+
   it("disables site-assignment save when no sites loaded (no accidental wipe)", async () => {
     listPageTemplates.mockReset().mockResolvedValue([WRITABLE_ROW]);
     listPageTemplateSites.mockReset().mockResolvedValue([]);

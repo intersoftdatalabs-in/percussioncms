@@ -528,10 +528,31 @@ test.describe("Design page template lifecycle (#8540)", () => {
       await expect(
         page.locator('[data-testid="design-layout-sites-dialog"]'),
       ).toBeVisible({ timeout: 10_000 });
+      // Keyboard focus is trapped in the aria-modal Sites dialog: it
+      // starts on the first site checkbox, Shift+Tab/Tab wrap inside the
+      // dialog (never reaching the background editor Save), and closing
+      // restores focus to the editor Sites opener (PR #9720 Erlang P2).
+      await expect(
+        page.locator('[data-testid="design-layout-site-0"]'),
+      ).toBeFocused({ timeout: 10_000 });
+      await page.keyboard.press("Shift+Tab");
+      await expect(
+        page.locator('[data-testid="design-layout-sites-save"]'),
+      ).toBeFocused({ timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="design-layout-save"]'),
+      ).not.toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(
+        page.locator('[data-testid="design-layout-site-0"]'),
+      ).toBeFocused({ timeout: 10_000 });
       await page.locator('[data-testid="design-layout-sites-cancel"]').click();
       await expect(
         page.locator('[data-testid="design-layout-sites-dialog"]'),
       ).toHaveCount(0, { timeout: 10_000 });
+      await expect(
+        page.locator('[data-testid="design-layout-editor-sites"]'),
+      ).toBeFocused({ timeout: 10_000 });
       await expect(page.locator('[data-testid="design-layout-css-override"]')).toHaveValue(
         cssMarker,
       );
