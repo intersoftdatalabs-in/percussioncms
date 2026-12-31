@@ -2205,4 +2205,13 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@You are not allowed to create a promotable version (HTTP 403)",
   ACTION_PROMOTABLE_CONFLICT:
     "perc.ui.explorer@A promotable version conflicts with the item state (HTTP 409)",
+  /** Shell keyboard shortcut hints (#9714, parent #4530). */
+  SHORTCUT_FOCUS_SEARCH_HINT:
+    "perc.ui.explorer@Focus search (Ctrl+F)",
+  SHORTCUT_RENAME_HINT:
+    "perc.ui.explorer@Rename selected item (F2)",
+  SHORTCUT_DELETE_HINT:
+    "perc.ui.explorer@Delete selected item (Delete)",
+  SHORTCUT_REFRESH_HINT:
+    "perc.ui.explorer@Refresh (F5)",
 } as const;

@@ -28,7 +28,12 @@
  * server call.</p>
  */
 
-import React, { useCallback, useState } from "react";
+import React, {
+  useCallback,
+  useImperativeHandle,
+  useMemo,
+  useState,
+} from "react";
 import { formatApiError } from "../api/client";
 import { CopyDestinationPickerDialog } from "./CopyDestinationPickerDialog";
 import { CloneToFolderDialog } from "./CloneToFolderDialog";
@@ -196,6 +201,17 @@ export interface ReducedActionsProps {
   loadRecycleBin?: () => Promise<PSPathItem[]>;
 }
 
+/**
+ * Imperative shortcut surface for hosts that bind keyboard shortcuts to the
+ * reduced actions (#9714, parent #4530). Both methods mirror the button
+ * enablement (selected writable item, not busy) and return {@code true}
+ * only when the request was dispatched so the host can preventDefault.
+ */
+export interface ReducedActionsHandle {
+  requestRename: () => boolean;
+  requestDelete: () => boolean;
+}
+
 /** Pending in-app prompt (#8764): submitted value flows to {@link onSubmit}. */
 interface PendingPrompt {
   label: string;
@@ -212,17 +228,23 @@ interface PendingConfirm {
   onConfirm: () => void;
 }
 
-export function ReducedActions({
-  item,
-  folder,
-  handlers,
-  busy,
-  hasPreviewHandler = false,
-  onError,
-  checkedItems,
-  siblingFolderNames,
-  loadRecycleBin,
-}: ReducedActionsProps): React.ReactElement {
+export const ReducedActions = React.forwardRef<
+  ReducedActionsHandle,
+  ReducedActionsProps
+>(function ReducedActions(
+  {
+    item,
+    folder,
+    handlers,
+    busy,
+    hasPreviewHandler = false,
+    onError,
+    checkedItems,
+    siblingFolderNames,
+    loadRecycleBin,
+  }: ReducedActionsProps,
+  ref,
+): React.ReactElement {
   const [pending, setPending] = useState<ReducedActionKey | null>(null);
   const [copyPickerItem, setCopyPickerItem] = useState<PSPathItem | null>(null);
   const [clonePickerItem, setClonePickerItem] = useState<PSPathItem | null>(null);
@@ -479,6 +501,27 @@ export function ReducedActions({
   const previewEnabled =
     Boolean(item) && hasPreviewHandler && isPreviewableItem(item) && !isBusy;
 
+  const shortcutHandle = useMemo<ReducedActionsHandle>(
+    () => ({
+      requestRename: () => {
+        if (!item || !itemWrite || isBusy) {
+          return false;
+        }
+        handleRename();
+        return true;
+      },
+      requestDelete: () => {
+        if (!item || !itemWrite || isBusy) {
+          return false;
+        }
+        handleDelete();
+        return true;
+      },
+    }),
+    [item, itemWrite, isBusy, handleRename, handleDelete],
+  );
+  useImperativeHandle(ref, () => shortcutHandle, [shortcutHandle]);
+
   return (
     <div
       style={actionsBarStyle}
@@ -543,6 +586,8 @@ export function ReducedActions({
         disabled={!item || !itemWrite || isBusy}
         onClick={handleRename}
         data-testid="action-rename"
+        aria-keyshortcuts="F2"
+        title={message(EXPLORER_MSG.SHORTCUT_RENAME_HINT)}
       >
         {message(EXPLORER_MSG.ACTION_RENAME)}
       </button>
@@ -579,6 +624,8 @@ export function ReducedActions({
         disabled={!item || !itemWrite || isBusy}
         onClick={handleDelete}
         data-testid="action-delete"
+        aria-keyshortcuts="Delete"
+        title={message(EXPLORER_MSG.SHORTCUT_DELETE_HINT)}
       >
         {message(EXPLORER_MSG.ACTION_DELETE)}
       </button>
@@ -758,7 +805,7 @@ export function ReducedActions({
       ) : null}
     </div>
   );
-}
+});
 
 /**
  * Default handler set wired to {@link pathApi}. The shell uses this when
