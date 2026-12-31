@@ -1194,10 +1194,29 @@ notification, or a SAML single-logout request is processed, the
   database outage makes logout processing fail retryably (the IdP can redeliver) rather than
   silently succeeding on one node only.
 
+- **SSO account links** (`PSX_SSO_ACCOUNT_LINK`): explicit user-to-IdP identity links are stored in
+  the shared database in clustered production, so linking or unlinking on one node is immediately
+  visible on every other node and survives restarts. The table enforces one link per external
+  identity (normalized provider + SHA-256 subject hash, with the primary key as the cross-node
+  backstop), so an identity already linked to a different CMS account cannot be re-linked from any
+  node; provider and user-name matching remain case-insensitive and subject comparison remains
+  constant-time. A user may still hold several subjects for one provider. On first use after the
+  schema upgrade, links from the legacy node-local `rxconfig/SsoIdp/account-links.json` registry
+  are imported once when the table is empty (recorded by a marker row in
+  `PSX_SSO_ACCOUNT_LINK_IMPORT`, so the import is idempotent across restarts and nodes and later
+  unlinks are never resurrected from the stale file). The Admin Auth & MFA Readiness report shows
+  an **SSO Account Links (HA Storage)** check: PASS when links are database-backed with the legacy
+  import recorded, WARN while the legacy JSON registry is in use, the import has not run yet, or
+  the storage status is unavailable. Until the schema upgrade is applied (or in isolated
+  single-node/test deployments without the database store bean), the node-local JSON registry
+  remains the fallback — it works on a single node but links diverge between cluster nodes, so
+  clustered nodes must run the database-backed store.
+
 All four tables are created by the installer/upgrade schema steps (`allowSchemaChanges`) like the
 other `PSX_AUTH_*`/`PSX_MFA_*` tables, and the Admin Auth & MFA Readiness report's schema check
 covers them (the single-logout records above reuse `PSX_SSO_PENDING_LOGIN` under dedicated kinds,
-so no additional table is required). If the shared store is unavailable, SAML sign-in fails closed
+so no additional table is required). The account-link tables above are created by the same
+installer/upgrade steps. If the shared store is unavailable, SAML sign-in fails closed
 — the assertion is rejected and no session is issued — and OIDC login start/callback fail closed
 with the standard sign-in error rather than falling back to weaker per-node state. Unit tests and
 single-node deployments without the store bean use an equivalent in-memory store with the same
@@ -1252,7 +1271,10 @@ recorded automatically when an
 OIDC sign-in carries a **verified** email (`email_verified=true`); an unverified email
 claim never creates a link and never selects an existing account. Unlinking is available
 from the same profile section (with confirmation) and affects only the signed-in user's
-own links. Links persist in `rxconfig/SsoIdp/account-links.json`. Self-service REST:
+own links. In clustered production links persist in the shared database table
+`PSX_SSO_ACCOUNT_LINK` (see [HA / clustered SSO state](#ha--clustered-sso-state-saml-replay-records-pending-logins-session-registries-revocations-and-single-logout));
+the legacy `rxconfig/SsoIdp/account-links.json` registry is imported once on first use after the
+schema upgrade and otherwise remains only as the single-node/test fallback. Self-service REST:
 `GET /services/sso/account-links` and
 `DELETE /services/sso/account-links/{providerId}?subject=...`. Administrators can inspect and
 force-unlink a target user's linked identities from **Admin → System Tools → Auth & MFA

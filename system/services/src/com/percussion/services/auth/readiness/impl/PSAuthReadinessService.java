@@ -25,6 +25,7 @@ import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
+import com.percussion.services.auth.readiness.PSSsoAccountLinkReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.system.utils.PSBaseBean;
 import java.io.IOException;
@@ -77,6 +78,7 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
   public static final String CHECK_SSO_OIDC_CONFIGURATION = "SSO_OIDC_CONFIGURATION";
   public static final String CHECK_SSO_OIDC_SP_CERTIFICATE = "SSO_OIDC_SP_CERTIFICATE";
   public static final String CHECK_SSO_SCIM_TOKEN = "SSO_SCIM_TOKEN";
+  public static final String CHECK_SSO_ACCOUNT_LINKS = "SSO_ACCOUNT_LINKS";
 
   private static final String SCIM_REMEDIATION =
       "Open SSO Providers and use SCIM Provisioning to rotate the expiring or expired SCIM bearer"
@@ -212,6 +214,60 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
       PSScimProvisioningReadinessInput input, Instant now) {
     Instant effectiveNow = now != null ? now : Instant.now();
     return List.of(evaluateScimTokenExpiry(input, effectiveNow));
+  }
+
+  /**
+   * SSO account-link HA storage health (#9706). Always returns exactly the SSO_ACCOUNT_LINKS
+   * check: database-backed links with the legacy import recorded is PASS; database-backed links
+   * whose legacy import is not yet recorded, the legacy node-local JSON registry, and an
+   * unavailable snapshot are WARN (the file registry still works on a single node, but
+   * link/unlink on one node would not reach the others). Summaries carry the link count only —
+   * never provider ids, subjects, or user names.
+   */
+  @Override
+  public List<PSAuthInfraCheck> evaluateSsoAccountLinkHealth(
+      PSSsoAccountLinkReadinessInput input, Instant now) {
+    return List.of(evaluateSsoAccountLinkStorage(input));
+  }
+
+  private PSAuthInfraCheck evaluateSsoAccountLinkStorage(PSSsoAccountLinkReadinessInput input) {
+    if (input == null) {
+      return ssoAccountLinkCheck(
+          PSAuthCheckStatus.WARN,
+          "SSO account-link storage status is unavailable.",
+          "Verify the SSO account-link service is available on this node and reports its storage"
+              + " mode; in a cluster, ensure the database-backed store (PSX_SSO_ACCOUNT_LINK) is"
+              + " reachable from every node.");
+    }
+    if (!input.databaseBacked()) {
+      return ssoAccountLinkCheck(
+          PSAuthCheckStatus.WARN,
+          "SSO account links are stored in the node-local legacy JSON registry"
+              + " (rxconfig/SsoIdp/account-links.json), not the shared database.",
+          "Apply the database schema upgrade (PSX_SSO_ACCOUNT_LINK) and ensure the"
+              + " database-backed SSO account-link store is available on every cluster node so"
+              + " links do not diverge between nodes.");
+    }
+    String count =
+        input.linkCount() >= 0 ? " (" + input.linkCount() + " link(s) stored)" : "";
+    if (!input.legacyImportRecorded()) {
+      return ssoAccountLinkCheck(
+          PSAuthCheckStatus.WARN,
+          "SSO account links are database-backed, but the legacy JSON import has not been"
+              + " recorded yet" + count + ".",
+          "Restart the node (or use the account-link service once) so the one-time legacy"
+              + " account-links.json import runs, then re-check this report.");
+    }
+    return ssoAccountLinkCheck(
+        PSAuthCheckStatus.PASS,
+        "SSO account links are stored in the shared database" + count + ".",
+        "");
+  }
+
+  private static PSAuthInfraCheck ssoAccountLinkCheck(
+      PSAuthCheckStatus status, String summary, String remediation) {
+    return new PSAuthInfraCheck(
+        CHECK_SSO_ACCOUNT_LINKS, "SSO Account Links (HA Storage)", status, summary, remediation);
   }
 
   private PSAuthInfraCheck evaluateScimTokenExpiry(

@@ -30,6 +30,7 @@ import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput.TokenExpiry;
+import com.percussion.services.auth.readiness.PSSsoAccountLinkReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput.SpCertificate;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput.SpCertificateKind;
@@ -877,5 +878,46 @@ class PSAuthReadinessServiceTest {
     assertEquals(PSAuthCheckStatus.FAIL, mixed.getStatus());
     assertTrue(mixed.getSummary().contains("expired"));
     assertTrue(mixed.getSummary().contains("expiring within 30 days"));
+  }
+
+  @Test
+  void ssoAccountLinkHealthPassesWhenDatabaseBackedAndImportRecorded() {
+    List<PSAuthInfraCheck> checks =
+        ssoService()
+            .evaluateSsoAccountLinkHealth(
+                new PSSsoAccountLinkReadinessInput(true, true, 3), SSO_NOW);
+    assertEquals(1, checks.size());
+    PSAuthInfraCheck check = checks.get(0);
+    assertEquals(PSAuthReadinessService.CHECK_SSO_ACCOUNT_LINKS, check.getCode());
+    assertEquals("SSO_ACCOUNT_LINKS", check.getCode());
+    assertEquals(PSAuthCheckStatus.PASS, check.getStatus());
+    assertTrue(check.getSummary().contains("shared database"));
+    assertTrue(check.getSummary().contains("3 link(s)"));
+    assertEquals("", check.getRemediation());
+  }
+
+  @Test
+  void ssoAccountLinkHealthWarnsForLegacyFileModePendingImportAndUnavailableSnapshot() {
+    PSAuthInfraCheck legacy =
+        ssoService()
+            .evaluateSsoAccountLinkHealth(
+                new PSSsoAccountLinkReadinessInput(false, false, 2), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, legacy.getStatus());
+    assertTrue(legacy.getSummary().contains("node-local legacy JSON registry"));
+    assertTrue(legacy.getSummary().contains("account-links.json"));
+    assertTrue(legacy.getRemediation().contains("PSX_SSO_ACCOUNT_LINK"));
+
+    PSAuthInfraCheck pendingImport =
+        ssoService()
+            .evaluateSsoAccountLinkHealth(
+                new PSSsoAccountLinkReadinessInput(true, false, -1), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, pendingImport.getStatus());
+    assertTrue(pendingImport.getSummary().contains("legacy JSON import has not been recorded"));
+
+    PSAuthInfraCheck unavailable = ssoService().evaluateSsoAccountLinkHealth(null, SSO_NOW).get(0);
+    assertEquals(PSAuthCheckStatus.WARN, unavailable.getStatus());
+    assertTrue(unavailable.getSummary().contains("unavailable"));
   }
 }

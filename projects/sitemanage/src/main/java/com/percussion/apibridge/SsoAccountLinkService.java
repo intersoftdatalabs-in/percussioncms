@@ -47,14 +47,19 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * JSON-registry implementation of {@link IPSSsoAccountLinkService} (#8981).
+ * Implementation of {@link IPSSsoAccountLinkService} (#8981); database-backed in production
+ * (#9706).
  *
- * <p>Peer of {@link SsoIdpConfigAdaptor}: links persist in {@code rxconfig/SsoIdp/
- * account-links.json} below the Rx dir via portable NIO {@link Path} APIs, writes are atomic
- * (temp file + move) under a lock, reads fail soft to empty (logged) while mutations refuse
- * to overwrite an unreadable registry. Subjects are IdP identifiers, not secrets, but are
- * treated as account-identifying data: comparisons at sign-in use constant-time equality and
- * this store is never rendered outside the owning user's profile.
+ * <p>When the shared database store bean ({@code sys_ssoAccountLinkStore}, {@code
+ * PSX_SSO_ACCOUNT_LINK}) is available, every operation delegates to it so links are shared
+ * across cluster nodes, and the one-time legacy import runs on first resolve (see {@link
+ * SsoAccountLinkStoreResolver}). Without that bean (isolated unit tests, single-node fallback)
+ * links persist in {@code rxconfig/SsoIdp/account-links.json} below the Rx dir via portable NIO
+ * {@link Path} APIs, writes are atomic (temp file + move) under a lock, reads fail soft to
+ * empty (logged) while mutations refuse to overwrite an unreadable registry. Subjects are IdP
+ * identifiers, not secrets, but are treated as account-identifying data: comparisons at sign-in
+ * use constant-time equality and this store is never rendered outside the owning user's profile.
+ * Structured audit events (#9238) are emitted here for both storage modes.
  */
 @PSSiteManageBean("sys_ssoAccountLinkService")
 @Lazy
@@ -63,8 +68,7 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
   private static final Logger log = LogManager.getLogger(SsoAccountLinkService.class);
 
   static final String REGISTRY_FILE_NAME = "account-links.json";
-  static final String ALREADY_LINKED_TO_OTHER =
-      "Identity is already linked to a different CMS account";
+  static final String ALREADY_LINKED_TO_OTHER = IPSSsoAccountLinkService.ALREADY_LINKED_TO_OTHER;
 
   private static final Pattern PROVIDER_ID = Pattern.compile("[A-Za-z][A-Za-z0-9_.-]{0,63}");
   private static final Pattern USER_NAME = Pattern.compile("[A-Za-z0-9._@+|~-]{1,128}");
@@ -77,16 +81,54 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
   private final Supplier<Path> registryFile;
+  private final Supplier<IPSSsoAccountLinkService> databaseStore;
   private final Object registryLock = new Object();
 
   public SsoAccountLinkService() {
-    this(SsoAccountLinkService::defaultRegistryFile);
+    this(SsoAccountLinkService::defaultRegistryFile, SsoAccountLinkStoreResolver::dbStore);
   }
 
-  /** Package-visible constructor for isolated tests (temp registry file). */
+  /**
+   * Package-visible constructor for isolated tests (temp registry file, legacy file mode only).
+   * Production/test seams that exercise the database delegate use the two-arg constructor.
+   */
   SsoAccountLinkService(Supplier<Path> registryFile) {
+    this(registryFile, () -> null);
+  }
+
+  /** Package-visible constructor for tests that install a fake database-backed store. */
+  SsoAccountLinkService(
+      Supplier<Path> registryFile, Supplier<IPSSsoAccountLinkService> databaseStore) {
     this.registryFile =
         registryFile != null ? registryFile : SsoAccountLinkService::defaultRegistryFile;
+    this.databaseStore = databaseStore != null ? databaseStore : () -> null;
+  }
+
+  /** The shared database store, or {@code null} in legacy file mode. Fail-soft by design. */
+  private IPSSsoAccountLinkService databaseStore() {
+    try {
+      return databaseStore.get();
+    } catch (RuntimeException e) {
+      log.debug("SSO account-link database store unavailable; using legacy registry: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  @Override
+  public boolean isDatabaseBacked() {
+    return databaseStore() != null;
+  }
+
+  @Override
+  public int linkCount() {
+    IPSSsoAccountLinkService db = databaseStore();
+    return db != null ? db.linkCount() : readLinks().size();
+  }
+
+  @Override
+  public boolean isLegacyImportRecorded() {
+    IPSSsoAccountLinkService db = databaseStore();
+    return db != null && db.isLegacyImportRecorded();
   }
 
   static Path defaultRegistryFile() {
@@ -101,6 +143,10 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
 
   @Override
   public Optional<PSSsoLinkedIdentity> findLink(String providerId, String subject) {
+    IPSSsoAccountLinkService db = databaseStore();
+    if (db != null) {
+      return db.findLink(providerId, subject);
+    }
     String provider = cleanProviderId(providerId);
     String subj = cleanSubject(subject);
     if (provider == null || subj == null) {
@@ -116,6 +162,10 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
 
   @Override
   public List<PSSsoLinkedIdentity> linksForUser(String userName) {
+    IPSSsoAccountLinkService db = databaseStore();
+    if (db != null) {
+      return db.linksForUser(userName);
+    }
     String user = cleanUserName(userName);
     if (user == null) {
       return List.of();
@@ -136,6 +186,26 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
     String type = requireProviderType(providerType);
     String subj = requireSubject(subject);
     String user = requireUserName(userName);
+    IPSSsoAccountLinkService db = databaseStore();
+    if (db != null) {
+      // Idempotent re-link mutates nothing and emits no audit event (file-mode parity). A
+      // concurrent cross-node create can still double-emit the best-effort audit record; the
+      // stored link itself stays unique via the database primary key.
+      Optional<PSSsoLinkedIdentity> existing = db.findLink(provider, subj);
+      if (existing.isPresent()) {
+        if (!existing.get().userName().equalsIgnoreCase(user)) {
+          throw new IllegalStateException(ALREADY_LINKED_TO_OTHER);
+        }
+        return existing.get();
+      }
+      PSSsoLinkedIdentity created = db.link(provider, type, subj, user);
+      auditSso(
+          SsoAuditErrorCodes.ACCOUNT_LINKED,
+          user,
+          user,
+          "provider=" + provider + " type=" + type + " subjectDigest=" + subjectDigest(subj));
+      return created;
+    }
     synchronized (registryLock) {
       List<PSSsoLinkedIdentity> links = readLinksStrict();
       for (PSSsoLinkedIdentity existing : links) {
@@ -200,6 +270,20 @@ public class SsoAccountLinkService implements IPSSsoAccountLinkService {
     String subj = cleanSubject(subject);
     if (provider == null || subj == null) {
       return false;
+    }
+    IPSSsoAccountLinkService db = databaseStore();
+    if (db != null) {
+      boolean removed = db.unlink(user, provider, subj);
+      if (removed) {
+        String detail =
+            "provider="
+                + provider
+                + " subjectDigest="
+                + subjectDigest(subj)
+                + (admin ? " admin=true" : "");
+        auditSso(SsoAuditErrorCodes.ACCOUNT_UNLINKED, actor, user, detail);
+      }
+      return removed;
     }
     synchronized (registryLock) {
       List<PSSsoLinkedIdentity> links = readLinksStrict();

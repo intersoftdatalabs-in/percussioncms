@@ -59,6 +59,7 @@ import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
+import com.percussion.services.auth.readiness.PSSsoAccountLinkReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryIssueResult;
@@ -305,6 +306,7 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     List<PSAuthInfraCheck> snapshotChecks = new ArrayList<>();
     snapshotChecks.addAll(evaluateSsoChecksSafely());
     snapshotChecks.addAll(evaluateScimChecksSafely());
+    snapshotChecks.addAll(evaluateSsoAccountLinkChecksSafely());
     for (PSAuthInfraCheck extraCheck : snapshotChecks) {
       if (extraCheck.getStatus() == PSAuthCheckStatus.FAIL) {
         anyInfraFail = true;
@@ -1248,6 +1250,33 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     } catch (RuntimeException ex) {
       return null;
     }
+  }
+
+  private List<PSAuthInfraCheck> evaluateSsoAccountLinkChecksSafely() {
+    try {
+      PSSsoAccountLinkReadinessInput snapshot = toSsoAccountLinkReadinessInput(ssoAccountLinkService);
+      List<PSAuthInfraCheck> evaluated =
+          readinessService.evaluateSsoAccountLinkHealth(snapshot, Instant.now());
+      return evaluated != null ? evaluated : List.of();
+    } catch (RuntimeException ex) {
+      log.warn("SSO account-link health evaluation failed during readiness check: {}", ex.getMessage());
+      return List.of();
+    }
+  }
+
+  /**
+   * Projects the account-link store onto the secret-free system snapshot (#9706). Only the
+   * storage mode (database vs legacy JSON), the legacy-import marker flag, and the link count
+   * are read; provider ids, subjects, and user names never cross into the snapshot. A missing
+   * service yields {@code null}, which the evaluator reports as unavailable (WARN).
+   */
+  static PSSsoAccountLinkReadinessInput toSsoAccountLinkReadinessInput(
+      SsoAccountLinkService service) {
+    if (service == null) {
+      return null;
+    }
+    return new PSSsoAccountLinkReadinessInput(
+        service.isDatabaseBacked(), service.isLegacyImportRecorded(), service.linkCount());
   }
 
   private List<PSAuthInfraCheck> evaluateScimChecksSafely() {
