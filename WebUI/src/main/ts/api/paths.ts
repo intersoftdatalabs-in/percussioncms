@@ -1326,6 +1326,14 @@ export const PATHS = {
   scimAdminToken(tokenId: string) {
     return `${SERVICES_ROOT}/scim/admin/tokens/${encodeURIComponent(tokenId)}`;
   },
+  /** Admin SCIM deactivated-user registry list (#9660, parent #8977). */
+  get SCIM_ADMIN_DEACTIVATED_USERS() {
+    return `${SERVICES_ROOT}/scim/admin/deactivated-users`;
+  },
+  /** Admin SCIM deactivated-user clear/reactivate: DELETE .../{userName} (#9660). */
+  scimAdminDeactivatedUser(userName: string) {
+    return `${SERVICES_ROOT}/scim/admin/deactivated-users/${encodeURIComponent(userName)}`;
+  },
   /** SCIM 2.0 provisioning base URL for identity-provider configuration (#9124). */
   get SCIM_BASE() {
     return `${SERVICES_ROOT}/scim/v2`;

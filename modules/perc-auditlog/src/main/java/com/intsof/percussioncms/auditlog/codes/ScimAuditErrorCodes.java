@@ -24,7 +24,8 @@ import com.intsof.percussioncms.auditlog.SystemErrorCode;
 /**
  * Structured audit events for SCIM 2.0 provisioning (#9238, parent #8977): Admin enable/disable
  * and bearer-token lifecycle (including named-token creation/revocation and scope denials,
- * #9366), plus every IdP-driven user/group mutation.
+ * #9366), Admin reactivation of SCIM-deactivated users (#9660), plus every IdP-driven user/group
+ * mutation.
  *
  * <p>Log-template parameters are always {@code actor}, {@code target}, {@code detail}. Callers
  * must never pass raw bearer tokens, token hashes, or user passwords as parameters — {@code
@@ -106,6 +107,14 @@ public enum ScimAuditErrorCodes implements SystemErrorCode {
       AuditOutcome.SUCCESS,
       "SCIM user deleted",
       "SCIM user deleted actor={} target={} detail={}"),
+
+  USER_REACTIVATED(
+      3104,
+      true,
+      AuditEventType.USER_UPDATE,
+      AuditOutcome.SUCCESS,
+      "SCIM deactivated user reactivated by {}",
+      "SCIM deactivated user reactivated actor={} target={} detail={}"),
 
   GROUP_CREATED(
       3201,

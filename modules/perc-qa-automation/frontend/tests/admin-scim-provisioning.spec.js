@@ -33,6 +33,14 @@ const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
 const TOKEN_PREFIX = "playwright-9366-";
+const DEACTIVATED_PREFIX = "playwright-9660-";
+// SCIM user names created by #9660 must satisfy the CMS user-name rule
+// (4-20 characters, letters/digits with single ._- separators), so they use a short prefix.
+const TEST_USER_PREFIX = "pw9660u";
+
+// Per-test cleanup state for the #9660 deactivated-user flow (best-effort).
+let activeScimToken = null;
+let activeScimUserName = null;
 
 function ssoTabUrl() {
   return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=sso&_=${Date.now()}`;
@@ -47,6 +55,26 @@ async function openSsoTab(page) {
   await expect(page.getByTestId("perc-scim-section")).toBeVisible({
     timeout: 30_000,
   });
+}
+
+async function clearDeactivatedPrefix(page, namePrefix) {
+  const origin = BASE_URL.replace(/\/+$/, "");
+  const resp = await page.request.get(
+    `${origin}/Rhythmyx/services/scim/admin/deactivated-users`,
+  );
+  if (!resp.ok()) {
+    return;
+  }
+  const body = await resp.json();
+  const users = Array.isArray(body.users) ? body.users : [];
+  for (const entry of users) {
+    const name = typeof entry === "string" ? entry : entry && entry.userName;
+    if (name && name.startsWith(namePrefix)) {
+      await page.request.delete(
+        `${origin}/Rhythmyx/services/scim/admin/deactivated-users/${encodeURIComponent(name)}`,
+      );
+    }
+  }
 }
 
 async function revokeTokenRows(page, namePrefix) {
@@ -80,8 +108,29 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     await expect(page.getByTestId("scim-token-status"))
       .toBeVisible({ timeout: 15_000 })
       .catch(() => {});
+    // Best-effort: remove the #9660 SCIM test user while the test token is still valid
+    // (must run before the token rows are revoked below).
+    if (activeScimToken && activeScimUserName) {
+      const origin = BASE_URL.replace(/\/+$/, "");
+      await page.request
+        .delete(
+          `${origin}/Rhythmyx/services/scim/v2/Users/${encodeURIComponent(activeScimUserName)}`,
+          { headers: { Authorization: `Bearer ${activeScimToken}` } },
+        )
+        .catch((err) => console.warn(`scim user cleanup failed: ${err.message}`));
+    }
+    activeScimToken = null;
+    activeScimUserName = null;
     await revokeTokenRows(page, TOKEN_PREFIX).catch((err) =>
       console.warn(`scim cleanup revoke failed: ${err.message}`),
+    );
+    await revokeTokenRows(page, DEACTIVATED_PREFIX).catch((err) =>
+      console.warn(`scim cleanup revoke failed: ${err.message}`),
+    );
+    // Best-effort: clear any leftover #9660 deactivated-user registry entries via the admin
+    // session (the registry entry may outlive the CMS user if a run failed mid-flow).
+    await clearDeactivatedPrefix(page, TEST_USER_PREFIX).catch((err) =>
+      console.warn(`scim deactivated cleanup failed: ${err.message}`),
     );
     const enabled = page.getByTestId("scim-enabled");
     if (
@@ -201,6 +250,114 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
       headers: { Authorization: `Bearer ${readToken}` },
     });
     expect(revokedResp.status()).toBe(401);
+  });
+
+  test("lists SCIM-deactivated users and reactivates one after in-app confirmation (#9660)", async ({
+    page,
+    request,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) =>
+      consoleErrors.push(String(err && err.message ? err.message : err)),
+    );
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    const suffix = String(Date.now()).slice(-9);
+    const tokenName = `${DEACTIVATED_PREFIX}tok-${suffix}`;
+    const scimUserName = `${TEST_USER_PREFIX}${suffix}`;
+    await openSsoTab(page);
+    await expect(page.getByTestId("scim-token-status")).toBeVisible({ timeout: 15_000 });
+
+    // Create a users:read + users:write token so the live SCIM endpoint can create and
+    // deactivate a throwaway user; the Admin panel then shows that entry.
+    await page.getByTestId("scim-token-name").fill(tokenName);
+    await page.getByTestId("scim-scope-users-read").check();
+    await page.getByTestId("scim-scope-users-write").check();
+    await page.getByTestId("scim-generate-token").click();
+    const freshValue = page.getByTestId("scim-fresh-token-value");
+    await expect(freshValue).toBeVisible({ timeout: 15_000 });
+    const token = await freshValue.inputValue();
+    activeScimToken = token;
+    activeScimUserName = scimUserName;
+
+    const enabled = page.getByTestId("scim-enabled");
+    if (!(await enabled.isChecked())) {
+      await enabled.check();
+      await page.getByTestId("scim-save-enabled").click();
+      await expect(page.getByTestId("scim-notice")).toBeVisible({ timeout: 15_000 });
+    }
+
+    const origin = BASE_URL.replace(/\/+$/, "");
+    const usersUrl = `${origin}/Rhythmyx/services/scim/v2/Users`;
+    const auth = { Authorization: `Bearer ${token}` };
+
+    const created = await request.post(usersUrl, {
+      headers: auth,
+      data: {
+        userName: scimUserName,
+        active: true,
+        emails: [{ value: `${scimUserName}@example.invalid`, type: "work", primary: true }],
+      },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+
+    // Deprovision via SCIM PATCH active=false -> registry entry appears in the Admin panel.
+    const deactivated = await request.patch(
+      `${usersUrl}/${encodeURIComponent(scimUserName)}`,
+      {
+        headers: auth,
+        data: {
+          schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+          Operations: [{ op: "replace", value: { active: false } }],
+        },
+      },
+    );
+    expect(deactivated.status()).toBe(200);
+
+    await openSsoTab(page);
+    const table = page.getByTestId("scim-deactivated-table");
+    await expect(table).toBeVisible({ timeout: 15_000 });
+    const row = page.getByTestId(`scim-deactivated-row-${scimUserName}`);
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    await expect(row).toContainText(scimUserName);
+    await row.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: "test-results/live-proof-9660-scim-deactivated-users.png",
+    });
+
+    // Confirmation-gated clear: first click only opens the prompt; cancel leaves the row.
+    await page.getByTestId(`scim-reactivate-${scimUserName}`).click();
+    const prompt = page.getByTestId(`scim-reactivate-prompt-${scimUserName}`);
+    await expect(prompt).toContainText(
+      `Clear the SCIM deactivation for ${scimUserName}?`,
+    );
+    await page.getByTestId(`scim-reactivate-cancel-${scimUserName}`).click();
+    await expect(prompt).toHaveCount(0);
+    await expect(row).toBeVisible();
+
+    // Confirm reactivation: row disappears and the live registry no longer lists the user.
+    await page.getByTestId(`scim-reactivate-${scimUserName}`).click();
+    await page.getByTestId(`scim-reactivate-confirm-${scimUserName}`).click();
+    await expect(page.getByTestId("scim-notice")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId(`scim-deactivated-row-${scimUserName}`)).toHaveCount(0, {
+      timeout: 15_000,
+    });
+
+    // An already-cleared (or never-deactivated) user returns 404 from the Admin API.
+    const missing = await page.request.delete(
+      `${origin}/Rhythmyx/services/scim/admin/deactivated-users/${encodeURIComponent(scimUserName)}`,
+    );
+    expect(missing.status()).toBe(404);
+
+    // SCIM now reports the user as active again (the CMS account itself was untouched).
+    const read = await request.get(
+      `${usersUrl}/${encodeURIComponent(scimUserName)}`,
+      { headers: auth },
+    );
+    expect(read.status()).toBe(200);
+    expect((await read.json()).active).toBe(true);
+    expect(consoleErrors).toEqual([]);
   });
 
   test("enable toggle saves and reports the saved notice", async ({ page }) => {

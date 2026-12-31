@@ -19,6 +19,8 @@ import { PATHS } from "../paths";
 import type {
   ScimAdminConfig,
   ScimCreateTokenOptions,
+  ScimDeactivatedUser,
+  ScimDeactivatedUsers,
   ScimTokenResult,
   ScimTokenSummary,
 } from "./types";
@@ -54,7 +56,7 @@ function unwrapOne(raw: unknown): Record<string, unknown> | null {
   if (!rec) {
     return null;
   }
-  for (const key of ["ScimAdminConfig", "ScimTokenResult"]) {
+  for (const key of ["ScimAdminConfig", "ScimTokenResult", "ScimDeactivatedUsers"]) {
     const inner = asRecord(rec[key]);
     if (inner) {
       return inner;
@@ -174,6 +176,42 @@ export async function createScimToken(
 export async function revokeScimToken(tokenId: string): Promise<void> {
   try {
     await del<unknown>(PATHS.scimAdminToken(tokenId));
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+function mapDeactivatedUsers(raw: unknown): ScimDeactivatedUsers {
+  const rec = unwrapOne(raw) ?? {};
+  const entries = Array.isArray(rec.users) ? rec.users : [];
+  const users: ScimDeactivatedUser[] = [];
+  for (const entry of entries) {
+    if (typeof entry === "string" && entry.trim()) {
+      users.push({ userName: entry });
+      continue;
+    }
+    const obj = asRecord(entry);
+    const userName = obj ? asString(obj.userName) : undefined;
+    if (userName) {
+      users.push({ userName });
+    }
+  }
+  return { users, count: users.length };
+}
+
+/** GET /scim/admin/deactivated-users — Admin only; lists users SCIM deactivated. */
+export async function fetchScimDeactivatedUsers(): Promise<ScimDeactivatedUsers> {
+  try {
+    return mapDeactivatedUsers(await get<unknown>(PATHS.SCIM_ADMIN_DEACTIVATED_USERS));
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/** DELETE /scim/admin/deactivated-users/{userName} — clear/reactivate one entry (Admin). */
+export async function clearScimDeactivatedUser(userName: string): Promise<void> {
+  try {
+    await del<unknown>(PATHS.scimAdminDeactivatedUser(userName));
   } catch (err) {
     rethrowIfForbidden(err);
   }

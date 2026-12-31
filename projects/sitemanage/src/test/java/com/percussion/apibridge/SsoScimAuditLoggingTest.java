@@ -240,6 +240,39 @@ class SsoScimAuditLoggingTest {
   }
 
   @Test
+  void scimDeactivatedUserReactivationEmitsAuditEvent() {
+    AtomicReference<Path> scimRegistry = new AtomicReference<>(tempDir.resolve("scim.json"));
+    AtomicBoolean admin = new AtomicBoolean(true);
+    ScimAdminAdaptor scimAdmin = new ScimAdminAdaptor(scimRegistry::get, admin::get);
+    ScimDeactivationStore deactivations =
+        new ScimDeactivationStore(
+            () -> tempDir.resolve(ScimDeactivationStore.REGISTRY_FILE_NAME));
+    deactivations.markDeactivated("Alice");
+
+    // The Admin listing is read-only: it must not emit an audit event.
+    assertEquals(1, scimAdmin.listDeactivatedUsers().getCount());
+    assertTrue(recordsWithCode("SCIM-3104").isEmpty());
+
+    scimAdmin.clearDeactivatedUser("ALICE");
+    List<AuditRecord> cleared = recordsWithCode("SCIM-3104");
+    assertEquals(1, cleared.size());
+    assertEquals(AuditModule.SCIM, cleared.get(0).code().module());
+    assertEquals("scim/deactivated-users/alice", cleared.get(0).target().orElseThrow());
+    String detail = cleared.get(0).attributes().get("detail");
+    assertTrue(detail.contains("userName=alice"));
+
+    // Clearing an already-cleared entry fails 404 and emits nothing further.
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class, () -> scimAdmin.clearDeactivatedUser("alice"))
+            .getResponse()
+            .getStatus());
+    assertEquals(1, recordsWithCode("SCIM-3104").size());
+    assertTrue(scimAdmin.listDeactivatedUsers().getUsers().isEmpty());
+  }
+
+  @Test
   void scimScopeDenialEmitsRedactedAuditEvent() {
     AtomicReference<Path> scimRegistry = new AtomicReference<>(tempDir.resolve("scim-scope.json"));
     ScimProvisioningAdaptor scimProvisioning =

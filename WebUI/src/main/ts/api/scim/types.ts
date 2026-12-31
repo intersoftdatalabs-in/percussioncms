@@ -65,3 +65,15 @@ export interface ScimCreateTokenOptions {
   /** Days until the new token expires; omit for a token that never expires. */
   expiresInDays?: number;
 }
+
+/** One user name SCIM marked deactivated (active=false) awaiting reactivation (#9660). */
+export interface ScimDeactivatedUser {
+  /** Normalized (lowercased) CMS user name stored in the SCIM deactivation registry. */
+  userName: string;
+}
+
+/** Admin view of the SCIM deactivated-user registry (GET /scim/admin/deactivated-users). */
+export interface ScimDeactivatedUsers {
+  users: ScimDeactivatedUser[];
+  count: number;
+}

@@ -207,7 +207,7 @@ SSO configuration, account linking, just-in-time provisioning, and SCIM provisio
 
 - **SSO (`SSO-2001`–`SSO-2011`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded; admin-initiated force-unlinks record the acting administrator as `actor` and `admin=true` in the detail), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail.
 - **SCIM admin (`SCIM-3001`–`SCIM-3006`):** provisioning **enabled / disabled**, named bearer token **created / revoked**, and **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
-- **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted** and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
+- **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted**, **deactivated-user reactivation** (`SCIM-3104`, recorded with the acting administrator as `actor` when an Administrator clears a stale deactivation entry — see **Deactivated users** below), and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
 
 Raw secrets, bearer tokens, token hashes, private keys, certificates, SAML assertions, ID tokens, claim values, and user passwords never appear in audit records. The audit redactor additionally scrubs credential-like patterns from every field before an entry is written to `server.log` or the durable audit store.
 
@@ -1482,8 +1482,21 @@ cannot be deleted via SCIM. Admin configuration REST (`/services/scim/admin/*`, 
 session authenticated): `GET`/`PUT /services/scim/admin/config` (enable/disable and list
 non-secret token summaries: id, name, scopes, created, expires, last-used timestamps),
 `POST /services/scim/admin/tokens` (create a named scoped token; body `{name, scopes,
-expiresInDays?}`; plaintext returned once), and `DELETE /services/scim/admin/tokens/{id}`
-(revoke one named token immediately).
+expiresInDays?}`; plaintext returned once), `DELETE /services/scim/admin/tokens/{id}`
+(revoke one named token immediately), `GET /services/scim/admin/deactivated-users` (list every
+user name SCIM has marked `active=false`; body `{users: [{userName}], count}`), and
+`DELETE /services/scim/admin/deactivated-users/{userName}` (clear/reactivate one entry, case
+insensitive; returns `204`, `404` when the user has no deactivation record, `403` for
+non-Admins). Clearing only removes the deactivation record — the CMS user account is not
+modified — so an administrator can reactivate a user whose account was restored locally (for
+example after an IdP migration) and the user will be reported `active: true` again by SCIM. Each
+cleared entry writes a `SCIM-3104` audit event (`USER_UPDATE`) naming the acting administrator.
+
+**Deactivated users.** The **Admin → SSO Providers → SCIM Provisioning** panel includes a
+separate **Deactivated users** table listing every user name in the SCIM deactivation registry
+(`rxconfig/Scim/scim-deactivated-users.json`). Each row has a **Reactivate** action gated by an
+in-app confirmation; clearing removes the row, writes the `SCIM-3104` audit event, and makes the
+user report `active: true` over SCIM again. Only Administrators can view or clear entries.
 
 ## Admin passkey & MFA factor inspector (#9240)
 

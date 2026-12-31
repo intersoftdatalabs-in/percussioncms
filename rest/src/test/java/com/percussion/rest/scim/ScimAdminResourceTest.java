@@ -30,9 +30,10 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Admin SCIM named token endpoints (#9366): create passes the request through to the adaptor,
- * invalid-parameter adaptor failures surface as 400, revoke maps unknown ids to 404, and missing
- * adaptors are 503.
+ * Admin SCIM named token endpoints (#9366) and SCIM deactivated-user registry endpoints (#9660):
+ * create passes the request through to the adaptor, invalid-parameter adaptor failures surface as
+ * 400, revoke/clear map unknown entries to 404, non-Admin adaptor failures surface as 403, and
+ * missing adaptors are 503.
  */
 @Tag("UnitTest")
 public class ScimAdminResourceTest {
@@ -104,5 +105,75 @@ public class ScimAdminResourceTest {
     WebApplicationException thrown =
         assertThrows(WebApplicationException.class, () -> bare.revokeToken("tok-id"));
     assertEquals(503, thrown.getResponse().getStatus());
+    assertEquals(
+        503,
+        assertThrows(WebApplicationException.class, bare::listDeactivatedUsers)
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        503,
+        assertThrows(WebApplicationException.class, () -> bare.clearDeactivatedUser("jdoe"))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  public void listDeactivatedUsersPassesThroughAdaptorResult() {
+    ScimDeactivatedUsers expected =
+        new ScimDeactivatedUsers(
+            List.of(new ScimDeactivatedUser("alice"), new ScimDeactivatedUser("bob")));
+    when(adaptor.listDeactivatedUsers()).thenReturn(expected);
+
+    ScimDeactivatedUsers actual = resource.listDeactivatedUsers();
+
+    assertEquals(2, actual.getCount());
+    assertEquals("alice", actual.getUsers().get(0).getUserName());
+    assertEquals("bob", actual.getUsers().get(1).getUserName());
+    verify(adaptor).listDeactivatedUsers();
+  }
+
+  @Test
+  public void listDeactivatedUsersPropagates403ForNonAdmin() {
+    when(adaptor.listDeactivatedUsers()).thenThrow(new WebApplicationException("Admin", 403));
+
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, resource::listDeactivatedUsers);
+    assertEquals(403, thrown.getResponse().getStatus());
+  }
+
+  @Test
+  public void clearDeactivatedUserReturns204AndPropagatesErrors() {
+    Response response = resource.clearDeactivatedUser("alice");
+    assertEquals(204, response.getStatus());
+    verify(adaptor).clearDeactivatedUser("alice");
+
+    org.mockito.Mockito.doThrow(new WebApplicationException("missing", 404))
+        .when(adaptor)
+        .clearDeactivatedUser("missing");
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class, () -> resource.clearDeactivatedUser("missing"))
+            .getResponse()
+            .getStatus());
+
+    org.mockito.Mockito.doThrow(new WebApplicationException("Admin", 403))
+        .when(adaptor)
+        .clearDeactivatedUser("denied");
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> resource.clearDeactivatedUser("denied"))
+            .getResponse()
+            .getStatus());
+
+    org.mockito.Mockito.doThrow(new WebApplicationException("needs a name", 400))
+        .when(adaptor)
+        .clearDeactivatedUser(" ");
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.clearDeactivatedUser(" "))
+            .getResponse()
+            .getStatus());
   }
 }

@@ -160,6 +160,58 @@ public class ScimAdminResource {
     }
   }
 
+  @GET
+  @Path("/deactivated-users")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "List users deactivated (deprovisioned) by SCIM",
+      description =
+          "Returns every user name in the SCIM deactivated-user registry. Setting active=false"
+              + " over SCIM deactivates a user; this list lets an Administrator see and"
+              + " reactivate stale entries after a user is restored locally.",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "OK"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured")
+      })
+  public ScimDeactivatedUsers listDeactivatedUsers() {
+    try {
+      return requireAdaptor().listDeactivatedUsers();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @DELETE
+  @Path("/deactivated-users/{userName}")
+  @Operation(
+      summary = "Clear (reactivate) one SCIM-deactivated user",
+      description =
+          "Removes one user from the SCIM deactivated-user registry so SCIM reports the user as"
+              + " active again (the CMS user account itself is not modified). Writes an audit"
+              + " record.",
+      responses = {
+        @ApiResponse(responseCode = "204", description = "Cleared"),
+        @ApiResponse(responseCode = "400", description = "User name is required"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Deactivated user not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured")
+      })
+  public Response clearDeactivatedUser(@PathParam("userName") String userName) {
+    try {
+      requireAdaptor().clearDeactivatedUser(userName);
+      return Response.noContent().build();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   private IScimAdminAdaptor requireAdaptor() {
     if (adaptor == null) {
       throw new WebApplicationException(

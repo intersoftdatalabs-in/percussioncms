@@ -18,6 +18,7 @@ package com.percussion.rest.test.apibridge;
 
 import com.percussion.rest.scim.IScimAdminAdaptor;
 import com.percussion.rest.scim.ScimAdminConfig;
+import com.percussion.rest.scim.ScimDeactivatedUsers;
 import com.percussion.rest.scim.ScimScopes;
 import com.percussion.rest.scim.ScimTokenCreateRequest;
 import com.percussion.rest.scim.ScimTokenResult;
@@ -64,5 +65,15 @@ public class TestScimAdminAdaptor implements IScimAdminAdaptor {
   @Override
   public void revokeToken(String tokenId) {
     // Test stub: no registry to mutate.
+  }
+
+  @Override
+  public ScimDeactivatedUsers listDeactivatedUsers() {
+    return new ScimDeactivatedUsers();
+  }
+
+  @Override
+  public void clearDeactivatedUser(String userName) {
+    // Test stub: no deactivation registry to mutate.
   }
 }

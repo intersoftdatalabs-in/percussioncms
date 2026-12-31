@@ -46,4 +46,22 @@ public interface IScimAdminAdaptor {
    * @throws jakarta.ws.rs.WebApplicationException 404 when no token has this id
    */
   void revokeToken(String tokenId);
+
+  /**
+   * List every user name currently recorded as deactivated by SCIM ({@code active=false});
+   * sorted case-insensitively. Requires the Admin role.
+   *
+   * @throws jakarta.ws.rs.WebApplicationException 403 for non-Admins
+   */
+  ScimDeactivatedUsers listDeactivatedUsers();
+
+  /**
+   * Clear (reactivate) one SCIM-deactivated user entry so the user is no longer reported as
+   * {@code active: false} by the SCIM provisioning endpoints. Writes a structured audit record.
+   * Requires the Admin role.
+   *
+   * @throws jakarta.ws.rs.WebApplicationException 400 for a blank user name, 403 for non-Admins,
+   *     404 when the user has no deactivation record
+   */
+  void clearDeactivatedUser(String userName);
 }
