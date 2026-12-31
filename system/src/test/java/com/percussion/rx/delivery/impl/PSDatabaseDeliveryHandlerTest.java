@@ -29,7 +29,6 @@ import javax.xml.parsers.SAXParserFactory;
 import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamWriter;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
@@ -40,7 +39,6 @@ import org.xml.sax.helpers.DefaultHandler;
  *
  * @author dougrand
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
 public class PSDatabaseDeliveryHandlerTest {
   /** Original document */
   private static final String ms_pubinput =
@@ -126,7 +124,7 @@ public class PSDatabaseDeliveryHandlerTest {
           + "            <rowdef>\n"
           + "                <columndef action=\"c\" name=\"ID\">\n"
           + "                    <jdbctype>INTEGER</jdbctype>\n"
-          + "                    <size />\n"
+          + "                    <size/>\n"
           + "                    <allowsnull>no</allowsnull>\n"
           + "                </columndef>\n"
           + "                <columndef action=\"c\" name=\"DESCRIPTION\">\n"
@@ -136,12 +134,12 @@ public class PSDatabaseDeliveryHandlerTest {
           + "                </columndef>\n"
           + "                <columndef action=\"c\" name=\"START_DTM\">\n"
           + "                    <jdbctype>DATE</jdbctype>\n"
-          + "                    <size />\n"
+          + "                    <size/>\n"
           + "                    <allowsnull>yes</allowsnull>\n"
           + "                </columndef>\n"
           + "                <columndef action=\"c\" name=\"END_DTM\">\n"
           + "                    <jdbctype>DATE</jdbctype>\n"
-          + "                    <size />\n"
+          + "                    <size/>\n"
           + "                    <allowsnull>yes</allowsnull>\n"
           + "                </columndef>\n"
           + "            </rowdef>\n"
@@ -153,12 +151,12 @@ public class PSDatabaseDeliveryHandlerTest {
           + "            <rowdef>\n"
           + "                <columndef action=\"c\" name=\"CID\">\n"
           + "                    <jdbctype>INTEGER</jdbctype>\n"
-          + "                    <size />\n"
+          + "                    <size/>\n"
           + "                    <allowsnull>no</allowsnull>\n"
           + "                </columndef>\n"
           + "                <columndef action=\"c\" name=\"ID\">\n"
           + "                    <jdbctype>INTEGER</jdbctype>\n"
-          + "                    <size />\n"
+          + "                    <size/>\n"
           + "                    <allowsnull>no</allowsnull>\n"
           + "                </columndef>\n"
           + "                <columndef action=\"c\" name=\"DATA_1\">\n"

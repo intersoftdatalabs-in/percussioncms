@@ -20,36 +20,58 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
+import com.percussion.services.guidmgr.IPSGuidManager;
+import com.percussion.services.guidmgr.PSGuidManagerLocator;
 import com.percussion.services.linkmanagement.data.PSManagedLink;
+import com.percussion.testing.hermetic.PSHermeticH2SpringTestSupport;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 /**
+ * Hermetic restoration of the archived live-DB managed-link DAO test (#9669).
+ *
+ * <p>The original class resolved {@link IPSManagedLinkDao} through {@code
+ * PSManagedLinkDaoLocator} against a live CMS database. It now runs against the seeded
+ * H2/Spring harness: the transactional {@code sys_managedLinkDao} bean persists links through
+ * real Hibernate/JPA over H2, and the GUID-manager locator is stubbed to the harness GUID
+ * manager so link ids come from the harness sequence.
+ *
  * @author JaySeletz
  */
-@Disabled("Temporarily disabled — failing in perc-system test run")
-public class PSManagedLinkDaoTest {
+public class PSManagedLinkDaoTest extends PSHermeticH2SpringTestSupport {
   private IPSManagedLinkDao m_dao;
   private Set<PSManagedLink> m_savedLinks;
+  private MockedStatic<PSGuidManagerLocator> m_guidLocator;
 
   @BeforeEach
   public void setUp() throws Exception {
-    m_dao = PSManagedLinkDaoLocator.getManagedLinkDao();
+    m_guidLocator = mockStatic(PSGuidManagerLocator.class);
+    m_guidLocator.when(PSGuidManagerLocator::getGuidMgr).thenReturn(bean(IPSGuidManager.class));
+    m_dao = bean(IPSManagedLinkDao.class);
     m_savedLinks = new HashSet<PSManagedLink>();
   }
 
   @AfterEach
   public void tearDown() throws Exception {
-    // delete all links we created
-    for (PSManagedLink link : m_savedLinks) {
-      m_dao.deleteLink(link);
+    try {
+      // delete all links we created that still exist
+      for (PSManagedLink link : m_savedLinks) {
+        if (m_dao.findLinkByLinkId(link.getLinkId()).isPresent()) {
+          m_dao.deleteLink(link);
+        }
+      }
+    } finally {
+      if (m_guidLocator != null) {
+        m_guidLocator.close();
+      }
     }
   }
 
@@ -92,6 +114,7 @@ public class PSManagedLinkDaoTest {
     return link;
   }
 
+  @Test
   public void testFindLinksByParent() throws Exception {
     int parentId1 = 1;
     int parentRev1 = 1;
@@ -129,6 +152,7 @@ public class PSManagedLinkDaoTest {
     assertTrue(foundLinkIds.containsAll(parent2LinkIds));
   }
 
+  @Test
   public void testDeleteLink() throws Exception {
     int parentId = 1;
     int parentRev = 1;
@@ -144,6 +168,20 @@ public class PSManagedLinkDaoTest {
       m_dao.deleteLink(link);
       assertFalse(m_dao.findLinkByLinkId(link.getLinkId()).isPresent());
     }
+  }
+
+  @Test
+  public void testDeleteDetachedLinksInNewTransaction() throws Exception {
+    PSManagedLink link1 = createLink(77, 1, 20);
+    PSManagedLink link2 = createLink(77, 1, 21);
+
+    List<PSManagedLink> detached = m_dao.findLinksByParentId(77);
+    assertEquals(2, detached.size());
+
+    m_dao.deleteLinksInNewTransaction(detached);
+
+    assertFalse(m_dao.findLinkByLinkId(link1.getLinkId()).isPresent());
+    assertFalse(m_dao.findLinkByLinkId(link2.getLinkId()).isPresent());
   }
 
   public void setLinkDao(IPSManagedLinkDao dao) {

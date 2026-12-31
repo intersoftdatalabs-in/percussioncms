@@ -21,6 +21,8 @@
     <class>com.percussion.services.utils.orm.data.PSTempId</class>
     <class>com.percussion.services.schedule.data.PSNotificationTemplate</class>
     <class>com.percussion.services.schedule.data.PSScheduledTaskLog</class>
+    <class>com.percussion.services.locking.data.PSObjectLock</class>
+    <class>com.percussion.services.linkmanagement.data.PSManagedLink</class>
     <class>com.percussion.services.auth.data.PSSsoAssertionReplay</class>
     <class>com.percussion.services.auth.data.PSSsoPendingLogin</class>
     <class>com.percussion.services.auth.data.PSSsoSessionRegistration</class>
