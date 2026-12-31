@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../api/client";
 import {
   deleteExplorerListColumns,
@@ -100,6 +100,22 @@ export function ExplorerListColumnsPanel({
   const [confirmingReset, setConfirmingReset] = useState(false);
   /** Custom columns active = a saved overlay is currently applied. */
   const hasCustomColumns = selectedSources.length > 0;
+  const resetTriggerRef = useRef<HTMLButtonElement>(null);
+  const resetConfirmRef = useRef<HTMLDivElement>(null);
+
+  // Move keyboard focus into the alertdialog when it opens so assistive
+  // technology announces the confirmation (#9712 Codex P2); cancel/error
+  // paths return focus to the Reset trigger below.
+  useEffect(() => {
+    if (confirmingReset) {
+      resetConfirmRef.current?.focus();
+    }
+  }, [confirmingReset]);
+
+  function closeResetConfirm(): void {
+    setConfirmingReset(false);
+    resetTriggerRef.current?.focus();
+  }
 
   const selected = useMemo(() => new Set(draft.map((s) => s.toLowerCase())), [draft]);
 
@@ -153,7 +169,7 @@ export function ExplorerListColumnsPanel({
     setHttpStatus(null);
     const path = folderPath?.trim() ?? "";
     if (!path) {
-      setConfirmingReset(false);
+      closeResetConfirm();
       setHttpStatus(400);
       setError(message(EXPLORER_MSG.LIST_COLUMNS_NEED_FOLDER));
       return;
@@ -167,7 +183,7 @@ export function ExplorerListColumnsPanel({
       setOpen(false);
     } catch (err) {
       if (isSessionRedirectError(err)) return;
-      setConfirmingReset(false);
+      closeResetConfirm();
       const status = listColumnsHttpStatus(err);
       setHttpStatus(status);
       const detail = formatApiError(err, message(EXPLORER_MSG.LIST_COLUMNS_RESET_ERROR));
@@ -286,6 +302,7 @@ export function ExplorerListColumnsPanel({
             <>
               <button
                 type="button"
+                ref={resetTriggerRef}
                 data-testid="explorer-list-columns-reset"
                 disabled={busy}
                 onClick={() => {
@@ -299,6 +316,8 @@ export function ExplorerListColumnsPanel({
               {confirmingReset ? (
                 <div
                   role="alertdialog"
+                  ref={resetConfirmRef}
+                  tabIndex={-1}
                   aria-labelledby="explorer-list-columns-reset-confirm-text"
                   data-testid="explorer-list-columns-reset-confirm"
                 >
@@ -317,7 +336,7 @@ export function ExplorerListColumnsPanel({
                     type="button"
                     data-testid="explorer-list-columns-reset-confirm-cancel"
                     disabled={busy}
-                    onClick={() => setConfirmingReset(false)}
+                    onClick={() => closeResetConfirm()}
                   >
                     {message(EXPLORER_MSG.CONFIRM_CANCEL)}
                   </button>

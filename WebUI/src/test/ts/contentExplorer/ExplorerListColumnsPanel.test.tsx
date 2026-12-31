@@ -535,9 +535,15 @@ describe("ExplorerListColumnsPanel reset-to-default (#9712)", () => {
     const confirm = await screen.findByTestId("explorer-list-columns-reset-confirm");
     expect(confirm).toHaveAttribute("role", "alertdialog");
     expect(confirm).toHaveTextContent(message(EXPLORER_MSG.LIST_COLUMNS_RESET_CONFIRM));
+    // Focus moves into the confirmation on open (#9712 Codex P2) ...
+    await waitFor(() => expect(document.activeElement).toBe(confirm));
     fireEvent.click(screen.getByTestId("explorer-list-columns-reset-confirm-cancel"));
     await waitFor(() =>
       expect(screen.queryByTestId("explorer-list-columns-reset-confirm")).toBeNull(),
+    );
+    // ... and returns to the Reset trigger on cancel.
+    expect(document.activeElement).toBe(
+      screen.getByTestId("explorer-list-columns-reset"),
     );
     expect(resetColumns).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();
