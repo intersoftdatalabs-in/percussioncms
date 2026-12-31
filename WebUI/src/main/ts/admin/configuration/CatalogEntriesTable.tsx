@@ -43,12 +43,28 @@ import {
 export interface CatalogEntriesTableProps {
   entries: ConfigurationCatalogEntry[];
   detailLoading: boolean;
+  /** Disables row inspection while a bulk-reset apply is in flight (#9655 write lock). */
+  inspectDisabled?: boolean;
+  selectedKeys?: ReadonlySet<string>;
+  onToggleSelect?: (key: string, checked: boolean) => void;
+  onToggleSelectAll?: (keys: string[], checked: boolean) => void;
+  /**
+   * Role-aware read-only mode (#9653): true when facets report {@code canEdit=false}
+   * (Designer callers). Bulk-reset selection is disabled entirely in that mode (#9655);
+   * inspecting rows stays available.
+   */
+  readOnly?: boolean;
   onInspect: (key: string, trigger: HTMLButtonElement) => void;
   /**
    * Composite of the section's active browse filters/search (#9654). Changing it resets
    * pagination to page 1; sorting and page size are local table state and survive reloads.
    */
   filterResetKey?: string;
+}
+
+/** Bulk reset applies only to modified, writable entries (#9655). */
+function isBulkResettable(entry: ConfigurationCatalogEntry): boolean {
+  return Boolean(entry.key) && entry.modifiedFromDefault === true && entry.readOnly !== true;
 }
 
 const sortButtonStyle: React.CSSProperties = {
@@ -63,8 +79,9 @@ const sortButtonStyle: React.CSSProperties = {
 };
 
 /**
- * Browse table for the Configuration Catalog (#9029): key/current/category/source/type/
- * visibility/restart/modified columns, with the row's inspect button as the keyboard-operable
+ * Browse table for the Configuration Catalog (#9029): selection checkboxes for modified
+ * writable rows (bulk reset, #9655) plus key/current/category/source/type/visibility/
+ * restart/modified columns, with the row's inspect button as the keyboard-operable
  * detail trigger. Extracted from ConfigurationCatalogSection.tsx (#9562).
  *
  * Client-side sorting and pagination (#9654): sortable headers (key, category, source file,
@@ -77,6 +94,11 @@ const sortButtonStyle: React.CSSProperties = {
 export function CatalogEntriesTable({
   entries,
   detailLoading,
+  inspectDisabled,
+  selectedKeys,
+  onToggleSelect,
+  onToggleSelectAll,
+  readOnly = false,
   onInspect,
   filterResetKey,
 }: CatalogEntriesTableProps): React.ReactElement {
@@ -117,6 +139,17 @@ export function CatalogEntriesTable({
   const pageEntries = sortedEntries.slice(pageStart, pageStart + effectivePageSize);
   const showingFrom = total === 0 ? 0 : pageStart + 1;
   const showingTo = pageStart + pageEntries.length;
+
+  // Bulk-reset selection (#9655) is page-scoped: select-all toggles only the resettable
+  // rows on the currently rendered page, so pagination (#9654) never silently selects
+  // rows on another page. Read-only mode (#9653) disables selection outright.
+  const selected = selectedKeys ?? new Set<string>();
+  const pageResettableKeys = readOnly
+    ? []
+    : pageEntries.filter(isBulkResettable).map((entry) => entry.key as string);
+  const allSelected =
+    pageResettableKeys.length > 0 && pageResettableKeys.every((key) => selected.has(key));
+  const someSelected = pageResettableKeys.some((key) => selected.has(key));
 
   const sortableColumn = useCallback(
     (column: CatalogSortColumn, label: string): SimpleCatalogColumn => {
@@ -159,6 +192,26 @@ export function CatalogEntriesTable({
         tableTestId="config-catalog-table"
         rowTestId="config-row"
         columns={[
+          {
+            label: (
+              <input
+                type="checkbox"
+                data-testid="config-select-all"
+                aria-label={message(ADMIN_MSG.CONFIG_BULK_SELECT_ALL)}
+                checked={allSelected}
+                disabled={readOnly || pageResettableKeys.length === 0}
+                ref={(el) => {
+                  if (el) {
+                    el.indeterminate = someSelected && !allSelected;
+                  }
+                }}
+                onChange={(e) => onToggleSelectAll?.(pageResettableKeys, e.target.checked)}
+              />
+            ),
+            testId: "config-select-all-header",
+            ariaLabel: message(ADMIN_MSG.CONFIG_BULK_SELECT_ALL),
+            style: thStyle,
+          },
           sortableColumn("key", message(ADMIN_MSG.CONFIG_COL_KEY)),
           { label: message(ADMIN_MSG.CONFIG_COL_CURRENT), style: thStyle },
           sortableColumn("category", message(ADMIN_MSG.CONFIG_COL_CATEGORY2)),
@@ -170,10 +223,24 @@ export function CatalogEntriesTable({
         ]}
         rows={pageEntries.map((entry, index): SimpleCatalogRow => {
           const key = entry.key ?? "";
+          const selectable = !readOnly && isBulkResettable(entry);
           return {
             key: `${key}-${pageStart + index}`,
             testId: `config-row-${key}`,
             cells: [
+              {
+                style: tdStyle,
+                content: (
+                  <input
+                    type="checkbox"
+                    data-testid={`config-select-${key}`}
+                    aria-label={message(ADMIN_MSG.CONFIG_BULK_SELECT_KEY, [key])}
+                    checked={selectable && selected.has(key)}
+                    disabled={!selectable}
+                    onChange={(e) => onToggleSelect?.(key, e.target.checked)}
+                  />
+                ),
+              },
               {
                 style: tdStyle,
                 content: (
@@ -193,7 +260,7 @@ export function CatalogEntriesTable({
                         textAlign: "left",
                       }}
                       onClick={(e) => onInspect(key, e.currentTarget)}
-                      disabled={detailLoading}
+                      disabled={detailLoading || inspectDisabled}
                     >
                       {key}
                     </button>

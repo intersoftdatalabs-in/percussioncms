@@ -19,6 +19,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogValidationError,
+  bulkResetConfigurationCatalog,
   exportConfigurationCatalogAudit,
   detectConfigurationCatalogImportFormat,
   exportRedactedConfigurationCatalog,
@@ -36,6 +37,7 @@ import {
   type ConfigurationCatalogAuditEntry,
   type ConfigurationCatalogAuditExportFormat,
   type ConfigurationCatalogAuditPage,
+  type ConfigurationCatalogBulkResetResult,
   type ConfigurationCatalogEntry,
   type ConfigurationCatalogExportFormat,
   type ConfigurationCatalogFacets,
@@ -48,6 +50,7 @@ import { message } from "../../i18n/message";
 import { useAdminDialogs } from "../adminDialogs";
 import { ADMIN_MSG } from "../messages";
 import { CatalogAuditPanel } from "./CatalogAuditPanel";
+import { CatalogBulkResetPanel } from "./CatalogBulkResetPanel";
 import { CatalogDetailPanel } from "./CatalogDetailPanel";
 import { CatalogEntriesTable } from "./CatalogEntriesTable";
 import { CatalogFilterBar } from "./CatalogFilterBar";
@@ -119,6 +122,20 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // in WebUI/src/main/ts with the shared Admin dialog (Escape/Cancel abort,
   // focus trapped, initial focus on Cancel) — same pattern as TaskLogsSection.
   const dialogs = useAdminDialogs("config-reset-confirm");
+  // Bulk reset-to-default (#9655): multi-select on modified writable rows, dry-run preview
+  // panel, and in-app confirm before apply (separate dialog instance/test ids).
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const bulkResetDialogs = useAdminDialogs("config-bulk-reset-confirm");
+  const [bulkResetOpen, setBulkResetOpen] = useState(false);
+  const [bulkResetKeys, setBulkResetKeys] = useState<string[]>([]);
+  const [bulkResetPreview, setBulkResetPreview] =
+    useState<ConfigurationCatalogBulkResetResult | null>(null);
+  const [bulkResetLoading, setBulkResetLoading] = useState(false);
+  const [bulkResetApplying, setBulkResetApplying] = useState(false);
+  const [bulkResetError, setBulkResetError] = useState<string | null>(null);
+  const [bulkResetSuccess, setBulkResetSuccess] = useState<string | null>(null);
+  const [bulkResetConfirmOpen, setBulkResetConfirmOpen] = useState(false);
+  const bulkResetButtonRef = useRef<HTMLButtonElement | null>(null);
   // Reset-confirm suspension (#9560 round 2): while the modal confirm is open,
   // the document-level panel Escape handlers must stay suspended — a real
   // Escape from the focused Cancel button bubbles document -> window, so an
@@ -145,10 +162,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // from key B (or reopen a closed detail) and discard B's editor state.
   // The catalog row and the write lock itself always settle unconditionally.
   const inspectionGen = useRef(0);
-  // Shared write-busy state (#9121): a targeted rollback (rollingBackId) is a
-  // write to the same file as Save / roll-back-last, so no competing write may
-  // start while any of them is pending.
-  const writeBusy = saving || rollingBack || resetting || rollingBackId != null;
+  // Current inspected key tracked in a ref so async bulk-reset completion can refresh the
+  // detail that is actually open now (including one opened while the preview was shown).
+  const selectedKeyRef = useRef<string | null>(null);
+  selectedKeyRef.current = selected?.key ?? null;
   const [editError, setEditError] = useState<string | null>(null);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -165,6 +182,17 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [importApplying, setImportApplying] = useState(false);
   const [importConfirming, setImportConfirming] = useState(false);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  // Shared write-busy state (#9121): a targeted rollback (rollingBackId) is a
+  // write to the same file as Save / roll-back-last, and import apply / bulk
+  // reset replace whole config files, so no competing write may start while
+  // any of them is pending (#9655 Codex P2).
+  const writeBusy =
+    saving ||
+    rollingBack ||
+    resetting ||
+    rollingBackId != null ||
+    bulkResetApplying ||
+    importApplying;
   const [pendingRestartKeys, setPendingRestartKeys] = useState<string[]>([]);
   // Panel trigger refs (#9562): Escape/close returns focus to the invoking control.
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -380,6 +408,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
           effectiveEntries = Array.from(byKey.values());
         }
         setEntries(effectiveEntries);
+        // A reload can reshape the visible row set; stale bulk-reset selection must not survive.
+        setSelectedKeys([]);
         // Pending-restart banner state must survive filtered browse responses (#9482): a
         // Show=Read-only or Modified-only request legitimately omits pending writable keys,
         // but the restart warning still applies. Only an unfiltered catalog response replaces
@@ -495,6 +525,59 @@ export const ConfigurationCatalogSection: React.FC = () => {
           (!pendingRestartOnly || e.pendingRestart === true),
       ),
     [entries, modifiedOnly, visibility, accessFilter, pendingRestartOnly],
+  );
+
+  // Bulk reset selection (#9655): only visible, modified, writable entries can be selected.
+  const bulkResettableKeys = useMemo(
+    () =>
+      visibleEntries
+        .filter((e) => Boolean(e.key) && e.modifiedFromDefault === true && e.readOnly !== true)
+        .map((e) => e.key as string),
+    [visibleEntries],
+  );
+  const activeSelectedKeys = useMemo(
+    () => selectedKeys.filter((key) => bulkResettableKeys.includes(key)),
+    [selectedKeys, bulkResettableKeys],
+  );
+  const selectedKeySet = useMemo(() => new Set(activeSelectedKeys), [activeSelectedKeys]);
+
+  const toggleSelectKey = useCallback(
+    (key: string, checked: boolean) => {
+      // Role-aware read-only mode (#9653): Designer callers (canEdit=false) never select
+      // rows for bulk reset (#9655); the checkboxes are also disabled in that mode.
+      if (!canEdit) {
+        return;
+      }
+      setSelectedKeys((prev) => {
+        if (checked) {
+          return prev.includes(key) ? prev : [...prev, key];
+        }
+        return prev.filter((k) => k !== key);
+      });
+    },
+    [canEdit],
+  );
+
+  const toggleSelectAll = useCallback(
+    (keys: string[], checked: boolean) => {
+      if (!canEdit) {
+        return;
+      }
+      setSelectedKeys((prev) => {
+        if (checked) {
+          const next = [...prev];
+          for (const key of keys) {
+            if (!next.includes(key)) {
+              next.push(key);
+            }
+          }
+          return next;
+        }
+        const remove = new Set(keys);
+        return prev.filter((k) => !remove.has(k));
+      });
+    },
+    [canEdit],
   );
 
   // Server-driven filter options (#9482): facets first, falling back to the distinct values in
@@ -974,7 +1057,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
 
   // Role-aware read-only mode (#9653): if facets establish canEdit=false after mount, close any
   // Admin-only panel a caller opened during the pre-facets loading window (Import / Audit /
-  // History) and discard stale draft/result state so no Admin-only request remains reachable.
+  // History / bulk reset #9655) and discard stale draft/result state so no Admin-only request
+  // remains reachable.
   useEffect(() => {
     if (facets?.canEdit !== false) {
       return;
@@ -998,7 +1082,15 @@ export const ConfigurationCatalogSection: React.FC = () => {
       setHistoryLoading(false);
       setHistoryError(null);
     }
-  }, [facets, importOpen, auditOpen, historyOpen, resetImportState]);
+    if (bulkResetOpen) {
+      setBulkResetOpen(false);
+      setBulkResetKeys([]);
+      setBulkResetPreview(null);
+      setBulkResetError(null);
+      setBulkResetSuccess(null);
+    }
+    setSelectedKeys([]);
+  }, [facets, importOpen, auditOpen, historyOpen, bulkResetOpen, resetImportState]);
 
   const handleImportTextChange = useCallback((value: string) => {
     setImportText(value);
@@ -1072,7 +1164,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // Apply (#9120): explicit second confirmation; sends dryRun=false so the server rejects
   // invalid payloads, skips masked secret sentinels, backs up, and applies atomically.
   const applyImport = useCallback(async () => {
-    if (!canEdit) {
+    if (!canEdit || writeBusy) {
       return;
     }
     setImportApplying(true);
@@ -1113,7 +1205,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setImportApplying(false);
     }
-  }, [submitImport, load, loadFacets, canEdit]);
+  }, [submitImport, load, loadFacets, canEdit, writeBusy]);
 
   const rollbackEdit = useCallback(async () => {
     if (!selected?.key || !canEdit || selected.readOnly || writeBusy) {
@@ -1224,6 +1316,143 @@ export const ConfigurationCatalogSection: React.FC = () => {
     canEdit,
   ]);
 
+  // Bulk reset-to-default (#9655): open the in-app preview panel for the selected modified
+  // writable keys and fetch the server-side dry-run diff (nothing is written).
+  const openBulkReset = useCallback(async () => {
+    if (!canEdit || activeSelectedKeys.length === 0 || writeBusy) {
+      return;
+    }
+    const keys = [...activeSelectedKeys];
+    setBulkResetKeys(keys);
+    setBulkResetOpen(true);
+    setBulkResetPreview(null);
+    setBulkResetError(null);
+    setBulkResetSuccess(null);
+    setBulkResetLoading(true);
+    try {
+      const result = await bulkResetConfigurationCatalog(keys, true);
+      setBulkResetPreview(result);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof ConfigurationCatalogForbiddenError) {
+        setBulkResetError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
+      } else if (err instanceof ConfigurationCatalogValidationError) {
+        setBulkResetError(err.message);
+      } else {
+        setBulkResetError(formatApiError(err, message(ADMIN_MSG.CONFIG_BULK_RESET_ERROR)));
+      }
+    } finally {
+      setBulkResetLoading(false);
+    }
+  }, [activeSelectedKeys, writeBusy, canEdit]);
+
+  const closeBulkReset = useCallback(() => {
+    if (bulkResetLoading || bulkResetApplying) {
+      return;
+    }
+    setBulkResetOpen(false);
+    setBulkResetKeys([]);
+    setBulkResetPreview(null);
+    setBulkResetError(null);
+    setBulkResetSuccess(null);
+    restoreFocusTo(bulkResetButtonRef.current);
+  }, [bulkResetLoading, bulkResetApplying]);
+
+  // Apply (#9655): explicit in-app confirmation, then dryRun=false. The server rejects any
+  // blocked batch atomically; on success the catalog, facets, and pending-restart banner refresh.
+  const applyBulkReset = useCallback(async () => {
+    if (!canEdit || !bulkResetPreview || bulkResetKeys.length === 0 || writeBusy || detailLoading) {
+      return;
+    }
+    setBulkResetConfirmOpen(true);
+    let confirmed: boolean;
+    try {
+      confirmed = await bulkResetDialogs.confirm(
+        message(ADMIN_MSG.CONFIG_BULK_RESET_CONFIRM, [String(bulkResetKeys.length)]),
+      );
+    } finally {
+      setBulkResetConfirmOpen(false);
+    }
+    if (!confirmed) {
+      return;
+    }
+    setBulkResetApplying(true);
+    setBulkResetError(null);
+    setBulkResetSuccess(null);
+    try {
+      const result = await bulkResetConfigurationCatalog(bulkResetKeys, false);
+      setBulkResetPreview(result);
+      setBulkResetSuccess(
+        message(ADMIN_MSG.CONFIG_BULK_RESET_APPLIED, [
+          String(result.appliedCount ?? result.changedCount),
+        ]),
+      );
+      setSelectedKeys([]);
+      await load({ ...appliedCatalogFilters.current });
+      void loadFacets();
+      if (result.restartRequiredKeys.length > 0) {
+        setPendingRestartKeys((prev) => {
+          const next = [...prev];
+          for (const key of result.restartRequiredKeys) {
+            if (!next.includes(key)) {
+              next.push(key);
+            }
+          }
+          return next;
+        });
+      }
+      // Refresh the currently inspected detail/editor/history when its key was reset (#9655
+      // Codex P2): a stale editor would otherwise let Save silently undo the reset. The
+      // inspection-generation guard skips the refresh if the operator closed the detail
+      // while the refresh was in flight.
+      const refreshKey = selectedKeyRef.current;
+      if (refreshKey && bulkResetKeys.includes(refreshKey)) {
+        const refreshGen = inspectionGen.current;
+        try {
+          const refreshed = await getConfigurationCatalogEntry(refreshKey);
+          if (inspectionGen.current === refreshGen) {
+            applyUpdatedEntry(refreshed);
+            if (historyOpen) {
+              void loadHistoryFor(refreshed.key ?? refreshKey);
+            }
+          }
+        } catch (err) {
+          if (!isSessionRedirectError(err) && inspectionGen.current === refreshGen) {
+            handleEditFailure(err);
+          }
+        }
+      }
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof ConfigurationCatalogValidationError) {
+        setBulkResetError(err.message);
+      } else if (err instanceof ConfigurationCatalogForbiddenError) {
+        setBulkResetError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
+      } else {
+        setBulkResetError(formatApiError(err, message(ADMIN_MSG.CONFIG_BULK_RESET_ERROR)));
+      }
+    } finally {
+      setBulkResetApplying(false);
+    }
+  }, [
+    bulkResetPreview,
+    bulkResetKeys,
+    writeBusy,
+    detailLoading,
+    bulkResetDialogs.confirm,
+    applyUpdatedEntry,
+    historyOpen,
+    loadHistoryFor,
+    handleEditFailure,
+    load,
+    loadFacets,
+    canEdit,
+  ]);
+
   // Targeted rollback to one history snapshot (#9121): the server takes a safety backup of
   // the pre-rollback file first, so this action can itself be undone by rolling back again.
   const rollbackToBackup = useCallback(
@@ -1285,14 +1514,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
 
   const handleDetailEscape = useCallback(() => {
     // #9560 round 2: the reset-confirm modal owns Escape while open.
-    if (!selected || writeBusy || resetConfirmOpen) {
+    if (!selected || writeBusy || resetConfirmOpen || bulkResetConfirmOpen) {
       return;
     }
     if (detailDirty && !window.confirm(message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM))) {
       return;
     }
     closeDetail();
-  }, [selected, writeBusy, resetConfirmOpen, detailDirty, closeDetail]);
+  }, [selected, writeBusy, resetConfirmOpen, bulkResetConfirmOpen, detailDirty, closeDetail]);
 
   useEscapeDismiss(selected != null, handleDetailEscape);
 
@@ -1300,7 +1529,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
 
   const handleImportEscape = useCallback(() => {
     // #9560 round 2: the reset-confirm modal owns Escape while open.
-    if (!importOpen || importPreviewing || importApplying || resetConfirmOpen) {
+    if (!importOpen || importPreviewing || importApplying || resetConfirmOpen || bulkResetConfirmOpen) {
       return;
     }
     if (importDirty && !window.confirm(message(ADMIN_MSG.CONFIG_UNSAVED_CHANGES_CONFIRM))) {
@@ -1312,6 +1541,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     importPreviewing,
     importApplying,
     resetConfirmOpen,
+    bulkResetConfirmOpen,
     importDirty,
     closeImport,
   ]);
@@ -1320,13 +1550,35 @@ export const ConfigurationCatalogSection: React.FC = () => {
 
   const handleAuditEscape = useCallback(() => {
     // #9560 round 2: the reset-confirm modal owns Escape while open.
-    if (!auditOpen || auditLoading || resetConfirmOpen) {
+    if (!auditOpen || auditLoading || resetConfirmOpen || bulkResetConfirmOpen) {
       return;
     }
     closeAudit();
-  }, [auditOpen, auditLoading, resetConfirmOpen, closeAudit]);
+  }, [auditOpen, auditLoading, resetConfirmOpen, bulkResetConfirmOpen, closeAudit]);
 
   useEscapeDismiss(auditOpen, handleAuditEscape);
+
+  const handleBulkResetEscape = useCallback(() => {
+    if (
+      !bulkResetOpen ||
+      bulkResetLoading ||
+      bulkResetApplying ||
+      resetConfirmOpen ||
+      bulkResetConfirmOpen
+    ) {
+      return;
+    }
+    closeBulkReset();
+  }, [
+    bulkResetOpen,
+    bulkResetLoading,
+    bulkResetApplying,
+    resetConfirmOpen,
+    bulkResetConfirmOpen,
+    closeBulkReset,
+  ]);
+
+  useEscapeDismiss(bulkResetOpen, handleBulkResetEscape);
 
   // Audit filter apply (#9215): promote the draft inputs to the applied snapshot and restart
   // pagination at offset 0 for the new filter set.
@@ -1371,6 +1623,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           {message(ADMIN_MSG.CONFIG_FORBIDDEN)}
         </p>
         {dialogs.element}
+        {bulkResetDialogs.element}
       </div>
     );
   }
@@ -1407,6 +1660,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         </p>
       )}
       {dialogs.element}
+      {bulkResetDialogs.element}
 
       {pendingRestartKeys.length > 0 && (
         <p
@@ -1453,10 +1707,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
         exporting={exporting}
         exportFormat={exportFormat}
         readOnly={!canEdit}
+        selectedCount={activeSelectedKeys.length}
+        bulkResetOpen={bulkResetOpen}
+        bulkResetBusy={bulkResetLoading || bulkResetApplying || writeBusy}
         importOpen={importOpen}
         auditOpen={auditOpen}
         importButtonRef={importButtonRef}
         auditButtonRef={auditButtonRef}
+        bulkResetButtonRef={bulkResetButtonRef}
         onQueryChange={setQuery}
         onCategoryChange={setCategory}
         onSourceFileChange={setSourceFile}
@@ -1483,6 +1741,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         }}
         onExportFormatChange={setExportFormat}
         onExport={() => void handleExport()}
+        onOpenBulkReset={() => void openBulkReset()}
         onToggleImport={toggleImport}
         onToggleAudit={toggleAudit}
       />
@@ -1494,6 +1753,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
           importResult={importResult}
           importPreviewing={importPreviewing}
           importApplying={importApplying}
+          writeBlocked={
+            saving ||
+            rollingBack ||
+            resetting ||
+            rollingBackId != null ||
+            bulkResetApplying ||
+            bulkResetLoading
+          }
           importConfirming={importConfirming}
           importSuccess={importSuccess}
           onClose={closeImport}
@@ -1533,6 +1800,20 @@ export const ConfigurationCatalogSection: React.FC = () => {
           onExport={(format) => void handleAuditExport(format)}
           onPrevPage={handleAuditPrev}
           onNextPage={handleAuditNext}
+        />
+      )}
+
+      {bulkResetOpen && canEdit && (
+        <CatalogBulkResetPanel
+          bulkResetKeys={bulkResetKeys}
+          result={bulkResetPreview}
+          loading={bulkResetLoading}
+          applying={bulkResetApplying}
+          writeBlocked={writeBusy || detailLoading || bulkResetLoading}
+          error={bulkResetError}
+          success={bulkResetSuccess}
+          onClose={closeBulkReset}
+          onApply={() => void applyBulkReset()}
         />
       )}
 
@@ -1578,6 +1859,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
         <CatalogEntriesTable
           entries={visibleEntries}
           detailLoading={detailLoading}
+          inspectDisabled={bulkResetApplying}
+          selectedKeys={selectedKeySet}
+          onToggleSelect={toggleSelectKey}
+          onToggleSelectAll={toggleSelectAll}
+          readOnly={!canEdit}
           onInspect={(key, trigger) => void inspect(key, trigger)}
           // Any browse-filter/search change resets table pagination to page 1 (#9654).
           filterResetKey={[

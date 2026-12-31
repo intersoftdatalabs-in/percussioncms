@@ -304,4 +304,24 @@ public interface IConfigurationCatalogAdaptor {
    *     catalog
    */
   ConfigurationCatalogEntry resetToDefault(String key);
+
+  /**
+   * Bulk reset of an explicit list of keys to their shipped catalog defaults (#9655, child of
+   * #9029) with dry-run preview and explicit apply. Admin role required (fail-closed 403 before
+   * payload parsing). {@code dryRun=true} (also the default when null) computes one current-to-
+   * default diff row per requested key (CHANGED, UNCHANGED, UNKNOWN_KEY, READ_ONLY, or INVALID for
+   * a cross-key rule violation) without modifying any backing file. {@code dryRun=false} rejects
+   * any request with a blocking row with {@link IllegalArgumentException} (400 at the resource)
+   * and writes nothing; otherwise every CHANGED key is backed up (one timestamped backup per
+   * touched source file), written atomically with best-effort restore on failure, audit-logged
+   * with action {@code RESET} and masked old/new values, has its live value refreshed, and is
+   * marked pending-restart when restart-required. Keys whose shipped default is {@code null} are
+   * removed from the source file; the literal {@code "null"} is never written. Cross-key guards
+   * (cache byte-limit pair and CORS credentials/origins pair) are evaluated across the combined
+   * post-reset state. Secret values stay masked in rows and audits. Never {@code null}.
+   *
+   * @param request explicit keys and dry-run flag; null is 400 after the RBAC check
+   * @return per-key diff/outcome rows plus summary counts, never {@code null}
+   */
+  ConfigurationCatalogBulkResetResult resetEntries(ConfigurationCatalogBulkResetRequest request);
 }

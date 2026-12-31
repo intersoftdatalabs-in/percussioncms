@@ -19,6 +19,9 @@ package com.percussion.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditPage;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRequest;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetResult;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRow;
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogExport;
 import com.percussion.rest.configcatalog.ConfigurationCatalogFacets;
@@ -155,6 +158,16 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       ConfigurationCatalog.Definition definition,
       ConfigurationCatalogImportRow row,
       String normalizedValue,
+      String oldRaw) {}
+
+  /**
+   * Planned bulk reset row (#9655): the wire row plus the shipped default to write (null = remove
+   * the key) and the raw prior value used only for the masked audit record.
+   */
+  private record ResetPlan(
+      ConfigurationCatalog.Definition definition,
+      ConfigurationCatalogBulkResetRow row,
+      String resetValue,
       String oldRaw) {}
 
   /** One staged source-file rewrite for an import apply (bytes computed before any write). */
@@ -1553,6 +1566,357 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
             definition.restartRequired(),
             backup != null ? backup.getFileName().toString() : null));
     return enrich(ConfigurationCatalog.toEntry(definition, resetValue));
+  }
+
+  /**
+   * Bulk reset-to-default (#9655): Admin-only, fail-closed before the payload is inspected. A
+   * dry-run previews exact current-to-default diffs without touching any file; an apply rejects
+   * the whole batch when any row is unknown, read-only, or cross-key invalid (nothing written),
+   * otherwise backs up each touched source file, writes all defaults atomically (restoring prior
+   * bytes on failure), refreshes live values, marks restart-required keys pending-restart, and
+   * audit-logs one {@code RESET} record per key with masked old/new values. A null shipped
+   * default removes the key from its source file. Cross-key rules (cache byte-limit pair and CORS
+   * credentials/origins pair) are evaluated over the combined post-reset state so a batch can
+   * never produce a rejected pair.
+   */
+  @Override
+  public ConfigurationCatalogBulkResetResult resetEntries(
+      ConfigurationCatalogBulkResetRequest request) {
+    requireWriteAccess();
+    if (request == null) {
+      throw new IllegalArgumentException("Bulk reset request is required");
+    }
+    List<String> rawKeys = request.getKeys();
+    if (rawKeys == null || rawKeys.isEmpty()) {
+      throw new IllegalArgumentException("At least one configuration key is required");
+    }
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    List<ConfigurationCatalog.Definition> allDefinitions = combinedDefinitions(discovery);
+    Map<String, String> xmlValues = configXmlLookup.get();
+    boolean dryRun = request.isDryRunEnabled();
+    Set<String> seenKeys = new HashSet<>();
+    List<ResetPlan> plans = new ArrayList<>(rawKeys.size());
+    for (String rawKey : rawKeys) {
+      String key = rawKey == null ? null : rawKey.trim();
+      if (StringUtils.isEmpty(key)) {
+        throw new IllegalArgumentException("Bulk reset key must not be blank");
+      }
+      if (!seenKeys.add(key)) {
+        throw new IllegalArgumentException("Duplicate configuration key in bulk reset: '" + key + "'");
+      }
+      plans.add(planResetRow(key, allDefinitions, discovery, xmlValues));
+    }
+    plans = applyBulkCacheStoragePairRule(plans, xmlValues);
+    plans = applyBulkCorsCredentialsPairRule(plans);
+
+    List<ConfigurationCatalogBulkResetRow> rows =
+        plans.stream().map(ResetPlan::row).toList();
+    int changed = 0;
+    int unchanged = 0;
+    int invalid = 0;
+    List<String> restartRequiredKeys = new ArrayList<>();
+    List<String> blockingKeys = new ArrayList<>();
+    List<ResetPlan> applicable = new ArrayList<>();
+    for (ResetPlan plan : plans) {
+      String status = plan.row().getStatus();
+      if (ConfigurationCatalogBulkResetRow.STATUS_CHANGED.equals(status)) {
+        changed++;
+        applicable.add(plan);
+        if (Boolean.TRUE.equals(plan.row().getRestartRequired())) {
+          restartRequiredKeys.add(plan.row().getKey());
+        }
+      } else if (ConfigurationCatalogBulkResetRow.STATUS_UNCHANGED.equals(status)) {
+        unchanged++;
+      } else {
+        invalid++;
+        blockingKeys.add(plan.row().getKey());
+      }
+    }
+
+    ConfigurationCatalogBulkResetResult result = new ConfigurationCatalogBulkResetResult();
+    result.setDryRun(dryRun);
+    result.setApplied(!dryRun);
+    result.setRequestedCount(plans.size());
+    result.setChangedCount(changed);
+    result.setUnchangedCount(unchanged);
+    result.setInvalidCount(invalid);
+    result.setRows(rows);
+    result.setRestartRequiredKeys(restartRequiredKeys);
+    if (dryRun) {
+      result.setAppliedCount(0);
+      result.setBackupFileNames(List.of());
+      return result;
+    }
+    if (!blockingKeys.isEmpty()) {
+      throw new IllegalArgumentException(
+          "Bulk reset rejected: invalid, read-only, or unknown keys for "
+              + String.join(", ", blockingKeys));
+    }
+    result.setAppliedCount(applicable.size());
+    result.setBackupFileNames(applyBulkReset(applicable));
+    return result;
+  }
+
+  /** Build one bulk-reset row (validation-free defaults; cross-key rules run over all plans). */
+  private ResetPlan planResetRow(
+      String key,
+      List<ConfigurationCatalog.Definition> allDefinitions,
+      ReadOnlyConfigDomains.Discovery discovery,
+      Map<String, String> xmlValues) {
+    ConfigurationCatalog.Definition definition =
+        ConfigurationCatalog.findByKey(allDefinitions, key);
+    ConfigurationCatalogBulkResetRow row = new ConfigurationCatalogBulkResetRow();
+    row.setKey(key);
+    if (definition == null) {
+      row.setStatus(ConfigurationCatalogBulkResetRow.STATUS_UNKNOWN_KEY);
+      row.setRestartRequired(false);
+      row.setValidationError("Unknown configuration key '" + key + "'");
+      return new ResetPlan(null, row, null, null);
+    }
+    boolean secret = ConfigurationCatalog.isSecret(definition);
+    String oldRaw = rawValue(definition, xmlValues, discovery.rawValues());
+    String resetValue = definition.defaultValue();
+    row.setSourceFile(definition.sourceFile());
+    row.setRestartRequired(definition.restartRequired());
+    row.setCurrentValue(ConfigurationCatalog.maskValue(oldRaw, secret));
+    row.setDefaultValue(ConfigurationCatalog.maskValue(resetValue, secret));
+    if (definition.readOnly()) {
+      row.setStatus(ConfigurationCatalogBulkResetRow.STATUS_READ_ONLY);
+      row.setValidationError(
+          "Configuration key '"
+              + key
+              + "' is read-only ("
+              + definition.sourceFile()
+              + ") and cannot be reset");
+      return new ResetPlan(definition, row, null, oldRaw);
+    }
+    // Match the catalog's modifiedFromDefault semantics: an absent property uses the shipped
+    // default, so it is already at the default (no redundant write or audit record).
+    String effectiveCurrent = oldRaw != null ? oldRaw : resetValue;
+    if (Objects.equals(effectiveCurrent, resetValue)) {
+      row.setStatus(ConfigurationCatalogBulkResetRow.STATUS_UNCHANGED);
+      return new ResetPlan(definition, row, null, oldRaw);
+    }
+    row.setStatus(ConfigurationCatalogBulkResetRow.STATUS_CHANGED);
+    return new ResetPlan(definition, row, resetValue, oldRaw);
+  }
+
+  /**
+   * Cross-key cache byte-limit guard for bulk resets (#9655): evaluate the combined post-reset
+   * maxMemory/maxDiskSpace values and mark changed cache rows INVALID when both would be 0.
+   */
+  private static List<ResetPlan> applyBulkCacheStoragePairRule(
+      List<ResetPlan> plans, Map<String, String> xmlValues) {
+    Map<String, String> effective = new HashMap<>();
+    if (xmlValues != null) {
+      effective.putAll(xmlValues);
+    }
+    for (String cacheKey :
+        List.of(
+            ConfigurationCatalog.CACHE_MAX_MEMORY_KEY,
+            ConfigurationCatalog.CACHE_MAX_DISK_KEY)) {
+      if (!effective.containsKey(cacheKey)) {
+        ConfigurationCatalog.Definition cacheDef = ConfigurationCatalog.findByKey(cacheKey);
+        if (cacheDef != null && cacheDef.defaultValue() != null) {
+          effective.put(cacheKey, cacheDef.defaultValue());
+        }
+      }
+    }
+    boolean changesCacheLimit = false;
+    for (ResetPlan plan : plans) {
+      if (plan.definition() != null
+          && ConfigurationCatalog.isCacheStorageLimitKey(plan.definition().key())
+          && ConfigurationCatalogBulkResetRow.STATUS_CHANGED.equals(plan.row().getStatus())) {
+        String key = plan.definition().key();
+        if (plan.resetValue() == null) {
+          effective.remove(key);
+        } else {
+          effective.put(key, plan.resetValue());
+        }
+        changesCacheLimit = true;
+      }
+    }
+    if (!changesCacheLimit
+        || !ConfigurationCatalog.isZeroCacheLimit(
+            effective.get(ConfigurationCatalog.CACHE_MAX_MEMORY_KEY))
+        || !ConfigurationCatalog.isZeroCacheLimit(
+            effective.get(ConfigurationCatalog.CACHE_MAX_DISK_KEY))) {
+      return plans;
+    }
+    List<ResetPlan> adjusted = new ArrayList<>(plans.size());
+    for (ResetPlan plan : plans) {
+      if (plan.definition() != null
+          && ConfigurationCatalog.isCacheStorageLimitKey(plan.definition().key())
+          && ConfigurationCatalogBulkResetRow.STATUS_CHANGED.equals(plan.row().getStatus())) {
+        plan.row().setStatus(ConfigurationCatalogBulkResetRow.STATUS_INVALID);
+        plan.row()
+            .setValidationError(
+                "Invalid value for '"
+                    + plan.definition().key()
+                    + "': maxMemory and maxDiskSpace cannot both be 0");
+        adjusted.add(new ResetPlan(plan.definition(), plan.row(), null, plan.oldRaw()));
+      } else {
+        adjusted.add(plan);
+      }
+    }
+    return adjusted;
+  }
+
+  /**
+   * Cross-key CORS credentials guard for bulk resets (#9655): evaluate the combined post-reset
+   * allowCredentials/allowedOrigins values and mark changed CORS rows INVALID when the batch
+   * would produce credentials-enabled plus a wildcard origin.
+   */
+  private List<ResetPlan> applyBulkCorsCredentialsPairRule(List<ResetPlan> plans) {
+    Map<String, String> effective = currentCorsValues();
+    boolean changesCorsPair = false;
+    for (ResetPlan plan : plans) {
+      if (plan.definition() != null
+          && ConfigurationCatalog.isCorsCredentialsKey(plan.definition().key())
+          && ConfigurationCatalogBulkResetRow.STATUS_CHANGED.equals(plan.row().getStatus())) {
+        String key = plan.definition().key();
+        if (plan.resetValue() == null) {
+          effective.remove(key);
+        } else {
+          effective.put(key, plan.resetValue());
+        }
+        changesCorsPair = true;
+      }
+    }
+    if (!changesCorsPair
+        || !ConfigurationCatalog.isEnabledBoolean(
+            effective.get(ConfigurationCatalog.ALLOW_CREDENTIALS_KEY))
+        || !ConfigurationCatalog.isWildcardAllowedOrigins(
+            effective.get(ConfigurationCatalog.ALLOWED_ORIGINS_KEY))) {
+      return plans;
+    }
+    List<ResetPlan> adjusted = new ArrayList<>(plans.size());
+    for (ResetPlan plan : plans) {
+      if (plan.definition() != null
+          && ConfigurationCatalog.isCorsCredentialsKey(plan.definition().key())
+          && ConfigurationCatalogBulkResetRow.STATUS_CHANGED.equals(plan.row().getStatus())) {
+        String key = plan.definition().key();
+        plan.row().setStatus(ConfigurationCatalogBulkResetRow.STATUS_INVALID);
+        plan.row()
+            .setValidationError(
+                "Invalid value for '"
+                    + key
+                    + "': "
+                    + ConfigurationCatalog.corsCredentialsPairMessage(key));
+        adjusted.add(new ResetPlan(plan.definition(), plan.row(), null, plan.oldRaw()));
+      } else {
+        adjusted.add(plan);
+      }
+    }
+    return adjusted;
+  }
+
+  /**
+   * Apply every CHANGED bulk-reset plan atomically: stage all touched source files, back each up
+   * once, atomic-write each (restoring already-written files on failure), refresh live values,
+   * mark pending restarts, and audit one RESET record per applied key.
+   */
+  private List<String> applyBulkReset(List<ResetPlan> applicable) {
+    if (applicable.isEmpty()) {
+      return List.of();
+    }
+    try {
+      Map<String, List<ResetPlan>> bySource = new LinkedHashMap<>();
+      for (ResetPlan plan : applicable) {
+        bySource
+            .computeIfAbsent(plan.definition().sourceFile(), k -> new ArrayList<>())
+            .add(plan);
+      }
+      List<PendingWrite> staged = new ArrayList<>();
+      for (Map.Entry<String, List<ResetPlan>> group : bySource.entrySet()) {
+        List<ResetPlan> filePlans = group.getValue();
+        Path target = targetPathFor(filePlans.get(0).definition());
+        byte[] priorBytes = Files.isRegularFile(target) ? Files.readAllBytes(target) : null;
+        byte[] newBytes = buildResetFileBytes(target, filePlans);
+        staged.add(new PendingWrite(group.getKey(), target, null, priorBytes, newBytes));
+      }
+      List<PendingWrite> writes = new ArrayList<>();
+      for (PendingWrite pending : staged) {
+        Path backup = ConfigurationCatalogFileStore.backup(pending.target(), clock);
+        writes.add(
+            new PendingWrite(
+                pending.sourceFile(),
+                pending.target(),
+                backup,
+                pending.priorBytes(),
+                pending.newBytes()));
+      }
+      List<PendingWrite> written = new ArrayList<>();
+      try {
+        for (PendingWrite write : writes) {
+          ConfigurationCatalogFileStore.atomicWrite(
+              write.target(), write.newBytes(), write.backup());
+          written.add(write);
+        }
+      } catch (IOException | RuntimeException e) {
+        restoreWritten(written);
+        throw e;
+      }
+      Map<String, String> backupNameBySource = new HashMap<>();
+      List<String> backupFileNames = new ArrayList<>();
+      for (PendingWrite write : writes) {
+        if (write.backup() != null) {
+          String name = write.backup().getFileName().toString();
+          backupFileNames.add(name);
+          backupNameBySource.put(write.sourceFile(), name);
+        }
+      }
+      for (ResetPlan plan : applicable) {
+        String changedKey = plan.row().getKey();
+        boolean secret = ConfigurationCatalog.isSecret(plan.definition());
+        applyLiveValue(changedKey, plan.resetValue());
+        if (plan.definition().restartRequired()) {
+          markPendingRestart(changedKey);
+        }
+        audit(
+            new ConfigurationChangeAudit(
+                actor(),
+                changedKey,
+                plan.definition().sourceFile(),
+                ACTION_RESET,
+                maskedForAudit(plan.oldRaw(), secret),
+                maskedForAudit(plan.resetValue(), secret),
+                Instant.now(clock).toString(),
+                plan.definition().restartRequired(),
+                backupNameBySource.get(plan.definition().sourceFile())));
+      }
+      return backupFileNames;
+    } catch (IOException e) {
+      log.error("Failed to apply configuration bulk reset: {}", e.getMessage());
+      throw new WebApplicationException(
+          "Failed to apply configuration bulk reset: " + e.getMessage(),
+          e,
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /** Build the new bytes for one source file from all of its CHANGED bulk-reset plans. */
+  private byte[] buildResetFileBytes(Path target, List<ResetPlan> plans) throws IOException {
+    if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(plans.get(0).definition().sourceFile())) {
+      if (!Files.isRegularFile(target)) {
+        throw new IOException("config.xml not found at " + target.getFileName());
+      }
+      Document doc = parseXml(target);
+      for (ResetPlan plan : plans) {
+        applyToXml(doc, plan.definition(), plan.resetValue());
+      }
+      return documentToBytes(doc);
+    }
+    PSProperties properties =
+        Files.isRegularFile(target) ? new PSProperties(target.toString()) : new PSProperties();
+    for (ResetPlan plan : plans) {
+      if (plan.resetValue() == null) {
+        properties.remove(plan.row().getKey());
+      } else {
+        properties.setProperty(plan.row().getKey(), plan.resetValue());
+      }
+    }
+    return ConfigurationCatalogFileStore.toBytes(properties);
   }
 
   /**

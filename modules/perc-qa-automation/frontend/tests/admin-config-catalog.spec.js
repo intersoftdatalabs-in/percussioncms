@@ -5959,4 +5959,258 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await settleConfigurationCatalogNetwork(page);
     assertQuietConsole(consoleErrors);
   });
+
+  test("Bulk reset selects modified writable rows, previews diffs, and applies in-app (#9655)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    const nativeDialogMessages = [];
+    page.on("dialog", async (dialog) => {
+      nativeDialogMessages.push(dialog.message());
+      await dialog.dismiss();
+    });
+    const modifiedPort = {
+      ...PORT_ENTRY,
+      currentValue: "8080",
+      modifiedFromDefault: true,
+    };
+    const modifiedDelay = {
+      ...CONSOLE_ENTRY,
+      key: "responseCloseDelay",
+      displayName: "Response close delay",
+      currentValue: "25",
+      modifiedFromDefault: true,
+    };
+    const readonlyModified = { ...LOGGER_ENTRY, modifiedFromDefault: true };
+    const entries = [
+      modifiedPort,
+      modifiedDelay,
+      CONSOLE_ENTRY,
+      readonlyModified,
+    ];
+    const bulkRequests = [];
+    await page.route("**/configcatalog**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (request.method() === "POST" && url.includes("/configcatalog/reset-bulk")) {
+        const body = request.postDataJSON();
+        const payload =
+          body.ConfigurationCatalogBulkResetRequest ?? body;
+        bulkRequests.push(payload);
+        const rows = (payload.keys ?? []).map((key) => {
+          const entry = entries.find((e) => e.key === key);
+          return {
+            key,
+            sourceFile: entry?.sourceFile ?? "server.properties",
+            currentValue: entry?.currentValue,
+            defaultValue: entry?.defaultValue,
+            status: "CHANGED",
+            restartRequired: entry?.restartRequired === true,
+            validationError: null,
+          };
+        });
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            dryRun: payload.dryRun !== false,
+            applied: payload.dryRun === false,
+            requestedCount: rows.length,
+            changedCount: rows.length,
+            unchangedCount: 0,
+            invalidCount: 0,
+            appliedCount: payload.dryRun === false ? rows.length : 0,
+            restartRequiredKeys: rows
+              .filter((r) => r.restartRequired)
+              .map((r) => r.key),
+            backupFileNames:
+              payload.dryRun === false
+                ? ["server.properties.bak.20260101000000000"]
+                : [],
+            rows,
+          }),
+        });
+      }
+      if (request.method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({
+      timeout: 20_000,
+    });
+    const bulkButton = page.getByTestId("config-bulk-reset-button");
+    await expect(bulkButton).toBeDisabled();
+    await expect(page.getByTestId("config-select-consoleColumns")).toBeDisabled();
+    await expect(
+      page.getByTestId("config-select-log4j2.logger.com.percussion.level"),
+    ).toBeDisabled();
+
+    // Select-all-visible picks only the two modified writable entries.
+    await page.getByTestId("config-select-all").check();
+    await expect(bulkButton).toBeEnabled();
+    await expect(bulkButton).toContainText("Reset selected (2)");
+    await expect(page.getByTestId("config-select-bindPort")).toBeChecked();
+    await expect(page.getByTestId("config-select-responseCloseDelay")).toBeChecked();
+    await expect(page.getByTestId("config-select-consoleColumns")).not.toBeChecked();
+
+    // Narrow to one key: the preview shows the exact current-to-default diff.
+    await page.getByTestId("config-select-responseCloseDelay").uncheck();
+    await expect(bulkButton).toContainText("Reset selected (1)");
+    await bulkButton.click();
+    await expect(page.getByTestId("config-bulk-reset-panel")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-bulk-reset-current-bindPort")).toContainText(
+      "8080",
+    );
+    await expect(page.getByTestId("config-bulk-reset-default-bindPort")).toContainText(
+      "9992",
+    );
+    await expect(page.getByTestId("config-bulk-reset-status-bindPort")).toContainText(
+      "CHANGED",
+    );
+    expect(bulkRequests[0]).toEqual({ keys: ["bindPort"], dryRun: true });
+
+    // Apply opens the in-app confirmation dialog (no native browser dialog).
+    await page.getByTestId("config-bulk-reset-apply-button").click();
+    await expect(page.getByTestId("config-bulk-reset-confirm")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByTestId("config-bulk-reset-confirm-body")).toContainText(
+      "1 selected keys",
+    );
+    expect(nativeDialogMessages).toEqual([]);
+    await page.getByTestId("config-bulk-reset-confirm-cancel").click();
+    await expect(page.getByTestId("config-bulk-reset-confirm")).toHaveCount(0);
+    expect(bulkRequests).toHaveLength(1);
+
+    await page.getByTestId("config-bulk-reset-apply-button").click();
+    await expect(page.getByTestId("config-bulk-reset-confirm")).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.getByTestId("config-bulk-reset-confirm-ok").click();
+    await expect(page.getByTestId("config-bulk-reset-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-bulk-reset-success")).toContainText(
+      "1 keys reset",
+    );
+    expect(bulkRequests[1]).toEqual({ keys: ["bindPort"], dryRun: false });
+    expect(nativeDialogMessages).toEqual([]);
+    // Refresh after apply: pending-restart indicator covers the reset key and selection clears.
+    await expect(page.getByTestId("config-pending-restart-banner")).toContainText(
+      "bindPort",
+      { timeout: 20_000 },
+    );
+    await expect(bulkButton).toBeDisabled();
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9655-config-catalog-bulk-reset.png",
+      ),
+    });
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live bulk reset previews and resets a modified key with RESET audit (#9655)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    const nativeDialogMessages = [];
+    page.on("dialog", async (dialog) => {
+      nativeDialogMessages.push(dialog.message());
+      await dialog.dismiss();
+    });
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // responseCloseDelay is a live-reload integer key (default 10) — safe to edit on the QA
+    // cell and to reset back to its shipped default through the bulk flow.
+    await page.getByTestId("config-search-input").fill("responseCloseDelay");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-responseCloseDelay")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-responseCloseDelay").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    const editInput = page.getByTestId("config-edit-input");
+    const initial = await editInput.inputValue();
+    const edited = initial === "25" ? "30" : "25";
+    await editInput.fill(edited);
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-detail-close").click();
+
+    await page.getByTestId("config-select-responseCloseDelay").check();
+    await page.getByTestId("config-bulk-reset-button").click();
+    await expect(page.getByTestId("config-bulk-reset-panel")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByTestId("config-bulk-reset-current-responseCloseDelay"),
+    ).toContainText(edited);
+    await expect(
+      page.getByTestId("config-bulk-reset-default-responseCloseDelay"),
+    ).toContainText("10");
+    await page.getByTestId("config-bulk-reset-apply-button").click();
+    await expect(page.getByTestId("config-bulk-reset-confirm")).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.getByTestId("config-bulk-reset-confirm-ok").click();
+    await expect(page.getByTestId("config-bulk-reset-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    expect(nativeDialogMessages).toEqual([]);
+    await settleConfigurationCatalogNetwork(page);
+    await expect(
+      page.getByTestId("config-current-responseCloseDelay"),
+    ).toContainText("10", { timeout: 20_000 });
+
+    const auditResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/audit?key=responseCloseDelay&action=RESET`,
+    );
+    expect(auditResponse.ok()).toBeTruthy();
+    const auditBody = await auditResponse.json();
+    const audit = auditBody.ConfigurationCatalogAuditPage || auditBody;
+    expect(Array.isArray(audit.entries)).toBe(true);
+    expect(audit.entries.length).toBeGreaterThanOrEqual(1);
+    for (const row of audit.entries) {
+      expect(row.action).toBe("RESET");
+      expect(row.key).toBe("responseCloseDelay");
+    }
+    expect(String(audit.entries[0].newValueMasked)).toBe("10");
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9655-config-catalog-bulk-reset-live.png",
+      ),
+    });
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
 });

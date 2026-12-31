@@ -219,3 +219,63 @@ describe("CatalogEntriesTable sorting and pagination (#9654)", () => {
     expect(screen.getByTestId("config-page-next")).toBeDisabled();
   });
 });
+
+describe("CatalogEntriesTable bulk-reset selection with pagination (#9655/#9654)", () => {
+  function renderSelectable(
+    entries: ConfigurationCatalogEntry[],
+    overrides: {
+      selectedKeys?: ReadonlySet<string>;
+      readOnly?: boolean;
+      onToggleSelectAll?: (keys: string[], checked: boolean) => void;
+    } = {},
+  ) {
+    return render(
+      <CatalogEntriesTable
+        entries={entries}
+        detailLoading={false}
+        selectedKeys={overrides.selectedKeys}
+        onToggleSelect={vi.fn()}
+        onToggleSelectAll={overrides.onToggleSelectAll ?? vi.fn()}
+        readOnly={overrides.readOnly}
+        onInspect={vi.fn()}
+      />,
+    );
+  }
+
+  it("select-all toggles only the resettable rows on the currently rendered page", () => {
+    const onToggleSelectAll = vi.fn();
+    const entries = Array.from({ length: 30 }, (_, i) =>
+      entry(`key-${String(i + 1).padStart(2, "0")}`, {
+        modifiedFromDefault: true,
+        readOnly: false,
+      }),
+    );
+    renderSelectable(entries, { onToggleSelectAll });
+
+    // Default page size 25 (#9654): select-all proposes only page 1 keys, never
+    // page 2 rows the operator cannot see (#9655 coexistence).
+    fireEvent.click(screen.getByTestId("config-select-all"));
+    expect(onToggleSelectAll).toHaveBeenCalledWith(
+      entries.slice(0, 25).map((e) => e.key),
+      true,
+    );
+
+    fireEvent.click(screen.getByTestId("config-page-next"));
+    fireEvent.click(screen.getByTestId("config-select-all"));
+    expect(onToggleSelectAll).toHaveBeenLastCalledWith(
+      entries.slice(25).map((e) => e.key),
+      true,
+    );
+  });
+
+  it("disables row and select-all checkboxes in read-only mode even for modified writable rows", () => {
+    renderSelectable(
+      [entry("bindPort", { modifiedFromDefault: true, readOnly: false })],
+      { readOnly: true },
+    );
+    expect((screen.getByTestId("config-select-all") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-select-bindPort") as HTMLInputElement).disabled).toBe(
+      true,
+    );
+  });
+});

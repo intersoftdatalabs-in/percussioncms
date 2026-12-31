@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   asConfigurationCatalogAuditEntry,
   asConfigurationCatalogAuditPage,
+  asConfigurationCatalogBulkResetResult,
   asConfigurationCatalogEntry,
   asConfigurationCatalogExport,
   asConfigurationCatalogFacets,
@@ -27,6 +28,7 @@ import {
   asConfigurationCatalogImportResult,
   asConfigurationCatalogList,
   buildConfigurationCatalogExportJson,
+  bulkResetConfigurationCatalog,
   CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
   CONFIG_CATALOG_AUDIT_ACTION_RESET,
   CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK,
@@ -1347,6 +1349,99 @@ describe("configcatalog api", () => {
     );
     await expect(getConfigurationCatalogFacets()).rejects.toBeInstanceOf(
       ConfigurationCatalogForbiddenError,
+    );
+  });
+
+  it("bulk reset preview posts the root-wrapped key list with dryRun and coerces rows (#9655)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          ConfigurationCatalogBulkResetResult: {
+            dryRun: true,
+            applied: false,
+            requestedCount: 2,
+            changedCount: 1,
+            unchangedCount: 1,
+            invalidCount: 0,
+            appliedCount: 0,
+            restartRequiredKeys: ["bindPort"],
+            backupFileNames: [],
+            rows: [
+              {
+                key: "bindPort",
+                sourceFile: "server.properties",
+                currentValue: "8080",
+                defaultValue: "9992",
+                status: "CHANGED",
+                restartRequired: true,
+              },
+              {
+                key: "consoleColumns",
+                sourceFile: "server.properties",
+                currentValue: "110",
+                defaultValue: "110",
+                status: "UNCHANGED",
+                restartRequired: false,
+              },
+            ],
+          },
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await bulkResetConfigurationCatalog([" bindPort ", "consoleColumns"], true);
+
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("/configcatalog/reset-bulk");
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      ConfigurationCatalogBulkResetRequest: {
+        keys: ["bindPort", "consoleColumns"],
+        dryRun: true,
+      },
+    });
+    expect(result.dryRun).toBe(true);
+    expect(result.applied).toBe(false);
+    expect(result.changedCount).toBe(1);
+    expect(result.unchangedCount).toBe(1);
+    expect(result.rows[0].currentValue).toBe("8080");
+    expect(result.rows[0].defaultValue).toBe("9992");
+    expect(result.restartRequiredKeys).toEqual(["bindPort"]);
+  });
+
+  it("bulk reset coercion derives counts and tolerates junk rows (#9655)", () => {
+    const derived = asConfigurationCatalogBulkResetResult({
+      rows: [
+        { key: "bindPort", status: "CHANGED" },
+        { key: "no.such.key", status: "UNKNOWN_KEY", validationError: "Unknown" },
+      ],
+    });
+    expect(derived.requestedCount).toBe(2);
+    expect(derived.changedCount).toBe(1);
+    expect(derived.invalidCount).toBe(1);
+    expect(asConfigurationCatalogBulkResetResult(null).rows).toEqual([]);
+  });
+
+  it("bulk reset apply rejects blank keys locally and maps 400/403 responses (#9655)", async () => {
+    await expect(bulkResetConfigurationCatalog([], false)).rejects.toBeInstanceOf(
+      ConfigurationCatalogValidationError,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(bulkResetConfigurationCatalog(["bindPort"], false)).rejects.toBeInstanceOf(
+      ConfigurationCatalogForbiddenError,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Bulk reset rejected: invalid" }, 400)),
+    );
+    await expect(bulkResetConfigurationCatalog(["bindPort"], false)).rejects.toBeInstanceOf(
+      ConfigurationCatalogValidationError,
     );
   });
 });

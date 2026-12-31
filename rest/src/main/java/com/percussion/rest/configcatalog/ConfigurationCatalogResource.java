@@ -854,6 +854,82 @@ public class ConfigurationCatalogResource {
   }
 
   /**
+   * Bulk reset-to-default with dry-run preview and explicit apply (#9655, child of #9029). Admin
+   * only: the adaptor runs the fail-closed Admin check before the payload is inspected, so
+   * non-Admin callers always receive 403. {@code dryRun} defaults to {@code true} (preview only,
+   * no file writes) and returns one current-to-default diff row per requested key; {@code
+   * dryRun=false} rejects any request with an unknown, read-only, or cross-key-invalid row with
+   * 400 (nothing written), otherwise backs up each touched source file, writes the defaults
+   * atomically, audits each reset key with action {@code RESET} and masked values, and flags
+   * restart-required keys pending-restart.
+   */
+  @POST
+  @Path("/reset-bulk")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Bulk reset configuration keys to their shipped defaults (preview, then apply)",
+      description =
+          "Admin only. Accepts an explicit list of keys plus dryRun (default true). dryRun=true"
+              + " returns one current-to-default diff row per key (key, sourceFile, currentValue,"
+              + " defaultValue, status CHANGED/UNCHANGED/UNKNOWN_KEY/READ_ONLY/INVALID,"
+              + " restartRequired, validationError) and never modifies any backing file. Unknown"
+              + " keys, read-only discovery keys, and cross-key-invalid resets are reported per"
+              + " row. dryRun=false rejects any payload with a blocking row with 400 (nothing"
+              + " written); otherwise backs up each touched source file, writes the defaults"
+              + " atomically (null defaults remove the key), audits every reset with action RESET"
+              + " and masked values, and records restart-required keys pending restart. Secret"
+              + " values are never returned raw. Non-Admin callers get 403 before the payload is"
+              + " parsed.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK (diff rows, or applied result when dryRun=false)",
+            content =
+                @Content(
+                    schema =
+                        @Schema(implementation = ConfigurationCatalogBulkResetResult.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Invalid payload, blank/duplicate key, or blocked apply"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Bulk reset failed")
+      })
+  public ConfigurationCatalogBulkResetResult resetBulkEntries(
+      ConfigurationCatalogBulkResetRequest request) {
+    try {
+      return normalizeBulkResetResult(requireAdaptor().resetEntries(request));
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /** Null-result guard plus null-collection normalization shared by bulk reset responses. */
+  private static ConfigurationCatalogBulkResetResult normalizeBulkResetResult(
+      ConfigurationCatalogBulkResetResult result) {
+    if (result == null) {
+      throw new WebApplicationException(
+          "Configuration bulk reset returned no result",
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+    if (result.getRows() == null) {
+      result.setRows(List.of());
+    }
+    if (result.getRestartRequiredKeys() == null) {
+      result.setRestartRequiredKeys(List.of());
+    }
+    if (result.getBackupFileNames() == null) {
+      result.setBackupFileNames(List.of());
+    }
+    return result;
+  }
+
+  /**
    * One-click reset to the shipped catalog default (#9481). Admin only: the adaptor runs the
    * fail-closed Admin check before any key lookup, so non-Admins always receive 403. The prior
    * source file is backed up first (so a reset can be undone by rolling back), the default is
