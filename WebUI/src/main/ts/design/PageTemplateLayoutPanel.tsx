@@ -36,9 +36,11 @@ import {
 } from "../api/design/pageTemplateLayoutApi";
 import { SimpleCatalogTable } from "../components/CatalogTable";
 import { catalogColors } from "../developer/catalogStyles";
+import { listPagesByTemplate } from "../api/design/pageTemplateUsageApi";
 import { DESIGN_MSG } from "./messages";
 import { PageTemplateCreateDialog } from "./PageTemplateCreateDialog";
 import { PageTemplateDeleteDialog } from "./PageTemplateDeleteDialog";
+import { PageTemplateUsagePanel } from "./PageTemplateUsagePanel";
 import { PageTemplateImportDialog } from "./PageTemplateImportDialog";
 import { PageTemplateLayoutEditor } from "./PageTemplateLayoutEditor";
 import { PageTemplateMetadataPanel } from "./PageTemplateMetadataPanel";
@@ -114,6 +116,18 @@ export function PageTemplateLayoutPanel({
     useState<PageTemplateSummary | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // Pre-delete affected-pages check (#9709): preview sample + total count.
+  const [deleteAffectedCount, setDeleteAffectedCount] = useState<
+    number | null
+  >(null);
+  const [deleteAffectedPages, setDeleteAffectedPages] = useState<
+    { name: string; path: string }[]
+  >([]);
+  const [deleteAffectedLoading, setDeleteAffectedLoading] = useState(false);
+  const [deleteAffectedError, setDeleteAffectedError] = useState(false);
+
+  const [usageTarget, setUsageTarget] =
+    useState<PageTemplateSummary | null>(null);
 
   const [sitesTarget, setSitesTarget] =
     useState<PageTemplateSummary | null>(null);
@@ -182,6 +196,43 @@ export function PageTemplateLayoutPanel({
       setSelectedId(match.id);
     }
   }, [initialSelectedName, items]);
+
+  // Load the affected-pages preview when the delete dialog opens (#9709).
+  // Failure degrades to the dialog's graceful fallback; it never blocks
+  // deletion setup.
+  useEffect(() => {
+    const targetId = deleteTarget?.id ?? null;
+    if (!targetId) {
+      setDeleteAffectedCount(null);
+      setDeleteAffectedPages([]);
+      setDeleteAffectedLoading(false);
+      setDeleteAffectedError(false);
+      return;
+    }
+    let cancelled = false;
+    setDeleteAffectedLoading(true);
+    setDeleteAffectedError(false);
+    setDeleteAffectedCount(null);
+    setDeleteAffectedPages([]);
+    listPagesByTemplate(targetId, { startIndex: 1, maxResults: 5 })
+      .then((result) => {
+        if (cancelled) return;
+        setDeleteAffectedCount(result.totalCount);
+        setDeleteAffectedPages(
+          result.pages.map((page) => ({ name: page.name, path: page.path })),
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDeleteAffectedError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setDeleteAffectedLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [deleteTarget]);
 
   const loadSites = useCallback(
     async (templateId: string | null): Promise<boolean> => {
@@ -450,6 +501,10 @@ export function PageTemplateLayoutPanel({
       busy={deleteBusy}
       error={deleteError}
       label={deleteTarget?.label || deleteTarget?.name || ""}
+      affectedCount={deleteAffectedCount}
+      affectedPages={deleteAffectedPages}
+      affectedLoading={deleteAffectedLoading}
+      affectedError={deleteAffectedError}
       onCancel={() => {
         if (!deleteBusy) {
           setDeleteTarget(null);
@@ -472,6 +527,15 @@ export function PageTemplateLayoutPanel({
             setDeleteBusy(false);
           });
       }}
+    />
+  );
+
+  const usagePanel = (
+    <PageTemplateUsagePanel
+      open={usageTarget != null}
+      templateId={usageTarget?.id ?? null}
+      templateLabel={usageTarget?.label || usageTarget?.name || ""}
+      onClose={() => setUsageTarget(null)}
     />
   );
 
@@ -540,6 +604,7 @@ export function PageTemplateLayoutPanel({
         </div>
         {createDialog}
         {deleteDialog}
+        {usagePanel}
         {sitesDialog}
         {importDialog}
       </div>
@@ -770,6 +835,18 @@ export function PageTemplateLayoutPanel({
                       </button>
                       <button
                         type="button"
+                        data-testid={`design-layout-usage-${index}`}
+                        aria-label={DESIGN_MSG.PT_USAGE_ARIA.replace(
+                          "{0}",
+                          label,
+                        )}
+                        onClick={() => setUsageTarget(item)}
+                        style={actionButtonStyle}
+                      >
+                        {DESIGN_MSG.PT_USAGE_OPEN}
+                      </button>
+                      <button
+                        type="button"
                         data-testid={`design-layout-export-${index}`}
                         aria-label={DESIGN_MSG.PT_EXPORT_ARIA.replace(
                           "{0}",
@@ -835,6 +912,7 @@ export function PageTemplateLayoutPanel({
       )}
       {createDialog}
       {deleteDialog}
+      {usagePanel}
       {sitesDialog}
       {importDialog}
     </div>
