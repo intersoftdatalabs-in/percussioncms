@@ -48,6 +48,12 @@ export interface ItemRevisionsSummary {
    * to the highest revision id.
    */
   currentRevision?: number;
+  /**
+   * Revision that is currently published (the public revision). {@code 0} or
+   * omitted means the item has never been published or the server did not
+   * say.
+   */
+  publishedRevision?: number;
   revisions: ItemRevision[];
   comments: ItemAuditComment[];
 }
@@ -182,11 +188,20 @@ export function unwrapRevisionsSummary(
 ): ItemRevisionsSummary {
   const inner = unwrapRoot(payload);
   if (inner == null) {
-    return { restorable: false, currentRevision: 0, revisions: [], comments: [] };
+    return {
+      restorable: false,
+      currentRevision: 0,
+      publishedRevision: 0,
+      revisions: [],
+      comments: [],
+    };
   }
   const restorable = Boolean(inner.restorable ?? inner.Restorable);
   const currentRevision = parsePositiveInt(
     inner.currentRevision ?? inner.CurrentRevision,
+  );
+  const publishedRevision = parsePositiveInt(
+    inner.publishedRevision ?? inner.PublishedRevision,
   );
   const revRaw = inner.revisions ?? inner.Revisions;
   const comRaw = inner.comments ?? inner.Comments;
@@ -196,7 +211,7 @@ export function unwrapRevisionsSummary(
   const comments = asItemList(comRaw)
     .map(parseComment)
     .filter((c): c is ItemAuditComment => c != null && isRecordedAuditComment(c));
-  return { restorable, currentRevision, revisions, comments };
+  return { restorable, currentRevision, publishedRevision, revisions, comments };
 }
 
 /**

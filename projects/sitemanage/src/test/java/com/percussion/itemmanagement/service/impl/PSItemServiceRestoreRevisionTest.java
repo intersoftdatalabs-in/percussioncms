@@ -155,6 +155,17 @@ class PSItemServiceRestoreRevisionTest {
   }
 
   @Test
+  void publishedRevisionIsZeroWhenNeverPublishedAndReportsThePublicRevision() {
+    PSComponentSummary neverPublished =
+        new PSComponentSummary(42, 3, 3, 1, PSComponentSummary.TYPE_ITEM, "Home", 301, -1);
+    assertEquals(0, PSItemService.publishedRevision(neverPublished));
+    assertEquals(0, PSItemService.publishedRevision(null));
+
+    neverPublished.setPublicRevision(2);
+    assertEquals(2, PSItemService.publishedRevision(neverPublished));
+  }
+
+  @Test
   void revisionsSummaryReportsTheEditRevisionAsCurrent() throws Exception {
     PSComponentSummary checkedOut =
         new PSComponentSummary(42, 3, 3, 1, PSComponentSummary.TYPE_ITEM, "Home", 301, -1);
@@ -171,6 +182,28 @@ class PSItemServiceRestoreRevisionTest {
     PSRevisionsSummary summary = service.getRevisions("42");
 
     assertEquals(1, summary.getCurrentRevision());
+    assertEquals(0, summary.getPublishedRevision());
     assertEquals(true, summary.isRestorable());
+  }
+
+  @Test
+  void revisionsSummaryReportsThePublishedRevisionWhenPublished() throws Exception {
+    PSComponentSummary published =
+        new PSComponentSummary(42, 4, 4, 0, PSComponentSummary.TYPE_ITEM, "Home", 301, -1);
+    published.setPublicRevision(2);
+    when(workflowHelper.getComponentSummary(anyString())).thenReturn(published);
+    when(workflowHelper.isPage(anyString())).thenReturn(true);
+    when(idMapper.getGuid(anyString())).thenReturn(guid);
+    when(guid.toString()).thenReturn("1-1-1");
+    when(systemService.getContentAssignmentTypes(anyList()))
+        .thenReturn(List.of(PSAssignmentTypeEnum.ASSIGNEE));
+    when(folderHelper.getParentFolderId(guid)).thenReturn(guid);
+    when(folderHelper.getFolderAccessLevel("1-1-1")).thenReturn(PSFolderPermission.Access.WRITE);
+    when(systemService.findContentStatusHistory(guid)).thenReturn(List.of());
+
+    PSRevisionsSummary summary = service.getRevisions("42");
+
+    assertEquals(4, summary.getCurrentRevision());
+    assertEquals(2, summary.getPublishedRevision());
   }
 }

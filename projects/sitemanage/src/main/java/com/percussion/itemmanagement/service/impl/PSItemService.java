@@ -371,6 +371,7 @@ public class PSItemService implements IPSItemService {
       revSummary.setComments(comments);
       // Edit revision when checked out (including just-restored), else current.
       revSummary.setCurrentRevision(explorerCurrentRevision(sum));
+      revSummary.setPublishedRevision(publishedRevision(sum));
       return revSummary;
     } catch (PSValidationException e) {
       throw new WebApplicationException(e);
@@ -2025,6 +2026,19 @@ public class PSItemService implements IPSItemService {
       return 0;
     }
     return Math.max(summary.getHeadLocator().getRevision(), 0);
+  }
+
+  /**
+   * Revision that is currently published for the item.
+   *
+   * @param summary component summary, may be {@code null}
+   * @return the public revision id, or {@code 0} when the item has never been published
+   */
+  static int publishedRevision(PSComponentSummary summary) {
+    if (summary == null) {
+      return 0;
+    }
+    return Math.max(summary.getPublicRevision(), 0);
   }
 
   /**

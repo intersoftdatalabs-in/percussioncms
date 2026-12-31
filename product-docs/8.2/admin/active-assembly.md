@@ -790,12 +790,23 @@ Explorer **Compare** action opens it directly. The view has three tabs:
 
 Revision pickers list revisions newest first, **Swap revisions**
 exchanges the sides, and the template picker chooses which template
-renders the pair. An item with fewer than two revisions says it has
+renders the pair. **Compare draft vs. published** selects the current
+draft revision and the published (public) revision in one click, with
+**Published** on the left and the current draft on the right; the revision
+picker labels, the Fields and Slots column headers, and the Rendered pane
+headers display **Draft** / **Published** badges for the selected sides.
+The button is disabled with an inline reason when the item has never been
+published, has fewer than two revisions, reports a published revision
+that is not in its revision history, or when draft and published are the
+same revision. An item with fewer than two revisions says it has
 nothing to compare; a compare load failure shows **Could not compare
 these revisions**. This is distinct from the Explorer field compare: the
 data comes from `GET /services/assembly/revision-compare`, which returns
 the field diff, the per-revision slot contents, and each side's render
-URL (only same-origin assembler renders are framed). To make one of the
+URL (only same-origin assembler renders are framed), and
+`GET /services/itemmanagement/item/revisions/{id}` reports
+`currentRevision` plus `publishedRevision` (`0` when never published).
+To make one of the
 compared revisions current instead of only inspecting it, use **Show
 revisions** above.
 

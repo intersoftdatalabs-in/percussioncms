@@ -38,6 +38,12 @@ public class PSRevisionsSummary {
   private int currentRevision;
 
   /**
+   * Revision that is currently published (the public revision), or {@code 0} when the item has
+   * never been published or the published revision is unknown.
+   */
+  private int publishedRevision;
+
+  /**
    * Indicates whether the item can be restored from a prior revision or not.
    *
    * @return true if the item can be restored from prior revision, otherwise false.
@@ -89,5 +95,19 @@ public class PSRevisionsSummary {
    */
   public void setCurrentRevision(int currentRevision) {
     this.currentRevision = currentRevision;
+  }
+
+  /**
+   * @return the published revision id, or {@code 0} when the item has never been published
+   */
+  public int getPublishedRevision() {
+    return publishedRevision;
+  }
+
+  /**
+   * @param publishedRevision published revision id, or {@code 0} when never published
+   */
+  public void setPublishedRevision(int publishedRevision) {
+    this.publishedRevision = publishedRevision;
   }
 }

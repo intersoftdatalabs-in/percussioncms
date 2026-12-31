@@ -167,6 +167,15 @@ export const ASSEMBLY_MSG = {
   COMPARE_FRAME_LEFT: "perc.ui.assembly@Left revision preview",
   COMPARE_FRAME_RIGHT: "perc.ui.assembly@Right revision preview",
   COMPARE_CLOSE: "perc.ui.assembly@Close compare",
+  COMPARE_PRESET: "perc.ui.assembly@Compare draft vs. published",
+  COMPARE_BADGE_DRAFT: "perc.ui.assembly@Draft",
+  COMPARE_BADGE_PUBLISHED: "perc.ui.assembly@Published",
+  COMPARE_PRESET_NEVER_PUBLISHED:
+    "perc.ui.assembly@This item has never been published.",
+  COMPARE_PRESET_SAME_REVISION:
+    "perc.ui.assembly@Draft and published are the same revision.",
+  COMPARE_PRESET_PUBLISHED_UNAVAILABLE:
+    "perc.ui.assembly@The published revision is not in the revision history.",
   MODE_TABS_LABEL: "perc.ui.assembly@Page editor mode",
   MODE_CONTENT: "perc.ui.assembly@Content",
   MODE_LAYOUT: "perc.ui.assembly@Layout",

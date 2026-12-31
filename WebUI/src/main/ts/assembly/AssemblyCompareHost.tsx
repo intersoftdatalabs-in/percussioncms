@@ -165,6 +165,103 @@ export function defaultRevisionPair(
   return { rev1: left, rev2: right };
 }
 
+/** Published revision id from the summary, or {@code null} when unknown/never published. */
+export function publishedRevisionId(
+  summary: ItemRevisionsSummary | null,
+): number | null {
+  if (summary == null) {
+    return null;
+  }
+  const published = summary.publishedRevision ?? 0;
+  if (published <= 0) {
+    return null;
+  }
+  return revisionIds(summary).includes(published) ? published : null;
+}
+
+export interface RevisionBadges {
+  draft: boolean;
+  published: boolean;
+}
+
+/** Draft / Published badge flags for a revision id in the summary. */
+export function revisionBadges(
+  summary: ItemRevisionsSummary | null,
+  revId: number | null,
+): RevisionBadges {
+  if (summary == null || revId == null) {
+    return { draft: false, published: false };
+  }
+  const published = publishedRevisionId(summary);
+  return {
+    draft: revId === currentRevisionId(summary),
+    published: published != null && revId === published,
+  };
+}
+
+export interface DraftPublishedPreset {
+  enabled: boolean;
+  /** Left (published) revision when enabled. */
+  rev1: number | null;
+  /** Right (draft/current) revision when enabled. */
+  rev2: number | null;
+  /** Inline explanation key when the preset is disabled. */
+  reasonKey: string | null;
+}
+
+/**
+ * One-click draft vs. published compare preset. Published is on the left (rev1,
+ * base) and the current draft on the right (rev2, head) to match the base-then-head
+ * default pair. Disabled with an inline reason when the item has fewer than two
+ * revisions, was never published, the published revision is not in the revision
+ * history, or draft and published are the same revision.
+ */
+export function draftPublishedPreset(
+  summary: ItemRevisionsSummary | null,
+): DraftPublishedPreset {
+  if (summary == null) {
+    return { enabled: false, rev1: null, rev2: null, reasonKey: null };
+  }
+  const ids = revisionIds(summary);
+  if (ids.length < 2) {
+    return {
+      enabled: false,
+      rev1: null,
+      rev2: null,
+      reasonKey: ASSEMBLY_MSG.COMPARE_NEEDS_TWO_REVISIONS,
+    };
+  }
+  const reportedPublished = summary.publishedRevision ?? 0;
+  if (reportedPublished <= 0) {
+    return {
+      enabled: false,
+      rev1: null,
+      rev2: null,
+      reasonKey: ASSEMBLY_MSG.COMPARE_PRESET_NEVER_PUBLISHED,
+    };
+  }
+  const published = publishedRevisionId(summary);
+  if (published == null) {
+    return {
+      enabled: false,
+      rev1: null,
+      rev2: null,
+      reasonKey: ASSEMBLY_MSG.COMPARE_PRESET_PUBLISHED_UNAVAILABLE,
+    };
+  }
+  const current = currentRevisionId(summary);
+  const draft = ids.includes(current) ? current : ids[0];
+  if (draft === published) {
+    return {
+      enabled: false,
+      rev1: null,
+      rev2: null,
+      reasonKey: ASSEMBLY_MSG.COMPARE_PRESET_SAME_REVISION,
+    };
+  }
+  return { enabled: true, rev1: published, rev2: draft, reasonKey: null };
+}
+
 function compareErrorText(err: unknown): string {
   const detail = err instanceof Error ? err.message.trim() : "";
   const base = message(ASSEMBLY_MSG.COMPARE_FAILED);
@@ -178,6 +275,45 @@ function itemLabel(items: AssemblyCompareItem[], contentId: number): string {
 
 function fieldCellValue(value: string): string {
   return value === "" ? "—" : value;
+}
+
+interface RevisionBadgeListProps {
+  summary: ItemRevisionsSummary | null;
+  revId: number | null;
+  testId: string;
+}
+
+function RevisionBadgeList({
+  summary,
+  revId,
+  testId,
+}: RevisionBadgeListProps): React.ReactElement | null {
+  const badges = revisionBadges(summary, revId);
+  if (!badges.draft && !badges.published) {
+    return null;
+  }
+  return (
+    <span className={styles.badges} data-testid={testId}>
+      {badges.draft ? (
+        <span
+          className={`${styles.badge} ${styles.badgeDraft}`}
+          data-badge="draft"
+          data-testid={`${testId}-draft`}
+        >
+          {message(ASSEMBLY_MSG.COMPARE_BADGE_DRAFT)}
+        </span>
+      ) : null}
+      {badges.published ? (
+        <span
+          className={`${styles.badge} ${styles.badgePublished}`}
+          data-badge="published"
+          data-testid={`${testId}-published`}
+        >
+          {message(ASSEMBLY_MSG.COMPARE_BADGE_PUBLISHED)}
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 interface SlotListProps {
@@ -226,9 +362,15 @@ interface SlotGroupProps {
   slot: AssemblyCompareSlot;
   rev1: number;
   rev2: number;
+  revisionsSummary: ItemRevisionsSummary | null;
 }
 
-function SlotGroup({ slot, rev1, rev2 }: SlotGroupProps): React.ReactElement {
+function SlotGroup({
+  slot,
+  rev1,
+  rev2,
+  revisionsSummary,
+}: SlotGroupProps): React.ReactElement {
   const added = new Set(slot.added);
   const removed = new Set(slot.removed);
   const summary = [
@@ -272,7 +414,12 @@ function SlotGroup({ slot, rev1, rev2 }: SlotGroupProps): React.ReactElement {
       <div className={styles.slotColumns}>
         <div>
           <div className={styles.slotColumnLabel}>
-            {`${message(ASSEMBLY_MSG.COMPARE_REV1)} ${rev1}`}
+            <span>{`${message(ASSEMBLY_MSG.COMPARE_REV1)} ${rev1}`}</span>
+            <RevisionBadgeList
+              summary={revisionsSummary}
+              revId={rev1}
+              testId={`assembly-compare-slot-${slot.slotId}-rev1-badge`}
+            />
           </div>
           <SlotList
             side="left"
@@ -284,7 +431,12 @@ function SlotGroup({ slot, rev1, rev2 }: SlotGroupProps): React.ReactElement {
         </div>
         <div>
           <div className={styles.slotColumnLabel}>
-            {`${message(ASSEMBLY_MSG.COMPARE_REV2)} ${rev2}`}
+            <span>{`${message(ASSEMBLY_MSG.COMPARE_REV2)} ${rev2}`}</span>
+            <RevisionBadgeList
+              summary={revisionsSummary}
+              revId={rev2}
+              testId={`assembly-compare-slot-${slot.slotId}-rev2-badge`}
+            />
           </div>
           <SlotList
             side="right"
@@ -486,11 +638,21 @@ export function AssemblyCompareHost({
     () => (revisions == null ? [] : revisionIds(revisions)),
     [revisions],
   );
+  const preset = useMemo(() => draftPublishedPreset(revisions), [revisions]);
 
   const onSwap = useCallback(() => {
     setRev1(rev2);
     setRev2(rev1);
   }, [rev1, rev2]);
+
+  const onCompareDraftPublished = useCallback(() => {
+    if (!preset.enabled || preset.rev1 == null || preset.rev2 == null) {
+      return;
+    }
+    setRev1(preset.rev1);
+    setRev2(preset.rev2);
+    setErrorKey((current) => (templateId == null ? current : null));
+  }, [preset, templateId]);
 
   const visibleFields = useMemo(() => {
     const rows = compare?.fields ?? [];
@@ -560,6 +722,11 @@ export function AssemblyCompareHost({
               </option>
             ))}
           </select>
+          <RevisionBadgeList
+            summary={revisions}
+            revId={rev1}
+            testId="assembly-compare-rev1-badge"
+          />
         </label>
         <label className={styles.field}>
           <span>{message(ASSEMBLY_MSG.COMPARE_REV2)}</span>
@@ -578,7 +745,33 @@ export function AssemblyCompareHost({
               </option>
             ))}
           </select>
+          <RevisionBadgeList
+            summary={revisions}
+            revId={rev2}
+            testId="assembly-compare-rev2-badge"
+          />
         </label>
+        <button
+          type="button"
+          className={styles.button}
+          data-testid="assembly-compare-preset-draft-published"
+          disabled={!preset.enabled}
+          aria-describedby={
+            preset.reasonKey != null ? "assembly-compare-preset-reason" : undefined
+          }
+          onClick={onCompareDraftPublished}
+        >
+          {message(ASSEMBLY_MSG.COMPARE_PRESET)}
+        </button>
+        {preset.reasonKey != null ? (
+          <span
+            id="assembly-compare-preset-reason"
+            className={styles.presetReason}
+            data-testid="assembly-compare-preset-reason"
+          >
+            {message(preset.reasonKey)}
+          </span>
+        ) : null}
         <button
           type="button"
           className={styles.button}
@@ -671,11 +864,29 @@ export function AssemblyCompareHost({
               columns={[
                 { label: message(ASSEMBLY_MSG.FIELDS), scope: "col" },
                 {
-                  label: `${message(ASSEMBLY_MSG.COMPARE_REV1)} ${compare.rev1}`,
+                  label: (
+                    <span className={styles.paneHeader}>
+                      <span>{`${message(ASSEMBLY_MSG.COMPARE_REV1)} ${compare.rev1}`}</span>
+                      <RevisionBadgeList
+                        summary={revisions}
+                        revId={compare.rev1}
+                        testId="assembly-compare-field-rev1-badge"
+                      />
+                    </span>
+                  ),
                   scope: "col",
                 },
                 {
-                  label: `${message(ASSEMBLY_MSG.COMPARE_REV2)} ${compare.rev2}`,
+                  label: (
+                    <span className={styles.paneHeader}>
+                      <span>{`${message(ASSEMBLY_MSG.COMPARE_REV2)} ${compare.rev2}`}</span>
+                      <RevisionBadgeList
+                        summary={revisions}
+                        revId={compare.rev2}
+                        testId="assembly-compare-field-rev2-badge"
+                      />
+                    </span>
+                  ),
                   scope: "col",
                 },
                 { label: " ", scope: "col" },
@@ -728,6 +939,7 @@ export function AssemblyCompareHost({
                 slot={slot}
                 rev1={compare.rev1}
                 rev2={compare.rev2}
+                revisionsSummary={revisions}
               />
             ))
           )}
@@ -738,7 +950,12 @@ export function AssemblyCompareHost({
         <section className={styles.rendered} data-testid="assembly-compare-rendered">
           <div className={styles.frameColumn}>
             <div className={styles.slotColumnLabel}>
-              {`${message(ASSEMBLY_MSG.COMPARE_REV1)} ${compare.rev1}`}
+              <span>{`${message(ASSEMBLY_MSG.COMPARE_REV1)} ${compare.rev1}`}</span>
+              <RevisionBadgeList
+                summary={revisions}
+                revId={compare.rev1}
+                testId="assembly-compare-frame-rev1-badge"
+              />
             </div>
             <CompareFrame
               href={leftHref}
@@ -748,7 +965,12 @@ export function AssemblyCompareHost({
           </div>
           <div className={styles.frameColumn}>
             <div className={styles.slotColumnLabel}>
-              {`${message(ASSEMBLY_MSG.COMPARE_REV2)} ${compare.rev2}`}
+              <span>{`${message(ASSEMBLY_MSG.COMPARE_REV2)} ${compare.rev2}`}</span>
+              <RevisionBadgeList
+                summary={revisions}
+                revId={compare.rev2}
+                testId="assembly-compare-frame-rev2-badge"
+              />
             </div>
             <CompareFrame
               href={rightHref}
