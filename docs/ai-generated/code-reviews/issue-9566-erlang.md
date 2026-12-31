@@ -35,6 +35,12 @@ _No active issues._
 
 </details>
 
+### Suppression ledger (verified false positives, #9566)
+
+- `projects/sitemanage/src/main/java/com/percussion/apibridge/AuthReadinessExportFormatter.java:70` — inline `// mkd-code-review[secrets.heuristic]`: the literal is the PEM private-key *redaction pattern* (matches `-----BEGIN ... PRIVATE KEY-----` blocks so they can be masked), not key material.
+- `projects/sitemanage/src/test/java/com/percussion/apibridge/AuthReadinessExportTest.java:88` and `:221` — inline `// mkd-code-review[secrets.heuristic]`: dummy fixture values that prove the exporter masks PEM private-key blocks and credential assignments.
+- No `// codeql[...]` suppressions and no `.mkd-code-review.toml`/CodeQL config changes in this PR.
+
 ### Codex review
 
 No actionable regressions were identified in the changes against the specified merge base. The focused frontend API and panel suites passed all 36 tests; backend builds and live-CMS tests were not rerun.
