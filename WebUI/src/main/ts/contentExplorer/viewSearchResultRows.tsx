@@ -46,6 +46,7 @@
 import React, { useRef } from "react";
 import type { PSItemProperties, PSPathItem } from "../api/contentExplorer/types";
 import { message } from "../i18n/message";
+import { buildDetailCsv, downloadResultCsv } from "./detailCsvExport";
 import { firstNonBlank } from "./firstNonBlank";
 import { EXPLORER_MSG } from "./messages";
 import { explorerMultiSelectKey } from "./selection";
@@ -124,6 +125,87 @@ export function selectableRowsStatusText(selectedCount: number): string {
         "{count}",
         String(selectedCount),
       );
+}
+
+/**
+ * Localized CSV headers for search / view result exports (#9667). Uses
+ * the same column message keys as the detail list (plus the existing
+ * {@code perc.ui.explorer@Folder} key for the parent folder column).
+ */
+export function resultRowsCsvHeaders(): string[] {
+  return [
+    message(EXPLORER_MSG.COL_TITLE),
+    message(EXPLORER_MSG.COL_NAME),
+    message(EXPLORER_MSG.COL_TYPE),
+    message(EXPLORER_MSG.COL_FOLDER),
+  ];
+}
+
+/**
+ * Build the CSV document for search / view result rows (#9667) through
+ * the shared detail-list builder, so RFC 4180 quoting and formula
+ * injection neutralization ({@code util/csvFormula}) stay identical to
+ * the detail-list export. Pure so Vitest can drive it without rendering.
+ */
+export function buildResultRowsCsv(
+  rows: ReadonlyArray<PSItemProperties>,
+): string {
+  return buildDetailCsv(
+    resultRowsCsvHeaders(),
+    rows.map((row) => [
+      row.title ?? "",
+      row.name ?? "",
+      row.type ?? "",
+      row.folderPath ?? "",
+    ]),
+  );
+}
+
+export interface ResultCsvExportButtonProps {
+  /** Result rows currently on screen (the loaded page). */
+  rows: ReadonlyArray<PSItemProperties>;
+  /** True while loading, in addition to the zero-row disabled state. */
+  disabled?: boolean;
+  /** {@code data-testid} for the button (toolbar gets {@code -toolbar}). */
+  testId: string;
+  /** Stable filename stem (for example {@code search-results}). */
+  fileStem: string;
+  style?: React.CSSProperties;
+}
+
+/**
+ * Export-current-results CSV button shared by Search and View results
+ * (#9667). Disabled while loading or when zero rows are loaded; builds
+ * the downloaded file client-side from the already-loaded rows (zero new
+ * REST traffic) using {@link buildResultRowsCsv}.
+ */
+export function ResultCsvExportButton(
+  props: ResultCsvExportButtonProps,
+): React.JSX.Element {
+  const { rows, disabled = false, testId, fileStem, style } = props;
+  const isDisabled = disabled || rows.length === 0;
+  return (
+    <div
+      data-testid={`${testId}-toolbar`}
+      style={style ?? { display: "flex", gap: 8, marginTop: 8 }}
+    >
+      <button
+        type="button"
+        data-testid={testId}
+        aria-label={message(EXPLORER_MSG.DETAIL_EXPORT_CSV)}
+        title={message(EXPLORER_MSG.DETAIL_EXPORT_CSV)}
+        disabled={isDisabled}
+        onClick={() => {
+          if (isDisabled) {
+            return;
+          }
+          downloadResultCsv(buildResultRowsCsv(rows), fileStem);
+        }}
+      >
+        {message(EXPLORER_MSG.DETAIL_EXPORT_CSV)}
+      </button>
+    </div>
+  );
 }
 
 export function SelectableResultRows(

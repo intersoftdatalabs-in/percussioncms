@@ -1422,6 +1422,14 @@ fails to load, the rows you were already looking at stay on screen and the error
 above them (Retry retries that same page). A failure on the first load, before any page
 succeeded, shows only the error.
 
+**Export CSV** above the loaded view results downloads the rows on screen as a CSV
+file (built in the browser; no extra server request). The file has **Title**, **Name**,
+**Type**, and **Folder** columns, quotes fields with commas, quotes, or line breaks per
+RFC 4180, and neutralizes spreadsheet-formula-leading cells (`=`, `+`, `-`, `@`). It
+covers the loaded page only — use the pager to reach further pages. The button stays
+disabled while the view is loading and when the view returns no rows; the filename is
+`explorer-view-results.csv`.
+
 ### Selecting view results
 
 View result rows are actionable, like folder-list rows. Clicking a row selects it
@@ -1532,6 +1540,14 @@ When the panel is open you can:
    stored — a re-run from this panel inherits the current folder). Success names
    the new row and reloads the picker so it runs from the list; HTTP **400**,
    **403**, or **409** stays on the dialog and nothing is lost.
+
+**Export CSV** above loaded search results downloads the rows on screen as a CSV file
+(built in the browser; no extra server request). Like the detail-list and view-results
+exports, the file has **Title**, **Name**, **Type**, and **Folder** columns, RFC 4180
+quoting, and spreadsheet-formula neutralization. It covers the loaded page only — use
+**Previous** / **Next** to reach further pages. The button stays disabled while the
+search is loading and when the search returns no rows; the filename is
+`explorer-search-results.csv`.
 
 Closing **Search** again (view-tools button, **View → Search**, or **Content → Search**)
 hides the panel. Revealing a result in its folder also closes the panel so the
@@ -1659,7 +1675,9 @@ extra server request). The file contains the visible columns only, in
 the order shown, with the active sort applied, and covers the loaded
 page only — use the pager to export further pages. Fields with commas,
 quotes, or line breaks are quoted per RFC 4180. The filename starts
-with `explorer-` followed by the open folder name.
+with `explorer-` followed by the open folder name. Loaded Search results
+and View results offer the same **Export CSV** export for their result rows
+(see above), with **Title**, **Name**, **Type**, and **Folder** columns.
 
 **Expand all / collapse all** — the toolbar above the folder tree offers **Expand all**
 and **Collapse all** buttons (keyboard-focusable, announced by name). Expand all opens

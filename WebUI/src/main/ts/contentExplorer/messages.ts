@@ -70,6 +70,7 @@ export const EXPLORER_MSG = {
   COL_NAME: "perc.ui.explorer@Name",
   COL_TYPE: "perc.ui.explorer@Type",
   COL_PATH: "perc.ui.explorer@Path",
+  COL_FOLDER: "perc.ui.explorer@Folder",
   COL_MODIFIED: "perc.ui.explorer@Modified",
   COL_TITLE: "perc.ui.explorer@Title",
   COL_CATEGORY: "perc.ui.explorer@Category",
