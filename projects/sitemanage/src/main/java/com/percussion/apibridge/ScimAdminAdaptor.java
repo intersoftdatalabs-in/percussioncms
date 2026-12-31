@@ -26,10 +26,12 @@ import com.percussion.rest.scim.ScimTokenCreateRequest;
 import com.percussion.rest.scim.ScimTokenResult;
 import com.percussion.rest.scim.ScimTokenSummary;
 import com.percussion.services.audit.PSSystemAuditLogger;
+import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
+import jakarta.servlet.http.HttpSession;
 import jakarta.ws.rs.WebApplicationException;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -50,7 +52,9 @@ import org.springframework.context.annotation.Lazy;
 
 /**
  * Admin SCIM provisioning configuration (#9124, #9366, parent #8977). Every method requires the
- * Admin role. Bearer tokens are named, scoped, and independently revocable (#9366): each has a
+ * Admin role, and the high-risk mutations ({@code setEnabled}, {@code createToken}, {@code
+ * revokeToken}) additionally require recent MFA step-up when the acting admin has an enrolled
+ * factor (#9707). Bearer tokens are named, scoped, and independently revocable (#9366): each has a
  * display name, a subset of {@link ScimScopes}, an optional expiry, and a non-secret id. Token
  * values are 32 random bytes (base64url); only their SHA-256 hash is persisted via {@link
  * ScimConfigStore}, and create returns the plaintext exactly once (token material is never
@@ -85,6 +89,28 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   private final Supplier<Instant> clock;
 
   @Autowired private IPSUserService userService;
+
+  /**
+   * MFA service for recent-step-up enforcement on high-risk SCIM mutations (#9707). Optional so
+   * isolated unit contexts without the MFA bean still load, matching {@code AuthProfileAdaptor};
+   * production Spring wiring supplies the bean.
+   */
+  @Autowired(required = false)
+  private IPSMfaService mfaService;
+
+  /** Current-session seam for step-up checks; defaults to the request-bound session. */
+  Supplier<HttpSession> sessionSupplier = AuthMfaAdaptor::resolveCurrentSession;
+
+  @Autowired(required = false)
+  public void setMfaService(IPSMfaService mfaService) {
+    this.mfaService = mfaService;
+  }
+
+  /** Package-visible seam for isolated unit tests. */
+  void setSessionSupplier(Supplier<HttpSession> sessionSupplier) {
+    this.sessionSupplier =
+        sessionSupplier != null ? sessionSupplier : AuthMfaAdaptor::resolveCurrentSession;
+  }
 
   public ScimAdminAdaptor() {
     this(ScimConfigStore.production(), null);
@@ -146,6 +172,7 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   @Override
   public ScimAdminConfig setEnabled(boolean enabled) {
     requireAdmin();
+    requireStepUpIfEnrolled();
     ScimConfigStore.Config next =
         store.update(current -> new ScimConfigStore.Config(enabled, current.tokens()));
     log.info("SCIM provisioning {} by Admin", enabled ? "enabled" : "disabled");
@@ -159,6 +186,7 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   @Override
   public ScimTokenResult createToken(ScimTokenCreateRequest request) {
     requireAdmin();
+    requireStepUpIfEnrolled();
     String name = validateName(request);
     List<String> scopes = validateScopes(request);
     Instant now = clock.get();
@@ -211,6 +239,7 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   @Override
   public void revokeToken(String tokenId) {
     requireAdmin();
+    requireStepUpIfEnrolled();
     if (StringUtils.isBlank(tokenId)) {
       throw new WebApplicationException("token id is required", 400);
     }
@@ -380,6 +409,20 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
     if (!adminChecker.getAsBoolean()) {
       throw new WebApplicationException(ADMIN_REQUIRED, 403);
     }
+  }
+
+  /**
+   * Recent-MFA step-up for high-risk SCIM mutations (#9707): when the acting admin has an enrolled
+   * MFA factor, {@link IPSMfaService#requireStepUpIfEnrolled} throws {@code
+   * PSStepUpRequiredException} (mapped to HTTP 428 by the REST resource) until the admin
+   * re-verifies in this session; unenrolled admins pass through. A missing MFA service (isolated
+   * unit contexts) skips the check, matching {@code AuthProfileAdaptor}.
+   */
+  private void requireStepUpIfEnrolled() {
+    if (mfaService == null) {
+      return;
+    }
+    mfaService.requireStepUpIfEnrolled(resolveActor(), sessionSupplier.get());
   }
 
   /** Current CMS user name for audit attribution; {@code "unknown"} when unavailable (#9238). */

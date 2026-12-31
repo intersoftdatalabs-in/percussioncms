@@ -39,8 +39,12 @@ import com.percussion.rest.sso.SsoOidcDiscoveryChange;
 import com.percussion.rest.sso.SsoOidcDiscoveryRefreshResult;
 import com.percussion.rest.sso.SsoProviderType;
 import com.percussion.rest.sso.SsoRoleSyncMode;
+import com.percussion.services.auth.mfa.IPSMfaService;
+import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import com.percussion.services.auth.sso.SsoSamlTestSupport;
+import jakarta.servlet.http.HttpSession;
 import jakarta.ws.rs.WebApplicationException;
+import org.mockito.Mockito;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -55,6 +59,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.mock.web.MockHttpSession;
 
 /**
  * JSON-registry SSO IdP configurations: Admin gate, per-type validation, encrypted-at-rest
@@ -110,6 +115,55 @@ class SsoIdpConfigAdaptorTest {
     body.setSsoServiceUrl("https://idp.example.com/saml/sso");
     body.setIdpCertificate("MIICertIdp");
     return body;
+  }
+
+  /** Adaptor wired with a mock MFA service + fixed session for step-up tests (#9707). */
+  private SsoIdpConfigAdaptor stepUpAdaptor(IPSMfaService mfaService, HttpSession session) {
+    SsoIdpConfigAdaptor stepUp = new SsoIdpConfigAdaptor(registryFile::get, () -> true, FAKE_CIPHER);
+    stepUp.setMfaService(mfaService);
+    stepUp.setSessionSupplier(() -> session);
+    return stepUp;
+  }
+
+  @Test
+  void saveDeleteAndImportRequireRecentStepUpWhenEnrolled() throws Exception {
+    IPSMfaService mfaService = Mockito.mock(IPSMfaService.class);
+    MockHttpSession session = new MockHttpSession();
+    Mockito.doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(mfaService)
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(session));
+    SsoIdpConfigAdaptor stepUp = stepUpAdaptor(mfaService, session);
+
+    // Save is blocked before anything is persisted.
+    assertThrows(
+        PSStepUpRequiredException.class, () -> stepUp.saveConfig("okta", oidcBody()));
+    assertTrue(adaptor.listConfigs().isEmpty());
+
+    // Delete is blocked and the stored provider survives.
+    adaptor.saveConfig("okta", oidcBody());
+    assertThrows(PSStepUpRequiredException.class, () -> stepUp.deleteConfig("okta"));
+    assertNotNull(adaptor.getConfig("okta"));
+
+    // SAML metadata import is blocked the same way.
+    adaptor.saveConfig("adfs", samlBody());
+    var key = SsoSamlTestSupport.newKeyMaterial();
+    assertThrows(
+        PSStepUpRequiredException.class,
+        () -> stepUp.importSamlMetadata("adfs", metadataXml(key.certificateBase64())));
+  }
+
+  @Test
+  void saveAndDeleteProceedWhenStepUpIsSatisfied() {
+    IPSMfaService mfaService = Mockito.mock(IPSMfaService.class);
+    MockHttpSession session = new MockHttpSession();
+    SsoIdpConfigAdaptor stepUp = stepUpAdaptor(mfaService, session);
+
+    stepUp.saveConfig("okta", oidcBody());
+    stepUp.deleteConfig("okta");
+
+    assertTrue(adaptor.listConfigs().isEmpty());
+    Mockito.verify(mfaService, Mockito.times(2))
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(session));
   }
 
   @Test

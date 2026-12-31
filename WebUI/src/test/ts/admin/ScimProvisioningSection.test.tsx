@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ScimProvisioningSection } from "../../../main/ts/admin/sso/ScimProvisioningSection";
 import * as api from "../../../main/ts/api/scim/scimApi";
 import { ScimForbiddenError } from "../../../main/ts/api/scim/scimApi";
+import * as mfaApi from "../../../main/ts/api/auth/authMfaApi";
 import type { ScimAdminConfig, ScimTokenSummary } from "../../../main/ts/api/scim/types";
 
 vi.mock("../../../main/ts/api/scim/scimApi", async () => {
@@ -36,6 +37,41 @@ vi.mock("../../../main/ts/api/scim/scimApi", async () => {
     clearScimDeactivatedUser: vi.fn(),
   };
 });
+
+vi.mock("../../../main/ts/api/auth/authMfaApi", async () => {
+  const actual = await vi.importActual<typeof import("../../../main/ts/api/auth/authMfaApi")>(
+    "../../../main/ts/api/auth/authMfaApi",
+  );
+  return {
+    ...actual,
+    verifyMfaStepUp: vi.fn(),
+  };
+});
+
+/** HTTP 428 body the REST layer returns when recent-MFA step-up is required (#9707). */
+function stepUpRequiredBody(): unknown {
+  return {
+    status: 428,
+    statusText: "Precondition Required",
+    body: { error: "STEP_UP_REQUIRED", message: "Recent MFA verification is required" },
+  };
+}
+
+function mockStepUpVerified(): void {
+  vi.mocked(mfaApi.verifyMfaStepUp).mockResolvedValue({
+    verified: true,
+    expiresAtEpochMs: 1795065000000,
+    message: "Step-up verification succeeded.",
+  });
+}
+
+/** Submits a TOTP code through the inline step-up prompt rendered by a section. */
+async function submitStepUpCode(testIdPrefix: string): Promise<void> {
+  fireEvent.change(await screen.findByTestId(`${testIdPrefix}-input`), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByTestId(`${testIdPrefix}-submit`));
+}
 
 function token(overrides: Partial<ScimTokenSummary> = {}): ScimTokenSummary {
   return {
@@ -406,6 +442,74 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
     await waitFor(() => expect(screen.queryByTestId("scim-deactivated-row-alice")).toBeNull());
     expect(screen.getByTestId("scim-deactivated-row-bob")).toBeDefined();
     expect(api.fetchScimDeactivatedUsers).toHaveBeenCalledTimes(2);
+  });
+
+  it("prompts for step-up on HTTP 428 and retries enabling SCIM (#9707)", async () => {
+    vi.mocked(api.setScimEnabled)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue(sampleConfig({ enabled: true }));
+    mockStepUpVerified();
+    render(<ScimProvisioningSection />);
+
+    fireEvent.click(await screen.findByTestId("scim-enabled"));
+    fireEvent.click(screen.getByTestId("scim-save-enabled"));
+
+    await submitStepUpCode("scim-stepup");
+
+    await waitFor(() => expect(api.setScimEnabled).toHaveBeenCalledTimes(2));
+    expect(api.setScimEnabled).toHaveBeenLastCalledWith(true);
+    expect(mfaApi.verifyMfaStepUp).toHaveBeenCalledWith("123456", false);
+    expect((await screen.findByTestId("scim-notice")).textContent).toContain("saved");
+    expect(screen.queryByTestId("scim-stepup-input")).toBeNull();
+  });
+
+  it("prompts for step-up on HTTP 428 and retries token creation with the same drafts (#9707)", async () => {
+    vi.mocked(api.createScimToken)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue({
+        token: "fresh-plaintext-token",
+        tokenId: "tok-new",
+        name: "Entra provisioner",
+        scopes: ["users:read", "users:write"],
+        createdAt: "2026-01-02T00:00:00Z",
+      });
+    mockStepUpVerified();
+    render(<ScimProvisioningSection />);
+
+    fireEvent.change(await screen.findByTestId("scim-token-name"), {
+      target: { value: "Entra provisioner" },
+    });
+    fireEvent.click(screen.getByTestId("scim-scope-users-read"));
+    fireEvent.click(screen.getByTestId("scim-scope-users-write"));
+    fireEvent.click(screen.getByTestId("scim-generate-token"));
+
+    await submitStepUpCode("scim-stepup");
+
+    await waitFor(() => expect(api.createScimToken).toHaveBeenCalledTimes(2));
+    expect(api.createScimToken).toHaveBeenLastCalledWith({
+      name: "Entra provisioner",
+      scopes: ["users:read", "users:write"],
+      expiresInDays: undefined,
+    });
+    const value = await screen.findByTestId("scim-fresh-token-value");
+    expect((value as HTMLInputElement).value).toBe("fresh-plaintext-token");
+  });
+
+  it("prompts for step-up on HTTP 428 and retries token revocation (#9707)", async () => {
+    vi.mocked(api.revokeScimToken)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue(undefined);
+    mockStepUpVerified();
+    render(<ScimProvisioningSection />);
+
+    fireEvent.click(await screen.findByTestId("scim-revoke-token-tok1"));
+    fireEvent.click(screen.getByTestId("scim-revoke-confirm-tok1"));
+
+    await submitStepUpCode("scim-stepup");
+
+    await waitFor(() => expect(api.revokeScimToken).toHaveBeenCalledTimes(2));
+    expect(api.revokeScimToken).toHaveBeenLastCalledWith("tok1");
+    expect((await screen.findByTestId("scim-notice")).textContent).toContain("revoked");
   });
 
   it("shows the empty state when no users are deactivated by SCIM (#9660)", async () => {

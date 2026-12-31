@@ -16,6 +16,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
+import { isStepUpRequiredError } from "../../api/auth";
 import {
   deleteSsoIdpConfig,
   downloadSsoIdpConfigBundle,
@@ -56,6 +57,7 @@ import type {
 } from "../../api/sso/types";
 import { message } from "../../i18n/message";
 import { SimpleCatalogTable, type SimpleCatalogRow } from "../../components/CatalogTable";
+import { InlineStepUpPrompt } from "../../profile/InlineStepUpPrompt";
 import { ADMIN_MSG } from "../messages";
 
 const ID_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
@@ -229,6 +231,16 @@ export const SsoIdpSection: React.FC = () => {
   // overwrite a newer editor session's unsaved edits (#9219 Erlang BLOCK).
   const editorSeq = useRef<number>(0);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  // Paused high-risk mutation awaiting recent-MFA step-up (#9707): the REST layer answers HTTP
+  // 428 STEP_UP_REQUIRED, the inline prompt re-verifies, and the mutation is then retried once.
+  // The import variant snapshots the target/XML/editor sequence at pause time so the retry
+  // replays exactly the paused operation even if the editor text changed meanwhile.
+  const [stepUpAction, setStepUpAction] = useState<
+    | { kind: "save" }
+    | { kind: "delete"; id: string }
+    | { kind: "import"; targetId: string; metadataXml: string; seq: number }
+    | null
+  >(null);
   const [testResult, setTestResult] = useState<SsoIdpConfigTestResult | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [liveTestingId, setLiveTestingId] = useState<string | null>(null);
@@ -569,8 +581,10 @@ export const SsoIdpSection: React.FC = () => {
     return errors;
   };
 
-  const onSave = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault();
+  // The event is optional so the step-up retry (#9707) can re-run the save without a DOM event;
+  // the payload is rebuilt from the still-open editor form, exactly as on first submit.
+  const onSave = async (e?: React.FormEvent): Promise<void> => {
+    e?.preventDefault();
     // Serialize the editor writes: a save while discovery is refreshing could overwrite the
     // endpoints the refresh just persisted (#9273 Codex P2).
     if (discoveryBusy) {
@@ -801,6 +815,10 @@ export const SsoIdpSection: React.FC = () => {
       if (isSessionRedirectError(err)) {
         return;
       }
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "save" });
+        return;
+      }
       if (isSsoIdpForbiddenError(err)) {
         setForbidden(true);
       } else {
@@ -820,6 +838,10 @@ export const SsoIdpSection: React.FC = () => {
       await load();
     } catch (err) {
       if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "delete", id });
         return;
       }
       if (isSsoIdpForbiddenError(err)) {
@@ -1039,22 +1061,51 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
-  /** Import pasted IdP metadata XML into the edited provider (#9193). */
-  const onImportMetadata = async (): Promise<void> => {
-    const targetId = editingId;
-    if (!targetId || !metadataXmlText.trim()) {
+  /**
+   * Import pasted IdP metadata XML into the edited provider (#9193). The optional override
+   * replays the paused operation after step-up verification (#9707) with the target/XML/editor
+   * sequence snapshotted when the 428 paused it.
+   */
+  const onImportMetadata = async (override?: {
+    targetId: string;
+    metadataXml: string;
+    seq: number;
+  }): Promise<void> => {
+    const targetId = override?.targetId ?? editingId;
+    const xml = override?.metadataXml ?? metadataXmlText;
+    if (!targetId || !xml.trim()) {
       return;
     }
-    const seq = editorSeq.current;
+    const seq = override?.seq ?? editorSeq.current;
     setMetadataBusy(true);
     setError(null);
     try {
-      const updated = await importSamlMetadata(targetId, metadataXmlText);
+      const updated = await importSamlMetadata(targetId, xml);
       await applyMetadataOutcome(updated, ADMIN_MSG.SSO_METADATA_IMPORTED, seq);
     } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "import", targetId, metadataXml: xml, seq });
+        return;
+      }
       handleApiError(err);
     } finally {
       setMetadataBusy(false);
+    }
+  };
+
+  /** Retry the paused mutation once recent-MFA step-up has been verified (#9707). */
+  const onStepUpVerified = async (): Promise<void> => {
+    const action = stepUpAction;
+    setStepUpAction(null);
+    if (action == null) {
+      return;
+    }
+    if (action.kind === "save") {
+      await onSave();
+    } else if (action.kind === "delete") {
+      await onDelete(action.id);
+    } else {
+      await onImportMetadata(action);
     }
   };
 
@@ -1536,6 +1587,13 @@ export const SsoIdpSection: React.FC = () => {
         <p role="alert" data-testid="sso-idp-error">
           {error}
         </p>
+      )}
+      {stepUpAction && (
+        <InlineStepUpPrompt
+          testIdPrefix="sso-idp-stepup"
+          onVerified={() => void onStepUpVerified()}
+          onCancel={() => setStepUpAction(null)}
+        />
       )}
 
       <button type="button" data-testid="sso-idp-add" onClick={openCreate}>

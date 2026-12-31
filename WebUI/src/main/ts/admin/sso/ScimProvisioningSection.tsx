@@ -16,6 +16,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatApiError, isSessionRedirectError } from "../../api/client";
+import { isStepUpRequiredError } from "../../api/auth";
 import {
   clearScimDeactivatedUser,
   createScimToken,
@@ -31,6 +32,7 @@ import { SCIM_SCOPES } from "../../api/scim/types";
 import type { ScimAdminConfig, ScimDeactivatedUser } from "../../api/scim/types";
 import { SimpleCatalogTable, type SimpleCatalogRow } from "../../components/CatalogTable";
 import { message } from "../../i18n/message";
+import { InlineStepUpPrompt } from "../../profile/InlineStepUpPrompt";
 import { ADMIN_MSG } from "../messages";
 
 /**
@@ -97,6 +99,15 @@ export const ScimProvisioningSection: React.FC = () => {
   const [deactivated, setDeactivated] = useState<ScimDeactivatedUser[]>([]);
   const [deactivatedLoading, setDeactivatedLoading] = useState<boolean>(true);
   const [pendingReactivateName, setPendingReactivateName] = useState<string | null>(null);
+  // Paused high-risk mutation awaiting recent-MFA step-up (#9707): the REST layer answers HTTP
+  // 428 STEP_UP_REQUIRED, the inline prompt re-verifies, and the mutation is then retried once
+  // with the same drafts/ids captured here.
+  const [stepUpAction, setStepUpAction] = useState<
+    | { kind: "setEnabled" }
+    | { kind: "createToken" }
+    | { kind: "revoke"; tokenId: string }
+    | null
+  >(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -171,6 +182,10 @@ export const ScimProvisioningSection: React.FC = () => {
       setConfig(saved);
       setNotice(message(ADMIN_MSG.SCIM_SAVED));
     } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "setEnabled" });
+        return;
+      }
       report(err);
     } finally {
       setSaving(false);
@@ -221,6 +236,10 @@ export const ScimProvisioningSection: React.FC = () => {
       setNotice(message(ADMIN_MSG.SCIM_TOKEN_GENERATED));
       await load();
     } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "createToken" });
+        return;
+      }
       report(err);
     } finally {
       setSaving(false);
@@ -241,9 +260,29 @@ export const ScimProvisioningSection: React.FC = () => {
       setNotice(message(ADMIN_MSG.SCIM_TOKEN_REVOKED));
       await load();
     } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "revoke", tokenId });
+        return;
+      }
       report(err);
     } finally {
       setSaving(false);
+    }
+  };
+
+  /** Retry the paused mutation once recent-MFA step-up has been verified (#9707). */
+  const onStepUpVerified = async (): Promise<void> => {
+    const action = stepUpAction;
+    setStepUpAction(null);
+    if (action == null) {
+      return;
+    }
+    if (action.kind === "setEnabled") {
+      await onSaveEnabled();
+    } else if (action.kind === "createToken") {
+      await onGenerate();
+    } else {
+      await onRevoke(action.tokenId);
     }
   };
 
@@ -290,6 +329,13 @@ export const ScimProvisioningSection: React.FC = () => {
         <p role="alert" data-testid="scim-error">
           {error}
         </p>
+      )}
+      {stepUpAction && (
+        <InlineStepUpPrompt
+          testIdPrefix="scim-stepup"
+          onVerified={() => void onStepUpVerified()}
+          onCancel={() => setStepUpAction(null)}
+        />
       )}
 
       {loading ? (
