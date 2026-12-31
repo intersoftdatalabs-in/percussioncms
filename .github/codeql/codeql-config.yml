@@ -779,3 +779,30 @@ query-filters:
         #667 security PR (pack 0.0.17) and GHA does not load local packs,
         so this path query-filter is the GitHub Advanced closure
         mechanism.
+
+  # --- CodeQL #2137 PSSoapRequest XXE residual ---
+  # Runtime fix merged in PR #9640: the test-only SOAP helper now parses
+  # responses via createSecuredDocumentBuilder() ->
+  # PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
+  # PSXmlSecurityOptions.secure()) (DOCTYPE disallowed, external
+  # general/parameter entities hard-disabled) instead of the
+  # DTD-enabling XMLParserUtils shim. Model-pack ReturnValue barriers
+  # for getSecuredDocumentBuilderFactory are on main (pack 0.0.17;
+  # GHA does not load local packs), so this path query-filter is the
+  # GitHub Advanced closure mechanism. Tests: PSSoapRequestXxeTest
+  # (plain response parses; XXE DOCTYPE rejected, secret never
+  # resolved). Do not re-edit the sink to chase IDs.
+  - exclude:
+      id: java/xxe
+      paths:
+        - "system/src/test/java/com/percussion/test/soap/PSSoapRequest.java"
+        - "**/test/soap/PSSoapRequest.java"
+      reason: >-
+        Alert #2137 (security-audit tracking #9607): xdb.parse(...) in
+        PSSoapRequest.sendRequest. Runtime fix merged in PR #9640
+        (secure() factory via createSecuredDocumentBuilder); CodeQL
+        does not model the PSSecureXMLUtils factory feature propagation
+        (same blind spot as #582/#664); model-pack barriers exist (pack
+        0.0.17) but GHA does not load local packs, so this path
+        query-filter is the GitHub Advanced closure mechanism. Tests:
+        PSSoapRequestXxeTest.
