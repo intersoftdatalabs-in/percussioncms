@@ -18,13 +18,15 @@
  * Playwright: #9802 (parent #8960) — Create template from page in
  * Active Assembly.
  *
- * Opens the seed page (content id 551, Corporate Investments Home) in
- * the visual editor, creates a template from it through the header
- * action + name dialog, and verifies the success notice, the Design
- * landing link, and that the page's persisted templateid now points
- * at the new template. Cleanup is best-effort: the page template is
- * switched back to the captured original and the created template is
- * deleted, so a QA cell can be reused.
+ * Creates a throwaway {@code percPage} in the Corporate Investments
+ * site (the seeded sample page is an RXFF {@code rffHome}, which has
+ * no persisted page template), opens it in the visual editor, creates
+ * a template from it through the header action + name dialog, and
+ * verifies the success notice, the Design landing link, and that the
+ * page's persisted templateid now points at the new template.
+ * Cleanup is best-effort: the page template is switched back to the
+ * captured original and the created template is deleted (the QA page
+ * itself is left in the disposable QA cell).
  *
  * Surface-filtered only:
  *   npm run test:surface -- --path tests/assembly-create-template-from-page.spec.js
@@ -34,8 +36,6 @@
 
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
-
-const SEED_PAGE_CONTENT_ID = "551";
 
 function isKnownConsoleNoise(text, locationUrl) {
   const url = locationUrl || "";
@@ -85,14 +85,20 @@ async function apiCall(page, method, path, body) {
 }
 
 function fieldValue(fieldsPayload, name) {
-  const fields =
+  // Mirror the host's unwrap: { ItemEditorFields: { fields: [{Name, Value}] } }
+  // with the wrapper/key casing the server happens to emit.
+  const body =
     (fieldsPayload &&
-      (fieldsPayload.fields || fieldsPayload.Fields)) ||
-    [];
+      (fieldsPayload.ItemEditorFields || fieldsPayload.itemEditorFields)) ||
+    fieldsPayload ||
+    {};
+  const fields = Array.isArray(body.fields || body.Fields)
+    ? body.fields || body.Fields
+    : [];
   const row = fields.find(
-    (f) => String(f.name || "").toLowerCase() === name.toLowerCase(),
+    (f) => String(f.name ?? f.Name ?? "").toLowerCase() === name.toLowerCase(),
   );
-  return row ? String(row.value ?? "") : "";
+  return row ? String(row.value ?? row.Value ?? "") : "";
 }
 
 function findSummaryId(node, name) {
@@ -117,7 +123,7 @@ test.describe("Active Assembly create template from page (#9802)", () => {
     await loginAsAdmin(page);
   });
 
-  test("creates a template from the seed page and offers the Design landing @smoke @ui", async ({
+  test("creates a template from a percPage and offers the Design landing @smoke @ui", async ({
     page,
   }) => {
     const consoleErrors = [];
@@ -145,27 +151,66 @@ test.describe("Active Assembly create template from page (#9802)", () => {
       createResponses.push({ status: response.status(), body });
     });
 
-    const templateName = `Qa9802Tpl${Date.now()}`;
+    const suffix = String(Date.now());
+    const templateName = `Qa9802Tpl${suffix}`;
+    const pageName = `Qa9802Page${suffix}`;
 
-    // Capture the seed page's current persisted template for cleanup.
+    // Provision a throwaway percPage filed under a real CM1 template.
+    const summaries = await apiCall(
+      page,
+      "GET",
+      "/Rhythmyx/services/pagemanagement/template/summary/all",
+    );
+    expect(summaries.status, JSON.stringify(summaries.body)).toBe(200);
+    const templateList =
+      (summaries.body && summaries.body.TemplateSummary) || [];
+    expect(templateList.length).toBeGreaterThan(0);
+    const sourceTemplateId = templateList[0].id;
+
+    const created = await apiCall(
+      page,
+      "POST",
+      "/Rhythmyx/services/itemmanagement/item/create",
+      {
+        ItemCreateRequest: {
+          contentType: "percPage",
+          folderPath: "//Sites/Corporate Investments",
+          name: pageName,
+          templateId: sourceTemplateId,
+        },
+      },
+    );
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const createdItem =
+      (created.body &&
+        (created.body.ItemCreateResult || created.body.itemCreateResult)) ||
+      created.body ||
+      {};
+    const fullItemId = String(createdItem.itemId || createdItem.ItemId || "");
+    expect(fullItemId).toBeTruthy();
+    // The assembly entry resolves the full GUID item id (the numeric
+    // suffix alone renders an empty host — verified live on the QA cell).
+    const pageContentId = fullItemId.split("-").pop();
+    const assemblyContentId = fullItemId;
+
     const before = await apiCall(
       page,
       "GET",
-      `/Rhythmyx/services/itemmanagement/item/fields/${SEED_PAGE_CONTENT_ID}`,
+      `/Rhythmyx/services/itemmanagement/item/fields/${pageContentId}`,
     );
     expect(before.status, JSON.stringify(before.body)).toBe(200);
-    const originalTemplateId = fieldValue(before.body, "templateid");
-    expect(originalTemplateId).toBeTruthy();
+    const originalTemplateId =
+      fieldValue(before.body, "templateid") || sourceTemplateId;
 
     await page.goto(
-      `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=assembly&contentId=${SEED_PAGE_CONTENT_ID}`,
+      `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=assembly&contentId=${assemblyContentId}`,
       { waitUntil: "domcontentloaded" },
     );
     await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
       timeout: 60_000,
     });
     await expect(
-      page.locator('[data-testid="assembly-change-page-template"]'),
+      page.locator('[data-testid="assembly-create-template-from-page"]'),
     ).toBeVisible({ timeout: 30_000 });
 
     await page.locator('[data-testid="assembly-create-template-from-page"]').click();
@@ -203,11 +248,11 @@ test.describe("Active Assembly create template from page (#9802)", () => {
     // persisted templateid moved to the new template.
     await expect.poll(() => createResponses.length).toBeGreaterThan(0);
     expect(createResponses[0].status).toBe(200);
-    const createdId = findSummaryId(createResponses[0].body, templateName);
+    const createdTemplateId = findSummaryId(createResponses[0].body, templateName);
     const after = await apiCall(
       page,
       "GET",
-      `/Rhythmyx/services/itemmanagement/item/fields/${SEED_PAGE_CONTENT_ID}`,
+      `/Rhythmyx/services/itemmanagement/item/fields/${pageContentId}`,
     );
     expect(after.status).toBe(200);
     const switchedTemplateId = fieldValue(after.body, "templateid");
@@ -216,14 +261,14 @@ test.describe("Active Assembly create template from page (#9802)", () => {
 
     expect(consoleErrors, consoleErrors.join("\n")).toEqual([]);
 
-    // Best-effort cleanup: switch the seed page back and delete the
-    // created template so the cell stays reusable.
-    const deleteId = createdId || switchedTemplateId;
+    // Best-effort cleanup: switch the QA page back to its original
+    // template and delete the created template.
+    const deleteId = createdTemplateId || switchedTemplateId;
     try {
       await apiCall(
         page,
         "PUT",
-        `/Rhythmyx/services/pagemanagement/page/changeTemplate/${SEED_PAGE_CONTENT_ID}/${encodeURIComponent(originalTemplateId)}`,
+        `/Rhythmyx/services/pagemanagement/page/changeTemplate/${encodeURIComponent(fullItemId)}/${encodeURIComponent(sourceTemplateId)}`,
         {},
       );
     } catch {
