@@ -400,4 +400,130 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
             NOW - 1,
             NOW + 2_000L));
   }
+
+  @Test
+  public void adminByUserListingAndRemovalAreUserScopedAcrossNodes() {
+    // #9657: inspection summaries and force-removal are scoped to the canonical CMS user;
+    // removal on node B clears node A's view and tombstones alice's in-flight sign-ins.
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    String regAliceOidc = "reg-alice-" + UUID.randomUUID();
+    String regAliceSaml = "reg-alice-saml-" + UUID.randomUUID();
+    String regBob = "reg-bob-" + UUID.randomUUID();
+    // Unique user names: the hermetic database is shared across this class's tests.
+    String alice9657 = "alice9657";
+    String bob9657 = "bob9657";
+    nodeA.recordSessionRegistration(
+        regAliceOidc, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-alice", "sid-1", alice9657,
+        NOW, expiry);
+    nodeA.recordSessionRegistration(
+        regAliceSaml, IPSSsoStateStore.SessionProtocol.SAML, "corp", "alice@idp", "sess-9", alice9657,
+        NOW + 1_000L, expiry);
+    nodeA.recordSessionRegistration(
+        regBob, IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-bob", "sid-9", bob9657, NOW, expiry);
+
+    var aliceRows = nodeB.findSessionRegistrationsByUser(alice9657, NOW + 2_000L);
+    assertEquals(2, aliceRows.size());
+    assertEquals(IPSSsoStateStore.SessionProtocol.OIDC, aliceRows.get(0).protocol());
+    assertEquals("corp", aliceRows.get(0).providerId());
+    assertEquals(NOW, aliceRows.get(0).createdAtEpochMs());
+    assertEquals(expiry, aliceRows.get(0).expiresAtEpochMs());
+    assertEquals(
+        IPSSsoStateStore.sha256Hex(regAliceOidc).substring(0, 12),
+        aliceRows.get(0).registrationIdHashPrefix());
+    assertEquals(IPSSsoStateStore.SessionProtocol.SAML, aliceRows.get(1).protocol());
+    assertEquals(1, nodeB.findSessionRegistrationsByUser(bob9657, NOW + 2_000L).size());
+    assertTrue(nodeB.findSessionRegistrationsByUser("nobody", NOW).isEmpty());
+    assertTrue(nodeB.findSessionRegistrationsByUser(" ", NOW).isEmpty());
+
+    long forcedAt = NOW + 60_000L;
+    assertEquals(2, nodeB.removeSessionRegistrationsByUser(alice9657, forcedAt));
+    assertTrue(nodeB.findSessionRegistrationsByUser(alice9657, forcedAt).isEmpty());
+    assertTrue(
+        nodeA.findSessionRegistrationsByUser(alice9657, forcedAt).isEmpty());
+    assertEquals(1, nodeA.findSessionRegistrationsByUser(bob9657, forcedAt).size());
+    // Subject-only tombstones from the removal revoke pre-sign-out in-flight sign-ins for
+    // alice's subjects on node A, allow fresh sign-ins, and never touch bob.
+    assertTrue(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-alice", "sid-new", NOW, forcedAt + 1));
+    assertTrue(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.SAML, "corp", "alice@idp", "sess-new", NOW, forcedAt + 1));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-alice", "sid-new", forcedAt + 1,
+            forcedAt + 2));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC, "corp", "sub-bob", "sid-9", NOW, forcedAt + 1));
+    assertEquals(0, nodeB.removeSessionRegistrationsByUser(alice9657, forcedAt + 1));
+  }
+
+  @Test
+  public void accountScopedForceSignOutRevocationCoversInFlightSignInsWithoutRegistrations() {
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    // Unique names: the hermetic database is shared across this class's tests.
+    String carol9657 = "carol9657";
+    String dave9657 = "dave9657";
+
+    // A forced sign-out for an account with no registration row still records account-scoped
+    // tombstones (both protocols) that node A observes for pre-sign-out in-flight sign-ins.
+    long forcedAt = NOW + 60_000L;
+    assertEquals(0, nodeB.removeSessionRegistrationsByUser(carol9657, forcedAt));
+    boolean[] seen = new boolean[4];
+    int idx = 0;
+    seen[idx++] = nodeA.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.OIDC, carol9657, NOW, forcedAt + 1);
+    seen[idx++] = nodeA.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.SAML, carol9657, NOW, forcedAt + 1);
+    // Sign-in started after the forced sign-out is fresh; other accounts are untouched.
+    seen[idx++] = nodeA.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.OIDC, carol9657, forcedAt + 1, forcedAt + 2);
+    seen[idx] = nodeA.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.OIDC, dave9657, NOW, forcedAt + 1);
+    assertTrue(seen[0]);
+    assertTrue(seen[1]);
+    assertFalse(seen[2]);
+    assertFalse(seen[3]);
+
+    // Explicit account-scoped record is visible cross-node and rejects blank user names.
+    assertEquals(
+        0,
+        nodeA.recordAccountSessionRevocation(
+            "  ", forcedAt, forcedAt + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS));
+    assertEquals(2, nodeA.recordAccountSessionRevocation("erin9657", forcedAt, forcedAt + 60_000L));
+    assertTrue(nodeB.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.SAML, "erin9657", NOW, forcedAt + 1));
+    // Expires with the handshake window.
+    long afterTtl = forcedAt + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS + 1L;
+    assertFalse(nodeB.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.OIDC, "erin9657", NOW, afterTtl));
+    assertFalse(nodeA.isAccountSessionRevoked(null, "erin9657", NOW, forcedAt + 1));
+    assertFalse(nodeA.isAccountSessionRevoked(
+        IPSSsoStateStore.SessionProtocol.OIDC, "  ", NOW, forcedAt + 1));
+  }
+
+  @Test
+  public void sessionInspectionAndRemovalMatchUserNamesCaseInsensitively() {
+    PSSsoStateStoreDao nodeA = newNode();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    String reg = "reg-case-" + UUID.randomUUID();
+    nodeA.recordSessionRegistration(
+        reg,
+        IPSSsoStateStore.SessionProtocol.OIDC,
+        "corp",
+        "sub-case",
+        "sid-case",
+        "CaseUser9657",
+        NOW,
+        expiry);
+
+    assertEquals(1, nodeA.findSessionRegistrationsByUser("caseuser9657", NOW + 1_000L).size());
+    assertEquals(1, nodeA.findSessionRegistrationsByUser(" CASEUSER9657 ", NOW + 1_000L).size());
+    assertEquals(1, nodeA.removeSessionRegistrationsByUser("CASEUSER9657", NOW + 2_000L));
+    assertTrue(newNode().findSessionRegistrationsByUser("CaseUser9657", NOW + 3_000L).isEmpty());
+  }
 }

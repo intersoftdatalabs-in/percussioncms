@@ -22,6 +22,7 @@ import {
   fetchAdminUserFactors,
   fetchAdminUserPolicy,
   fetchAdminUserSsoLinks,
+  fetchAdminUserSsoSessions,
   fetchAuthReadinessReport,
   getMyMfaStatus,
   initiateAdminRecovery,
@@ -29,12 +30,14 @@ import {
   resetAdminUserTotp,
   revokeAdminUserPasskey,
   revokeAdminUserTrustedDevice,
+  revokeAllAdminUserSsoSessions,
   revokeAllAdminUserTrustedDevices,
   sendAuthMailTest,
   StepUpRequiredError,
   updateAdminUserPolicy,
   unlinkAdminUserSsoLink,
   type AdminRecoveryResponse,
+  type AdminSsoSessionSummary,
   type AdminUserFactorsResponse,
   type AdminUserPolicy,
   type AdminUserSsoLink,
@@ -159,6 +162,11 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
   const [pendingSsoUnlink, setPendingSsoUnlink] = useState<
     { userName: string; providerId: string; subject: string } | null
   >(null);
+  const [ssoSessions, setSsoSessions] = useState<AdminSsoSessionSummary[]>([]);
+  const [ssoSessionsError, setSsoSessionsError] = useState<string | null>(null);
+  const [confirmSignOutAllSessions, setConfirmSignOutAllSessions] = useState<
+    string | null
+  >(null);
   const [factorBusy, setFactorBusy] = useState<string | null>(null);
   const [factorStepUpAction, setFactorStepUpAction] = useState<
     | { type: "revoke"; userName: string; passkeyId: string }
@@ -173,6 +181,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
         inspectSeq: number;
       }
     | { type: "unlinkSso"; userName: string; providerId: string; subject: string }
+    | { type: "revokeAllSsoSessions"; userName: string }
     | null
   >(null);
   const [adminPasskeyAvailable, setAdminPasskeyAvailable] = useState<boolean>(false);
@@ -360,6 +369,9 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
     setPendingSsoUnlink(null);
     setSsoLinks([]);
     setSsoLinksError(null);
+    setSsoSessions([]);
+    setSsoSessionsError(null);
+    setConfirmSignOutAllSessions(null);
     setFactorStepUpAction(null);
     setPolicy(null);
     setPolicyDraftError(null);
@@ -415,6 +427,25 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
           setSsoLinksError(message(ADMIN_MSG.AUTH_READINESS_FORBIDDEN));
         } else {
           setSsoLinksError(formatApiError(linkErr, message(ADMIN_MSG.ERROR_GENERIC)));
+        }
+      }
+      try {
+        const sessions = await fetchAdminUserSsoSessions(data.userName);
+        if (seq !== inspectSeq.current) {
+          return;
+        }
+        setSsoSessions(Array.isArray(sessions) ? sessions : []);
+      } catch (sessionErr) {
+        if (seq !== inspectSeq.current || isSessionRedirectError(sessionErr)) {
+          return;
+        }
+        setSsoSessions([]);
+        if (sessionErr instanceof AuthReadinessForbiddenError) {
+          setSsoSessionsError(message(ADMIN_MSG.AUTH_READINESS_FORBIDDEN));
+        } else {
+          setSsoSessionsError(
+            formatApiError(sessionErr, message(ADMIN_MSG.ERROR_GENERIC)),
+          );
         }
       }
     } catch (err) {
@@ -679,6 +710,35 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
   };
 
 
+  const executeRevokeAllSsoSessions = async (
+    targetUserName: string,
+  ): Promise<void> => {
+    const target = targetUserName.trim();
+    if (!target) {
+      return;
+    }
+    setFactorBusy("sso-sessions-all");
+    setFactorError(null);
+    setFactorStatus(null);
+    try {
+      const res = await revokeAllAdminUserSsoSessions(target);
+      setConfirmSignOutAllSessions(null);
+      await refreshFactorsAfterMutation();
+      setFactorStatus(res);
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof StepUpRequiredError || isStepUpRequiredError(err)) {
+        setFactorStepUpAction({ type: "revokeAllSsoSessions", userName: target });
+      } else {
+        setFactorError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setFactorBusy(null);
+    }
+  };
+
   const onFactorStepUpVerified = async (): Promise<void> => {
     const action = factorStepUpAction;
     setFactorStepUpAction(null);
@@ -701,6 +761,8 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
       }
     } else if (action?.type === "unlinkSso") {
       await executeUnlinkSsoLink(action.userName, action.providerId, action.subject);
+    } else if (action?.type === "revokeAllSsoSessions") {
+      await executeRevokeAllSsoSessions(action.userName);
     }
   };
 
@@ -1745,6 +1807,93 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                     })}
                   </div>
                 )}
+
+                <h4 style={{ margin: "16px 0 6px", fontSize: 14 }}>
+                  {message(ADMIN_MSG.AUTH_FACTOR_SSO_SESSIONS_TITLE)} (
+                  {ssoSessions.length})
+                </h4>
+                <p style={{ margin: "0 0 8px", color: "#64748b", fontSize: 13 }}>
+                  {message(ADMIN_MSG.AUTH_FACTOR_SSO_SESSIONS_DESC)}
+                </p>
+                {ssoSessionsError && (
+                  <div
+                    role="alert"
+                    data-testid="auth-factor-sso-sessions-error"
+                    style={{ marginBottom: 8, color: "#991b1b", fontSize: 13 }}
+                  >
+                    {ssoSessionsError}
+                  </div>
+                )}
+                {ssoSessions.length === 0 ? (
+                  <p
+                    data-testid="auth-factor-sso-sessions-empty"
+                    style={{ color: "#64748b", fontSize: 13 }}
+                  >
+                    {message(ADMIN_MSG.AUTH_FACTOR_SSO_SESSIONS_EMPTY)}
+                  </p>
+                ) : (
+                  <div data-testid="auth-factor-sso-sessions-list">
+                    {ssoSessions.map((session, idx) => (
+                      <p
+                        key={`${session.providerId}|${session.protocol}|${session.registrationIdHashPrefix ?? ""}|${idx}`}
+                        data-testid={`auth-factor-sso-session-row-${idx}`}
+                        style={{ margin: "0 0 6px", fontSize: 13 }}
+                      >
+                        <strong>{session.providerId}</strong>
+                        {session.protocol ? ` · ${session.protocol}` : ""} ·{" "}
+                        {message(ADMIN_MSG.AUTH_FACTOR_COL_CREATED)}:{" "}
+                        {formatSsoLinkedAt(session.createdAtEpochMs)} ·{" "}
+                        {message(ADMIN_MSG.AUTH_FACTOR_TRUSTED_EXPIRES, [
+                          formatSsoLinkedAt(session.expiresAtEpochMs),
+                        ])}
+                        {session.registrationIdHashPrefix
+                          ? ` · ${message(ADMIN_MSG.AUTH_FACTOR_SSO_SESSION_REF, [
+                              session.registrationIdHashPrefix,
+                            ])}`
+                          : ""}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                <div style={{ marginTop: 8 }}>
+                  {confirmSignOutAllSessions === factors.userName ? (
+                    <span
+                      style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}
+                    >
+                      <button
+                        type="button"
+                        disabled={factorBusy === "sso-sessions-all"}
+                        onClick={() =>
+                          void executeRevokeAllSsoSessions(factors.userName)
+                        }
+                        data-testid="auth-factor-sso-sessions-sign-out-all-confirm"
+                        style={dangerButtonStyle}
+                      >
+                        {factorBusy === "sso-sessions-all"
+                          ? message(ADMIN_MSG.AUTH_FACTOR_BUSY_REVOKE)
+                          : message(ADMIN_MSG.AUTH_FACTOR_SSO_SIGN_OUT_ALL_CONFIRM)}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={factorBusy === "sso-sessions-all"}
+                        onClick={() => setConfirmSignOutAllSessions(null)}
+                        data-testid="auth-factor-sso-sessions-sign-out-all-cancel"
+                        style={secondaryButtonStyle}
+                      >
+                        {message(ADMIN_MSG.AUTH_FACTOR_CANCEL_BTN)}
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmSignOutAllSessions(factors.userName)}
+                      data-testid="auth-factor-sso-sessions-sign-out-all"
+                      style={secondaryButtonStyle}
+                    >
+                      {message(ADMIN_MSG.AUTH_FACTOR_SSO_SIGN_OUT_ALL_BTN)}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </section>

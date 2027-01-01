@@ -354,6 +354,19 @@ export const ADMIN_MSG = {
   AUTH_FACTOR_SSO_UNLINK_BTN: "perc.ui.profile.modern@Unlink",
   AUTH_FACTOR_SSO_UNLINK_CONFIRM: "perc.ui.profile.modern@Confirm unlink",
   AUTH_FACTOR_SSO_LINKED_AT: "perc.ui.profile.modern@Linked {0}",
+  /** Admin active SSO session inspection & force sign-out everywhere (#9657) */
+  AUTH_FACTOR_SSO_SESSIONS_TITLE:
+    "perc.ui.admin.authreadiness@Active SSO sessions",
+  AUTH_FACTOR_SSO_SESSIONS_DESC:
+    "perc.ui.admin.authreadiness@SSO sign-in sessions registered for this user across all cluster nodes. Signing out everywhere requires recent step-up verification, terminates active sessions, clears the registrations, and is written to the security audit log.",
+  AUTH_FACTOR_SSO_SESSIONS_EMPTY:
+    "perc.ui.admin.authreadiness@No active SSO sessions registered for this user.",
+  AUTH_FACTOR_SSO_SESSION_REF:
+    "perc.ui.admin.authreadiness@Ref {0}",
+  AUTH_FACTOR_SSO_SIGN_OUT_ALL_BTN:
+    "perc.ui.admin.authreadiness@Sign out all sessions",
+  AUTH_FACTOR_SSO_SIGN_OUT_ALL_CONFIRM:
+    "perc.ui.admin.authreadiness@Confirm sign out all",
 
   /** Package Manager tab & grid (#8046 / #8052) */
   TAB_PACKAGES: "perc.ui.admin@Packages",

@@ -121,7 +121,15 @@ public enum SsoAuditErrorCodes implements SystemErrorCode {
       AuditEventType.AUTH_LOGIN,
       AuditOutcome.SUCCESS,
       "SSO IdP-initiated SAML login for user {}",
-      "SSO IdP-initiated login actor={} target={} detail={}");
+      "SSO IdP-initiated login actor={} target={} detail={}"),
+
+  SESSIONS_REVOKED(
+      2012,
+      true,
+      AuditEventType.AUTH_LOGOUT,
+      AuditOutcome.SUCCESS,
+      "SSO sessions revoked for user {}",
+      "SSO sessions revoked actor={} target={} detail={}");
 
   private final int numericCode;
   private final boolean auditable;

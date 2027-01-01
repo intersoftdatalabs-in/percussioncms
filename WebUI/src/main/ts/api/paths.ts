@@ -1264,6 +1264,13 @@ export const PATHS = {
   authAdminUserSsoLink(userName: string, providerId: string, subject: string) {
     return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/sso-links/${encodeURIComponent(providerId)}?subject=${encodeURIComponent(subject)}`;
   },
+  /** Admin active SSO session inspection and force sign-out everywhere (#9657). */
+  authAdminUserSsoSessions(userName: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/sessions`;
+  },
+  authAdminUserSsoSessionsRevokeAll(userName: string) {
+    return `${SERVICES_ROOT}/auth/admin/users/${encodeURIComponent(userName)}/sessions/revoke-all`;
+  },
   /**
    * SSO identity-provider configurations (#8978, parent #8977 Track A).
    * {@code /services/sso/idp-configs} — Admin only; secrets write-only/encrypted at rest.

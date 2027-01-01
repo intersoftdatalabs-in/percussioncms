@@ -251,3 +251,16 @@ export interface AdminUserSsoLink {
   subject: string;
   linkedAtEpochMs: number | null;
 }
+
+/**
+ * One active SSO session registration for a target user (#9657). Metadata only: protocol,
+ * provider, opaque registration-hash prefix, and epoch-millis instants — never raw IdP subjects
+ * or session indexes.
+ */
+export interface AdminSsoSessionSummary {
+  protocol: string;
+  providerId: string;
+  registrationIdHashPrefix: string | null;
+  createdAtEpochMs: number | null;
+  expiresAtEpochMs: number | null;
+}

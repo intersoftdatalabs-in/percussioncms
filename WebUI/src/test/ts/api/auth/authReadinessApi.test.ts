@@ -29,6 +29,7 @@ import {
   fetchAdminUserPolicy,
   fetchAdminUserSecurityPolicy,
   fetchAdminUserSsoLinks,
+  fetchAdminUserSsoSessions,
   fetchAuthReadinessReport,
   initiateAdminRecovery,
   normalizeAuthReadinessExportFormat,
@@ -36,6 +37,7 @@ import {
   resetAdminUserTotp,
   revokeAdminUserPasskey,
   revokeAdminUserTrustedDevice,
+  revokeAllAdminUserSsoSessions,
   revokeAllAdminUserTrustedDevices,
   sendAuthMailTest,
   StepUpRequiredError,
@@ -45,6 +47,7 @@ import {
   unwrapAdminUserPolicyResponse,
   unwrapAdminUserSecurityPolicyResponse,
   unwrapAdminUserSsoLinks,
+  unwrapAdminUserSsoSessions,
   unwrapAuthMailTestResult,
   unwrapAuthReadinessReport,
   updateAdminUserPolicy,
@@ -598,6 +601,112 @@ describe("authReadinessApi", () => {
 
     await expect(unlinkAdminUserSsoLink("alice", " ", "sub-123")).rejects.toThrow(
       "Provider id is required",
+    );
+  });
+
+  it("unwraps admin SSO session metadata and drops subject/session-key material (#9657)", () => {
+    const sessions = unwrapAdminUserSsoSessions({
+      ArrayList: [
+        {
+          AdminSsoSessionSummary: {
+            protocol: "OIDC",
+            providerId: "corp",
+            registrationIdHashPrefix: "0123abcdef45",
+            createdAtEpochMs: 1767225600000,
+            expiresAtEpochMs: 1767312000000,
+            subject: "must-never-surface",
+            sessionKey: "must-never-surface",
+            registrationIdHash:
+              "0123abcdef45ffffffffffffffffffffffffffffffffffffffffffffffff",
+          },
+        },
+        {
+          AdminSsoSessionSummary: {
+            protocol: "SAML",
+            providerId: "corp",
+            registrationIdHashPrefix: "6789abcdef01",
+            createdAtEpochMs: "1767225660000",
+            expiresAtEpochMs: null,
+          },
+        },
+      ],
+    });
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]).toEqual({
+      protocol: "OIDC",
+      providerId: "corp",
+      registrationIdHashPrefix: "0123abcdef45",
+      createdAtEpochMs: 1767225600000,
+      expiresAtEpochMs: 1767312000000,
+    });
+    expect(sessions[1].protocol).toBe("SAML");
+    expect(sessions[1].createdAtEpochMs).toBe(1767225660000);
+    expect(sessions[1].expiresAtEpochMs).toBeNull();
+    const serialized = JSON.stringify(sessions);
+    expect(serialized).not.toContain("must-never-surface");
+    expect(serialized).not.toContain("ffffffff");
+
+    // Plain array shape is also accepted; rows without a provider id are dropped.
+    expect(
+      unwrapAdminUserSsoSessions([
+        { protocol: "OIDC", providerId: "corp" },
+        { protocol: "OIDC" },
+      ]),
+    ).toEqual([
+      {
+        protocol: "OIDC",
+        providerId: "corp",
+        registrationIdHashPrefix: null,
+        createdAtEpochMs: null,
+        expiresAtEpochMs: null,
+      },
+    ]);
+  });
+
+  it("fetches admin SSO sessions and signs out everywhere with step-up mapping (#9657)", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      ArrayList: [
+        {
+          AdminSsoSessionSummary: {
+            protocol: "OIDC",
+            providerId: "corp",
+            registrationIdHashPrefix: "0123abcdef45",
+            createdAtEpochMs: 1767225600000,
+            expiresAtEpochMs: 1767312000000,
+          },
+        },
+      ],
+    });
+    const sessions = await fetchAdminUserSsoSessions(" alice ");
+    expect(sessions).toHaveLength(1);
+    expect(client.get).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/sessions"),
+    );
+
+    vi.mocked(client.post).mockResolvedValue({
+      MfaActionResult: {
+        success: true,
+        message: "Signed out 1 active SSO session for user alice everywhere.",
+      },
+    });
+    const result = await revokeAllAdminUserSsoSessions(" alice ");
+    expect(result.success).toBe(true);
+    expect(result.message).toContain("alice");
+    expect(client.post).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/admin/users/alice/sessions/revoke-all"),
+    );
+
+    vi.mocked(client.post).mockRejectedValueOnce({
+      status: 428,
+      statusText: "Precondition Required",
+      body: { error: "STEP_UP_REQUIRED", message: "Confirm two-step verification." },
+    });
+    await expect(revokeAllAdminUserSsoSessions("alice")).rejects.toBeInstanceOf(
+      StepUpRequiredError,
+    );
+
+    await expect(revokeAllAdminUserSsoSessions(" ")).rejects.toThrow(
+      "Target user name is required",
     );
   });
 

@@ -231,4 +231,56 @@ class PSSsoOidcSessionRegistryTest {
     assertEquals(Set.of("bob"), PSSsoOidcSessionRegistry.findRegisteredUsers("corp", null, "sid-b"));
     assertTrue(PSSsoOidcSessionRegistry.findRegisteredUsers("corp", "sub-other", "sid-b").isEmpty());
   }
+
+  @Test
+  void terminateSessionsForUserInvalidatesOnlyThatUsersLocalSessions() {
+    // #9657 local force sign-out: both of alice's sessions end (and their shared registration
+    // rows go with invalidation), bob's session stays authenticated.
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoOidcSessionRegistry.setStateStoreForTest(shared);
+    MockHttpSession alice1 = new MockHttpSession();
+    MockHttpSession alice2 = new MockHttpSession();
+    MockHttpSession bob = new MockHttpSession();
+    PSSsoOidcSessionRegistry.register(alice1, "corp", "sub-a1", "sid-a1", "alice");
+    PSSsoOidcSessionRegistry.register(alice2, "corp", "sub-a2", "sid-a2", "alice");
+    PSSsoOidcSessionRegistry.register(bob, "corp", "sub-b", "sid-b", "bob");
+    assertEquals(3, shared.sessionRegistrationCount());
+
+    assertEquals(2, PSSsoOidcSessionRegistry.terminateSessionsForUser("alice"));
+
+    assertTrue(alice1.isInvalid());
+    assertTrue(alice2.isInvalid());
+    assertFalse(bob.isInvalid());
+    assertEquals(1, shared.sessionRegistrationCount());
+    assertTrue(PSSsoOidcSessionRegistry.findMatching("corp", null, "sid-a1").isEmpty());
+    assertEquals(1, PSSsoOidcSessionRegistry.findMatching("corp", null, "sid-b").size());
+    assertEquals(0, PSSsoOidcSessionRegistry.terminateSessionsForUser("alice"));
+    assertEquals(0, PSSsoOidcSessionRegistry.terminateSessionsForUser("  "));
+  }
+
+  @Test
+  void accountScopedForceSignOutRevocationBlocksInFlightSignInWithoutRegistration() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoOidcSessionRegistry.setStateStoreForTest(shared);
+    long signInStartedAt = System.currentTimeMillis() - 1_000L;
+    // Administrator force sign-out on another node for an account with no registration row yet
+    // (first handshake in flight, #9657 Codex P1): account-scoped tombstones are recorded and
+    // enforced at callback completion here.
+    assertEquals(0, shared.removeSessionRegistrationsByUser("alice", System.currentTimeMillis()));
+
+    MockHttpSession raced = new MockHttpSession();
+    assertFalse(
+        PSSsoOidcSessionRegistry.registerUnlessRevoked(
+            raced, "corp", "sub-brand-new", "sid-brand-new", "alice", signInStartedAt),
+        "account-scoped tombstone must revoke an in-flight first handshake");
+    assertTrue(
+        PSSsoOidcSessionRegistry.findMatching("corp", "sub-brand-new", "sid-brand-new").isEmpty());
+    assertEquals(0, shared.sessionRegistrationCount());
+
+    // Another account's in-flight sign-in is unaffected.
+    MockHttpSession bob = new MockHttpSession();
+    assertTrue(
+        PSSsoOidcSessionRegistry.registerUnlessRevoked(
+            bob, "corp", "sub-bob-new", "sid-bob-new", "bob", signInStartedAt));
+  }
 }

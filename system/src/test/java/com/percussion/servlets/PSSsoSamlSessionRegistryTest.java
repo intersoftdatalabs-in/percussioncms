@@ -134,4 +134,64 @@ class PSSsoSamlSessionRegistryTest {
     assertEquals(0, shared.sessionRegistrationCount());
     assertTrue(PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-9").isEmpty());
   }
+
+  @Test
+  void terminateSessionsForUserInvalidatesOnlyThatUsersLocalSessions() {
+    // #9657 local force sign-out: alice's SAML sessions end (shared rows removed through the
+    // binding listener), bob's session and an untracked legacy session (no CMS user captured)
+    // stay — the caller's SESSION_VERSION bump ends those at their next request.
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoSamlSessionRegistry.setStateStoreForTest(shared);
+    MockHttpSession alice1 = new MockHttpSession();
+    MockHttpSession alice2 = new MockHttpSession();
+    MockHttpSession bob = new MockHttpSession();
+    MockHttpSession legacy = new MockHttpSession();
+    long now = System.currentTimeMillis();
+    assertTrue(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            alice1, "corp", "alice@idp", "sess-a1", "alice", now - 1_000L));
+    assertTrue(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            alice2, "corp", "alice@idp", "sess-a2", "alice", now - 1_000L));
+    assertTrue(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            bob, "corp", "bob@idp", "sess-b", "bob", now - 1_000L));
+    PSSsoSamlSessionRegistry.register(legacy, "corp", "carol@idp", "sess-legacy");
+
+    assertEquals(2, PSSsoSamlSessionRegistry.terminateSessionsForUser("alice"));
+
+    assertTrue(alice1.isInvalid());
+    assertTrue(alice2.isInvalid());
+    assertFalse(bob.isInvalid());
+    assertFalse(legacy.isInvalid());
+    assertTrue(PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-a1").isEmpty());
+    assertEquals(1, PSSsoSamlSessionRegistry.findMatching("corp", "bob@idp", "sess-b").size());
+    assertEquals(0, PSSsoSamlSessionRegistry.terminateSessionsForUser("alice"));
+    assertEquals(0, PSSsoSamlSessionRegistry.terminateSessionsForUser("  "));
+  }
+
+  @Test
+  void accountScopedForceSignOutRevocationBlocksInFlightSignInWithoutRegistration() {
+    IPSSsoStateStore shared = new PSInMemorySsoStateStore();
+    PSSsoSamlSessionRegistry.setStateStoreForTest(shared);
+    long signInStartedAt = System.currentTimeMillis() - 1_000L;
+    // Administrator force sign-out on another node for an account with no registration row yet
+    // (#9657 Codex P1): account-scoped tombstones are recorded and enforced at AXS completion.
+    assertEquals(0, shared.removeSessionRegistrationsByUser("alice", System.currentTimeMillis()));
+
+    MockHttpSession raced = new MockHttpSession();
+    assertFalse(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            raced, "corp", "alice@idp", "sess-brand-new", "alice", signInStartedAt),
+        "account-scoped tombstone must revoke an in-flight SAML sign-in for the target account");
+    assertTrue(
+        PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-brand-new").isEmpty());
+    assertEquals(0, shared.sessionRegistrationCount());
+
+    // Another account's in-flight sign-in is unaffected.
+    MockHttpSession bob = new MockHttpSession();
+    assertTrue(
+        PSSsoSamlSessionRegistry.registerUnlessRevoked(
+            bob, "corp", "bob@idp", "sess-bob", "bob", signInStartedAt));
+  }
 }

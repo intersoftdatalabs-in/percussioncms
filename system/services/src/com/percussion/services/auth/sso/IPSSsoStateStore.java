@@ -22,6 +22,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -125,6 +126,29 @@ public interface IPSSsoStateStore {
    * @param createdAtEpochMs when the session was registered
    */
   record RegisteredSessionUser(String userName, long createdAtEpochMs) {}
+
+  /** Length of the opaque registration-id hash prefix exposed to admin session inspection (#9657). */
+  int REGISTRATION_ID_HASH_PREFIX_LENGTH = 12;
+
+  /**
+   * Metadata-only view of one live session registration for admin inspection (#9657). Subject and
+   * session key never cross this boundary — not even their hashes; the registration id is exposed
+   * only as an opaque hash prefix so an administrator can correlate a row with support evidence
+   * without receiving a value that could be replayed or correlated against the IdP.
+   *
+   * @param protocol SSO protocol the session was registered under
+   * @param providerId configured SSO provider id
+   * @param registrationIdHashPrefix first {@link #REGISTRATION_ID_HASH_PREFIX_LENGTH} hex chars of
+   *     the registration-id hash (never the full hash, never the raw registration id)
+   * @param createdAtEpochMs when the session was registered
+   * @param expiresAtEpochMs registration retention deadline (crash backstop, not session expiry)
+   */
+  record SessionRegistrationSummary(
+      SessionProtocol protocol,
+      String providerId,
+      String registrationIdHashPrefix,
+      long createdAtEpochMs,
+      long expiresAtEpochMs) {}
 
   /**
    * Atomically records {@code assertionId} until {@code expiryEpochMs} when no live record exists.
@@ -232,6 +256,61 @@ public interface IPSSsoStateStore {
    */
   List<RegisteredSessionUser> findSessionRegistrations(
       SessionProtocol protocol, String providerId, String subject, String sessionKey);
+
+  /**
+   * Finds the live (unexpired as of {@code nowMs}) session registrations recorded for one CMS user
+   * (#9657), oldest first, for admin session inspection. Matching is case-insensitive on the
+   * trimmed user name (the registries capture the IdP-supplied casing verbatim while the CMS
+   * account name is canonical, so both sides are compared ignoring case, mirroring the local
+   * terminators). Expired rows are excluded but not deleted. A blank user name yields an empty
+   * list.
+   *
+   * @return metadata-only summaries (possibly empty, never {@code null})
+   */
+  List<SessionRegistrationSummary> findSessionRegistrationsByUser(String userName, long nowMs);
+
+  /**
+   * Removes every session registration recorded for one CMS user (#9657) — the shared-store half
+   * of an administrator force sign-out — matching the trimmed user name case-insensitively (IdP
+   * casing can differ from the canonical account name), and returns how many rows were removed.
+   * For each removed
+   * row that recorded a subject hash, a subject-only revocation tombstone is recorded as of {@code
+   * nowMs} (see {@link #recordSessionRevocation}) so an in-flight sign-in started before the
+   * forced sign-out cannot complete on any node afterwards, while a fresh sign-in started after
+   * {@code nowMs} is unaffected. Rows without a subject hash record no subject tombstone: a
+   * wildcard tombstone under the real provider id would revoke other users' in-flight sign-ins.
+   * Independently of the removed rows, account-scoped revocation tombstones are recorded for both
+   * protocols ({@link #recordAccountSessionRevocation}) in the same transaction, so a sign-in for
+   * this account that was already in flight with no registration row yet (first handshake, or a
+   * linked identity that had not registered) is still revoked at callback completion on every
+   * node.
+   *
+   * @return number of registration rows removed (0 for a blank user name)
+   */
+  int removeSessionRegistrationsByUser(String userName, long nowMs);
+
+  /**
+   * Records account-scoped revocation tombstones for one CMS user (#9657 administrator force
+   * sign-out): one wildcard tombstone per {@link SessionProtocol}, keyed by {@link
+   * #accountRevocationProviderKey(String)} as the provider id, recorded as of {@code
+   * recordedAtEpochMs} and expiring at {@code expiryEpochMs}. Enforced by {@link
+   * #isAccountSessionRevoked} during sign-in completion so an in-flight handshake for the account
+   * that had no session registration row at force sign-out time is still revoked on every node,
+   * while a fresh sign-in started after {@code recordedAtEpochMs} is unaffected.
+   *
+   * @return number of tombstone rows recorded (0 for a blank user name)
+   */
+  int recordAccountSessionRevocation(String userName, long recordedAtEpochMs, long expiryEpochMs);
+
+  /**
+   * Whether an in-flight sign-in for {@code userName} that started at {@code
+   * signInStartedAtEpochMs} is revoked by a live account-scoped tombstone (see {@link
+   * #recordAccountSessionRevocation}) for {@code protocol}. Account-scoped tombstones are keyed
+   * by the hashed account name, never a real provider id, so they match only the target account
+   * and never other users or real logout tombstones.
+   */
+  boolean isAccountSessionRevoked(
+      SessionProtocol protocol, String userName, long signInStartedAtEpochMs, long nowMs);
 
   /**
    * Records one cross-node revocation tombstone for a verified back-channel logout / SLO (#9534).
@@ -361,6 +440,37 @@ public interface IPSSsoStateStore {
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-256 is not available", e);
     }
+  }
+
+  /**
+   * Revocation tombstone provider key for an account-scoped (all subjects, one CMS user)
+   * tombstone (#9657). Derived from the trimmed, lower-cased account name and a domain prefix —
+   * the CMS user name never appears in the tombstone row, and the 64-hex result fits the {@code
+   * PROVIDER_ID} column. The key is not a configured provider id, so a wildcard tombstone under
+   * it can never match a real logout tombstone predicate for another user.
+   */
+  static String accountRevocationProviderKey(String userName) {
+    if (userName == null) {
+      return null;
+    }
+    String trimmed = userName.trim();
+    if (trimmed.isEmpty()) {
+      return null;
+    }
+    return sha256Hex(
+        "percussion.sso.account-revocation.v1:" + trimmed.toLowerCase(Locale.ROOT));
+  }
+
+  /**
+   * Opaque prefix of a registration-id hash for admin inspection (#9657): the first {@link
+   * #REGISTRATION_ID_HASH_PREFIX_LENGTH} hex characters, or {@code null} for a {@code null} hash.
+   * Enough to correlate support evidence; never enough to reconstruct the registration id.
+   */
+  static String registrationIdHashPrefix(String hash) {
+    if (hash == null) {
+      return null;
+    }
+    return hash.substring(0, Math.min(REGISTRATION_ID_HASH_PREFIX_LENGTH, hash.length()));
   }
 
   /** Constant-time equality for digests/tokens; {@code null} never matches. */

@@ -359,6 +359,8 @@ class PSAuthSecurityDaoTest {
     assertEquals(1, dao.consumeLoginTxAtomically("tx-1", PSAuthLoginTx.TYPE_MFA_CHALLENGE, now));
     assertEquals(1, dao.incrementLoginTxAttemptsAtomically("tx-1", 5, now));
     assertEquals(1, dao.cancelLoginTx("tx-1"));
+    assertEquals(1, dao.cancelPendingLoginTxForUser("alice"));
+    assertEquals(0, dao.cancelPendingLoginTxForUser("  "));
 
     assertEquals(3L, dao.findSessionVersion("alice"));
     assertEquals(1L, dao.findSessionVersion("unknown"));

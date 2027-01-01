@@ -60,6 +60,8 @@ import org.springframework.beans.factory.annotation.Autowired;
  *   PUT    /Rhythmyx/services/auth/admin/users/{userName}/policy
  *   GET    /Rhythmyx/services/auth/admin/users/{userName}/sso-links
  *   DELETE /Rhythmyx/services/auth/admin/users/{userName}/sso-links/{providerId}?subject=...
+ *   GET    /Rhythmyx/services/auth/admin/users/{userName}/sessions
+ *   POST   /Rhythmyx/services/auth/admin/users/{userName}/sessions/revoke-all
  * </pre>
  *
  * <p>Bean id {@code restAuthReadinessResource} is registered on the {@code rest-jax-rs} CXF server
@@ -646,6 +648,91 @@ public class AuthReadinessResource {
     } catch (Exception e) {
       log.error("Failed to force-unlink admin user SSO account link", e);
       throw new WebApplicationException("Failed to unlink user SSO account link", e, 500);
+    }
+  }
+
+  @GET
+  @Path("/users/{userName}/sessions")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "List active SSO session registrations for one user",
+      description =
+          "Admin-only SSO session inspector (#9657). Returns metadata only (protocol, provider"
+              + " id, opaque registration-hash prefix, created/expiry epoch millis) — never raw"
+              + " IdP subjects, session indexes, or full registration hashes.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    array =
+                        @ArraySchema(schema = @Schema(implementation = AdminSsoSessionSummary.class)))),
+        @ApiResponse(responseCode = "400", description = "Invalid user name"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user not found"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public List<AdminSsoSessionSummary> getAdminUserSsoSessions(@PathParam("userName") String userName) {
+    try {
+      List<AdminSsoSessionSummary> sessions = requireAdaptor().getAdminUserSsoSessions(userName);
+      return sessions != null ? sessions : List.of();
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to inspect admin user SSO sessions", e);
+      throw new WebApplicationException("Failed to inspect user SSO sessions", e, 500);
+    }
+  }
+
+  @POST
+  @Path("/users/{userName}/sessions/revoke-all")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Force sign-out every SSO session for one user, everywhere",
+      description =
+          "Admin-only forced global sign-out (#9657). Requires Admin role and recent verified"
+              + " Admin step-up MFA; refuses the acting administrator's own account and system"
+              + " service accounts. Clears the target's SSO session registrations on every node,"
+              + " bumps SESSION_VERSION so remaining sessions end at their next request,"
+              + " terminates this node's local SSO sessions, and emits a structured SSO audit"
+              + " event.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "All SSO sessions revoked",
+            content = @Content(schema = @Schema(implementation = MfaActionResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid user name or guardrail refusal"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Target user not found"),
+        @ApiResponse(responseCode = "409", description = "SSO session store unavailable"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Server error")
+      })
+  public MfaActionResult revokeAllAdminUserSsoSessions(@PathParam("userName") String userName) {
+    try {
+      return requireAdaptor().revokeAllAdminUserSsoSessions(userName);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
+    } catch (SecurityException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.FORBIDDEN);
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(
+          e.getMessage(), e, isNotFound(e) ? Response.Status.NOT_FOUND : Response.Status.BAD_REQUEST);
+    } catch (IllegalStateException e) {
+      throw new WebApplicationException(e.getMessage(), e, Response.Status.CONFLICT);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (Exception e) {
+      log.error("Failed to revoke all admin user SSO sessions", e);
+      throw new WebApplicationException("Failed to revoke user SSO sessions", e, 500);
     }
   }
 

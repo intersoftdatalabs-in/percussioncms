@@ -811,4 +811,140 @@ class AuthReadinessResourceTest {
             .getResponse()
             .getStatus());
   }
+
+  @Test
+  void getAdminUserSsoSessionsDelegatesAndMapsStatuses() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    AdminSsoSessionSummary session =
+        new AdminSsoSessionSummary(
+            "OIDC", "corp", "0123abcdef45", 1_767_225_600_000L, 1_767_312_000_000L);
+    when(adaptor.getAdminUserSsoSessions("alice")).thenReturn(List.of(session));
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    List<AdminSsoSessionSummary> sessions = resource.getAdminUserSsoSessions("alice");
+    assertEquals(1, sessions.size());
+    assertEquals("OIDC", sessions.get(0).getProtocol());
+    assertEquals("corp", sessions.get(0).getProviderId());
+    assertEquals("0123abcdef45", sessions.get(0).getRegistrationIdHashPrefix());
+    assertEquals(1_767_225_600_000L, sessions.get(0).getCreatedAtEpochMs());
+
+    when(adaptor.getAdminUserSsoSessions("empty")).thenReturn(null);
+    assertEquals(List.of(), resource.getAdminUserSsoSessions("empty"));
+
+    doThrow(new SecurityException("Admin role required"))
+        .when(adaptor)
+        .getAdminUserSsoSessions("alice");
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> resource.getAdminUserSsoSessions("alice"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("Target user not found: ghost"))
+        .when(adaptor)
+        .getAdminUserSsoSessions("ghost");
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class, () -> resource.getAdminUserSsoSessions("ghost"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("userName is required"))
+        .when(adaptor)
+        .getAdminUserSsoSessions("");
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class, () -> resource.getAdminUserSsoSessions(""))
+            .getResponse()
+            .getStatus());
+
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> new AuthReadinessResource().getAdminUserSsoSessions("alice"))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  void revokeAllAdminUserSsoSessionsDelegatesAndMapsStatuses() {
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    MfaActionResult ok =
+        new MfaActionResult(true, "Signed out 2 active SSO sessions for user alice everywhere.");
+    when(adaptor.revokeAllAdminUserSsoSessions("alice")).thenReturn(ok);
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    assertSame(ok, resource.revokeAllAdminUserSsoSessions("alice"));
+    verify(adaptor).revokeAllAdminUserSsoSessions("alice");
+
+    doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(adaptor)
+        .revokeAllAdminUserSsoSessions("alice");
+    assertEquals(
+        428,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAllAdminUserSsoSessions("alice"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new SecurityException("Admin role required"))
+        .when(adaptor)
+        .revokeAllAdminUserSsoSessions("alice");
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAllAdminUserSsoSessions("alice"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalArgumentException("Target user not found: alice"))
+        .when(adaptor)
+        .revokeAllAdminUserSsoSessions("alice");
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAllAdminUserSsoSessions("alice"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(
+            new IllegalArgumentException(
+                "System service accounts cannot be signed out here; their service sessions are"
+                    + " not interactive SSO sessions."))
+        .when(adaptor)
+        .revokeAllAdminUserSsoSessions("alice");
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAllAdminUserSsoSessions("alice"))
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalStateException("SSO session store is unavailable"))
+        .when(adaptor)
+        .revokeAllAdminUserSsoSessions("alice");
+    assertEquals(
+        409,
+        assertThrows(
+                WebApplicationException.class,
+                () -> resource.revokeAllAdminUserSsoSessions("alice"))
+            .getResponse()
+            .getStatus());
+
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> new AuthReadinessResource().revokeAllAdminUserSsoSessions("alice"))
+            .getResponse()
+            .getStatus());
+  }
 }
