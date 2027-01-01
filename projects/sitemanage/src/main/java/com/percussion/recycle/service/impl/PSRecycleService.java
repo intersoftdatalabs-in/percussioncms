@@ -428,22 +428,26 @@ public class PSRecycleService implements IPSRecycleService {
 
       path = itemSummaryService.find(guid.toString(), FOLDER_TYPE).getFolderPaths().get(0);
 
-      // check to see if there are any remaining items in the folder.
-      // if there are, we leave the original folder.
-      // do a check here to see if any folder relationships exist under the folder path.
-      // active assembly relationships are allowed
-
-      List<PSRelationship> childRels = null;
-      boolean foundNavonType = false;
+      // Recycle every child (leaves, navons, and subfolders recursively), then
+      // recycle the folder itself (#9809). The legacy guard converted the
+      // folder only when the pre-recycle child snapshot was empty (or
+      // navon-only), so a folder that started non-empty stayed live in its
+      // parent listing even though all of its children had just been
+      // recycled. Instead, re-check from the relationship store whether any
+      // live FOLDER_CONTENT child relationship remains under this folder
+      // (active assembly relationships use a different name and are not
+      // counted). If a child could not be recycled, the folder stays live so
+      // the remaining child stays visible and the operation can be retried.
+      // Callers such as PSPathItemService already apply skipItems/in-use
+      // semantics before invoking this method, so no live child remains there
+      // unless a recycle attempt above failed.
       if (cache != null) {
         PSLocator folderLocator = new PSLocator(folderId, -1);
-        childRels = cache.getChildren(folderLocator, filter);
-        for (PSRelationship rel : childRels) {
+        for (PSRelationship rel : cache.getChildren(folderLocator, filter)) {
           IPSCmsContentSummaries summaries = PSCmsContentSummariesLocator.getObjectManager();
           PSComponentSummary summ = summaries.loadComponentSummary(rel.getDependent().getId());
           if (navService.getNavonContentTypeIds().contains(summ.getContentTypeId())) {
             recycleItem(rel.getDependent().getId());
-            foundNavonType = true;
           } else if (101 == summ.getContentTypeId()) {
             IPSGuid itemGuid = idMapper.getGuid(rel.getDependent());
             recycleFolder(itemGuid);
@@ -452,26 +456,40 @@ public class PSRecycleService implements IPSRecycleService {
           }
         }
       }
-      if ((childRels != null && childRels.isEmpty()) || (foundNavonType && childRels.size() == 1)) {
+      List<PSRelationship> remainingChildRels =
+          systemWs.loadRelationships(generateOwnerFilter(folderId, FOLDER_TYPE));
+      if (remainingChildRels != null && !remainingChildRels.isEmpty()) {
+        log.debug(
+            "Leaving folder {} live: {} live child relationship(s) remain after recycle attempt",
+            guid,
+            remainingChildRels.size());
+      } else {
         PSRelationshipFilter dependentFilter = generateDependentFilter(folderId, FOLDER_TYPE);
         List<PSRelationship> rels = systemWs.loadRelationships(dependentFilter);
         FoundTypeAndFolderIndex obj = checkForExistingRelType(rels, RECYCLED_TYPE, FOLDER_TYPE);
-        PSRelationship rel = rels.get(obj.index);
-        // create a new recycled relationship for the item when recycled
-        // only create if there is not an existing recycle relationship for the item
-        // because one may already exist if {@link PSRecycleService#updateParentRelationships}
-        // created one first when deleting a child item.
+        if (obj.index == -1) {
+          // No live FOLDER relationship left to convert: the folder is
+          // already recycled. Returning quietly keeps a repeated recycle
+          // idempotent instead of indexing rels.get(-1) (#9809).
+          log.debug("Folder {} has no live folder relationship to recycle", guid);
+        } else {
+          PSRelationship rel = rels.get(obj.index);
+          // create a new recycled relationship for the item when recycled
+          // only create if there is not an existing recycle relationship for the item
+          // because one may already exist if {@link PSRecycleService#updateParentRelationships}
+          // created one first when deleting a child item.
 
-        renameIfRequired(guid, FOLDER_TYPE, true);
-        // Convert the folder relationship to recycled type (parity with
-        // {@link #recycleItem}). Deleting the FOLDER relationship alone
-        // orphaned empty folders: they left Assets/Sites but never appeared
-        // under Recycling, so folder-recycle smoke failed after create
-        // (#2488 residual of #2423 / #2464). createRootSiteDeleteRelationship
-        // above prepares structural recycle path; this converts the leaf.
-        updateRelationshipConfigId(RECYCLED_TYPE, rel);
-        if (cache != null) {
-          updateParentFolders(guid, FOLDER_TYPE, RECYCLED_TYPE);
+          renameIfRequired(guid, FOLDER_TYPE, true);
+          // Convert the folder relationship to recycled type (parity with
+          // {@link #recycleItem}). Deleting the FOLDER relationship alone
+          // orphaned empty folders: they left Assets/Sites but never appeared
+          // under Recycling, so folder-recycle smoke failed after create
+          // (#2488 residual of #2423 / #2464). createRootSiteDeleteRelationship
+          // above prepares structural recycle path; this converts the leaf.
+          updateRelationshipConfigId(RECYCLED_TYPE, rel);
+          if (cache != null) {
+            updateParentFolders(guid, FOLDER_TYPE, RECYCLED_TYPE);
+          }
         }
       }
     } catch (PSErrorsException
