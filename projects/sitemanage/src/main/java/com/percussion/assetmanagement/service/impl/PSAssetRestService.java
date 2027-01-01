@@ -35,6 +35,8 @@ import com.percussion.assetmanagement.data.PSAssetEditorList;
 import com.percussion.assetmanagement.data.PSAssetFolderRelationship;
 import com.percussion.assetmanagement.data.PSAssetSummary;
 import com.percussion.assetmanagement.data.PSAssetWidgetRelationship;
+import com.percussion.assetmanagement.data.PSClearOrphanAssetResult;
+import com.percussion.assetmanagement.data.PSClearOrphanAssetsResult;
 import com.percussion.assetmanagement.data.PSContentEditCriteria;
 import com.percussion.assetmanagement.data.PSCreateAssetRequest;
 import com.percussion.assetmanagement.data.PSInspectedElementsData;
@@ -249,22 +251,71 @@ public class PSAssetRestService {
     return new PSNoContent("Successfully created new assets and associated them with the owner.");
   }
 
+  /**
+   * Clears orphan asset-widget relationships (#9843, parent #8960).
+   *
+   * <p>Each submitted relationship is attempted independently and reported in the returned
+   * {@link PSClearOrphanAssetsResult} (per-item success/error plus cleared/failed counts)
+   * instead of the previous silent exception swallow, where failures were only logged and
+   * callers received no feedback. Clearing deletes only the widget-asset relationship rows;
+   * the assets themselves are never deleted. Access mirrors page editing permissions: the
+   * current user must be authorized to modify the owning page ({@code
+   * isModifiableByUser(ownerId)}: edit assignee or admin in the page's current state) for the
+   * item to be cleared; otherwise the item is reported as a structured failure and no
+   * relationship is touched.</p>
+   *
+   * @param awRelAssets the orphan relationships to clear, must not be {@code null} and its
+   *     relationship list must not be {@code null} (an empty list is a successful no-op).
+   * @return structured per-item results, never {@code null}.
+   */
   @POST
   @Path("/clearOrphanAssetsWidgetRelationship")
+  @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
   @Consumes({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
-  public void deleteAssetWidgetRelationship(PSOrphanAssetsSummary awRelAssets) {
+  public PSClearOrphanAssetsResult clearOrphanAssetsWidgetRelationships(
+      PSOrphanAssetsSummary awRelAssets) {
+    if (awRelAssets == null || awRelAssets.getAssetWidgetRelationship() == null) {
+      throw new WebApplicationException(jakarta.ws.rs.core.Response.Status.BAD_REQUEST);
+    }
     List<PSAssetWidgetRelationship> awRelList = awRelAssets.getAssetWidgetRelationship();
 
+    List<PSClearOrphanAssetResult> results = new ArrayList<>();
     for (PSAssetWidgetRelationship awRel : awRelList) {
+      if (awRel == null) {
+        results.add(
+            new PSClearOrphanAssetResult(
+                null, false, "assetWidgetRelationship entry may not be null"));
+        continue;
+      }
       try {
+        if (!itemWorkflowService.isModifiableByUser(awRel.getOwnerId())) {
+          throw new PSAssetServiceException(
+              "The current user is not authorized to modify the page that owns this asset");
+        }
         assetService.clearAssetWidgetRelationship(awRel);
+        results.add(new PSClearOrphanAssetResult(awRel, true, null));
       } catch (IPSWidgetAssetRelationshipService.PSWidgetAssetRelationshipServiceException
           | PSAssetServiceException
-          | PSValidationException e) {
+          | PSValidationException
+          | IPSItemWorkflowService.PSItemWorkflowServiceException e) {
         log.error(PSExceptionUtils.getMessageForLog(e));
         log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+        results.add(
+            new PSClearOrphanAssetResult(
+                awRel, false, StringUtils.defaultIfBlank(e.getMessage(), e.getClass().getSimpleName())));
+      } catch (RuntimeException e) {
+        // Per-item isolation boundary (#9843 live-cell proof): the assignment/authz helpers
+        // behind isModifiableByUser throw unchecked exceptions (e.g. ClassCastException in
+        // PSAssignmentTypeHelper) for malformed or nonexistent owner ids. One bad item must
+        // not sink the batch — it is logged and reported as a structured per-item failure.
+        log.error(PSExceptionUtils.getMessageForLog(e));
+        log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+        results.add(
+            new PSClearOrphanAssetResult(
+                awRel, false, StringUtils.defaultIfBlank(e.getMessage(), e.getClass().getSimpleName())));
       }
     }
+    return new PSClearOrphanAssetsResult(results);
   }
 
   @POST
@@ -837,8 +888,19 @@ public class PSAssetRestService {
    * @return a {@link String} representing the path to the asset icon. May be blank.
    */
   private String getWidgetIcon(String type) throws PSDataServiceException {
-    IPSWidgetService widgetService =
-        (IPSWidgetService) getWebApplicationContext().getBean("widgetService");
+    IPSWidgetService widgetService;
+    try {
+      var context = getWebApplicationContext();
+      if (context == null) {
+        // No Spring context (e.g. unit tests): the icon is optional listing chrome,
+        // so degrade to no icon instead of failing the whole unused-assets listing.
+        return null;
+      }
+      widgetService = (IPSWidgetService) context.getBean("widgetService");
+    } catch (RuntimeException e) {
+      log.debug("Widget icon lookup unavailable for type {}: {}", type, e.getMessage());
+      return null;
+    }
 
     List<PSWidgetSummary> widgetList = widgetService.findAll();
     if (widgetList == null) {

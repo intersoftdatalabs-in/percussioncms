@@ -364,6 +364,37 @@ server, an override save is refused while Content edits are unsaved —
 save or discard the field edits first; after a successful override save
 the host refreshes the check-out state so the workflow bar stays honest.
 
+### Unused / orphan assets
+
+Removing a widget from a page, or switching the page to a different
+template, can leave behind widget–asset relationships that no longer
+belong to anything on the page. These leftovers are reported as the
+page's **Unused / orphan assets**: at the bottom of the **Page regions**
+panel in Layout mode, open the **Unused / orphan assets** section to see
+the count badge and the list for the page you are editing (the list loads
+when you first open the section; **Refresh** reloads it). Each row shows
+the asset's icon, title, content-type label, and folder — the same tray
+the classic editor showed.
+
+To clean up, select one or more assets and choose **Clear orphan
+relationships**, then confirm. Clearing is confirmation-gated and reports
+the result per asset: how many relationships were cleared and, for any
+that could not be cleared, the server's reason — cleared assets disappear
+from the list and failed ones stay listed so you can retry or investigate.
+Two things clearing does **not** do:
+
+- It never deletes the asset itself. Only the orphaned relationship is
+  removed; the asset remains in the asset library and can be re-placed on
+  any page.
+- It does not change your unsaved Layout edits. The list reflects the
+  saved page, so save or discard pending layout overrides first if you
+  have just removed widgets.
+
+Clearing follows the same page-editing permissions as editing the page
+itself: you must be authorized to modify the page in its current state
+(for example, its check-out assignee or an administrator), and attempted
+clears by other users are reported as failures rather than applied.
+
 ### Responsive preview viewport
 
 Directly above the assembled preview, the **Preview viewport** switcher

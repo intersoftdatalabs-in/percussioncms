@@ -410,6 +410,20 @@ export const PATHS = {
   get ASSET_TYPES() {
     return `${SERVICES_ROOT}/assetmanagement/asset/assetTypes`;
   },
+  /**
+   * Unused/orphan assets for a page (`GET …/asset/unusedAssets/{pageId}`, #9843).
+   * Append `/{pageId}`.
+   */
+  get ASSET_UNUSED() {
+    return `${SERVICES_ROOT}/assetmanagement/asset/unusedAssets`;
+  },
+  /**
+   * Clear orphan asset-widget relationships
+   * (`POST …/asset/clearOrphanAssetsWidgetRelationship`, #9843).
+   */
+  get ASSET_CLEAR_ORPHAN_RELATIONSHIPS() {
+    return `${SERVICES_ROOT}/assetmanagement/asset/clearOrphanAssetsWidgetRelationship`;
+  },
   get WIDGET_BUILDER() {
     return `${SERVICES_ROOT}/widgetmanagement/widgetbuilder`;
   },

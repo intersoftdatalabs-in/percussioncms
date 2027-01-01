@@ -20,12 +20,15 @@ import static com.percussion.design.objectstore.PSRelationshipConfig.TYPE_FOLDER
 import static com.percussion.design.objectstore.PSRelationshipConfig.TYPE_RECYCLED_CONTENT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -43,15 +46,20 @@ import com.percussion.assetmanagement.data.PSAssetSummary;
 import com.percussion.assetmanagement.data.PSAssetWidgetRelationship;
 import com.percussion.assetmanagement.data.PSContentEditCriteria;
 import com.percussion.assetmanagement.data.PSInspectedElementsData;
+import com.percussion.assetmanagement.data.PSClearOrphanAssetsResult;
 import com.percussion.assetmanagement.data.PSOrphanAssetsSummary;
+import com.percussion.assetmanagement.data.PSOrphanedAssetSummary;
 import com.percussion.assetmanagement.forms.service.IPSFormDataService;
 import com.percussion.assetmanagement.service.IPSAssetService;
 import com.percussion.assetmanagement.service.IPSAssetService.PSAssetServiceException;
 import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
 import com.percussion.assetmanagement.service.impl.PSAssetRestService;
+import com.percussion.assetmanagement.service.impl.PSPreviewPageUtils;
 import com.percussion.cms.objectstore.server.PSItemDefManager;
 import com.percussion.itemmanagement.service.IPSItemWorkflowService;
 import com.percussion.itemmanagement.service.IPSWorkflowHelper;
+import com.percussion.pagemanagement.data.PSPage;
+import com.percussion.pagemanagement.data.PSTemplate;
 import com.percussion.pagemanagement.data.PSWidgetContentType;
 import com.percussion.pagemanagement.data.PSWidgetContentTypeList;
 import com.percussion.pagemanagement.service.IPSPageService;
@@ -65,8 +73,10 @@ import com.percussion.share.service.exception.PSValidationException;
 import com.percussion.share.validation.PSValidationErrors;
 import com.percussion.webservices.content.IPSContentWs;
 import jakarta.ws.rs.WebApplicationException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import org.mockito.MockedStatic;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -184,18 +194,211 @@ class PSAssetRestServiceTest {
     verify(assetService).updateInspectedElements(data);
   }
 
+  private PSAssetWidgetRelationship orphanRel(String ownerId, String assetId, long widgetId, int relationshipId) {
+    var rel = new PSAssetWidgetRelationship();
+    rel.setOwnerId(ownerId);
+    rel.setAssetId(assetId);
+    rel.setWidgetName("percImageAsset");
+    rel.setWidgetId(widgetId);
+    rel.setRelationshipId(relationshipId);
+    return rel;
+  }
+
   @Test
-  void deleteOrphanAssetRelationshipsClearsEachAndContinuesAfterFailure() throws Exception {
-    var rel1 = new PSAssetWidgetRelationship();
-    var rel2 = new PSAssetWidgetRelationship();
+  void clearOrphanRelationshipsReportsPerItemSuccessAndFailure() throws Exception {
+    var rel1 = orphanRel("page-1", "a1", 7L, 11);
+    var rel2 = orphanRel("page-2", "a2", 8L, 12);
     var summary = new PSOrphanAssetsSummary();
     summary.setAssetWidgetRelationship(List.of(rel1, rel2));
-    doThrow(new PSAssetServiceException("failed")).when(assetService).clearAssetWidgetRelationship(rel1);
+    when(itemWorkflowService.isModifiableByUser("page-1")).thenReturn(true);
+    when(itemWorkflowService.isModifiableByUser("page-2")).thenReturn(true);
+    doThrow(new PSAssetServiceException("clear failed"))
+        .when(assetService)
+        .clearAssetWidgetRelationship(rel1);
 
-    restService.deleteAssetWidgetRelationship(summary);
+    PSClearOrphanAssetsResult result = restService.clearOrphanAssetsWidgetRelationships(summary);
 
+    // Both items are attempted: a failure on one never silently skips or sinks the others.
     verify(assetService).clearAssetWidgetRelationship(rel1);
     verify(assetService).clearAssetWidgetRelationship(rel2);
+    assertEquals(1, result.getClearedCount());
+    assertEquals(1, result.getFailedCount());
+    assertEquals(2, result.getResults().size());
+    var failed = result.getResults().get(0);
+    assertEquals(false, failed.isSuccess());
+    assertTrue(failed.getError().contains("clear failed"));
+    assertEquals("a1", failed.getAssetId());
+    assertEquals("page-1", failed.getOwnerId());
+    assertEquals(7L, failed.getWidgetId());
+    assertEquals(11, failed.getRelationshipId());
+    var cleared = result.getResults().get(1);
+    assertEquals(true, cleared.isSuccess());
+    assertNull(cleared.getError());
+    assertEquals("a2", cleared.getAssetId());
+  }
+
+  @Test
+  void clearOrphanRelationshipsRejectsOwnerTheUserCannotModify() throws Exception {
+    var rel = orphanRel("page-1", "a1", 7L, 11);
+    var summary = new PSOrphanAssetsSummary();
+    summary.setAssetWidgetRelationship(List.of(rel));
+    when(itemWorkflowService.isModifiableByUser("page-1")).thenReturn(false);
+
+    PSClearOrphanAssetsResult result = restService.clearOrphanAssetsWidgetRelationships(summary);
+
+    assertEquals(0, result.getClearedCount());
+    assertEquals(1, result.getFailedCount());
+    assertEquals(false, result.getResults().get(0).isSuccess());
+    assertTrue(result.getResults().get(0).getError().contains("not authorized"));
+    // Page-editing permission gate: nothing is touched for an unauthorized owner.
+    verify(assetService, never()).clearAssetWidgetRelationship(any());
+  }
+
+  @Test
+  void clearOrphanRelationshipsIsolatesUncheckedAuthzFailurePerItem() throws Exception {
+    // Live-cell proof (#9843): isModifiableByUser throws an unchecked ClassCastException
+    // for a nonexistent owner id (PSAssignmentTypeHelper). The bad item is reported as a
+    // structured failure and the remaining item still clears — the batch never 500s.
+    var rel1 = orphanRel("missing-page", "a1", 7L, 11);
+    var rel2 = orphanRel("page-2", "a2", 8L, 12);
+    var summary = new PSOrphanAssetsSummary();
+    summary.setAssetWidgetRelationship(List.of(rel1, rel2));
+    when(itemWorkflowService.isModifiableByUser("missing-page"))
+        .thenThrow(new ClassCastException("PSGuid cannot be cast to PSLegacyGuid"));
+    when(itemWorkflowService.isModifiableByUser("page-2")).thenReturn(true);
+
+    PSClearOrphanAssetsResult result = restService.clearOrphanAssetsWidgetRelationships(summary);
+
+    assertEquals(1, result.getClearedCount());
+    assertEquals(1, result.getFailedCount());
+    assertTrue(result.getResults().get(0).getError().contains("PSLegacyGuid"));
+    assertEquals(true, result.getResults().get(1).isSuccess());
+    verify(assetService, never()).clearAssetWidgetRelationship(rel1);
+    verify(assetService).clearAssetWidgetRelationship(rel2);
+  }
+
+  @Test
+  void clearOrphanRelationshipsRejectsNullSummaryAndNullList() {
+    WebApplicationException nullSummary =
+        assertThrows(
+            WebApplicationException.class, () -> restService.clearOrphanAssetsWidgetRelationships(null));
+    assertEquals(400, nullSummary.getResponse().getStatus());
+
+    var summary = new PSOrphanAssetsSummary();
+    summary.setAssetWidgetRelationship(null);
+    WebApplicationException nullList =
+        assertThrows(
+            WebApplicationException.class,
+            () -> restService.clearOrphanAssetsWidgetRelationships(summary));
+    assertEquals(400, nullList.getResponse().getStatus());
+    verifyNoInteractions(assetService, itemWorkflowService);
+  }
+
+  @Test
+  void clearOrphanRelationshipsEmptyListIsSuccessfulNoOp() {
+    var summary = new PSOrphanAssetsSummary();
+    summary.setAssetWidgetRelationship(List.of());
+
+    PSClearOrphanAssetsResult result = restService.clearOrphanAssetsWidgetRelationships(summary);
+
+    assertEquals(0, result.getClearedCount());
+    assertEquals(0, result.getFailedCount());
+    assertTrue(result.getResults().isEmpty());
+    verifyNoInteractions(assetService, itemWorkflowService);
+  }
+
+  @Test
+  void clearOrphanRelationshipsReportsNullEntryAndContinues() throws Exception {
+    var rel = orphanRel("page-1", "a1", 7L, 11);
+    var summary = new PSOrphanAssetsSummary();
+    summary.setAssetWidgetRelationship(Arrays.asList(null, rel));
+    when(itemWorkflowService.isModifiableByUser("page-1")).thenReturn(true);
+
+    PSClearOrphanAssetsResult result = restService.clearOrphanAssetsWidgetRelationships(summary);
+
+    assertEquals(1, result.getClearedCount());
+    assertEquals(1, result.getFailedCount());
+    assertEquals(false, result.getResults().get(0).isSuccess());
+    assertTrue(result.getResults().get(0).getError() != null);
+    assertEquals(true, result.getResults().get(1).isSuccess());
+    assertEquals(11, result.getResults().get(1).getRelationshipId());
+  }
+
+  @Test
+  void getUnusedAssetsReturnsSummariesForOrphanedAssets() throws Exception {
+    var page = new PSPage();
+    page.setTemplateId("tpl-1");
+    var template = new PSTemplate();
+    when(pageService.load("page-1")).thenReturn(page);
+    when(templateService.load("tpl-1")).thenReturn(template);
+
+    var asset = new PSAsset();
+    asset.setId("a1");
+    asset.setName("Hero");
+    asset.setType("percImageAsset");
+    when(assetService.load("a1", true)).thenReturn(asset);
+    // Unknown content type falls back to the raw type as the label (existing contract).
+    when(itemDefManager.getItemDef("percImageAsset", -1))
+        .thenThrow(
+            new com.percussion.cms.objectstore.PSInvalidContentTypeException("percImageAsset"));
+
+    try (MockedStatic<PSPreviewPageUtils> mocked = mockStatic(PSPreviewPageUtils.class)) {
+      mocked
+          .when(() -> PSPreviewPageUtils.getOrphanedAssetsSummaries(page, template))
+          .thenReturn(Set.of(new PSOrphanedAssetSummary("a1", "slot-9", "MyWidget", 55)));
+
+      var result = restService.getUnusedAssets("page-1");
+
+      assertEquals(1, result.size());
+      var unused = result.get(0);
+      assertEquals("a1", unused.getId());
+      // A named widget lends its name as the tray title (existing convention).
+      assertEquals("MyWidget", unused.getTitle());
+      assertEquals("slot-9", unused.getWidgetId());
+      assertEquals(55, unused.getRelationshipId());
+      assertEquals("percImageAsset", unused.getLabel());
+    }
+  }
+
+  @Test
+  void getUnusedAssetsSkipsAssetsWhoseSummaryCannotLoad() throws Exception {
+    var page = new PSPage();
+    page.setTemplateId("tpl-1");
+    var template = new PSTemplate();
+    when(pageService.load("page-1")).thenReturn(page);
+    when(templateService.load("tpl-1")).thenReturn(template);
+
+    var asset = new PSAsset();
+    asset.setId("a2");
+    asset.setName("Gone");
+    asset.setType("percImageAsset");
+    when(assetService.load("a1", true)).thenThrow(new PSAssetServiceException("gone"));
+    when(assetService.load("a2", true)).thenReturn(asset);
+    when(itemDefManager.getItemDef("percImageAsset", -1))
+        .thenThrow(
+            new com.percussion.cms.objectstore.PSInvalidContentTypeException("percImageAsset"));
+
+    try (MockedStatic<PSPreviewPageUtils> mocked = mockStatic(PSPreviewPageUtils.class)) {
+      mocked
+          .when(() -> PSPreviewPageUtils.getOrphanedAssetsSummaries(page, template))
+          .thenReturn(
+              Set.of(
+                  new PSOrphanedAssetSummary("a1", "slot-1", "GoneWidget", 51),
+                  new PSOrphanedAssetSummary("a2", "slot-2", "KeptWidget", 52)));
+
+      var result = restService.getUnusedAssets("page-1");
+
+      // The unloadable asset is skipped (logged server-side); the rest of the listing survives.
+      assertEquals(1, result.size());
+      assertEquals("a2", result.get(0).getId());
+      assertEquals("KeptWidget", result.get(0).getTitle());
+    }
+  }
+
+  @Test
+  void getUnusedAssetsRejectsBlankPageId() {
+    assertThrows(WebApplicationException.class, () -> restService.getUnusedAssets(" "));
+    verifyNoInteractions(pageService, templateService);
   }
 
   @Test

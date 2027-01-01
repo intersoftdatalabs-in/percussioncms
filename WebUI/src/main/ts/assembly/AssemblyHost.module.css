@@ -846,3 +846,20 @@ textarea.metadataInput {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Unused / orphan assets inspector (#9843): tray rows inside the Layout panel. */
+.orphanAssetIcon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.orphanAssetTitle {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.orphanAssetMeta {
+  color: #94a3b8;
+  overflow-wrap: anywhere;
+}
