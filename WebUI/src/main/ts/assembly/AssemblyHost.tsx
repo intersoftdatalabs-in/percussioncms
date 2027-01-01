@@ -11654,6 +11654,10 @@ export function AssemblyHost({
         onResolveWidgetAssetBinary={resolveWidgetAssetBinary}
         onUploadWidgetAssetBinary={uploadWidgetAssetBinary}
         onWidgetAssetBinaryUploaded={handleWidgetAssetBinaryUploaded}
+        orphanPageId={
+          pageOverrideContext?.page.id?.trim() ||
+          (contentId != null ? String(contentId) : undefined)
+        }
       />
       ) : null}
       </div>

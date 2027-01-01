@@ -422,4 +422,34 @@ export const ASSEMBLY_MSG = {
   CREATE_FROM_PAGE_DONE:
     "perc.ui.assembly@Template {0} created from this page. This page now uses the new template.",
   CREATE_FROM_PAGE_OPEN_TEMPLATE: "perc.ui.assembly@Open template in Design",
+  /**
+   * Unused / orphan assets inspector (#9843, parent #8960): the Layout-mode
+   * drawer section listing orphaned asset-widget relationships for this page
+   * ({@code GET /asset/unusedAssets/{pageId}}) with a confirmation-gated
+   * clear ({@code POST /asset/clearOrphanAssetsWidgetRelationship}) that
+   * reports structured per-item outcomes. The Refresh button and Cancel
+   * button reuse the cataloged workflow/slot keys, so this slice adds only
+   * the strings below. Full 21-locale segments ship in CmsUi.tmx.
+   */
+  ORPHAN_ASSETS_TITLE: "perc.ui.assembly@Unused / orphan assets",
+  ORPHAN_ASSETS_NOTE:
+    "perc.ui.assembly@Removing widgets or switching page templates can leave asset relationships behind. Clearing removes only the relationship; the asset itself is kept.",
+  ORPHAN_ASSETS_EMPTY: "perc.ui.assembly@No unused assets found for this page.",
+  ORPHAN_ASSETS_LOADING: "perc.ui.assembly@Loading unused assets…",
+  ORPHAN_ASSETS_LOAD_FAILED:
+    "perc.ui.assembly@Could not load the unused assets for this page.",
+  ORPHAN_ASSETS_SELECT_LABEL:
+    "perc.ui.assembly@Select {0} to clear its orphan relationship",
+  ORPHAN_ASSETS_CLEAR: "perc.ui.assembly@Clear orphan relationships",
+  ORPHAN_ASSETS_CLEAR_CONFIRM_PROMPT:
+    "perc.ui.assembly@Clear the orphan relationships for {0} selected asset(s)? The assets themselves are not deleted.",
+  ORPHAN_ASSETS_CLEAR_CONFIRM: "perc.ui.assembly@Clear relationships",
+  ORPHAN_ASSETS_CLEARED:
+    "perc.ui.assembly@Cleared {0} orphan asset relationship(s).",
+  ORPHAN_ASSETS_CLEAR_FAILED_COUNT:
+    "perc.ui.assembly@{0} orphan asset relationship(s) could not be cleared.",
+  ORPHAN_ASSETS_CLEAR_FAILED:
+    "perc.ui.assembly@Could not clear the orphan relationships.",
+  ORPHAN_ASSETS_SKIPPED:
+    "perc.ui.assembly@{0} could not be cleared because its widget could not be identified.",
 };

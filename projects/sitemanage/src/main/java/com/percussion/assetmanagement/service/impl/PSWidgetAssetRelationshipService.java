@@ -374,6 +374,38 @@ public class PSWidgetAssetRelationshipService implements IPSWidgetAssetRelations
   /**
    * {@inheritDoc}
    *
+   * <p>Deletes relationship rows only — deliberately does not call {@code
+   * deleteAssetRelationship} (which would purge an unowned local asset via {@code
+   * assetDao.remove}); the orphan cleanup contract preserves the asset (#9843).</p>
+   */
+  @Override
+  public int clearOrphanAssetFromWidget(String ownerId, String assetId, String widgetId)
+      throws PSWidgetAssetRelationshipServiceException {
+    notEmpty(ownerId, "ownerId");
+    notEmpty(assetId, "assetId");
+    notEmpty(widgetId, "widgetId");
+
+    try {
+      int cleared = 0;
+      // Relationship only — do not call deleteAssetRelationship (would try to purge the asset).
+      for (PSRelationship rel : getLocalAssetRelationships(ownerId, widgetId, assetId)) {
+        deleteRelationship(rel);
+        cleared++;
+      }
+      for (PSRelationship rel : getSharedAssetRelationships(ownerId, widgetId, assetId)) {
+        deleteRelationship(rel);
+        cleared++;
+      }
+      return cleared;
+    } catch (Exception e) {
+      throw new PSWidgetAssetRelationshipServiceException(
+          "Failed to delete orphan asset-widget relationship", e);
+    }
+  }
+
+  /**
+   * {@inheritDoc}
+   *
    * <p>Deletes relationship rows only (shared non-inline ActiveAssembly + local content). Does not
    * cascade-delete the asset; that is intentional for the recycle lifecycle.
    */

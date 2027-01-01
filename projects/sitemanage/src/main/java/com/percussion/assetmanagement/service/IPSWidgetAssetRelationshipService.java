@@ -98,6 +98,24 @@ public interface IPSWidgetAssetRelationshipService {
       throws PSWidgetAssetRelationshipServiceException;
 
   /**
+   * Clears the orphan asset-widget relationships scoped to one owner/widget/asset without
+   * deleting the asset itself (#9843, parent #8960).
+   *
+   * <p>Unlike {@link #clearAssetFromWidget}, which also deletes the asset when it has no
+   * remaining relationship owners, this deletes only the relationship rows: the asset stays
+   * in the library and can be re-placed. Used by the orphan-assets cleanup endpoint, whose
+   * contract is relationship cleanup, not asset deletion.</p>
+   *
+   * @param ownerId never blank.
+   * @param assetId never blank.
+   * @param widgetId never blank.
+   * @return number of relationships deleted.
+   * @throws PSWidgetAssetRelationshipServiceException if relationships cannot be loaded or deleted.
+   */
+  int clearOrphanAssetFromWidget(String ownerId, String assetId, String widgetId)
+      throws PSWidgetAssetRelationshipServiceException;
+
+  /**
    * Clears all page/template asset-widget relationships where the given asset is the dependent.
    *
    * <p>Used when recycling a shared (or local) asset so owners do not remain bound to a recycled

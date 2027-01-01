@@ -66,6 +66,7 @@ import {
   type PageWidgetInspectorIssueCode,
   type PageWidgetPropertyListName,
 } from "./pageLayoutOverrides";
+import { UnusedAssetsInspector } from "./UnusedAssetsInspector";
 import { WidgetAssetBinaryControl } from "./WidgetAssetBinaryControl";
 import {
   widgetAssetTypeOf,
@@ -242,6 +243,14 @@ export interface PageRegionOverridesPanelProps {
     file: File,
   ) => Promise<unknown>;
   onWidgetAssetBinaryUploaded?: () => void;
+  /**
+   * Page id for the unused/orphan assets inspector (#9843, parent #8960).
+   * Optional so panel-only callers/tests render no inspector; AssemblyHost
+   * passes the current page id (override payload GUID, else content id) so
+   * authors can inspect and clear orphan asset-widget relationships left
+   * behind by widget removal or page-template switches.
+   */
+  orphanPageId?: string;
 }
 
 /** Inspector validation codes → TMX keys (#9488 codex round). */
@@ -334,6 +343,7 @@ export function PageRegionOverridesPanel({
   onResolveWidgetAssetBinary,
   onUploadWidgetAssetBinary,
   onWidgetAssetBinaryUploaded,
+  orphanPageId,
 }: PageRegionOverridesPanelProps): React.ReactElement {
   const [addSelection, setAddSelection] = useState<Record<string, string>>({});
   const [promoteKey, setPromoteKey] = useState<string | null>(null);
@@ -1745,6 +1755,11 @@ export function PageRegionOverridesPanel({
           </div>
         </>
       )}
+      {orphanPageId ? (
+        // Keyed by page: switching pages remounts the inspector so no pending
+        // load/clear from the previous page can land in the new page's list (#9843).
+        <UnusedAssetsInspector key={orphanPageId} pageId={orphanPageId} />
+      ) : null}
     </section>
   );
 }
