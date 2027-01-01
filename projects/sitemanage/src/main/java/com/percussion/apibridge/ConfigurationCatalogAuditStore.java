@@ -195,8 +195,8 @@ final class ConfigurationCatalogAuditStore {
       throw new IllegalStateException(
           "Unable to persist configuration audit history: " + e.getMessage(), e);
     }
+    enforceArchiveBound(file, pruned, policy);
     if (!pruned.isEmpty()) {
-      rotatePruned(file, pruned, policy);
       recordPrunedCount(file, pruned.size());
     }
   }
@@ -307,20 +307,30 @@ final class ConfigurationCatalogAuditStore {
   }
 
   /**
-   * Append pruned records to the bounded rotated archive (#9839), keeping only its newest {@code
-   * rotatedMaxEntries} lines. Best-effort: failures are logged loudly but never fail the audited
-   * change — the main file write already succeeded and the pruned count is still recorded.
+   * Append pruned records to the bounded rotated archive and enforce its bound (#9839), keeping
+   * only the newest {@code rotatedMaxEntries} lines. Enforcement runs on every append —
+   * independently of whether this append pruned anything — so lowering the archive limit takes
+   * effect on the next append instead of lingering until the main file prunes again (review).
+   * Best-effort: failures are logged loudly but never fail the audited change — the main file
+   * write already succeeded and the pruned count is still recorded.
    */
-  private void rotatePruned(Path file, List<ConfigurationCatalogAuditEntry> pruned,
+  private void enforceArchiveBound(Path file, List<ConfigurationCatalogAuditEntry> pruned,
       RetentionPolicy policy) {
-    if (policy.rotatedMaxEntries() <= 0) {
+    Path rotated = rotatedFile(file);
+    boolean archiveExists = Files.isRegularFile(rotated);
+    if (policy.rotatedMaxEntries() <= 0 && !archiveExists) {
+      return;
+    }
+    if (pruned.isEmpty() && !archiveExists) {
       return;
     }
     try {
-      Path rotated = rotatedFile(file);
       List<ConfigurationCatalogAuditEntry> archived = readEntries(rotated);
       archived.addAll(pruned);
       int excess = archived.size() - policy.rotatedMaxEntries();
+      if (excess <= 0 && pruned.isEmpty()) {
+        return;
+      }
       if (excess > 0) {
         archived = new ArrayList<>(archived.subList(excess, archived.size()));
       }
@@ -332,7 +342,7 @@ final class ConfigurationCatalogAuditStore {
           rotated, text.toString().getBytes(StandardCharsets.UTF_8), null);
     } catch (IOException | RuntimeException e) {
       log.warn(
-          "Failed to rotate {} pruned configuration audit entries to archive: {}",
+          "Failed to maintain configuration audit rotated archive ({} newly pruned): {}",
           pruned.size(),
           e.getMessage());
     }

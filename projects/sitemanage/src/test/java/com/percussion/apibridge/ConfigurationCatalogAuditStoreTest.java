@@ -327,6 +327,38 @@ class ConfigurationCatalogAuditStoreTest {
   }
 
   @Test
+  void archiveBoundEnforcedEvenWhenAppendPrunesNothing() throws Exception {
+    // Regression (#9839 review): lowering rotatedMaxEntries must trim a pre-existing oversized
+    // archive on the next append even when that append prunes nothing from the main file.
+    Path file = tempDir.resolve("audit.jsonl");
+    Files.writeString(
+        ConfigurationCatalogAuditStore.rotatedFile(file),
+        String.join(
+            "\n",
+            "{\"key\":\"archived1\",\"action\":\"UPDATE\",\"actor\":\"adminUser\","
+                + "\"timestamp\":\"2026-01-01T00:00:00Z\",\"sourceFile\":\"server.properties\"}",
+            "{\"key\":\"archived2\",\"action\":\"UPDATE\",\"actor\":\"adminUser\","
+                + "\"timestamp\":\"2026-01-02T00:00:00Z\",\"sourceFile\":\"server.properties\"}",
+            "{\"key\":\"archived3\",\"action\":\"UPDATE\",\"actor\":\"adminUser\","
+                + "\"timestamp\":\"2026-01-03T00:00:00Z\",\"sourceFile\":\"server.properties\"}",
+            ""),
+        StandardCharsets.UTF_8);
+    ConfigurationCatalogAuditStore store =
+        storeWithPolicy(file, 100, 0, 1, Instant.parse("2026-02-10T00:00:00Z"));
+
+    store.append(entry("freshKey", "2026-02-10T00:00:00Z"));
+
+    String archived =
+        Files.readString(
+            ConfigurationCatalogAuditStore.rotatedFile(file), StandardCharsets.UTF_8);
+    assertTrue(archived.contains("\"key\":\"archived3\""), "newest archived record must survive");
+    assertFalse(archived.contains("archived1"), "oversized archive must trim oldest first");
+    assertFalse(archived.contains("archived2"), "oversized archive must trim oldest first");
+    assertEquals(1, store.stats().rotatedCount());
+    assertEquals(1, store.stats().retainedCount());
+  }
+
+  @Test
   void zeroRotatedBoundCountsPrunedWithoutArchiving() {
     Path file = tempDir.resolve("audit.jsonl");
     ConfigurationCatalogAuditStore store =
