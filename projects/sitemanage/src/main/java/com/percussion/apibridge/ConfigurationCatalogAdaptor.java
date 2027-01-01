@@ -161,6 +161,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   static final String ACTION_RESET = "RESET";
   static final String ACTION_CLEAR = "CLEAR";
 
+  /** Explicit secret removal audit action (#9797); distinct from the pending-restart {@code CLEAR}. */
+  static final String ACTION_CLEAR_SECRET = "CLEAR_SECRET";
+
   /** Audit page defaults (#9190): server clamps pagination like the system audit log peer. */
   static final int AUDIT_DEFAULT_LIMIT = 50;
 
@@ -664,7 +667,10 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     // boot-stale auto-clear) instead of a load per row.
     Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> pending =
         effectivePendingRestarts();
-    entries.forEach(entry -> enrich(entry, pending));
+    // One audit snapshot for the whole list (#9797): the newest value-changing record per key
+    // stamps lastModifiedAt/lastModifiedBy even on entries that are not pending restart.
+    Map<String, ConfigurationCatalogAuditEntry> lastModifiedByKey = latestValueChangeByKey();
+    entries.forEach(entry -> enrich(entry, pending, lastModifiedByKey));
     return entries;
   }
 
@@ -1769,11 +1775,14 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         || ACTION_IMPORT.equals(normalized)
         || ACTION_ROLLBACK.equals(normalized)
         || ACTION_RESET.equals(normalized)
-        || ACTION_CLEAR.equals(normalized)) {
+        || ACTION_CLEAR.equals(normalized)
+        || ACTION_CLEAR_SECRET.equals(normalized)) {
       return normalized;
     }
     throw new IllegalArgumentException(
-        "Invalid action '" + trimmed + "': expected UPDATE, IMPORT, ROLLBACK, RESET, or CLEAR");
+        "Invalid action '"
+            + trimmed
+            + "': expected UPDATE, IMPORT, ROLLBACK, RESET, CLEAR, or CLEAR_SECRET");
   }
 
   /**
@@ -2348,6 +2357,96 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
             definition.restartRequired(),
             backup != null ? backup.getFileName().toString() : null));
     return enrich(ConfigurationCatalog.toEntry(definition, resetValue));
+  }
+
+  /**
+   * Explicit secret clear (#9797): the only path that removes a stored secret. Blank/masked typed
+   * writes keep the stored secret by design (see {@link #updateValueLocked}); clearing is a
+   * deliberate, Admin-only, separately-confirmed action. Restricted to secret entries whose
+   * validation rules accept an empty (unset) value — a non-secret key or a non-nullable secret is
+   * an {@link IllegalArgumentException} (400) with nothing written, and a read-only key is 405.
+   * The prior file is backed up first (undo via rollback), the key is removed from the backing
+   * file (never written as a blank literal secret), the live value is refreshed, restart-required
+   * keys are marked pending-restart, and the removal is audit-logged as {@code CLEAR_SECRET} with
+   * secret-masked old/new values ({@code ********} → {@code <unset>}). Clearing an unconfigured
+   * secret is an idempotent no-op: no write, no backup, no audit row.
+   */
+  @Override
+  public ConfigurationCatalogEntry clearSecret(String key) {
+    requireWriteAccess();
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    ConfigurationCatalog.Definition definition =
+        ConfigurationCatalog.findByKey(combinedDefinitions(discovery), key);
+    if (definition == null) {
+      return null;
+    }
+    // Read-only domains (#9122): reject with 405 before the backing file is touched (#9797).
+    if (definition.readOnly()) {
+      throw readOnlyRejection(definition);
+    }
+    Path target = targetPathFor(definition);
+    return withFileWriteLocks(
+        List.of(target), () -> clearSecretLocked(key, definition, discovery));
+  }
+
+  private ConfigurationCatalogEntry clearSecretLocked(
+      String key,
+      ConfigurationCatalog.Definition definition,
+      ReadOnlyConfigDomains.Discovery discovery) {
+    boolean secret = ConfigurationCatalog.isSecret(definition);
+    if (!secret) {
+      throw new IllegalArgumentException(
+          "Configuration key '" + key + "' is not a secret entry and cannot be cleared as one");
+    }
+    // Nullable check (#9797): only secrets whose server validation accepts an empty (unset)
+    // value may be cleared — removing a required credential would strand the consuming
+    // feature with no way to know it is broken. Mirrors the allowEmpty wire metadata (#9397).
+    if (!Boolean.TRUE.equals(ConfigurationCatalog.constraintsFor(definition).allowEmpty())) {
+      throw new IllegalArgumentException(
+          "Configuration key '"
+              + key
+              + "' is a required secret (empty values are not allowed) and cannot be cleared;"
+              + " rotate it to a new value instead");
+    }
+    Map<String, String> xmlValues = configXmlLookup.get();
+    String oldRaw = rawValueLocked(definition, xmlValues, discovery.rawValues());
+    if (StringUtils.isBlank(oldRaw)) {
+      // Nothing configured: idempotent no-op (no write, backup, or audit row to explain).
+      return enrich(ConfigurationCatalog.toEntry(definition, oldRaw));
+    }
+    // Cross-key pair guards run against the cleared (unset) value exactly as on a typed write.
+    ConfigurationCatalog.validateCacheStoragePair(key, null, xmlValues);
+    ConfigurationCatalog.validateCorsCredentialsPair(key, null, currentCorsValues());
+
+    Path target = targetPathFor(definition);
+    Path backup;
+    try {
+      backup = persistValue(definition, target, null);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IOException e) {
+      log.error("Failed to clear configuration secret {}: {}", key, e.getMessage());
+      throw new WebApplicationException(
+          "Failed to clear configuration secret: " + e.getMessage(),
+          e,
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+    applyLiveValue(key, null);
+    if (definition.restartRequired()) {
+      markPendingRestart(key);
+    }
+    audit(
+        new ConfigurationChangeAudit(
+            actor(),
+            key,
+            definition.sourceFile(),
+            ACTION_CLEAR_SECRET,
+            maskedForAudit(oldRaw, true),
+            maskedForAudit(null, true),
+            Instant.now(clock).toString(),
+            definition.restartRequired(),
+            backup != null ? backup.getFileName().toString() : null));
+    return enrich(ConfigurationCatalog.toEntry(definition, null));
   }
 
   /**
@@ -3039,7 +3138,49 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   private ConfigurationCatalogEntry enrich(ConfigurationCatalogEntry entry) {
-    return enrich(entry, effectivePendingRestarts());
+    return enrich(entry, effectivePendingRestarts(), latestValueChangeByKey());
+  }
+
+  /**
+   * Newest value-changing audit record per key (#9797), from one {@link
+   * ConfigurationCatalogAuditStore#readAll()} snapshot in append order (later rows win). Only
+   * actions that actually change a configured value count (UPDATE / IMPORT / ROLLBACK / RESET /
+   * CLEAR_SECRET); the metadata-only pending-restart {@code CLEAR} never bumps last-modified. An
+   * unreadable store (or an unresolvable audit path in embedded/test contexts) degrades to an
+   * empty map — the catalog list must never fail because its change-history sidecar cannot be
+   * read; the entries simply carry no last-modified metadata.
+   */
+  private Map<String, ConfigurationCatalogAuditEntry> latestValueChangeByKey() {
+    Map<String, ConfigurationCatalogAuditEntry> latest = new HashMap<>();
+    List<ConfigurationCatalogAuditEntry> stored;
+    try {
+      stored = auditStore.readAll();
+    } catch (RuntimeException e) {
+      log.warn(
+          "Configuration audit history unreadable; entries will omit last-modified metadata: {}",
+          e.getMessage());
+      return latest;
+    }
+    if (stored == null) {
+      return latest;
+    }
+    for (ConfigurationCatalogAuditEntry record : stored) {
+      if (record == null
+          || StringUtils.isBlank(record.getKey())
+          || !isValueChangingAuditAction(record.getAction())) {
+        continue;
+      }
+      latest.put(record.getKey(), record);
+    }
+    return latest;
+  }
+
+  private static boolean isValueChangingAuditAction(String action) {
+    return ACTION_UPDATE.equals(action)
+        || ACTION_IMPORT.equals(action)
+        || ACTION_ROLLBACK.equals(action)
+        || ACTION_RESET.equals(action)
+        || ACTION_CLEAR_SECRET.equals(action);
   }
 
   /**
@@ -3051,6 +3192,13 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   private ConfigurationCatalogEntry enrich(
       ConfigurationCatalogEntry entry,
       Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> pending) {
+    return enrich(entry, pending, null);
+  }
+
+  private ConfigurationCatalogEntry enrich(
+      ConfigurationCatalogEntry entry,
+      Map<String, ConfigurationCatalogPendingRestartStore.PendingRestart> pending,
+      Map<String, ConfigurationCatalogAuditEntry> lastModifiedByKey) {
     if (entry == null) {
       return null;
     }
@@ -3070,6 +3218,20 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
           record.changedAt() != null ? record.changedAt().toString() : null;
       entry.setChangedAt(changedAt);
       entry.setRestartRequiredSince(changedAt);
+    }
+    // Last-modified metadata (#9797): stamped from the newest value-changing audit record
+    // regardless of pending-restart state, so an Admin can see when a live-reload key was last
+    // edited (or a secret last rotated) after restart-required state has cleared. Metadata
+    // only (actor + instant) — never a configuration value. Absent when no record exists or no
+    // snapshot was supplied (the pending-only overload above).
+    ConfigurationCatalogAuditEntry lastChange =
+        lastModifiedByKey != null ? lastModifiedByKey.get(entry.getKey()) : null;
+    if (lastChange == null) {
+      entry.setLastModifiedAt(null);
+      entry.setLastModifiedBy(null);
+    } else {
+      entry.setLastModifiedAt(StringUtils.trimToNull(lastChange.getTimestamp()));
+      entry.setLastModifiedBy(StringUtils.trimToNull(lastChange.getActor()));
     }
     return entry;
   }

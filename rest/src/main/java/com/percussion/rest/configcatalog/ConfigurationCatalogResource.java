@@ -1481,6 +1481,62 @@ public class ConfigurationCatalogResource {
     }
   }
 
+  /**
+   * Explicitly clear (unset) a stored secret (#9797). Admin only: the adaptor runs the fail-closed
+   * Admin check before any key lookup, so non-Admins always receive 403. This is the only path
+   * that removes a secret — blank/masked typed writes keep the stored secret. Restricted to
+   * secret entries that allow an empty value: a non-secret key or a required (non-nullable)
+   * secret is 400 with nothing written. The prior file is backed up first (undo via rollback),
+   * the removal is audit-logged as {@code CLEAR_SECRET} with masked values, and restart-required
+   * keys are flagged pendingRestart in the response. Clearing an unconfigured secret is a no-op.
+   */
+  @POST
+  @Path("/{key}/clear-secret")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Explicitly clear (unset) a stored secret configuration value",
+      description =
+          "Admin only. Removes the stored secret for a nullable secret key (allowEmpty=true) —"
+              + " the only way to unset an optional secret, since blank or ******** typed writes"
+              + " keep the stored secret. Backs up the prior source file first (so the clear can"
+              + " be undone by rolling back), removes the key, audits the masked removal with"
+              + " action CLEAR_SECRET (******** to <unset>), and flags restart-required keys"
+              + " pendingRestart=true. Non-secret keys and required (non-nullable) secrets are"
+              + " 400 with nothing written; read-only keys are 405. Clearing an unconfigured"
+              + " secret is an idempotent no-op. Secrets are never returned raw.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(schema = @Schema(implementation = ConfigurationCatalogEntry.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Not a secret entry, or a required secret that cannot be cleared"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Configuration key not in the catalog"),
+        @ApiResponse(
+            responseCode = "405",
+            description = "Configuration key is read-only (log4j2.xml / perc-datasources)"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Clear failed (backup restored)")
+      })
+  public ConfigurationCatalogEntry clearSecretEntry(@PathParam("key") String key) {
+    try {
+      ConfigurationCatalogEntry cleared = requireAdaptor().clearSecret(key);
+      if (cleared == null) {
+        throw new WebApplicationException("Configuration key not found", 404);
+      }
+      return cleared;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
   private IConfigurationCatalogAdaptor requireAdaptor() {
     if (adaptor == null) {
       throw new WebApplicationException(

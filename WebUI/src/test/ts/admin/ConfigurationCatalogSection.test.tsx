@@ -2134,7 +2134,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
     const actionSelect = screen.getByTestId("config-audit-filter-action") as HTMLSelectElement;
     const values = Array.from(actionSelect.options).map((o) => o.value);
-    expect(values).toEqual(["", "UPDATE", "IMPORT", "ROLLBACK", "RESET", "CLEAR"]);
+    expect(values).toEqual(["", "UPDATE", "IMPORT", "ROLLBACK", "RESET", "CLEAR", "CLEAR_SECRET"]);
   });
 
   it("history panel shows masked before/after diffs and rolls back to the selected snapshot (#9121)", async () => {

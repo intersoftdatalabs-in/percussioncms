@@ -67,6 +67,14 @@ export type ConfigurationCatalogEntry = {
   /** ISO-8601 instant a restart has been required since (#9189; mirrors {@code changedAt}). */
   restartRequiredSince?: string;
   /**
+   * ISO-8601 instant of the most recent catalog change to this key (#9797), from durable audit
+   * history — set even when {@code pendingRestart} is false (for secrets, the last rotation).
+   * Absent when no audit record exists for the key.
+   */
+  lastModifiedAt?: string;
+  /** Actor who made the most recent catalog change to this key (#9797); absent with no audit record. */
+  lastModifiedBy?: string;
+  /**
    * True for discovered read-only domain entries (#9122: log4j2.xml appender paths,
    * perc-datasources): inspectable/exportable, but writes and rollbacks are rejected (405).
    * CMS log4j2 logger levels are the promoted exception (#9836): {@code readOnly=false} with
@@ -302,6 +310,8 @@ export const CONFIG_CATALOG_AUDIT_ACTION_ROLLBACK = "ROLLBACK";
 export const CONFIG_CATALOG_AUDIT_ACTION_RESET = "RESET";
 /** Action recorded when a pending-restart record is cleared (#9704; metadata only). */
 export const CONFIG_CATALOG_AUDIT_ACTION_CLEAR = "CLEAR";
+/** Action recorded when a stored secret is explicitly cleared (#9797; masked ******** → <unset>). */
+export const CONFIG_CATALOG_AUDIT_ACTION_CLEAR_SECRET = "CLEAR_SECRET";
 
 /**
  * One durable pending-restart record with cluster ownership metadata (#9704), returned by
@@ -579,6 +589,8 @@ export function asConfigurationCatalogEntry(
     changedBy: textField(body.changedBy),
     changedAt: textField(body.changedAt),
     restartRequiredSince: textField(body.restartRequiredSince),
+    lastModifiedAt: textField(body.lastModifiedAt),
+    lastModifiedBy: textField(body.lastModifiedBy),
     readOnly: boolField(body.readOnly),
     concurrencyToken: textField(body.concurrencyToken),
   };
@@ -2255,6 +2267,34 @@ export async function resetConfigurationCatalogEntry(
     throw new ConfigurationCatalogNotFoundError();
   }
   const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/reset`;
+  try {
+    const payload = await post<unknown>(url);
+    const entry = asConfigurationCatalogEntry(payload);
+    if (!entry?.key) {
+      throw new ConfigurationCatalogNotFoundError();
+    }
+    return entry;
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/**
+ * Explicitly clear (unset) a stored secret (#9797): {@code POST
+ * /services/configcatalog/{key}/clear-secret}. Admin required server-side; non-secret keys and
+ * required (non-nullable) secrets are 400 (→ {@link ConfigurationCatalogValidationError}) and
+ * read-only keys are 405. This is the only path that removes a secret — blank/masked typed
+ * writes keep the stored secret. The prior file is backed up first server-side, so a clear can
+ * be undone by rolling back; the returned entry reports the secret as not configured.
+ */
+export async function clearConfigurationCatalogSecret(
+  key: string,
+): Promise<ConfigurationCatalogEntry> {
+  const trimmed = (key ?? "").trim();
+  if (!trimmed) {
+    throw new ConfigurationCatalogNotFoundError();
+  }
+  const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/clear-secret`;
   try {
     const payload = await post<unknown>(url);
     const entry = asConfigurationCatalogEntry(payload);

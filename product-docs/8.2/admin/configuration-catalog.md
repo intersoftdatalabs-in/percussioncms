@@ -278,6 +278,26 @@ In the detail panel, set **New value** and choose **Save**:
 - **Secrets are write-only.** A secret field starts blank: leaving it blank
   keeps the stored secret unchanged and writes nothing. Type a new value to
   rotate it; the secret is never displayed back.
+- **Last modified is always visible (#9797).** The detail panel shows **Last
+  modified** — the instant and administrator from the most recent durable
+  audit record for the key — even after any pending-restart state has cleared
+  (previously `changedBy`/`changedAt` were shown only while restart was
+  pending). For secret entries the same metadata is the last-rotation time,
+  and the panel additionally shows the rotation age in days. Keys never
+  edited through the catalog show no last-modified metadata. The list and
+  single-entry APIs expose the same fields as `lastModifiedAt` /
+  `lastModifiedBy`; they carry actor and instant only — never a value.
+- **Clear secret (#9797).** Because a blank save *keeps* a secret, removing
+  an optional one (for example disabling the SMTP password
+  `auth.mail.password`) is a separate, explicit action: for a configured
+  secret whose rules allow an empty value, choose **Clear secret** in the
+  detail panel and confirm. The key is removed from its source file, the
+  prior file is backed up first (so the clear can be undone by rolling
+  back), and the removal is audit-logged as `CLEAR_SECRET` with masked
+  values (`********` → `<unset>`). Clearing is Admin-only, is rejected for
+  non-secret keys and for required secrets that cannot be empty, and is a
+  no-op when no secret is configured. API clients use
+  `POST /services/configcatalog/{key}/clear-secret`.
 - **Concurrent edits are guarded (optimistic concurrency, #9794).** Every catalog
   entry carries an opaque `concurrencyToken` for its live value. When you save
   from the detail panel, the token captured when the entry was loaded is sent
@@ -1470,8 +1490,8 @@ validation and masked-secret handling as every other entry.
 
 ## Who can edit
 
-Saving, importing, rolling back, viewing backup history, and viewing audit history require the
-**Admin** role (HTTP 403 otherwise, enforced by the server on every write, rollback, import,
+Saving, importing, rolling back, clearing a secret (#9797), viewing backup history, and viewing audit history require the
+**Admin** role (HTTP 403 otherwise, enforced by the server on every write, rollback, clear-secret, import,
 history, and audit request). Browsing and
 exporting remain Admin-or-Designer. Read-only domain entries (#9122) cannot
 be saved, rolled back, or changed by import at any role (HTTP 405 /
@@ -1487,6 +1507,15 @@ detail view. There is no reveal action. Secret changes are audited with
 `********` old/new values in both the durable audit history and the log, and
 the audit store file never contains a raw secret. Treat any screen or API
 response showing a raw password as a defect and report it.
+
+Blank or masked (`********`) saves always *keep* the stored secret — they
+never clear it. To unset an optional secret, use the explicit **Clear
+secret** action (#9797; see *Editing a value* above): it removes the key,
+backs up the prior file first, and records a masked `CLEAR_SECRET` audit
+entry. It is available only to Admins and only for secrets that allow an
+empty value; required secrets must be rotated instead. The detail view also
+shows when each key was last changed (and, for secrets, how long ago it was
+last rotated) from the audit history, without exposing any value.
 
 ## Configuration surfaces
 

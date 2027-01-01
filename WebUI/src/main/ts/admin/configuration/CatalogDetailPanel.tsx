@@ -45,6 +45,40 @@ import {
 } from "./configurationCatalogShared";
 import { ListChipEditor } from "./ListChipEditor";
 
+/**
+ * Whole days since a secret was last rotated (its {@code lastModifiedAt}, #9797), or {@code null}
+ * when the instant is absent/unparseable. Display-only — never derived from any secret value.
+ */
+function secretRotationAgeDays(entry: ConfigurationCatalogEntry): number | null {
+  if (!entry.secret || !entry.lastModifiedAt) {
+    return null;
+  }
+  const rotatedMs = Date.parse(entry.lastModifiedAt);
+  if (Number.isNaN(rotatedMs)) {
+    return null;
+  }
+  return Math.max(0, Math.floor((Date.now() - rotatedMs) / 86_400_000));
+}
+
+/**
+ * True when this entry may be explicitly clear-secreted (#9797): a configured secret whose server
+ * validation accepts an empty value ({@code allowEmpty}). Mirrors the server-side rejection rules
+ * so the button never renders for a key the API would refuse; the server stays authoritative.
+ */
+function canClearSecret(entry: ConfigurationCatalogEntry): boolean {
+  return entry.secret === true && entry.secretConfigured === true && entry.allowEmpty === true;
+}
+
+/** "2026-01-01T10:00:00Z by adminUser" when audit metadata exists (#9797), else {@code null}. */
+function lastModifiedText(entry: ConfigurationCatalogEntry): string | null {
+  const when = entry.lastModifiedAt ?? null;
+  const by = entry.lastModifiedBy ?? null;
+  if (when && by) {
+    return message(ADMIN_MSG.CONFIG_LAST_MODIFIED_DETAIL, [when, by]);
+  }
+  return when ?? by;
+}
+
 export interface CatalogDetailPanelProps {
   selected: ConfigurationCatalogEntry;
   editValue: string;
@@ -53,6 +87,8 @@ export interface CatalogDetailPanelProps {
   saving: boolean;
   rollingBack: boolean;
   resetting: boolean;
+  /** Explicit secret clear in flight (#9797); disables the clear action while pending. */
+  clearingSecret?: boolean;
   historyOpen: boolean;
   historyEntries: ConfigurationCatalogHistoryEntry[];
   historyLoading: boolean;
@@ -81,6 +117,13 @@ export interface CatalogDetailPanelProps {
   onSave: (e: React.FormEvent) => void | Promise<void>;
   onRollbackEdit: () => void;
   onResetEdit: () => void;
+  /**
+   * Explicit clear-secret action (#9797). Omitted hides the button; the button itself only
+   * renders for a configured, nullable (allowEmpty) secret on a writable entry — blank saves
+   * keep the stored secret, so this is the only removal path. The container owns the
+   * confirmation dialog before invoking the API.
+   */
+  onClearSecret?: () => void;
   onToggleHistory: () => void;
   onRollbackToBackup: (entry: ConfigurationCatalogHistoryEntry) => void;
   /**
@@ -123,6 +166,7 @@ export function CatalogDetailPanel({
   saving,
   rollingBack,
   resetting,
+  clearingSecret = false,
   historyOpen,
   historyEntries,
   historyLoading,
@@ -144,6 +188,7 @@ export function CatalogDetailPanel({
   onSave,
   onRollbackEdit,
   onResetEdit,
+  onClearSecret,
   onToggleHistory,
   onRollbackToBackup,
   compareFromBackupId = "",
@@ -256,6 +301,20 @@ export function CatalogDetailPanel({
         </dd>
         <dt>{message(ADMIN_MSG.CONFIG_COL_MODIFIED)}</dt>
         <dd style={{ margin: 0 }}>{yesNo(selected.modifiedFromDefault)}</dd>
+        <dt>{message(ADMIN_MSG.CONFIG_FIELD_LAST_MODIFIED)}</dt>
+        <dd data-testid="config-detail-last-modified" style={{ margin: 0 }}>
+          {lastModifiedText(selected) ?? ""}
+          {secretRotationAgeDays(selected) != null && (
+            <span
+              data-testid="config-detail-secret-age"
+              style={{ display: "block", color: "#64748b", fontSize: 12 }}
+            >
+              {message(ADMIN_MSG.CONFIG_SECRET_ROTATION_AGE, [
+                String(secretRotationAgeDays(selected)),
+              ])}
+            </span>
+          )}
+        </dd>
       </dl>
 
       {selected.readOnly && (
@@ -379,6 +438,19 @@ export function CatalogDetailPanel({
         >
           {resetting ? message(ADMIN_MSG.CONFIG_RESETTING) : message(ADMIN_MSG.CONFIG_RESET)}
         </button>
+        {onClearSecret && !entryReadOnly && canClearSecret(selected) && (
+          <button
+            type="button"
+            data-testid="config-clear-secret-button"
+            style={buttonStyle}
+            disabled={writeBusy || clearingSecret}
+            onClick={onClearSecret}
+          >
+            {clearingSecret
+              ? message(ADMIN_MSG.CONFIG_CLEARING_SECRET)
+              : message(ADMIN_MSG.CONFIG_CLEAR_SECRET)}
+          </button>
+        )}
         <button
           type="button"
           data-testid="config-history-button"

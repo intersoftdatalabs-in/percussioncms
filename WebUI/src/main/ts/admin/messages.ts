@@ -1005,6 +1005,19 @@ export const ADMIN_MSG = {
   CONFIG_RESET_OK: "perc.ui.admin.configcatalog@Reset to the shipped default value.",
   CONFIG_RESET_CONFIRM:
     "perc.ui.admin.configcatalog@Reset '{0}' to its shipped default value? The current file is backed up first, so this reset can be rolled back.",
+  // Last-modified metadata and explicit clear-secret (#9797). TMX serialization for these keys
+  // follows the owning pass (cf. #9794 precedent).
+  CONFIG_FIELD_LAST_MODIFIED: "perc.ui.admin.configcatalog@Last modified",
+  CONFIG_LAST_MODIFIED_DETAIL:
+    "perc.ui.admin.configcatalog@{0} by {1}",
+  CONFIG_SECRET_ROTATION_AGE:
+    "perc.ui.admin.configcatalog@(last rotated {0} days ago)",
+  CONFIG_CLEAR_SECRET: "perc.ui.admin.configcatalog@Clear secret",
+  CONFIG_CLEARING_SECRET: "perc.ui.admin.configcatalog@Clearing secret...",
+  CONFIG_CLEAR_SECRET_OK:
+    "perc.ui.admin.configcatalog@Secret cleared. The key is now not configured.",
+  CONFIG_CLEAR_SECRET_CONFIRM:
+    "perc.ui.admin.configcatalog@Clear the stored secret for '{0}'? The key will be removed (not configured). The current file is backed up first, so this clear can be rolled back.",
   // Bulk reset-to-default with dry-run preview and explicit apply (#9655).
   CONFIG_BULK_RESET_SELECTED: "perc.ui.admin.configcatalog@Reset selected ({0})",
   CONFIG_BULK_SELECT_ALL: "perc.ui.admin.configcatalog@Select all modified writable entries",

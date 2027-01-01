@@ -58,6 +58,8 @@ public class ConfigurationCatalogEntry {
   private Boolean pendingRestart;
   private String changedBy;
   private String changedAt;
+  private String lastModifiedAt;
+  private String lastModifiedBy;
   private String restartRequiredSince;
   private Boolean readOnly;
   private String concurrencyToken;
@@ -282,6 +284,45 @@ public class ConfigurationCatalogEntry {
 
   public void setChangedAt(String changedAt) {
     this.changedAt = changedAt;
+  }
+
+  /**
+   * ISO-8601 instant of the most recent recorded change to this key (#9797), from the durable
+   * audit history — populated whether or not a restart is pending (unlike {@link #getChangedAt()},
+   * which is set only while {@code pendingRestart} is true). For secret entries this is the
+   * last-rotation instant. {@code null} when no audit record exists for the key (never edited
+   * through the catalog, or the record rotated out of retention). A user name / instant only —
+   * never a configuration value, and never a secret.
+   */
+  @Schema(
+      description =
+          "ISO-8601 instant of the most recent catalog change to this key from durable audit"
+              + " history (#9797); set even when pendingRestart is false (for secrets, the last"
+              + " rotation). Null when no audit record exists. Never carries a value or secret")
+  public String getLastModifiedAt() {
+    return lastModifiedAt;
+  }
+
+  public void setLastModifiedAt(String lastModifiedAt) {
+    this.lastModifiedAt = lastModifiedAt;
+  }
+
+  /**
+   * Actor who made the most recent recorded change to this key (#9797), from the durable audit
+   * history — populated whether or not a restart is pending. {@code null} when no audit record
+   * exists for the key. A user name only — never a configuration value, and never a secret.
+   */
+  @Schema(
+      description =
+          "User who made the most recent catalog change to this key (#9797); set even when"
+              + " pendingRestart is false. Null when no audit record exists. Never carries a"
+              + " value or secret")
+  public String getLastModifiedBy() {
+    return lastModifiedBy;
+  }
+
+  public void setLastModifiedBy(String lastModifiedBy) {
+    this.lastModifiedBy = lastModifiedBy;
   }
 
   /**
