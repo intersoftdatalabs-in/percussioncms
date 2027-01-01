@@ -43,6 +43,8 @@ vi.mock("../../../../main/ts/registry", () => ({
       embedded?: boolean;
       initialSection?: string;
       initialTemplateId?: string | null;
+      initialPageTemplateName?: string | null;
+      initialPageTemplateId?: string | null;
       initialBlogBaseOpen?: boolean;
     }): React.ReactElement {
       return (
@@ -51,6 +53,8 @@ vi.mock("../../../../main/ts/registry", () => ({
           data-embedded={String(props.embedded)}
           data-initial-section={props.initialSection ?? ""}
           data-initial-template-id={props.initialTemplateId ?? ""}
+          data-initial-page-template-name={props.initialPageTemplateName ?? ""}
+          data-initial-page-template-id={props.initialPageTemplateId ?? ""}
           data-blog-base={String(props.initialBlogBaseOpen)}
         />
       );
@@ -90,6 +94,29 @@ describe("DesignRoute (#9278)", () => {
     expect(shell.getAttribute("data-initial-section")).toBe("templates");
     expect(shell.getAttribute("data-initial-template-id")).toBe("tmpl-42");
     expect(shell.getAttribute("data-blog-base")).toBe("true");
+  });
+
+  it("forwards templateId as the page-template identity focus only on the page-templates section (#9802)", async () => {
+    renderAt("/design/page-templates?templateName=FromPageTpl&templateId=tpl-99");
+    await waitFor(() => {
+      expect(screen.getByTestId("design-shell-stub")).toBeTruthy();
+    });
+    const shell = screen.getByTestId("design-shell-stub");
+    expect(shell.getAttribute("data-initial-section")).toBe("page-templates");
+    expect(shell.getAttribute("data-initial-page-template-name")).toBe(
+      "FromPageTpl",
+    );
+    expect(shell.getAttribute("data-initial-page-template-id")).toBe("tpl-99");
+  });
+
+  it("does not forward an assembler templateId as a page-template focus (#9802)", async () => {
+    renderAt("/design/templates?templateId=tmpl-42");
+    await waitFor(() => {
+      expect(screen.getByTestId("design-shell-stub")).toBeTruthy();
+    });
+    const shell = screen.getByTestId("design-shell-stub");
+    expect(shell.getAttribute("data-initial-template-id")).toBe("tmpl-42");
+    expect(shell.getAttribute("data-initial-page-template-id")).toBe("");
   });
 
   it("drops unsafe templateId values and treats blogBase values other than 1 as closed", async () => {

@@ -268,6 +268,16 @@ export const PATHS = {
   get SITE_TEMPLATES_SITES() {
     return `${SERVICES_ROOT}/sitemanage/sitetemplates/sites`;
   },
+  /**
+   * Create a template from an existing page (issue #9802):
+   * {@code POST /sitemanage/sitetemplates/createFromPage} with a
+   * root-wrapped {@code PageToTemplatePair} body ({@code pageId} +
+   * {@code siteId} — the site NAME, mirroring the legacy CM1 caller —
+   * plus an optional operator-supplied {@code templateName}).
+   */
+  get SITE_TEMPLATE_CREATE_FROM_PAGE() {
+    return `${SERVICES_ROOT}/sitemanage/sitetemplates/createFromPage`;
+  },
   /** Widget definition summaries (GET pagemanagement/widget). */
   get WIDGET_SUMMARIES() {
     return `${SERVICES_ROOT}/pagemanagement/widget`;

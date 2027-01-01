@@ -101,6 +101,40 @@ export function filterVisibleTemplates(
   });
 }
 
+/**
+ * Resolve the focus target for a deep-link/jump into the layout editor
+ * (#9802 Erlang BLOCK): an explicit template id selects by identity
+ * (exact, then case-insensitive) and never falls back to a name match
+ * when the id is unknown — duplicate checking is site-scoped, so a
+ * same-named template under another site must not open instead. The
+ * name-only fallback (legacy synthesized-row jump, #8540) applies only
+ * when the name matches exactly one template; ambiguous names leave
+ * the list rendered with nothing selected.
+ */
+export function resolvePageTemplateFocusId(
+  items: readonly PageTemplateSummary[],
+  focusId: string | null | undefined,
+  focusName: string | null | undefined,
+): string | null {
+  const wantedId = (focusId ?? "").trim();
+  if (wantedId) {
+    const byId =
+      items.find((item) => item.id === wantedId) ??
+      items.find(
+        (item) => item.id.toLowerCase() === wantedId.toLowerCase(),
+      );
+    return byId ? byId.id : null;
+  }
+  const wantedName = (focusName ?? "").trim().toLowerCase();
+  if (!wantedName) {
+    return null;
+  }
+  const matches = items.filter(
+    (item) => item.name.toLowerCase() === wantedName,
+  );
+  return matches.length === 1 ? matches[0].id : null;
+}
+
 export type LayoutListEmptyKind = "empty" | "filter-empty" | null;
 
 /** Which empty state the library list shows, if any (#9663, #9731). */
@@ -561,11 +595,17 @@ function LayoutEditorView({
  *   layout editor once the list loads — the TemplateLibraryPanel
  *   synthesized-row jump (issue #8540). Unknown names leave the list
  *   rendered (no crash).
+ * @param initialSelectedId pagemanagement template id to open by
+ *   identity once the list loads — the create-template-from-page
+ *   landing (#9802). When present it wins over the name and is never
+ *   name-fallbacked; see {@link resolvePageTemplateFocusId}.
  */
 export function PageTemplateLayoutPanel({
   initialSelectedName = null,
+  initialSelectedId = null,
 }: {
   initialSelectedName?: string | null;
+  initialSelectedId?: string | null;
 } = {}): React.ReactElement {
   const [items, setItems] = useState<PageTemplateSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -650,26 +690,31 @@ export function PageTemplateLayoutPanel({
     };
   }, [reloadTick]);
 
-  // TemplateLibraryPanel jump (issue #8540): open the named template in
-  // the layout editor once the list has loaded. Applied once per name so
-  // Back navigation does not re-open it.
+  // TemplateLibraryPanel jump (issue #8540) and create-from-page
+  // landing (#9802): open the focused template in the layout editor
+  // once the list has loaded. Applied once per focus so Back
+  // navigation does not re-open it. Id (when carried) selects by
+  // identity; name-only focus requires a unique match — never the
+  // first of several same-named templates across sites.
   useEffect(() => {
+    const focusKey = `${initialSelectedId ?? ""}\n${initialSelectedName ?? ""}`;
     if (
-      !initialSelectedName ||
+      (!initialSelectedId && !initialSelectedName) ||
       items == null ||
-      appliedFocusRef.current === initialSelectedName
+      appliedFocusRef.current === focusKey
     ) {
       return;
     }
-    const wanted = initialSelectedName.toLowerCase();
-    const match = items.find(
-      (item) => item.name.toLowerCase() === wanted,
+    appliedFocusRef.current = focusKey;
+    const matchId = resolvePageTemplateFocusId(
+      items,
+      initialSelectedId,
+      initialSelectedName,
     );
-    appliedFocusRef.current = initialSelectedName;
-    if (match) {
-      setSelectedId(match.id);
+    if (matchId) {
+      setSelectedId(matchId);
     }
-  }, [initialSelectedName, items]);
+  }, [initialSelectedId, initialSelectedName, items]);
 
   // Load the affected-pages preview when the delete dialog opens (#9709).
   // Failure degrades to the dialog's graceful fallback; it never blocks

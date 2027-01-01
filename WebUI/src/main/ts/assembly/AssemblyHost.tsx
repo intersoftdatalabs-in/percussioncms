@@ -288,6 +288,7 @@ import {
   changePageTemplate,
   pageTemplateIdFromFields,
   withPageTemplateField,
+  withPostCreateClearedFields,
 } from "../editor/editorPageTemplate";
 import {
   isExplorerPageType,
@@ -335,10 +336,12 @@ import {
 } from "./assemblyReviewDrawer";
 import { errorsWithoutField } from "../editor/editorReviewDrawer";
 import {
+  createPageTemplateFromPage,
   listLayoutThemes,
   listLayoutWidgets,
   listPageTemplates,
   loadPageTemplateLayout,
+  type CreateTemplateFromPageInput,
 } from "../api/design/pageTemplateLayoutApi";
 import type { LayoutWidgetOption } from "../api/design/types";
 import {
@@ -384,7 +387,11 @@ import {
   type CanvasTarget,
   type ViewportPresetId,
 } from "../visualCanvas";
-import { parsePositiveInt, withCmsContextPrefix } from "./assemblyHostUrl";
+import {
+  buildDesignPageTemplateUrl,
+  parsePositiveInt,
+  withCmsContextPrefix,
+} from "./assemblyHostUrl";
 import { AssemblyCompareHost } from "./AssemblyCompareHost";
 import { AssemblyMetadataRow } from "./AssemblyMetadataRow";
 import {
@@ -447,6 +454,7 @@ import {
 } from "./pageLayoutOverrides";
 import { PageRegionOverridesPanel } from "./PageRegionOverridesPanel";
 import { PageTemplateSwitchDialog } from "./PageTemplateSwitchDialog";
+import { CreateTemplateFromPageDialog } from "./CreateTemplateFromPageDialog";
 import {
   pageTemplateSwitchBlockReason,
   pageTemplateSwitchSessionBlockReason,
@@ -625,6 +633,15 @@ export interface AssemblyHostProps {
     pageId: string,
     templateId: string,
   ) => Promise<void>;
+  /**
+   * Create-template-from-page write seam (#9802): creates a template
+   * from the page (head content moves into the template and the page
+   * switches to it server-side) and resolves the new template summary.
+   * Undefined resolves the production {@code createFromPage} POST.
+   */
+  createTemplateFromPage?: (
+    input: CreateTemplateFromPageInput,
+  ) => Promise<{ id: string; name: string }>;
   loadPageTemplateRegionNames?: (
     templateId: string,
   ) => Promise<string[] | null>;
@@ -1346,6 +1363,7 @@ export function AssemblyHost({
   loadTemplates = loadAssemblyTemplates,
   loadPersistedPageTemplates = loadPageTemplates,
   changePersistedPageTemplate = changePageTemplate,
+  createTemplateFromPage = createPageTemplateFromPage,
   loadPageTemplateRegionNames = defaultLoadPageTemplateRegionNames,
   loadCanvas = fetchSlotCanvas,
   addToSlot = addSlotRelationship,
@@ -1553,6 +1571,24 @@ export function AssemblyHost({
   const pageTemplateSwitchGenRef = useRef(0);
   const pageTemplateSwitchWarningGenRef = useRef(0);
   const pageTemplateSwitchLockRef = useRef(false);
+  /**
+   * Create-template-from-page (#9802): dialog/busy/error state plus the
+   * created-template landing (the header "Open template in Design" link
+   * target, cleared on item change). The write itself switches the
+   * page's persisted template server-side, so this flow shares the
+   * switch session guards and the post-write refresh helper; its own
+   * generation/lock refs serialize it against the switch in both
+   * directions.
+   */
+  const [createFromPageOpen, setCreateFromPageOpen] = useState(false);
+  const [createFromPageBusy, setCreateFromPageBusy] = useState(false);
+  const [createFromPageError, setCreateFromPageError] = useState("");
+  const [createdTemplateFromPage, setCreatedTemplateFromPage] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const createFromPageGenRef = useRef(0);
+  const createFromPageLockRef = useRef(false);
   const [previewHref, setPreviewHref] = useState<string | null>(null);
   /** Bumped after override saves so the assembled iframe remounts and re-renders (Codex P2). */
   const [previewReloadTick, setPreviewReloadTick] = useState(0);
@@ -2294,6 +2330,15 @@ export function AssemblyHost({
     setPageTemplateSwitchWarningLoading(false);
     setPageTemplateSwitchNotice(null);
     setPageTemplateSwitchNoticeRole("status");
+    // Create-template-from-page (#9802) resets with the item too: bump its
+    // generation and release its lock so a late completion for the
+    // previous page can never refresh or announce on the new item.
+    createFromPageGenRef.current += 1;
+    createFromPageLockRef.current = false;
+    setCreateFromPageOpen(false);
+    setCreateFromPageBusy(false);
+    setCreateFromPageError("");
+    setCreatedTemplateFromPage(null);
   }, [contentId]);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleBusy, setScheduleBusy] = useState(false);
@@ -7783,6 +7828,10 @@ export function AssemblyHost({
   function pageTemplateSwitchWriteLocked(): boolean {
     return (
       pageTemplateSwitchLockRef.current ||
+      // Create-template-from-page (#9802) writes the same page fields
+      // and template pointer through its post-write refresh, so the
+      // two flows serialize against each other in both directions.
+      createFromPageLockRef.current ||
       revisionWriteLockRef.current ||
       publishActionLockRef.current ||
       slotMutationLockRef.current ||
@@ -8085,6 +8134,290 @@ export function AssemblyHost({
   }
 
   /**
+   * Post-write refresh shared by the persisted page-template switch
+   * (#9661) and create-template-from-page (#9802): after the server
+   * has written the page's persisted template, adopt the reloaded
+   * fields, reload the page layout/style overrides under their own
+   * generation, re-sync the preview (numeric menu counterpart when
+   * one resolves uniquely, otherwise an explicit fresh preview
+   * fetch), and refresh the slot canvas. Returns whether every leg
+   * refreshed; stale completions bail out through {@code isStale}
+   * and the caller re-checks staleness before announcing.
+   *
+   * <p>{@code clearTransferredHeadFields} marks the create-from-page
+   * write (#9802): unlike a template switch, that server write also
+   * clears the page head fields it transferred into the new template,
+   * so the failed-reload fallback must clear them locally too —
+   * patching only {@code templateid} would leave stale head content
+   * submittable by a later save.</p>
+   */
+  async function refreshAfterPageTemplateWrite(
+    itemId: string,
+    targetId: string,
+    targetName: string,
+    isStale: () => boolean,
+    options: { clearTransferredHeadFields?: boolean } = {},
+  ): Promise<boolean> {
+    let refreshed = true;
+    // Fields leg: adopt the reloaded payload and rebase the saved
+    // snapshot (mirrors the revision-write refresh; the session was
+    // clean by guard, so no draft can be lost here).
+    try {
+      const payload = await loadFields(itemId);
+      if (isStale()) {
+        return refreshed;
+      }
+      setFieldPayload(payload);
+      setLockInfo((prev) =>
+        prev == null
+          ? prev
+          : { ...prev, checkOutUser: payload.checkoutUser },
+      );
+      const refreshedOverlay = contentOverlayFields(payload, schemaFields);
+      const refreshedDoc = getPreviewDocument(frameRef.current);
+      const refreshedBar = fieldBarNode();
+      if (refreshedDoc != null) {
+        restoreOverlayValues(refreshedDoc, refreshedOverlay);
+      }
+      if (refreshedBar != null) {
+        restoreOverlayValues(refreshedBar, refreshedOverlay);
+      }
+      fieldBaselineRef.current = snapshotFieldBaseline(itemId, [
+        refreshedDoc,
+        refreshedBar,
+      ]);
+      clearMetadataDraft();
+      setFieldErrors({});
+      setFieldNotice(null);
+      setFieldNoticeRole("status");
+      setRichField(null);
+      pendingRestoreDraftRef.current = null;
+      failedRestoreKeysRef.current = new Set();
+      restoreAttemptedRef.current = false;
+      clearAutosavedEditorDraft(autosaveStore, itemId);
+      setAutosaveNotice(null);
+      setAutosaveDiscarded(false);
+      setDirtyFieldNames([]);
+    } catch {
+      if (isStale()) {
+        return refreshed;
+      }
+      refreshed = false;
+      // Codex P2 round 6 (#9661): the PUT already committed, so the
+      // local payload's templateid row is now stale. Patch it to
+      // the persisted target so a later field save can never submit
+      // the old template back and silently undo the switch; a stale
+      // revision still 409s honestly server-side. For a template
+      // switch that is the only server-side field change. For
+      // create-from-page (#9802 Erlang BLOCK) the committed write
+      // also cleared the transferred page head fields, so clear
+      // those too — otherwise the next save (which submits this
+      // owner payload) would resurrect content the server moved
+      // into the new template and cleared from the page.
+      setFieldPayload((prev) => {
+        if (prev == null) {
+          return prev;
+        }
+        const withTemplate = withPageTemplateField(prev.fields, targetId);
+        return {
+          ...prev,
+          fields: options.clearTransferredHeadFields
+            ? withPostCreateClearedFields(withTemplate)
+            : withTemplate,
+        };
+      });
+    }
+    // Overrides leg: reload the page document under its own
+    // generation so a late pre-switch read can never reinstall the
+    // old template's regions/head over the refreshed document.
+    const overridesGen = ++pageOverridesGenRef.current;
+    pageOverridesPendingRef.current = true;
+    try {
+      const context = await loadPageOverrides(Number(itemId));
+      if (isStale() || overridesGen !== pageOverridesGenRef.current) {
+        return refreshed;
+      }
+      pageOverridesPendingRef.current = false;
+      pageOverridesSettledRef.current = true;
+      setPageOverridesSettled(true);
+      if (context == null && pageOverrideContextRef.current != null) {
+        refreshed = false;
+      }
+      pageOverrideContextRef.current = context;
+      setPageOverrideContext(context);
+      const regions = context?.page.body ?? [];
+      setPageRegions(regions);
+      setPageRegionsBaseline(regions);
+      resetLayoutOverrideHistory(regions);
+      const css = extractPageCssOverride(context?.page.head);
+      setPageCssOverride(css);
+      setPageCssOverrideBaseline(css);
+      resetStyleOverrideHistory(css);
+    } catch {
+      if (isStale() || overridesGen !== pageOverridesGenRef.current) {
+        return refreshed;
+      }
+      pageOverridesPendingRef.current = false;
+      pageOverridesSettledRef.current = true;
+      setPageOverridesSettled(true);
+      pageOverrideContextRef.current = null;
+      refreshed = false;
+      setPageOverrideContext(null);
+      setPageRegions([]);
+      setPageRegionsBaseline([]);
+      resetLayoutOverrideHistory([]);
+      setPageCssOverride("");
+      setPageCssOverrideBaseline("");
+      resetStyleOverrideHistory("");
+    }
+    if (isStale()) {
+      return refreshed;
+    }
+    // Preview sync by identity (Codex P2 round 5, #9661): persisted
+    // choice ids are GUIDs while the preview selector speaks numeric
+    // menu ids. Resolve exact id, then a unique menu key-name match,
+    // then a unique display-label match — never the first of several
+    // same-label templates (duplicate labels are legal, e.g. copied
+    // templates). Ambiguous or absent counterparts leave the preview
+    // selection untouched instead of showing the wrong template.
+    const numericTarget = ((): number | null => {
+      const byId = templates.find((option) => String(option.id) === targetId);
+      if (byId) {
+        return byId.id;
+      }
+      const wanted = (
+        targetName
+      )
+        .trim()
+        .toLowerCase();
+      if (!wanted) {
+        return null;
+      }
+      const byName = templates.filter(
+        (option) => (option.name ?? "").trim().toLowerCase() === wanted,
+      );
+      if (byName.length === 1) {
+        return byName[0].id;
+      }
+      const byLabel = templates.filter(
+        (option) => option.label.trim().toLowerCase() === wanted,
+      );
+      return byLabel.length === 1 ? byLabel[0].id : null;
+    })();
+    const previousTemplateId = templateIdRef.current;
+    const numericChanged =
+      numericTarget != null && numericTarget !== previousTemplateId;
+    if (numericTarget != null) {
+      setTemplateId(numericTarget);
+    }
+    if (numericChanged) {
+      // Effect-owned preview refresh (Codex P2 round 3, #9661):
+      // changing the numeric selection makes the preview effect
+      // fetch the fresh URL under a newer generation, superseding
+      // any handler fetch. Wait (bounded) for that effect-owned
+      // request to settle and propagate its outcome instead of
+      // claiming success over a failed preview load.
+      const genBefore = previewRequestGenRef.current;
+      const deadline = Date.now() + 5000;
+      let previewSettled = false;
+      while (!isStale() && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        if (
+          previewRequestGenRef.current !== genBefore &&
+          !loadingRef.current
+        ) {
+          previewSettled = true;
+          break;
+        }
+      }
+      if (isStale()) {
+        return refreshed;
+      }
+      if (
+        !previewSettled ||
+        errorKeyRef.current === ASSEMBLY_MSG.PREVIEW_FAILED
+      ) {
+        refreshed = false;
+      }
+    } else {
+      // Fresh preview location (Codex P2, #9661): the assembled URL
+      // is revision-pinned, and the template write advances the
+      // page revision — remounting the old href would repaint the
+      // pre-switch revision whenever the numeric preview template
+      // is unchanged (or has no menu counterpart), so setTemplateId
+      // cannot trigger the effect fetch. Fetch explicitly under
+      // the shared preview generation, mirroring the revision-write
+      // refresh, and clear any stale preview error on adoption
+      // (round 3: the error stage outranks the href).
+      const liveTemplateId = numericTarget ?? templateIdRef.current;
+      if (liveTemplateId == null) {
+        refreshed = false;
+      } else {
+        const previewGen = ++previewRequestGenRef.current;
+        try {
+          const loc = await fetchPreview(Number(itemId), liveTemplateId);
+          if (isStale()) {
+            return refreshed;
+          }
+          if (
+            previewGen === previewRequestGenRef.current &&
+            templateIdRef.current === liveTemplateId
+          ) {
+            const href = resolveAssemblerHref(loc.previewUrl);
+            if (href == null) {
+              refreshed = false;
+            } else {
+              setPreviewHref(href);
+              setErrorKey(null);
+            }
+          }
+        } catch {
+          if (isStale()) {
+            return refreshed;
+          }
+          if (
+            previewGen === previewRequestGenRef.current &&
+            templateIdRef.current === liveTemplateId
+          ) {
+            refreshed = false;
+          }
+        }
+      }
+    }
+    if (isStale()) {
+      return refreshed;
+    }
+    // Slot-canvas leg (Codex P2 round 4, #9661): the canvas load
+    // effect keys on content/template identity, so an unchanged
+    // numeric preview template never reloads slots after the PUT,
+    // and a changed template's effect failure would otherwise be
+    // ignored. Claim the canvas generation here (invalidating any
+    // effect-owned read) and propagate the outcome like the
+    // revision-write refresh does.
+    const liveCanvasTemplateId = numericTarget ?? templateIdRef.current;
+    if (liveCanvasTemplateId == null) {
+      refreshed = false;
+    } else {
+      const canvasRefreshed = await applyCanvasRefresh(
+        true,
+        () => !isStale(),
+        liveCanvasTemplateId,
+      );
+      if (isStale()) {
+        return refreshed;
+      }
+      if (!canvasRefreshed) {
+        refreshed = false;
+      }
+    }
+    if (isStale()) {
+      return refreshed;
+    }
+    setPreviewReloadTick((tick) => tick + 1);
+    return refreshed;
+  }
+
+  /**
    * Confirm the persisted page-template switch (#9661): re-check
    * every guard live (session + selection gate), write through the
    * existing {@code changeTemplate} PUT under the same-tick lock,
@@ -8148,250 +8481,15 @@ export function AssemblyHost({
       if (isStale()) {
         return;
       }
-      let refreshed = true;
-      // Fields leg: adopt the reloaded payload and rebase the saved
-      // snapshot (mirrors the revision-write refresh; the session was
-      // clean by guard, so no draft can be lost here).
-      try {
-        const payload = await loadFields(itemId);
-        if (isStale()) {
-          return;
-        }
-        setFieldPayload(payload);
-        setLockInfo((prev) =>
-          prev == null
-            ? prev
-            : { ...prev, checkOutUser: payload.checkoutUser },
-        );
-        const refreshedOverlay = contentOverlayFields(payload, schemaFields);
-        const refreshedDoc = getPreviewDocument(frameRef.current);
-        const refreshedBar = fieldBarNode();
-        if (refreshedDoc != null) {
-          restoreOverlayValues(refreshedDoc, refreshedOverlay);
-        }
-        if (refreshedBar != null) {
-          restoreOverlayValues(refreshedBar, refreshedOverlay);
-        }
-        fieldBaselineRef.current = snapshotFieldBaseline(itemId, [
-          refreshedDoc,
-          refreshedBar,
-        ]);
-        clearMetadataDraft();
-        setFieldErrors({});
-        setFieldNotice(null);
-        setFieldNoticeRole("status");
-        setRichField(null);
-        pendingRestoreDraftRef.current = null;
-        failedRestoreKeysRef.current = new Set();
-        restoreAttemptedRef.current = false;
-        clearAutosavedEditorDraft(autosaveStore, itemId);
-        setAutosaveNotice(null);
-        setAutosaveDiscarded(false);
-        setDirtyFieldNames([]);
-      } catch {
-        if (isStale()) {
-          return;
-        }
-        refreshed = false;
-        // Codex P2 round 6 (#9661): the PUT already committed, so the
-        // local payload's templateid row is now stale. Patch it to
-        // the persisted target (the template write changes no other
-        // field) so a later field save can never submit the old
-        // template back and silently undo the switch; a stale
-        // revision still 409s honestly server-side.
-        setFieldPayload((prev) =>
-          prev == null
-            ? prev
-            : { ...prev, fields: withPageTemplateField(prev.fields, targetId) },
-        );
-      }
-      // Overrides leg: reload the page document under its own
-      // generation so a late pre-switch read can never reinstall the
-      // old template's regions/head over the refreshed document.
-      const overridesGen = ++pageOverridesGenRef.current;
-      pageOverridesPendingRef.current = true;
-      try {
-        const context = await loadPageOverrides(Number(itemId));
-        if (isStale() || overridesGen !== pageOverridesGenRef.current) {
-          return;
-        }
-        pageOverridesPendingRef.current = false;
-        pageOverridesSettledRef.current = true;
-        setPageOverridesSettled(true);
-        if (context == null && pageOverrideContextRef.current != null) {
-          refreshed = false;
-        }
-        pageOverrideContextRef.current = context;
-        setPageOverrideContext(context);
-        const regions = context?.page.body ?? [];
-        setPageRegions(regions);
-        setPageRegionsBaseline(regions);
-        resetLayoutOverrideHistory(regions);
-        const css = extractPageCssOverride(context?.page.head);
-        setPageCssOverride(css);
-        setPageCssOverrideBaseline(css);
-        resetStyleOverrideHistory(css);
-      } catch {
-        if (isStale() || overridesGen !== pageOverridesGenRef.current) {
-          return;
-        }
-        pageOverridesPendingRef.current = false;
-        pageOverridesSettledRef.current = true;
-        setPageOverridesSettled(true);
-        pageOverrideContextRef.current = null;
-        refreshed = false;
-        setPageOverrideContext(null);
-        setPageRegions([]);
-        setPageRegionsBaseline([]);
-        resetLayoutOverrideHistory([]);
-        setPageCssOverride("");
-        setPageCssOverrideBaseline("");
-        resetStyleOverrideHistory("");
-      }
+      const refreshed = await refreshAfterPageTemplateWrite(
+        itemId,
+        targetId,
+        pageTemplateChoices.find((row) => row.id === targetId)?.name ?? "",
+        isStale,
+      );
       if (isStale()) {
         return;
       }
-      // Preview sync by identity (Codex P2 round 5, #9661): persisted
-      // choice ids are GUIDs while the preview selector speaks numeric
-      // menu ids. Resolve exact id, then a unique menu key-name match,
-      // then a unique display-label match — never the first of several
-      // same-label templates (duplicate labels are legal, e.g. copied
-      // templates). Ambiguous or absent counterparts leave the preview
-      // selection untouched instead of showing the wrong template.
-      const numericTarget = ((): number | null => {
-        const byId = templates.find((option) => String(option.id) === targetId);
-        if (byId) {
-          return byId.id;
-        }
-        const wanted = (
-          pageTemplateChoices.find((row) => row.id === targetId)?.name ?? ""
-        )
-          .trim()
-          .toLowerCase();
-        if (!wanted) {
-          return null;
-        }
-        const byName = templates.filter(
-          (option) => (option.name ?? "").trim().toLowerCase() === wanted,
-        );
-        if (byName.length === 1) {
-          return byName[0].id;
-        }
-        const byLabel = templates.filter(
-          (option) => option.label.trim().toLowerCase() === wanted,
-        );
-        return byLabel.length === 1 ? byLabel[0].id : null;
-      })();
-      const previousTemplateId = templateIdRef.current;
-      const numericChanged =
-        numericTarget != null && numericTarget !== previousTemplateId;
-      if (numericTarget != null) {
-        setTemplateId(numericTarget);
-      }
-      if (numericChanged) {
-        // Effect-owned preview refresh (Codex P2 round 3, #9661):
-        // changing the numeric selection makes the preview effect
-        // fetch the fresh URL under a newer generation, superseding
-        // any handler fetch. Wait (bounded) for that effect-owned
-        // request to settle and propagate its outcome instead of
-        // claiming success over a failed preview load.
-        const genBefore = previewRequestGenRef.current;
-        const deadline = Date.now() + 5000;
-        let previewSettled = false;
-        while (!isStale() && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 25));
-          if (
-            previewRequestGenRef.current !== genBefore &&
-            !loadingRef.current
-          ) {
-            previewSettled = true;
-            break;
-          }
-        }
-        if (isStale()) {
-          return;
-        }
-        if (
-          !previewSettled ||
-          errorKeyRef.current === ASSEMBLY_MSG.PREVIEW_FAILED
-        ) {
-          refreshed = false;
-        }
-      } else {
-        // Fresh preview location (Codex P2, #9661): the assembled URL
-        // is revision-pinned, and the template write advances the
-        // page revision — remounting the old href would repaint the
-        // pre-switch revision whenever the numeric preview template
-        // is unchanged (or has no menu counterpart), so setTemplateId
-        // cannot trigger the effect fetch. Fetch explicitly under
-        // the shared preview generation, mirroring the revision-write
-        // refresh, and clear any stale preview error on adoption
-        // (round 3: the error stage outranks the href).
-        const liveTemplateId = numericTarget ?? templateIdRef.current;
-        if (liveTemplateId == null) {
-          refreshed = false;
-        } else {
-          const previewGen = ++previewRequestGenRef.current;
-          try {
-            const loc = await fetchPreview(Number(itemId), liveTemplateId);
-            if (isStale()) {
-              return;
-            }
-            if (
-              previewGen === previewRequestGenRef.current &&
-              templateIdRef.current === liveTemplateId
-            ) {
-              const href = resolveAssemblerHref(loc.previewUrl);
-              if (href == null) {
-                refreshed = false;
-              } else {
-                setPreviewHref(href);
-                setErrorKey(null);
-              }
-            }
-          } catch {
-            if (isStale()) {
-              return;
-            }
-            if (
-              previewGen === previewRequestGenRef.current &&
-              templateIdRef.current === liveTemplateId
-            ) {
-              refreshed = false;
-            }
-          }
-        }
-      }
-      if (isStale()) {
-        return;
-      }
-      // Slot-canvas leg (Codex P2 round 4, #9661): the canvas load
-      // effect keys on content/template identity, so an unchanged
-      // numeric preview template never reloads slots after the PUT,
-      // and a changed template's effect failure would otherwise be
-      // ignored. Claim the canvas generation here (invalidating any
-      // effect-owned read) and propagate the outcome like the
-      // revision-write refresh does.
-      const liveCanvasTemplateId = numericTarget ?? templateIdRef.current;
-      if (liveCanvasTemplateId == null) {
-        refreshed = false;
-      } else {
-        const canvasRefreshed = await applyCanvasRefresh(
-          true,
-          () => !isStale(),
-          liveCanvasTemplateId,
-        );
-        if (isStale()) {
-          return;
-        }
-        if (!canvasRefreshed) {
-          refreshed = false;
-        }
-      }
-      if (isStale()) {
-        return;
-      }
-      setPreviewReloadTick((tick) => tick + 1);
       setPageTemplateSwitchOpen(false);
       setPageTemplateSwitchError("");
       setPageTemplateSwitchWarning(null);
@@ -8410,6 +8508,166 @@ export function AssemblyHost({
       if (!isStale()) {
         pageTemplateSwitchLockRef.current = false;
         setPageTemplateSwitchBusy(false);
+      }
+    }
+  }
+
+  /**
+   * Create-template-from-page guard notices (#9802): same session
+   * guards as the persisted switch, with create-specific copy for the
+   * dirty case (the server transfers the SAVED page head content, so
+   * unsaved edits must be saved/discarded first or the post-write
+   * refresh would silently rebase over them).
+   */
+  function createFromPageBlockNotice(
+    reason: PageTemplateSwitchBlockReason,
+  ): string {
+    if (reason === "dirty") {
+      return message(ASSEMBLY_MSG.CREATE_FROM_PAGE_DIRTY);
+    }
+    if (reason === "checked-out") {
+      return message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_CHECKED_OUT, [
+        pageLockOwner,
+      ]);
+    }
+    return message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_BLOCKED);
+  }
+
+  function handleOpenCreateTemplateFromPage(): void {
+    if (contentId == null || fieldPayload == null) {
+      return;
+    }
+    const sessionBlock = pageTemplateSwitchSessionBlock();
+    if (sessionBlock != null) {
+      setPageTemplateSwitchNoticeRole("alert");
+      setPageTemplateSwitchNotice(createFromPageBlockNotice(sessionBlock));
+      return;
+    }
+    setCreateFromPageError("");
+    setCreateFromPageOpen(true);
+  }
+
+  function handleCancelCreateTemplateFromPage(): void {
+    if (createFromPageBusy) {
+      return;
+    }
+    createFromPageGenRef.current += 1;
+    setCreateFromPageOpen(false);
+    setCreateFromPageError("");
+  }
+
+  /**
+   * Site NAME for the create-from-page write (#9802): the legacy
+   * contract carries the site name in the pair's siteId field. Prefer
+   * the loaded override context's siteName, then its folder path, and
+   * finally the item-location lookup (mirroring the switch dialog's
+   * folder resolution).
+   */
+  async function resolveCreateFromPageSiteName(itemId: string): Promise<string> {
+    const ctx = pageOverrideContextRef.current;
+    const siteName = ctx?.page.siteName?.trim() ?? "";
+    if (siteName) {
+      return siteName;
+    }
+    const fromFolder = siteNameFromFolderPath(ctx?.page.folderPath ?? "") ?? "";
+    if (fromFolder) {
+      return fromFolder;
+    }
+    try {
+      const loc = await loadItemLocation(itemId);
+      return siteNameFromFolderPath(loc.path ?? "") ?? "";
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * Confirm create-template-from-page (#9802): re-check the session
+   * guards live, resolve the site name, POST through {@code
+   * createFromPage} under the same-tick lock (the server clones the
+   * page's template, moves the page head content into it, and switches
+   * the page), then run the shared post-write refresh. A rejected
+   * write (invalid/duplicate name) keeps the dialog open with the
+   * server's reason; a committed write with a failed refresh closes
+   * the dialog with the saved-but-unrefreshed notice and still offers
+   * the created-template landing.
+   */
+  async function handleConfirmCreateTemplateFromPage(
+    templateName: string,
+  ): Promise<void> {
+    if (createFromPageLockRef.current) {
+      return;
+    }
+    const itemId = activeContentIdRef.current ?? "";
+    if (!itemId || fieldPayload == null) {
+      return;
+    }
+    const sessionBlock = pageTemplateSwitchSessionBlock();
+    if (sessionBlock != null) {
+      setCreateFromPageError(createFromPageBlockNotice(sessionBlock));
+      return;
+    }
+    const gen = ++createFromPageGenRef.current;
+    const isStale = (): boolean =>
+      gen !== createFromPageGenRef.current ||
+      activeContentIdRef.current !== itemId;
+    createFromPageLockRef.current = true;
+    setCreateFromPageBusy(true);
+    setCreateFromPageError("");
+    try {
+      const siteName = await resolveCreateFromPageSiteName(itemId);
+      if (isStale()) {
+        return;
+      }
+      if (!siteName) {
+        setCreateFromPageError(message(ASSEMBLY_MSG.CREATE_FROM_PAGE_NO_SITE));
+        return;
+      }
+      let created: { id: string; name: string };
+      try {
+        created = await createTemplateFromPage({
+          pageId: itemId,
+          siteId: siteName,
+          templateName,
+        });
+      } catch (err) {
+        if (!isStale() && !isSessionRedirectError(err)) {
+          setCreateFromPageError(
+            formatApiError(err, message(ASSEMBLY_MSG.CREATE_FROM_PAGE_FAILED)),
+          );
+        }
+        return;
+      }
+      if (isStale()) {
+        return;
+      }
+      const refreshed = await refreshAfterPageTemplateWrite(
+        itemId,
+        created.id,
+        created.name,
+        isStale,
+        { clearTransferredHeadFields: true },
+      );
+      if (isStale()) {
+        return;
+      }
+      setCreateFromPageOpen(false);
+      setCreatedTemplateFromPage(created);
+      if (refreshed) {
+        setPageTemplateSwitchNoticeRole("status");
+        setPageTemplateSwitchNotice(
+          message(ASSEMBLY_MSG.CREATE_FROM_PAGE_DONE, [created.name]),
+        );
+      } else {
+        setPageTemplateSwitchNoticeRole("alert");
+        setPageTemplateSwitchNotice(
+          message(ASSEMBLY_MSG.PAGE_TEMPLATE_SWITCH_REFRESH_FAILED),
+        );
+      }
+    } finally {
+      if (!isStale()) {
+        createFromPageLockRef.current = false;
+        setCreateFromPageBusy(false);
       }
     }
   }
@@ -9644,6 +9902,16 @@ export function AssemblyHost({
           onCancel={handleCancelPageTemplateSwitch}
         />
       ) : null}
+      {createFromPageOpen ? (
+        <CreateTemplateFromPageDialog
+          busy={createFromPageBusy}
+          error={createFromPageError}
+          onConfirm={(templateName) =>
+            void handleConfirmCreateTemplateFromPage(templateName)
+          }
+          onCancel={handleCancelCreateTemplateFromPage}
+        />
+      ) : null}
       <header className={styles.bar} data-testid="assembly-overlay">
         <span className={styles.title}>{message(ASSEMBLY_MSG.TITLE)}</span>
         <span className={styles.badge}>{message(ASSEMBLY_MSG.BADGE_PREVIEW)}</span>
@@ -9707,10 +9975,25 @@ export function AssemblyHost({
             type="button"
             className={styles.slotBtn}
             data-testid="assembly-change-page-template"
-            disabled={pageTemplateSwitchLoading || pageTemplateSwitchBusy}
+            disabled={
+              pageTemplateSwitchLoading ||
+              pageTemplateSwitchBusy ||
+              createFromPageBusy
+            }
             onClick={() => void handleOpenPageTemplateSwitch()}
           >
             {message(EXPLORER_MSG.CHANGE_PAGE_TEMPLATE_TITLE)}
+          </button>
+        ) : null}
+        {isPageItem && !previewOnly && contentId != null && fieldPayload != null ? (
+          <button
+            type="button"
+            className={styles.slotBtn}
+            data-testid="assembly-create-template-from-page"
+            disabled={createFromPageBusy || pageTemplateSwitchBusy}
+            onClick={handleOpenCreateTemplateFromPage}
+          >
+            {message(ASSEMBLY_MSG.CREATE_FROM_PAGE_ACTION)}
           </button>
         ) : null}
         <span
@@ -9721,6 +10004,18 @@ export function AssemblyHost({
         >
           {pageTemplateSwitchNotice ?? ""}
         </span>
+        {createdTemplateFromPage ? (
+          <a
+            className={styles.slotBtn}
+            href={buildDesignPageTemplateUrl(
+              createdTemplateFromPage.name,
+              createdTemplateFromPage.id,
+            )}
+            data-testid="assembly-open-created-template"
+          >
+            {message(ASSEMBLY_MSG.CREATE_FROM_PAGE_OPEN_TEMPLATE)}
+          </a>
+        ) : null}
         <span className={styles.note}>{message(ASSEMBLY_MSG.NOTE)}</span>
         <button
           type="button"

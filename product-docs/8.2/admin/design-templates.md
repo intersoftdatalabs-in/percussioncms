@@ -741,6 +741,12 @@ Create uses `GET /services/pagemanagement/template/create/{name}/{srcId}`
 for the clone, followed by the site assignment below so the clone is filed
 in the site's template folder.
 
+You can also create a page template from an existing page: in the visual
+page editor (Active Assembly), **Create template from page** clones the
+page's current template under a new name, moves the page's head content
+into the new template, and switches the page to it. See
+[Creating a template from this page](id:admin-active-assembly).
+
 ### Delete a page template
 
 Choose **Delete** on a row and confirm. Deletion is permanent; pages that

@@ -37,6 +37,16 @@ export function DesignRoute(): React.ReactElement {
   const { section } = useParams();
   const [searchParams] = useSearchParams();
   const initialTemplateId = normalizeId(searchParams.get("templateId"));
+  // Create-template-from-page "open template" landing (#9802): the new
+  // pagemanagement template is focused in the Page Templates section.
+  // The same templateId param preselects assembler templates in the
+  // templates section, so only the page-templates section forwards it
+  // as the page-template identity focus (name alone can match a
+  // same-named template on another site).
+  const rawTemplateName = (searchParams.get("templateName") ?? "").trim();
+  const initialPageTemplateName = rawTemplateName || null;
+  const initialPageTemplateId =
+    section === "page-templates" ? (initialTemplateId ?? null) : null;
   // BlogsWidget no-templates CTA deep link (?blogBase=1, issue #8343).
   const initialBlogBaseOpen = searchParams.get("blogBase") === "1";
 
@@ -54,6 +64,8 @@ export function DesignRoute(): React.ReactElement {
           embedded
           initialSection={section}
           initialTemplateId={initialTemplateId ?? null}
+          initialPageTemplateName={initialPageTemplateName}
+          initialPageTemplateId={initialPageTemplateId}
           initialBlogBaseOpen={initialBlogBaseOpen}
         />
       </LazyRouteFrame>

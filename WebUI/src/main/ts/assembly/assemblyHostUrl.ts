@@ -56,6 +56,31 @@ export function buildAssemblyHostUrl(
   return withCmsContextPrefix(`/cm/app/spa.jsp?${q.toString()}`);
 }
 
+/**
+ * SPA path URL that opens the Design Page Templates section focused on
+ * one pagemanagement template (the create-from-page "open template"
+ * landing, #9802). The Design route seeds its page-template focus from
+ * the {@code templateId} query value when present: duplicate checking
+ * on the server is site-scoped, so a same-named template can exist
+ * under another site and a name alone can select the wrong template.
+ * The name is carried for display/legacy fallback only.
+ */
+export function buildDesignPageTemplateUrl(
+  templateName: string,
+  templateId?: string | number | null,
+): string {
+  const q = new URLSearchParams();
+  const name = (templateName ?? "").trim();
+  if (name) {
+    q.set("templateName", name);
+  }
+  const id = templateId == null ? "" : String(templateId).trim();
+  if (id) {
+    q.set("templateId", id);
+  }
+  return withCmsContextPrefix(`/cm/app/design/page-templates?${q.toString()}`);
+}
+
 export function assemblyWindowName(contentId: number): string {
   return `percAssembly_${contentId}`;
 }

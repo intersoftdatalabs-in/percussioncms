@@ -50,6 +50,19 @@ export interface DesignShellProps {
    */
   initialTemplateId?: string | null;
   /**
+   * Pagemanagement template name to focus on mount in the Page Templates
+   * section — the create-template-from-page "open template" landing
+   * ({@code ?templateName=}, issue #9802).
+   */
+  initialPageTemplateName?: string | null;
+  /**
+   * Pagemanagement template id to focus on mount in the Page Templates
+   * section — carried alongside the name by the create-from-page
+   * landing ({@code ?templateId=}, issue #9802) so a same-named
+   * template on another site can never be selected instead.
+   */
+  initialPageTemplateId?: string | null;
+  /**
    * Open the blog base provisioning dialog on mount — the BlogsWidget
    * no-templates deep link ({@code ?blogBase=1}, issue #8343).
    */
@@ -79,6 +92,8 @@ const tabStyle = (active: boolean): React.CSSProperties => ({
 export const DesignShell: React.FC<DesignShellProps> = ({
   initialSection = "templates",
   initialTemplateId = null,
+  initialPageTemplateName = null,
+  initialPageTemplateId = null,
   initialBlogBaseOpen = false,
   embedded = false,
 }) => {
@@ -90,12 +105,18 @@ export const DesignShell: React.FC<DesignShellProps> = ({
   // jump tick remounts the panel so repeat jumps to the same name still
   // re-focus the editor after the operator backs out.
   const [pageTemplateFocus, setPageTemplateFocus] = useState<string | null>(
-    null,
+    initialPageTemplateName,
   );
+  // Identity focus for the create-from-page landing (#9802); the
+  // synthesized-row jump below is name-only and clears it.
+  const [pageTemplateFocusId, setPageTemplateFocusId] = useState<
+    string | null
+  >(initialPageTemplateId);
   const [pageTemplateJumpTick, setPageTemplateJumpTick] = useState(0);
 
   const handleOpenPageTemplates = (templateName: string): void => {
     setPageTemplateFocus(templateName);
+    setPageTemplateFocusId(null);
     setPageTemplateJumpTick((n) => n + 1);
     setActive("page-templates");
   };
@@ -171,6 +192,7 @@ export const DesignShell: React.FC<DesignShellProps> = ({
           <PageTemplateLayoutPanel
             key={pageTemplateJumpTick}
             initialSelectedName={pageTemplateFocus}
+            initialSelectedId={pageTemplateFocusId}
           />
         ) : null}
       </div>

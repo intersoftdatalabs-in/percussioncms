@@ -286,8 +286,11 @@ export { parseThemeSummaryXml } from "./pageTemplateXml";
 function pageTemplateSummaryFromXml(xml: string): PageTemplateSummary | null {
   const doc = parseXmlDocument(xml, "Template summary");
   const root = doc.documentElement;
+  // A full {@code Template} document (the create-from-page runtime type
+  // is PSTemplate, whose XML root is "Template") carries id/name as
+  // direct children of the root itself.
   const rows =
-    root.tagName === "TemplateSummary"
+    root.tagName === "TemplateSummary" || root.tagName === "Template"
       ? [root]
       : directChildren(root, "TemplateSummary");
   for (const el of rows) {
@@ -312,11 +315,20 @@ function pageTemplateSummariesFromPayload(
     const one = pageTemplateSummaryFromXml(payload);
     return one ? [one] : [];
   }
+  // "Template" is a real wire envelope, not a guess: the REST methods
+  // declare PSTemplateSummary but the runtime instance returned by
+  // templateService.createTemplate(...) is a PSTemplate
+  // (@JsonRootName("Template")), and JacksonContextResolver enables
+  // WRAP_ROOT_VALUE — the legacy caller reads result.data.Template.
+  // Without it a successful create fell through to [] and was
+  // misreported as a failure after the server had already committed.
   const rows = unwrapRows(payload, [
     "TemplateSummary",
     "TemplateSummaryList",
     "templateSummaryList",
     "templateSummary",
+    "Template",
+    "template",
   ]);
   const out: PageTemplateSummary[] = [];
   for (const row of rows) {
@@ -350,6 +362,60 @@ export async function createPageTemplateFromSource(
   const summaries = pageTemplateSummariesFromPayload(payload);
   if (summaries.length === 0) {
     throw new Error("Page template create did not return a template summary");
+  }
+  return summaries[0];
+}
+
+/** Input for {@link createPageTemplateFromPage} (issue #9802). */
+export interface CreateTemplateFromPageInput {
+  /** Id of the existing page to create the template from. */
+  pageId: string;
+  /**
+   * Site the new template belongs to. The legacy CM1 contract carries the
+   * site NAME in this field (the server resolves the site's Templates
+   * folder from it), not a numeric site id.
+   */
+  siteId: string;
+  /**
+   * Optional operator-supplied name for the new template. Blank/absent
+   * keeps the server-side generated-name behavior; a supplied name is
+   * validated and duplicate-checked server-side before any write, and a
+   * rejection surfaces as the request error (see {@code formatApiError}).
+   */
+  templateName?: string;
+}
+
+/**
+ * Create a CM1 page template from an existing page (issue #9802):
+ * {@code POST /sitemanage/sitetemplates/createFromPage} with a
+ * root-wrapped {@code PageToTemplatePair} body. The server clones the
+ * page's current template, moves the page-owned head content (additional
+ * head content, after-body-start, before-body-close, description) into
+ * the new template, clears it from the page, and switches the page to
+ * the new template; the returned summary is the newly created template.
+ */
+export async function createPageTemplateFromPage(
+  input: CreateTemplateFromPageInput,
+): Promise<PageTemplateSummary> {
+  const pageId = (input?.pageId ?? "").trim();
+  const siteId = (input?.siteId ?? "").trim();
+  const templateName = (input?.templateName ?? "").trim();
+  if (!pageId) {
+    throw new Error("Page id is required");
+  }
+  if (!siteId) {
+    throw new Error("Site is required");
+  }
+  const payload = await post<unknown>(PATHS.SITE_TEMPLATE_CREATE_FROM_PAGE, {
+    PageToTemplatePair: {
+      pageId,
+      siteId,
+      ...(templateName ? { templateName } : {}),
+    },
+  });
+  const summaries = pageTemplateSummariesFromPayload(payload);
+  if (summaries.length === 0) {
+    throw new Error("Create template from page did not return a template summary");
   }
   return summaries[0];
 }

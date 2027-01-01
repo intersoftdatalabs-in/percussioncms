@@ -21,7 +21,9 @@ import {
   pageChangeTemplatePath,
   pageTemplateIdFromFields,
   resolvePageTemplateSelection,
+  withClearedFields,
   withPageTemplateField,
+  withPostCreateClearedFields,
 } from "../../../main/ts/editor/editorPageTemplate";
 
 const CHOICES = [
@@ -69,6 +71,45 @@ describe("editorPageTemplate", () => {
       { name: "sys_title", value: "Home" },
       { name: "templateid", value: "16777215-101-2" },
     ]);
+  });
+
+  it("clears the server-cleared head fields after create-from-page without touching other rows (#9802)", () => {
+    const updated = withPostCreateClearedFields([
+      { name: "sys_title", value: "Home" },
+      { name: "additional_head_content", value: "<meta x>" },
+      { name: "code_insert_after_body_start", value: "after" },
+      { name: "Code_Insert_Before_Body_Close", value: "before" },
+      { name: "page_description", value: "desc" },
+      { name: "additionalHeadContent", value: "camel-head" },
+      { name: "description", value: "camel-desc" },
+      { name: "templateid", value: "7" },
+    ]);
+    expect(updated).toEqual([
+      { name: "sys_title", value: "Home" },
+      { name: "additional_head_content", value: "" },
+      { name: "code_insert_after_body_start", value: "" },
+      { name: "Code_Insert_Before_Body_Close", value: "" },
+      { name: "page_description", value: "" },
+      { name: "additionalHeadContent", value: "" },
+      { name: "description", value: "" },
+      { name: "templateid", value: "7" },
+    ]);
+    // Absent rows stay absent: clearing never invents fields.
+    expect(
+      withPostCreateClearedFields([{ name: "sys_title", value: "Home" }]),
+    ).toEqual([{ name: "sys_title", value: "Home" }]);
+  });
+
+  it("withClearedFields preserves row properties and is a no-op for empty name lists", () => {
+    expect(
+      withClearedFields(
+        [{ name: "page_description", value: "x", dataType: "text" }],
+        ["page_description"],
+      ),
+    ).toEqual([{ name: "page_description", value: "", dataType: "text" }]);
+    const rows = [{ name: "sys_title", value: "Home" }];
+    expect(withClearedFields(rows, [])).toEqual(rows);
+    expect(withClearedFields(rows, ["  "])).toEqual(rows);
   });
 
   it("targets the existing page changeTemplate path", () => {
