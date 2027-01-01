@@ -23,7 +23,13 @@
 		</copy>
 
 
-		<copy todir="${install.dir}/rxconfig/Workflow">
+		<!-- Copy the whole rxconfig subtree so Server/ and Workflow/ land
+		     under rxconfig/ (issue #9815): consumers read
+		     rxconfig/Server/fop.config, rxconfig/Server/clientproxy.properties
+		     and rxconfig/Workflow/dispatcher.properties. Copying into
+		     rxconfig/Workflow misplaced them under Workflow/Server/... and
+		     Workflow/Workflow/... . -->
+		<copy todir="${install.dir}/rxconfig">
 			<fileset
 				dir="${install.dir}/PercToolkitExits/InstallDir/rxconfig">
 				<include name="**/*" />
