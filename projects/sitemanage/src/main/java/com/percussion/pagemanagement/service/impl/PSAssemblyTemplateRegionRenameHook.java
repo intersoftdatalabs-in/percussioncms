@@ -19,10 +19,12 @@ package com.percussion.pagemanagement.service.impl;
 import com.percussion.itemmanagement.service.IPSWorkflowHelper;
 import com.percussion.pagemanagement.dao.IPSPageDao;
 import com.percussion.pagemanagement.dao.IPSPageDaoHelper;
+import com.percussion.pagemanagement.dao.IPSTemplateDao;
 import com.percussion.pagemanagement.data.PSPage;
 import com.percussion.pagemanagement.data.PSRegionBranches;
 import com.percussion.pagemanagement.data.PSRegionRenameUtils;
 import com.percussion.pagemanagement.data.PSRegionTree;
+import com.percussion.pagemanagement.data.PSTemplate;
 import com.percussion.pagemanagement.parser.PSTemplateRegionParser;
 import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.services.assembly.IPSAssemblyTemplateRegionRenameHook;
@@ -32,9 +34,13 @@ import com.percussion.share.service.IPSIdMapper;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.share.service.exception.PSValidationException;
 import com.percussion.system.utils.PSSiteManageBean;
+import com.percussion.theme.data.PSRegionCSSMigration;
+import com.percussion.theme.data.PSThemeSummary;
+import com.percussion.theme.service.IPSThemeService;
 import com.percussion.utils.guid.IPSGuid;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -50,9 +56,9 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * Page-management implementation of {@link IPSAssemblyTemplateRegionRenameHook} (issue #9625,
- * residual of #9582): migrates page-owned region branches when a legacy assembly-template save
- * renames a template region.
+ * Page-management implementation of {@link IPSAssemblyTemplateRegionRenameHook} (issues #9625,
+ * #9651, residuals of #9582/#9584): migrates page-owned region branches and theme region CSS when
+ * a legacy assembly-template save renames a template region.
  *
  * <p>Legacy assembly templates keep their region markup in the template source. The stored and
  * updated sources are parsed into {@link PSRegionTree}s with the same parser page assembly uses,
@@ -62,9 +68,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * page is loaded and preflighted before anything is written: an ambiguous pairing, a page that
  * already carries the new region id, a page checked out to someone else, or region markup that
  * cannot be parsed while pages reference the template rejects the save with an actionable error.
- * Page saves are compensated best-effort when a later page save fails or when the enclosing
- * template save transaction does not commit, so a rename never leaves a renamed template behind
- * pages still keyed by the old ids.
+ * Legacy assembly templates carry no persisted theme, so theme {@code perc/perc_region.css} rules
+ * keyed by the renamed ids (including descendant rules under a renamed outer region) are planned
+ * for every theme whose region CSS actually references them, with the same collision, ambiguous
+ * rename and shared-theme guards the page-management template save uses. Page saves and theme CSS
+ * writes are compensated best-effort when a later step fails or when the enclosing template save
+ * transaction does not commit, so a rename never leaves a renamed template behind pages or theme
+ * CSS still keyed by the old ids.
  */
 @PSSiteManageBean("sys_assemblyTemplateRegionRenameHook")
 @Lazy
@@ -77,17 +87,23 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
   private final IPSPageDaoHelper pageDaoHelper;
   private final IPSWorkflowHelper workflowHelper;
   private final IPSIdMapper idMapper;
+  private final IPSThemeService themeService;
+  private final IPSTemplateDao templateDao;
 
   @Autowired
   public PSAssemblyTemplateRegionRenameHook(
       @Lazy IPSPageDao pageDao,
       @Lazy IPSPageDaoHelper pageDaoHelper,
       @Lazy IPSWorkflowHelper workflowHelper,
-      IPSIdMapper idMapper) {
+      IPSIdMapper idMapper,
+      @Lazy IPSThemeService themeService,
+      @Lazy IPSTemplateDao templateDao) {
     this.pageDao = pageDao;
     this.pageDaoHelper = pageDaoHelper;
     this.workflowHelper = workflowHelper;
     this.idMapper = idMapper;
+    this.themeService = themeService;
+    this.templateDao = templateDao;
   }
 
   @Override
@@ -105,9 +121,9 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
       updatedTree = parseRegionTree(updatedMarkup);
     } catch (RuntimeException e) {
       // Region markup cannot be parsed, so renames cannot be verified. Refuse only when pages
-      // reference the template so a malformed template with no page usage keeps legacy saves.
-      var pageIds = findPageIds(templateIdString, templateName);
-      if (pageIds.isEmpty()) {
+      // reference the template or a theme carries region CSS to migrate, so a malformed template
+      // with no consumers keeps legacy saves.
+      if (findPageIds(templateIdString, templateName).isEmpty() && !anyThemeHasRegionCss()) {
         log.warn(
             "Skipping legacy template region rename verification for '{}': region markup could"
                 + " not be parsed: {}",
@@ -121,9 +137,9 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
               + "' ("
               + templateIdString
               + "): its template markup could not be parsed to verify region renames for the"
-              + " page(s) that use it. No changes were saved. Fix the region markup (each"
-              + " perc-region element needs an id) or remove the pages' reference, then save"
-              + " again.",
+              + " page(s) or theme region CSS that use it. No changes were saved. Fix the region"
+              + " markup (each perc-region element needs an id) or remove the pages' reference,"
+              + " then save again.",
           e);
     }
     var detection = PSRegionRenameUtils.detectRegionRenames(storedTree, updatedTree);
@@ -131,30 +147,30 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
       return null;
     }
     var pageContentIds = findPageIds(templateIdString, templateName);
-    if (pageContentIds.isEmpty()) {
-      return null;
-    }
     var planned = new ArrayList<PlannedPageMigration>();
-    var blocked = new ArrayList<String>();
-    for (var contentId : new LinkedHashSet<>(pageContentIds)) {
-      planPageMigration(contentId, detection, planned, blocked);
+    if (!pageContentIds.isEmpty()) {
+      var blocked = new ArrayList<String>();
+      for (var contentId : new LinkedHashSet<>(pageContentIds)) {
+        planPageMigration(contentId, detection, planned, blocked);
+      }
+      if (!blocked.isEmpty()) {
+        throw new PSAssemblyException(
+            "Cannot save assembly template '"
+                + displayName(templateName, templateIdString)
+                + "' ("
+                + templateIdString
+                + "): it renames regions that page-owned branches still reference, but the rename"
+                + " cannot be migrated safely: "
+                + StringUtils.join(blocked, "; ")
+                + ". No changes were saved. Check in or reassign the affected pages, remove the"
+                + " colliding page regions, or rename the regions back, then save again.");
+      }
     }
-    if (!blocked.isEmpty()) {
-      throw new PSAssemblyException(
-          "Cannot save assembly template '"
-              + displayName(templateName, templateIdString)
-              + "' ("
-              + templateIdString
-              + "): it renames regions that page-owned branches still reference, but the rename"
-              + " cannot be migrated safely: "
-              + StringUtils.join(blocked, "; ")
-              + ". No changes were saved. Check in or reassign the affected pages, remove the"
-              + " colliding page regions, or rename the regions back, then save again.");
-    }
-    if (planned.isEmpty()) {
+    var cssPlans = planThemeRegionCssMigrations(templateIdString, templateName, detection, storedTree);
+    if (planned.isEmpty() && cssPlans.isEmpty()) {
       return null;
     }
-    return new PendingMigration(planned);
+    return new PendingMigration(planned, cssPlans);
   }
 
   private List<Integer> findPageIds(String templateId, String templateName)
@@ -175,6 +191,158 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
               + ") before migrating a region rename",
           e);
     }
+  }
+
+  /**
+   * Plans theme region CSS migrations for a legacy assembly-template region rename (issue #9651).
+   * Legacy assembly templates carry no persisted theme, so every theme is offered the rename; a
+   * theme whose persisted or cached {@code perc/perc_region.css} has no rule for the renamed region
+   * ids (within the stored template's outer region scope) returns an unchanged plan and its file is
+   * never written. Throws before anything is written when a theme's region CSS collides or
+   * references an ambiguous removed region, or when another template sharing the theme still
+   * depends on the affected selectors or owns the destination.
+   */
+  private List<PSRegionCSSMigration> planThemeRegionCssMigrations(
+      String templateId,
+      String templateName,
+      PSRegionRenameUtils.RenameDetection detection,
+      PSRegionTree storedTree)
+      throws PSAssemblyException {
+    if (themeService == null || detection == null || !detection.hasRenamesOrAmbiguous()) {
+      return List.of();
+    }
+    var themeNames = findThemeNames(templateName, templateId);
+    if (themeNames.isEmpty()) {
+      return List.of();
+    }
+    var scope = PSRegionCssRenameGuard.outerRegionScope(storedTree);
+    var planned = new ArrayList<PSRegionCSSMigration>();
+    for (var theme : themeNames) {
+      PSRegionCSSMigration plan;
+      try {
+        plan =
+            themeService.planRegionCSSRename(
+                theme,
+                templateId,
+                detection.getRenames(),
+                detection.getAmbiguousRemovedIds(),
+                scope);
+      } catch (PSDataServiceException | RuntimeException e) {
+        throw new PSAssemblyException(
+            "Cannot save assembly template '"
+                + displayName(templateName, templateId)
+                + "' ("
+                + templateId
+                + "): "
+                + PSExceptionUtils.getMessageForLog(e)
+                + ". No changes were saved. Fix the theme region CSS conflict, or rename the"
+                + " region back, then save again.",
+            e);
+      }
+      if (plan == null || !plan.isChanged()) {
+        continue;
+      }
+      rejectSharedThemeRegionRename(templateName, templateId, theme, plan);
+      planned.add(plan);
+    }
+    return planned;
+  }
+
+  private boolean anyThemeHasRegionCss() throws PSAssemblyException {
+    if (themeService == null) {
+      return false;
+    }
+    List<PSThemeSummary> themes;
+    try {
+      themes = themeService.findAll();
+    } catch (PSDataServiceException | RuntimeException e) {
+      throw new PSAssemblyException(
+          "Cannot list themes to verify a legacy assembly template region rename: "
+              + PSExceptionUtils.getMessageForLog(e),
+          e);
+    }
+    if (themes == null) {
+      return false;
+    }
+    for (var theme : themes) {
+      if (theme != null && StringUtils.isNotBlank(theme.getRegionCssFilePath())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private List<String> findThemeNames(String templateName, String templateId)
+      throws PSAssemblyException {
+    List<PSThemeSummary> themes;
+    try {
+      themes = themeService.findAll();
+    } catch (PSDataServiceException | RuntimeException e) {
+      throw new PSAssemblyException(
+          "Cannot list themes to migrate region CSS for assembly template '"
+              + displayName(templateName, templateId)
+              + "' ("
+              + templateId
+              + ") after a region rename: "
+              + PSExceptionUtils.getMessageForLog(e)
+              + ". No changes were saved. Resolve the theme service error, then save again.",
+          e);
+    }
+    if (themes == null) {
+      return List.of();
+    }
+    var names = new LinkedHashSet<String>();
+    for (var theme : themes) {
+      if (theme != null && StringUtils.isNotBlank(theme.getName())) {
+        names.add(theme.getName());
+      }
+    }
+    var sorted = new ArrayList<>(names);
+    Collections.sort(sorted);
+    return sorted;
+  }
+
+  /**
+   * Rejects a theme region CSS migration when the concrete migrated selectors (old or new) also
+   * apply to another template using the same theme, mirroring the page-management template save
+   * guard. Fails before anything is written and names the conflicting templates.
+   */
+  private void rejectSharedThemeRegionRename(
+      String templateName, String templateId, String theme, PSRegionCSSMigration plan)
+      throws PSAssemblyException {
+    if (plan.getAffectedOldRuleKeys().isEmpty() && plan.getAffectedNewRuleKeys().isEmpty()) {
+      return;
+    }
+    List<PSTemplate> templates;
+    try {
+      templates = templateDao == null ? List.of() : templateDao.findAll();
+    } catch (PSDataServiceException | RuntimeException e) {
+      throw new PSAssemblyException(
+          "Cannot verify other templates using theme '"
+              + theme
+              + "' before migrating renamed region CSS for assembly template '"
+              + displayName(templateName, templateId)
+              + "' ("
+              + templateId
+              + ")",
+          e);
+    }
+    var conflicts =
+        PSRegionCssRenameGuard.findSharedThemeConflicts(templates, theme, plan, templateId);
+    if (conflicts.isEmpty()) {
+      return;
+    }
+    throw new PSAssemblyException(
+        "Cannot save assembly template '"
+            + displayName(templateName, templateId)
+            + "' ("
+            + templateId
+            + "): it renames regions whose theme '"
+            + theme
+            + "' region CSS is shared with template(s) that conflict with the migration: "
+            + StringUtils.join(conflicts, "; ")
+            + ". No changes were saved. Update or rename those templates first, use a separate"
+            + " theme, or rename the region back, then save again.");
   }
 
   /** Parses template markup into a region tree; returns {@code null} when the markup is blank. */
@@ -353,23 +521,34 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
   }
 
   /**
-   * Prepared page migrations applied after the assembly template is saved. Pages are content items
-   * saved outside the assembly-template transaction, so failures are compensated explicitly: an
-   * immediate failure restores the pages already written, and a later rollback of the enclosing
-   * transaction triggers the same compensation through transaction synchronization.
+   * Prepared page and theme region CSS migrations applied after the assembly template is saved.
+   * Pages are content items saved outside the assembly-template transaction and theme region CSS
+   * lives on the filesystem, so failures are compensated explicitly: an immediate failure restores
+   * the theme CSS and pages already written, and a later rollback of the enclosing transaction
+   * triggers the same compensation through transaction synchronization.
    */
   private final class PendingMigration implements PendingRegionRenameMigration {
     private final List<PlannedPageMigration> planned;
+    private final List<PSRegionCSSMigration> cssPlans;
     private final List<PlannedPageMigration> applied = new ArrayList<>();
+    private final List<PSRegionCSSMigration> cssApplied = new ArrayList<>();
     private boolean compensated;
 
-    PendingMigration(List<PlannedPageMigration> planned) {
+    PendingMigration(List<PlannedPageMigration> planned, List<PSRegionCSSMigration> cssPlans) {
       this.planned = planned;
+      this.cssPlans = cssPlans;
     }
 
     @Override
     public void apply() throws PSAssemblyException {
       try {
+        for (var css : cssPlans) {
+          themeService.applyRegionCSSRename(css);
+          cssApplied.add(css);
+          log.info(
+              "Migrated region CSS for theme {} after legacy assembly template region rename",
+              css.getTheme());
+        }
         for (var migration : planned) {
           pageDao.save(migration.page);
           applied.add(migration);
@@ -380,7 +559,7 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
         }
       } catch (PSDataServiceException | RuntimeException e) {
         throw new PSAssemblyException(
-            "Failed to migrate page region branches after an assembly template region rename: "
+            "Failed to migrate region rename changes after an assembly template region rename: "
                 + PSExceptionUtils.getMessageForLog(e),
             e);
       }
@@ -408,6 +587,23 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
         return;
       }
       compensated = true;
+      for (int i = cssApplied.size() - 1; i >= 0; i--) {
+        var css = cssApplied.get(i);
+        try {
+          themeService.restoreRegionCSS(css);
+          log.info(
+              "Restored theme {} region CSS after failed legacy assembly template region rename"
+                  + " migration",
+              css.getTheme());
+        } catch (PSDataServiceException | RuntimeException e) {
+          log.error(
+              "Failed to restore theme {} region CSS after assembly template region rename"
+                  + " migration failure: {}",
+              css.getTheme(),
+              PSExceptionUtils.getMessageForLog(e));
+          log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+        }
+      }
       for (int i = applied.size() - 1; i >= 0; i--) {
         var migration = applied.get(i);
         try {

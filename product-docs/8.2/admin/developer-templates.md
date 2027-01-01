@@ -475,8 +475,21 @@ to the new id (preserving nesting, widgets, and CSS classes), while pages that d
 reference the renamed region stay untouched. The save is refused with nothing written
 when an affected page is checked out to someone else, a page already has its own region
 with the new id, the rename cannot be paired confidently, or the template markup cannot
-be parsed while pages reference the template. Theme region-specific CSS
-(`perc/perc_region.css`) on this legacy path is not migrated yet.
+be parsed while pages reference the template.
+
+Theme region-specific CSS (`perc/perc_region.css`) follows the rename in the same legacy
+save too: rules keyed by the old region ids (`#outer.perc-region #region.perc-region`) —
+including descendant rules under a renamed outer region — are rewritten to the new ids
+with their properties intact, leaving unrelated rules and rules for other outer regions
+untouched. Because legacy assembly templates do not carry a theme of their own, every
+theme whose `perc/perc_region.css` references the renamed regions within the template's
+outer region scope is migrated; a theme with no matching rules, or a save that does not
+rename a region, leaves its CSS file unchanged. The save is refused with nothing written
+when the rewrite would collide with an existing rule for the new id, when a removed
+region's styling cannot be paired confidently with its new id, or when another template
+using that theme still depends on the affected selectors or already owns a destination
+region id (update those templates or use a separate theme, then save again). The same
+guards apply to the legacy cache/edit copy of the theme region CSS.
 
 ### Classic template dialogs use the npm CodeMirror bundle
 

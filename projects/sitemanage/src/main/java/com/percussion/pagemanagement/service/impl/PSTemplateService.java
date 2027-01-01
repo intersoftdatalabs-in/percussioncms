@@ -431,7 +431,9 @@ public class PSTemplateService implements IPSTemplateService {
     if (isBlank(theme)) {
       return null;
     }
-    var scope = outerRegionScope(storedTemplate);
+    var scope =
+        PSRegionCssRenameGuard.outerRegionScope(
+            storedTemplate == null ? null : storedTemplate.getRegionTree());
     var templateId = toSave == null ? null : toSave.getId();
     var plan =
         themeService.planRegionCSSRename(
@@ -459,8 +461,8 @@ public class PSTemplateService implements IPSTemplateService {
     }
     var savedId = toSave == null ? null : toSave.getId();
     var conflicts =
-        findSharedThemeConflicts(
-            theme, plan.getAffectedOldRuleKeys(), plan.getAffectedNewRuleKeys(), savedId);
+        PSRegionCssRenameGuard.findSharedThemeConflicts(
+            loadUserTemplatesForThemeCheck(theme), theme, plan, savedId);
     if (conflicts.isEmpty()) {
       return;
     }
@@ -475,63 +477,6 @@ public class PSTemplateService implements IPSTemplateService {
             + " theme, or rename the region back, then save again.");
   }
 
-  private List<String> findSharedThemeConflicts(
-      String theme, Set<String> oldRuleKeys, Set<String> newRuleKeys, String savedId)
-      throws PSDataServiceException {
-    var templates = loadUserTemplatesForThemeCheck(theme);
-    if (templates.isEmpty()) {
-      return List.of();
-    }
-    var conflicts = new ArrayList<String>();
-    var seenIds = new HashSet<String>();
-    for (var other : templates) {
-      if (other == null) {
-        continue;
-      }
-      var otherId = other.getId();
-      if (StringUtils.equals(otherId, savedId) || !seenIds.add(otherId)) {
-        continue;
-      }
-      if (!StringUtils.equals(other.getTheme(), theme)) {
-        continue;
-      }
-      var sharedOld = new LinkedHashSet<String>();
-      var sharedNew = new LinkedHashSet<String>();
-      for (var key : applicableSelectorKeys(other)) {
-        if (oldRuleKeys.contains(key)) {
-          sharedOld.add(describeSelectorKey(key));
-        }
-        if (newRuleKeys.contains(key)) {
-          sharedNew.add(describeSelectorKey(key));
-        }
-      }
-      if (!sharedOld.isEmpty() || !sharedNew.isEmpty()) {
-        conflicts.add(
-            "template '"
-                + StringUtils.defaultString(other.getName(), otherId)
-                + "' ("
-                + otherId
-                + ") "
-                + describeSharedSelectors(sharedOld, sharedNew));
-      }
-    }
-    return conflicts;
-  }
-
-  private static String describeSharedSelectors(Set<String> sharedOld, Set<String> sharedNew) {
-    var detail = new StringBuilder();
-    if (!sharedOld.isEmpty()) {
-      detail.append("still matches old selector(s) ").append(sharedOld);
-    }
-    if (!sharedNew.isEmpty()) {
-      if (detail.length() > 0) {
-        detail.append(" and ");
-      }
-      detail.append("also matches migrated selector(s) ").append(sharedNew);
-    }
-    return detail.toString();
-  }
-
   private List<PSTemplate> loadUserTemplatesForThemeCheck(String theme)
       throws PSDataServiceException {
     try {
@@ -544,83 +489,6 @@ public class PSTemplateService implements IPSTemplateService {
               + "' before migrating renamed region CSS",
           e);
     }
-  }
-
-  /**
-   * Every theme region CSS selector shape that can match regions in the template: each region's
-   * self selector plus every ancestor-region / descendant-region pair, excluding the synthetic
-   * layout root.
-   */
-  private static Set<String> applicableSelectorKeys(PSTemplate template) {
-    var keys = new LinkedHashSet<String>();
-    if (template == null || template.getRegionTree() == null) {
-      return keys;
-    }
-    var root = template.getRegionTree().getRootRegion();
-    if (root == null || root.getChildren() == null) {
-      return keys;
-    }
-    for (var child : root.getChildren()) {
-      if (child instanceof PSRegion region) {
-        collectSelectorKeys(region, new ArrayList<>(), keys);
-      }
-    }
-    return keys;
-  }
-
-  private static void collectSelectorKeys(
-      PSRegion region, List<String> ancestors, Set<String> keys) {
-    var id = region.getRegionId();
-    if (isNotBlank(id)) {
-      keys.add(selectorRuleKey(id, id));
-      for (var ancestor : ancestors) {
-        keys.add(selectorRuleKey(ancestor, id));
-      }
-      ancestors.add(id);
-    }
-    if (region.getChildren() != null) {
-      for (var child : region.getChildren()) {
-        if (child instanceof PSRegion childRegion) {
-          collectSelectorKeys(childRegion, ancestors, keys);
-        }
-      }
-    }
-    if (isNotBlank(id)) {
-      ancestors.remove(ancestors.size() - 1);
-    }
-  }
-
-  private static String selectorRuleKey(String outer, String region) {
-    return outer + "\u0000" + region;
-  }
-
-  private static String describeSelectorKey(String key) {
-    var separator = key.indexOf('\u0000');
-    var outer = key.substring(0, separator);
-    var region = key.substring(separator + 1);
-    return outer.equals(region) ? "#" + outer : "#" + outer + " #" + region;
-  }
-
-  /**
-   * Outer-most region ids of the stored template (the root region's rendered child regions). The
-   * theme region CSS rules of this template are keyed by these outer ids; scoping the migration to
-   * them leaves rules belonging to other templates sharing the theme untouched.
-   */
-  private static Set<String> outerRegionScope(PSTemplate storedTemplate) {
-    var scope = new LinkedHashSet<String>();
-    if (storedTemplate == null || storedTemplate.getRegionTree() == null) {
-      return scope;
-    }
-    var root = storedTemplate.getRegionTree().getRootRegion();
-    if (root == null || root.getChildren() == null) {
-      return scope;
-    }
-    for (var child : root.getChildren()) {
-      if (child instanceof PSRegion region && isNotBlank(region.getRegionId())) {
-        scope.add(region.getRegionId());
-      }
-    }
-    return scope;
   }
 
   private static String resolveThemeForRegionCssMigration(
