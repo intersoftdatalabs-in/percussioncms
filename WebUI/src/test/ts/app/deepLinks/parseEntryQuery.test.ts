@@ -579,6 +579,27 @@ describe("parse entry refactor parity (#6113)", () => {
     expect(parseClientPath("/explorer").clientPath).toBe("/explorer");
     expect(parseEntryQuery("?entry=explorer").clientPath).toBe("/explorer");
   });
+
+  it("forwards validated Configuration Catalog filters and key on the admin handoff (#9795)", () => {
+    const p = parseEntryQuery(
+      "?entry=admin&tab=configuration&q=bind&category=Server&visibility=ADMIN" +
+        "&access=readonly&modifiedOnly=1&key=bindPort&bogus=dropped",
+    );
+    expect(p.clientPath).toBe(
+      "/admin/configuration?q=bind&category=Server&visibility=ADMIN" +
+        "&access=readonly&modifiedOnly=1&key=bindPort",
+    );
+    // Invalid enum/flag values fall back to defaults (omitted), never echoed.
+    expect(
+      parseEntryQuery(
+        "?entry=admin&tab=configuration&visibility=ROOT&modifiedOnly=yes",
+      ).clientPath,
+    ).toBe("/admin/configuration");
+    // Config params do not leak onto other admin tabs.
+    expect(
+      parseEntryQuery("?entry=admin&tab=tasks&q=bind&key=bindPort").clientPath,
+    ).toBe("/admin/tasks");
+  });
 });
 
 

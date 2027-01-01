@@ -18,6 +18,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ConfigurationCatalogForbiddenError,
+  ConfigurationCatalogNotFoundError,
   ConfigurationCatalogValidationError,
   bulkResetConfigurationCatalog,
   clearConfigurationCatalogPendingRestarts,
@@ -79,6 +80,11 @@ import {
   type AuditFilterSnapshot,
 } from "./configurationCatalogShared";
 import { restoreFocusTo, useEscapeDismiss } from "./useEscapeDismiss";
+import {
+  parseConfigurationCatalogUrl,
+  replaceConfigurationCatalogUrl,
+  type ConfigurationCatalogUrlState,
+} from "./configurationCatalogUrl";
 
 /**
  * Admin/Developer Configuration browser with typed edits (#9029 Slices 1–2, Server/JVM domain)
@@ -98,13 +104,31 @@ import { restoreFocusTo, useEscapeDismiss } from "./useEscapeDismiss";
  * Escape-to-dismiss + trigger focus restoration for the detail/import/audit panels (#9562).
  */
 export const ConfigurationCatalogSection: React.FC = () => {
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("");
-  const [sourceFile, setSourceFile] = useState("");
-  const [modifiedOnly, setModifiedOnly] = useState(false);
-  const [visibility, setVisibility] = useState("");
-  const [accessFilter, setAccessFilter] = useState<AccessFilter>("all");
-  const [pendingRestartOnly, setPendingRestartOnly] = useState(false);
+  // URL deep-link state (#9795): browse filters + inspected key initialize from the
+  // address bar query so a shared/reloaded link restores the exact view; later
+  // changes are mirrored back via history.replaceState (see the sync effect by
+  // `inspect`). Parsed once — window.location, not the router, so the section
+  // needs no Router context (its Vitest harness mounts it bare).
+  const [initialUrlState] = useState<ConfigurationCatalogUrlState>(() =>
+    parseConfigurationCatalogUrl(
+      typeof window !== "undefined" ? window.location.search : "",
+    ),
+  );
+  // Deep-link key still in flight: while the initial ?key= inspection has not
+  // settled, the URL sync must keep that key instead of deleting it because
+  // `selected` is still null. Cleared on settle (success or graceful failure).
+  const pendingDeepLinkKeyRef = useRef(initialUrlState.key);
+  const [query, setQuery] = useState(initialUrlState.query);
+  const [category, setCategory] = useState(initialUrlState.category);
+  const [sourceFile, setSourceFile] = useState(initialUrlState.sourceFile);
+  const [modifiedOnly, setModifiedOnly] = useState(initialUrlState.modifiedOnly);
+  const [visibility, setVisibility] = useState(initialUrlState.visibility);
+  const [accessFilter, setAccessFilter] = useState<AccessFilter>(
+    initialUrlState.accessFilter,
+  );
+  const [pendingRestartOnly, setPendingRestartOnly] = useState(
+    initialUrlState.pendingRestartOnly,
+  );
   // Server-driven catalog facets (#9482): category/source filter options + pill counts.
   const [facets, setFacets] = useState<ConfigurationCatalogFacets | null>(null);
   // Role-aware read-only state (#9653): facets.canEdit === false means the caller (Designer) may
@@ -816,7 +840,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
   }, []);
 
   const inspect = useCallback(
-    async (key: string, trigger?: HTMLButtonElement | null) => {
+    async (
+      key: string,
+      trigger?: HTMLButtonElement | null,
+      options?: { suppressError?: boolean },
+    ) => {
       if (trigger) {
         detailTriggerRef.current = trigger;
       }
@@ -825,6 +853,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       resetHistory();
       try {
         const detail = await getConfigurationCatalogEntry(key);
+        pendingDeepLinkKeyRef.current = "";
         setSelected(detail);
         setEditValue(initialEditValue(detail));
         setListDraft("");
@@ -839,6 +868,20 @@ export const ConfigurationCatalogSection: React.FC = () => {
         if (isSessionRedirectError(err)) {
           return;
         }
+        // Deep-link degradation (#9795): a Designer opening an Admin-only ?key=
+        // gets the same 404 as an unknown key (the server never leaks ADMIN
+        // entries to Designer callers, #9067). Fail soft — no error banner, no
+        // forbidden takeover, and the key param is dropped by the URL sync as
+        // the browse view simply stays put.
+        if (
+          options?.suppressError &&
+          (err instanceof ConfigurationCatalogNotFoundError ||
+            err instanceof ConfigurationCatalogForbiddenError)
+        ) {
+          pendingDeepLinkKeyRef.current = "";
+          setSelected(null);
+          return;
+        }
         if (err instanceof ConfigurationCatalogForbiddenError) {
           setForbidden(true);
         } else {
@@ -850,6 +893,49 @@ export const ConfigurationCatalogSection: React.FC = () => {
     },
     [resetHistory],
   );
+
+  // Deep-link inspection (#9795): settle the initial ?key= exactly once. The
+  // mount catalog load above already carries the URL filters; a suppressed
+  // failure (Designer/unknown key) leaves that browse view untouched.
+  const deepLinkInspectStarted = useRef(false);
+  useEffect(() => {
+    if (deepLinkInspectStarted.current) {
+      return;
+    }
+    deepLinkInspectStarted.current = true;
+    if (initialUrlState.key) {
+      void inspect(initialUrlState.key, null, { suppressError: true });
+    }
+  }, [initialUrlState.key, inspect]);
+
+  // URL sync (#9795): mirror the applied browse state + inspected key into the
+  // address bar with replaceState so reload/share restores this exact view.
+  // Unrelated params (entry/tab/tool/…) are preserved by the serializer.
+  useEffect(() => {
+    replaceConfigurationCatalogUrl({
+      query,
+      category,
+      sourceFile,
+      visibility,
+      accessFilter,
+      modifiedOnly,
+      pendingRestartOnly,
+      key: selected?.key ?? pendingDeepLinkKeyRef.current,
+    });
+  }, [
+    query,
+    category,
+    sourceFile,
+    visibility,
+    accessFilter,
+    modifiedOnly,
+    pendingRestartOnly,
+    selected?.key,
+    // Settlement matters: a suppressed deep-link failure clears the pending
+    // key ref without any other dep changing, so the loading flip is what
+    // re-runs the sync that drops ?key= from the URL (#9795).
+    detailLoading,
+  ]);
 
   // Catalog-row + pending-restart application (#9172): unconditional — the
   // row for the written key must reflect the server result even when the
@@ -1081,6 +1167,29 @@ export const ConfigurationCatalogSection: React.FC = () => {
     // edits stay in the inputs until the admin submits the audit form.
     void loadAuditPage(0, appliedAuditFilters);
   }, [auditOpen, closeAudit, loadAuditPage, appliedAuditFilters, canEdit]);
+
+  // Per-key audit shortcut (#9795): the detail panel's "View audit history"
+  // opens the audit drawer pre-filtered to the inspected key — draft and
+  // applied snapshots both reset to exactly that key at offset 0, so the
+  // first page (and any export) is scoped to the key and nothing else.
+  const openAuditForKey = useCallback(
+    (key: string) => {
+      if (!canEdit || !key) {
+        return;
+      }
+      const filters: AuditFilterSnapshot = { ...EMPTY_AUDIT_FILTERS, key };
+      setAuditKeyFilter(key);
+      setAuditActorFilter("");
+      setAuditSourceFilter("");
+      setAuditActionFilter("");
+      setAuditSinceFilter("");
+      setAuditUntilFilter("");
+      setAppliedAuditFilters(filters);
+      setAuditOpen(true);
+      void loadAuditPage(0, filters);
+    },
+    [canEdit, loadAuditPage],
+  );
 
   // Chip editor (#9483): add the draft entry (or a comma-pasted batch of entries) as chips.
   // Blank or duplicate candidates are rejected inline with nothing added; on success the pending
@@ -2190,6 +2299,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
               {pendingClusterEntries.length > 0 && (
                 <table
                   data-testid="config-pending-restart-cluster-table"
+                  aria-label={message(ADMIN_MSG.CONFIG_PENDING_RESTART_CLUSTER_TABLE_LABEL)}
                   style={{ borderCollapse: "collapse", fontSize: 13, marginTop: 4 }}
                 >
                   <thead>
@@ -2473,6 +2583,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
           onResetEdit={() => void resetEdit()}
           onToggleHistory={toggleHistory}
           onRollbackToBackup={(entry) => void rollbackToBackup(entry)}
+          onViewAuditHistory={
+            canEdit && selected.key ? () => openAuditForKey(selected.key as string) : undefined
+          }
         />
       )}
       {pendingRollback && (

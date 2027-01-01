@@ -17,11 +17,12 @@
 
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigurationCatalogSection } from "../../../main/ts/admin/configuration/ConfigurationCatalogSection";
 import * as configApi from "../../../main/ts/api/configcatalog";
 import {
   ConfigurationCatalogForbiddenError,
+  ConfigurationCatalogNotFoundError,
   ConfigurationCatalogValidationError,
 } from "../../../main/ts/api/configcatalog";
 import type { ConfigurationCatalogFacets } from "../../../main/ts/api/configcatalog";
@@ -266,6 +267,9 @@ const DEFAULT_FACETS = {
 
 describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
   beforeEach(() => {
+    // #9795: the section mirrors browse state into the address bar; reset the
+    // jsdom URL so no test inherits a previous test's deep-link params.
+    window.history.replaceState(null, "", "/");
     vi.resetAllMocks();
     mockedFacets.mockResolvedValue(DEFAULT_FACETS);
     // #9702: rollback clicks preview first; default to a one-key diff echoing the request.
@@ -5691,5 +5695,178 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.click(screen.getByTestId("config-sort-key"));
     expect(screen.getByTestId("config-col-key")).toHaveAttribute("aria-sort", "ascending");
     expect(screen.getByTestId("config-row-paged-01")).not.toBeNull();
+  });
+});
+
+describe("ConfigurationCatalogSection URL deep links (#9795)", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+    vi.resetAllMocks();
+    mockedFacets.mockResolvedValue(DEFAULT_FACETS);
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, "", "/");
+  });
+
+  function urlParams(): URLSearchParams {
+    return new URLSearchParams(window.location.search);
+  }
+
+  it("restores filters and the selected key from the URL on mount", async () => {
+    const pendingPort = { ...PORT, pendingRestart: true };
+    window.history.replaceState(
+      null,
+      "",
+      "/cm/app/admin/configuration?q=bind&category=Server&sourceFile=server.properties" +
+        "&visibility=ADMIN&access=writable&modifiedOnly=1&pendingRestart=1&key=bindPort",
+    );
+    mockedList.mockResolvedValue([pendingPort]);
+    mockedGet.mockResolvedValue(pendingPort);
+    render(<ConfigurationCatalogSection />);
+
+    expect(await screen.findByTestId("config-detail")).toBeDefined();
+    expect(mockedGet).toHaveBeenCalledWith("bindPort");
+    expect(mockedList).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: "bind",
+        category: "Server",
+        sourceFile: "server.properties",
+        visibility: "ADMIN",
+        modifiedOnly: true,
+        pendingRestart: true,
+        readOnly: false,
+      }),
+    );
+    expect((screen.getByTestId("config-search-input") as HTMLInputElement).value).toBe(
+      "bind",
+    );
+    expect(
+      (screen.getByTestId("config-category-filter") as HTMLSelectElement).value,
+    ).toBe("Server");
+    expect(
+      (screen.getByTestId("config-visibility-filter") as HTMLSelectElement).value,
+    ).toBe("ADMIN");
+    expect(screen.getByTestId("config-access-writable")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect((screen.getByTestId("config-modified-only") as HTMLInputElement).checked).toBe(
+      true,
+    );
+    // The settled view keeps the shareable URL intact.
+    expect(urlParams().get("key")).toBe("bindPort");
+    expect(urlParams().get("q")).toBe("bind");
+  });
+
+  it("mirrors search, toggles, inspect, and close into the URL", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    fireEvent.change(screen.getByTestId("config-search-input"), {
+      target: { value: "bind" },
+    });
+    await waitFor(() => expect(urlParams().get("q")).toBe("bind"));
+
+    fireEvent.click(screen.getByTestId("config-modified-only"));
+    await waitFor(() => expect(urlParams().get("modifiedOnly")).toBe("1"));
+
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    await waitFor(() => expect(urlParams().get("key")).toBe("bindPort"));
+
+    fireEvent.click(screen.getByTestId("config-detail-close"));
+    await waitFor(() => expect(urlParams().get("key")).toBeNull());
+    expect(urlParams().get("q")).toBe("bind");
+  });
+
+  it("degrades gracefully when a Designer opens an Admin-only ?key= link", async () => {
+    window.history.replaceState(null, "", "/cm/app/admin/configuration?key=bindPort");
+    mockedFacets.mockResolvedValue({ ...DEFAULT_FACETS, canEdit: false });
+    mockedList.mockResolvedValue([CONSOLE_COLUMNS]);
+    // #9067: the server answers a Designer ADMIN-key lookup with 404, exactly
+    // like an unknown key — no ADMIN entry data ever reaches the client.
+    mockedGet.mockRejectedValue(new ConfigurationCatalogNotFoundError());
+    render(<ConfigurationCatalogSection />);
+
+    expect(await screen.findByTestId("config-row-consoleColumns")).toBeDefined();
+    await waitFor(() => expect(mockedGet).toHaveBeenCalledWith("bindPort"));
+    await waitFor(() => expect(urlParams().get("key")).toBeNull());
+    expect(screen.queryByTestId("config-detail")).toBeNull();
+    expect(screen.queryByTestId("config-detail-error")).toBeNull();
+    expect(screen.queryByTestId("config-catalog-forbidden")).toBeNull();
+    expect(screen.getByTestId("config-catalog-table")).toBeDefined();
+  });
+
+  it("View audit history opens the audit panel pre-filtered to the selected key", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedAudit.mockResolvedValue({
+      entries: [
+        {
+          key: "bindPort",
+          action: "UPDATE",
+          actor: "adminUser",
+          sourceFile: "server.properties",
+          timestamp: "2026-01-01T00:00:00Z",
+          oldValueMasked: "9992",
+          newValueMasked: "8080",
+        },
+      ],
+      total: 1,
+      offset: 0,
+      limit: 25,
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-detail-audit-button"));
+
+    expect(await screen.findByTestId("config-audit-panel")).toBeDefined();
+    expect(
+      (screen.getByTestId("config-audit-filter-key") as HTMLInputElement).value,
+    ).toBe("bindPort");
+    expect(mockedAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ key: "bindPort", offset: 0, actor: "", sourceFile: "" }),
+    );
+    expect(
+      screen.getByTestId("config-audit-row-bindPort-0").textContent,
+    ).toContain("bindPort");
+  });
+
+  it("read-only (Designer) callers do not see the audit shortcut", async () => {
+    mockedFacets.mockResolvedValue({ ...DEFAULT_FACETS, canEdit: false });
+    mockedList.mockResolvedValue([CONSOLE_COLUMNS]);
+    mockedGet.mockResolvedValue(CONSOLE_COLUMNS);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-consoleColumns"));
+    await screen.findByTestId("config-detail");
+    expect(screen.queryByTestId("config-detail-audit-button")).toBeNull();
+  });
+
+  it("pending-restart cluster table carries a localized accessible name", async () => {
+    const pendingPort = { ...PORT, pendingRestart: true };
+    mockedList.mockResolvedValue([pendingPort]);
+    mockedPendingRestarts.mockResolvedValue([
+      {
+        key: "bindPort",
+        nodeId: "node-a",
+        changedBy: "adminUser",
+        changedAt: "2026-01-01T10:00:00Z",
+      },
+    ]);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-pending-restart-banner");
+    fireEvent.click(screen.getByTestId("config-pending-restart-cluster-toggle"));
+    await screen.findByTestId("config-pending-restart-cluster-row-bindPort");
+
+    expect(
+      screen
+        .getByTestId("config-pending-restart-cluster-table")
+        .getAttribute("aria-label"),
+    ).toBe("Pending-restart cluster details");
   });
 });

@@ -31,6 +31,10 @@ import {
   type SpaEntry,
 } from "./allowlists";
 import { detectSpaBasename, pathAfterBasename } from "./spaBasename";
+import {
+  configurationCatalogUrlParams,
+  parseConfigurationCatalogUrl,
+} from "../../admin/configuration/configurationCatalogUrl";
 
 /**
  * Parsed server-driven SPA entry (query contract only — never hash on server).
@@ -175,6 +179,19 @@ function buildAdminEntry(src: EntryFieldSource): ParsedSpaEntry {
       : undefined;
   const qs = new URLSearchParams();
   if (tool) qs.set("tool", tool);
+  // Configuration Catalog deep links (#9795): forward only the validated
+  // browse-filter/key params (canonical spellings, defaults omitted) so a
+  // shared spa.jsp?entry=admin&tab=configuration&q=…&key=… link restores the
+  // exact filtered view after the handoff to the path route. Anything else
+  // on the configuration tab is dropped, mirroring the tool allowlist above.
+  if (tab === "configuration") {
+    const catalogParams = configurationCatalogUrlParams(
+      parseConfigurationCatalogUrl(src.params),
+    );
+    for (const [name, value] of catalogParams) {
+      qs.set(name, value);
+    }
+  }
   const base = tab ? `/admin/${tab}` : "/admin";
   return {
     entry: "admin",

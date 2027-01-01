@@ -7482,4 +7482,111 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await settleConfigurationCatalogNetwork(page);
     assertQuietConsole(consoleErrors);
   });
+
+  test("filtered view and selected key restore from the URL after reload; detail audit shortcut opens pre-filtered audit (#9795)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Drive the UI into a filtered + inspected state; the address bar must
+    // mirror it (q= search draft, key= inspected entry) for sharing/reload.
+    await page.getByTestId("config-search-input").fill("bindPort");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("key"), {
+        timeout: 10_000,
+      })
+      .toBe("bindPort");
+    expect(new URL(page.url()).searchParams.get("q")).toBe("bindPort");
+
+    // Reloading the current URL restores the exact filters and the detail.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-configuration-section")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-detail")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-search-input")).toHaveValue("bindPort");
+    await expect(
+      page.getByTestId("config-detail").getByText("bindPort").first(),
+    ).toBeVisible();
+
+    // Per-key audit shortcut: opens the audit panel pre-filtered to the key.
+    await page.getByTestId("config-detail-audit-button").click();
+    await expect(page.getByTestId("config-audit-panel")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-audit-filter-key")).toHaveValue(
+      "bindPort",
+    );
+
+    // Cluster table a11y (#9795): when the live cell has pending-restart
+    // records, the expanded cluster table carries its localized label. The
+    // strict always-rendered assertion lives in the Vitest suite; here the
+    // banner state is server data, so only assert when the toggle exists.
+    const clusterToggle = page.getByTestId(
+      "config-pending-restart-cluster-toggle",
+    );
+    if (await clusterToggle.isVisible()) {
+      await clusterToggle.click();
+      await expect(
+        page.getByTestId("config-pending-restart-cluster-table"),
+      ).toBeVisible({ timeout: 20_000 });
+      await expect(
+        page.getByTestId("config-pending-restart-cluster-table"),
+      ).toHaveAttribute("aria-label", "Pending-restart cluster details");
+    }
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9795-config-catalog-deep-link.png",
+      ),
+    });
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("Designer opening an Admin-only ?key= deep link degrades gracefully with no detail or error (#9795)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsEditor(page);
+    // The documented spa.jsp entry form carries the config params through
+    // the handoff to the path route, where the Designer-scoped lookup 404s.
+    await page.goto(
+      `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=configuration&key=bindPort`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(page.getByTestId("perc-configuration-section")).toBeVisible({
+      timeout: 30_000,
+    });
+    await settleConfigurationCatalogNetwork(page);
+    // Graceful degradation: the browsable catalog stays, with no detail
+    // panel, no inline error, and no forbidden takeover, and the key param
+    // is dropped from the address bar.
+    await expect(page.getByTestId("config-detail")).toHaveCount(0);
+    await expect(page.getByTestId("config-detail-error")).toHaveCount(0);
+    await expect(page.getByTestId("config-catalog-forbidden")).toHaveCount(0);
+    expect(page.getByTestId("config-detail-audit-button")).toHaveCount(0);
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("key"), {
+        timeout: 10_000,
+      })
+      .toBeNull();
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
 });
