@@ -652,6 +652,10 @@ export function PageTemplateLayoutEditor({
         ...snapshot,
         sourceXml: fresh.sourceXml,
         htmlHeader: fresh.htmlHeader,
+        // A metadata save can change the template description, which the
+        // layout save serializes from this snapshot (#9803 Codex P1);
+        // never leave a stale description that would overwrite the save.
+        description: fresh.description,
       });
       setLayout((prev) => (prev ? refreshSnapshot(prev) : prev));
       setBaseline((prev) => (prev ? refreshSnapshot(prev) : prev));

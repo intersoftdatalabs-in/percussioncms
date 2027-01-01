@@ -2007,6 +2007,68 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(savedLayout.sourceXml).not.toContain("preserved-head");
   });
 
+  it("reconciles a saved metadata description so a later layout save does not revert it (#9803)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-metadata-description"),
+      ).toHaveValue("");
+    });
+    const descriptionMarker = "qa-9803 saved description";
+    fireEvent.change(screen.getByTestId("design-layout-metadata-description"), {
+      target: { value: descriptionMarker },
+    });
+    loadPageTemplateLayout.mockImplementation(async () =>
+      layoutApi.parsePageTemplateXml(
+        SAMPLE_TEMPLATE_XML.replace(
+          "<description>Sample page template</description>",
+          `<description>${descriptionMarker}</description>`,
+        ),
+      ),
+    );
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await waitFor(() => {
+      expect(savePageTemplateHtmlMetadata).toHaveBeenCalledWith(
+        expect.objectContaining({ description: descriptionMarker }),
+      );
+      expect(screen.getByTestId("design-layout-metadata-notice")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-back"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+    // Unsaved layout edit survived the description reconciliation.
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    const savedLayout = savePageTemplateLayout.mock.calls[0]?.[0] as {
+      description: string;
+      sourceXml: string;
+    };
+    expect(savedLayout.description).toBe(descriptionMarker);
+    expect(savedLayout.sourceXml).toContain(
+      `<description>${descriptionMarker}</description>`,
+    );
+    expect(savedLayout.sourceXml).not.toContain(
+      "<description>Sample page template</description>",
+    );
+  });
+
   it("preserves edits made while a metadata refresh is in flight (#9663 round 2)", async () => {
     await openEditor();
     fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
