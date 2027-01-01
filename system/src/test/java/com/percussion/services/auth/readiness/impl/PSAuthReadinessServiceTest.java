@@ -36,14 +36,31 @@ import com.percussion.services.auth.readiness.PSSsoIdpConfigReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput.SpCertificate;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput.SpCertificateKind;
-import java.time.Instant;
-import java.util.ArrayList;
+import java.io.OutputStream;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicLong;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.BasicConstraints;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.operator.ContentSigner;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -896,6 +913,395 @@ class PSAuthReadinessServiceTest {
     assertTrue(check.getSummary().contains("shared database"));
     assertTrue(check.getSummary().contains("3 link(s)"));
     assertEquals("", check.getRemediation());
+  }
+
+  private static final AtomicLong CERT_SERIALS = new AtomicLong(1);
+
+  private static X509Certificate testCertificate(String cn, Instant notBefore, Instant notAfter)
+      throws Exception {
+    KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+    generator.initialize(new ECGenParameterSpec("secp256r1"));
+    KeyPair keyPair = generator.generateKeyPair();
+    X500Name name = new X500Name("CN=" + cn);
+    JcaX509v3CertificateBuilder builder =
+        new JcaX509v3CertificateBuilder(
+            name,
+            BigInteger.valueOf(CERT_SERIALS.getAndIncrement()),
+            Date.from(notBefore),
+            Date.from(notAfter),
+            name,
+            keyPair.getPublic());
+    builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
+    ContentSigner signer =
+        new JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.getPrivate());
+    return new JcaX509CertificateConverter().getCertificate(builder.build(signer));
+  }
+
+  private static void writeKeystore(
+      Path path, String type, String password, Map<String, X509Certificate> certs)
+      throws Exception {
+    KeyStore keyStore = KeyStore.getInstance(type);
+    keyStore.load(null, null);
+    for (Map.Entry<String, X509Certificate> entry : certs.entrySet()) {
+      keyStore.setCertificateEntry(entry.getKey(), entry.getValue());
+    }
+    try (OutputStream out = Files.newOutputStream(path)) {
+      keyStore.store(out, password.toCharArray());
+    }
+  }
+
+  private static Path writeCertificatePem(Path path, X509Certificate certificate) throws Exception {
+    String base64 =
+        Base64.getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII))
+            .encodeToString(certificate.getEncoded());
+    Files.writeString(
+        path,
+        "-----BEGIN CERTIFICATE-----\n" + base64 + "\n-----END CERTIFICATE-----\n",
+        StandardCharsets.US_ASCII);
+    return path;
+  }
+
+  private static PSAuthInfraCheck trustAnchorCheck(Properties props) {
+    IPSAuthMailService mailService = mock(IPSAuthMailService.class);
+    when(mailService.resolveEffectiveConfig()).thenReturn(validMailConfig());
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    when(dao.checkSchemaTablesPresent()).thenReturn(allTablesPresent());
+    PSAuthReadinessService service =
+        new PSAuthReadinessService(mailService, dao, () -> props, () -> null);
+    return findCheck(
+        service.evaluateInfrastructure(), PSAuthReadinessService.CHECK_WEBAUTHN_TRUST_ANCHORS);
+  }
+
+  private static final String AAGUID_ALLOWED = "11111111-1111-1111-1111-111111111111";
+  private static final String AAGUID_OTHER = "22222222-2222-2222-2222-222222222222";
+
+  @Test
+  void webauthnTrustAnchorCheckPassesByDefault() {
+    PSAuthInfraCheck check = trustAnchorCheck(new Properties());
+    assertEquals(PSAuthCheckStatus.PASS, check.getStatus());
+    assertEquals("WebAuthn Attestation & Trust Anchors", check.getLabel());
+    assertTrue(check.getSummary().contains("Attestation policy 'none'"));
+    assertTrue(check.getSummary().contains("no trust-anchor keystore"));
+    assertEquals("", check.getRemediation());
+  }
+
+  @Test
+  void webauthnTrustAnchorCheckFailsForInvalidScalarSettingsWithoutConfiguredAnchors() {
+    // PSWebAuthnTrustAnchorResolver.resolveConfig() validates keystoreType and
+    // mdsCacheMinutes unconditionally, so readiness must FAIL on invalid scalars even
+    // when no keystore path / MDS URL is configured (no false PASS).
+    Properties badCacheNoMds = new Properties();
+    badCacheNoMds.setProperty("auth.webauthn.trustAnchors.mdsCacheMinutes", "99999");
+    PSAuthInfraCheck badCacheCheck = trustAnchorCheck(badCacheNoMds);
+    assertEquals(PSAuthCheckStatus.FAIL, badCacheCheck.getStatus());
+    assertTrue(badCacheCheck.getSummary().contains("must be between 1 and 10080"));
+
+    Properties nonIntegerCacheNoMds = new Properties();
+    nonIntegerCacheNoMds.setProperty("auth.webauthn.trustAnchors.mdsCacheMinutes", "not-a-number");
+    PSAuthInfraCheck nonIntegerCacheCheck = trustAnchorCheck(nonIntegerCacheNoMds);
+    assertEquals(PSAuthCheckStatus.FAIL, nonIntegerCacheCheck.getStatus());
+    assertTrue(nonIntegerCacheCheck.getSummary().contains("must be an integer between 1 and 10080"));
+
+    Properties badTypeNoKeystore = new Properties();
+    badTypeNoKeystore.setProperty("auth.webauthn.trustAnchors.keystoreType", "JCEKS");
+    PSAuthInfraCheck badTypeCheck = trustAnchorCheck(badTypeNoKeystore);
+    assertEquals(PSAuthCheckStatus.FAIL, badTypeCheck.getStatus());
+    assertTrue(badTypeCheck.getSummary().contains("must be JKS or PKCS12"));
+
+    Properties validScalarsNoAnchors = new Properties();
+    validScalarsNoAnchors.setProperty("auth.webauthn.trustAnchors.keystoreType", "PKCS12");
+    validScalarsNoAnchors.setProperty("auth.webauthn.trustAnchors.mdsCacheMinutes", "1440");
+    PSAuthInfraCheck validScalarsCheck = trustAnchorCheck(validScalarsNoAnchors);
+    assertEquals(PSAuthCheckStatus.PASS, validScalarsCheck.getStatus());
+  }
+
+  @Test
+  void webauthnTrustAnchorCheckFailsForInvalidAttestationAndAaguidLists() {
+    Properties invalidAttestation = new Properties();
+    invalidAttestation.setProperty("auth.webauthn.attestation", "indirect");
+    PSAuthInfraCheck attestationCheck = trustAnchorCheck(invalidAttestation);
+    assertEquals(PSAuthCheckStatus.FAIL, attestationCheck.getStatus());
+    assertTrue(attestationCheck.getSummary().contains("must be none or direct"));
+
+    Properties malformedAaguid = new Properties();
+    malformedAaguid.setProperty("auth.webauthn.allowedAaguids", "not-a-uuid");
+    PSAuthInfraCheck malformedCheck = trustAnchorCheck(malformedAaguid);
+    assertEquals(PSAuthCheckStatus.FAIL, malformedCheck.getStatus());
+    assertTrue(malformedCheck.getSummary().contains("Invalid AAGUID"));
+
+    Properties blankAaguid = new Properties();
+    blankAaguid.setProperty("auth.webauthn.blockedAaguids", AAGUID_ALLOWED + ", ");
+    PSAuthInfraCheck blankCheck = trustAnchorCheck(blankAaguid);
+    assertEquals(PSAuthCheckStatus.FAIL, blankCheck.getStatus());
+    assertTrue(blankCheck.getSummary().contains("Invalid AAGUID"));
+
+    Properties partialConflict = new Properties();
+    partialConflict.setProperty(
+        "auth.webauthn.allowedAaguids", AAGUID_ALLOWED + "," + AAGUID_OTHER);
+    partialConflict.setProperty("auth.webauthn.blockedAaguids", AAGUID_ALLOWED);
+    PSAuthInfraCheck conflictCheck = trustAnchorCheck(partialConflict);
+    assertEquals(PSAuthCheckStatus.WARN, conflictCheck.getStatus());
+    assertTrue(conflictCheck.getSummary().contains("appear in both"));
+    assertTrue(conflictCheck.getSummary().contains(AAGUID_ALLOWED));
+    assertTrue(conflictCheck.getRemediation().contains("allowedAaguids/blockedAaguids"));
+
+    Properties totalConflict = new Properties();
+    totalConflict.setProperty("auth.webauthn.allowedAaguids", AAGUID_ALLOWED);
+    totalConflict.setProperty("auth.webauthn.blockedAaguids", AAGUID_ALLOWED);
+    PSAuthInfraCheck totalConflictCheck = trustAnchorCheck(totalConflict);
+    assertEquals(PSAuthCheckStatus.FAIL, totalConflictCheck.getStatus());
+    assertTrue(totalConflictCheck.getSummary().contains("no authenticator can register"));
+  }
+
+  @Test
+  void webauthnTrustAnchorCheckWarnsForDirectAttestationWithoutAnchors() {
+    Properties props = new Properties();
+    props.setProperty("auth.webauthn.attestation", "direct");
+    PSAuthInfraCheck check = trustAnchorCheck(props);
+    assertEquals(PSAuthCheckStatus.WARN, check.getStatus());
+    assertTrue(check.getSummary().contains("direct is configured without any trust anchors"));
+    assertTrue(check.getRemediation().contains("auth.webauthn.trustAnchors.*"));
+  }
+
+  @Test
+  void webauthnTrustAnchorCheckPassesWithValidKeystoreAndNeverLeaksPassword(@TempDir Path dir)
+      throws Exception {
+    Instant now = Instant.now();
+    Path keystore = dir.resolve("webauthn-trust-anchors.p12");
+    // mkd-code-review[secrets.heuristic]: test-only fixture keystore password proving it never
+    // appears in readiness output (issue #9840).
+    // gitleaks:allow
+    String password = "SuperSecret-TrustAnchor-Pw!";
+    writeKeystore(
+        keystore,
+        "PKCS12",
+        password,
+        Map.of(
+            "manufacturer-root",
+            testCertificate("Manufacturer Root", now.minusSeconds(3_600), now.plusSeconds(365 * 86_400L))));
+
+    Properties props = new Properties();
+    props.setProperty("auth.webauthn.attestation", "direct");
+    props.setProperty("auth.webauthn.trustAnchors.keystorePath", keystore.toString());
+    props.setProperty("auth.webauthn.trustAnchors.keystorePassword", password);
+    props.setProperty("auth.webauthn.trustAnchors.keystoreType", "PKCS12");
+
+    IPSAuthMailService mailService = mock(IPSAuthMailService.class);
+    when(mailService.resolveEffectiveConfig()).thenReturn(validMailConfig());
+    IPSAuthSecurityDao dao = mock(IPSAuthSecurityDao.class);
+    when(dao.checkSchemaTablesPresent()).thenReturn(allTablesPresent());
+    PSAuthReadinessService service =
+        new PSAuthReadinessService(mailService, dao, () -> props, () -> null);
+    PSAuthInfraReport report = service.evaluateInfrastructure();
+
+    PSAuthInfraCheck check = findCheck(report, PSAuthReadinessService.CHECK_WEBAUTHN_TRUST_ANCHORS);
+    assertEquals(PSAuthCheckStatus.PASS, check.getStatus());
+    assertTrue(check.getSummary().contains("Attestation policy 'direct'"));
+    assertTrue(check.getSummary().contains("trust-anchor keystore"));
+    assertTrue(check.getSummary().contains("1 certificate(s), PKCS12"));
+    assertEquals("", check.getRemediation());
+    for (PSAuthInfraCheck anyCheck : report.getChecks()) {
+      assertFalse(anyCheck.getSummary().contains(password), "summary leaked password");
+      assertFalse(anyCheck.getRemediation().contains(password), "remediation leaked password");
+      assertFalse(anyCheck.getLabel().contains(password), "label leaked password");
+    }
+  }
+
+  @Test
+  void webauthnTrustAnchorCheckFailsForMissingUnreadableEmptyOrExpiredKeystore(@TempDir Path dir)
+      throws Exception {
+    Instant now = Instant.now();
+    String password = "RightPassword-1";
+
+    Properties missing = new Properties();
+    missing.setProperty(
+        "auth.webauthn.trustAnchors.keystorePath", dir.resolve("missing.p12").toString());
+    missing.setProperty("auth.webauthn.trustAnchors.keystorePassword", password);
+    PSAuthInfraCheck missingCheck = trustAnchorCheck(missing);
+    assertEquals(PSAuthCheckStatus.FAIL, missingCheck.getStatus());
+    assertTrue(missingCheck.getSummary().contains("keystore not found"));
+
+    Path valid = dir.resolve("valid.p12");
+    writeKeystore(
+        valid,
+        "PKCS12",
+        password,
+        Map.of(
+            "root",
+            testCertificate("Root", now.minusSeconds(3_600), now.plusSeconds(365 * 86_400L))));
+
+    Properties wrongPassword = new Properties();
+    wrongPassword.setProperty("auth.webauthn.trustAnchors.keystorePath", valid.toString());
+    wrongPassword.setProperty("auth.webauthn.trustAnchors.keystorePassword", "WrongSecret-9");
+    PSAuthInfraCheck wrongPasswordCheck = trustAnchorCheck(wrongPassword);
+    assertEquals(PSAuthCheckStatus.FAIL, wrongPasswordCheck.getStatus());
+    assertTrue(wrongPasswordCheck.getSummary().contains("could not be loaded"));
+    assertFalse(wrongPasswordCheck.getSummary().contains("WrongSecret-9"));
+    assertFalse(wrongPasswordCheck.getRemediation().contains("WrongSecret-9"));
+
+    Properties badType = new Properties();
+    badType.setProperty("auth.webauthn.trustAnchors.keystorePath", valid.toString());
+    badType.setProperty("auth.webauthn.trustAnchors.keystoreType", "JCEKS");
+    PSAuthInfraCheck badTypeCheck = trustAnchorCheck(badType);
+    assertEquals(PSAuthCheckStatus.FAIL, badTypeCheck.getStatus());
+    assertTrue(badTypeCheck.getSummary().contains("must be JKS or PKCS12"));
+
+    Path empty = dir.resolve("empty.p12");
+    writeKeystore(empty, "PKCS12", password, Map.of());
+    Properties emptyProps = new Properties();
+    emptyProps.setProperty("auth.webauthn.trustAnchors.keystorePath", empty.toString());
+    emptyProps.setProperty("auth.webauthn.trustAnchors.keystorePassword", password);
+    PSAuthInfraCheck emptyCheck = trustAnchorCheck(emptyProps);
+    assertEquals(PSAuthCheckStatus.FAIL, emptyCheck.getStatus());
+    assertTrue(emptyCheck.getSummary().contains("contains no X.509 certificates"));
+
+    Path expiredStore = dir.resolve("expired.p12");
+    writeKeystore(
+        expiredStore,
+        "PKCS12",
+        password,
+        Map.of(
+            "root",
+            testCertificate("Old Root", now.minusSeconds(2 * 365 * 86_400L), now.minusSeconds(60))));
+    Properties expiredProps = new Properties();
+    expiredProps.setProperty("auth.webauthn.trustAnchors.keystorePath", expiredStore.toString());
+    expiredProps.setProperty("auth.webauthn.trustAnchors.keystorePassword", password);
+    PSAuthInfraCheck expiredCheck = trustAnchorCheck(expiredProps);
+    assertEquals(PSAuthCheckStatus.FAIL, expiredCheck.getStatus());
+    assertTrue(expiredCheck.getSummary().contains("are expired"));
+  }
+
+  @Test
+  void webauthnTrustAnchorCheckWarnsForExpiringOrMixedKeystoreCertificates(@TempDir Path dir)
+      throws Exception {
+    Instant now = Instant.now();
+    String password = "StorePw-2";
+    Path expiring = dir.resolve("expiring.jks");
+    writeKeystore(
+        expiring,
+        "JKS",
+        password,
+        Map.of(
+            "soon",
+            testCertificate("Soon Root", now.minusSeconds(3_600), now.plusSeconds(10 * 86_400L))));
+    Properties expiringProps = new Properties();
+    expiringProps.setProperty("auth.webauthn.trustAnchors.keystorePath", expiring.toString());
+    expiringProps.setProperty("auth.webauthn.trustAnchors.keystorePassword", password);
+    PSAuthInfraCheck expiringCheck = trustAnchorCheck(expiringProps);
+    assertEquals(PSAuthCheckStatus.WARN, expiringCheck.getStatus());
+    assertTrue(expiringCheck.getSummary().contains("expire within 30 days"));
+
+    Path mixed = dir.resolve("mixed.jks");
+    writeKeystore(
+        mixed,
+        "JKS",
+        password,
+        Map.of(
+            "expired",
+            testCertificate("Old Root", now.minusSeconds(2 * 365 * 86_400L), now.minusSeconds(60)),
+            "valid",
+            testCertificate("New Root", now.minusSeconds(3_600), now.plusSeconds(365 * 86_400L))));
+    Properties mixedProps = new Properties();
+    mixedProps.setProperty("auth.webauthn.trustAnchors.keystorePath", mixed.toString());
+    mixedProps.setProperty("auth.webauthn.trustAnchors.keystorePassword", password);
+    PSAuthInfraCheck mixedCheck = trustAnchorCheck(mixedProps);
+    assertEquals(PSAuthCheckStatus.WARN, mixedCheck.getStatus());
+    assertTrue(mixedCheck.getSummary().contains("are expired"));
+  }
+
+  @Test
+  void webauthnTrustAnchorCheckValidatesFidoMdsConfiguration(@TempDir Path dir) throws Exception {
+    Instant now = Instant.now();
+    Path validRoot =
+        writeCertificatePem(
+            dir.resolve("mds-root.pem"),
+            testCertificate("MDS Root", now.minusSeconds(3_600), now.plusSeconds(365 * 86_400L)));
+
+    Properties nonHttps = new Properties();
+    nonHttps.setProperty("auth.webauthn.trustAnchors.mdsMetadataUrl", "http://mds.example.com/blob");
+    nonHttps.setProperty("auth.webauthn.trustAnchors.mdsRootCertificatePath", validRoot.toString());
+    PSAuthInfraCheck nonHttpsCheck = trustAnchorCheck(nonHttps);
+    assertEquals(PSAuthCheckStatus.FAIL, nonHttpsCheck.getStatus());
+    assertTrue(nonHttpsCheck.getSummary().contains("must be an https:// URL"));
+
+    Properties missingRoot = new Properties();
+    missingRoot.setProperty(
+        "auth.webauthn.trustAnchors.mdsMetadataUrl", "https://mds.example.com/blob");
+    PSAuthInfraCheck missingRootCheck = trustAnchorCheck(missingRoot);
+    assertEquals(PSAuthCheckStatus.FAIL, missingRootCheck.getStatus());
+    assertTrue(missingRootCheck.getSummary().contains("is required when"));
+
+    Properties missingRootFile = new Properties();
+    missingRootFile.setProperty(
+        "auth.webauthn.trustAnchors.mdsMetadataUrl", "https://mds.example.com/blob");
+    missingRootFile.setProperty(
+        "auth.webauthn.trustAnchors.mdsRootCertificatePath",
+        dir.resolve("nope.pem").toString());
+    PSAuthInfraCheck missingRootFileCheck = trustAnchorCheck(missingRootFile);
+    assertEquals(PSAuthCheckStatus.FAIL, missingRootFileCheck.getStatus());
+    assertTrue(missingRootFileCheck.getSummary().contains("root certificate not found"));
+
+    Path garbage = Files.writeString(dir.resolve("garbage.pem"), "not a certificate");
+    Properties garbageProps = new Properties();
+    garbageProps.setProperty(
+        "auth.webauthn.trustAnchors.mdsMetadataUrl", "https://mds.example.com/blob");
+    garbageProps.setProperty(
+        "auth.webauthn.trustAnchors.mdsRootCertificatePath", garbage.toString());
+    PSAuthInfraCheck garbageCheck = trustAnchorCheck(garbageProps);
+    assertEquals(PSAuthCheckStatus.FAIL, garbageCheck.getStatus());
+    assertTrue(garbageCheck.getSummary().contains("not a valid X.509 certificate"));
+
+    Properties expiredRoot = new Properties();
+    expiredRoot.setProperty(
+        "auth.webauthn.trustAnchors.mdsMetadataUrl", "https://mds.example.com/blob");
+    expiredRoot.setProperty(
+        "auth.webauthn.trustAnchors.mdsRootCertificatePath",
+        writeCertificatePem(
+                dir.resolve("old-root.pem"),
+                testCertificate(
+                    "Old MDS Root", now.minusSeconds(2 * 365 * 86_400L), now.minusSeconds(60)))
+            .toString());
+    PSAuthInfraCheck expiredRootCheck = trustAnchorCheck(expiredRoot);
+    assertEquals(PSAuthCheckStatus.FAIL, expiredRootCheck.getStatus());
+    assertTrue(expiredRootCheck.getSummary().contains("MDS root certificate is expired"));
+
+    Properties expiringRoot = new Properties();
+    expiringRoot.setProperty(
+        "auth.webauthn.trustAnchors.mdsMetadataUrl", "https://mds.example.com/blob");
+    expiringRoot.setProperty(
+        "auth.webauthn.trustAnchors.mdsRootCertificatePath",
+        writeCertificatePem(
+                dir.resolve("soon-root.pem"),
+                testCertificate(
+                    "Soon MDS Root", now.minusSeconds(3_600), now.plusSeconds(10 * 86_400L)))
+            .toString());
+    PSAuthInfraCheck expiringRootCheck = trustAnchorCheck(expiringRoot);
+    assertEquals(PSAuthCheckStatus.WARN, expiringRootCheck.getStatus());
+    assertTrue(expiringRootCheck.getSummary().contains("expires within 30 days"));
+
+    Properties badCache = new Properties();
+    badCache.setProperty(
+        "auth.webauthn.trustAnchors.mdsMetadataUrl", "https://mds.example.com/blob");
+    badCache.setProperty("auth.webauthn.trustAnchors.mdsRootCertificatePath", validRoot.toString());
+    badCache.setProperty("auth.webauthn.trustAnchors.mdsCacheMinutes", "99999");
+    PSAuthInfraCheck badCacheCheck = trustAnchorCheck(badCache);
+    assertEquals(PSAuthCheckStatus.FAIL, badCacheCheck.getStatus());
+    assertTrue(badCacheCheck.getSummary().contains("must be between 1 and 10080"));
+
+    Properties rootWithoutUrl = new Properties();
+    rootWithoutUrl.setProperty(
+        "auth.webauthn.trustAnchors.mdsRootCertificatePath", validRoot.toString());
+    PSAuthInfraCheck rootWithoutUrlCheck = trustAnchorCheck(rootWithoutUrl);
+    assertEquals(PSAuthCheckStatus.WARN, rootWithoutUrlCheck.getStatus());
+    assertTrue(rootWithoutUrlCheck.getSummary().contains("is ignored"));
+
+    Properties validMds = new Properties();
+    validMds.setProperty(
+        "auth.webauthn.trustAnchors.mdsMetadataUrl", "https://mds.example.com/blob");
+    validMds.setProperty("auth.webauthn.trustAnchors.mdsRootCertificatePath", validRoot.toString());
+    PSAuthInfraCheck validMdsCheck = trustAnchorCheck(validMds);
+    assertEquals(PSAuthCheckStatus.PASS, validMdsCheck.getStatus());
+    assertTrue(validMdsCheck.getSummary().contains("FIDO MDS metadata https://mds.example.com/blob"));
   }
 
   @Test

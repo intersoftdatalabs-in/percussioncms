@@ -199,6 +199,13 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       page.getByTestId("auth-infra-row-SSO_SCIM_STORAGE"),
     ).toBeVisible();
     await expect(page.getByTestId("auth-readiness-sso-health")).toBeVisible();
+    // #9840: WebAuthn attestation policy, trust-anchor keystore & FIDO MDS health.
+    await expect(
+      page.getByTestId("auth-infra-row-WEBAUTHN_TRUST_ANCHORS"),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId("auth-infra-row-WEBAUTHN_TRUST_ANCHORS"),
+    ).toContainText("WebAuthn Attestation");
     await expect(page.getByTestId("auth-readiness-scim-hint")).toBeVisible();
     await expect(page.getByTestId("auth-readiness-error")).toHaveCount(0);
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
@@ -520,6 +527,74 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
       { timeout: 15_000 },
     );
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("WebAuthn trust-anchor attestation health row renders with remediation (#9840)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) =>
+      consoleErrors.push(String(err && err.message ? err.message : err)),
+    );
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    const trustAnchorReport = {
+      ...MOCK_REPORT,
+      overallStatus: "FAIL",
+      infraChecks: [
+        {
+          code: "WEBAUTHN_TRUST_ANCHORS",
+          label: "WebAuthn Attestation & Trust Anchors",
+          status: "FAIL",
+          summary:
+            "auth.webauthn.attestation must be none or direct: indirect; WebAuthn trust-anchor keystore not found: rxconfig/Server/webauthn-trust-anchors.p12",
+          remediation:
+            "Review auth.webauthn.attestation, allowedAaguids/blockedAaguids, and auth.webauthn.trustAnchors.* in server.properties (or Admin → System Tools → Configuration Catalog) and fix the reported values.",
+        },
+      ],
+    };
+    await page.route("**/auth/admin/readiness", async (route) => {
+      if (
+        route.request().method() === "GET" ||
+        route.request().method() === "POST"
+      ) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(trustAnchorReport),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+
+    const trustAnchorRow = page.getByTestId(
+      "auth-infra-row-WEBAUTHN_TRUST_ANCHORS",
+    );
+    await expect(trustAnchorRow).toBeVisible({ timeout: 20_000 });
+    await expect(trustAnchorRow).toContainText(
+      "WebAuthn Attestation & Trust Anchors",
+    );
+    await expect(trustAnchorRow).toContainText("keystore not found");
+    await expect(trustAnchorRow).toContainText("Configuration Catalog");
+    await expect(page.getByTestId("auth-readiness-error")).toHaveCount(0);
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+
+    // Proof capture: readiness panel with the WebAuthn trust-anchor row + remediation.
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9840-webauthn-trust-anchors.png",
+      ),
+    });
     expect(consoleErrors).toEqual([]);
   });
 

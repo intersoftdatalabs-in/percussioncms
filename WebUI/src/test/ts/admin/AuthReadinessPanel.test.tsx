@@ -292,6 +292,36 @@ describe("AuthReadinessPanel", () => {
     expect(screen.getByTestId("auth-readiness-sso-health")).toBeDefined();
   });
 
+  it("renders the WebAuthn attestation trust-anchor row with remediation (#9840)", async () => {
+    const report = sampleReport();
+    report.infraChecks = [
+      ...report.infraChecks,
+      {
+        code: "WEBAUTHN_TRUST_ANCHORS",
+        label: "WebAuthn Attestation & Trust Anchors",
+        status: "FAIL",
+        summary:
+          "auth.webauthn.attestation must be none or direct: indirect; WebAuthn trust-anchor keystore not found: rxconfig/Server/webauthn-trust-anchors.p12",
+        remediation:
+          "Review auth.webauthn.attestation, allowedAaguids/blockedAaguids, and auth.webauthn.trustAnchors.* in server.properties (or Admin → System Tools → Configuration Catalog) and fix the reported values.",
+      },
+    ];
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(report);
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("auth-infra-row-WEBAUTHN_TRUST_ANCHORS"),
+      ).toBeDefined();
+    });
+    const row = screen.getByTestId("auth-infra-row-WEBAUTHN_TRUST_ANCHORS");
+    expect(row.textContent).toContain("WebAuthn Attestation & Trust Anchors");
+    expect(row.textContent).toContain("FAIL");
+    expect(row.textContent).toContain("keystore not found");
+    expect(row.textContent).toContain("Configuration Catalog");
+  });
+
   it("renders SAML SP certificate and metadata refresh rows in the SSO health section (#9484)", async () => {
     const report = sampleReport();
     report.infraChecks = [

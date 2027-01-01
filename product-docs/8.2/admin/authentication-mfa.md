@@ -164,6 +164,7 @@ Percussion CMS supports phishing-resistant WebAuthn / FIDO2 passkeys (platform b
   ```
   Then set `auth.webauthn.trustAnchors.keystorePath=rxconfig/Server/webauthn-trust-anchors.p12`, `keystorePassword=changeit`, and `keystoreType=PKCS12` in `rxconfig/Server/server.properties` (use an absolute path or a path relative to the server working directory). Alternatively, or in addition, set `auth.webauthn.trustAnchors.mdsMetadataUrl` to an `https://` FIDO MDS metadata BLOB URL together with `mdsRootCertificatePath` pointing at the MDS signing root certificate (PEM or DER); MDS metadata is fetched lazily on the first registration that needs it, verified against that root, cached in memory for `mdsCacheMinutes` (capped by the BLOB's `nextUpdate`), and ignored for entries that are expired or carry an applicable revoked/compromised status report. No MDS network request is made unless `mdsMetadataUrl` is configured. Configuration and verification failures (missing keystore, wrong password, unreachable/invalid/expired MDS BLOB, missing MDS root) fail closed and reject new certificate-attestation registrations; keystore and MDS trust-anchor settings are read live per registration.
 - **Finding an AAGUID:** Enroll a passkey from the authenticator model you want to govern, then read its **Authenticator ID** under **My profile → Security → Passkeys**. Hardware keys report a stable AAGUID per model; platform/synced passkeys may report the all-zero AAGUID, so allowlists for those devices must list `00000000-0000-0000-0000-000000000000` explicitly (or leave the allowlist empty and use the blocklist only).
+- **Readiness and health reporting:** **Admin → System Tools → Auth & MFA Readiness** reports the attestation policy, AAGUID lists, trust-anchor keystore, and FIDO MDS configuration as the `WEBAUTHN_TRUST_ANCHORS` check (see **The Auth & MFA Readiness panel** below) so invalid or expiring anchors are visible before a registration fails.
 
 ## Trusted (remembered) devices
 
@@ -353,12 +354,29 @@ total accounts, ready accounts, MFA-enrolled accounts, and accounts with at leas
 
 The **Infrastructure prerequisites** table lists one row per check with a status badge, a short
 summary, and a remediation hint when the check is not passing. The checks are `AUTH_MAIL`,
-`PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`, `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`,
-`AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`, `SSO_SAML_SP_CERTIFICATE`,
-`SSO_SAML_METADATA_REFRESH`, `SSO_OIDC_CONFIGURATION`, `SSO_SCIM_TOKEN`,
-`SSO_ACCOUNT_LINKS`, `SSO_IDP_CONFIG_STORAGE`, and `SSO_SCIM_STORAGE` (see
+`PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`, `WEBAUTHN_TRUST_ANCHORS`, `MFA_MODE`, `PASSWORD_POLICY`,
+`ENCRYPTION_KEY`, `AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`, `SSO_SAML_SP_CERTIFICATE`,
+`SSO_SAML_METADATA_REFRESH`, `SSO_OIDC_CONFIGURATION`, `SSO_OIDC_SP_CERTIFICATE`,
+`SSO_SCIM_TOKEN`, `SSO_ACCOUNT_LINKS`, `SSO_IDP_CONFIG_STORAGE`, and `SSO_SCIM_STORAGE` (see
 **Rollout policy** and **Dedicated synchronous auth mail** above for the underlying
 `server.properties` keys).
+
+**WebAuthn attestation and trust-anchor health (#9840).** `WEBAUTHN_TRUST_ANCHORS` validates the
+passkey attestation policy, AAGUID policy lists, trust-anchor keystore, and FIDO MDS settings in
+`server.properties`. An `auth.webauthn.attestation` value other than `none` or `direct`, a malformed
+AAGUID entry in `auth.webauthn.allowedAaguids` / `auth.webauthn.blockedAaguids`, or an allowlist
+whose every entry is also blocked (blocked AAGUIDs always win, so no authenticator could register)
+is `FAIL`. `auth.webauthn.attestation=direct` with no trust anchors configured at all is `WARN`,
+because certificate-based attestation registrations are rejected until a trust-anchor keystore or
+FIDO MDS metadata is configured. A configured trust-anchor keystore that is missing, unreadable
+(including a wrong `keystorePassword`), empty, or contains only expired certificates is `FAIL`; a
+mixed store with at least one valid certificate, or any certificate expiring within 30 days, is
+`WARN`. A configured `auth.webauthn.trustAnchors.mdsMetadataUrl` that is not `https://`, a
+missing/unreadable/expired `mdsRootCertificatePath`, or an out-of-range `mdsCacheMinutes` is `FAIL`,
+and an MDS root expiring within 30 days (or a root path configured without a metadata URL) is
+`WARN`. The check never fetches the MDS BLOB and is secret-free: the keystore password and
+certificate material never appear in the readiness JSON, panel, logs, or exported reports; summaries
+carry setting names, counts, paths, and expiry instants only.
 
 **SSO provider health (#9276).** The SAML and OIDC SSO checks summarize every *enabled* identity provider;
 disabled providers are ignored, and with no enabled providers of a type the check passes with a
@@ -501,9 +519,12 @@ panel.
 
 1. Sign in as an **Admin** user and open **Admin → System Tools → Auth & MFA Readiness**.
 2. Review **Infrastructure prerequisites** (`AUTH_MAIL`, `PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`,
-   `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`, `AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`,
-   `SSO_SAML_SP_CERTIFICATE`, `SSO_SAML_METADATA_REFRESH`, `SSO_OIDC_CONFIGURATION`, and
-   `SSO_SCIM_TOKEN`). For any SAML/OIDC finding, use the **SSO provider health** section's
+   `WEBAUTHN_TRUST_ANCHORS`, `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`, `AUTH_SCHEMA`,
+   `SSO_SAML_CERTIFICATE`, `SSO_SAML_SP_CERTIFICATE`, `SSO_SAML_METADATA_REFRESH`,
+   `SSO_OIDC_CONFIGURATION`, `SSO_OIDC_SP_CERTIFICATE`, `SSO_SCIM_TOKEN`, and
+   `SSO_ACCOUNT_LINKS`). For any `WEBAUTHN_TRUST_ANCHORS` finding, fix the reported
+   `auth.webauthn.attestation`, AAGUID list, or `auth.webauthn.trustAnchors.*` value in
+   `server.properties` (or the Configuration Catalog) and re-check. For any SAML/OIDC finding, use the **SSO provider health** section's
    **Open SSO Providers** action to refresh IdP metadata, replace expiring certificates (keeping
    at least two valid during rollover), replace or promote SP signing/encryption keypairs,
    refresh stale or failed SAML metadata, or run OIDC discovery refresh, then re-check readiness.
