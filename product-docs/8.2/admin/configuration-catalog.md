@@ -1849,3 +1849,35 @@ REST (secrets masked in every response):
 
 Unknown keys return 404; callers without the role return 403 before any
 key lookup.
+
+## Pre-save confirmation with a masked diff and Revert draft (#9821)
+
+High-impact single-key edits no longer write immediately from the detail panel.
+Choosing **Save** for one of the following edit classes opens an in-app
+confirmation dialog that shows exactly what will change, with secret values
+masked, before any request is sent:
+
+| High-impact class | When the dialog opens | What it shows |
+|-------------------|-----------------------|---------------|
+| **Restart-required edit** | The selected key is marked *Restart required* and the draft differs from the saved value | The masked before → after diff plus a reminder that the value takes effect only after a CMS restart |
+| **Secret rotation** | The key is a write-only secret and the draft carries a new value (typing a new secret to rotate it) | Masked values only: `********` → `******** (rotated)`. A blank draft (keep stored) or the `********` mask is not a rotation and does not prompt |
+| **Paired-constraint change** | The draft would complete a rejected cross-key pair: `allowCredentials=true` with `allowedOrigins` containing the `*` wildcard (#9268), or `psxServerCacheSettings.maxMemory` and `psxServerCacheSettings.maxDiskSpace` both `0` | The masked diff plus the pair rule the server enforces, so a doomed write is caught before it is sent |
+
+- **Conflict overwrites are gated the same way.** After an HTTP 409 conflict,
+  choosing **Overwrite with my draft** for a high-impact value also opens the
+  masked-diff confirmation before the fresh-token retry is sent, so a draft
+  edited after the conflict cannot bypass the review.
+- **Cancel or Escape aborts with zero writes and keeps the draft** exactly as
+  typed in the editor, so you can adjust it and save again.
+- **No raw secret ever appears in the confirmation dialog.** Secret entries
+  render only the `********` mask and the rotated marker — never the typed
+  value.
+- **Low-impact edits stay one click.** A changed live-reload (non-restart,
+  non-secret) key that does not touch a paired constraint still saves
+  immediately from the detail panel with no confirmation step.
+- **Revert draft.** While the draft differs from the currently saved value, the
+  detail panel shows an inline **Revert draft** button. It restores the editor
+  to the saved value — the masked/blank state for a secret, the current
+  comma-separated list for a chip editor — and clears the dirty state in place,
+  with no server round-trip and no request. It is hidden when the draft
+  matches the saved value and for read-only entries.

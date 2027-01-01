@@ -31,6 +31,7 @@ import {
   buttonStyle,
   constraintHint,
   displayValue,
+  initialEditValue,
   inputStyle,
   isBoundedNumeric,
   isListEntry,
@@ -126,6 +127,11 @@ export interface CatalogDetailPanelProps {
   onRollbackEdit: () => void;
   onResetEdit: () => void;
   /**
+   * Inline Revert draft (#9821): restores the editor to the currently saved/masked value
+   * and clears dirty state in place, with no server round-trip. Omitted hides the button.
+   */
+  onRevertDraft?: () => void;
+  /**
    * Explicit clear-secret action (#9797). Omitted hides the button; the button itself only
    * renders for a configured, nullable (allowEmpty) secret on a writable entry — blank saves
    * keep the stored secret, so this is the only removal path. The container owns the
@@ -198,6 +204,7 @@ export function CatalogDetailPanel({
   onSave,
   onRollbackEdit,
   onResetEdit,
+  onRevertDraft,
   onClearSecret,
   onToggleHistory,
   onRollbackToBackup,
@@ -221,6 +228,9 @@ export function CatalogDetailPanel({
   // Effective read-only: either the discovered entry is read-only, or the caller role cannot
   // write (Designer with facets.canEdit=false, #9653).
   const entryReadOnly = selected.readOnly === true || readOnly === true;
+  // Draft differs from the saved value (#9821): secrets start blank (keeping the stored
+  // value), list keys also count a pending chip draft. Drives the inline Revert button.
+  const draftDirty = editValue !== initialEditValue(selected) || listDraft.trim() !== "";
 
   return (
     <section
@@ -485,6 +495,17 @@ export function CatalogDetailPanel({
         >
           {resetting ? message(ADMIN_MSG.CONFIG_RESETTING) : message(ADMIN_MSG.CONFIG_RESET)}
         </button>
+        {onRevertDraft && draftDirty && !entryReadOnly && (
+          <button
+            type="button"
+            data-testid="config-revert-draft-button"
+            style={buttonStyle}
+            disabled={writeBusy}
+            onClick={onRevertDraft}
+          >
+            {message(ADMIN_MSG.CONFIG_REVERT_DRAFT)}
+          </button>
+        )}
         {onClearSecret && !entryReadOnly && canClearSecret(selected) && (
           <button
             type="button"

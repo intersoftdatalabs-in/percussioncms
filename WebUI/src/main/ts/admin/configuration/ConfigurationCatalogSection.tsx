@@ -69,6 +69,7 @@ import { CatalogEntriesTable } from "./CatalogEntriesTable";
 import { CatalogFilterBar } from "./CatalogFilterBar";
 import { CatalogImportPanel } from "./CatalogImportPanel";
 import { CatalogRollbackConfirmDialog } from "./CatalogRollbackConfirmDialog";
+import { CatalogSaveConfirmDialog } from "./CatalogSaveConfirmDialog";
 import {
   AUDIT_PAGE_SIZE,
   EMPTY_AUDIT_FILTERS,
@@ -87,6 +88,11 @@ import {
   type AccessFilter,
   type AuditFilterSnapshot,
 } from "./configurationCatalogShared";
+import {
+  pairedConstraintSiblingKey,
+  saveImpactFor,
+  type SaveImpact,
+} from "./configSaveImpact";
 import { restoreFocusTo, useEscapeDismiss } from "./useEscapeDismiss";
 import {
   parseConfigurationCatalogUrl,
@@ -266,6 +272,23 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // #9905): unlike the save draft banner there is no draft to overwrite, so it offers Reload
   // latest server value only and the action is never retried automatically.
   const [actionConflict, setActionConflict] = useState<string | null>(null);
+  // Pre-save confirmation with a masked diff for high-impact single-key edits (#9821):
+  // a restart-required edit, a secret rotation, or a draft that completes a paired
+  // constraint holds the validated value here until the operator confirms; Cancel/Escape
+  // clears it and leaves the draft untouched (zero writes). Low-impact live-reload edits
+  // skip this state and save in one click.
+  const [pendingSave, setPendingSave] = useState<{
+    key: string;
+    value: string;
+    concurrencyToken?: string;
+    gen: number;
+    impact: SaveImpact;
+    /** `overwrite` retries with a fresh token (409 conflict path) instead of a direct PUT. */
+    mode: "save" | "overwrite";
+    /** Fresh token read during the Overwrite preflight; reused for the confirmed retry. */
+    freshToken?: string;
+  } | null>(null);
+  const saveConfirmOpen = pendingSave != null;
   const [exporting, setExporting] = useState(false);
   // Redacted catalog export format (#9558): JSON keeps the #9068 default; CSV/.properties
   // download the server-rendered body for the same active filters.
@@ -1442,33 +1465,17 @@ export const ConfigurationCatalogSection: React.FC = () => {
     return folded;
   }, [selected, listDraft, editValue]);
 
-  const saveEdit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!selected?.key || !canEdit || selected.readOnly || writeBusy) {
-        return;
-      }
-      const inspectedKey = selected.key;
-      const gen = inspectionGen.current;
-      // Optimistic concurrency (#9794): the token captured when this entry was loaded (or last
-      // refreshed) guards the write; absent on legacy payloads → unconditional legacy update.
-      const expectedCurrentValue = selected.concurrencyToken;
-      setEditError(null);
-      setEditSuccess(null);
-      setEditConflict(null);
-      // #9397: enforce the advertised numeric bounds client-side before any request; the
-      // server keeps validating everything (including rules not expressible as min/max).
-      const constraintError = numericConstraintError(selected, editValue);
-      if (constraintError) {
-        setEditError(constraintError);
-        return;
-      }
-      // Chip editor (#9483): fold a not-yet-added draft entry into the value being saved
-      // (shared with the conflict Overwrite path); an invalid draft blocks inline.
-      const valueToSave = foldPendingListDraft();
-      if (valueToSave === null) {
-        return;
-      }
+  // Shared single-key write (#9821): performs the PUT with the already validated / folded
+  // value and applies the response under the inspection-generation guard. Called directly
+  // for low-impact live-reload edits and — after explicit confirmation — from the
+  // high-impact masked-diff dialog; both paths share identical error/conflict handling.
+  const performSave = useCallback(
+    async (
+      inspectedKey: string,
+      gen: number,
+      expectedCurrentValue: string | undefined,
+      valueToSave: string,
+    ) => {
       setSaving(true);
       try {
         const updated = await updateConfigurationCatalogEntry(
@@ -1505,19 +1512,206 @@ export const ConfigurationCatalogSection: React.FC = () => {
       }
     },
     [
-      selected,
-      editValue,
-      listDraft,
-      foldPendingListDraft,
       applyUpdatedEntry,
       applyUpdatedEntryToCatalog,
       handleEditFailure,
       historyOpen,
       loadHistoryFor,
+    ],
+  );
+
+  // Conflict Overwrite retry write (#9794 + #9821): retry the already validated/folded draft
+  // once with the fresh token read during the Overwrite preflight. A further concurrent
+  // change re-raises the conflict banner with the draft still preserved. Reached only
+  // through the shared pre-save confirmation gate for high-impact values (Codex #9821).
+  const performOverwrite = useCallback(
+    async (
+      inspectedKey: string,
+      gen: number,
+      draftValue: string,
+      freshToken: string | undefined,
+    ) => {
+      setEditError(null);
+      setEditSuccess(null);
+      setSaving(true);
+      try {
+        const updated = await updateConfigurationCatalogEntry(
+          inspectedKey,
+          draftValue,
+          freshToken,
+        );
+        if (inspectionGen.current === gen) {
+          applyUpdatedEntry(updated);
+          setEditConflict(null);
+          setEditSuccess(message(ADMIN_MSG.CONFIG_SAVE_OK));
+          if (historyOpen) {
+            void loadHistoryFor(updated.key ?? inspectedKey);
+          }
+        } else {
+          applyUpdatedEntryToCatalog(updated);
+        }
+      } catch (err) {
+        if (inspectionGen.current !== gen || isSessionRedirectError(err)) {
+          return;
+        }
+        if (err instanceof ConfigurationCatalogConflictError) {
+          setEditConflict(err.message);
+        } else {
+          handleEditFailure(err);
+        }
+      } finally {
+        setSaving(false);
+      }
+    },
+    [
+      applyUpdatedEntry,
+      applyUpdatedEntryToCatalog,
+      handleEditFailure,
+      historyOpen,
+      loadHistoryFor,
+    ],
+  );
+
+  // Paired-constraint classification needs the sibling key's effective value (#9821). The
+  // browse list is server-filtered, so a sibling the active search/filter excluded is fetched
+  // individually (server authoritative) instead of classifying from an omitted row. Returns
+  // null when no fetch is needed so the common path stays synchronous.
+  const missingPairedSiblingKey = useCallback(
+    (entry: ConfigurationCatalogEntry): string | null => {
+      const siblingKey = pairedConstraintSiblingKey(entry);
+      if (!siblingKey) {
+        return null;
+      }
+      const siblingLower = siblingKey.toLowerCase();
+      const present = entries.some(
+        (candidate) => (candidate.key ?? "").toLowerCase() === siblingLower,
+      );
+      return present ? null : siblingKey;
+    },
+    [entries],
+  );
+
+  // Fetch the filter-excluded paired sibling and append it so saveImpactFor sees its real
+  // effective value. A failed lookup falls back to the loaded entries (the server remains
+  // authoritative and rejects an invalid pair before any write).
+  const loadMissingPairedSibling = useCallback(
+    async (siblingKey: string): Promise<ConfigurationCatalogEntry[]> => {
+      try {
+        const sibling = await getConfigurationCatalogEntry(siblingKey);
+        return [...entries, sibling];
+      } catch (err) {
+        if (isSessionRedirectError(err)) {
+          return entries;
+        }
+        return entries;
+      }
+    },
+    [entries],
+  );
+
+  const saveEdit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!selected?.key || !canEdit || selected.readOnly || writeBusy) {
+        return;
+      }
+      const inspectedKey = selected.key;
+      const gen = inspectionGen.current;
+      // Optimistic concurrency (#9794): the token captured when this entry was loaded (or last
+      // refreshed) guards the write; absent on legacy payloads → unconditional legacy update.
+      const expectedCurrentValue = selected.concurrencyToken;
+      setEditError(null);
+      setEditSuccess(null);
+      setEditConflict(null);
+      // #9397: enforce the advertised numeric bounds client-side before any request; the
+      // server keeps validating everything (including rules not expressible as min/max).
+      const constraintError = numericConstraintError(selected, editValue);
+      if (constraintError) {
+        setEditError(constraintError);
+        return;
+      }
+      // Chip editor (#9483): fold a not-yet-added draft entry into the value being saved
+      // (shared with the conflict Overwrite path); an invalid draft blocks inline.
+      const valueToSave = foldPendingListDraft();
+      if (valueToSave === null) {
+        return;
+      }
+      // Pre-save confirmation (#9821): restart-required edits, secret rotations, and
+      // drafts that complete a paired constraint open the masked-diff dialog and write
+      // nothing until confirmed. Low-impact live-reload edits stay single-click.
+      const missingSibling = missingPairedSiblingKey(selected);
+      let impactEntries = entries;
+      if (missingSibling) {
+        // Lock the editor during the paired-sibling preflight (Codex review #9821): a
+        // concurrent Revert/Reset or second Save must not race the captured draft.
+        setSaving(true);
+        try {
+          impactEntries = await loadMissingPairedSibling(missingSibling);
+        } finally {
+          setSaving(false);
+        }
+        if (inspectionGen.current !== gen) {
+          return;
+        }
+      }
+      const impact = saveImpactFor(selected, valueToSave, impactEntries);
+      if (impact.highImpact) {
+        setPendingSave({
+          key: inspectedKey,
+          value: valueToSave,
+          concurrencyToken: expectedCurrentValue,
+          gen,
+          impact,
+          mode: "save",
+        });
+        return;
+      }
+      await performSave(inspectedKey, gen, expectedCurrentValue, valueToSave);
+    },
+    [
+      selected,
+      editValue,
+      entries,
+      missingPairedSiblingKey,
+      loadMissingPairedSibling,
+      foldPendingListDraft,
+      performSave,
       writeBusy,
       canEdit,
     ],
   );
+
+  // Confirming the high-impact save (#9821): the masked-diff dialog is the only path to
+  // the write for those edit classes (a direct Save or a conflict Overwrite retry). Cancel
+  // / Escape clears the pending save and leaves the draft untouched with zero writes.
+  const confirmPendingSave = useCallback(() => {
+    const pending = pendingSave;
+    setPendingSave(null);
+    if (!pending) {
+      return;
+    }
+    if (pending.mode === "overwrite") {
+      void performOverwrite(pending.key, pending.gen, pending.value, pending.freshToken);
+      return;
+    }
+    void performSave(pending.key, pending.gen, pending.concurrencyToken, pending.value);
+  }, [pendingSave, performSave, performOverwrite]);
+
+  const cancelPendingSave = useCallback(() => {
+    setPendingSave(null);
+  }, []);
+
+  // Inline Revert draft (#9821): restore the editor to the currently saved/masked value
+  // and clear dirty state in place — no server round-trip and no request.
+  const revertDraft = useCallback(() => {
+    if (!selected || writeBusy || !canEdit || selected.readOnly) {
+      return;
+    }
+    setEditValue(initialEditValue(selected));
+    setListDraft("");
+    setListError(null);
+    setEditError(null);
+  }, [selected, writeBusy, canEdit]);
 
   // Conflict Reload (#9794): discard the draft and re-inspect the key — inspect() clears the
   // banner, resets the editor from the latest server entry, and stores its fresh token.
@@ -1554,52 +1748,62 @@ export const ConfigurationCatalogSection: React.FC = () => {
     if (draftValue === null) {
       return;
     }
-    setEditError(null);
-    setEditSuccess(null);
+    // Read the fresh entry FIRST (Codex review #9821): the overwrite replaces the server's
+    // current value (not the stale loaded one), so classification and the masked diff use
+    // the fresh value/token, and the editor is locked for the whole preflight so a
+    // concurrent Revert/Reset/Save cannot race the captured draft.
     setSaving(true);
+    let fresh: ConfigurationCatalogEntry;
     try {
-      const fresh = await getConfigurationCatalogEntry(inspectedKey);
-      if (inspectionGen.current !== gen) {
-        return;
-      }
-      const updated = await updateConfigurationCatalogEntry(
-        inspectedKey,
-        draftValue,
-        fresh.concurrencyToken,
-      );
-      if (inspectionGen.current === gen) {
-        applyUpdatedEntry(updated);
-        setEditConflict(null);
-        setEditSuccess(message(ADMIN_MSG.CONFIG_SAVE_OK));
-        if (historyOpen) {
-          void loadHistoryFor(updated.key ?? inspectedKey);
-        }
-      } else {
-        applyUpdatedEntryToCatalog(updated);
-      }
+      fresh = await getConfigurationCatalogEntry(inspectedKey);
     } catch (err) {
+      setSaving(false);
       if (inspectionGen.current !== gen || isSessionRedirectError(err)) {
         return;
       }
-      if (err instanceof ConfigurationCatalogConflictError) {
-        setEditConflict(err.message);
-      } else {
-        handleEditFailure(err);
-      }
-    } finally {
-      setSaving(false);
+      handleEditFailure(err);
+      return;
     }
+    if (inspectionGen.current !== gen) {
+      setSaving(false);
+      return;
+    }
+    // #9821: the Overwrite retry is still a save — a high-impact value (restart-required,
+    // secret rotation, paired-constraint change) must pass the masked-diff confirmation
+    // before the fresh-token PUT runs.
+    const missingSibling = missingPairedSiblingKey(fresh);
+    let impactEntries = entries;
+    if (missingSibling) {
+      impactEntries = await loadMissingPairedSibling(missingSibling);
+      if (inspectionGen.current !== gen) {
+        setSaving(false);
+        return;
+      }
+    }
+    const impact = saveImpactFor(fresh, draftValue, impactEntries);
+    setSaving(false);
+    if (impact.highImpact) {
+      setPendingSave({
+        key: inspectedKey,
+        value: draftValue,
+        gen,
+        impact,
+        mode: "overwrite",
+        freshToken: fresh.concurrencyToken,
+      });
+      return;
+    }
+    await performOverwrite(inspectedKey, gen, draftValue, fresh.concurrencyToken);
   }, [
     selected,
     editValue,
+    entries,
+    missingPairedSiblingKey,
+    loadMissingPairedSibling,
     foldPendingListDraft,
+    performOverwrite,
     canEdit,
     writeBusy,
-    applyUpdatedEntry,
-    applyUpdatedEntryToCatalog,
-    handleEditFailure,
-    historyOpen,
-    loadHistoryFor,
   ]);
 
   // Redacted export (#9068; filter parity + formats #9558): passes EVERY active filter —
@@ -2411,6 +2615,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       clearSecretConfirmOpen ||
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
+      saveConfirmOpen ||
       unsavedConfirmOpen ||
       pendingClearConfirmOpen ||
       unsavedConfirmPendingRef.current
@@ -2455,6 +2660,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     clearSecretConfirmOpen,
     bulkResetConfirmOpen,
     rollbackConfirmOpen,
+    saveConfirmOpen,
     unsavedConfirmOpen,
     pendingClearConfirmOpen,
     detailDirty,
@@ -2484,6 +2690,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       clearSecretConfirmOpen ||
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
+      saveConfirmOpen ||
       unsavedConfirmOpen ||
       pendingClearConfirmOpen ||
       unsavedConfirmPendingRef.current
@@ -2527,6 +2734,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     clearSecretConfirmOpen,
     bulkResetConfirmOpen,
     rollbackConfirmOpen,
+    saveConfirmOpen,
     unsavedConfirmOpen,
     pendingClearConfirmOpen,
     importDirty,
@@ -2546,6 +2754,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       clearSecretConfirmOpen ||
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
+      saveConfirmOpen ||
       unsavedConfirmOpen ||
       pendingClearConfirmOpen
     ) {
@@ -2553,7 +2762,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
     closeAudit();
     return true;
-  }, [auditOpen, auditLoading, resetConfirmOpen, clearSecretConfirmOpen, bulkResetConfirmOpen, rollbackConfirmOpen, unsavedConfirmOpen, pendingClearConfirmOpen, closeAudit]);
+  }, [auditOpen, auditLoading, resetConfirmOpen, clearSecretConfirmOpen, bulkResetConfirmOpen, rollbackConfirmOpen, saveConfirmOpen, unsavedConfirmOpen, pendingClearConfirmOpen, closeAudit]);
 
   useEscapeDismiss(auditOpen, handleAuditEscape);
 
@@ -2569,6 +2778,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       clearSecretConfirmOpen ||
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
+      saveConfirmOpen ||
       pendingClearConfirmOpen
     ) {
       return false;
@@ -2583,6 +2793,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     clearSecretConfirmOpen,
     bulkResetConfirmOpen,
     rollbackConfirmOpen,
+    saveConfirmOpen,
     pendingClearConfirmOpen,
     closeBulkReset,
   ]);
@@ -3078,6 +3289,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           onSave={saveEdit}
           onRollbackEdit={() => void rollbackEdit()}
           onResetEdit={() => void resetEdit()}
+          onRevertDraft={revertDraft}
           onClearSecret={() => void clearSecretEdit()}
           onToggleHistory={toggleHistory}
           onRollbackToBackup={(entry) => void rollbackToBackup(entry)}
@@ -3116,6 +3328,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
           )}
           onConfirm={() => void performPendingRollback()}
           onCancel={cancelPendingRollback}
+        />
+      )}
+      {pendingSave && (
+        <CatalogSaveConfirmDialog
+          keyLabel={pendingSave.key}
+          impact={pendingSave.impact}
+          onConfirm={confirmPendingSave}
+          onCancel={cancelPendingSave}
         />
       )}
     </div>

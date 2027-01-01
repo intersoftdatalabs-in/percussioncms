@@ -68,6 +68,37 @@ const mockedBackupExport = vi.mocked(configApi.exportConfigurationCatalogBackup)
 /** Resolved snapshot id the default preview mock reports (#9702). */
 const ROLLBACK_DIFF_BACKUP_ID = "server.properties.bak.20260101000000000";
 
+/**
+ * Click Save and confirm the pre-save confirmation dialog when the edit is high-impact
+ * (#9821: restart-required, secret rotation, or paired-constraint change). Low-impact
+ * live-reload edits save in one click with no dialog, so the confirm click is conditional.
+ */
+async function confirmSaveDialogIfPresent(): Promise<void> {
+  // Classification may await a filter-excluded paired-sibling fetch (#9821); let the
+  // async continuation settle before checking for the confirmation dialog.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const confirmOk = screen.queryByTestId("config-save-confirm-ok");
+  if (confirmOk) {
+    fireEvent.click(confirmOk);
+  }
+}
+
+async function clickSaveAndConfirm(): Promise<void> {
+  fireEvent.click(screen.getByTestId("config-save-button"));
+  await confirmSaveDialogIfPresent();
+}
+
+/**
+ * Click Overwrite in the 409 conflict banner and confirm the pre-save dialog when the
+ * retried draft is high-impact (#9821). Low-impact overwrite retries run immediately.
+ */
+async function clickOverwriteAndConfirm(): Promise<void> {
+  fireEvent.click(screen.getByTestId("config-conflict-overwrite"));
+  await confirmSaveDialogIfPresent();
+}
+
 /** Default file-wide rollback preview (#9702): echoes the requested backupId (latest when blank). */
 function rollbackDiffFor(key: string, backupId?: string) {
   return {
@@ -640,7 +671,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await screen.findByTestId("config-detail");
 
     fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
 
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
@@ -673,7 +704,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await screen.findByTestId("config-detail");
 
     fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
 
     const banner = await screen.findByTestId("config-edit-conflict");
     expect(banner.textContent).toContain("8081");
@@ -714,10 +745,10 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await screen.findByTestId("config-detail");
 
     fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await screen.findByTestId("config-edit-conflict");
 
-    fireEvent.click(screen.getByTestId("config-conflict-overwrite"));
+    await clickOverwriteAndConfirm();
 
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
@@ -766,7 +797,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.click(await screen.findByTestId("config-inspect-allowedOrigins"));
     await screen.findByTestId("config-detail");
 
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await screen.findByTestId("config-edit-conflict");
     expect(mockedUpdate).toHaveBeenCalledWith(
       "allowedOrigins",
@@ -777,7 +808,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     // Type a chip entry but do not Add it: Overwrite must fold it in like Save does.
     const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
     fireEvent.change(draft, { target: { value: "https://new.example.com" } });
-    fireEvent.click(screen.getByTestId("config-conflict-overwrite"));
+    await clickOverwriteAndConfirm();
 
     await waitFor(() =>
       expect(screen.getByTestId("config-edit-success").textContent).toMatch(/saved/),
@@ -811,7 +842,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await screen.findByTestId("config-detail");
 
     fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await screen.findByTestId("config-edit-conflict");
 
     // Reset succeeds against the server's latest state and installs the reset entry:
@@ -882,7 +913,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
     await screen.findByTestId("config-detail");
     fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
 
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
@@ -1029,7 +1060,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await screen.findByTestId("config-detail");
 
     fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "70000" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
 
     await waitFor(() =>
       expect(screen.getByTestId("config-edit-error").textContent).toMatch(/Invalid value/),
@@ -1051,7 +1082,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(input.type).toBe("password");
     expect(screen.getByTestId("config-secret-keep-hint").textContent).toMatch(/keep/i);
 
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("********"),
     );
@@ -1308,7 +1339,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
         false,
       ),
     );
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
     expect(mockedUpdate).toHaveBeenCalledWith("consoleColumns", "110", undefined);
     expect(mockedUpdate).not.toHaveBeenCalledWith("consoleColumns", "120");
@@ -1845,7 +1876,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.change(screen.getByTestId("config-edit-input"), {
       target: { value: "9090" },
     });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
     await waitFor(() => expect(applyButton.disabled).toBe(true));
 
@@ -2874,7 +2905,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
     await screen.findByTestId("config-detail");
     fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "7070" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() =>
       expect(
         (screen.getByTestId("config-save-button") as HTMLButtonElement).disabled,
@@ -4067,7 +4098,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
     fireEvent.change(editor, { target: { value: "DEBUG" } });
     expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() =>
       expect(mockedUpdate).toHaveBeenCalledWith(
         "log4j2.logger.com.percussion.level",
@@ -4098,7 +4129,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       true,
     );
     fireEvent.change(editor, { target: { value: "DEBUG" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     expect(mockedUpdate).not.toHaveBeenCalled();
   });
 
@@ -5420,7 +5451,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(editor.value).toBe("FILE");
 
     fireEvent.change(editor, { target: { value: "DBMS" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("logTo", "DBMS", undefined));
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("DBMS"),
@@ -5444,7 +5475,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     // Saving the explicit unset option sends the empty value.
     mockedUpdate.mockResolvedValue({ ...PROXY_PROTOCOL, currentValue: "" });
     fireEvent.change(editor, { target: { value: "" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("proxyProtocol", "", undefined));
   });
 
@@ -5499,28 +5530,28 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     const input = screen.getByTestId("config-edit-input") as HTMLInputElement;
 
     fireEvent.change(input, { target: { value: "70000" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() =>
       expect(screen.getByTestId("config-edit-error").textContent).toContain("at most 65535"),
     );
     expect(mockedUpdate).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { value: "0" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() =>
       expect(screen.getByTestId("config-edit-error").textContent).toContain("at least 1"),
     );
     expect(mockedUpdate).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { value: "2.5" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() =>
       expect(screen.getByTestId("config-edit-error").textContent).toMatch(/whole number/),
     );
     expect(mockedUpdate).not.toHaveBeenCalled();
 
     fireEvent.change(input, { target: { value: "" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() =>
       expect(screen.getByTestId("config-edit-error").textContent).toMatch(/whole number/),
     );
@@ -5528,7 +5559,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
     // A value at the advertised upper bound passes client validation and saves.
     fireEvent.change(input, { target: { value: "65535" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("bindPort", "65535", undefined));
   });
 
@@ -5846,7 +5877,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.change(screen.getByTestId("config-edit-input"), {
       target: { value: "25" },
     });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
 
     expect(await screen.findByTestId("config-row-responseCloseDelay")).toBeDefined();
     expect(
@@ -5892,7 +5923,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.change(screen.getByTestId("config-edit-input"), {
       target: { value: "9090" },
     });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
 
     await waitFor(() =>
       expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9090"),
@@ -5976,7 +6007,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.change(screen.getByTestId("config-edit-input"), {
       target: { value: "25" },
     });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     expect(await screen.findByTestId("config-row-responseCloseDelay")).toBeDefined();
 
     // The earlier filter request resolves late with the pre-save empty list.
@@ -6328,7 +6359,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.queryByTestId("config-list-token-1")).toBeNull();
 
     // Save sends exactly the remaining chips, comma-separated, and reloads them as chips.
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() =>
       expect(mockedUpdate).toHaveBeenCalledWith("allowedOrigins", "https://app.example.com", undefined),
     );
@@ -6388,7 +6419,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     // Saving with an un-added draft folds it into the saved comma-separated value.
     const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
     fireEvent.change(draft, { target: { value: ` ${AAGUID_UUID} ` } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("auth.webauthn.allowedAaguids", AAGUID_UUID, undefined));
     await screen.findByTestId("config-edit-success");
     expect(screen.getByTestId("config-list-token-0").textContent).toContain(AAGUID_UUID);
@@ -6396,7 +6427,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
     // A duplicate draft blocks the next save inline and sends nothing.
     fireEvent.change(draft, { target: { value: AAGUID_UUID.toUpperCase() } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() =>
       expect(screen.getByTestId("config-list-error").textContent).toContain("Duplicate entry"),
     );
@@ -6452,7 +6483,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
     // The save-folded draft gets the same case-sensitive guard ('ARTICLE' is distinct).
     fireEvent.change(draft, { target: { value: "ARTICLE" } });
-    fireEvent.click(screen.getByTestId("config-save-button"));
+    await clickSaveAndConfirm();
     await waitFor(() =>
       expect(mockedUpdate).toHaveBeenCalledWith("noCacheTemplates", "article,Article,ARTICLE", undefined),
     );
