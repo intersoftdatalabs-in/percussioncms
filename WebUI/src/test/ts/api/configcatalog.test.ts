@@ -20,6 +20,9 @@ import {
   asConfigurationCatalogAuditEntry,
   asConfigurationCatalogAuditPage,
   asConfigurationCatalogAuditStats,
+  asConfigurationCatalogBackupCompare,
+  asConfigurationCatalogBackupCompareRow,
+  asConfigurationCatalogBackupExport,
   asConfigurationCatalogBulkResetResult,
   asConfigurationCatalogEntry,
   asConfigurationCatalogExport,
@@ -36,6 +39,7 @@ import {
   buildConfigurationCatalogExportJson,
   bulkResetConfigurationCatalog,
   clearConfigurationCatalogPendingRestarts,
+  configurationCatalogBackupExportFilename,
   CONFIG_CATALOG_AUDIT_ACTION_CLEAR,
   CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
   CONFIG_CATALOG_AUDIT_ACTION_RESET,
@@ -57,7 +61,9 @@ import {
   countConfigurationCatalogExportEntries,
   detectConfigurationCatalogImportFormat,
   exportConfigurationCatalogAudit,
+  exportConfigurationCatalogBackup,
   exportRedactedConfigurationCatalog,
+  getConfigurationCatalogBackupCompare,
   getConfigurationCatalogEntry,
   getConfigurationCatalogFacets,
   getConfigurationCatalogAuditStats,
@@ -69,6 +75,7 @@ import {
   listConfigurationCatalogHistory,
   listConfigurationCatalogPendingRestarts,
   parseConfigurationCatalogAuditExportFilename,
+  parseConfigurationCatalogBackupExportFilename,
   parseConfigurationCatalogExportFilename,
   parseConfigurationCatalogImportJson,
   resetConfigurationCatalogEntry,
@@ -633,6 +640,233 @@ describe("configcatalog api", () => {
     await expect(getConfigurationCatalogRollbackDiff("  ")).rejects.toBeInstanceOf(
       ConfigurationCatalogNotFoundError,
     );
+  });
+
+  it("backup compare GETs /{key}/history/compare with both ids, coerces rows, and re-masks secrets (#9796)", async () => {
+    const payload = {
+      ConfigurationCatalogBackupCompare: {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        fromBackupId: "server.properties.bak.20260101000000000",
+        toBackupId: "server.properties.bak.20260102000000000",
+        fromTimestamp: "2026-01-01T00:00:00Z",
+        toTimestamp: "2026-01-02T00:00:00Z",
+        changedCount: 2,
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            fromValue: "9992",
+            toValue: "8080",
+            secret: false,
+            restartRequired: true,
+          },
+          {
+            key: "auth.mail.password",
+            sourceFile: "server.properties",
+            fromValue: "raw-from-secret-9796",
+            toValue: "raw-to-secret-9796",
+            secret: true,
+            restartRequired: true,
+          },
+        ],
+      },
+    };
+    const fetchMock = vi.fn(async () => jsonResponse(payload, 200));
+    vi.stubGlobal("fetch", fetchMock);
+    const compare = await getConfigurationCatalogBackupCompare(
+      "bindPort",
+      "server.properties.bak.20260101000000000",
+      "server.properties.bak.20260102000000000",
+    );
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("/configcatalog/bindPort/history/compare?");
+    expect(url).toContain("fromBackupId=server.properties.bak.20260101000000000");
+    expect(url).toContain("toBackupId=server.properties.bak.20260102000000000");
+    expect(compare.key).toBe("bindPort");
+    expect(compare.fromBackupId).toBe("server.properties.bak.20260101000000000");
+    expect(compare.toBackupId).toBe("server.properties.bak.20260102000000000");
+    expect(compare.fromTimestamp).toBe("2026-01-01T00:00:00Z");
+    expect(compare.changedCount).toBe(2);
+    expect(compare.rows[0].fromValue).toBe("9992");
+    expect(compare.rows[0].toValue).toBe("8080");
+    // Secret rows are re-masked client-side even if the wire carried raw values.
+    expect(compare.rows[1].fromValue).toBe(CONFIG_CATALOG_MASKED_VALUE);
+    expect(compare.rows[1].toValue).toBe(CONFIG_CATALOG_MASKED_VALUE);
+    expect(JSON.stringify(compare)).not.toContain("raw-from-secret-9796");
+    expect(JSON.stringify(compare)).not.toContain("raw-to-secret-9796");
+
+    // Junk and count-less payloads degrade to derived counts, never throw.
+    expect(asConfigurationCatalogBackupCompare(null)).toEqual({
+      key: undefined,
+      sourceFile: undefined,
+      fromBackupId: undefined,
+      toBackupId: undefined,
+      fromTimestamp: undefined,
+      toTimestamp: undefined,
+      changedCount: 0,
+      rows: [],
+    });
+    const derived = asConfigurationCatalogBackupCompare({
+      key: "bindPort",
+      rows: [{ key: "requireHTTPS", fromValue: "false", toValue: "true" }],
+    });
+    expect(derived.changedCount).toBe(1);
+    expect(asConfigurationCatalogBackupCompareRow("junk")).toBeUndefined();
+    expect(asConfigurationCatalogBackupExport(null)).toEqual({ entries: [] });
+  });
+
+  it("backup compare requires both ids locally and maps 403/404/400 (#9796)", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({}, 200));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      getConfigurationCatalogBackupCompare("bindPort", "  ", "server.properties.bak.2"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+    await expect(
+      getConfigurationCatalogBackupCompare("bindPort", "server.properties.bak.1", ""),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+    await expect(
+      getConfigurationCatalogBackupCompare("  ", "server.properties.bak.1", "server.properties.bak.2"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogNotFoundError);
+    // Blank ids never reach the network (validation is local, before any request).
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(
+      getConfigurationCatalogBackupCompare("bindPort", "server.properties.bak.1", "server.properties.bak.2"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogForbiddenError);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "No backup available" }, 404)),
+    );
+    await expect(
+      getConfigurationCatalogBackupCompare("bindPort", "server.properties.bak.1", "server.properties.bak.2"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogNotFoundError);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Invalid backupId '../x'" }, 400)),
+    );
+    await expect(
+      getConfigurationCatalogBackupCompare("bindPort", "../server.properties.bak.1", "server.properties.bak.2"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+  });
+
+  it("backup export JSON downloads the re-masked snapshot envelope with a backup-derived filename (#9796)", async () => {
+    const rawSecret = "raw-backup-secret-9796-must-never-export";
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          ConfigurationCatalogBackupExport: {
+            schemaVersion: CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
+            exportedAt: "2026-01-03T00:00:00Z",
+            key: "bindPort",
+            sourceFile: "server.properties",
+            backupId: "server.properties.bak.20260101000000000",
+            timestamp: "2026-01-01T00:00:00Z",
+            entries: [
+              PORT_ENTRY,
+              {
+                key: "auth.mail.password",
+                secret: true,
+                secretConfigured: true,
+                currentValue: rawSecret,
+              },
+            ],
+          },
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const createObjectURL = vi.fn(() => "blob:backup-export");
+    vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    try {
+      const downloaded = await exportConfigurationCatalogBackup(
+        "bindPort",
+        "server.properties.bak.20260101000000000",
+        "json",
+      );
+      const url = String(fetchMock.mock.calls[0][0]);
+      expect(url).toContain(
+        "/configcatalog/bindPort/history/server.properties.bak.20260101000000000/export?format=json",
+      );
+      expect(downloaded.filename).toBe(
+        "configuration-catalog-backup-server.properties.bak.20260101000000000.json",
+      );
+      expect(downloaded.entryCount).toBe(2);
+      expect(downloaded.payload.backupId).toBe("server.properties.bak.20260101000000000");
+      expect(downloaded.payload.timestamp).toBe("2026-01-01T00:00:00Z");
+      expect(downloaded.payload.entries[1].currentValue).toBe(CONFIG_CATALOG_MASKED_VALUE);
+      expect(downloaded.json).not.toContain(rawSecret);
+      const blobArg = createObjectURL.mock.calls[0]?.[0] as unknown as Blob;
+      expect(blobArg.type).toContain("application/json");
+      expect(await blobArg.text()).toBe(downloaded.json);
+    } finally {
+      clickSpy.mockRestore();
+    }
+  });
+
+  it("backup export .properties downloads the server text verbatim and maps failures (#9796)", async () => {
+    const propsBody =
+      "# Redacted configuration catalog export\nbindPort=9992\nauth.mail.password=********\n";
+    const fetchMock = vi.fn(async () =>
+      new Response(propsBody, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain",
+          "Content-Disposition":
+            'attachment; filename="configuration-catalog-backup-server.properties.bak.20260101000000000.properties"',
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:backup-props"), revokeObjectURL: vi.fn() });
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    try {
+      const downloaded = await exportConfigurationCatalogBackup(
+        "bindPort",
+        "server.properties.bak.20260101000000000",
+        "properties",
+      );
+      expect(String(fetchMock.mock.calls[0][0])).toContain("format=properties");
+      expect(downloaded.filename).toBe(
+        "configuration-catalog-backup-server.properties.bak.20260101000000000.properties",
+      );
+      expect(downloaded.entryCount).toBe(2);
+      expect(downloaded.text).toBe(propsBody);
+      expect(downloaded.json).toBe("");
+    } finally {
+      clickSpy.mockRestore();
+    }
+    // Filename helpers: header wins, otherwise the backup-derived fallback (sanitized).
+    expect(configurationCatalogBackupExportFilename("a/b.bak.1", "csv")).toBe(
+      "configuration-catalog-backup-a-b.bak.1.csv",
+    );
+    expect(parseConfigurationCatalogBackupExportFilename(null, "server.properties.bak.1", "json")).toBe(
+      "configuration-catalog-backup-server.properties.bak.1.json",
+    );
+    expect(
+      parseConfigurationCatalogBackupExportFilename('attachment; filename="x.properties"', "b.bak.1", "properties"),
+    ).toBe("x.properties");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(
+      exportConfigurationCatalogBackup("bindPort", "server.properties.bak.1", "properties"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogForbiddenError);
+    await expect(
+      exportConfigurationCatalogBackup("bindPort", "  ", "json"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
   });
 
   it("export GETs /export with server + browse filters, unwraps the envelope, re-masks secrets, and downloads JSON (#9068/#9558)", async () => {

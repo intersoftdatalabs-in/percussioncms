@@ -231,6 +231,70 @@ export type ConfigurationCatalogRollbackDiff = {
   rows: ConfigurationCatalogRollbackDiffRow[];
 };
 
+/**
+ * One changed-key row of a backup-versus-backup comparison (#9796): a catalog key sharing the
+ * requested key's source file whose value differs between the {@code from} and {@code to}
+ * snapshots. Secret rows are always masked server-side (client-side defense-in-depth
+ * re-masking in the coercion below).
+ */
+export type ConfigurationCatalogBackupCompareRow = {
+  key?: string;
+  sourceFile?: string;
+  fromValue?: string;
+  toValue?: string;
+  secret?: boolean;
+  restartRequired?: boolean;
+};
+
+/**
+ * Backup-versus-backup comparison (#9796) from
+ * {@code GET /services/configcatalog/{key}/history/compare?fromBackupId=&toBackupId=}: every
+ * catalog key in the source file whose value differs between the two snapshots — neither side
+ * is the live value.
+ */
+export type ConfigurationCatalogBackupCompare = {
+  key?: string;
+  sourceFile?: string;
+  fromBackupId?: string;
+  toBackupId?: string;
+  fromTimestamp?: string;
+  toTimestamp?: string;
+  changedCount: number;
+  rows: ConfigurationCatalogBackupCompareRow[];
+};
+
+/**
+ * Redacted export of one backup snapshot (#9796) from
+ * {@code GET /services/configcatalog/{key}/history/{backupId}/export}: every writable key of
+ * the snapshot's source file valued as stored in that snapshot, secret-masked. The envelope
+ * reuses the catalog-export shape and adds the snapshot identity.
+ */
+export type ConfigurationCatalogBackupExport = {
+  schemaVersion?: string;
+  exportedAt?: string;
+  key?: string;
+  sourceFile?: string;
+  backupId?: string;
+  timestamp?: string;
+  entries: ConfigurationCatalogEntry[];
+};
+
+/** Result of a redacted backup-snapshot export download (#9796). */
+export type ConfigurationCatalogBackupExportDownload = {
+  filename: string;
+  format: ConfigurationCatalogExportFormat;
+  /** Serialized JSON body; only for {@code format=json} (empty otherwise). */
+  json: string;
+  /** Decoded export body exactly as downloaded (JSON text for {@code format=json}). */
+  text: string;
+  /** Coerced envelope payload; only populated for {@code format=json} ({@code {entries:[]}} otherwise). */
+  payload: ConfigurationCatalogBackupExport;
+  /** Number of entries in the export body, for the inline success message. */
+  entryCount: number;
+  contentType?: string;
+  contentDisposition?: string;
+};
+
 /** Action values carried by configuration change audit records (#9190). */
 export const CONFIG_CATALOG_AUDIT_ACTION_UPDATE = "UPDATE";
 export const CONFIG_CATALOG_AUDIT_ACTION_IMPORT = "IMPORT";
@@ -1900,6 +1964,249 @@ export async function getConfigurationCatalogRollbackDiff(
   } catch (err) {
     rethrowMapped(err);
   }
+}
+
+/** Coerce one wire backup-compare row (never throws on junk; secrets re-masked defense-in-depth). */
+export function asConfigurationCatalogBackupCompareRow(
+  value: unknown,
+): ConfigurationCatalogBackupCompareRow | undefined {
+  const rec = asRecord(value);
+  if (!rec) {
+    return undefined;
+  }
+  const inner =
+    asRecord(rec.ConfigurationCatalogBackupCompareRow) ??
+    asRecord(rec.configurationCatalogBackupCompareRow);
+  const body = inner ?? rec;
+  const secret = boolField(body.secret);
+  return {
+    key: textField(body.key),
+    sourceFile: textField(body.sourceFile),
+    fromValue: maskIfSecret(textField(body.fromValue), secret),
+    toValue: maskIfSecret(textField(body.toValue), secret),
+    secret,
+    restartRequired: boolField(body.restartRequired),
+  };
+}
+
+/**
+ * Coerce a wire backup-compare payload to the comparison envelope (never throws on junk).
+ * Tolerates the CXF/Jackson root wrap ({@code ConfigurationCatalogBackupCompare}); counts
+ * derive from the rows when the server omits them.
+ */
+export function asConfigurationCatalogBackupCompare(
+  value: unknown,
+): ConfigurationCatalogBackupCompare {
+  const rec = asRecord(value);
+  const inner =
+    (rec &&
+      (asRecord(rec.ConfigurationCatalogBackupCompare) ??
+        asRecord(rec.configurationCatalogBackupCompare))) ??
+    rec;
+  const rawRows = Array.isArray(inner?.rows)
+    ? inner.rows
+    : inner?.rows != null && typeof inner.rows === "object"
+      ? [inner.rows]
+      : [];
+  const rows = rawRows
+    .map(asConfigurationCatalogBackupCompareRow)
+    .filter((r): r is ConfigurationCatalogBackupCompareRow => r != null);
+  return {
+    key: inner ? textField(inner.key) : undefined,
+    sourceFile: inner ? textField(inner.sourceFile) : undefined,
+    fromBackupId: inner ? textField(inner.fromBackupId) : undefined,
+    toBackupId: inner ? textField(inner.toBackupId) : undefined,
+    fromTimestamp: inner ? textField(inner.fromTimestamp) : undefined,
+    toTimestamp: inner ? textField(inner.toTimestamp) : undefined,
+    changedCount: (inner && numberField(inner.changedCount)) ?? rows.length,
+    rows,
+  };
+}
+
+/**
+ * Compare two backup snapshots of a key's source file (#9796):
+ * {@code GET /services/configcatalog/{key}/history/compare?fromBackupId=<id>&toBackupId=<id>}.
+ * Both ids are required — blank values are a local validation error (400 →
+ * {@link ConfigurationCatalogValidationError}) before any request is sent. Admin required
+ * server-side (403 → {@link ConfigurationCatalogForbiddenError}); unknown keys are 404
+ * (→ {@link ConfigurationCatalogNotFoundError}), malformed backupIds 400, and unknown backupIds
+ * 404. Computing the comparison performs no write.
+ */
+export async function getConfigurationCatalogBackupCompare(
+  key: string,
+  fromBackupId: string,
+  toBackupId: string,
+): Promise<ConfigurationCatalogBackupCompare> {
+  const trimmed = (key ?? "").trim();
+  if (!trimmed) {
+    throw new ConfigurationCatalogNotFoundError();
+  }
+  const fromId = (fromBackupId ?? "").trim();
+  const toId = (toBackupId ?? "").trim();
+  if (!fromId || !toId) {
+    throw new ConfigurationCatalogValidationError("fromBackupId and toBackupId are required");
+  }
+  const params = new URLSearchParams();
+  params.set("fromBackupId", fromId);
+  params.set("toBackupId", toId);
+  const url =
+    `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/history/compare?${params.toString()}`;
+  try {
+    const payload = await get<unknown>(url);
+    return asConfigurationCatalogBackupCompare(payload);
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/**
+ * Coerce a wire backup-export payload to the snapshot envelope (never throws on junk). Tolerates
+ * the CXF/Jackson root wrap ({@code ConfigurationCatalogBackupExport}) and re-masks secret
+ * entries defense-in-depth via {@link asConfigurationCatalogList}, exactly like the catalog export.
+ */
+export function asConfigurationCatalogBackupExport(
+  value: unknown,
+): ConfigurationCatalogBackupExport {
+  const rec = asRecord(value);
+  if (!rec) {
+    return { entries: [] };
+  }
+  const inner =
+    asRecord(rec.ConfigurationCatalogBackupExport) ??
+    asRecord(rec.configurationCatalogBackupExport);
+  const body = inner ?? rec;
+  return {
+    schemaVersion: textField(body.schemaVersion),
+    exportedAt: textField(body.exportedAt),
+    key: textField(body.key),
+    sourceFile: textField(body.sourceFile),
+    backupId: textField(body.backupId),
+    timestamp: textField(body.timestamp),
+    entries: asConfigurationCatalogList(body.entries),
+  };
+}
+
+/** Serialize the backup-export envelope as pretty JSON (stable field order as constructed). */
+export function buildConfigurationCatalogBackupExportJson(
+  payload: ConfigurationCatalogBackupExport,
+): string {
+  return `${JSON.stringify(
+    {
+      schemaVersion: payload.schemaVersion ?? CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
+      exportedAt: payload.exportedAt ?? "",
+      key: payload.key ?? "",
+      sourceFile: payload.sourceFile ?? "",
+      backupId: payload.backupId ?? "",
+      timestamp: payload.timestamp ?? "",
+      entries: payload.entries ?? [],
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+/** Suggested backup-snapshot export filename for a format, derived from the backupId (#9796). */
+export function configurationCatalogBackupExportFilename(
+  backupId: string,
+  format: ConfigurationCatalogExportFormat,
+): string {
+  const stem = (backupId ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "-") || "snapshot";
+  const extension = format === "csv" ? "csv" : format === "properties" ? "properties" : "json";
+  return `configuration-catalog-backup-${stem}.${extension}`;
+}
+
+/** Filename from a {@code Content-Disposition} header, falling back to the backup-derived name. */
+export function parseConfigurationCatalogBackupExportFilename(
+  header: string | null | undefined,
+  backupId: string,
+  format: ConfigurationCatalogExportFormat,
+): string {
+  const fallback = configurationCatalogBackupExportFilename(backupId, format);
+  const raw = header == null ? "" : String(header);
+  if (!raw.trim()) {
+    return fallback;
+  }
+  const quoted = /filename\s*=\s*"([^"]+)"/i.exec(raw);
+  if (quoted?.[1]?.trim()) {
+    return quoted[1].trim();
+  }
+  const unquoted = /filename\s*=\s*([^;]+)/i.exec(raw);
+  const candidate = unquoted?.[1]?.trim().replace(/^"+|"+$/g, "");
+  return candidate ? candidate : fallback;
+}
+
+/**
+ * Fetch one redacted backup snapshot and trigger a download (#9796):
+ * {@code GET /services/configcatalog/{key}/history/{backupId}/export?format=json|csv|properties}.
+ * Admin required server-side (403 → {@link ConfigurationCatalogForbiddenError}); malformed
+ * backupIds are 400 (→ {@link ConfigurationCatalogValidationError}) and unknown backupIds 404.
+ * The JSON path coerces the envelope (secrets re-masked client-side) and re-serializes it pretty,
+ * exactly like the live catalog export; CSV/properties download the server body verbatim (already
+ * formula-neutralized / properties-escaped and secret-masked server-side). Returns the body and,
+ * for JSON, the coerced payload so callers/tests can assert the download without a browser event.
+ */
+export async function exportConfigurationCatalogBackup(
+  key: string,
+  backupId: string,
+  format: ConfigurationCatalogExportFormat = "json",
+): Promise<ConfigurationCatalogBackupExportDownload> {
+  const trimmedKey = (key ?? "").trim();
+  if (!trimmedKey) {
+    throw new ConfigurationCatalogNotFoundError();
+  }
+  const trimmedBackupId = (backupId ?? "").trim();
+  if (!trimmedBackupId) {
+    throw new ConfigurationCatalogValidationError("backupId is required");
+  }
+  const url =
+    `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmedKey)}/history/` +
+    `${encodeURIComponent(trimmedBackupId)}/export?format=${format}`;
+  if (format === "json") {
+    let payload: ConfigurationCatalogBackupExport;
+    try {
+      const wire = await get<unknown>(url);
+      payload = asConfigurationCatalogBackupExport(wire);
+    } catch (err) {
+      rethrowMapped(err);
+    }
+    const filename = configurationCatalogBackupExportFilename(
+      payload.backupId ?? trimmedBackupId,
+      format,
+    );
+    const json = buildConfigurationCatalogBackupExportJson(payload);
+    downloadConfigurationCatalogExportJson(json, filename);
+    return {
+      filename,
+      format,
+      json,
+      text: json,
+      payload,
+      entryCount: payload.entries.length,
+    };
+  }
+  let result: Awaited<ReturnType<typeof getBinary>>;
+  try {
+    result = await getBinary(url);
+  } catch (err) {
+    rethrowMapped(err);
+  }
+  const text = new TextDecoder().decode(result.bytes);
+  const filename = parseConfigurationCatalogBackupExportFilename(
+    result.contentDisposition,
+    trimmedBackupId,
+    format,
+  );
+  downloadConfigurationCatalogExportText(text, format, filename);
+  return {
+    filename,
+    format,
+    json: "",
+    text,
+    payload: { entries: [] },
+    entryCount: countConfigurationCatalogExportEntries(text, format),
+    contentType: result.contentType,
+    contentDisposition: result.contentDisposition,
+  };
 }
 
 /**

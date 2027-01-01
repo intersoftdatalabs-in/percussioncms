@@ -1117,6 +1117,25 @@ export const ADMIN_MSG = {
   CONFIG_HISTORY_ROLLBACKING: "perc.ui.admin.configcatalog@Rolling back...",
   CONFIG_HISTORY_ROLLBACK_OK:
     "perc.ui.admin.configcatalog@Rolled back to the selected backup.",
+  // Backup snapshot comparison + redacted snapshot download (#9796). TMX entries are serialized
+  // from these keys by the owning i18n pass; until then message() falls back to the English segment.
+  CONFIG_HISTORY_COMPARE_TITLE: "perc.ui.admin.configcatalog@Compare snapshots",
+  CONFIG_HISTORY_COMPARE_FROM: "perc.ui.admin.configcatalog@From snapshot",
+  CONFIG_HISTORY_COMPARE_TO: "perc.ui.admin.configcatalog@To snapshot",
+  CONFIG_HISTORY_COMPARE_BUTTON: "perc.ui.admin.configcatalog@Compare",
+  CONFIG_HISTORY_COMPARE_LOADING: "perc.ui.admin.configcatalog@Comparing snapshots...",
+  CONFIG_HISTORY_COMPARE_ERROR:
+    "perc.ui.admin.configcatalog@Failed to compare the selected snapshots.",
+  CONFIG_HISTORY_COMPARE_EMPTY:
+    "perc.ui.admin.configcatalog@No catalog keys differ between the selected snapshots.",
+  CONFIG_HISTORY_COMPARE_FROM_VALUE: "perc.ui.admin.configcatalog@From value",
+  CONFIG_HISTORY_COMPARE_TO_VALUE: "perc.ui.admin.configcatalog@To value",
+  CONFIG_HISTORY_DOWNLOAD: "perc.ui.admin.configcatalog@Download (redacted)",
+  CONFIG_HISTORY_DOWNLOADING: "perc.ui.admin.configcatalog@Downloading...",
+  CONFIG_HISTORY_DOWNLOAD_OK:
+    "perc.ui.admin.configcatalog@Downloaded redacted backup snapshot ({0} entries).",
+  CONFIG_HISTORY_DOWNLOAD_ERROR:
+    "perc.ui.admin.configcatalog@Failed to download the redacted backup snapshot.",
   // File-wide rollback confirmation (#9702): rollback restores the entire source
   // file, so the dialog previews every affected catalog key (secrets masked)
   // before any write. TMX entries are serialized from these keys by the owning

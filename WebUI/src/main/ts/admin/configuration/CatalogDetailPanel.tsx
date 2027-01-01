@@ -17,6 +17,7 @@
 
 import React from "react";
 import type {
+  ConfigurationCatalogBackupCompare,
   ConfigurationCatalogEntry,
   ConfigurationCatalogHistoryEntry,
 } from "../../api/configcatalog";
@@ -83,6 +84,24 @@ export interface CatalogDetailPanelProps {
   onToggleHistory: () => void;
   onRollbackToBackup: (entry: ConfigurationCatalogHistoryEntry) => void;
   /**
+   * Backup snapshot comparison (#9796): the two selected snapshot ids plus the masked
+   * file-wide diff between them. All optional — omitted handlers hide the compare/download
+   * controls (peer of the audit shortcut above).
+   */
+  compareFromBackupId?: string;
+  compareToBackupId?: string;
+  onCompareFromChange?: (backupId: string) => void;
+  onCompareToChange?: (backupId: string) => void;
+  onCompareSnapshots?: () => void | Promise<void>;
+  compareLoading?: boolean;
+  compareError?: string | null;
+  compareResult?: ConfigurationCatalogBackupCompare | null;
+  /** Backup id whose redacted export download is in flight (#9796), or {@code null}. */
+  exportingBackupId?: string | null;
+  onDownloadBackup?: (entry: ConfigurationCatalogHistoryEntry) => void | Promise<void>;
+  backupExportError?: string | null;
+  backupExportSuccess?: string | null;
+  /**
    * Per-key audit shortcut (#9795): opens the audit panel pre-filtered to the selected key.
    * Omitted for read-only (Designer) callers — audit history is Admin-only server-side and
    * its toolbar control is hidden in that mode (#9653), so this shortcut stays hidden too.
@@ -127,6 +146,18 @@ export function CatalogDetailPanel({
   onResetEdit,
   onToggleHistory,
   onRollbackToBackup,
+  compareFromBackupId = "",
+  compareToBackupId = "",
+  onCompareFromChange,
+  onCompareToChange,
+  onCompareSnapshots,
+  compareLoading = false,
+  compareError = null,
+  compareResult = null,
+  exportingBackupId = null,
+  onDownloadBackup,
+  backupExportError = null,
+  backupExportSuccess = null,
   onViewAuditHistory,
 }: CatalogDetailPanelProps): React.ReactElement {
   // Chips shown by the list editor (#9483): derived from the pending comma-separated value so
@@ -464,30 +495,186 @@ export function CatalogDetailPanel({
                     {
                       style: tdStyle,
                       content: (
-                        <button
-                          type="button"
-                          data-testid={`config-history-rollback-${rowId}`}
-                          style={buttonStyle}
-                          disabled={
-                            writeBusy ||
-                            rollingBack ||
-                            rollingBackId != null ||
-                            saving ||
-                            !entry.backupId ||
-                            entryReadOnly
-                          }
-                          onClick={() => onRollbackToBackup(entry)}
-                        >
-                          {rollingBackId === entry.backupId
-                            ? message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACKING)
-                            : message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACK)}
-                        </button>
+                        <span style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                          <button
+                            type="button"
+                            data-testid={`config-history-rollback-${rowId}`}
+                            style={buttonStyle}
+                            disabled={
+                              writeBusy ||
+                              rollingBack ||
+                              rollingBackId != null ||
+                              saving ||
+                              !entry.backupId ||
+                              entryReadOnly
+                            }
+                            onClick={() => onRollbackToBackup(entry)}
+                          >
+                            {rollingBackId === entry.backupId
+                              ? message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACKING)
+                              : message(ADMIN_MSG.CONFIG_HISTORY_ROLLBACK)}
+                          </button>
+                          {onDownloadBackup && (
+                            <button
+                              type="button"
+                              data-testid={`config-history-download-${rowId}`}
+                              style={buttonStyle}
+                              disabled={
+                                exportingBackupId != null || !entry.backupId || entryReadOnly
+                              }
+                              onClick={() => onDownloadBackup(entry)}
+                            >
+                              {exportingBackupId === entry.backupId
+                                ? message(ADMIN_MSG.CONFIG_HISTORY_DOWNLOADING)
+                                : message(ADMIN_MSG.CONFIG_HISTORY_DOWNLOAD)}
+                            </button>
+                          )}
+                        </span>
                       ),
                     },
                   ],
                 };
               })}
             />
+          )}
+          {backupExportError && (
+            <p role="alert" data-testid="config-history-download-error" style={{ color: "#b91c1c" }}>
+              {backupExportError}
+            </p>
+          )}
+          {backupExportSuccess && (
+            <p role="status" data-testid="config-history-download-ok" style={{ color: "#15803d" }}>
+              {backupExportSuccess}
+            </p>
+          )}
+          {onCompareSnapshots && historyEntries.length > 0 && (
+            <div data-testid="config-history-compare" style={{ marginTop: 16 }}>
+              <h5 id="config-history-compare-heading" style={{ margin: "0 0 8px" }}>
+                {message(ADMIN_MSG.CONFIG_HISTORY_COMPARE_TITLE)}
+              </h5>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end" }}>
+                <div>
+                  <label
+                    htmlFor="perc-config-compare-from"
+                    style={{ display: "block", fontSize: 12 }}
+                  >
+                    {message(ADMIN_MSG.CONFIG_HISTORY_COMPARE_FROM)}
+                  </label>
+                  <select
+                    id="perc-config-compare-from"
+                    data-testid="config-history-compare-from"
+                    style={inputStyle}
+                    value={compareFromBackupId}
+                    disabled={compareLoading || entryReadOnly}
+                    onChange={(e) => onCompareFromChange?.(e.target.value)}
+                  >
+                    {historyEntries.map(
+                      (entry, index) =>
+                        entry.backupId && (
+                          <option key={entry.backupId} value={entry.backupId}>
+                            {`${entry.timestamp ?? ""} ${entry.backupId}`.trim() ||
+                              `history-${index}`}
+                          </option>
+                        ),
+                    )}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="perc-config-compare-to" style={{ display: "block", fontSize: 12 }}>
+                    {message(ADMIN_MSG.CONFIG_HISTORY_COMPARE_TO)}
+                  </label>
+                  <select
+                    id="perc-config-compare-to"
+                    data-testid="config-history-compare-to"
+                    style={inputStyle}
+                    value={compareToBackupId}
+                    disabled={compareLoading || entryReadOnly}
+                    onChange={(e) => onCompareToChange?.(e.target.value)}
+                  >
+                    {historyEntries.map(
+                      (entry, index) =>
+                        entry.backupId && (
+                          <option key={entry.backupId} value={entry.backupId}>
+                            {`${entry.timestamp ?? ""} ${entry.backupId}`.trim() ||
+                              `history-${index}`}
+                          </option>
+                        ),
+                    )}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  data-testid="config-history-compare-button"
+                  style={buttonStyle}
+                  disabled={
+                    compareLoading || entryReadOnly || !compareFromBackupId || !compareToBackupId
+                  }
+                  onClick={() => onCompareSnapshots()}
+                >
+                  {compareLoading
+                    ? message(ADMIN_MSG.CONFIG_HISTORY_COMPARE_LOADING)
+                    : message(ADMIN_MSG.CONFIG_HISTORY_COMPARE_BUTTON)}
+                </button>
+              </div>
+              {compareLoading && (
+                <p data-testid="config-history-compare-loading" style={{ color: "#475569" }}>
+                  {message(ADMIN_MSG.CONFIG_HISTORY_COMPARE_LOADING)}
+                </p>
+              )}
+              {compareError && (
+                <p role="alert" data-testid="config-history-compare-error" style={{ color: "#b91c1c" }}>
+                  {compareError}
+                </p>
+              )}
+              {!compareLoading && compareResult && compareResult.rows.length === 0 && (
+                <p data-testid="config-history-compare-empty" style={{ color: "#475569" }}>
+                  {message(ADMIN_MSG.CONFIG_HISTORY_COMPARE_EMPTY)}
+                </p>
+              )}
+              {!compareLoading && compareResult && compareResult.rows.length > 0 && (
+                <SimpleCatalogTable
+                  tableTestId="config-history-compare-table"
+                  tableAriaLabelledBy="config-history-compare-heading"
+                  rowTestId="config-history-compare-row"
+                  columns={[
+                    { label: message(ADMIN_MSG.CONFIG_COL_KEY), scope: "col", style: thStyle },
+                    {
+                      label: message(ADMIN_MSG.CONFIG_HISTORY_COMPARE_FROM_VALUE),
+                      scope: "col",
+                      style: thStyle,
+                    },
+                    {
+                      label: message(ADMIN_MSG.CONFIG_HISTORY_COMPARE_TO_VALUE),
+                      scope: "col",
+                      style: thStyle,
+                    },
+                  ]}
+                  rows={compareResult.rows.map((row, index): SimpleCatalogRow => {
+                    const rowId = row.key ?? `compare-${index}`;
+                    // Masking follows the row's own secret flag, not the anchor entry's, so a
+                    // non-secret anchor never unmasks a secret sibling (and vice versa).
+                    const rowEntry: ConfigurationCatalogEntry = { ...selected, secret: row.secret };
+                    return {
+                      key: rowId,
+                      testId: `config-history-compare-row-${rowId}`,
+                      cells: [
+                        { content: row.key ?? "", style: tdStyle },
+                        {
+                          content: displayValue(rowEntry, row.fromValue),
+                          testId: `config-history-compare-from-${rowId}`,
+                          style: tdStyle,
+                        },
+                        {
+                          content: displayValue(rowEntry, row.toValue),
+                          testId: `config-history-compare-to-${rowId}`,
+                          style: tdStyle,
+                        },
+                      ],
+                    };
+                  })}
+                />
+              )}
+            </div>
           )}
         </div>
       )}

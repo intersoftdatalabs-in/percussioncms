@@ -1114,6 +1114,199 @@ public class ConfigurationCatalogResource {
     }
   }
 
+  /**
+   * Backup-versus-backup comparison (#9796). Admin only (stricter than reads — the diff reveals
+   * past non-secret sibling values): the adaptor runs the fail-closed Admin check before any key
+   * or backup lookup, so non-Admins always receive 403. Returns every catalog key in the source
+   * file whose value differs between the two named snapshots (neither side is the live value),
+   * secret-masked. Computing the comparison writes nothing.
+   */
+  @GET
+  @Path("/{key}/history/compare")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Compare two backup snapshots of a configuration key's source file (masked)",
+      description =
+          "Admin only. Returns every catalog key sharing the key's source file whose value"
+              + " differs between the fromBackupId and toBackupId snapshots — neither snapshot is"
+              + " compared against the live file — with masked from/to values, both resolved"
+              + " backupIds and timestamps, and changedCount. Both backupId query parameters are"
+              + " required (blank is 400) and select snapshots from GET"
+              + " /configcatalog/{key}/history; comparing a snapshot against itself yields zero"
+              + " rows. Malformed backupIds (path traversal, separators, unrelated file names)"
+              + " are 400; well-formed but unknown backupIds are 404. Secret values are always"
+              + " masked (******** or null), never raw. Computing the comparison never modifies a"
+              + " backing file.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    schema = @Schema(implementation = ConfigurationCatalogBackupCompare.class))),
+        @ApiResponse(responseCode = "400", description = "Missing or invalid backupId"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Unknown key or no such backup"),
+        @ApiResponse(
+            responseCode = "405",
+            description = "Configuration key is read-only (log4j2.xml / perc-datasources)"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ConfigurationCatalogBackupCompare compareBackups(
+      @PathParam("key") String key,
+      @QueryParam("fromBackupId") String fromBackupId,
+      @QueryParam("toBackupId") String toBackupId) {
+    try {
+      ConfigurationCatalogBackupCompare compare =
+          requireAdaptor().compareBackups(key, fromBackupId, toBackupId);
+      if (compare == null) {
+        throw new WebApplicationException("Configuration key not found", 404);
+      }
+      if (compare.getRows() == null) {
+        compare.setRows(List.of());
+      }
+      if (compare.getChangedCount() == null) {
+        compare.setChangedCount(compare.getRows().size());
+      }
+      return compare;
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Redacted export of one backup snapshot (#9796). Admin only (stricter than reads — the snapshot
+   * reveals past non-secret sibling values): the adaptor runs the fail-closed Admin check before
+   * any key or backup lookup, so non-Admins always receive 403. This handler only renders the
+   * requested {@code format} (JSON envelope by default, or the catalog-export CSV/properties text)
+   * and adds the download {@code Content-Disposition} and {@code Cache-Control: no-store} headers,
+   * mirroring {@link #exportEntries}; format validation runs after the adaptor (RBAC) call so a
+   * non-privileged caller always receives 403 rather than a 400 validation oracle. Exporting a
+   * snapshot writes nothing, so an operator can archive a redacted snapshot before retention
+   * pruning drops it.
+   */
+  @GET
+  @Path("/{key}/history/{backupId}/export")
+  @Produces({MediaType.APPLICATION_JSON, "text/csv", "text/plain"})
+  @Operation(
+      summary = "Export one backup snapshot, redacted (JSON, CSV, or .properties)",
+      description =
+          "Admin only. Downloads every writable catalog key in the key's source file as stored in"
+              + " the named backup snapshot (a backupId from GET /configcatalog/{key}/history),"
+              + " secret-masked exactly like the live catalog export. format=json (default)"
+              + " returns the snapshot envelope {schemaVersion, exportedAt, key, sourceFile,"
+              + " backupId, timestamp, entries}; format=csv returns the RFC 4180 table;"
+              + " format=properties returns Java .properties text (key=snapshotValue per line)."
+              + " Unknown formats are 400. Malformed backupIds (path traversal, separators,"
+              + " unrelated file names) are 400; well-formed but unknown backupIds are 404."
+              + " Secret values are always masked (******** or null / empty), never raw. Sets"
+              + " Content-Disposition: attachment with a backup-derived filename and"
+              + " Cache-Control: no-store.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK (download in the requested format)",
+            content = {
+              @Content(
+                  mediaType = MediaType.APPLICATION_JSON,
+                  schema = @Schema(implementation = ConfigurationCatalogBackupExport.class)),
+              @Content(mediaType = "text/csv"),
+              @Content(mediaType = "text/plain")
+            }),
+        @ApiResponse(responseCode = "400", description = "Invalid backupId or format"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Unknown key or no such backup"),
+        @ApiResponse(
+            responseCode = "405",
+            description = "Configuration key is read-only (log4j2.xml / perc-datasources)"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public Response exportBackup(
+      @PathParam("key") String key,
+      @PathParam("backupId") String backupId,
+      @Parameter(description = "Export format: json (default), csv, or properties")
+          @QueryParam("format")
+          String format) {
+    try {
+      ConfigurationCatalogBackupExport export = requireAdaptor().exportBackup(key, backupId);
+      if (export == null) {
+        throw new WebApplicationException("Configuration key not found", 404);
+      }
+      if (export.getEntries() == null) {
+        export.setEntries(List.of());
+      }
+      // Format validation runs after the adaptor (RBAC) call, mirroring /export: a
+      // non-privileged caller gets 403, never a 400 format oracle.
+      String normalizedFormat = ConfigurationCatalogExportFormatter.normalizeFormat(format);
+      String filenameBase =
+          "configuration-catalog-backup-" + sanitizeBackupFileName(export.getBackupId());
+      if (ConfigurationCatalogExportFormatter.FORMAT_CSV.equals(normalizedFormat)) {
+        return Response.ok(
+                ConfigurationCatalogExportFormatter.toCsv(export.getEntries()), "text/csv")
+            .header("Content-Disposition", "attachment; filename=\"" + filenameBase + ".csv\"")
+            .header("Cache-Control", "no-store")
+            .build();
+      }
+      if (ConfigurationCatalogExportFormatter.FORMAT_PROPERTIES.equals(normalizedFormat)) {
+        ConfigurationCatalogExport view =
+            new ConfigurationCatalogExport(
+                export.getSchemaVersion() != null
+                    ? export.getSchemaVersion()
+                    : ConfigurationCatalogExport.SCHEMA_VERSION,
+                export.getExportedAt(),
+                export.getEntries());
+        return Response.ok(ConfigurationCatalogExportFormatter.toProperties(view), "text/plain")
+            .header(
+                "Content-Disposition",
+                "attachment; filename=\"" + filenameBase + ".properties\"")
+            .header("Cache-Control", "no-store")
+            .build();
+      }
+      return Response.ok(export)
+          .header("Content-Disposition", "attachment; filename=\"" + filenameBase + ".json\"")
+          .header("Cache-Control", "no-store")
+          .build();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Backup-derived download filename stem (#9796): keep only the filename-safe characters a
+   * managed backupId can carry, replacing anything else — the adaptor has already validated the
+   * resolved backupId strictly inside the managed backup directory, so this is defense in depth
+   * for the {@code Content-Disposition} header value.
+   */
+  private static String sanitizeBackupFileName(String backupId) {
+    if (backupId == null || backupId.isBlank()) {
+      return "snapshot";
+    }
+    StringBuilder sb = new StringBuilder(backupId.length());
+    for (int i = 0; i < backupId.length(); i++) {
+      char c = backupId.charAt(i);
+      boolean safe =
+          (c >= 'a' && c <= 'z')
+              || (c >= 'A' && c <= 'Z')
+              || (c >= '0' && c <= '9')
+              || c == '.'
+              || c == '-'
+              || c == '_';
+      sb.append(safe ? c : '-');
+    }
+    String sanitized = sb.toString();
+    return sanitized.isBlank() ? "snapshot" : sanitized;
+  }
+
   @POST
   @Path("/{key}/rollback")
   @Produces({MediaType.APPLICATION_JSON})

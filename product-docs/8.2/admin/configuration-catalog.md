@@ -447,6 +447,28 @@ Choose **Backup history** in a key's detail panel to inspect every managed backu
   affected-keys confirmation dialog (#9702) and executes only on confirm, and
   every key whose value actually changes is live-refreshed, pending-restart
   flagged, and audit-logged.
+- **Compare two snapshots (#9796).** Below the history table, choose a *From
+  snapshot* and a *To snapshot* and choose **Compare** to diff two historical
+  snapshots against each other — neither side is compared against the live file,
+  unlike the per-row history diff and the rollback preview above. The comparison
+  table lists every catalog key in the same source file whose value differs
+  between the two snapshots, with the *From value* beside the *To value*.
+  Comparing a snapshot against itself reports that no catalog keys differ.
+  Programmatically: `GET /services/configcatalog/{key}/history/compare?fromBackupId=<id>&toBackupId=<id>`
+  (both backup IDs are required; a missing ID is HTTP 400).
+- **Download (redacted) (#9796).** Each history row also offers **Download
+  (redacted)**, which downloads that single snapshot — every writable key in the
+  snapshot's source file, valued as stored in the snapshot — before retention
+  pruning drops it. The UI downloads the JSON envelope (`schemaVersion`,
+  `exportedAt`, `key`, `sourceFile`, `backupId`, `timestamp`, and `entries`
+  valued as of the snapshot). Programmatically the same snapshot is available as
+  `GET /services/configcatalog/{key}/history/{backupId}/export?format=json|csv|properties`,
+  where `csv` is the redacted catalog-export table and `properties` is Java
+  `.properties` text (`key=value` per line). Downloading writes nothing.
+- **Secrets stay masked in comparisons and snapshot downloads too** — a secret
+  key shows `********` (or *Not set*) on both sides of a comparison and in every
+  downloaded entry; there is no way to read a past secret value back through the
+  catalog, its comparison, or its export.
 - History is **Admin only** (HTTP 403 for Designer callers) because snapshots can
   reveal past non-secret values. Read-only domain entries (`perc-datasources`, the
   `log4j2.xml` appender paths, and the other read-only domains below) have no managed
@@ -457,7 +479,10 @@ Choose **Backup history** in a key's detail panel to inspect every managed backu
   the active `server.properties` / `config.xml` file is never deleted. Backup IDs are
   validated strictly against the managed backup directory: path-traversal attempts
   (`../`, separators, absolute paths) are rejected with HTTP 400 and unknown backup
-  IDs with HTTP 404, and nothing is restored in either case.
+  IDs with HTTP 404, and nothing is restored in either case. The same validation
+  applies to snapshot comparison and download: a malformed or missing backup ID
+  is HTTP 400, an unknown backup ID is HTTP 404, read-only domain keys are
+  HTTP 405, and neither operation writes anything.
 
 ## Audit history: durable change trail (#9190)
 
