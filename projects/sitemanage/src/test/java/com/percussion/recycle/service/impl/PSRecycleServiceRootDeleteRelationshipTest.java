@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 import com.percussion.assetmanagement.service.IPSWidgetAssetRelationshipService;
 import com.percussion.cms.handlers.PSRelationshipCommandHandler;
 import com.percussion.cms.objectstore.PSFolder;
+import com.percussion.cms.objectstore.PSRelationshipFilter;
 import com.percussion.cms.objectstore.server.PSRelationshipProcessor;
 import com.percussion.design.objectstore.PSLocator;
 import com.percussion.design.objectstore.PSRelationship;
@@ -256,7 +257,14 @@ class PSRecycleServiceRootDeleteRelationshipTest {
 
     PSFolderRelationshipCache cache = mock(PSFolderRelationshipCache.class);
     when(cache.getChildren(any(PSLocator.class), any())).thenReturn(Collections.emptyList());
-    when(systemWs.loadRelationships(any())).thenReturn(List.of(folderRel));
+    // Owner-filter load (remaining-live-children re-check, #9809) sees no live
+    // children for this empty folder; dependent-filter load returns its own rel.
+    when(systemWs.loadRelationships(any(PSRelationshipFilter.class)))
+        .thenAnswer(
+            inv -> {
+              PSRelationshipFilter filter = inv.getArgument(0);
+              return filter.getOwner() != null ? List.of() : List.of(folderRel);
+            });
 
     // FOLDER_CONTENT_ID < 300 → updateParentFolders early-out; stash cache for static wiring.
     pendingCache = cache;
