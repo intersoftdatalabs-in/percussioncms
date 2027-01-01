@@ -418,19 +418,102 @@ function failureFromPublish(item: PSPathItem, err: unknown): StageItemFailure {
 }
 
 /**
+ * Checked-out / locked lookup for one bulk Publish Now row (#9850, parent
+ * #4530): same shape as {@link TakedownLockLookup} — the production
+ * checkout-owner endpoint by default, a stub in tests.
+ */
+export type PublishLockLookup = (
+  itemId: string,
+) => Promise<CheckoutOwnerInfo>;
+
+/**
+ * Checked-out / locked preflight for one bulk Publish Now row (#9850,
+ * parent #4530): mirrors {@link takedownBulkLockFailure} (#7903) and
+ * {@link stageBulkLockFailure} (#7907) at batch granularity. Returns the
+ * failure entry naming the holder when another user holds the checkout,
+ * and null when the row may run (not checked out, own checkout —
+ * case-insensitive like the server mapping — or a failed lookup, which
+ * never blocks: classic-Finder parity).
+ */
+export async function publishBulkLockFailure(
+  item: PSPathItem,
+  lookupLock: PublishLockLookup = lookupCheckoutOwner,
+): Promise<StageItemFailure | null> {
+  const label = stageItemLabel(item);
+  try {
+    const lock = await lookupLock((item.id ?? "").trim());
+    const holder = (lock.checkOutUser ?? "").trim();
+    const me = (lock.currentUser ?? "").trim();
+    if (holder && holder.toLowerCase() !== me.toLowerCase()) {
+      return {
+        id: (item.id ?? "").trim(),
+        name: label,
+        message: message(EXPLORER_MSG.BULK_PUBLISH_CHECKED_OUT)
+          .split("{user}")
+          .join(holder),
+      };
+    }
+  } catch {
+    // Fail open: proceed to publish.
+  }
+  return null;
+}
+
+/** Split the eligible rows into publishable rows and locked-row failures. */
+export interface PublishSelectionPreflight {
+  publishable: PSPathItem[];
+  locked: StageItemFailure[];
+}
+
+/**
+ * Per-row checkout preflight for the bulk Publish Now dialog (#9850,
+ * parent #4530) so the confirm step lists locked rows before anything
+ * runs. Mirrors the batch guard and fails open per row: a lookup failure
+ * never blocks that row.
+ */
+export async function preflightPublishSelection(
+  items: readonly PSPathItem[],
+  lookupLock: PublishLockLookup = lookupCheckoutOwner,
+): Promise<PublishSelectionPreflight> {
+  const publishable: PSPathItem[] = [];
+  const locked: StageItemFailure[] = [];
+  for (const item of items) {
+    const failure = await publishBulkLockFailure(item, lookupLock);
+    if (failure) {
+      locked.push(failure);
+    } else {
+      publishable.push(item);
+    }
+  }
+  return { publishable, locked };
+}
+
+/**
  * Demand-publish every selected item. Folders are skipped (their children
  * publish via the folder flow). Every non-folder row is submitted —
  * including generic Items — and a 403/404/409 (or application-level
  * preflight failure) on one item is recorded while the rest of the
  * selection still runs.
+ *
+ * <p>Rows checked out to another user are named and skipped before any
+ * publish HTTP fires (#9850, parent #4530): the lock lookup defaults to
+ * the production checkout-owner endpoint and fails open; tests inject a
+ * stub via {@code opts.lookupLock}.</p>
  */
 export async function publishSelectedItems(
   items: readonly PSPathItem[],
+  opts?: { lookupLock?: PublishLockLookup },
 ): Promise<PublishBatchResult> {
   const plan = partitionStageSelection(items);
+  const lookupLock = opts?.lookupLock ?? lookupCheckoutOwner;
   const publishedIds: string[] = [];
   const failures: StageItemFailure[] = [];
   for (const item of plan.eligible) {
+    const locked = await publishBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     try {
       const published = await publishSelectedItem(item);
       if (!published) {

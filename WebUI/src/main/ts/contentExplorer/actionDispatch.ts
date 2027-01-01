@@ -70,9 +70,11 @@ import {
   isStageActionName,
   isTakedownActionName,
   loadLinkedPagesForTakedown,
+  publishBulkLockFailure,
   publishSelectedFolder,
   publishSelectedItem,
   publishSelectedItems,
+  type PublishLockLookup,
   describePublishBatch,
   removeFromStagingSelectedFolder,
   removeFromStagingSelectedItem,
@@ -380,6 +382,17 @@ export interface ActionDispatchContext {
    * takedown keeps {@code confirmTakedown} with its linked-pages confirm.
    */
   confirmBulkTakedown?: (args: {
+    items: readonly PSPathItem[];
+  }) => Promise<{ ran: boolean; refresh: boolean } | null>;
+  /**
+   * Bulk Publish Now dialog with lock preflight and per-item reporting
+   * (#9850, parent #4530). The shell opens {@code BulkPublishDialog} and
+   * resolves with the outcome; null means the operator cancelled before
+   * anything ran. When absent, dispatch keeps the legacy {@code confirm}
+   * + banner flow. Multi-select publish routes here; single-item and
+   * folder publish keep their own confirm flows.
+   */
+  confirmBulkPublish?: (args: {
     items: readonly PSPathItem[];
   }) => Promise<{ ran: boolean; refresh: boolean } | null>;
   /**
@@ -1516,6 +1529,13 @@ async function publishMultiSelection(
   ctx: ActionDispatchContext,
   items: readonly PSPathItem[],
 ): Promise<ActionDispatchResult> {
+  if (ctx.confirmBulkPublish) {
+    const outcome = await ctx.confirmBulkPublish({ items });
+    if (outcome == null || !outcome.ran) {
+      return { kind: "rest" };
+    }
+    return { kind: "rest", refresh: outcome.refresh };
+  }
   const plan = partitionStageSelection(items);
   if (plan.eligible.length === 0) {
     const noted = describePublishBatch({
@@ -1536,7 +1556,11 @@ async function publishMultiSelection(
   if (!ok) {
     return { kind: "rest" };
   }
-  const result = await runPublishBatch(items, ctx.onPublish);
+  const result = await runPublishBatch(
+    items,
+    ctx.onPublish,
+    ctx.lookupTakedownLock ?? lookupCheckoutOwner,
+  );
   const messageText = describePublishBatch(result);
   const anyPublished = result.publishedIds.length > 0;
   const incomplete = result.failures.length > 0;
@@ -1555,14 +1579,24 @@ async function publishMultiSelection(
 async function runPublishBatch(
   items: readonly PSPathItem[],
   onPublish: ActionDispatchContext["onPublish"],
+  lookupLock: PublishLockLookup = lookupCheckoutOwner,
 ): Promise<PublishBatchResult> {
   if (!onPublish) {
-    return publishSelectedItems(items);
+    return publishSelectedItems(items, { lookupLock });
   }
   const plan = partitionStageSelection(items);
   const publishedIds: string[] = [];
   const failures: PublishBatchResult["failures"] = [];
   for (const item of plan.eligible) {
+    // Locked-row preflight (#9850, parent #4530): a row checked out to
+    // another user is named and skipped without stopping the batch, and
+    // no publish fires for it — same fail-open semantics as the bulk
+    // Take Down guard (#7903).
+    const locked = await publishBulkLockFailure(item, lookupLock);
+    if (locked) {
+      failures.push(locked);
+      continue;
+    }
     try {
       await onPublish(item);
       publishedIds.push((item.id ?? "").trim());

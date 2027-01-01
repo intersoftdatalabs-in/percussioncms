@@ -1774,6 +1774,71 @@ describe("actionDispatch", () => {
     );
   });
 
+  it("multi-select Publish Now routes through the BulkPublishDialog (#9850)", async () => {
+    const onPublish = vi.fn();
+    const confirm = vi.fn();
+    const confirmBulkPublish = vi
+      .fn()
+      .mockResolvedValue({ ran: true, refresh: true });
+    const selected = [
+      item({ id: "42", name: "Home" }),
+      item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+    ];
+    const result = await dispatchAction(action({ name: "Publish_Now" }), {
+      item: item(),
+      selectedItems: selected,
+      onPublish,
+      confirm,
+      confirmBulkPublish,
+    });
+    expect(confirmBulkPublish).toHaveBeenCalledTimes(1);
+    expect(confirmBulkPublish.mock.calls[0]?.[0]).toEqual({ items: selected });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onPublish).not.toHaveBeenCalled();
+    expect(result.refresh).toBe(true);
+    expect(result.messageText).toBeUndefined();
+  });
+
+  it("multi-select Publish Now dialog cancel publishes nothing (#9850)", async () => {
+    const onPublish = vi.fn();
+    const result = await dispatchAction(action({ name: "Publish_Now" }), {
+      item: item(),
+      selectedItems: [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+      ],
+      onPublish,
+      confirmBulkPublish: vi.fn().mockResolvedValue(null),
+    });
+    expect(onPublish).not.toHaveBeenCalled();
+    expect(result.refresh).toBeUndefined();
+    expect(result.messageText).toBeUndefined();
+  });
+
+  it("multi-select Publish Now legacy flow skips a locked row (#9850)", async () => {
+    const onPublish = vi.fn().mockResolvedValue(undefined);
+    const result = await dispatchAction(action({ name: "Publish_Now" }), {
+      item: item(),
+      selectedItems: [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About", path: "/Sites/Demo/About" }),
+      ],
+      onPublish,
+      confirm: () => true,
+      lookupTakedownLock: (id: string) =>
+        Promise.resolve({
+          itemName: id,
+          checkOutUser: id === "43" ? "Editor2" : "",
+          currentUser: "Admin",
+        }),
+    });
+    expect(onPublish).toHaveBeenCalledTimes(1);
+    expect(onPublish.mock.calls[0]?.[0].id).toBe("42");
+    expect(result.refresh).toBe(true);
+    expect(result.messageKey).toBe(EXPLORER_MSG.PUBLISH_BATCH_INCOMPLETE);
+    expect(result.messageText ?? "").toMatch(/About \(Checked out to Editor2\)/);
+  });
+
   it("Publish Now on a folder confirms then publishes direct page and asset children", async () => {
     findChildren.mockResolvedValue([
       item({ id: "42", name: "Home" }),

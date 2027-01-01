@@ -299,6 +299,7 @@ import { ExplorerConfirmDialog } from "./ExplorerConfirmDialog";
 import { ExplorerPromptDialog } from "./ExplorerPromptDialog";
 import { MoveDestinationPickerDialog } from "./MoveDestinationPickerDialog";
 import { PurgeConfirmDialog } from "./PurgeConfirmDialog";
+import { BulkPublishDialog } from "./BulkPublishDialog";
 import { BulkStageDialog } from "./BulkStageDialog";
 import { BulkTakedownDialog } from "./BulkTakedownDialog";
 import { BulkWorkflowTransitionDialog } from "./BulkWorkflowTransitionDialog";
@@ -1512,6 +1513,25 @@ function ContentExplorerShellInner({
     null,
   );
   /**
+   * Bulk Publish Now dialog request (#9850, parent #4530). Resolved by
+   * the dialog; dispatch refreshes the list when the report ran with
+   * published rows. The invoking control testid is kept so focus returns
+   * to it when the conditionally-rendered dialog unmounts (#6997).
+   */
+  const [bulkPublishRequest, setBulkPublishRequest] = useState<{
+    items: PSPathItem[];
+    openerTestId: string | null;
+    resolve: (outcome: { ran: boolean; refresh: boolean } | null) => void;
+  } | null>(null);
+  /**
+   * Bulk Publish Now cancel no-op announcement (#9850). The in-dialog
+   * report already announces run outcomes; only a cancel before the run
+   * lands here so screen readers hear the no-op.
+   */
+  const [bulkPublishStatus, setBulkPublishStatus] = useState<string | null>(
+    null,
+  );
+  /**
    * Invoking-control testid for the boolean bulk-confirm dialogs
    * (recycle / purge / restore, #7037). The dialogs unmount on close, so
    * the opener is re-queried by testid like {@code finishTakedown} (#6996)
@@ -2539,6 +2559,58 @@ function ContentExplorerShellInner({
     [bulkTakedownRequest],
   );
 
+  const confirmBulkPublish = useCallback(
+    (args: { items: readonly PSPathItem[] }) => {
+      return new Promise<{ ran: boolean; refresh: boolean } | null>(
+        (resolve) => {
+          const previous = bulkPublishRequest;
+          const opener = document.activeElement;
+          captureDialogOpener(opener);
+          const openerTestId =
+            opener instanceof HTMLElement
+              ? opener.getAttribute("data-testid")
+              : null;
+          setBulkPublishStatus(null);
+          setBulkPublishRequest({
+            items: Array.from(args.items),
+            openerTestId,
+            resolve,
+          });
+          if (previous) {
+            previous.resolve(null);
+          }
+        },
+      );
+    },
+    [bulkPublishRequest],
+  );
+
+  const finishBulkPublish = useCallback(
+    (outcome: { ran: boolean; refresh: boolean }) => {
+      const current = bulkPublishRequest;
+      setBulkPublishRequest(null);
+      if (current) {
+        current.resolve(outcome);
+      }
+      // A cancel before the run announces the no-op (#9850). Report-close
+      // stays silent: the in-dialog summary already announced the run.
+      if (!outcome.ran && current) {
+        setBulkPublishStatus(message(EXPLORER_MSG.BULK_PUBLISH_CANCELLED));
+      }
+      // The dialog unmounts on close, so focus would otherwise be lost to
+      // the body. Return it to the invoking control when it is still shown.
+      if (current?.openerTestId) {
+        const next = document.querySelector(
+          `[data-testid="${CSS.escape(current.openerTestId)}"]`,
+        );
+        if (next instanceof HTMLElement) {
+          next.focus();
+        }
+      }
+    },
+    [bulkPublishRequest],
+  );
+
   const confirmBulkWorkflowTransition = useCallback(
     (args: {
       trigger: string;
@@ -3025,6 +3097,7 @@ function ContentExplorerShellInner({
             confirm: confirmViaDialog,
             confirmBulkStage,
             confirmBulkTakedown,
+            confirmBulkPublish,
             confirmBulkWorkflowTransition,
             confirmTakedown,
             runWorkflow: runWorkflowTransition,
@@ -3164,6 +3237,7 @@ function ContentExplorerShellInner({
       confirmClearScheduleMultiSelection,
       confirmBulkStage,
       confirmBulkTakedown,
+      confirmBulkPublish,
       confirmBulkWorkflowTransition,
       confirmTakedown,
       confirmViaDialog,
@@ -5492,6 +5566,35 @@ function ContentExplorerShellInner({
           onDone={finishBulkTakedown}
         />
       ) : null}
+      {bulkPublishRequest ? (
+        <BulkPublishDialog
+          items={bulkPublishRequest.items}
+          onDone={finishBulkPublish}
+        />
+      ) : null}
+      {/*
+        Bulk Publish Now cancel no-op banner (#9850). The region stays
+        mounted and only its text changes: a live region that mounts
+        together with its text is unreliable, so the empty region renders
+        without banner chrome and gains it when a status lands.
+      */}
+      <div
+        data-testid="explorer-bulk-publish-cancelled"
+        role="status"
+        aria-live="polite"
+        style={
+          bulkPublishStatus
+            ? {
+                gridColumn: "1 / -1",
+                padding: "8px 12px",
+                background: EXPLORER_NEUTRAL_BACKGROUND,
+                color: EXPLORER_DROP_STATUS_TEXT,
+              }
+            : { gridColumn: "1 / -1" }
+        }
+      >
+        {bulkPublishStatus ?? ""}
+      </div>
       {/*
         Bulk Take Down cancel no-op banner (#7741). The region stays
         mounted and only its text changes: a live region that mounts

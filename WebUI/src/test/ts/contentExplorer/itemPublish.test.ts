@@ -42,6 +42,7 @@ import {
   loadLinkedPagesForTakedown,
   parseLinkedPagesForTakedown,
   describePublishBatch,
+  preflightPublishSelection,
   publishSelectedFolder,
   publishSelectedItem,
   publishSelectedItems,
@@ -1452,6 +1453,106 @@ describe("buildBulkStageRows (#6469)", () => {
     expect(rows).toEqual([
       { name: "Home", outcome: "ok" },
       { name: "logo", outcome: "failed", detail: "HTTP 403" },
+    ]);
+  });
+});
+
+describe("publishSelectedItems lock preflight (#9850)", () => {
+  function lockLookup(locks: Record<string, string>) {
+    return (id: string) =>
+      Promise.resolve({
+        itemName: id,
+        checkOutUser: locks[id] ?? "",
+        currentUser: "Admin",
+      });
+  }
+
+  it("names and skips a locked row without firing publish for it", async () => {
+    vi.spyOn(global, "fetch").mockImplementation(
+      async () =>
+        new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const result = await publishSelectedItems(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About" }),
+      ],
+      { lookupLock: lockLookup({ "43": "Editor2" }) },
+    );
+    expect(result.publishedIds).toEqual(["42"]);
+    expect(result.failures).toEqual([
+      expect.objectContaining({
+        id: "43",
+        name: "About",
+        message: expect.stringContaining("Editor2"),
+      }),
+    ]);
+    expect(result.failures[0]).not.toHaveProperty("status");
+    const urls = global.fetch.mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("publish/page/42"))).toBe(true);
+    expect(urls.some((url) => url.includes("publish/page/43"))).toBe(false);
+    const noted = describePublishBatch(result);
+    expect(noted).toContain("About");
+    expect(noted).toContain("Editor2");
+  });
+
+  it("proceeds on own checkout (case-insensitive) and fails open on lookup errors", async () => {
+    vi.spyOn(global, "fetch").mockImplementation(
+      async () =>
+        new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const result = await publishSelectedItems(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "44", name: "Contact" }),
+      ],
+      {
+        lookupLock: (id: string) => {
+          if (id === "44") {
+            return Promise.reject(new Error("lock service down"));
+          }
+          return Promise.resolve({
+            itemName: id,
+            checkOutUser: "admin",
+            currentUser: "Admin",
+          });
+        },
+      },
+    );
+    expect(result.publishedIds).toEqual(["42", "44"]);
+    expect(result.failures).toEqual([]);
+    expect(describePublishBatch(result)).toBeUndefined();
+  });
+});
+
+describe("preflightPublishSelection (#9850)", () => {
+  it("splits eligible rows into publishable and locked failures", async () => {
+    const rows = await preflightPublishSelection(
+      [
+        item({ id: "42", name: "Home" }),
+        item({ id: "43", name: "About" }),
+        item({ id: "44", name: "Contact" }),
+      ],
+      (id: string) =>
+        Promise.resolve({
+          itemName: id,
+          checkOutUser: id === "43" ? "Editor2" : "",
+          currentUser: "Admin",
+        }),
+    );
+    expect(rows.publishable.map((row) => row.id)).toEqual(["42", "44"]);
+    expect(rows.locked).toEqual([
+      expect.objectContaining({
+        id: "43",
+        name: "About",
+        message: expect.stringContaining("Editor2"),
+      }),
     ]);
   });
 });

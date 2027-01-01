@@ -10,12 +10,18 @@
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
 
 /**
  * Explorer multi-select Publish now (#4814 / parent #4530).
+ *
+ * <p>One accessible confirm → lock preflight → run → per-item report
+ * dialog (#9850) publishes each selected page/asset, names locked rows
+ * and skipped folders before execution, and records a 403/409 or a
+ * checked-out row as a failed row while the rest still run.</p>
  *
  * <p>Run (QA mode after {@code perc-devctl qa-up}):
  * {@code npm run test:surface -- --path tests/explorer-multi-publish-now.spec.js}
@@ -67,10 +73,11 @@ const LISTING = {
 
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ aboutStatus?: number }} [opts]
+ * @param {{ aboutStatus?: number, locked?: Record<string, string> }} [opts]
  */
 async function installPublishRoutes(page, opts = {}) {
   const aboutStatus = opts.aboutStatus ?? 200;
+  const locked = opts.locked ?? {};
   /** @type {string[]} */
   const published = [];
   await page.route("**/pathmanagement/path/paginatedFolder**", async (route) => {
@@ -78,6 +85,27 @@ async function installPublishRoutes(page, opts = {}) {
       status: 200,
       contentType: "application/json",
       body: JSON.stringify(LISTING),
+    });
+  });
+  // #9850: the bulk publish dialog preflights the checkout lock per row
+  // before execution. The id in the lookup URL picks a holder (opts.locked)
+  // and the route keeps the mocked row ids off the real server.
+  await page.route("**/rest/editor/items/**/checkout-owner**", async (route) => {
+    const url = route.request().url();
+    const match = url.match(/\/items\/([^/]+)\/checkout-owner/);
+    const id = match ? decodeURIComponent(match[1]) : "";
+    const holder = locked[id] ?? "";
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        EditorItemLockInfo: {
+          itemName: id === "43" ? "About" : "Home",
+          checkOutUser: holder,
+          currentUser: "Admin",
+          assignmentType: "Reader",
+        },
+      }),
     });
   });
   const fulfillPublish = async (route) => {
@@ -129,6 +157,20 @@ function publishNowButton(page) {
   );
 }
 
+/**
+ * Collect browser console errors for the zero-console-error C5 assertion.
+ * @param {import('@playwright/test').Page} page
+ */
+function trackConsoleErrors(page) {
+  const errors = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      errors.push(msg.text());
+    }
+  });
+  return errors;
+}
+
 test.describe("Explorer multi-select Publish now", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(90_000);
@@ -142,36 +184,60 @@ test.describe("Explorer multi-select Publish now", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const consoleErrors = trackConsoleErrors(page);
       const nativeDialogs = trackNativeDialogs(page);
       const published = await installPublishRoutes(page);
       await openListing(page);
       const publishNow = publishNowButton(page);
       await expect(publishNow.first()).toBeVisible({ timeout: 15_000 });
       await publishNow.first().click();
-      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
-      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      // #9850: the multi-select confirm is the bulk publish dialog with
+      // lock preflight and its per-item report.
+      const dialog = page.locator('[data-testid="explorer-bulk-publish-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await expect(dialog).toHaveAttribute("data-mode", "publish");
       await expect(
-        page.locator('[data-testid="explorer-native-confirm-body"]'),
-      ).toContainText(/Publish 2 selected items/i);
-      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
-      await expect(confirm).toHaveCount(0);
+        page.locator('[data-testid="explorer-bulk-publish-items"]'),
+      ).toContainText(/Home/);
       await expect(
-        page.locator('[data-testid="explorer-server-actions-error"]'),
-      ).toContainText(/Folders are not published: News/i, { timeout: 10_000 });
+        page.locator('[data-testid="explorer-bulk-publish-items"]'),
+      ).toContainText(/About/);
+      await expect(
+        page.locator('[data-testid="explorer-bulk-publish-skipped"]'),
+      ).toContainText(/Folders are not published: News/i);
+      await expectNoSeriousA11yViolations(page, {
+        scope: '[data-testid="explorer-bulk-publish-dialog"]',
+      });
+      await expect(
+        page.locator('[data-testid="explorer-bulk-publish-cancel"]'),
+      ).toBeFocused();
+      await page.locator('[data-testid="explorer-bulk-publish-confirm"]').click();
+      const summary = page.locator('[data-testid="explorer-bulk-publish-summary"]');
+      await expect(summary).toBeVisible({ timeout: 10_000 });
+      await expect(summary).toContainText(/2 published, 1 skipped, 0 failed/i);
+      const rows = page.locator('[data-testid="explorer-bulk-publish-report-row"]');
+      await expect(rows).toHaveCount(3);
+      await expect(rows.nth(0)).toContainText(/Home.*Published/i);
+      await expect(rows.nth(1)).toContainText(/About.*Published/i);
+      await expect(rows.nth(2)).toContainText(/News/i);
+      await expect(rows.nth(2)).toHaveAttribute("data-outcome", "skipped-folder");
       await expect
         .poll(() => published.filter((url) => url.includes("/publish/")).length)
         .toBe(2);
       expect(published.some((url) => url.includes("/publish/page/42"))).toBe(true);
       expect(published.some((url) => url.includes("/publish/page/43"))).toBe(true);
       expect(published.some((url) => url.includes("/publish/page/7"))).toBe(false);
+      await page.locator('[data-testid="explorer-bulk-publish-close"]').click();
       await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
         "data-list-epoch",
         "1",
       );
+      await expect(page.locator('[data-testid="explorer-server-actions-error"]')).toHaveCount(0);
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="content-explorer-shell"]',
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(consoleErrors, consoleErrors.join(" | ")).toEqual([]);
       expect(nativeDialogs).toEqual([]);
     },
   );
@@ -182,23 +248,30 @@ test.describe("Explorer multi-select Publish now", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const consoleErrors = trackConsoleErrors(page);
       const nativeDialogs = trackNativeDialogs(page);
       const published = await installPublishRoutes(page);
       await openListing(page);
       await publishNowButton(page).first().click();
-      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
-      await expect(confirm).toBeVisible({ timeout: 10_000 });
-      await page.locator('[data-testid="explorer-native-confirm-cancel"]').click();
-      await expect(confirm).toHaveCount(0);
+      const dialog = page.locator('[data-testid="explorer-bulk-publish-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden({ timeout: 10_000 });
       await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
         "data-list-epoch",
         "0",
       );
       expect(published).toEqual([]);
+      // #9850: a cancel before the run announces the no-op on the dedicated
+      // polite live region instead of the flat Server-actions banner.
+      await expect(
+        page.locator('[data-testid="explorer-bulk-publish-cancelled"]'),
+      ).toContainText(/Publish cancelled/i);
       await expect(
         page.locator('[data-testid="explorer-server-actions-error"]'),
       ).toHaveCount(0);
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(consoleErrors, consoleErrors.join(" | ")).toEqual([]);
       expect(nativeDialogs).toEqual([]);
     },
   );
@@ -209,21 +282,103 @@ test.describe("Explorer multi-select Publish now", () => {
     async ({ page }) => {
       const pageErrors = [];
       page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const consoleErrors = trackConsoleErrors(page);
       const nativeDialogs = trackNativeDialogs(page);
       const published = await installPublishRoutes(page, { aboutStatus: 403 });
       await openListing(page);
       await publishNowButton(page).first().click();
-      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
-      await expect(confirm).toBeVisible({ timeout: 10_000 });
-      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
-      await expect(confirm).toHaveCount(0);
-      const error = page.locator('[data-testid="explorer-server-actions-error"]');
-      await expect(error).toBeVisible({ timeout: 10_000 });
-      await expect(error).toContainText(/About \(HTTP 403\)/i);
-      await expect(error).toContainText(/Not every selected item was published/i);
-      await expect.poll(() => published.length).toBe(2);
+      const dialog = page.locator('[data-testid="explorer-bulk-publish-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-bulk-publish-confirm"]').click();
+      const summary = page.locator('[data-testid="explorer-bulk-publish-summary"]');
+      await expect(summary).toBeVisible({ timeout: 10_000 });
+      await expect(summary).toContainText(/1 published, 1 skipped, 1 failed/i);
+      const failedRow = page.locator(
+        '[data-testid="explorer-bulk-publish-report-row"][data-outcome="failed"]',
+      );
+      await expect(failedRow).toContainText(/About/);
+      await expect(failedRow).toContainText(/HTTP 403/);
+      await expect
+        .poll(() => published.filter((url) => url.includes("/publish/")).length)
+        .toBe(2);
+      await expect(
+        page.locator('[data-testid="explorer-server-actions-error"]'),
+      ).toHaveCount(0);
+      await page.locator('[data-testid="explorer-bulk-publish-close"]').click();
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "1",
+      );
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(
+        consoleErrors.filter((msg) => !msg.includes("status of 403")),
+        consoleErrors.join(" | "),
+      ).toEqual([]);
       expect(nativeDialogs).toEqual([]);
+    },
+  );
+
+  test(
+    "locked row is shown before execution and skipped while the rest publish",
+    { tag: ["@explorer", "@explorer-publish", "@explorer-multi-publish-now"] },
+    async ({ page }) => {
+      // #9850 (parent #4530): the bulk Publish Now preflights the checkout
+      // lock per row. About is checked out to Editor2, so the confirm names
+      // it before execution and the run skips it without stopping the batch
+      // — no publish HTTP fires for the locked row while Home still publishes.
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const consoleErrors = trackConsoleErrors(page);
+      const published = await installPublishRoutes(page, {
+        locked: { 43: "Editor2" },
+      });
+      await openListing(page);
+      await publishNowButton(page).first().click();
+      const dialog = page.locator('[data-testid="explorer-bulk-publish-dialog"]');
+      await expect(dialog).toBeVisible({ timeout: 10_000 });
+      await expect(dialog).toHaveAttribute("data-preflight", "done");
+      await expect(
+        page.locator('[data-testid="explorer-bulk-publish-items"]'),
+      ).toContainText(/Home/);
+      await expect(
+        page.locator('[data-testid="explorer-bulk-publish-items"]'),
+      ).not.toContainText(/About/);
+      await expect(
+        page.locator('[data-testid="explorer-bulk-publish-locked"]'),
+      ).toContainText(/About.*Checked out to.*Editor2/i);
+      await expect(
+        page.locator('[data-testid="explorer-bulk-publish-confirm"]'),
+      ).toContainText(/Publish 1 items/i);
+      await page.locator('[data-testid="explorer-bulk-publish-confirm"]').click();
+      const summary = page.locator('[data-testid="explorer-bulk-publish-summary"]');
+      await expect(summary).toBeVisible({ timeout: 10_000 });
+      await expect(summary).toContainText(/1 published, 1 skipped, 1 failed/i);
+      const failedRow = page.locator(
+        '[data-testid="explorer-bulk-publish-report-row"][data-outcome="failed"]',
+      );
+      await expect(failedRow).toContainText(/About/);
+      await expect(failedRow).toContainText(/Checked out to.*Editor2/);
+      const okRow = page.locator(
+        '[data-testid="explorer-bulk-publish-report-row"][data-outcome="ok"]',
+      );
+      await expect(okRow).toContainText(/Home.*Published/i);
+      // C5 live proof (HARD): capture the per-row report at the assertion
+      // point on the passing run.
+      await page.screenshot({
+        path: "test-results/live-proof-9850-bulk-publish-dialog.png",
+      });
+      await expect
+        .poll(() => published.filter((url) => url.includes("/publish/")).length)
+        .toBe(1);
+      expect(published.some((url) => url.includes("/publish/page/42"))).toBe(true);
+      expect(published.some((url) => url.includes("/publish/page/43"))).toBe(false);
+      await page.locator('[data-testid="explorer-bulk-publish-close"]').click();
+      await expect(page.locator('[data-testid="explorer-nav"]')).toHaveAttribute(
+        "data-list-epoch",
+        "1",
+      );
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(consoleErrors, consoleErrors.join(" | ")).toEqual([]);
     },
   );
 });
