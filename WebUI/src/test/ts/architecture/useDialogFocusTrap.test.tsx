@@ -62,6 +62,37 @@ function EmptyHarness(): React.ReactElement {
   );
 }
 
+/**
+ * Dialog whose primary content is a preview iframe followed by the
+ * post-frame sentinel (#9804): the frame is the trap's last focusable,
+ * the sentinel is a native tab stop excluded from the trap list.
+ */
+function IframeTrapHarness(): React.ReactElement {
+  const rootRef = useRef<HTMLDivElement>(null);
+  useDialogFocusTrap(true, rootRef);
+  return (
+    <div ref={rootRef} role="dialog" data-testid="trap-iframe-root">
+      <button type="button" data-testid="trap-iframe-first">
+        first
+      </button>
+      <button type="button" data-testid="trap-iframe-last-chrome">
+        last chrome
+      </button>
+      <iframe
+        data-testid="trap-iframe-frame"
+        tabIndex={0}
+        title="preview"
+        src="/preview"
+      />
+      <div
+        tabIndex={0}
+        data-focus-trap-sentinel="true"
+        data-testid="trap-iframe-sentinel"
+      />
+    </div>
+  );
+}
+
 describe("useDialogFocusTrap (#7003)", () => {
   afterEach(() => {
     cleanup();
@@ -114,6 +145,34 @@ describe("useDialogFocusTrap (#7003)", () => {
     screen.getByTestId("trap-outside").focus();
     fireEvent.keyDown(root, { key: "Tab", shiftKey: true });
     expect(screen.getByTestId("trap-second")).toHaveFocus();
+  });
+
+  it("lets Tab from the last chrome control proceed to the iframe instead of wrapping", () => {
+    render(<IframeTrapHarness />);
+    const root = screen.getByTestId("trap-iframe-root");
+    screen.getByTestId("trap-iframe-last-chrome").focus();
+    // Native browser navigation moves focus Close -> iframe next; the
+    // trap must not preventDefault-wrap it back to the first control.
+    // (fireEvent returns false only when the handler prevented default.)
+    const notPrevented = fireEvent.keyDown(root, { key: "Tab" });
+    expect(notPrevented).toBe(true);
+    expect(screen.getByTestId("trap-iframe-last-chrome")).toHaveFocus();
+  });
+
+  it("wraps Shift+Tab from the first control onto the iframe (not the sentinel)", () => {
+    render(<IframeTrapHarness />);
+    const root = screen.getByTestId("trap-iframe-root");
+    expect(screen.getByTestId("trap-iframe-first")).toHaveFocus();
+    fireEvent.keyDown(root, { key: "Tab", shiftKey: true });
+    expect(screen.getByTestId("trap-iframe-frame")).toHaveFocus();
+  });
+
+  it("wraps Tab from the iframe back to the first control", () => {
+    render(<IframeTrapHarness />);
+    const root = screen.getByTestId("trap-iframe-root");
+    screen.getByTestId("trap-iframe-frame").focus();
+    fireEvent.keyDown(root, { key: "Tab" });
+    expect(screen.getByTestId("trap-iframe-first")).toHaveFocus();
   });
 
   it("swallows Tab when the dialog has no focusable controls", () => {

@@ -41397,7 +41397,7 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="uk"><seg>Швидкий перегляд</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>快速预览</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>快速預覽</seg></tuv>
-    </tu>
+    <tuv xml:lang="de"><seg>Schnelle Vorschau</seg></tuv><tuv xml:lang="es"><seg>Vista previa rápida</seg></tuv><tuv xml:lang="fr"><seg>Aperçu rapide</seg></tuv><tuv xml:lang="it"><seg>Anteprima rapida</seg></tuv><tuv xml:lang="nb"><seg>Rask forhåndsvisning</seg></tuv><tuv xml:lang="nl"><seg>Snel voorbeeld</seg></tuv><tuv xml:lang="pl"><seg>Szybki podgląd</seg></tuv><tuv xml:lang="pt"><seg>Visualização rápida</seg></tuv><tuv xml:lang="sv"><seg>Snabb förhandsvisning</seg></tuv><tuv xml:lang="tr"><seg>Hızlı önizleme</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Preview viewport">
       <tuv xml:lang="en-us"><seg>Preview viewport</seg></tuv>
       <tuv xml:lang="lou"><seg>Prévi viewport</seg></tuv>
@@ -41411,7 +41411,7 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="uk"><seg>Область перегляду попереднього перегляду</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>预览视口</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>預覽視埠</seg></tuv>
-    </tu>
+    <tuv xml:lang="de"><seg>Vorschau-Ansichtsfenster</seg></tuv><tuv xml:lang="es"><seg>Ventana de vista previa</seg></tuv><tuv xml:lang="fr"><seg>Fenêtre d'affichage d'aperçu</seg></tuv><tuv xml:lang="it"><seg>Viewport di anteprima</seg></tuv><tuv xml:lang="nb"><seg>Forhåndsvisningsvisning</seg></tuv><tuv xml:lang="nl"><seg>Voorbeeldviewport</seg></tuv><tuv xml:lang="pl"><seg>Okno podglądu</seg></tuv><tuv xml:lang="pt"><seg>Viewport de visualização</seg></tuv><tuv xml:lang="sv"><seg>Förhandsgranskningsvy</seg></tuv><tuv xml:lang="tr"><seg>Önizleme görüntü alanı</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Desktop">
       <tuv xml:lang="en-us"><seg>Desktop</seg></tuv>
       <tuv xml:lang="lou"><seg>Desktop</seg></tuv>
@@ -41425,7 +41425,7 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="uk"><seg>Робочий стіл</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>桌面</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>桌面</seg></tuv>
-    </tu>
+    <tuv xml:lang="de"><seg>Desktop</seg></tuv><tuv xml:lang="es"><seg>Escritorio</seg></tuv><tuv xml:lang="fr"><seg>Bureau</seg></tuv><tuv xml:lang="it"><seg>Desktop</seg></tuv><tuv xml:lang="nb"><seg>Skrivebord</seg></tuv><tuv xml:lang="nl"><seg>Desktop</seg></tuv><tuv xml:lang="pl"><seg>Komputer</seg></tuv><tuv xml:lang="pt"><seg>Desktop</seg></tuv><tuv xml:lang="sv"><seg>Skrivbord</seg></tuv><tuv xml:lang="tr"><seg>Masaüstü</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Mobile">
       <tuv xml:lang="en-us"><seg>Mobile</seg></tuv>
       <tuv xml:lang="lou"><seg>Mobile</seg></tuv>
@@ -41439,7 +41439,7 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="uk"><seg>Мобільний</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>手机</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>手機</seg></tuv>
-    </tu>
+    <tuv xml:lang="de"><seg>Mobil</seg></tuv><tuv xml:lang="es"><seg>Móvil</seg></tuv><tuv xml:lang="fr"><seg>Mobile</seg></tuv><tuv xml:lang="it"><seg>Mobile</seg></tuv><tuv xml:lang="nb"><seg>Mobil</seg></tuv><tuv xml:lang="nl"><seg>Mobiel</seg></tuv><tuv xml:lang="pl"><seg>Telefon</seg></tuv><tuv xml:lang="pt"><seg>Celular</seg></tuv><tuv xml:lang="sv"><seg>Mobil</seg></tuv><tuv xml:lang="tr"><seg>Mobil</seg></tuv></tu>
     <tu tuid="perc.ui.explorer@Open in new tab">
       <tuv xml:lang="en-us"><seg>Open in new tab</seg></tuv>
       <tuv xml:lang="lou"><seg>Ouvri nan yon nouvo onglet</seg></tuv>
@@ -41453,6 +41453,6 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
       <tuv xml:lang="uk"><seg>Відкрити в новій вкладці</seg></tuv>
       <tuv xml:lang="zh-cn"><seg>在新标签页中打开</seg></tuv>
       <tuv xml:lang="zh-tw"><seg>在新分頁中開啟</seg></tuv>
-    </tu>
+    <tuv xml:lang="de"><seg>In neuem Tab öffnen</seg></tuv><tuv xml:lang="es"><seg>Abrir en nueva pestaña</seg></tuv><tuv xml:lang="fr"><seg>Ouvrir dans un nouvel onglet</seg></tuv><tuv xml:lang="it"><seg>Apri in una nuova scheda</seg></tuv><tuv xml:lang="nb"><seg>Åpne i ny fane</seg></tuv><tuv xml:lang="nl"><seg>Openen in nieuw tabblad</seg></tuv><tuv xml:lang="pl"><seg>Otwórz w nowej karcie</seg></tuv><tuv xml:lang="pt"><seg>Abrir em nova aba</seg></tuv><tuv xml:lang="sv"><seg>Öppna i ny flik</seg></tuv><tuv xml:lang="tr"><seg>Yeni sekmede aç</seg></tuv></tu>
 </body>
 </tmx>

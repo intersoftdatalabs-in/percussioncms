@@ -287,6 +287,12 @@ test.describe("Explorer mobile preview of the selected page (#5078 / #4530)", ()
       await expect(status).toContainText("Mobile preview opened");
       await page.locator('[data-testid="explorer-preview-close"]').click();
       await expect(drawer).toHaveCount(0);
+      // Focus restore targets the persistent Content menu trigger, not
+      // the Mobile preview menu item that unmounted when the menu closed
+      // (#9804).
+      await expect(
+        page.locator('[data-testid="explorer-menu-content"]'),
+      ).toBeFocused();
       await expect(shell).toHaveAttribute("data-selected-item-id", before);
       await expectNoSeriousA11yViolations(page, {
         scope: `[data-testid="${TEST_IDS.shell}"]`,

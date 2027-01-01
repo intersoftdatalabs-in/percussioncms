@@ -22,8 +22,13 @@
  * leaving the Explorer route. Operators can toggle desktop/mobile viewport,
  * open the preview in a new tab as a fallback, and close with the Close
  * button or Escape. Focus returns to the opener control on close
- * ({@link useDialogEscape}). When no preview URL is available the drawer
- * shows a graceful fallback message instead of a broken frame.</p>
+ * ({@link useDialogEscape}). The preview frame participates in the modal
+ * focus trap ({@link useDialogFocusTrap}): Tab from Close enters the frame,
+ * Shift+Tab from the first control wraps onto it, and a sentinel tab stop
+ * after the frame catches focus leaving the framed document forward and
+ * redirects it to the first control so the cycle stays closed (#9804).
+ * When no preview URL is available the drawer shows a graceful fallback
+ * message instead of a broken frame.</p>
  */
 
 import React, { useEffect, useRef, useState } from "react";
@@ -85,9 +90,20 @@ export function PreviewDrawer({
   }, [initialViewport]);
   const rootRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const desktopRef = useRef<HTMLButtonElement>(null);
 
   useDialogEscape(true, false, onClose);
   useDialogFocusTrap(true, rootRef, closeRef);
+
+  // Focus leaving the preview frame forward (Tab past its last control)
+  // lands on the sentinel after the frame; redirect to the first drawer
+  // control so keyboard navigation cycles inside the modal instead of
+  // escaping to the Explorer behind the overlay (#9804). The sentinel is
+  // excluded from the trap list, so Shift+Tab from Desktop still wraps
+  // onto the frame itself.
+  function focusFirstControl(): void {
+    desktopRef.current?.focus();
+  }
 
   const activeUrl =
     viewport === "mobile" ? model.mobileUrl || model.desktopUrl : model.desktopUrl;
@@ -148,6 +164,7 @@ export function PreviewDrawer({
           >
             <button
               type="button"
+              ref={desktopRef}
               data-testid="explorer-preview-viewport-desktop"
               aria-pressed={viewport === "desktop"}
               disabled={!model.available}
@@ -194,6 +211,10 @@ export function PreviewDrawer({
           {model.available ? (
             <iframe
               data-testid="explorer-preview-frame"
+              // Explicit tab stop so the frame is keyboard-reachable in
+              // every browsing context (the trap counts it as the last
+              // focusable; see useDialogFocusTrap — #9804).
+              tabIndex={0}
               title={frameTitle}
               src={activeUrl}
               sandbox="allow-scripts allow-forms allow-popups"
@@ -210,6 +231,20 @@ export function PreviewDrawer({
             </div>
           )}
         </div>
+        {model.available ? (
+          // Sentinel tab stop after the frame: focus leaving the framed
+          // document forward lands here and redirects to the first drawer
+          // control, closing the modal keyboard cycle (#9804). Excluded
+          // from the trap list (data-focus-trap-sentinel) so the frame
+          // remains the Shift+Tab wrap target. Never rests focused.
+          <div
+            tabIndex={0}
+            data-focus-trap-sentinel="true"
+            data-testid="explorer-preview-trap-sentinel"
+            onFocus={focusFirstControl}
+            style={{ width: 1, height: 1, overflow: "hidden" }}
+          />
+        ) : null}
       </div>
     </div>
   );

@@ -2252,6 +2252,75 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     expect(previewButton).toHaveFocus();
   });
 
+  it("Content -> Mobile preview drawer restores focus to the Content menu trigger on close (#9804)", async () => {
+    stubPathFetch();
+    mockFetch(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("paginatedFolder") || url.includes("/folder/")) {
+        return new Response(
+          JSON.stringify({
+            PagedItemList: {
+              childrenInPage: [
+                {
+                  id: "42",
+                  name: "Home",
+                  path: "/Sites/Demo/Home",
+                  type: "page",
+                  accessLevel: "READ",
+                },
+              ],
+              childrenCount: 1,
+              startIndex: 0,
+            },
+            PathItem: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    renderShell(
+      <ContentExplorerShell
+        initialPath="/Sites/Demo"
+        loadDisplayFormats={async () => []}
+        loadMenuActions={async () => []}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("detail-row-42")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("detail-row-42"));
+
+    const contentTrigger = screen.getByTestId("explorer-menu-content");
+    fireEvent.click(contentTrigger);
+    const mobilePreviewItem = screen.getByTestId("explorer-mobile-preview");
+    // Keyboard activation leaves focus on the menu item, which the menu
+    // unmounts on close; the drawer must not capture it as the restore
+    // target or focus is stranded on a detached node.
+    mobilePreviewItem.focus();
+    fireEvent.click(mobilePreviewItem);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-preview-drawer")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("explorer-preview-drawer")).toHaveAttribute(
+      "data-viewport",
+      "mobile",
+    );
+    expect(screen.queryByTestId("explorer-mobile-preview")).toBeNull();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("explorer-preview-drawer")).toBeNull();
+    });
+    expect(contentTrigger).toHaveFocus();
+  });
+
   it("default Preview opens the drawer fallback when an asset view URL is empty (#9804)", async () => {
     stubPathFetch();
     mockFetch(async (input) => {

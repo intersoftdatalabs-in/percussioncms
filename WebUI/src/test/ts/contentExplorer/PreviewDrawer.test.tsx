@@ -186,6 +186,47 @@ describe("PreviewDrawer (#9804)", () => {
     expect(opener).toHaveFocus();
   });
 
+  it("makes the preview frame reachable by keyboard from the drawer chrome (#9804)", () => {
+    render(<PreviewDrawer model={MODEL} onClose={() => undefined} />);
+    const frame = screen.getByTestId("explorer-preview-frame");
+    expect(frame).toHaveAttribute("tabindex", "0");
+    const close = screen.getByTestId("explorer-preview-close");
+    const desktop = screen.getByTestId("explorer-preview-viewport-desktop");
+
+    // Tab from Close (last chrome control) must proceed natively into
+    // the frame, not wrap back to Desktop.
+    expect(close).toHaveFocus();
+    const notPrevented = fireEvent.keyDown(close, { key: "Tab" });
+    expect(notPrevented).toBe(true);
+    expect(close).toHaveFocus();
+
+    // Shift+Tab from the first control wraps onto the frame.
+    desktop.focus();
+    fireEvent.keyDown(desktop, { key: "Tab", shiftKey: true });
+    expect(frame).toHaveFocus();
+
+    // Tab from the frame wraps back to the first control.
+    fireEvent.keyDown(frame, { key: "Tab" });
+    expect(desktop).toHaveFocus();
+  });
+
+  it("redirects focus landing on the post-frame sentinel to the first control (#9804)", () => {
+    render(<PreviewDrawer model={MODEL} onClose={() => undefined} />);
+    const sentinel = screen.getByTestId("explorer-preview-trap-sentinel");
+    expect(sentinel).toHaveAttribute("data-focus-trap-sentinel", "true");
+    // Browsers fire focusin when Tab leaves the framed document and
+    // lands on the sentinel; the drawer must bounce focus to Desktop
+    // so the cycle stays inside the modal.
+    fireEvent.focus(sentinel);
+    expect(screen.getByTestId("explorer-preview-viewport-desktop")).toHaveFocus();
+  });
+
+  it("renders no frame or sentinel for the unavailable fallback (#9804)", () => {
+    render(<PreviewDrawer model={UNAVAILABLE} onClose={() => undefined} />);
+    expect(screen.queryByTestId("explorer-preview-frame")).toBeNull();
+    expect(screen.queryByTestId("explorer-preview-trap-sentinel")).toBeNull();
+  });
+
   it("passes the Content Explorer a11y gate for the fallback state", async () => {
     // axe-core cannot stage the sandboxed preview frame under jsdom
     // ("Respondable target must be a frame in the current window"), so the

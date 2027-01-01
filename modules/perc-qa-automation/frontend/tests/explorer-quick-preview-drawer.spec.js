@@ -282,6 +282,58 @@ test.describe("Explorer embedded quick-preview drawer (#9804 / #4530)", () => {
   );
 
   test(
+    "UI: keyboard Tab enters the preview frame, cycles through the drawer chrome and Escape restores focus",
+    { tag: TAGS },
+    async ({ page }) => {
+      test.setTimeout(180_000);
+      const jsErrors = await openExplorer(page);
+      const listed = await findListedItem(page, "page");
+      expect(listed, "H2 Explorer has no selectable page").toBeTruthy();
+      await openFolderListing(page, listed.folder);
+      await selectNamedItem(page, listed.name);
+
+      const preview = page.locator(
+        `[data-testid="${TEST_IDS.desktopPreview}"]`,
+      );
+      await expect(preview).toBeEnabled({ timeout: 15_000 });
+      await preview.click();
+
+      const drawer = page.locator(DRAWER);
+      await expect(drawer).toBeVisible({ timeout: 15_000 });
+      const frame = page.locator(FRAME);
+      const close = page.locator('[data-testid="explorer-preview-close"]');
+      const desktopToggle = page.locator(
+        '[data-testid="explorer-preview-viewport-desktop"]',
+      );
+      // Initial focus lands on Close; Tab must enter the preview frame
+      // instead of wrapping back to the first chrome control (#9804).
+      await expect(close).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(frame).toBeFocused({ timeout: 10_000 });
+
+      // Tab past the framed document lands on the post-frame sentinel,
+      // which redirects to the first control: the cycle stays inside
+      // the modal instead of escaping to the Explorer behind it.
+      await page.keyboard.press("Tab");
+      await expect(desktopToggle).toBeFocused({ timeout: 10_000 });
+      await expect(drawer).toBeVisible();
+
+      // Shift+Tab from the first control wraps onto the frame, and
+      // Shift+Tab out of the frame returns to Close (the control
+      // before the frame in DOM order).
+      await page.keyboard.press("Shift+Tab");
+      await expect(frame).toBeFocused({ timeout: 10_000 });
+      await page.keyboard.press("Shift+Tab");
+      await expect(close).toBeFocused({ timeout: 10_000 });
+
+      await page.keyboard.press("Escape");
+      await expect(drawer).toHaveCount(0);
+      await expect(preview).toBeFocused();
+      expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+    },
+  );
+
+  test(
     "UI: asset preview shows a graceful fallback when the view URL is unavailable and Close restores focus",
     { tag: TAGS },
     async ({ page }) => {

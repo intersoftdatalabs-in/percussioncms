@@ -4638,7 +4638,20 @@ function ContentExplorerShellInner({
               url: result.url,
               text: message(EXPLORER_MSG.MOBILE_PREVIEW_OPENED),
             });
-            void openPreviewDrawer(current.item as PSPathItem, "mobile");
+            // Restore target must outlive the menu: activateItem unmounts
+            // the Mobile preview menu item right after this command runs,
+            // so capturing document.activeElement here would strand the
+            // drawer's focus restore on a detached node. Pass the
+            // persistent Content menu trigger instead (#9804).
+            const contentMenuTrigger =
+              document.querySelector<HTMLElement>(
+                '[data-testid="explorer-menu-content"]',
+              );
+            void openPreviewDrawer(
+              current.item as PSPathItem,
+              "mobile",
+              contentMenuTrigger,
+            );
             break;
           }
           if (result.status === "none") {
