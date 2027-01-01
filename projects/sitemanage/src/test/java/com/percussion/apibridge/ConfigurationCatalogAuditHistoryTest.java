@@ -642,6 +642,47 @@ class ConfigurationCatalogAuditHistoryTest {
     assertEquals(null, stats.getNewestTimestamp());
   }
 
+  @Test
+  void importChangingSeveralRetentionKeysAppliesFinalPolicyBeforeAuditing() throws Exception {
+    // Regression (#9839 review): an import that lowers maxEntries in an earlier row and raises
+    // rotatedMaxEntries in a later row must apply the FINAL policy to every audit append.
+    // Under the old interleaved live+audit loop the first append pruned under the transient
+    // policy (maxEntries=1, rotation still disabled) and permanently discarded history.
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("bindPort", "8080");
+    clock.advanceSeconds(60);
+    adaptor.updateValue("bindPort", "8888");
+    clock.advanceSeconds(60);
+    adaptor.updateValue("bindPort", "9992");
+    // Steady state before the import: rotation disabled, three records retained.
+    propsMap.put("configCatalog.audit.rotatedMaxEntries", "0");
+    clock.advanceSeconds(60);
+
+    var applied =
+        adaptor.importEntries(
+            new ConfigurationCatalogImportRequest(
+                ConfigurationCatalogExport.SCHEMA_VERSION,
+                null,
+                Boolean.FALSE,
+                List.of(
+                    importEntry("configCatalog.audit.maxEntries", "1"),
+                    importEntry("configCatalog.audit.rotatedMaxEntries", "10"))));
+    assertEquals(2, applied.getAppliedCount());
+
+    Path rotated = ConfigurationCatalogAuditStore.rotatedFile(auditPath);
+    assertTrue(Files.isRegularFile(rotated), "pruned history must rotate under the final policy");
+    String archived = Files.readString(rotated, StandardCharsets.UTF_8);
+    assertTrue(
+        archived.contains("\"key\":\"bindPort\""),
+        "pre-import history must be archived, not discarded: " + archived);
+    var stats = adaptor.auditStats();
+    assertEquals(1, stats.getRetainedCount());
+    assertEquals(1, stats.getMaxEntries());
+    assertEquals(10, stats.getRotatedMaxEntries());
+    assertTrue(stats.getPrunedCount() >= 3, "all displaced records must count as pruned");
+    assertTrue(stats.isPruningOccurred());
+  }
+
   /** Controllable UTC clock so audit timestamps and date-range filters are deterministic. */
   static final class MutableClock extends Clock {
     private Instant instant;

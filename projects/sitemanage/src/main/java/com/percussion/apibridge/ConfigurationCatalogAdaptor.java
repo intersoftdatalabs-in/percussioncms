@@ -1324,13 +1324,19 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
           backupNameBySource.put(write.sourceFile(), name);
         }
       }
+      // Apply every live value before emitting any audit record (#9839 review): audit appends
+      // read the live retention policy, so an import that changes several retention settings
+      // must never prune under a transient intermediate policy (e.g. maxEntries lowered in
+      // an earlier row while rotatedMaxEntries is still disabled) and discard history.
+      for (ImportPlan plan : applicable) {
+        applyLiveValue(plan.row().getKey(), plan.normalizedValue());
+        if (plan.definition().restartRequired()) {
+          markPendingRestart(plan.row().getKey());
+        }
+      }
       for (ImportPlan plan : applicable) {
         String changedKey = plan.row().getKey();
         boolean secret = ConfigurationCatalog.isSecret(plan.definition());
-        applyLiveValue(changedKey, plan.normalizedValue());
-        if (plan.definition().restartRequired()) {
-          markPendingRestart(changedKey);
-        }
         audit(
             new ConfigurationChangeAudit(
                 actor(),
@@ -1888,12 +1894,17 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
               ? preRollbackBackup.getFileName().toString()
               : backup.getFileName().toString();
       String restoredRequestedRaw = extractValue(definition, backupBytes);
+      // Live values first, audit records second (#9839 review, same batch rule as import):
+      // a file-wide rollback can restore several retention settings at once and must not
+      // prune under a transient intermediate policy.
+      for (RollbackChange change : changes) {
+        applyLiveValue(change.definition().key(), change.restoredRaw());
+        if (change.definition().restartRequired()) {
+          markPendingRestart(change.definition().key());
+        }
+      }
       for (RollbackChange change : changes) {
         ConfigurationCatalog.Definition changed = change.definition();
-        applyLiveValue(changed.key(), change.restoredRaw());
-        if (changed.restartRequired()) {
-          markPendingRestart(changed.key());
-        }
         audit(
             new ConfigurationChangeAudit(
                 actor(),
@@ -2414,13 +2425,17 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
           backupNameBySource.put(write.sourceFile(), name);
         }
       }
+      // Live values first, audit records second (#9839 review, same batch rule as import):
+      // bulk-resetting several retention keys must not prune under an intermediate policy.
+      for (ResetPlan plan : applicable) {
+        applyLiveValue(plan.row().getKey(), plan.resetValue());
+        if (plan.definition().restartRequired()) {
+          markPendingRestart(plan.row().getKey());
+        }
+      }
       for (ResetPlan plan : applicable) {
         String changedKey = plan.row().getKey();
         boolean secret = ConfigurationCatalog.isSecret(plan.definition());
-        applyLiveValue(changedKey, plan.resetValue());
-        if (plan.definition().restartRequired()) {
-          markPendingRestart(changedKey);
-        }
         audit(
             new ConfigurationChangeAudit(
                 actor(),
