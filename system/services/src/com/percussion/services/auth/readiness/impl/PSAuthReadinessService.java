@@ -357,8 +357,9 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
    * SCIM provisioning state HA storage health (#9798). Always returns exactly the
    * SSO_SCIM_STORAGE check: database-backed SCIM state with the legacy import recorded is PASS;
    * database-backed state whose legacy import is not yet recorded, the legacy node-local JSON
-   * registries, and an unavailable snapshot are WARN. Summaries carry the token count only —
-   * never token values, hashes, names, scopes, or deactivated user names.
+   * registries, an unavailable snapshot, and an unknown token count ({@code -1}, e.g. during a
+   * database outage) are WARN. Summaries carry the token count only — never token values, hashes,
+   * names, scopes, or deactivated user names.
    */
   @Override
   public List<PSAuthInfraCheck> evaluateScimStorageHealth(
@@ -393,6 +394,17 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
               + " recorded yet" + count + ".",
           "Restart the node (or use the SCIM provisioning store once) so the one-time legacy"
               + " registry import runs, then re-check this report.");
+    }
+    if (input.tokenCount() < 0) {
+      // Unknown count means the SCIM configuration could not be read (e.g. tokenCountForReadiness()
+      // returns -1 during a DB outage). Never report PASS in that state: provisioning reads are
+      // failing closed, so the storage health is unavailable, not healthy (#9825 review).
+      return scimStorageCheck(
+          PSAuthCheckStatus.WARN,
+          "SCIM provisioning state storage status is unavailable: the configured bearer-token"
+              + " count could not be read from the shared database.",
+          "Verify the database-backed SCIM state store (PSX_SCIM_CONFIG and sibling tables) is"
+              + " reachable from every node and restart/re-check once the outage clears.");
     }
     return scimStorageCheck(
         PSAuthCheckStatus.PASS,

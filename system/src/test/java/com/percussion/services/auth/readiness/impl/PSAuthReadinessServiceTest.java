@@ -1020,6 +1020,20 @@ class PSAuthReadinessServiceTest {
   }
 
   @Test
+  void scimStorageHealthWarnsWhenTokenCountUnavailableDuringDatabaseOutage() {
+    // (true, true, -1): import recorded (marker query succeeded) but the configuration load
+    // failed, so the token count is unknown. Must be WARN/unavailable, never PASS (#9825 review).
+    PSAuthInfraCheck outage =
+        ssoService()
+            .evaluateScimStorageHealth(new PSScimStorageReadinessInput(true, true, -1), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, outage.getStatus());
+    assertTrue(outage.getSummary().contains("unavailable"));
+    assertFalse(outage.getSummary().contains("is stored in the shared database"));
+    assertTrue(outage.getRemediation().contains("PSX_SCIM_CONFIG"));
+  }
+
+  @Test
   void scimStorageHealthWarnsForLegacyFileModePendingImportAndUnavailableSnapshot() {
     PSAuthInfraCheck legacy =
         ssoService()

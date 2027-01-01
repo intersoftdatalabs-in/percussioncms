@@ -43,11 +43,14 @@ import com.percussion.user.data.PSUser;
 import com.percussion.user.data.PSUserList;
 import com.percussion.user.data.PSUserProviderType;
 import com.percussion.user.service.IPSUserService;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Auth &amp; MFA Readiness HA storage checks for SSO IdP configurations and SCIM provisioning
@@ -218,6 +221,60 @@ class AuthReadinessAdaptorHaStorageTest {
     assertTrue(idp.legacyImportRecorded());
     assertFalse(idp.legacyMigrationRequired());
     assertEquals(5, idp.providerCount());
+  }
+
+  @Test
+  void scimTokenCountIsUnknownWhenDatabaseLoadFailsEvenThoughMarkerQuerySucceeds() {
+    // Regression (#9825 review): load() fails closed to EMPTY on a database outage, so the
+    // readiness count must bypass load() through a failure-preserving seam and report -1
+    // (unknown) instead of a healthy-looking zero.
+    IPSScimStateStore outage = mock(IPSScimStateStore.class);
+    when(outage.isLegacyImportRecorded()).thenReturn(true);
+    when(outage.loadConfig()).thenThrow(new IllegalStateException("database unavailable"));
+    ScimConfigStore store = new ScimConfigStore(outage);
+
+    assertEquals(-1, store.tokenCountForReadiness());
+    assertTrue(store.load().tokens().isEmpty(), "load() itself still fails closed to empty");
+
+    PSScimStorageReadinessInput snapshot = AuthReadinessAdaptor.toScimStorageReadinessInput(store);
+    assertTrue(snapshot.databaseBacked());
+    assertTrue(snapshot.legacyImportRecorded());
+    assertEquals(-1, snapshot.tokenCount());
+  }
+
+  @Test
+  void scimSnapshotProjectsUnknownCountWhenMarkerQueryAlsoFails() {
+    // A full outage must still produce a snapshot (database-backed, marker unknown -> false,
+    // count unknown -> -1) that readiness reports as WARN, instead of throwing out of the
+    // projection and dropping the check from the report entirely.
+    IPSScimStateStore outage = mock(IPSScimStateStore.class);
+    when(outage.isLegacyImportRecorded()).thenThrow(new IllegalStateException("db down"));
+    when(outage.loadConfig()).thenThrow(new IllegalStateException("db down"));
+    ScimConfigStore store = new ScimConfigStore(outage);
+
+    assertFalse(store.isLegacyImportRecorded());
+    PSScimStorageReadinessInput snapshot = AuthReadinessAdaptor.toScimStorageReadinessInput(store);
+    assertTrue(snapshot.databaseBacked());
+    assertFalse(snapshot.legacyImportRecorded());
+    assertEquals(-1, snapshot.tokenCount());
+  }
+
+  @Test
+  void scimTokenCountForFileStoreIsUnknownOnCorruptRegistryAndZeroWhenAbsent(@TempDir Path dir)
+      throws Exception {
+    Path missing = dir.resolve("scim-config.json");
+    assertEquals(0, new ScimConfigStore(() -> missing).tokenCountForReadiness());
+
+    Path corrupt = dir.resolve("corrupt-scim-config.json");
+    Files.writeString(corrupt, "{not-json");
+    assertEquals(-1, new ScimConfigStore(() -> corrupt).tokenCountForReadiness());
+
+    Path valid = dir.resolve("valid-scim-config.json");
+    Files.writeString(
+        valid,
+        "{\"enabled\":true,\"tokens\":[{\"id\":\"tok-1\",\"name\":\"One\","
+            + "\"tokenHash\":\"abc123\"}]}");
+    assertEquals(1, new ScimConfigStore(() -> valid).tokenCountForReadiness());
   }
 
   private static IPSScimStateStore dbScimStore(boolean importRecorded, int tokenCount) {

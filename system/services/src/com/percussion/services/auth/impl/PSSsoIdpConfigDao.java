@@ -300,9 +300,12 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
                     entityManager
                         .createQuery("SELECT COUNT(c) FROM PSSsoIdpConfig c", Long.class)
                         .getSingleResult();
-                if (count != null && count > 0L) {
-                  // Providers already exist (created in the database before any node imported):
-                  // record the marker so the stale file is never resurrected over database edits.
+                if ((count != null && count > 0L) || state != null) {
+                  // The database registry has already decided its contents: providers exist
+                  // (created in the database before any node imported), or the singleton state
+                  // row proves a prior mutation even when every provider was since deleted.
+                  // Record the marker so a stale legacy file on another node is never
+                  // resurrected over database edits (or an intentionally emptied registry).
                   recordMarker();
                   bumpVersion(state);
                   entityManager.flush();

@@ -390,84 +390,147 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         });
   }
 
+  /** Maximum reload-and-retry attempts for a rotation write that lost a version race (#9825). */
+  static final int MAX_SECRET_ROTATION_ATTEMPTS = 10;
+
   /**
    * Re-encrypts every stored secret under the current key. During rotation notification {@code
    * PSEncryptor.decryptString} still resolves the previous key, so decrypt-then-encrypt migrates
    * ciphertexts atomically (single registry write under {@link #registryLock}). Providers whose
    * secrets fail to decrypt are left untouched and logged; others still rotate.
+   *
+   * <p>The database write is version-guarded, and the local {@link #registryLock} cannot exclude
+   * a concurrent writer on another cluster node: when the write loses that race (HTTP 409), the
+   * rotation reloads the fresh snapshot and re-derives the rotated secrets from it, bounded by
+   * {@link #MAX_SECRET_ROTATION_ATTEMPTS}. Re-writing the stale snapshot under the new version
+   * would clobber the concurrent edit (resurrecting a deleted provider, dropping a created
+   * one), and abandoning the rotation would orphan every secret under the single previous key
+   * once the next rotation overwrites it (#9825 review).
    */
   void rotateSecrets() {
     synchronized (registryLock) {
-      StrictRegistry snapshot = readRegistryStrict();
-      Map<String, StoredIdp> registry = snapshot.providers();
-      Map<String, StoredIdp> rotated = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-      boolean changed = false;
-      for (Map.Entry<String, StoredIdp> e : registry.entrySet()) {
-        StoredIdp stored = e.getValue();
+      for (int attempt = 0; attempt < MAX_SECRET_ROTATION_ATTEMPTS; attempt++) {
+        StrictRegistry snapshot = readRegistryStrict();
+        RotatedRegistry rotated = rotateSnapshotSecrets(snapshot);
+        if (!rotated.changed()) {
+          return;
+        }
         try {
-          String clientSecret = decryptSecret(stored.encryptedClientSecret(), "client secret");
-          String signingKey =
-              decryptSecret(stored.encryptedSigningPrivateKey(), "signing private key");
-          String encryptionKey =
-              decryptSecret(
-                  stored.encryptedEncryptionPrivateKey(), "encryption private key");
-          String secondarySigningKey =
-              decryptSecret(
-                  stored.encryptedSecondarySigningPrivateKey(),
-                  "secondary signing private key");
-          String secondaryEncryptionKey =
-              decryptSecret(
-                  stored.encryptedSecondaryEncryptionPrivateKey(),
-                  "secondary encryption private key");
-          String encryptedClientSecret =
-              clientSecret == null ? stored.encryptedClientSecret() : cipher.encrypt(clientSecret);
-          String encryptedSigningKey =
-              signingKey == null
-                  ? stored.encryptedSigningPrivateKey()
-                  : cipher.encrypt(signingKey);
-          String encryptedEncryptionKey =
-              encryptionKey == null
-                  ? stored.encryptedEncryptionPrivateKey()
-                  : cipher.encrypt(encryptionKey);
-          String encryptedSecondarySigningKey =
-              secondarySigningKey == null
-                  ? stored.encryptedSecondarySigningPrivateKey()
-                  : cipher.encrypt(secondarySigningKey);
-          String encryptedSecondaryEncryptionKey =
-              secondaryEncryptionKey == null
-                  ? stored.encryptedSecondaryEncryptionPrivateKey()
-                  : cipher.encrypt(secondaryEncryptionKey);
-          if (!java.util.Objects.equals(encryptedClientSecret, stored.encryptedClientSecret())
-              || !java.util.Objects.equals(encryptedSigningKey, stored.encryptedSigningPrivateKey())
-              || !java.util.Objects.equals(
-                  encryptedEncryptionKey, stored.encryptedEncryptionPrivateKey())
-              || !java.util.Objects.equals(
-                  encryptedSecondarySigningKey, stored.encryptedSecondarySigningPrivateKey())
-              || !java.util.Objects.equals(
-                  encryptedSecondaryEncryptionKey,
-                  stored.encryptedSecondaryEncryptionPrivateKey())) {
-            changed = true;
+          writeRegistry(rotated.providers(), snapshot.version());
+          return;
+        } catch (RuntimeException e) {
+          if (!isVersionConflict(e) || attempt == MAX_SECRET_ROTATION_ATTEMPTS - 1) {
+            throw e;
           }
-          rotated.put(
-              e.getKey(),
-              stored.withSecrets(
-                  encryptedClientSecret,
-                  encryptedSigningKey,
-                  encryptedEncryptionKey,
-                  encryptedSecondarySigningKey,
-                  encryptedSecondaryEncryptionKey));
-        } catch (RuntimeException ex) {
-          log.error(
-              "SSO secure-key rotation: failed to re-encrypt provider {}, leaving stored secrets untouched",
-              e.getKey(),
-              ex);
-          rotated.put(e.getKey(), stored);
+          log.warn(
+              "SSO secure-key rotation lost a version race; reloading and retrying (attempt"
+                  + " {}/{}): {}",
+              attempt + 2,
+              MAX_SECRET_ROTATION_ATTEMPTS,
+              e.getMessage());
         }
       }
-      if (changed) {
-        writeRegistry(rotated, snapshot.version());
+    }
+  }
+
+  /** Rotated provider map plus whether any ciphertext actually changed under the current key. */
+  private record RotatedRegistry(Map<String, StoredIdp> providers, boolean changed) {}
+
+  /** Decrypt-then-re-encrypt every provider secret in {@code snapshot} under the current key. */
+  private RotatedRegistry rotateSnapshotSecrets(StrictRegistry snapshot) {
+    Map<String, StoredIdp> registry = snapshot.providers();
+    Map<String, StoredIdp> rotated = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    boolean changed = false;
+    for (Map.Entry<String, StoredIdp> e : registry.entrySet()) {
+      StoredIdp stored = e.getValue();
+      try {
+        String clientSecret = decryptSecret(stored.encryptedClientSecret(), "client secret");
+        String signingKey =
+            decryptSecret(stored.encryptedSigningPrivateKey(), "signing private key");
+        String encryptionKey =
+            decryptSecret(
+                stored.encryptedEncryptionPrivateKey(), "encryption private key");
+        String secondarySigningKey =
+            decryptSecret(
+                stored.encryptedSecondarySigningPrivateKey(),
+                "secondary signing private key");
+        String secondaryEncryptionKey =
+            decryptSecret(
+                stored.encryptedSecondaryEncryptionPrivateKey(),
+                "secondary encryption private key");
+        String encryptedClientSecret =
+            clientSecret == null ? stored.encryptedClientSecret() : cipher.encrypt(clientSecret);
+        String encryptedSigningKey =
+            signingKey == null
+                ? stored.encryptedSigningPrivateKey()
+                : cipher.encrypt(signingKey);
+        String encryptedEncryptionKey =
+            encryptionKey == null
+                ? stored.encryptedEncryptionPrivateKey()
+                : cipher.encrypt(encryptionKey);
+        String encryptedSecondarySigningKey =
+            secondarySigningKey == null
+                ? stored.encryptedSecondarySigningPrivateKey()
+                : cipher.encrypt(secondarySigningKey);
+        String encryptedSecondaryEncryptionKey =
+            secondaryEncryptionKey == null
+                ? stored.encryptedSecondaryEncryptionPrivateKey()
+                : cipher.encrypt(secondaryEncryptionKey);
+        if (!java.util.Objects.equals(encryptedClientSecret, stored.encryptedClientSecret())
+            || !java.util.Objects.equals(encryptedSigningKey, stored.encryptedSigningPrivateKey())
+            || !java.util.Objects.equals(
+                encryptedEncryptionKey, stored.encryptedEncryptionPrivateKey())
+            || !java.util.Objects.equals(
+                encryptedSecondarySigningKey, stored.encryptedSecondarySigningPrivateKey())
+            || !java.util.Objects.equals(
+                encryptedSecondaryEncryptionKey,
+                stored.encryptedSecondaryEncryptionPrivateKey())) {
+          changed = true;
+        }
+        rotated.put(
+            e.getKey(),
+            stored.withSecrets(
+                encryptedClientSecret,
+                encryptedSigningKey,
+                encryptedEncryptionKey,
+                encryptedSecondarySigningKey,
+                encryptedSecondaryEncryptionKey));
+      } catch (RuntimeException ex) {
+        log.error(
+            "SSO secure-key rotation: failed to re-encrypt provider {}, leaving stored secrets untouched",
+            e.getKey(),
+            ex);
+        rotated.put(e.getKey(), stored);
       }
     }
+    return new RotatedRegistry(rotated, changed);
+  }
+
+  /**
+   * True when {@code failure} (or a cause it wraps) is a registry version conflict: the HTTP 409
+   * raised by {@link #writeRegistryToDatabase} when the version-guarded replace lost its race,
+   * or an optimistic-lock/lock-acquisition failure from a store implementation that surfaces the
+   * race as an exception instead. Genuine store outages are not conflicts and must not retry.
+   */
+  private static boolean isVersionConflict(Throwable failure) {
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      if (cause instanceof WebApplicationException webApplicationException
+          && webApplicationException.getResponse() != null
+          && webApplicationException.getResponse().getStatus()
+              == Response.Status.CONFLICT.getStatusCode()) {
+        return true;
+      }
+      if (cause instanceof jakarta.persistence.OptimisticLockException
+          || cause instanceof jakarta.persistence.PessimisticLockException
+          || cause instanceof org.springframework.dao.OptimisticLockingFailureException
+          || cause instanceof org.springframework.dao.CannotAcquireLockException) {
+        return true;
+      }
+      if (cause == cause.getCause()) {
+        break;
+      }
+    }
+    return false;
   }
 
   /** Package-visible for tests. */

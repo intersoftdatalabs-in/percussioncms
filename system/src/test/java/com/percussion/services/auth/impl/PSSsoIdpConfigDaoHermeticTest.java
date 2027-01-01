@@ -58,6 +58,10 @@ public class PSSsoIdpConfigDaoHermeticTest extends PSHermeticH2SpringTestSupport
         Statement statement = connection.createStatement()) {
       statement.executeUpdate("DELETE FROM PSX_SSO_IDP_CONFIG");
       statement.executeUpdate("DELETE FROM PSX_SSO_IDP_CONFIG_IMPORT");
+      // The state row is the pristine-vs-used witness for the legacy import guard, so a
+      // pristine database simulation must clear it too (versions are always read back
+      // dynamically, never asserted absolutely).
+      statement.executeUpdate("DELETE FROM PSX_SSO_IDP_CONFIG_STATE");
     }
   }
 
@@ -173,6 +177,40 @@ public class PSSsoIdpConfigDaoHermeticTest extends PSHermeticH2SpringTestSupport
     assertEquals(0, nodeB.providerCount());
     assertFalse(nodeA.importLegacyIfNeeded(legacy));
     assertEquals(0, nodeA.providerCount());
+  }
+
+  @Test
+  public void legacyImportDoesNotResurrectProvidersCreatedAndDeletedInDatabaseOnly() {
+    // Regression (#9825 review): a node with no legacy file creates providers in the database
+    // and deletes them all again, so the table ends empty with no import marker. A second node
+    // still holding a stale idp-configs.json must not resurrect those providers on import; the
+    // state-version row (not the provider count) is the pristine-vs-used witness.
+    PSSsoIdpConfigDao nodeWithoutLegacyFile = newNode();
+    PSSsoIdpConfigDao nodeWithStaleLegacyFile = newNode();
+
+    nodeWithoutLegacyFile.saveProvider(
+        "okta", providerJson("okta", "Database Only", "ENC:db-only"));
+    assertTrue(nodeWithoutLegacyFile.deleteProvider("okta"));
+    assertEquals(0, nodeWithoutLegacyFile.providerCount());
+    assertFalse(
+        nodeWithoutLegacyFile.isLegacyImportRecorded(),
+        "database-only use records no import marker");
+    assertTrue(
+        nodeWithoutLegacyFile.loadSnapshot().version() > 0,
+        "database-only use still bumps the state version");
+
+    Map<String, String> staleLegacy = new LinkedHashMap<>();
+    staleLegacy.put("okta", providerJson("okta", "Stale File", "ENC:stale-okta"));
+    staleLegacy.put("adfs", providerJson("adfs", "Stale File", "ENC:stale-adfs"));
+
+    assertTrue(
+        nodeWithStaleLegacyFile.importLegacyIfNeeded(staleLegacy),
+        "the import attempt records the marker instead of importing");
+    assertTrue(nodeWithStaleLegacyFile.isLegacyImportRecorded());
+    assertEquals(0, nodeWithStaleLegacyFile.providerCount());
+    assertTrue(providers(nodeWithStaleLegacyFile).isEmpty());
+    assertFalse(nodeWithStaleLegacyFile.importLegacyIfNeeded(staleLegacy));
+    assertEquals(0, nodeWithStaleLegacyFile.providerCount());
   }
 
   @Test

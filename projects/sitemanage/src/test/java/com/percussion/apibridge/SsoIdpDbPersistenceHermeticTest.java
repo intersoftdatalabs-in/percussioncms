@@ -66,6 +66,9 @@ class SsoIdpDbPersistenceHermeticTest extends PSHermeticH2SpringTestSupport {
         Statement statement = connection.createStatement()) {
       statement.executeUpdate("DELETE FROM PSX_SSO_IDP_CONFIG");
       statement.executeUpdate("DELETE FROM PSX_SSO_IDP_CONFIG_IMPORT");
+      // The state row is the pristine-vs-used witness for the legacy import guard, so a
+      // pristine database simulation must clear it too (#9825 review).
+      statement.executeUpdate("DELETE FROM PSX_SSO_IDP_CONFIG_STATE");
     }
   }
 

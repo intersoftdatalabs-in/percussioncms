@@ -70,9 +70,12 @@ public interface IPSSsoIdpConfigStore {
   boolean isLegacyImportRecorded();
 
   /**
-   * Import legacy {@code rxconfig/SsoIdp/idp-configs.json} providers into an empty database
+   * Import legacy {@code rxconfig/SsoIdp/idp-configs.json} providers into a pristine database
    * exactly once. A database-level marker row makes the operation idempotent across restarts and
-   * concurrent nodes. Returns {@code true} when this call recorded the import.
+   * concurrent nodes. A database that has already been used is never imported into — not even
+   * when every provider was deleted again (the state-version row proves prior use), so a stale
+   * legacy file on another node cannot resurrect deleted providers; in that case this call only
+   * records the marker. Returns {@code true} when this call recorded the import/marker.
    */
   boolean importLegacyIfNeeded(Map<String, String> providers);
 }

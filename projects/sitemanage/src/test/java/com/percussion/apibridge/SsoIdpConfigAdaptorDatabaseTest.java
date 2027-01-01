@@ -124,7 +124,10 @@ class SsoIdpConfigAdaptorDatabaseTest {
           }
         }
       }
-      if (!rows.isEmpty()) {
+      // Mirror PSSsoIdpConfigDao: the version counter is the pristine-vs-used witness, so a
+      // registry that was populated and emptied again (version > 0, no rows) still must not be
+      // imported into — the stale legacy file would resurrect deleted providers (#9825 review).
+      if (!rows.isEmpty() || version > 0) {
         importRecorded = true;
         version++;
         return true;
@@ -159,6 +162,28 @@ class SsoIdpConfigAdaptorDatabaseTest {
               StandardCharsets.UTF_8);
         }
       };
+
+  /** Key-version cipher whose decrypt accepts any prefix (previous-key fallback model). */
+  private static SsoIdpConfigAdaptor.SecretCipher rotatingCipher(String prefix) {
+    return new SsoIdpConfigAdaptor.SecretCipher() {
+      @Override
+      public String encrypt(String plaintext) {
+        return prefix
+            + ":"
+            + Base64.getEncoder().encodeToString(plaintext.getBytes(StandardCharsets.UTF_8));
+      }
+
+      @Override
+      public String decrypt(String ciphertext) {
+        if (ciphertext == null) {
+          return null;
+        }
+        int colon = ciphertext.indexOf(':');
+        return new String(
+            Base64.getDecoder().decode(ciphertext.substring(colon + 1)), StandardCharsets.UTF_8);
+      }
+    };
+  }
 
   private SsoIdpConfigAdaptor dbAdaptor(IPSSsoIdpConfigStore store, SsoIdpConfigAdaptor.SecretCipher cipher) {
     return new SsoIdpConfigAdaptor(
@@ -264,6 +289,116 @@ class SsoIdpConfigAdaptorDatabaseTest {
     assertTrue(rotated.contains("ENC2:"));
     assertEquals(
         "plain-secret-value", after.decryptSecrets("okta").orElseThrow().clientSecret());
+  }
+
+  @Test
+  void rotationRetriesOnVersionConflictReloadingFreshSnapshot() {
+    // Regression (#9825 review): another cluster node saves a provider between the rotation
+    // snapshot and its version-guarded write. The rotation must reload and re-derive from the
+    // fresh snapshot — preserving (and rotating) the concurrent provider — instead of giving
+    // up (orphaning secrets under the single previous key) or re-writing the stale snapshot.
+    SsoIdpConfigAdaptor.SecretCipher cipherV1 = rotatingCipher("ENC1");
+    SsoIdpConfigAdaptor.SecretCipher cipherV2 = rotatingCipher("ENC2");
+    class ConflictOnceStore extends FakeStore {
+      boolean armed;
+      boolean injected;
+      int replaceAttempts;
+
+      @Override
+      public boolean replaceProvidersIfVersion(
+          long expectedVersion, Map<String, String> providers) {
+        replaceAttempts++;
+        if (armed && !injected) {
+          injected = true;
+          // Concurrent node (still on the old key) creates "adfs" and bumps the version.
+          dbAdaptor(this, cipherV1).saveConfig("adfs", oidcBody());
+          return false;
+        }
+        return super.replaceProvidersIfVersion(expectedVersion, providers);
+      }
+    }
+    ConflictOnceStore store = new ConflictOnceStore();
+    dbAdaptor(store, cipherV1).saveConfig("okta", oidcBody());
+    store.armed = true;
+
+    SsoIdpConfigAdaptor after = dbAdaptor(store, cipherV2);
+    after.rotateSecrets();
+
+    assertTrue(store.injected, "test must actually inject the concurrent write");
+    assertTrue(store.replaceAttempts >= 3, "rotated write must have been retried after reload");
+    assertEquals(2, store.providerCount());
+    String okta = store.loadSnapshot().providers().get("okta");
+    String adfs = store.loadSnapshot().providers().get("adfs");
+    assertNotNull(okta);
+    assertNotNull(adfs, "concurrent provider must survive the retried rotation write");
+    assertFalse(okta.contains("ENC1:"));
+    assertFalse(adfs.contains("ENC1:"), "concurrent provider secrets must rotate on retry");
+    assertTrue(okta.contains("ENC2:"));
+    assertTrue(adfs.contains("ENC2:"));
+    assertEquals(
+        "plain-secret-value", after.decryptSecrets("okta").orElseThrow().clientSecret());
+    assertEquals(
+        "plain-secret-value", after.decryptSecrets("adfs").orElseThrow().clientSecret());
+  }
+
+  @Test
+  void rotationGivesUpAfterBoundedAttemptsWhenEveryWriteConflicts() {
+    // Persistent contention must terminate (bounded retry) and surface the conflict to the
+    // caller — whose log line is the only signal before the previous key is overwritten.
+    SsoIdpConfigAdaptor.SecretCipher cipherV1 = rotatingCipher("ENC1");
+    SsoIdpConfigAdaptor.SecretCipher cipherV2 = rotatingCipher("ENC2");
+    class AlwaysConflictStore extends FakeStore {
+      boolean armed;
+      int replaceAttempts;
+
+      @Override
+      public boolean replaceProvidersIfVersion(
+          long expectedVersion, Map<String, String> providers) {
+        replaceAttempts++;
+        return !armed && super.replaceProvidersIfVersion(expectedVersion, providers);
+      }
+    }
+    AlwaysConflictStore store = new AlwaysConflictStore();
+    dbAdaptor(store, cipherV1).saveConfig("okta", oidcBody());
+    store.replaceAttempts = 0;
+    store.armed = true;
+
+    SsoIdpConfigAdaptor after = dbAdaptor(store, cipherV2);
+    jakarta.ws.rs.WebApplicationException ex =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            jakarta.ws.rs.WebApplicationException.class, after::rotateSecrets);
+    assertEquals(409, ex.getResponse().getStatus());
+    assertEquals(SsoIdpConfigAdaptor.MAX_SECRET_ROTATION_ATTEMPTS, store.replaceAttempts);
+    assertTrue(
+        store.loadSnapshot().providers().get("okta").contains("ENC1:"),
+        "failed rotation must not partially rewrite stored secrets");
+  }
+
+  @Test
+  void legacyImportAfterDatabaseOnlyCreateAndDeleteAllDoesNotResurrect() throws Exception {
+    // Mirror of the DAO hermetic regression (#9825 review) at the adaptor/resolver seam: a
+    // database-only provider created and deleted again leaves an empty table with no marker;
+    // a stale legacy file import must record the marker without resurrecting anything.
+    adaptor.saveConfig("okta", oidcBody());
+    adaptor.deleteConfig("okta");
+    assertEquals(0, fake.providerCount());
+    assertFalse(fake.isLegacyImportRecorded());
+
+    Files.writeString(
+        registryFile,
+        "{\"providers\":{"
+            + "\"legacy-oidc\":{\"displayName\":\"Legacy OIDC\",\"type\":\"OIDC\","
+            + "\"enabled\":true,\"issuer\":\"https://legacy.example.com\","
+            + "\"clientId\":\"legacy-client\","
+            + "\"encryptedClientSecret\":\"ENCFAKE:"
+            + Base64.getEncoder().encodeToString("legacy-secret".getBytes(StandardCharsets.UTF_8))
+            + "\"}}}",
+        StandardCharsets.UTF_8);
+
+    assertTrue(SsoIdpConfigStoreResolver.importLegacyOnce(fake, registryFile));
+    assertTrue(fake.isLegacyImportRecorded());
+    assertEquals(0, fake.providerCount());
+    assertNull(adaptor.getConfig("legacy-oidc"));
   }
 
   @Test
