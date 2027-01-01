@@ -1993,6 +1993,20 @@ folder is HTTP **404** and a caller without ADMIN on that folder is HTTP **403**
 neither is treated as a successful save; Explorer shows the error on the panel.
 Other users see a read-only view.
 
+**Add principal** on any Admin / Write / Read / View list opens a row with a visible
+**Principal type** selector (**User** or **Role**) and a visible **Principal name**
+label. The type decides whether the saved ACL row is a `USER` or a `ROLE` principal;
+the type shown next to each existing row is the type that round-trips on save and
+reload, so a role granted here (for example the **Admin** or **Designer** role) stays
+a role, not a user name. Typing two or more characters in the name field offers
+directory suggestions from the existing list endpoints —
+`GET /Rhythmyx/services/users/list/{pattern}` for users and
+`GET /Rhythmyx/services/roles/list/{pattern}` for roles (the typed text filters the
+listed names). Picking a suggestion fills the exact directory name. **Searching
+principals**, **No matching principals**, and **Principal directory lookup failed**
+are shown as explicit states; a failed or empty lookup never blocks you — the typed
+name can still be added exactly as typed, with the selected type.
+
 ## Other View tools
 
 From the **View** menu you can also toggle:
@@ -2002,7 +2016,9 @@ From the **View** menu you can also toggle:
   (tree or list): community, community id, locale, display format, and workflow id,
   plus named **user and role** identities on the Admin / Write / Read / View lists
   (seed folders typically list the **Admin** and **Designer** roles). Administrators can
-  add or remove principals and edit locale (and other persistable fields), then **Save**.
+  add or remove principals — choosing **User** or **Role** per principal in the
+  add-principal row, with directory autocomplete from the users/roles list endpoints
+  (see **Folder security** above) — and edit locale (and other persistable fields), then **Save**.
   Removing your own user name or a role you hold from a list prompts a self-lockout
   confirmation before save. Without a selected folder the shell shows a select-folder
   hint instead of a blank panel.

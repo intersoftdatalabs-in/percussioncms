@@ -48,8 +48,12 @@
  * individually testable.</p>
  */
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { formatApiError } from "../api/client";
+import {
+  searchPrincipalDirectory,
+  type PrincipalLookup,
+} from "../api/contentExplorer/principalDirectoryApi";
 import {
   folderProperties,
   saveFolderProperties,
@@ -102,6 +106,13 @@ export interface FolderSecurityPanelProps {
    * caught and surfaced in the panel state.
    */
   onSaved?: (props: PSFolderProperties) => void;
+  /**
+   * Directory autocomplete for the add-principal row (#9848). Defaults
+   * to {@link searchPrincipalDirectory} (existing users/roles list REST);
+   * tests inject a stub. A rejected lookup surfaces a clear error state
+   * but never blocks adding the typed name as free text.
+   */
+  lookupPrincipals?: PrincipalLookup;
 }
 
 export type Status =
@@ -439,6 +450,7 @@ export function FolderSecurityPanel(
     save = saveFolderProperties,
     confirmLockout,
     onSaved,
+    lookupPrincipals = searchPrincipalDirectory,
   } = props;
 
   const {
@@ -535,6 +547,7 @@ export function FolderSecurityPanel(
           key={d.level}
           draft={d}
           editable={editable}
+          lookupPrincipals={lookupPrincipals}
           onChange={(next) =>
             patchProps((p) => ({
               ...p,
@@ -684,14 +697,141 @@ function FolderPropertiesEditor(props: {
   );
 }
 
+type SuggestState = "idle" | "loading" | "done" | "error";
+
+/** Minimum typed length before a directory lookup fires (#9848). */
+const PRINCIPAL_SUGGEST_MIN_LENGTH = 2;
+/** Debounce for directory lookups while typing (#9848). */
+const PRINCIPAL_SUGGEST_DEBOUNCE_MS = 300;
+
+/**
+ * Debounced directory suggestions for the add-principal row. A lookup
+ * refusal lands in the {@code error} state (clear copy, free-text add
+ * still allowed); a name picked from the list suppresses the re-lookup
+ * its own value would otherwise trigger.
+ */
+function usePrincipalSuggestions(args: {
+  adding: boolean;
+  draftName: string;
+  principalType: PSPrincipal["type"];
+  lookupPrincipals: PrincipalLookup;
+  selectedNameRef: React.RefObject<string | null>;
+}): {
+  suggestions: string[];
+  suggestState: SuggestState;
+  suggestionsOpen: boolean;
+  setSuggestionsOpen: (open: boolean) => void;
+} {
+  const { adding, draftName, principalType, lookupPrincipals, selectedNameRef } =
+    args;
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [suggestState, setSuggestState] = useState<SuggestState>("idle");
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+
+  useEffect(() => {
+    const pattern = draftName.trim();
+    if (
+      !adding ||
+      pattern.length < PRINCIPAL_SUGGEST_MIN_LENGTH ||
+      pattern === selectedNameRef.current
+    ) {
+      setSuggestions([]);
+      setSuggestState("idle");
+      setSuggestionsOpen(false);
+      return undefined;
+    }
+    let cancelled = false;
+    // Clear stale results up front (codex r2): while the new lookup is
+    // in flight the previous type/fragment's names must not be pickable.
+    setSuggestions([]);
+    setSuggestState("loading");
+    setSuggestionsOpen(true);
+    const timer = setTimeout(() => {
+      lookupPrincipals(principalType, pattern)
+        .then((names) => {
+          if (cancelled) return;
+          setSuggestions(names);
+          setSuggestState("done");
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setSuggestions([]);
+          setSuggestState("error");
+        });
+    }, PRINCIPAL_SUGGEST_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [adding, draftName, principalType, lookupPrincipals, selectedNameRef]);
+
+  return { suggestions, suggestState, suggestionsOpen, setSuggestionsOpen };
+}
+
 function PrincipalListEditor(props: {
   draft: PrincipalListDraft;
   editable: boolean;
+  lookupPrincipals: PrincipalLookup;
   onChange: (next: PSPrincipal[]) => void;
 }): React.JSX.Element {
-  const { draft, editable, onChange } = props;
+  const { draft, editable, lookupPrincipals, onChange } = props;
   const [adding, setAdding] = useState(false);
   const [draftName, setDraftName] = useState("");
+  const [principalType, setPrincipalType] =
+    useState<PSPrincipal["type"]>("USER");
+  /** Exact name last picked from suggestions; suppresses its re-lookup. */
+  const selectedNameRef = useRef<string | null>(null);
+  const { suggestions, suggestState, suggestionsOpen, setSuggestionsOpen } =
+    usePrincipalSuggestions({
+      adding,
+      draftName,
+      principalType,
+      lookupPrincipals,
+      selectedNameRef,
+    });
+  /** Keyboard/mouse active suggestion index (-1 = none, #9848 codex P2). */
+  const [activeSuggestion, setActiveSuggestion] = useState(-1);
+
+  useEffect(() => {
+    setActiveSuggestion(-1);
+  }, [suggestions, principalType]);
+
+  function onNameKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
+    if (e.key === "ArrowDown" && suggestions.length > 0) {
+      e.preventDefault();
+      setSuggestionsOpen(true);
+      setActiveSuggestion((i) => Math.min(i + 1, suggestions.length - 1));
+    } else if (e.key === "ArrowUp" && suggestions.length > 0) {
+      e.preventDefault();
+      setActiveSuggestion((i) => (i <= 0 ? 0 : i - 1));
+    } else if (
+      e.key === "Enter" &&
+      suggestionsOpen &&
+      suggestState === "done" &&
+      activeSuggestion >= 0 &&
+      suggestions[activeSuggestion]
+    ) {
+      e.preventDefault();
+      pickSuggestion(suggestions[activeSuggestion]!);
+    } else if (e.key === "Escape" && suggestionsOpen) {
+      setSuggestionsOpen(false);
+      setActiveSuggestion(-1);
+    }
+  }
+
+  function resetAdding(): void {
+    setAdding(false);
+    setDraftName("");
+    setPrincipalType("USER");
+    selectedNameRef.current = null;
+    setSuggestionsOpen(false);
+  }
+
+  function pickSuggestion(name: string): void {
+    selectedNameRef.current = name;
+    setDraftName(name);
+    setSuggestionsOpen(false);
+  }
 
   return (
     <fieldset
@@ -735,27 +875,77 @@ function PrincipalListEditor(props: {
       )}
       {editable ? (
         adding ? (
-          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <label
-              htmlFor={`folder-security-add-${draft.level}`}
-              style={{ display: "none" }}
-            >
-              {message(EXPLORER_MSG.SECURITY_PRINCIPAL_NAME_LABEL)}
-            </label>
-            <input
-              id={`folder-security-add-${draft.level}`}
-              type="text"
-              value={draftName}
-              onChange={(e) => setDraftName(e.target.value)}
-              data-testid={`folder-security-list-${draft.level}-input`}
-            />
+          <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap", alignItems: "flex-start" }}>
+            <span>
+              <label htmlFor={`folder-security-add-${draft.level}-type`}>
+                {message(EXPLORER_MSG.SECURITY_PRINCIPAL_TYPE_LABEL)}
+              </label>{" "}
+              <select
+                id={`folder-security-add-${draft.level}-type`}
+                value={principalType}
+                onChange={(e) => {
+                  setPrincipalType(e.target.value as PSPrincipal["type"]);
+                  selectedNameRef.current = null;
+                }}
+                data-testid={`folder-security-list-${draft.level}-type`}
+              >
+                <option value="USER">
+                  {message(EXPLORER_MSG.SECURITY_PRINCIPAL_TYPE_USER)}
+                </option>
+                <option value="ROLE">
+                  {message(EXPLORER_MSG.SECURITY_PRINCIPAL_TYPE_ROLE)}
+                </option>
+              </select>
+            </span>
+            <span>
+              <label htmlFor={`folder-security-add-${draft.level}`}>
+                {message(EXPLORER_MSG.SECURITY_PRINCIPAL_NAME_LABEL)}
+              </label>{" "}
+              <input
+                id={`folder-security-add-${draft.level}`}
+                type="text"
+                role="combobox"
+                value={draftName}
+                autoComplete="off"
+                aria-autocomplete="list"
+                aria-expanded={
+                  suggestionsOpen &&
+                  suggestState === "done" &&
+                  suggestions.length > 0
+                }
+                aria-controls={
+                  suggestionsOpen &&
+                  suggestState === "done" &&
+                  suggestions.length > 0
+                    ? `folder-security-list-${draft.level}-suggestions`
+                    : undefined
+                }
+                aria-activedescendant={
+                  suggestionsOpen && activeSuggestion >= 0
+                    ? `folder-security-list-${draft.level}-suggestions-option-${activeSuggestion}`
+                    : undefined
+                }
+                onChange={(e) => setDraftName(e.target.value)}
+                onKeyDown={onNameKeyDown}
+                data-testid={`folder-security-list-${draft.level}-input`}
+              />
+              <PrincipalSuggestions
+                level={draft.level}
+                suggestions={suggestions}
+                suggestState={suggestState}
+                open={suggestionsOpen}
+                activeIndex={activeSuggestion}
+                onPick={pickSuggestion}
+                onActivate={setActiveSuggestion}
+              />
+            </span>
             <button
               type="button"
               onClick={() => {
                 const trimmed = draftName.trim();
                 if (!trimmed) return;
                 const principal: PSPrincipal = {
-                  type: "USER",
+                  type: principalType,
                   name: trimmed,
                 };
                 if (
@@ -764,13 +954,11 @@ function PrincipalListEditor(props: {
                       p.name === principal.name && p.type === principal.type,
                   )
                 ) {
-                  setAdding(false);
-                  setDraftName("");
+                  resetAdding();
                   return;
                 }
                 onChange([...draft.principals, principal]);
-                setDraftName("");
-                setAdding(false);
+                resetAdding();
               }}
               data-testid={`folder-security-list-${draft.level}-add-confirm`}
             >
@@ -778,10 +966,7 @@ function PrincipalListEditor(props: {
             </button>
             <button
               type="button"
-              onClick={() => {
-                setDraftName("");
-                setAdding(false);
-              }}
+              onClick={resetAdding}
               data-testid={`folder-security-list-${draft.level}-add-cancel`}
             >
               {message(EXPLORER_MSG.CONFIRM_CANCEL)}
@@ -799,5 +984,96 @@ function PrincipalListEditor(props: {
         )
       ) : null}
     </fieldset>
+  );
+}
+
+/**
+ * Suggestion list + status line for the add-principal row (#9848).
+ * Loading / empty / lookup-failed are explicit states (never a silent
+ * empty box); picking a suggestion fills the input with the exact
+ * directory name. Options follow the listbox peer pattern
+ * ({@code LocaleSelect}): {@code ul[role=listbox] > li[role=option]}.
+ */
+function PrincipalSuggestions(props: {
+  level: PrincipalListKey;
+  suggestions: string[];
+  suggestState: SuggestState;
+  open: boolean;
+  activeIndex: number;
+  onPick: (name: string) => void;
+  onActivate: (index: number) => void;
+}): React.JSX.Element | null {
+  const { level, suggestions, suggestState, open, activeIndex, onPick, onActivate } =
+    props;
+  if (suggestState === "loading") {
+    return (
+      <div
+        role="status"
+        data-testid={`folder-security-list-${level}-suggest-loading`}
+        style={{ color: "#595959" }}
+      >
+        {message(EXPLORER_MSG.SECURITY_PRINCIPAL_SEARCHING)}
+      </div>
+    );
+  }
+  if (suggestState === "error") {
+    return (
+      <div
+        role="status"
+        data-testid={`folder-security-list-${level}-suggest-error`}
+        style={{ color: "#a00" }}
+      >
+        {message(EXPLORER_MSG.SECURITY_PRINCIPAL_LOOKUP_FAILED)}
+      </div>
+    );
+  }
+  if (suggestState === "done" && suggestions.length === 0) {
+    return (
+      <div
+        role="status"
+        data-testid={`folder-security-list-${level}-suggest-empty`}
+        style={{ color: "#595959" }}
+      >
+        {message(EXPLORER_MSG.SECURITY_PRINCIPAL_NO_MATCHES)}
+      </div>
+    );
+  }
+  if (!open || suggestions.length === 0) {
+    return null;
+  }
+  return (
+    <ul
+      id={`folder-security-list-${level}-suggestions`}
+      role="listbox"
+      aria-label={message(EXPLORER_MSG.SECURITY_PRINCIPAL_NAME_LABEL)}
+      data-testid={`folder-security-list-${level}-suggestions`}
+      style={{
+        listStyle: "none",
+        padding: 0,
+        margin: "4px 0 0 0",
+        border: "1px solid #ccc",
+        maxWidth: 320,
+      }}
+    >
+      {suggestions.map((name, index) => (
+        <li
+          key={name}
+          id={`folder-security-list-${level}-suggestions-option-${index}`}
+          role="option"
+          aria-selected={index === activeIndex}
+          data-testid={`folder-security-list-${level}-suggestion-${name}`}
+          onMouseDown={(e) => e.preventDefault()}
+          onMouseEnter={() => onActivate(index)}
+          onClick={() => onPick(name)}
+          style={{
+            padding: "2px 8px",
+            cursor: "pointer",
+            backgroundColor: index === activeIndex ? "#e8e8e8" : undefined,
+          }}
+        >
+          {name}
+        </li>
+      ))}
+    </ul>
   );
 }

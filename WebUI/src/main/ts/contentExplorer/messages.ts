@@ -1013,6 +1013,14 @@ export const EXPLORER_MSG = {
   SECURITY_PRINCIPAL_REMOVE: "perc.ui.explorer@Remove",
   SECURITY_PRINCIPAL_ADD: "perc.ui.explorer@Add principal",
   SECURITY_PRINCIPAL_NAME_LABEL: "perc.ui.explorer@Principal name",
+  /** Principal type selector + directory autocomplete (#9848). */
+  SECURITY_PRINCIPAL_TYPE_LABEL: "perc.ui.explorer@Principal type",
+  SECURITY_PRINCIPAL_TYPE_USER: "perc.ui.explorer@User",
+  SECURITY_PRINCIPAL_TYPE_ROLE: "perc.ui.explorer@Role",
+  SECURITY_PRINCIPAL_SEARCHING: "perc.ui.explorer@Searching principals",
+  SECURITY_PRINCIPAL_NO_MATCHES: "perc.ui.explorer@No matching principals",
+  SECURITY_PRINCIPAL_LOOKUP_FAILED:
+    "perc.ui.explorer@Principal directory lookup failed. You can still add the typed name.",
   /** Folder properties block (community / locale / display format / workflow). */
   FOLDER_PROPS_TITLE: "perc.ui.explorer@Folder properties",
   FOLDER_PROPS_COMMUNITY: "perc.ui.explorer@Community",
