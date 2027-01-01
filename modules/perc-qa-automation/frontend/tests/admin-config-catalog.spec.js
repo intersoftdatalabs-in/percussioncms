@@ -2413,6 +2413,28 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await page
       .getByTestId("config-import-textarea")
       .fill(`responseCloseDelay=${proposedDelay}\nbindPort=70000\n`);
+
+    // #9878: the preview must commit the diff table together with its default-selected
+    // Apply action. Record any intermediate DOM frame that shows the table without the
+    // Apply button while the preview request resolves (the pre-fix effect-deferred
+    // selection gap).
+    await page.evaluate(() => {
+      window.__configImportFrameGaps = 0;
+      window.__configImportFrameObserver = new MutationObserver(() => {
+        if (
+          document.querySelector('[data-testid="config-import-diff-table"]') &&
+          !document.querySelector('[data-testid="config-import-apply-button"]') &&
+          !document.querySelector('[data-testid="config-import-confirm-button"]')
+        ) {
+          window.__configImportFrameGaps += 1;
+        }
+      });
+      window.__configImportFrameObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+      });
+    });
+
     await page.getByTestId("config-import-preview-button").click();
     await expect(page.getByTestId("config-import-diff-table")).toBeVisible({
       timeout: 20_000,
@@ -2424,6 +2446,14 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-import-apply-button")).toContainText(
       /Apply selected/,
     );
+    const previewFrameGaps = await page.evaluate(() => {
+      window.__configImportFrameObserver?.disconnect();
+      delete window.__configImportFrameObserver;
+      const gaps = window.__configImportFrameGaps ?? 0;
+      delete window.__configImportFrameGaps;
+      return gaps;
+    });
+    expect(previewFrameGaps).toBe(0);
     await page.getByTestId("config-import-select-bindPort").click();
     await expect(page.getByTestId("config-import-apply-button")).toContainText("(2)");
 
