@@ -287,6 +287,7 @@ export const EXPLORER_MSG = {
   MULTI_MOVE_NONE:
     "perc.ui.explorer@No pages or assets were moved",
   MULTI_MOVE_SKIPPED: "perc.ui.explorer@Skipped folders: {names}",
+  MULTI_MOVE_MOVED: "perc.ui.explorer@Moved: {names}",
   MULTI_MOVE_FAILURES: "perc.ui.explorer@Move failed for: {details}",
   /** In-explorer drag-and-drop move/copy + OS file upload (#8110 / parent #4530). */
   DROP_STATUS_REGION: "perc.ui.explorer@Drag and drop status",
@@ -310,12 +311,13 @@ export const EXPLORER_MSG = {
   DROP_UPLOAD_FAILURES: "perc.ui.explorer@Upload failed for: {details}",
   MULTI_RECYCLE: "perc.ui.explorer@Recycle selected",
   MULTI_RECYCLE_CONFIRM:
-    "perc.ui.explorer@Recycle the checked items? Folders in the selection are skipped.",
+    "perc.ui.explorer@Recycle the checked items? Folders in the selection are recycled with their contents.",
   MULTI_RECYCLE_SUCCESS: "perc.ui.explorer@Recycled {count} item(s)",
   MULTI_RECYCLE_PARTIAL:
     "perc.ui.explorer@Recycled {count} item(s); some recycles failed and were not rolled back",
   MULTI_RECYCLE_NONE: "perc.ui.explorer@No items were recycled",
   MULTI_RECYCLE_SKIPPED: "perc.ui.explorer@Skipped folders: {names}",
+  MULTI_RECYCLE_RECYCLED: "perc.ui.explorer@Recycled: {names}",
   MULTI_RECYCLE_FAILURES: "perc.ui.explorer@Recycle failed for: {details}",
   MULTI_RECYCLE_CANCELLED:
     "perc.ui.explorer@Recycle cancelled — nothing was recycled.",

@@ -2524,10 +2524,18 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     await renderA11yGate(container);
   });
 
-  it("moves checked pages to one folder, skips folders, and keeps a partial failure visible (#4856)", async () => {
+  it("moves checked pages and folders to one folder, guards cycles, and keeps a partial failure visible (#4856 / #9805)", async () => {
     const movePosts: string[] = [];
+    const folderMovePosts: string[] = [];
     mockFetch(async (input, init) => {
       const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("/folders/move/folder")) {
+        folderMovePosts.push(String(init?.body ?? ""));
+        return new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       if (url.includes("/folders/move/item")) {
         movePosts.push(String(init?.body ?? ""));
         const body = String(init?.body ?? "");
@@ -2609,14 +2617,19 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     expect(result.getAttribute("data-outcome")).toBe("partial");
     expect(result.textContent).toContain("SkipMe");
     expect(result.textContent).toContain("Missing");
-    expect(result.textContent).not.toContain("Moved 2 item(s) to /Assets/Dest");
+    expect(result.textContent).toContain("Moved: OkPage, SkipMe");
+    expect(result.textContent).toContain("were not rolled back");
+    expect(result.textContent).not.toContain("Moved 3 item(s) to /Assets/Dest");
     expect(movePosts.length).toBe(2);
     expect(movePosts.some((body) => body.includes("SkipMe"))).toBe(false);
+    expect(folderMovePosts.length).toBe(1);
+    expect(folderMovePosts.some((body) => body.includes("SkipMe"))).toBe(true);
     await renderA11yGate(container);
   });
 
-  it("recycles checked pages, names skipped folders, and keeps a partial failure (#4857)", async () => {
+  it("recycles checked pages and folders and keeps a partial failure (#4857 / #9805)", async () => {
     const deleteUrls: string[] = [];
+    const folderDeleteBodies: string[] = [];
     mockFetch(async (input, init) => {
       const url = typeof input === "string" ? input : (input as Request).url;
       const method = String(init?.method ?? "GET").toUpperCase();
@@ -2635,8 +2648,9 @@ describe("ContentExplorerShell product composition (#2400)", () => {
       }
       if (url.includes("deleteFolder")) {
         deleteUrls.push("FOLDER:" + url);
+        folderDeleteBodies.push(String(init?.body ?? ""));
         return new Response("{}", {
-          status: 500,
+          status: 200,
           headers: { "Content-Type": "application/json" },
         });
       }
@@ -2705,11 +2719,16 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     expect(result.getAttribute("data-outcome")).toBe("partial");
     expect(result.textContent).toContain("SkipMe");
     expect(result.textContent).toContain("Missing");
-    expect(result.textContent).not.toContain("Recycled 2 item(s)");
+    expect(result.textContent).toContain("Recycled: OkPage, SkipMe");
+    expect(result.textContent).toContain("were not rolled back");
+    expect(result.textContent).not.toContain("Recycled 3 item(s)");
     expect(deleteUrls.filter((url) => url.includes("/folders/item/")).length).toBe(
       2,
     );
-    expect(deleteUrls.some((url) => url.startsWith("FOLDER:"))).toBe(false);
+    expect(deleteUrls.filter((url) => url.startsWith("FOLDER:")).length).toBe(1);
+    expect(folderDeleteBodies.some((body) => body.includes("SkipMe"))).toBe(
+      true,
+    );
     await renderA11yGate(container);
   });
 

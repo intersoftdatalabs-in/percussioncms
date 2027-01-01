@@ -24,6 +24,7 @@ import {
 } from "../../../main/ts/i18n/message";
 import {
   formatMultiFolderMoveStatus,
+  isFolderMoveIntoItselfOrDescendant,
   moveCheckedItemsToFolder,
   multiMoveOutcome,
   partitionMultiFolderMove,
@@ -47,43 +48,107 @@ const folder = (name: string, path: string): PSPathItem => ({
   leaf: false,
 });
 
-describe("multi-select move to one folder (#4856)", () => {
-  it("skips folders by name and moves only pages and assets", () => {
+const failMove = async (): Promise<never> => {
+  throw new Error("must not be called");
+};
+
+describe("multi-select move to one folder (#4856 / #9805)", () => {
+  it("partitions folders to the folder move call and pages to the item call", () => {
     const parts = partitionMultiFolderMove([
       folder("Section", "/Assets/Section"),
       page("Home", "/Assets/Section/Home"),
       page("Logo", "/Assets/Section/Logo"),
     ]);
-    expect(parts.skippedFolderNames).toEqual(["Section"]);
+    expect(parts.folders.map((item) => item.name)).toEqual(["Section"]);
     expect(parts.movable.map((item) => item.name)).toEqual(["Home", "Logo"]);
+    expect(parts.missingPath).toEqual([]);
   });
 
-  it("one destination receives every movable item", async () => {
-    const calls: Array<[string, string]> = [];
+  it("moves mixed items and folders to one destination", async () => {
+    const itemCalls: Array<[string, string]> = [];
+    const folderCalls: Array<[string, string]> = [];
     const result = await moveCheckedItemsToFolder(
-      [page("Home", "/Assets/Home"), page("Logo", "/Assets/Logo")],
+      [
+        page("Home", "/Assets/Home"),
+        folder("Section", "/Assets/Section"),
+        page("Logo", "/Assets/Logo"),
+      ],
       "/Assets/Dest",
       async (source, target) => {
-        calls.push([source, target]);
+        itemCalls.push([source, target]);
+      },
+      async (source, target) => {
+        folderCalls.push([source, target]);
       },
     );
-    expect(calls).toEqual([
+    expect(itemCalls).toEqual([
       ["/Assets/Home", "/Assets/Dest"],
       ["/Assets/Logo", "/Assets/Dest"],
     ]);
+    expect(folderCalls).toEqual([["/Assets/Section/", "/Assets/Dest"]]);
+    expect(result.movedNames).toEqual(["Home", "Logo", "Section"]);
+    expect(result.failures).toEqual([]);
     expect(result.fullSuccess).toBe(true);
     expect(multiMoveOutcome(result)).toBe("success");
-    expect(formatMultiFolderMoveStatus(result, "/Assets/Dest")).toContain("2");
-    expect(formatMultiFolderMoveStatus(result, "/Assets/Dest")).not.toContain(
+    const text = formatMultiFolderMoveStatus(result, "/Assets/Dest");
+    expect(text).toContain("3");
+    expect(text).toContain(message(EXPLORER_MSG.MULTI_MOVE_MOVED).replace(
+      "{names}",
+      "Home, Logo, Section",
+    ));
+    expect(text).not.toContain(
       message(EXPLORER_MSG.MULTI_MOVE_PARTIAL).slice(0, 12),
     );
   });
 
-  it("keeps earlier moves when a later HTTP move fails", async () => {
+  it("guards a folder from being moved into itself or a descendant", async () => {
+    expect(
+      isFolderMoveIntoItselfOrDescendant("/Assets/Section/", "/Assets/Section"),
+    ).toBe(true);
+    expect(
+      isFolderMoveIntoItselfOrDescendant(
+        "/Assets/Section",
+        "/Assets/Section/Child/",
+      ),
+    ).toBe(true);
+    expect(
+      isFolderMoveIntoItselfOrDescendant(
+        "/Assets/Section",
+        "/Assets/SectionChild",
+      ),
+    ).toBe(false);
+    expect(
+      isFolderMoveIntoItselfOrDescendant("/Assets/Section", "/Assets/Dest"),
+    ).toBe(false);
+
+    const folderCalls: Array<[string, string]> = [];
+    const result = await moveCheckedItemsToFolder(
+      [folder("Section", "/Assets/Section")],
+      "/Assets/Section/Child",
+      failMove,
+      async (source, target) => {
+        folderCalls.push([source, target]);
+      },
+    );
+    expect(folderCalls).toEqual([]);
+    expect(result.movedNames).toEqual([]);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]?.name).toBe("Section");
+    expect(result.failures[0]?.message).toBe(
+      message(EXPLORER_MSG.DROP_INVALID_DESCENDANT).replace(
+        "{path}",
+        "/Assets/Section/Child",
+      ),
+    );
+    expect(result.fullSuccess).toBe(false);
+    expect(multiMoveOutcome(result)).toBe("none");
+  });
+
+  it("keeps earlier moves when a later HTTP move fails and names both sides", async () => {
     const moved: string[] = [];
     const result = await moveCheckedItemsToFolder(
       [
-        folder("SkipMe", "/Assets/SkipMe"),
+        folder("MovedFolder", "/Assets/MovedFolder"),
         page("Ok", "/Assets/Ok"),
         page("Missing", "/Assets/Missing"),
       ],
@@ -94,40 +159,76 @@ describe("multi-select move to one folder (#4856)", () => {
         }
         moved.push(source);
       },
+      async (source) => {
+        moved.push(source);
+      },
     );
-    expect(moved).toEqual(["/Assets/Ok"]);
-    expect(result.movedNames).toEqual(["Ok"]);
-    expect(result.skippedFolderNames).toEqual(["SkipMe"]);
+    expect(moved).toEqual(["/Assets/Ok", "/Assets/MovedFolder/"]);
+    expect(result.movedNames).toEqual(["Ok", "MovedFolder"]);
     expect(result.failures.map((failure) => failure.name)).toEqual(["Missing"]);
     expect(result.fullSuccess).toBe(false);
     expect(multiMoveOutcome(result)).toBe("partial");
     const text = formatMultiFolderMoveStatus(result, "/Assets/Dest");
-    expect(text).toContain("SkipMe");
+    expect(text).toContain("Moved: Ok, MovedFolder");
     expect(text).toContain("Missing");
     expect(text).toContain("were not rolled back");
     expect(text).not.toBe(
       message(EXPLORER_MSG.MULTI_MOVE_SUCCESS)
-        .replace("{count}", "1")
+        .replace("{count}", "2")
         .replace("{path}", "/Assets/Dest"),
     );
   });
 
-  it("does not report success when every checked row is a folder", async () => {
+  it("names per-folder HTTP failures and stays partial", async () => {
+    const result = await moveCheckedItemsToFolder(
+      [
+        folder("Locked", "/Assets/Locked"),
+        page("Ok", "/Assets/Ok"),
+      ],
+      "/Assets/Dest",
+      async () => {},
+      async () => {
+        throw { status: 403, statusText: "Forbidden", body: {} };
+      },
+    );
+    expect(result.movedNames).toEqual(["Ok"]);
+    expect(result.failures).toEqual([
+      { name: "Locked", message: message(EXPLORER_MSG.PERMISSION_DENIED) },
+    ]);
+    expect(multiMoveOutcome(result)).toBe("partial");
+    const text = formatMultiFolderMoveStatus(result, "/Assets/Dest");
+    expect(text).toContain("Moved: Ok");
+    expect(text).toContain("Locked");
+  });
+
+  it("does not report success when every row fails", async () => {
     const result = await moveCheckedItemsToFolder(
       [folder("Only", "/Assets/Only")],
-      "/Assets/Dest",
-      async () => {
-        throw new Error("must not move a folder");
-      },
+      "/Assets/Only/Sub",
+      failMove,
+      failMove,
     );
     expect(result.fullSuccess).toBe(false);
     expect(multiMoveOutcome(result)).toBe("none");
-    expect(formatMultiFolderMoveStatus(result, "/Assets/Dest")).toContain(
+    expect(formatMultiFolderMoveStatus(result, "/Assets/Only/Sub")).toContain(
       "Only",
     );
-    expect(formatMultiFolderMoveStatus(result, "/Assets/Dest")).toContain(
+    expect(formatMultiFolderMoveStatus(result, "/Assets/Only/Sub")).toContain(
       message(EXPLORER_MSG.MULTI_MOVE_NONE),
     );
+  });
+
+  it("treats rows with no path as failures, not moves", async () => {
+    const parts = partitionMultiFolderMove([
+      { ...page("NoPath", ""), path: "" },
+      { ...folder("NoPathFolder", ""), path: "" },
+    ]);
+    expect(parts.movable).toEqual([]);
+    expect(parts.folders).toEqual([]);
+    expect(parts.missingPath.map((item) => item.id)).toEqual([
+      "NoPath",
+      "NoPathFolder",
+    ]);
   });
 
   it("falls back to the catalog unnamed item for nameless rows", async () => {
@@ -160,15 +261,16 @@ describe("multi-select move to one folder (#4856)", () => {
       const result = await moveCheckedItemsToFolder(
         [blank, blankFolder],
         "/Assets/Dest",
-        async () => {
-          throw new Error("must not be called");
-        },
+        failMove,
+        failMove,
       );
       // Resolved through EXPLORER_MSG so session locales apply, not a
       // hardcoded English literal.
       const unnamed = "[article-sans-nom]";
-      expect(result.failures.map((failure) => failure.name)).toEqual([unnamed]);
-      expect(result.skippedFolderNames).toEqual([unnamed]);
+      expect(result.failures.map((failure) => failure.name)).toEqual([
+        unnamed,
+        unnamed,
+      ]);
       expect(formatMultiFolderMoveStatus(result, "/Assets/Dest")).toContain(
         unnamed,
       );

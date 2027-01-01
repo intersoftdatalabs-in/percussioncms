@@ -16,10 +16,12 @@
  */
 
 /**
- * Playwright surface: #4856 / parent #4530 — Content → Move selected to folder.
+ * Playwright surface: #4856 / #9805 / parent #4530 — Content → Move selected
+ * to folder.
  *
- * One confirm moves checked pages/assets into one folder, names skipped
- * folders, and does not report a partial HTTP failure as full success.
+ * One confirm moves checked pages/assets and folders into one folder (folders
+ * via move/folder), guards folders from moving into themselves or a
+ * descendant, and does not report a partial HTTP failure as full success.
  *
  * Run (QA mode after perc-devctl qa-up):
  * npm run test:surface -- --path tests/explorer-multi-move.spec.js
@@ -51,6 +53,7 @@ const {
 const {
   expandExplorerTreeNode,
 } = require("./helpers/explorer-sites-list-create");
+const { listFolderChildren } = require("./helpers/empty-recycling");
 
 const TAGS = ["@explorer-multi-move", "@explorer", "@item", "@smoke"];
 
@@ -75,9 +78,9 @@ async function checkRow(page, list, name) {
   void page;
 }
 
-test.describe("Explorer multi-select move to one folder (#4856)", () => {
+test.describe("Explorer multi-select move to one folder (#4856 / #9805)", () => {
   test(
-    "UI: one confirm moves pages, names skipped folders, partial failure stays visible",
+    "UI: one confirm moves pages and folders, partial failure stays visible",
     { tag: TAGS },
     async ({ page, request }) => {
       test.setTimeout(180_000);
@@ -190,10 +193,21 @@ test.describe("Explorer multi-select move to one folder (#4856)", () => {
         await expect(result).toHaveAttribute("data-outcome", "partial");
         await expect(result).toContainText(folderName);
         await expect(result).toContainText(missName);
-        expect(moveFolderUrls, "folders must not be posted to move/folder").toEqual(
-          [],
-        );
+        expect(
+          moveFolderUrls.length,
+          "checked folders are moved via move/folder",
+        ).toBeGreaterThanOrEqual(1);
         expect(moveItemUrls.length).toBeGreaterThanOrEqual(1);
+        await expect(result).toContainText("Moved:");
+        const destChildren = await listFolderChildren(
+          request,
+          BASE_URL,
+          adminBasicAuthHeaders(),
+          String(destFolder.path || `/Assets/${destName}`),
+        );
+        expect(destChildren.map((c) => String(c.name || ""))).toContain(
+          folderName,
+        );
 
         await expectNoSeriousA11yViolations(page, {
           scope: `[data-testid="${COPY_TEST_IDS.shell}"]`,
@@ -220,6 +234,115 @@ test.describe("Explorer multi-select move to one folder (#4856)", () => {
             sourceFolder,
           ).catch(() => undefined);
         }
+      }
+    },
+  );
+
+  test(
+    "UI: a folder cannot be moved into itself or a descendant",
+    { tag: TAGS },
+    async ({ page, request }) => {
+      test.setTimeout(180_000);
+      const jsErrors = [];
+      page.on("pageerror", (err) => jsErrors.push(String(err)));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") jsErrors.push(msg.text());
+      });
+
+      /** @type {string[]} */
+      const moveUrls = [];
+      page.on("request", (req) => {
+        const url = req.url();
+        if (req.method() === "OPTIONS") return;
+        if (
+          isFoldersMoveItemUrl(url) ||
+          isFoldersMoveFolderUrl(url)
+        ) {
+          moveUrls.push(url);
+        }
+      });
+
+      const stamp = Date.now();
+      const sourceName = uniqueCopyItemName("qa9805src", stamp);
+      const nestedName = uniqueCopyItemName("qa9805nest", stamp);
+      /** @type {{ path?: string } | null} */
+      let sourceFolder = null;
+      /** @type {{ path?: string } | null} */
+      let nestedFolder = null;
+
+      try {
+        expect(await getStatus(request, assetsFolderUrl(BASE_URL))).toBe(200);
+        sourceFolder = await seedDisposableEmptyFolder(
+          request,
+          BASE_URL,
+          adminBasicAuthHeaders(),
+          { parentPath: "Assets", name: sourceName },
+        );
+        const sourcePath = String(
+          sourceFolder.path || `/Assets/${sourceName}`,
+        ).replace(/\/+$/, "");
+        nestedFolder = await seedDisposableEmptyFolder(
+          request,
+          BASE_URL,
+          adminBasicAuthHeaders(),
+          { parentPath: sourcePath, name: nestedName },
+        );
+        const nestedPath = String(
+          nestedFolder.path || `${sourcePath}/${nestedName}`,
+        ).replace(/\/+$/, "");
+
+        await loginAsAdmin(page);
+        const explorerUrl = explorerProductCopyItemUrl(BASE_URL);
+        expect(hasRxFolderMutationsQuery(explorerUrl)).toBe(false);
+        await page.goto(explorerUrl, { waitUntil: "networkidle" });
+        await expect(
+          page.locator(`[data-testid="${COPY_TEST_IDS.shell}"]`),
+        ).toBeVisible({ timeout: 20_000 });
+
+        const assetsNode = treeRootLocator(page, "Assets").first();
+        await expect(assetsNode).toBeVisible({ timeout: 20_000 });
+        await assetsNode.click({ force: true });
+        await expandExplorerTreeNode(assetsNode).catch(() => undefined);
+        const list = page.locator(`[data-testid="${COPY_TEST_IDS.detailList}"]`);
+        await list.waitFor({ timeout: 15_000 });
+        await list.getByText(sourceName, { exact: true }).click();
+        await page.locator('[data-testid="action-open"]').click();
+        await page.waitForLoadState("networkidle").catch(() => undefined);
+
+        await checkRow(page, list, nestedName);
+        await page.locator('[data-testid="explorer-menu-content"]').click();
+        await page.locator('[data-testid="explorer-multi-move"]').click();
+        const destInput = page.locator('[data-testid="explorer-move-dest-input"]');
+        await expect(destInput).toBeVisible();
+        await destInput.fill(nestedPath);
+        await page.locator('[data-testid="explorer-move-dest-ok"]').click();
+
+        const result = page.locator('[data-testid="explorer-multi-move-result"]');
+        await expect(result).toBeVisible({ timeout: 30_000 });
+        await expect(result).toHaveAttribute("data-outcome", "none");
+        await expect(result).toContainText(nestedName);
+        await expect(result).toContainText(
+          "Cannot move a folder into itself or one of its subfolders",
+        );
+        expect(moveUrls, "cycle-guarded folder move posts nothing").toEqual([]);
+
+        await expectNoSeriousA11yViolations(page, {
+          scope: `[data-testid="${COPY_TEST_IDS.shell}"]`,
+        });
+        const relatedConsole = jsErrors.filter(
+          (text) => !isKnownExplorerSitesConsoleNoise(text),
+        );
+        expect(relatedConsole, relatedConsole.join("\n")).toEqual([]);
+      } finally {
+        if (sourceFolder && sourceFolder.path) {
+          await recycleFolderWithItems(
+            request,
+            BASE_URL,
+            adminBasicAuthHeaders(),
+            sourceFolder,
+          ).catch(() => undefined);
+        }
+        void nestedFolder;
       }
     },
   );

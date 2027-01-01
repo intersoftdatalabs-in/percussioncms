@@ -28,12 +28,11 @@ export interface MultiFolderRecycleFailure {
 
 export interface MultiFolderRecycleResult {
   recycledNames: string[];
-  skippedFolderNames: string[];
   failures: MultiFolderRecycleFailure[];
   /**
-   * True only when at least one page or asset recycled and none of those
-   * recycles failed. Skipped folders do not make a partial HTTP failure look
-   * successful, and a selection of only folders is not success (#4857).
+   * True only when at least one page, asset, or folder recycled and none
+   * of those recycles failed. A partial HTTP failure is not full success
+   * (#4857).
    */
   fullSuccess: boolean;
 }
@@ -48,41 +47,46 @@ function displayName(item: PSPathItem): string {
 }
 
 /**
- * Folders are not recycled by this command. Pages, assets, and other
- * non-folder rows with a path are. A non-folder row with no path is a failure.
+ * Pages/assets go to the single-item recycle endpoint and folders to the
+ * recursive folder recycle endpoint (same transport as single folder
+ * Delete). Any row with no path is a failure, not a skipped folder.
  */
 export function partitionMultiFolderRecycle(items: readonly PSPathItem[]): {
   recyclable: PSPathItem[];
-  skippedFolderNames: string[];
+  folders: PSPathItem[];
   missingPath: PSPathItem[];
 } {
   const recyclable: PSPathItem[] = [];
-  const skippedFolderNames: string[] = [];
+  const folders: PSPathItem[] = [];
   const missingPath: PSPathItem[] = [];
   for (const item of items) {
-    if (isFolder(item)) {
-      skippedFolderNames.push(displayName(item));
-      continue;
-    }
     if (!(item.path || "").trim()) {
       missingPath.push(item);
       continue;
     }
+    if (isFolder(item)) {
+      folders.push(item);
+      continue;
+    }
     recyclable.push(item);
   }
-  return { recyclable, skippedFolderNames, missingPath };
+  return { recyclable, folders, missingPath };
 }
 
 /**
- * Recycles each non-folder selection with the existing single-item
- * {@code DELETE /rest/folders/item} call. Continues after an HTTP failure so
- * earlier recycles stay in the bin. Does not recycle folders.
+ * Recycles each checked row: non-folders with the single-item {@code
+ * DELETE /rest/folders/item} call and folders with the recursive folder
+ * recycle call (pathmanagement {@code POST …/path/deleteFolder} with
+ * {@code shouldPurge=false} and {@code skipItems=NO}, i.e. the same call
+ * as single folder Delete). Continues after an HTTP failure so earlier
+ * recycles stay in the bin; partial failures are never full success.
  */
 export async function recycleCheckedItems(
   items: readonly PSPathItem[],
-  recycleOne: (itemPath: string) => Promise<void>,
+  recycleOne: (itemPath: string, item: PSPathItem) => Promise<void>,
+  recycleOneFolder: (itemPath: string, item: PSPathItem) => Promise<void>,
 ): Promise<MultiFolderRecycleResult> {
-  const { recyclable, skippedFolderNames, missingPath } =
+  const { recyclable, folders, missingPath } =
     partitionMultiFolderRecycle(items);
   const recycledNames: string[] = [];
   const failures: MultiFolderRecycleFailure[] = missingPath.map((item) => ({
@@ -91,7 +95,18 @@ export async function recycleCheckedItems(
   }));
   for (const item of recyclable) {
     try {
-      await recycleOne(item.path);
+      await recycleOne(item.path, item);
+      recycledNames.push(displayName(item));
+    } catch (err) {
+      failures.push({
+        name: displayName(item),
+        message: formatDeleteItemError(err),
+      });
+    }
+  }
+  for (const item of folders) {
+    try {
+      await recycleOneFolder(item.path, item);
       recycledNames.push(displayName(item));
     } catch (err) {
       failures.push({
@@ -102,7 +117,6 @@ export async function recycleCheckedItems(
   }
   return {
     recycledNames,
-    skippedFolderNames,
     failures,
     fullSuccess: failures.length === 0 && recycledNames.length > 0,
   };
@@ -138,11 +152,11 @@ export function formatMultiFolderRecycleStatus(
   } else {
     parts.push(message(EXPLORER_MSG.MULTI_RECYCLE_NONE));
   }
-  if (result.skippedFolderNames.length > 0) {
+  if (result.recycledNames.length > 0) {
     parts.push(
-      message(EXPLORER_MSG.MULTI_RECYCLE_SKIPPED).replace(
+      message(EXPLORER_MSG.MULTI_RECYCLE_RECYCLED).replace(
         "{names}",
-        result.skippedFolderNames.join(", "),
+        result.recycledNames.join(", "),
       ),
     );
   }
