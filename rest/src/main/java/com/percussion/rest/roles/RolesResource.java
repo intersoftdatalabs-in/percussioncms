@@ -387,20 +387,33 @@ public class RolesResource {
   }
 
   /**
-   * URL-decodes a pattern segment when it arrives still encoded ({@code %25thor%25}), and returns
-   * it verbatim when it arrives already decoded ({@code %thor%}) — {@code URLDecoder} throws
-   * {@link IllegalArgumentException} on a bare {@code %} escape, which is exactly the decoded
-   * wild-card form. Correct under either container delivery behavior.
+   * URL-decodes a pattern segment only when it arrives still encoded ({@code %25thor%25} contains
+   * a {@code %XX} escape). An already-decoded pattern ({@code %thor%}) is returned verbatim:
+   * {@code URLDecoder} would throw {@link IllegalArgumentException} on its bare {@code %} and
+   * would also convert a literal {@code +} to a space (form semantics, wrong for a path segment).
+   * Correct under either container delivery behavior.
    */
   static String decodeFindRolesPattern(String pattern) {
-    if (pattern == null) {
-      return null;
+    if (pattern == null || !hasPercentEscape(pattern)) {
+      return pattern;
     }
     try {
       return java.net.URLDecoder.decode(pattern, StandardCharsets.UTF_8);
     } catch (IllegalArgumentException e) {
       return pattern;
     }
+  }
+
+  /** True when the value contains a {@code %} followed by two hex digits. */
+  private static boolean hasPercentEscape(String value) {
+    for (int i = 0; i + 2 < value.length(); i++) {
+      if (value.charAt(i) == '%'
+          && Character.digit(value.charAt(i + 1), 16) >= 0
+          && Character.digit(value.charAt(i + 2), 16) >= 0) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** {@code *} (all-match alias, #9848) and blank patterns become the {@code %} all-match. */

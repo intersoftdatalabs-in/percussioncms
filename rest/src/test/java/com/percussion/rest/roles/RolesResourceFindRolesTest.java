@@ -79,6 +79,9 @@ public class RolesResourceFindRolesTest {
     verify(adaptor).findRoles(isNull(), eq("%thor%"));
     assertEquals("%thor%", RolesResource.decodeFindRolesPattern("%thor%"));
     assertEquals("%thor%", RolesResource.decodeFindRolesPattern("%25thor%25"));
+    // No %XX escape: verbatim, so a literal + is not form-decoded to a space.
+    assertEquals("a+b%", RolesResource.decodeFindRolesPattern("a+b%"));
+    assertEquals("A+B", RolesResource.decodeFindRolesPattern("A+B"));
   }
 
   @Test
