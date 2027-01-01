@@ -7561,32 +7561,65 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
 
   test("Designer opening an Admin-only ?key= deep link degrades gracefully with no detail or error (#9795)", async ({
     page,
+    request,
   }) => {
     const consoleErrors = watchConsole(page);
-    await loginAsEditor(page);
-    // The documented spa.jsp entry form carries the config params through
-    // the handoff to the path route, where the Designer-scoped lookup 404s.
-    await page.goto(
-      `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=configuration&key=bindPort`,
-      { waitUntil: "domcontentloaded" },
-    );
-    await expect(page.getByTestId("perc-configuration-section")).toBeVisible({
-      timeout: 30_000,
-    });
-    await settleConfigurationCatalogNetwork(page);
-    // Graceful degradation: the browsable catalog stays, with no detail
-    // panel, no inline error, and no forbidden takeover, and the key param
-    // is dropped from the address bar.
-    await expect(page.getByTestId("config-detail")).toHaveCount(0);
-    await expect(page.getByTestId("config-detail-error")).toHaveCount(0);
-    await expect(page.getByTestId("config-catalog-forbidden")).toHaveCount(0);
-    await expect(page.getByTestId("config-detail-audit-button")).toHaveCount(0);
-    await expect
-      .poll(() => new URL(page.url()).searchParams.get("key"), {
-        timeout: 10_000,
-      })
-      .toBeNull();
-    await settleConfigurationCatalogNetwork(page);
-    assertQuietConsole(consoleErrors);
+    // Throwaway Designer-role user per the #9653 pattern (the stock Editor
+    // account holds no Designer role and RequireRole bounces it Home).
+    const designerName = `p9795d${Date.now() % 100000}`;
+    const designerPassword = "Perc9795!DesignerXyz";
+    const deleteUrl = `${BASE_URL}/Rhythmyx/services/user/user/delete/${designerName}`;
+    try {
+      const create = await request.post(
+        `${BASE_URL}/Rhythmyx/services/user/user/create`,
+        {
+          headers: adminBasicAuthHeaders(),
+          data: {
+            User: {
+              name: designerName,
+              password: designerPassword,
+              email: `${designerName}@example.com`,
+              roles: ["Designer"],
+            },
+          },
+        },
+      );
+      expect(
+        create.ok(),
+        `create designer user failed: ${create.status()} ${await create.text()}`,
+      ).toBeTruthy();
+
+      await login(page, designerName, designerPassword);
+      // The documented spa.jsp entry form carries the config params through
+      // the handoff to the path route, where the Designer-scoped lookup 404s.
+      await page.goto(
+        `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=configuration&key=bindPort&_=${Date.now()}`,
+        { waitUntil: "domcontentloaded" },
+      );
+      await expect(page.getByTestId("perc-configuration-section")).toBeVisible({
+        timeout: 30_000,
+      });
+      await settleConfigurationCatalogNetwork(page);
+      // Graceful degradation: the browsable catalog stays, with no detail
+      // panel, no inline error, and no forbidden takeover, and the key param
+      // is dropped from the address bar.
+      await expect(page.getByTestId("config-detail")).toHaveCount(0);
+      await expect(page.getByTestId("config-detail-error")).toHaveCount(0);
+      await expect(page.getByTestId("config-catalog-forbidden")).toHaveCount(0);
+      await expect(page.getByTestId("config-detail-audit-button")).toHaveCount(0);
+      await expect
+        .poll(() => new URL(page.url()).searchParams.get("key"), {
+          timeout: 10_000,
+        })
+        .toBeNull();
+      await settleConfigurationCatalogNetwork(page);
+      assertQuietConsole(consoleErrors);
+    } finally {
+      await page
+        .goto(`${BASE_URL}/logout`, { timeout: 10_000 })
+        .catch(() => undefined);
+      await page.context().clearCookies();
+      await request.delete(deleteUrl, { headers: adminBasicAuthHeaders() });
+    }
   });
 });
