@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useMemo, useState } from "react";
 import type { ConfigurationCatalogImportResult } from "../../api/configcatalog";
 import { message } from "../../i18n/message";
 import {
@@ -72,13 +72,28 @@ export function CatalogImportPanel({
   // an operator can try a selected-only subset the server re-checks, while UNKNOWN_KEY,
   // UNCHANGED, and SKIPPED_SECRET rows can never be written and stay unselectable.
   const [changedOnly, setChangedOnly] = useState(false);
-  const [selectedImportKeys, setSelectedImportKeys] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => {
-    const changedKeys = (importResult?.rows ?? [])
-      .filter((row) => row.key && row.status === "CHANGED")
-      .map((row) => row.key as string);
-    setSelectedImportKeys(new Set(changedKeys));
-  }, [importResult]);
+  // Default selection is derived synchronously from the current preview result:
+  // every CHANGED row starts selected. Initializing it in a post-commit effect
+  // committed one intermediate frame with the diff table shown but no Apply
+  // action (#9878 flake). Operator toggles are kept per result object identity,
+  // so a fresh preview falls back to the derived default on the same commit.
+  const defaultSelectedImportKeys = useMemo<ReadonlySet<string>>(
+    () =>
+      new Set(
+        (importResult?.rows ?? [])
+          .filter((row) => row.key && row.status === "CHANGED")
+          .map((row) => row.key as string),
+      ),
+    [importResult],
+  );
+  const [manualImportSelection, setManualImportSelection] = useState<{
+    result: ConfigurationCatalogImportResult | null;
+    keys: ReadonlySet<string>;
+  } | null>(null);
+  const selectedImportKeys =
+    manualImportSelection && manualImportSelection.result === importResult
+      ? manualImportSelection.keys
+      : defaultSelectedImportKeys;
 
   const importRows = importResult?.rows ?? [];
   const isSelectableImportRow = (status?: string): boolean =>
@@ -105,31 +120,27 @@ export function CatalogImportPanel({
     .map((row) => row.key as string);
 
   const toggleImportSelection = (key: string, checked: boolean): void => {
-    setSelectedImportKeys((prev) => {
-      const next = new Set(prev);
-      if (checked) {
-        next.add(key);
-      } else {
-        next.delete(key);
-      }
-      return next;
-    });
+    const next = new Set(selectedImportKeys);
+    if (checked) {
+      next.add(key);
+    } else {
+      next.delete(key);
+    }
+    setManualImportSelection({ result: importResult, keys: next });
     // A changed selection invalidates any in-flight apply confirmation (#9703): the operator
     // must re-confirm for the new Apply selected (N) count.
     onConfirmingChange(false);
   };
   const toggleSelectAllVisible = (checked: boolean): void => {
-    setSelectedImportKeys((prev) => {
-      const next = new Set(prev);
-      for (const key of visibleChangedKeys) {
-        if (checked) {
-          next.add(key);
-        } else {
-          next.delete(key);
-        }
+    const next = new Set(selectedImportKeys);
+    for (const key of visibleChangedKeys) {
+      if (checked) {
+        next.add(key);
+      } else {
+        next.delete(key);
       }
-      return next;
-    });
+    }
+    setManualImportSelection({ result: importResult, keys: next });
     onConfirmingChange(false);
   };
 

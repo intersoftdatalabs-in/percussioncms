@@ -3275,6 +3275,58 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.queryByTestId("config-import-error")).toBeNull();
   });
 
+  it("import preview never commits a diff table without the default-selected apply action (#9878)", async () => {
+    const propertiesText = "bindPort=8080\n";
+    mockedList.mockResolvedValue([PORT]);
+    mockedImportProperties.mockResolvedValue({
+      dryRun: true,
+      schemaVersion: "1",
+      applied: false,
+      changedCount: 1,
+      unchangedCount: 0,
+      invalidCount: 0,
+      skippedCount: 0,
+      appliedCount: 0,
+      restartRequiredKeys: ["bindPort"],
+      backupFileNames: [],
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "9992",
+          proposedValue: "8080",
+          status: "CHANGED",
+          restartRequired: true,
+        },
+      ],
+    });
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-import-button"));
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: propertiesText },
+    });
+
+    const frames: string[] = [];
+    const check = () => {
+      const table = document.querySelector('[data-testid="config-import-diff-table"]');
+      const apply = document.querySelector('[data-testid="config-import-apply-button"]');
+      if (table && !apply) {
+        frames.push("diff-table-without-apply");
+      }
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      fireEvent.click(screen.getByTestId("config-import-preview-button"));
+      await screen.findByTestId("config-import-apply-button");
+      check();
+    } finally {
+      observer.disconnect();
+    }
+    expect(frames).toEqual([]);
+  });
+
   it("import changed-only filter, select-all-visible, and partial apply send only selected keys (#9703)", async () => {
     const payloadJson = JSON.stringify({
       schemaVersion: "1",
