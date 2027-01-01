@@ -741,6 +741,9 @@ function usePrincipalSuggestions(args: {
       return undefined;
     }
     let cancelled = false;
+    // Clear stale results up front (codex r2): while the new lookup is
+    // in flight the previous type/fragment's names must not be pickable.
+    setSuggestions([]);
     setSuggestState("loading");
     setSuggestionsOpen(true);
     const timer = setTimeout(() => {
@@ -804,6 +807,7 @@ function PrincipalListEditor(props: {
     } else if (
       e.key === "Enter" &&
       suggestionsOpen &&
+      suggestState === "done" &&
       activeSuggestion >= 0 &&
       suggestions[activeSuggestion]
     ) {
@@ -900,6 +904,7 @@ function PrincipalListEditor(props: {
               <input
                 id={`folder-security-add-${draft.level}`}
                 type="text"
+                role="combobox"
                 value={draftName}
                 autoComplete="off"
                 aria-autocomplete="list"

@@ -703,6 +703,66 @@ describe("FolderSecurityPanel", () => {
     expect(input.value).toBe("EditorRole");
   });
 
+  it("add-principal: stale suggestions are not pickable while the next lookup is in flight (#9848)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+    const props = makeProps({ permission: permission(["Admin"], [], [], []) });
+    let call = 0;
+    const lookup = vi.fn().mockImplementation(() => {
+      call += 1;
+      // First lookup resolves; the second never settles in-test.
+      return call === 1
+        ? Promise.resolve(["EditorRole"])
+        : new Promise<string[]>(() => {});
+    });
+    render(
+      <FolderSecurityPanel
+        folderId={props.id}
+        currentUserIdentities={["Admin"]}
+        initial={props}
+        lookupPrincipals={lookup}
+      />,
+    );
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-readPrincipals-add"),
+    );
+    const input = screen.getByTestId(
+      "folder-security-list-readPrincipals-input",
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Ed" } });
+    await screen.findByTestId(
+      "folder-security-list-readPrincipals-suggestion-EditorRole",
+      undefined,
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    // Edit the fragment: the in-flight lookup must clear the stale pick.
+    fireEvent.change(input, { target: { value: "Edi" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("Edi");
+    expect(
+      screen.queryByTestId(
+        "folder-security-list-readPrincipals-suggestion-EditorRole",
+      ),
+    ).toBeNull();
+  });
+
+  it("passes the zero serious/critical axe-core gate with the add-principal editor open (#9848)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+    const props = makeProps({
+      permission: permission(["Admin"], ["Editor1"], [], []),
+    });
+    const { container } = render(
+      <FolderSecurityPanel
+        folderId={props.id}
+        currentUserIdentities={["Admin"]}
+        initial={props}
+        lookupPrincipals={async () => ["EditorRole"]}
+      />,
+    );
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-writePrincipals-add"),
+    );
+    await renderA11yGate(container);
+  });
+
   it("add-principal: empty directory result shows the no-matches state (#9848)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
     const props = makeProps({ permission: permission(["Admin"], [], [], []) });
     render(
