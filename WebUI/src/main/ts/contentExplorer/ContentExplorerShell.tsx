@@ -421,6 +421,15 @@ import {
 } from "./styles";
 import { viewKey, viewLabel } from "./viewCatalog";
 import {
+  EXPLORER_URL_SEARCH_DEBOUNCE_MS,
+  isSearchOnlyExplorerUrlChange,
+  serializeExplorerUrlState,
+  type ExplorerPanelId,
+  type ExplorerUrlState,
+  type ExplorerUrlSync,
+  type ExplorerUrlSyncMode,
+} from "./explorerUrlState";
+import {
   normalizeResultPageSize,
   normalizeResultSortColumn,
   normalizeResultSortDirection,
@@ -505,6 +514,13 @@ export function bulkConfirmLiveProps(outcome: BulkConfirmOutcome): {
 export interface ContentExplorerShellProps {
   /** Folder path to display on mount; defaults to product root. */
   initialPath?: string;
+  /**
+   * Optional router URL sync (#9849, parent #4530). When present the shell
+   * seeds folder / view / search / open panels from the location and writes
+   * navigation changes back (push for navigation, replace for typing).
+   * Omitted for standalone renders and tests — state stays local.
+   */
+  urlSync?: ExplorerUrlSync;
   /** Override open behavior (default navigates to the editor). */
   onOpenItem?: (item: PSPathItem) => void;
   /** Override create-folder / rename / move / copy / delete handlers. */
@@ -847,6 +863,7 @@ export function ContentExplorerShell(
 
 function ContentExplorerShellInner({
   initialPath = "/",
+  urlSync,
   onOpenItem = openInEditor,
   actionHandlers,
   onFolderActivated,
@@ -877,6 +894,13 @@ function ContentExplorerShellInner({
   openWindow,
   bootstrap,
 }: ContentExplorerShellProps & { bootstrap: SpaBootstrap }): React.ReactElement {
+  /**
+   * URL deep-link seed (#9849, parent #4530). Only used for the initial
+   * state values below; later location changes flow through the sync effects.
+   */
+  const initialUrlState = urlSync?.state;
+  const hasInitialPanel = (panel: ExplorerPanelId): boolean =>
+    initialUrlState?.panels.includes(panel) ?? false;
   const currentUserIdentities = useMemo(() => {
     if (currentUserIdentitiesProp) {
       return [...currentUserIdentitiesProp];
@@ -919,8 +943,12 @@ function ContentExplorerShellInner({
     () => favoriteRowsFromItems(favoriteItems),
     [favoriteItems],
   );
-  const [showFavorites, setShowFavorites] = useState(false);
-  const [showRecent, setShowRecent] = useState(false);
+  const [showFavorites, setShowFavorites] = useState(() =>
+    hasInitialPanel("favorites"),
+  );
+  const [showRecent, setShowRecent] = useState(() =>
+    hasInitialPanel("recent"),
+  );
   const [recentNotice, setRecentNotice] = useState<string | null>(null);
   const [recentItems, setRecentItems] = useState<RecentEntry[]>(() =>
     loadRecentItems(browserRecentStorage(), recentUserName),
@@ -938,11 +966,13 @@ function ContentExplorerShellInner({
     setRecentItems((prev) => recordRecentItem(prev, recent));
   }, []);
 
-  // Seed from initialPath so deep-links and the security/properties panel
-  // resolve a folder without requiring an extra tree click (#2410).
+  // Seed from the URL deep link / initialPath so refresh, shared links, and
+  // the security/properties panel resolve a folder without a tree click
+  // (#2410, #9849).
+  const initialFolderPath = initialUrlState?.path ?? initialPath;
   const [selection, setSelection] = useState<Selection>(() =>
-    initialPath
-      ? { folderPath: initialPath, item: null }
+    initialFolderPath
+      ? { folderPath: initialFolderPath, item: null }
       : EMPTY_SELECTION,
   );
   /**
@@ -954,6 +984,30 @@ function ContentExplorerShellInner({
   const [error, setError] = useState<string | null>(null);
   const [viewRun, setViewRun] = useState<ViewRunStatus | null>(null);
   const [selectedViewKey, setSelectedViewKey] = useState<string | null>(null);
+  /**
+   * URL deep-link view restore (#9849): the {@code ?view=} key waiting for
+   * the Views catalog before it can resolve to a {@link ViewDef} and run.
+   */
+  const [pendingUrlView, setPendingUrlView] = useState<string | null>(
+    () => initialUrlState?.view ?? null,
+  );
+  /** Last Views catalog delivered by {@link ViewsCatalogTree}. */
+  const [viewCatalog, setViewCatalog] = useState<ViewDef[] | null>(null);
+  /** Search panel query mirrored to {@code ?search=} (#9849). */
+  const [urlSearchQuery, setUrlSearchQuery] = useState<string>(
+    () => initialUrlState?.search ?? "",
+  );
+  /**
+   * Remote seed for {@link SearchPanel}'s {@code initialQuery}. Only changes
+   * on external URL navigation (deep link / Back / Forward); typing updates
+   * {@link urlSearchQuery} without feeding back into the panel, so edits
+   * never re-execute the search.
+   */
+  const [searchPanelSeed, setSearchPanelSeed] = useState<string>(
+    () => initialUrlState?.search ?? "",
+  );
+  /** Remount token forcing SearchPanel to re-seed after a URL restore. */
+  const [searchPanelEpoch, setSearchPanelEpoch] = useState(0);
   // View result sort / page-size controls (#9713, parent #4530). Blank
   // sort column keeps the natural execute order and omits sort params.
   const [viewSortColumn, setViewSortColumn] = useState<string>("");
@@ -967,7 +1021,9 @@ function ContentExplorerShellInner({
     startIndex: number;
     results: ViewExecuteResult;
   } | null>(null);
-  const [showSearch, setShowSearch] = useState(false);
+  const [showSearch, setShowSearch] = useState(() =>
+    hasInitialPanel("search"),
+  );
   /**
    * Shell keyboard shortcut plumbing (#9714, parent #4530): the reduced
    * actions bar owns rename/delete dialogs, so the shell dispatches F2 /
@@ -978,11 +1034,19 @@ function ContentExplorerShellInner({
   const reducedActionsRef = useRef<ReducedActionsHandle | null>(null);
   const [focusSearchRequest, setFocusSearchRequest] = useState(0);
   const consumedFocusSearchRequest = useRef(0);
-  const [showSecurity, setShowSecurity] = useState(false);
-  const [showItemProperties, setShowItemProperties] = useState(false);
+  const [showSecurity, setShowSecurity] = useState(() =>
+    hasInitialPanel("security"),
+  );
+  const [showItemProperties, setShowItemProperties] = useState(() =>
+    hasInitialPanel("properties"),
+  );
   const [itemPropertiesReadOnly, setItemPropertiesReadOnly] = useState(false);
-  const [showClipboard, setShowClipboard] = useState(false);
-  const [showTranslations, setShowTranslations] = useState(false);
+  const [showClipboard, setShowClipboard] = useState(() =>
+    hasInitialPanel("clipboard"),
+  );
+  const [showTranslations, setShowTranslations] = useState(() =>
+    hasInitialPanel("translations"),
+  );
   const [variantPrompt, setVariantPrompt] = useState<{
     contentId: number;
     locale: string;
@@ -1213,9 +1277,15 @@ function ContentExplorerShellInner({
     setShowSubfolderCopy(false);
   }, []);
   const subfolderCopyPanelRef = useRef<HTMLElement | null>(null);
-  const [showRelationships, setShowRelationships] = useState(false);
-  const [showDependencies, setShowDependencies] = useState(false);
-  const [showRevisions, setShowRevisions] = useState(false);
+  const [showRelationships, setShowRelationships] = useState(() =>
+    hasInitialPanel("relationships"),
+  );
+  const [showDependencies, setShowDependencies] = useState(() =>
+    hasInitialPanel("dependencies"),
+  );
+  const [showRevisions, setShowRevisions] = useState(() =>
+    hasInitialPanel("revisions"),
+  );
   const [revisionsTab, setRevisionsTab] =
     useState<RevisionsPanelTab>("revisions");
   const [displayFormats, setDisplayFormats] = useState<DisplayFormat[]>([]);
@@ -1327,7 +1397,9 @@ function ContentExplorerShellInner({
   const [publishingHistoryItem, setPublishingHistoryItem] =
     useState<PSPathItem | null>(null);
   /** Native lifecycle panel selection (#8116, parent #4530). */
-  const [showLifecycleAnalysis, setShowLifecycleAnalysis] = useState(false);
+  const [showLifecycleAnalysis, setShowLifecycleAnalysis] = useState(() =>
+    hasInitialPanel("lifecycle"),
+  );
   /**
    * Monotonic generation for context-menu loads. Rapid right-clicks on
    * different rows race two async IIFEs; only the latest generation may
@@ -2138,6 +2210,7 @@ function ContentExplorerShellInner({
       setContextMenu(null);
       setViewRun(null);
       setSelectedViewKey(null);
+      setPendingUrlView(null);
       setShowSubfolderCopy(false);
       if (folder) onFolderActivated?.(path, folder);
     },
@@ -2155,6 +2228,7 @@ function ContentExplorerShellInner({
       setContextMenu(null);
       setViewRun(null);
       setSelectedViewKey(null);
+      setPendingUrlView(null);
       setShowSubfolderCopy(false);
       onFolderActivated?.(path, folder);
     },
@@ -2174,6 +2248,7 @@ function ContentExplorerShellInner({
     setContextMenu(null);
     setViewRun(null);
     setSelectedViewKey(null);
+    setPendingUrlView(null);
     setShowSubfolderCopy(false);
   }, []);
 
@@ -3508,6 +3583,219 @@ function ContentExplorerShellInner({
     },
     [executeView, viewSortColumn, viewSortOrder, viewPageSize],
   );
+
+  // ── URL deep-linking & browser history sync (#9849, parent #4530) ──────
+
+  /** Draft-query observer for the Search panel: mirrors typing into ?search=. */
+  const handleSearchQueryChange = useCallback((query: string) => {
+    setUrlSearchQuery(query);
+  }, []);
+
+  /**
+   * Panels that participate in {@code ?panel=}, in canonical order. Ephemeral
+   * dialogs and wizards stay out of the URL.
+   */
+  const urlPanels = useMemo<ExplorerPanelId[]>(() => {
+    const out: ExplorerPanelId[] = [];
+    if (showSearch) out.push("search");
+    if (showClipboard) out.push("clipboard");
+    if (showFavorites) out.push("favorites");
+    if (showRecent) out.push("recent");
+    if (showSecurity) out.push("security");
+    if (showItemProperties) out.push("properties");
+    if (showTranslations) out.push("translations");
+    if (showRelationships) out.push("relationships");
+    if (showDependencies) out.push("dependencies");
+    if (showRevisions) out.push("revisions");
+    if (showLifecycleAnalysis) out.push("lifecycle");
+    return out;
+  }, [
+    showSearch,
+    showClipboard,
+    showFavorites,
+    showRecent,
+    showSecurity,
+    showItemProperties,
+    showTranslations,
+    showRelationships,
+    showDependencies,
+    showRevisions,
+    showLifecycleAnalysis,
+  ]);
+
+  /** Explorer state the shell currently represents, serialized to the URL. */
+  const derivedUrlState = useMemo<ExplorerUrlState>(
+    () => ({
+      path: selection.folderPath ?? undefined,
+      view: (pendingUrlView ?? selectedViewKey) ?? undefined,
+      search: urlSearchQuery,
+      panels: urlPanels,
+    }),
+    [
+      selection.folderPath,
+      pendingUrlView,
+      selectedViewKey,
+      urlSearchQuery,
+      urlPanels,
+    ],
+  );
+  const derivedUrlKey = useMemo(
+    () => serializeExplorerUrlState(derivedUrlState),
+    [derivedUrlState],
+  );
+  const incomingUrlKey = useMemo(
+    () => (urlSync ? serializeExplorerUrlState(urlSync.state) : ""),
+    [urlSync],
+  );
+  const urlSyncRef = useRef(urlSync);
+  urlSyncRef.current = urlSync;
+  /** Canonical URL key the shell and location last agreed on. */
+  const lastSyncedUrlKeyRef = useRef<string>(incomingUrlKey);
+  /** Previous derived key, to detect search-only edits for replace writes. */
+  const prevDerivedUrlKeyRef = useRef<string>(derivedUrlKey);
+  /** In-flight write: guards against lag renders before the router catches up. */
+  const pendingWriteRef = useRef<{ from: string; to: string } | null>(null);
+  /** Next write replaces history even when not search-only (URL normalization). */
+  const forceReplaceUrlRef = useRef(false);
+
+  const writeUrlState = useCallback(
+    (next: ExplorerUrlState, nextKey: string, mode: ExplorerUrlSyncMode) => {
+      const from = lastSyncedUrlKeyRef.current;
+      pendingWriteRef.current = { from, to: nextKey };
+      lastSyncedUrlKeyRef.current = nextKey;
+      urlSyncRef.current?.onChange(next, mode);
+    },
+    [],
+  );
+
+  /**
+   * Resolve a {@code ?view=} deep link once the Views catalog lands: find the
+   * catalog definition (label) and run it. An unknown key clears the pending
+   * request and replaces the URL so folder browse stays usable; an
+   * inaccessible view surfaces the existing results error panel.
+   */
+  useEffect(() => {
+    if (!pendingUrlView || viewCatalog == null) return;
+    const def = viewCatalog.find((v) => viewKey(v) === pendingUrlView);
+    setPendingUrlView(null);
+    if (def) {
+      void runSelectedView(def);
+    } else {
+      setSelectedViewKey(null);
+      setViewRun(null);
+      forceReplaceUrlRef.current = true;
+    }
+  }, [pendingUrlView, viewCatalog, runSelectedView]);
+
+  // A closed search panel carries no query: drop both the ?search= parameter
+  // and the remount seed so reopening starts clean.
+  useEffect(() => {
+    if (showSearch) return;
+    setUrlSearchQuery((q) => (q === "" ? q : ""));
+    setSearchPanelSeed((s) => (s === "" ? s : ""));
+  }, [showSearch]);
+
+  // Shell state → URL. Skipped while an external (Back/Forward) location
+  // change is waiting to be applied, and while our own last write is still
+  // settling in the router. Search-only edits debounce + replace so typing
+  // never spams history; every other change pushes one entry.
+  useEffect(() => {
+    if (!urlSync) return;
+    const lastSynced = lastSyncedUrlKeyRef.current;
+    if (incomingUrlKey !== lastSynced) return;
+    if (derivedUrlKey === lastSynced) {
+      prevDerivedUrlKeyRef.current = derivedUrlKey;
+      return;
+    }
+    const searchOnly = isSearchOnlyExplorerUrlChange(
+      prevDerivedUrlKeyRef.current,
+      derivedUrlKey,
+    );
+    const forceReplace = forceReplaceUrlRef.current;
+    forceReplaceUrlRef.current = false;
+    prevDerivedUrlKeyRef.current = derivedUrlKey;
+    if (searchOnly && !forceReplace) {
+      const timer = setTimeout(() => {
+        writeUrlState(derivedUrlState, derivedUrlKey, "replace");
+      }, EXPLORER_URL_SEARCH_DEBOUNCE_MS);
+      return () => clearTimeout(timer);
+    }
+    writeUrlState(
+      derivedUrlState,
+      derivedUrlKey,
+      forceReplace ? "replace" : "push",
+    );
+    return undefined;
+  }, [
+    urlSync,
+    incomingUrlKey,
+    derivedUrlKey,
+    derivedUrlState,
+    writeUrlState,
+  ]);
+
+  // URL → shell state for browser Back / Forward (and any external location
+  // change). Our own writes already equal {@code lastSyncedUrlKeyRef} and are
+  // skipped, so no state ping-pong.
+  useEffect(() => {
+    if (!urlSync) return;
+    const pending = pendingWriteRef.current;
+    if (pending) {
+      if (incomingUrlKey === pending.to) {
+        pendingWriteRef.current = null;
+        return;
+      }
+      if (incomingUrlKey === pending.from) {
+        // Router has not delivered our write yet — wait instead of reverting.
+        return;
+      }
+      pendingWriteRef.current = null;
+    }
+    if (incomingUrlKey === lastSyncedUrlKeyRef.current) return;
+    lastSyncedUrlKeyRef.current = incomingUrlKey;
+    const incoming = urlSync.state;
+    const targetPath = incoming.path ?? "/";
+    if (targetPath !== selection.folderPath) {
+      setSelection({ folderPath: targetPath, item: null });
+      setMultiSelectedIds(new Set<string>());
+      setMultiSelectedItems(new Map<string, PSPathItem>());
+      setContextMenu(null);
+      setShowSubfolderCopy(false);
+    }
+    const nextView = incoming.view ?? null;
+    if (nextView !== (pendingUrlView ?? selectedViewKey)) {
+      setPendingUrlView(nextView);
+      if (nextView == null) {
+        setSelectedViewKey(null);
+        setViewRun(null);
+      }
+    }
+    const nextSearch = incoming.search ?? "";
+    if (nextSearch !== urlSearchQuery) {
+      setUrlSearchQuery(nextSearch);
+      setSearchPanelSeed(nextSearch);
+      setSearchPanelEpoch((n) => n + 1);
+    }
+    const panels = new Set<ExplorerPanelId>(incoming.panels);
+    setShowSearch(panels.has("search"));
+    setShowClipboard(panels.has("clipboard"));
+    setShowFavorites(panels.has("favorites"));
+    setShowRecent(panels.has("recent"));
+    setShowSecurity(panels.has("security"));
+    setShowItemProperties(panels.has("properties"));
+    setShowTranslations(panels.has("translations"));
+    setShowRelationships(panels.has("relationships"));
+    setShowDependencies(panels.has("dependencies"));
+    setShowRevisions(panels.has("revisions"));
+    setShowLifecycleAnalysis(panels.has("lifecycle"));
+  }, [
+    urlSync,
+    incomingUrlKey,
+    selection.folderPath,
+    pendingUrlView,
+    selectedViewKey,
+    urlSearchQuery,
+  ]);
 
   const handleRetryView = useCallback(() => {
     if (viewRun == null || !selectedViewKey) return;
@@ -5895,7 +6183,12 @@ function ContentExplorerShellInner({
         <ViewsCatalogTree
           listViews={listViews}
           selectedViewKey={selectedViewKey}
+          onCatalogLoaded={setViewCatalog}
           onSelectView={(view) => {
+            // Explicit view selection supersedes a pending deep-link restore.
+            if (pendingUrlView) {
+              setPendingUrlView(null);
+            }
             void runSelectedView(view);
           }}
         />
@@ -5980,6 +6273,9 @@ function ContentExplorerShellInner({
           aria-label={message(EXPLORER_MSG.SEARCH_PANEL_REGION)}
         >
           <SearchPanel
+            key={`explorer-search-${searchPanelEpoch}`}
+            initialQuery={searchPanelSeed}
+            onQueryChange={handleSearchQueryChange}
             searchShortcutHint={message(EXPLORER_MSG.SHORTCUT_FOCUS_SEARCH_HINT)}
             onOpenInViews={(view) => {
               // Custom URL views run on the Views panel (#9668): leave the

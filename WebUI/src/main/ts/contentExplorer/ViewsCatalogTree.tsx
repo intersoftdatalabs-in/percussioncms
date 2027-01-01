@@ -76,6 +76,11 @@ export interface ViewsCatalogTreeProps {
   onSelectView?: (view: ViewDef) => void;
   /** Fires when a category group row is activated (expand only in host). */
   onSelectGroup?: (category: ViewParentCategory) => void;
+  /**
+   * Fires with the loaded catalog (#9849, parent #4530) so the host can
+   * resolve a {@code ?view=} deep link to its {@link ViewDef} (label + run).
+   */
+  onCatalogLoaded?: (views: ViewDef[]) => void;
 }
 
 /**
@@ -157,6 +162,7 @@ export function ViewsCatalogTree({
   selectedViewKey = null,
   onSelectView,
   onSelectGroup,
+  onCatalogLoaded,
 }: ViewsCatalogTreeProps): React.ReactElement {
   const [state, setState] = useState<CatalogState>({ kind: "loading" });
   const [epoch, setEpoch] = useState(0);
@@ -165,6 +171,10 @@ export function ViewsCatalogTree({
     () => ({ 1: true, 2: false, 3: false, 4: false }),
   );
   const catalogRef = useRef<HTMLDivElement | null>(null);
+  // Keep the catalog callback in a ref: an inline prop must never re-trigger
+  // the catalog load effect (infinite fetch loop).
+  const onCatalogLoadedRef = useRef(onCatalogLoaded);
+  onCatalogLoadedRef.current = onCatalogLoaded;
 
   /**
    * Roving-tabindex anchor (#7043): the key of the last-interacted row.
@@ -192,7 +202,9 @@ export function ViewsCatalogTree({
     listViews()
       .then((views) => {
         if (cancelled) return;
-        setState({ kind: "ready", views: Array.isArray(views) ? views : [] });
+        const ready = Array.isArray(views) ? views : [];
+        setState({ kind: "ready", views: ready });
+        onCatalogLoadedRef.current?.(ready);
       })
       .catch((err: unknown) => {
         if (cancelled) return;

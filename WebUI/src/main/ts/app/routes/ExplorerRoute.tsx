@@ -15,9 +15,8 @@
  * limitations under the License.
  */
 
-import React, { lazy, useMemo } from "react";
-import { useLocation } from "react-router";
-import { normalizeExplorerPath } from "../deepLinks/allowlists";
+import React, { lazy, useCallback, useMemo } from "react";
+import { useLocation, useNavigate } from "react-router";
 import {
   BootstrapProvider,
   useSpaBootstrapOptional,
@@ -26,24 +25,59 @@ import { loadSpaBootstrap } from "../bootstrap/loadBootstrap";
 import { loadComponent } from "../../registry";
 import { LazyRouteFrame } from "./RouteErrorBoundary";
 import styles from "./ExplorerRoute.module.css";
+import {
+  parseExplorerUrlState,
+  serializeExplorerUrlState,
+  type ExplorerUrlState,
+  type ExplorerUrlSync,
+  type ExplorerUrlSyncMode,
+} from "../../contentExplorer/explorerUrlState";
 
 const ContentExplorerShellLazy = lazy(() =>
   loadComponent("ContentExplorerShell").then((C) => ({ default: C })),
 );
 
 /**
- * SPA Content Explorer route (PR-6).
- * Deep-link path comes from client search ({@code /explorer?path=/Sites/...} under
- * basename) seeded from server {@code spa.jsp?entry=explorer&path=…} or path refresh.
+ * SPA Content Explorer route (PR-6 + #9849 URL deep-linking).
+ * Deep-link state lives in the client search ({@code /explorer?path=/Sites/...
+ * &view=…&search=…&panel=…} under basename), seeded from the server
+ * {@code spa.jsp?entry=explorer&…} handoff or a path refresh. The route owns
+ * the router sync: it parses the current location into an
+ * {@link ExplorerUrlState}, hands it to the shell, and writes shell changes
+ * back with {@code push} (navigation) or {@code replace} (typing) so Back /
+ * Forward walk Explorer states without full reloads or history spam.
  */
 export function ExplorerRoute(): React.ReactElement {
   const location = useLocation();
+  const navigate = useNavigate();
   const fromContext = useSpaBootstrapOptional();
   const bootstrap = fromContext ?? loadSpaBootstrap();
-  const initialPath = useMemo(() => {
-    const params = new URLSearchParams(location.search);
-    return normalizeExplorerPath(params.get("path")) ?? "/";
-  }, [location.search]);
+  const urlState = useMemo(
+    () => parseExplorerUrlState(location.search),
+    [location.search],
+  );
+  const urlStateKey = useMemo(
+    () => serializeExplorerUrlState(urlState),
+    [urlState],
+  );
+  const initialPath = urlState.path ?? "/";
+  const handleUrlStateChange = useCallback(
+    (next: ExplorerUrlState, mode: ExplorerUrlSyncMode) => {
+      const query = serializeExplorerUrlState(next);
+      if (query === urlStateKey) {
+        return;
+      }
+      navigate(
+        { search: query ? `?${query}` : "" },
+        { replace: mode === "replace" },
+      );
+    },
+    [navigate, urlStateKey],
+  );
+  const urlSync = useMemo<ExplorerUrlSync>(
+    () => ({ state: urlState, onChange: handleUrlStateChange }),
+    [urlState, handleUrlStateChange],
+  );
 
   return (
     <BootstrapProvider value={bootstrap}>
@@ -59,7 +93,7 @@ export function ExplorerRoute(): React.ReactElement {
           </div>
         }
       >
-        <ContentExplorerShellLazy initialPath={initialPath} />
+        <ContentExplorerShellLazy initialPath={initialPath} urlSync={urlSync} />
       </LazyRouteFrame>
     </BootstrapProvider>
   );

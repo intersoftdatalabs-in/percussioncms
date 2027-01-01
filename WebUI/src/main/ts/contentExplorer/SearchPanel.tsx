@@ -100,6 +100,12 @@ export interface SearchPanelProps {
   searchShortcutHint?: string;
   /** Optional initial query (e.g. URL hash / deep-link). */
   initialQuery?: string;
+  /**
+   * Optional draft-query observer (#9849, parent #4530): the host mirrors
+   * the Search box text into the Explorer URL ({@code ?search=}). Fires on
+   * mount and on every draft change; never triggers a search execute.
+   */
+  onQueryChange?: (query: string) => void;
   /** Optional initial criteria (folder scope + sortColumn + maxResults). */
   initialCriteria?: PSSearchCriteria;
   /** Override for the free-text search transport (default: {@link searchExtended}). */
@@ -2025,6 +2031,7 @@ function SavedSearchCatalogSection(props: {
 export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
   const {
     initialQuery = "",
+    onQueryChange,
     initialCriteria = {},
     search = searchExtended,
     listSavedSearches = listExplorerSavedSearches,
@@ -2051,6 +2058,14 @@ export function SearchPanel(props: SearchPanelProps): React.JSX.Element {
     query: initialQuery,
   });
   const [draft, setDraft] = useState(initialQuery);
+  /**
+   * Mirror the draft query to the host (#9849, parent #4530) so the Explorer
+   * URL carries {@code ?search=}. The host stores it without feeding it back
+   * as {@code initialQuery}, so typing never re-executes the search.
+   */
+  useEffect(() => {
+    onQueryChange?.(draft);
+  }, [draft, onQueryChange]);
   const [selectedSaved, setSelectedSaved] = useState("");
   const [lastRun, setLastRun] = useState<LastRun | null>(null);
   /**

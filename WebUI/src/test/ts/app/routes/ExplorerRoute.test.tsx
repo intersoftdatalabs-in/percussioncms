@@ -15,9 +15,9 @@
  * limitations under the License.
  */
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExplorerRoute } from "../../../../main/ts/app/routes/ExplorerRoute";
 
@@ -28,15 +28,50 @@ vi.mock("../../../../main/ts/registry", () => ({
     }
     return function StubExplorer({
       initialPath,
+      urlSync,
     }: {
       initialPath?: string;
+      urlSync?: {
+        state: unknown;
+        onChange: (state: unknown, mode: "push" | "replace") => void;
+      };
     }): React.ReactElement {
       return (
-        <div data-testid="content-explorer-shell">stub:{initialPath}</div>
+        <div data-testid="content-explorer-shell" data-url-state={JSON.stringify(urlSync?.state ?? null)}>stub:{initialPath}<button data-testid="stub-push" onClick={() => urlSync?.onChange({ path: "/Sites/Demo", panels: ["recent"] }, "push")} /><button data-testid="stub-replace" onClick={() => urlSync?.onChange({ path: "/Sites/Demo", search: "home", panels: ["recent"] }, "replace")} /></div>
       );
     };
   },
 }));
+
+function RouterProbe(): React.ReactElement {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <div>
+      <span data-testid="probe-search">{location.search}</span>
+      <button data-testid="probe-back" onClick={() => navigate(-1)} />
+      <button data-testid="probe-forward" onClick={() => navigate(1)} />
+    </div>
+  );
+}
+
+function renderRoute(initialEntry: string) {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route
+          path="/explorer"
+          element={
+            <>
+              <ExplorerRoute />
+              <RouterProbe />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
 
 describe("ExplorerRoute (#3331 / #3332)", () => {
   afterEach(() => {
@@ -73,5 +108,99 @@ describe("ExplorerRoute (#3331 / #3332)", () => {
         "stub:/Folders",
       );
     });
+  });
+
+  it("parses the deep-link URL state and passes it to the shell (#9849)", async () => {
+    renderRoute(
+      "/explorer?path=%2FSites%2FDemo&view=View_All&search=home&panel=recent,search",
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("content-explorer-shell")).toBeTruthy();
+    });
+    expect(screen.getByTestId("content-explorer-shell").textContent).toContain(
+      "stub:/Sites/Demo",
+    );
+    expect(
+      JSON.parse(
+        screen.getByTestId("content-explorer-shell").getAttribute("data-url-state") ??
+          "null",
+      ),
+    ).toEqual({
+      path: "/Sites/Demo",
+      view: "View_All",
+      search: "home",
+      panels: ["search", "recent"],
+    });
+  });
+
+  it("pushes navigation changes and replaces search-typing changes (#9849)", async () => {
+    renderRoute("/explorer?path=/Sites");
+    await waitFor(() => {
+      expect(screen.getByTestId("content-explorer-shell")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("stub-push"));
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-search").textContent).toBe(
+        "?path=%2FSites%2FDemo&panel=recent",
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("stub-replace"));
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-search").textContent).toBe(
+        "?path=%2FSites%2FDemo&search=home&panel=search%2Crecent",
+      );
+    });
+    expect(
+      JSON.parse(
+        screen.getByTestId("content-explorer-shell").getAttribute("data-url-state") ??
+          "null",
+      ),
+    ).toEqual({
+      path: "/Sites/Demo",
+      search: "home",
+      panels: ["search", "recent"],
+    });
+
+    // Back pops to the initial entry: the replace above did not add a new
+    // history entry between the push and the typing edit.
+    fireEvent.click(screen.getByTestId("probe-back"));
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-search").textContent).toBe(
+        "?path=/Sites",
+      );
+    });
+    expect(
+      JSON.parse(
+        screen.getByTestId("content-explorer-shell").getAttribute("data-url-state") ??
+          "null",
+      ),
+    ).toEqual({ path: "/Sites", panels: [] });
+
+    // Forward returns to the replaced state.
+    fireEvent.click(screen.getByTestId("probe-forward"));
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-search").textContent).toBe(
+        "?path=%2FSites%2FDemo&search=home&panel=search%2Crecent",
+      );
+    });
+  });
+
+  it("does not navigate when the change serializes to the current search (#9849)", async () => {
+    renderRoute("/explorer?path=%2FSites%2FDemo&panel=recent");
+    await waitFor(() => {
+      expect(screen.getByTestId("content-explorer-shell")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("stub-push"));
+    // Same serialized state — the route stays on the single history entry.
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-search").textContent).toBe(
+        "?path=%2FSites%2FDemo&panel=recent",
+      );
+    });
+    expect(screen.getByTestId("content-explorer-shell").textContent).toContain(
+      "stub:/Sites/Demo",
+    );
   });
 });
