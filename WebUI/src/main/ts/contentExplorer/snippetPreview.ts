@@ -49,6 +49,12 @@ export interface SnippetPreviewDeps {
     target?: string,
     features?: string,
   ) => Window | null;
+  /**
+   * Embedded preview sink (#9804). When supplied, the resolved assembler
+   * preview URL is handed to the host's quick-preview drawer instead of a
+   * popup window.
+   */
+  openPreview?: (url: string, name?: string) => void;
 }
 
 function positiveInt(raw: unknown): number | null {
@@ -112,5 +118,9 @@ export async function openSnippetPreview(
     : withCmsContextPrefix(
         previewUrl.startsWith("/") ? previewUrl : `/${previewUrl}`,
       );
+  if (deps.openPreview) {
+    deps.openPreview(href, snippetPreviewWindowName(contentId));
+    return;
+  }
   openWindow(href, snippetPreviewWindowName(contentId));
 }

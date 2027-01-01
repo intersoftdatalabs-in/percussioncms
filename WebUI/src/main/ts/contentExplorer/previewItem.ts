@@ -146,8 +146,13 @@ function typeToken(item: PSPathItem): string {
 const ASSET_PREVIEW_TYPE_KEYS = new Set([
   "asset",
   "percasset",
+  "percimageasset",
+  "percfileasset",
+  "percrawhtmlasset",
+  "percsimpletextasset",
   "rffimage",
   "rfffile",
+  "rffnavimage",
 ]);
 
 function firstFolderPath(item: PSPathItem): string {

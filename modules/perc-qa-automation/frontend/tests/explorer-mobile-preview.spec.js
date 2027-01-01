@@ -255,30 +255,42 @@ test.describe("Explorer mobile preview of the selected page (#5078 / #4530)", ()
         `[data-testid="${TEST_IDS.desktopPreview}"]`,
       );
       await expect(desktopButton).toBeEnabled();
-      const desktopPopupPromise = page.waitForEvent("popup", { timeout: 15_000 });
       await desktopButton.click();
-      const desktopPopup = await desktopPopupPromise;
-      await desktopPopup.waitForLoadState("domcontentloaded");
-      expect(isDesktopPreviewWindowUrl(desktopPopup.url())).toBe(true);
-      expect(desktopPopup.url()).not.toContain("percmobilepreview=true");
-      await desktopPopup.close();
+      const drawer = page.locator('[data-testid="explorer-preview-drawer"]');
+      await expect(drawer).toBeVisible({ timeout: 15_000 });
+      await expect(drawer).toHaveAttribute("data-viewport", "desktop");
+      const desktopFrame = page.locator(
+        '[data-testid="explorer-preview-frame"]',
+      );
+      const desktopSrc =
+        (await desktopFrame.getAttribute("src")) || "";
+      expect(isDesktopPreviewWindowUrl(desktopSrc)).toBe(true);
+      expect(desktopSrc).not.toContain("percmobilepreview=true");
+      await page.locator('[data-testid="explorer-preview-close"]').click();
+      await expect(drawer).toHaveCount(0);
 
       const mobileItem = await openMobileMenuItem(page);
-      const mobilePopupPromise = page.waitForEvent("popup", { timeout: 15_000 });
       await mobileItem.click();
-      const mobilePopup = await mobilePopupPromise;
-      await mobilePopup.waitForLoadState("domcontentloaded");
-      expect(isMobilePreviewWindowUrl(mobilePopup.url())).toBe(true);
-      expect(mobilePopup.url()).toContain(encodeURIComponent(before));
+      await expect(drawer).toBeVisible({ timeout: 15_000 });
+      await expect(drawer).toHaveAttribute("data-viewport", "mobile");
+      const mobileFrame = page.locator(
+        '[data-testid="explorer-preview-frame"]',
+      );
+      const mobileSrc = (await mobileFrame.getAttribute("src")) || "";
+      expect(isMobilePreviewWindowUrl(mobileSrc)).toBe(true);
+      expect(mobileSrc).toContain(encodeURIComponent(before));
       const status = page.locator(`[data-testid="${TEST_IDS.status}"]`);
       await expect(status).toHaveAttribute("data-kind", "opened");
       await expect(status).toHaveAttribute("data-reason", "");
       const recorded = await status.getAttribute("data-preview-url");
       expect(isMobilePreviewWindowUrl(recorded)).toBe(true);
       await expect(status).toContainText("Mobile preview opened");
-      await mobilePopup.close();
+      await page.locator('[data-testid="explorer-preview-close"]').click();
+      await expect(drawer).toHaveCount(0);
       await expect(shell).toHaveAttribute("data-selected-item-id", before);
-      await expectNoSeriousA11yViolations(page, `[data-testid="${TEST_IDS.shell}"]`);
+      await expectNoSeriousA11yViolations(page, {
+        scope: `[data-testid="${TEST_IDS.shell}"]`,
+      });
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
     },
   );

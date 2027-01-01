@@ -104,7 +104,11 @@ export type ReducedActionKey =
 
 export interface ReducedActionHandlers {
   onOpen: (item: PSPathItem) => void | Promise<void>;
-  onPreview: (item: PSPathItem) => void | Promise<void>;
+  onPreview: (
+    item: PSPathItem,
+    /** Triggering control for drawer focus restoration (#9804). */
+    opener?: HTMLElement | null,
+  ) => void | Promise<void>;
   onCreateFolder: (parent: PSPathItem, name: string) => Promise<void>;
   /**
    * Create one page in the selected folder (name + page content type).
@@ -307,10 +311,18 @@ export const ReducedActions = React.forwardRef<
     void runItemAction("open", () => handlers.onOpen(item));
   }, [handlers, item, runItemAction]);
 
-  const handlePreview = useCallback(() => {
-    if (!item) return;
-    void runItemAction("preview", () => handlers.onPreview(item));
-  }, [handlers, item, runItemAction]);
+  const handlePreview = useCallback(
+    (event?: React.MouseEvent<HTMLButtonElement>) => {
+      if (!item) return;
+      const opener =
+        event?.currentTarget ??
+        (typeof document !== "undefined" ? document.activeElement : null);
+      void runItemAction("preview", () =>
+        handlers.onPreview(item, opener as HTMLElement | null),
+      );
+    },
+    [handlers, item, runItemAction],
+  );
 
   /** Shared create-folder validation for the host prompt and in-app dialog. */
   const submitCreateFolderName = useCallback(

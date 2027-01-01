@@ -124,15 +124,26 @@ function defaultOpenWindow(url: string, target?: string): Window | null {
 }
 
 /**
- * Open mobile preview for the selection. Does not change the item.
- * A null window (popup blocked) or a thrown opener is {@code blocked},
- * not {@code opened}.
+ * Outcome of resolving the mobile preview target without opening a window
+ * (#9804). {@code ready} carries the context-prefixed URL for an embedded
+ * preview; the other statuses mirror {@link MobilePreviewResult} failures.
  */
-export function openMobilePreview(input: {
+export type MobilePreviewResolution =
+  | { status: "ready"; url: string }
+  | { status: "none" }
+  | { status: "folder"; name: string }
+  | { status: "not-page"; name: string }
+  | { status: "no-target"; name: string };
+
+/**
+ * Resolve the mobile preview URL for the selection without opening a window
+ * (#9804). The embedded quick-preview drawer uses this to open in mobile
+ * viewport; {@link openMobilePreview} keeps the popup fallback.
+ */
+export function resolveMobilePreviewTarget(input: {
   item: PSPathItem | null | undefined;
   servicesRoot?: string;
-  openWindow?: (url: string, target?: string) => Window | null;
-}): MobilePreviewResult {
+}): MobilePreviewResolution {
   const item = input.item ?? null;
   if (item == null) {
     return { status: "none" };
@@ -150,7 +161,28 @@ export function openMobilePreview(input: {
   if (!logical) {
     return { status: "no-target", name: displayName(item) };
   }
-  const url = withCmsContextPrefix(logical);
+  return { status: "ready", url: withCmsContextPrefix(logical) };
+}
+
+/**
+ * Open mobile preview for the selection. Does not change the item.
+ * A null window (popup blocked) or a thrown opener is {@code blocked},
+ * not {@code opened}.
+ */
+export function openMobilePreview(input: {
+  item: PSPathItem | null | undefined;
+  servicesRoot?: string;
+  openWindow?: (url: string, target?: string) => Window | null;
+}): MobilePreviewResult {
+  const resolved = resolveMobilePreviewTarget({
+    item: input.item,
+    servicesRoot: input.servicesRoot,
+  });
+  if (resolved.status !== "ready") {
+    return resolved;
+  }
+  const item = input.item as PSPathItem;
+  const url = resolved.url;
   const open = input.openWindow ?? defaultOpenWindow;
   const target = windowNameForId(String(item.id ?? item.path ?? "page"));
   let opened: Window | null;

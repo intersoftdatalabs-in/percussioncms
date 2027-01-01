@@ -58,6 +58,21 @@ describe("snippetPreview", () => {
     );
   });
 
+  it("hands the assembled URL to an embedded preview sink instead of a popup (#9804)", async () => {
+    const fetchPreview = vi.fn().mockResolvedValue(LOCATION);
+    const openWindow = vi.fn();
+    const openPreview = vi.fn();
+    await openSnippetPreview(
+      { contentId: 55, templateId: 4 },
+      { fetchPreview, openWindow, openPreview },
+    );
+    expect(openPreview).toHaveBeenCalledWith(
+      expect.stringContaining("/assembler/render"),
+      "percSnippetPreview_55",
+    );
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
   it("throws without a positive content id or template id", async () => {
     const fetchPreview = vi.fn();
     const openWindow = vi.fn();

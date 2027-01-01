@@ -41384,5 +41384,75 @@ Osparade ändringar av '{1}' kan gå förlorade.</seg></tuv></tu>
     <tuv xml:lang="de"><seg>Region „{0}“ wurde nicht gefunden.</seg></tuv><tuv xml:lang="it"><seg>La regione '{0}' non è stata trovata.</seg></tuv><tuv xml:lang="es"><seg>No se encontró la región '{0}'.</seg></tuv><tuv xml:lang="fr"><seg>La région « {0} » est introuvable.</seg></tuv><tuv xml:lang="he"><seg>האזור '{0}' לא נמצא.</seg></tuv><tuv xml:lang="hi"><seg>क्षेत्र '{0}' नहीं मिला.</seg></tuv><tuv xml:lang="ar"><seg>لم يتم العثور على المنطقة '{0}'.</seg></tuv><tuv xml:lang="bn"><seg>অঞ্চল '{0}' পাওয়া যায়নি।</seg></tuv><tuv xml:lang="ja-jp"><seg>リージョン '{0}' が見つかりませんでした。</seg></tuv><tuv xml:lang="nb"><seg>Region '{0}' ble ikke funnet.</seg></tuv><tuv xml:lang="nl"><seg>Regio '{0}' is niet gevonden.</seg></tuv><tuv xml:lang="pl"><seg>Nie znaleziono regionu „{0}”.</seg></tuv><tuv xml:lang="pt"><seg>A região '{0}' não foi encontrada.</seg></tuv><tuv xml:lang="ru"><seg>Регион «{0}» не найден.</seg></tuv><tuv xml:lang="sv"><seg>Region '{0}' hittades inte.</seg></tuv><tuv xml:lang="tr"><seg>'{0}' bölgesi bulunamadı.</seg></tuv><tuv xml:lang="uk"><seg>Регіон "{0}" не знайдено.</seg></tuv><tuv xml:lang="zh-cn"><seg>未找到区域“{0}”。</seg></tuv><tuv xml:lang="te"><seg>'{0}' ప్రాంతం కనుగొనబడలేదు.</seg></tuv><tuv xml:lang="zh-tw"><seg>未找到區域“{0}”。</seg></tuv><tuv xml:lang="lou"><seg>Region '{0}' té pa found.</seg></tuv></tu>
       <tu tuid="perc.ui.design.modern@…and {0} more">
       <tuv xml:lang="en-us"><seg>…and {0} more</seg></tuv><tuv xml:lang="de"><seg>…und {0} weitere</seg></tuv><tuv xml:lang="it"><seg>…e altre {0}</seg></tuv><tuv xml:lang="es"><seg>…y {0} más</seg></tuv><tuv xml:lang="fr"><seg>…et {0} de plus</seg></tuv><tuv xml:lang="he"><seg>…ועוד {0}</seg></tuv><tuv xml:lang="hi"><seg>…और {0} अधिक</seg></tuv><tuv xml:lang="ar"><seg>…و{0} أخرى</seg></tuv><tuv xml:lang="bn"><seg>…আরও {0}টি</seg></tuv><tuv xml:lang="ja-jp"><seg>…他 {0} 件</seg></tuv><tuv xml:lang="nb"><seg>…og {0} til</seg></tuv><tuv xml:lang="nl"><seg>…en nog {0}</seg></tuv><tuv xml:lang="pl"><seg>…i jeszcze {0}</seg></tuv><tuv xml:lang="pt"><seg>…e mais {0}</seg></tuv><tuv xml:lang="ru"><seg>…и ещё {0}</seg></tuv><tuv xml:lang="sv"><seg>…och {0} till</seg></tuv><tuv xml:lang="tr"><seg>…ve {0} tane daha</seg></tuv><tuv xml:lang="uk"><seg>…і ще {0}</seg></tuv><tuv xml:lang="zh-cn"><seg>…以及另外 {0} 个</seg></tuv><tuv xml:lang="te"><seg>…మరియు మరో {0}</seg></tuv><tuv xml:lang="zh-tw"><seg>…以及另外 {0} 個</seg></tuv><tuv xml:lang="lou"><seg>…é {0} anplis</seg></tuv></tu>
+    <tu tuid="perc.ui.explorer@Quick preview">
+      <tuv xml:lang="en-us"><seg>Quick preview</seg></tuv>
+      <tuv xml:lang="lou"><seg>Quick prévi</seg></tuv>
+      <tuv xml:lang="ar"><seg>معاينة سريعة</seg></tuv>
+      <tuv xml:lang="bn"><seg>দ্রুত পূর্বরূপ</seg></tuv>
+      <tuv xml:lang="he"><seg>תצוגה מקדימה מהירה</seg></tuv>
+      <tuv xml:lang="hi"><seg>त्वरित पूर्वावलोकन</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>クイックプレビュー</seg></tuv>
+      <tuv xml:lang="ru"><seg>Быстрый предпросмотр</seg></tuv>
+      <tuv xml:lang="te"><seg>త్వరిత ప్రివ్యూ</seg></tuv>
+      <tuv xml:lang="uk"><seg>Швидкий перегляд</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>快速预览</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>快速預覽</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.explorer@Preview viewport">
+      <tuv xml:lang="en-us"><seg>Preview viewport</seg></tuv>
+      <tuv xml:lang="lou"><seg>Prévi viewport</seg></tuv>
+      <tuv xml:lang="ar"><seg>منفذ عرض المعاينة</seg></tuv>
+      <tuv xml:lang="bn"><seg>পূর্বরূপ ভিউপোর্ট</seg></tuv>
+      <tuv xml:lang="he"><seg>אזור תצוגת התצוגה המקדימה</seg></tuv>
+      <tuv xml:lang="hi"><seg>पूर्वावलोकन व्यूपोर्ट</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>プレビューのビューポート</seg></tuv>
+      <tuv xml:lang="ru"><seg>Область просмотра</seg></tuv>
+      <tuv xml:lang="te"><seg>ప్రివ్యూ వ్యూపోర్ట్</seg></tuv>
+      <tuv xml:lang="uk"><seg>Область перегляду попереднього перегляду</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>预览视口</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>預覽視埠</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.explorer@Desktop">
+      <tuv xml:lang="en-us"><seg>Desktop</seg></tuv>
+      <tuv xml:lang="lou"><seg>Desktop</seg></tuv>
+      <tuv xml:lang="ar"><seg>سطح المكتب</seg></tuv>
+      <tuv xml:lang="bn"><seg>ডেস্কটপ</seg></tuv>
+      <tuv xml:lang="he"><seg>שולחן עבודה</seg></tuv>
+      <tuv xml:lang="hi"><seg>डेस्कटॉप</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>デスクトップ</seg></tuv>
+      <tuv xml:lang="ru"><seg>Рабочий стол</seg></tuv>
+      <tuv xml:lang="te"><seg>డెస్క్‌టాప్</seg></tuv>
+      <tuv xml:lang="uk"><seg>Робочий стіл</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>桌面</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>桌面</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.explorer@Mobile">
+      <tuv xml:lang="en-us"><seg>Mobile</seg></tuv>
+      <tuv xml:lang="lou"><seg>Mobile</seg></tuv>
+      <tuv xml:lang="ar"><seg>الجوال</seg></tuv>
+      <tuv xml:lang="bn"><seg>মোবাইল</seg></tuv>
+      <tuv xml:lang="he"><seg>נייד</seg></tuv>
+      <tuv xml:lang="hi"><seg>मोबाइल</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>モバイル</seg></tuv>
+      <tuv xml:lang="ru"><seg>Мобильный</seg></tuv>
+      <tuv xml:lang="te"><seg>మొబైల్</seg></tuv>
+      <tuv xml:lang="uk"><seg>Мобільний</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>手机</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>手機</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.explorer@Open in new tab">
+      <tuv xml:lang="en-us"><seg>Open in new tab</seg></tuv>
+      <tuv xml:lang="lou"><seg>Ouvri nan yon nouvo onglet</seg></tuv>
+      <tuv xml:lang="ar"><seg>فتح في علامة تبويب جديدة</seg></tuv>
+      <tuv xml:lang="bn"><seg>নতুন ট্যাবে খুলুন</seg></tuv>
+      <tuv xml:lang="he"><seg>פתח בכרטיסייה חדשה</seg></tuv>
+      <tuv xml:lang="hi"><seg>नए टैब में खोलें</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>新しいタブで開く</seg></tuv>
+      <tuv xml:lang="ru"><seg>Открыть в новой вкладке</seg></tuv>
+      <tuv xml:lang="te"><seg>కొత్త ట్యాబ్‌లో తెరవండి</seg></tuv>
+      <tuv xml:lang="uk"><seg>Відкрити в новій вкладці</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>在新标签页中打开</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>在新分頁中開啟</seg></tuv>
+    </tu>
 </body>
 </tmx>
