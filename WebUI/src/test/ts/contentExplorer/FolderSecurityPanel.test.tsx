@@ -589,6 +589,150 @@ describe("FolderSecurityPanel", () => {
     ).toBeNull();
   });
 
+  it("add-principal: ROLE type selector labels are visible and ROLE saves round-trip (#9848)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+    const props = makeProps({ permission: permission(["Admin"], [], [], []) });
+    const saveMock = vi.fn().mockResolvedValue(undefined);
+    render(
+      <FolderSecurityPanel
+        folderId={props.id}
+        currentUserIdentities={["Admin"]}
+        initial={props}
+        save={saveMock}
+        lookupPrincipals={async () => []}
+      />,
+    );
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-writePrincipals-add"),
+    );
+    // Visible accessible labels (regression: the name label was display:none).
+    const typeSelect = screen.getByLabelText(/Principal type/) as HTMLSelectElement;
+    const nameInput = screen.getByLabelText(/Principal name/) as HTMLInputElement;
+    expect(typeSelect).toBeTruthy();
+    expect(nameInput).toBeTruthy();
+    expect(typeSelect.value).toBe("USER");
+    fireEvent.change(typeSelect, { target: { value: "ROLE" } });
+    fireEvent.change(nameInput, { target: { value: "Designer" } });
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-writePrincipals-add-confirm"),
+    );
+    const row = screen.getByTestId(
+      "folder-security-list-writePrincipals-remove-Designer",
+    );
+    expect(row).toBeTruthy();
+    expect(row.closest("li")?.textContent).toContain("(ROLE)");
+    fireEvent.click(screen.getByTestId("folder-security-save"));
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalledTimes(1);
+    },
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    const saved = saveMock.mock.calls[0]![0] as PSFolderProperties;
+    expect(saved.permission?.writePrincipals).toEqual([
+      { type: "ROLE", name: "Designer" },
+    ]);
+  });
+
+  it("add-principal: directory suggestion pick fills the exact name with the chosen type (#9848)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+    const props = makeProps({ permission: permission(["Admin"], [], [], []) });
+    const lookup = vi.fn().mockResolvedValue(["EditorRole", "Admin"]);
+    render(
+      <FolderSecurityPanel
+        folderId={props.id}
+        currentUserIdentities={["Admin"]}
+        initial={props}
+        lookupPrincipals={lookup}
+      />,
+    );
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-readPrincipals-add"),
+    );
+    fireEvent.change(
+      screen.getByTestId("folder-security-list-readPrincipals-type"),
+      { target: { value: "ROLE" } },
+    );
+    const input = screen.getByTestId(
+      "folder-security-list-readPrincipals-input",
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Ed" } });
+    const suggestion = await screen.findByTestId(
+      "folder-security-list-readPrincipals-suggestion-EditorRole",
+      undefined,
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    expect(lookup).toHaveBeenCalledWith("ROLE", "Ed");
+    fireEvent.click(suggestion);
+    expect(input.value).toBe("EditorRole");
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-readPrincipals-add-confirm"),
+    );
+    const row = screen.getByTestId(
+      "folder-security-list-readPrincipals-remove-EditorRole",
+    );
+    expect(row.closest("li")?.textContent).toContain("(ROLE)");
+  });
+
+  it("add-principal: empty directory result shows the no-matches state (#9848)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+    const props = makeProps({ permission: permission(["Admin"], [], [], []) });
+    render(
+      <FolderSecurityPanel
+        folderId={props.id}
+        currentUserIdentities={["Admin"]}
+        initial={props}
+        lookupPrincipals={async () => []}
+      />,
+    );
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-viewPrincipals-add"),
+    );
+    const input = screen.getByTestId(
+      "folder-security-list-viewPrincipals-input",
+    );
+    fireEvent.change(input, { target: { value: "Zzznope" } });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("folder-security-list-viewPrincipals-suggest-empty"),
+      ).toBeTruthy();
+    },
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+  });
+
+  it("add-principal: lookup failure shows the error state but free-text add still works (#9848)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+    const props = makeProps({ permission: permission(["Admin"], [], [], []) });
+    render(
+      <FolderSecurityPanel
+        folderId={props.id}
+        currentUserIdentities={["Admin"]}
+        initial={props}
+        lookupPrincipals={async () => {
+          throw new Error("503 directory down");
+        }}
+      />,
+    );
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-adminPrincipals-add"),
+    );
+    const input = screen.getByTestId(
+      "folder-security-list-adminPrincipals-input",
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Contributor" } });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("folder-security-list-adminPrincipals-suggest-error"),
+      ).toBeTruthy();
+    },
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    // Free-text fallback: the typed USER name can still be added.
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-adminPrincipals-add-confirm"),
+    );
+    const row = screen.getByTestId(
+      "folder-security-list-adminPrincipals-remove-Contributor",
+    );
+    expect(row.closest("li")?.textContent).toContain("(USER)");
+  });
+
   it("folder property inputs are disabled in read-only mode (#2410)", () => {
     const props = makeProps({
       permission: permission([], [], [], [], "READ"),

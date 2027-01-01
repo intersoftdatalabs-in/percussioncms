@@ -1,0 +1,172 @@
+/*
+ * Copyright (c) 2026 Intersoft Data Labs, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Playwright: #9848 / parent #4530 — Folder Security USER/ROLE selector
+ * and directory autocomplete.
+ *
+ * Tags: @explorer-folder-security-principal-picker @explorer @folder @smoke
+ *
+ * npm run test:surface -- --path tests/explorer-folder-security-principal-picker.spec.js
+ */
+
+const { test, expect } = require("@playwright/test");
+const { loginAsAdmin, BASE_URL, adminBasicAuthHeaders } = require("./helpers/auth");
+const {
+  ACL_TEST_IDS,
+  explorerProductAclUrl,
+  isSaveFolderPropertiesUrl,
+  isKnownExplorerSitesConsoleNoise,
+} = require("./helpers/explorer-folder-acl-save");
+
+const TAGS = ["@explorer-folder-security-principal-picker", "@explorer", "@folder", "@smoke"];
+const WRITE = "folder-security-list-writePrincipals";
+
+function directoryListUrl(kind) {
+  // "*" segment: Jetty rejects %25 path segments (400 Ambiguous URI path
+  // encoding, #9848); "*" is the server all-match filter for users and
+  // the roles endpoint ignores the segment (returns every role).
+  const root = String(BASE_URL || "").replace(/\/$/, "");
+  return `${root}/Rhythmyx/services/${kind}/list/*`;
+}
+
+test.describe("Explorer folder security principal picker (#9848 / #4530)", () => {
+  test(
+    "REST: users + roles directory list endpoints answer for * pattern",
+    { tag: TAGS },
+    async ({ request }) => {
+      test.setTimeout(30_000);
+      const headers = adminBasicAuthHeaders();
+      const users = await request.get(directoryListUrl("users"), { headers });
+      expect(users.status(), "GET /services/users/list/* must be 200").toBe(200);
+      const roles = await request.get(directoryListUrl("roles"), { headers });
+      expect(roles.status(), "GET /services/roles/list/% must be 200").toBe(200);
+      const rolesBody = await roles.text();
+      expect(rolesBody, "roles list should contain the Admin role").toContain("Admin");
+    },
+  );
+
+  test(
+    "UI: ROLE principal via type selector + autocomplete suggestion saves and cleans up",
+    { tag: TAGS },
+    async ({ page }) => {
+      test.setTimeout(180_000);
+      const jsErrors = [];
+      page.on("pageerror", (err) => jsErrors.push(String(err)));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") {
+          const text = msg.text();
+          if (isKnownExplorerSitesConsoleNoise(text)) return;
+          if (/Failed to load resource/i.test(text)) return;
+          jsErrors.push(text);
+        }
+      });
+      const saveStatuses = [];
+      page.on("response", (res) => {
+        if (isSaveFolderPropertiesUrl(res.url()) && res.request().method() !== "OPTIONS") {
+          saveStatuses.push(res.status());
+        }
+      });
+
+      await loginAsAdmin(page);
+      await page.goto(explorerProductAclUrl(BASE_URL), { waitUntil: "networkidle" });
+
+      await expect(page.locator(`[data-testid="${ACL_TEST_IDS.shell}"]`)).toBeVisible({
+        timeout: 20_000,
+      });
+      const tree = page.locator(`[data-testid="${ACL_TEST_IDS.tree}"]`);
+      await expect(tree).toBeVisible({ timeout: 20_000 });
+      const foldersNode = tree.locator(
+        '[data-testid="tree-node-/Folders/"], [data-testid="tree-node-/Folders"]',
+      );
+      await expect(foldersNode.first()).toBeVisible({ timeout: 20_000 });
+      await foldersNode.first().locator('[role="treeitem"]').click();
+      const systemRow = page.locator('[data-testid="detail-row-16777215-101-4"]');
+      await expect(systemRow.first()).toBeVisible({ timeout: 20_000 });
+      await systemRow.first().click();
+
+      await page.locator(`[data-testid="${ACL_TEST_IDS.toggleSecurity}"]`).click();
+      const panel = page.locator(`[data-testid="${ACL_TEST_IDS.securityPanel}"]`);
+      await expect(panel).toBeVisible({ timeout: 25_000 });
+
+      const save = page.locator(`[data-testid="${ACL_TEST_IDS.save}"]`);
+      const dirty = page.locator(`[data-testid="${ACL_TEST_IDS.dirty}"]`);
+      const removeAdmin = page.locator(`[data-testid="${WRITE}-remove-Admin"]`);
+
+      // Removing ROLE Admin from a list the signed-in Admin user holds
+      // trips the panel self-lockout confirm (#8764); confirm through it.
+      async function saveWithLockoutConfirm() {
+        await expect(save).toBeEnabled({ timeout: 10_000 });
+        await save.click();
+        const ok = page.locator('[data-testid="folder-security-lockout-confirm-ok"]');
+        const appeared = await ok
+          .first()
+          .waitFor({ state: "visible", timeout: 5_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (appeared) {
+          await ok.first().click();
+        }
+        await expect(dirty).toHaveText("○", { timeout: 20_000 });
+      }
+
+      // Clean slate: if a previous run left ROLE Admin on Write, remove + save first.
+      if (await removeAdmin.count()) {
+        await removeAdmin.first().click();
+        await saveWithLockoutConfirm();
+      }
+
+      await page.locator(`[data-testid="${WRITE}-add"]`).click();
+      const typeSelect = page.locator(`[data-testid="${WRITE}-type"]`);
+      await expect(typeSelect).toBeVisible({ timeout: 10_000 });
+      await expect(typeSelect).toHaveValue("USER");
+      await typeSelect.selectOption("ROLE");
+      await expect(typeSelect).toHaveValue("ROLE");
+
+      const input = page.locator(`[data-testid="${WRITE}-input"]`);
+      await input.fill("Adm");
+      const suggestion = page.locator(`[data-testid="${WRITE}-suggestion-Admin"]`);
+      await expect(suggestion, "Admin role suggestion from /roles/list").toBeVisible({
+        timeout: 20_000,
+      });
+      await suggestion.click();
+      await expect(input).toHaveValue("Admin");
+
+      await page.locator(`[data-testid="${WRITE}-add-confirm"]`).click();
+      await expect(removeAdmin).toBeVisible({ timeout: 10_000 });
+      const rowText = await removeAdmin.locator("xpath=ancestor::li").textContent();
+      // The row format is "Name (TYPE)".
+      expect(rowText).toContain("(ROLE)");
+
+      await expect(save).toBeEnabled({ timeout: 10_000 });
+      await save.click();
+      await expect(page.locator(`[data-testid="${ACL_TEST_IDS.securityError}"]`)).toHaveCount(0);
+      await expect(dirty).toHaveText("○", { timeout: 20_000 });
+      expect(saveStatuses[saveStatuses.length - 1]).toBe(200);
+
+      // Cleanup: remove the ROLE Admin we just saved so the seed folder is unchanged.
+      await removeAdmin.click();
+      await saveWithLockoutConfirm();
+      expect(saveStatuses[saveStatuses.length - 1]).toBe(200);
+
+      await page.screenshot({
+        path: `test-results/proof-explorer-folder-security-principal-picker.png`,
+      });
+      expect(jsErrors, `console/page errors: ${jsErrors.join(" | ")}`).toEqual([]);
+    },
+  );
+});

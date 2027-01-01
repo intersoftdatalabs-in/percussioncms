@@ -812,6 +812,10 @@ export const PATHS = {
   get ROLES_CATALOG() {
     return `${SERVICES_ROOT}/roles/catalog`;
   },
+  /** Role names by wildcard pattern (GET /roles/list/{pattern}, #9848). */
+  get ROLES_LIST() {
+    return `${SERVICES_ROOT}/roles/list`;
+  },
   /** Pipeline / XML application design catalog. */
   get PIPELINES() {
     return `${SERVICES_ROOT}/pipelines`;
@@ -953,6 +957,10 @@ export const PATHS = {
   /** User management (user) — Feature 993 */
   get USERS() {
     return `${SERVICES_ROOT}/user/user/users`;
+  },
+  /** User names by wildcard pattern (GET /users/list/{pattern}, #9848). */
+  get USERS_LIST() {
+    return `${SERVICES_ROOT}/users/list`;
   },
   get USER_ROLES() {
     return `${SERVICES_ROOT}/user/user/roles`;
