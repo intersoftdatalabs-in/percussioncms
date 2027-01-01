@@ -1631,6 +1631,151 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     });
   });
 
+  test("last-modified metadata shows without pending restart and explicit clear-secret removes only via confirmation (#9797)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Record the cell's initial mail-password state so the test restores it (the raw value
+    // is never readable — only its configured state). auth.mail.password is a nullable
+    // (allowEmpty) secret, so it is the canonical clear-secret target. Restoration rolls the
+    // source file back to the backup taken by the probe save below (in `finally`), which
+    // restores the ORIGINAL secret byte-for-byte without ever exposing it (Codex P2).
+    const initial = await page.evaluate(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/auth.mail.password`,
+        { headers: { Accept: "application/json" } },
+      );
+      const body = JSON.parse(await response.text());
+      const entry = body.ConfigurationCatalogEntry || body;
+      return { status: response.status, secretConfigured: entry.secretConfigured === true };
+    }, BASE_URL);
+    expect(initial.status).toBe(200);
+
+    await page.getByTestId("config-search-input").fill("auth.mail.password");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-auth.mail.password")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-auth.mail.password").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+
+    let restoreBackupId = null;
+    try {
+    // Rotate in a known probe secret through the UI (secret editor is a password input).
+    const editInput = page.getByTestId("config-edit-input");
+    await editInput.fill("qa-probe-9797-secret");
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-secret")).toContainText("Configured");
+
+    // The probe save backed up the pre-edit file first: that newest backup IS the restore
+    // point for the original secret (whatever it was). Captured now, rolled back in finally.
+    restoreBackupId = await page.evaluate(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/auth.mail.password/history`,
+        { headers: { Accept: "application/json" } },
+      );
+      const body = JSON.parse(await response.text());
+      const entries = Array.isArray(body)
+        ? body
+        : body.ConfigurationCatalogHistoryEntry || body.entries || [];
+      return entries[0]?.backupId || null;
+    }, BASE_URL);
+    expect(restoreBackupId).toBeTruthy();
+
+    // Last-modified metadata is stamped from the audit history by our own save.
+    await expect(page.getByTestId("config-detail-last-modified")).toContainText("by");
+    await expect(page.getByTestId("config-detail-secret-age")).toBeVisible();
+
+    // Blank save still KEEPS the stored secret (never clears it).
+    await editInput.fill("");
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-secret")).toContainText("Configured");
+
+    // Cancel path: confirmation dismisses with zero writes.
+    await page.getByTestId("config-clear-secret-button").click();
+    await expect(page.getByTestId("config-clear-secret-confirm")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9797-clear-secret-confirm.png",
+      ),
+    });
+    await page.getByTestId("config-clear-secret-confirm-cancel").click();
+    await expect(page.getByTestId("config-clear-secret-confirm")).toHaveCount(0);
+    await expect(page.getByTestId("config-detail-secret")).toContainText("Configured");
+
+    // Confirm path: the explicit clear removes the secret.
+    await page.getByTestId("config-clear-secret-button").click();
+    await expect(page.getByTestId("config-clear-secret-confirm")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-clear-secret-confirm-ok").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-edit-success")).toContainText("Secret cleared");
+    await expect(page.getByTestId("config-detail-secret")).toContainText("Not configured");
+    await expect(page.getByTestId("config-clear-secret-button")).toHaveCount(0);
+    await page.screenshot({
+      path: path.join(__dirname, "..", "test-results", "live-proof-9797-secret-cleared.png"),
+    });
+
+    // API proof: not configured, with last-modified metadata naming the clearing actor.
+    const afterClear = await page.evaluate(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/auth.mail.password`,
+        { headers: { Accept: "application/json" } },
+      );
+      const body = JSON.parse(await response.text());
+      const entry = body.ConfigurationCatalogEntry || body;
+      return {
+        status: response.status,
+        secretConfigured: entry.secretConfigured === true,
+        lastModifiedAt: entry.lastModifiedAt || "",
+        lastModifiedBy: entry.lastModifiedBy || "",
+      };
+    }, BASE_URL);
+    expect(afterClear.status).toBe(200);
+    expect(afterClear.secretConfigured).toBe(false);
+    expect(afterClear.lastModifiedAt).not.toBe("");
+    expect(afterClear.lastModifiedBy).not.toBe("");
+
+    } finally {
+      // Restore the ORIGINAL source file (and thus the original secret, unread) from the
+      // pre-probe backup — even when an assertion above failed part-way through.
+      if (restoreBackupId) {
+        const restored = await page.evaluate(
+          async ({ baseUrl, backupId }) => {
+            const meta = (name) =>
+              document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+            const token =
+              (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+            const headers = { Accept: "application/json" };
+            if (token) {
+              headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+            }
+            const response = await fetch(
+              `${baseUrl}/Rhythmyx/services/configcatalog/auth.mail.password/rollback?backupId=${encodeURIComponent(backupId)}`,
+              { method: "POST", headers },
+            );
+            return response.status;
+          },
+          { baseUrl: BASE_URL, backupId: restoreBackupId },
+        );
+        expect(restored).toBe(200);
+      }
+    }
+
+    assertQuietConsole(consoleErrors);
+  });
+
   test("Admin sees schema-driven enum selects and bounded number editors with constraint metadata (#9397)", async ({
     page,
   }) => {

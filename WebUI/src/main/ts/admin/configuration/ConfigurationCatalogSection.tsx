@@ -23,6 +23,7 @@ import {
   ConfigurationCatalogValidationError,
   bulkResetConfigurationCatalog,
   clearConfigurationCatalogPendingRestarts,
+  clearConfigurationCatalogSecret,
   exportConfigurationCatalogAudit,
   detectConfigurationCatalogImportFormat,
   exportRedactedConfigurationCatalog,
@@ -153,6 +154,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [rollingBack, setRollingBack] = useState(false);
   // One-click reset to the shipped default (#9481): same shared write lock as save/rollback.
   const [resetting, setResetting] = useState(false);
+  // Explicit secret clear (#9797): same shared write lock; confirmed via its own Admin dialog
+  // instance (Escape/Cancel abort with zero writes, mirroring the reset confirm).
+  const [clearingSecret, setClearingSecret] = useState(false);
+  const clearSecretDialogs = useAdminDialogs("config-clear-secret-confirm");
+  const [clearSecretConfirmOpen, setClearSecretConfirmOpen] = useState(false);
   // In-app reset confirmation (#9560): replaces the sole native confirm call
   // in WebUI/src/main/ts with the shared Admin dialog (Escape/Cancel abort,
   // focus trapped, initial focus on Cancel) — same pattern as TaskLogsSection.
@@ -252,6 +258,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     saving ||
     rollingBack ||
     resetting ||
+    clearingSecret ||
     rollingBackId != null ||
     rollbackPreviewLoading ||
     bulkResetApplying ||
@@ -1903,6 +1910,71 @@ export const ConfigurationCatalogSection: React.FC = () => {
     canEdit,
   ]);
 
+  // Explicit secret clear (#9797): the only path that removes a stored secret — blank saves
+  // keep it. Guarded to a configured, nullable (allowEmpty) secret on a writable entry (the
+  // server re-enforces every rule); an in-app confirmation precedes the write, and the server
+  // backs up the prior file first so the clear can be rolled back. Same stale-completion and
+  // Escape-suspension discipline as the reset confirm above.
+  const clearSecretEdit = useCallback(async () => {
+    if (
+      !selected?.key ||
+      !canEdit ||
+      selected.readOnly ||
+      selected.secret !== true ||
+      selected.secretConfigured !== true ||
+      selected.allowEmpty !== true ||
+      writeBusy ||
+      unsavedConfirmPendingRef.current
+    ) {
+      return;
+    }
+    const inspectedKey = selected.key;
+    const gen = inspectionGen.current;
+    setClearSecretConfirmOpen(true);
+    let confirmed: boolean;
+    try {
+      confirmed = await clearSecretDialogs.confirm(
+        message(ADMIN_MSG.CONFIG_CLEAR_SECRET_CONFIRM, [inspectedKey]),
+      );
+    } finally {
+      setClearSecretConfirmOpen(false);
+    }
+    if (!confirmed) {
+      return;
+    }
+    setClearingSecret(true);
+    setEditError(null);
+    setEditSuccess(null);
+    try {
+      const updated = await clearConfigurationCatalogSecret(inspectedKey);
+      if (inspectionGen.current === gen) {
+        applyUpdatedEntry(updated);
+        setEditSuccess(message(ADMIN_MSG.CONFIG_CLEAR_SECRET_OK));
+        if (historyOpen) {
+          void loadHistoryFor(updated.key ?? inspectedKey);
+        }
+      } else {
+        applyUpdatedEntryToCatalog(updated);
+      }
+    } catch (err) {
+      if (inspectionGen.current === gen) {
+        handleEditFailure(err);
+      }
+    } finally {
+      setClearingSecret(false);
+    }
+  }, [
+    selected,
+    applyUpdatedEntry,
+    applyUpdatedEntryToCatalog,
+    handleEditFailure,
+    historyOpen,
+    loadHistoryFor,
+    writeBusy,
+    clearSecretDialogs.confirm,
+    canEdit,
+  ]);
+
   // Bulk reset-to-default (#9655): open the in-app preview panel for the selected modified
   // writable keys and fetch the server-side dry-run diff (nothing is written).
   const openBulkReset = useCallback(async () => {
@@ -2084,6 +2156,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       !selected ||
       writeBusy ||
       resetConfirmOpen ||
+      clearSecretConfirmOpen ||
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
       unsavedConfirmOpen ||
@@ -2127,6 +2200,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     selected,
     writeBusy,
     resetConfirmOpen,
+    clearSecretConfirmOpen,
     bulkResetConfirmOpen,
     rollbackConfirmOpen,
     unsavedConfirmOpen,
@@ -2155,6 +2229,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       importPreviewing ||
       importApplying ||
       resetConfirmOpen ||
+      clearSecretConfirmOpen ||
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
       unsavedConfirmOpen ||
@@ -2197,6 +2272,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     importPreviewing,
     importApplying,
     resetConfirmOpen,
+    clearSecretConfirmOpen,
     bulkResetConfirmOpen,
     rollbackConfirmOpen,
     unsavedConfirmOpen,
@@ -2215,6 +2291,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       !auditOpen ||
       auditLoading ||
       resetConfirmOpen ||
+      clearSecretConfirmOpen ||
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
       unsavedConfirmOpen ||
@@ -2224,7 +2301,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
     closeAudit();
     return true;
-  }, [auditOpen, auditLoading, resetConfirmOpen, bulkResetConfirmOpen, rollbackConfirmOpen, unsavedConfirmOpen, pendingClearConfirmOpen, closeAudit]);
+  }, [auditOpen, auditLoading, resetConfirmOpen, clearSecretConfirmOpen, bulkResetConfirmOpen, rollbackConfirmOpen, unsavedConfirmOpen, pendingClearConfirmOpen, closeAudit]);
 
   useEscapeDismiss(auditOpen, handleAuditEscape);
 
@@ -2237,6 +2314,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       bulkResetLoading ||
       bulkResetApplying ||
       resetConfirmOpen ||
+      clearSecretConfirmOpen ||
       bulkResetConfirmOpen ||
       rollbackConfirmOpen ||
       pendingClearConfirmOpen
@@ -2250,6 +2328,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     bulkResetLoading,
     bulkResetApplying,
     resetConfirmOpen,
+    clearSecretConfirmOpen,
     bulkResetConfirmOpen,
     rollbackConfirmOpen,
     pendingClearConfirmOpen,
@@ -2314,6 +2393,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           {message(ADMIN_MSG.CONFIG_FORBIDDEN)}
         </p>
         {dialogs.element}
+        {clearSecretDialogs.element}
         {bulkResetDialogs.element}
         {unsavedDialogs.element}
         {pendingClearDialogs.element}
@@ -2353,6 +2433,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         </p>
       )}
       {dialogs.element}
+      {clearSecretDialogs.element}
       {bulkResetDialogs.element}
       {unsavedDialogs.element}
       {pendingClearDialogs.element}
@@ -2708,6 +2789,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           saving={saving}
           rollingBack={rollingBack}
           resetting={resetting}
+          clearingSecret={clearingSecret}
           historyOpen={historyOpen}
           historyEntries={historyEntries}
           historyLoading={historyLoading}
@@ -2732,6 +2814,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           onSave={saveEdit}
           onRollbackEdit={() => void rollbackEdit()}
           onResetEdit={() => void resetEdit()}
+          onClearSecret={() => void clearSecretEdit()}
           onToggleHistory={toggleHistory}
           onRollbackToBackup={(entry) => void rollbackToBackup(entry)}
           onViewAuditHistory={

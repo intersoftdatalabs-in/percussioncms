@@ -450,4 +450,28 @@ public interface IConfigurationCatalogAdaptor {
    */
   ConfigurationCatalogPendingRestartClearResult clearPendingRestarts(
       ConfigurationCatalogPendingRestartClearRequest request);
+
+  /**
+   * Explicitly clear (unset) a stored secret (#9797, child of #9029). Admin role required —
+   * fail-closed 403 before any key lookup. This is the <em>only</em> path that removes a secret:
+   * blank/masked typed writes keep the stored secret, so an operator who must disable an optional
+   * credential (e.g. the SMTP password) uses this explicit action instead. Restricted to secret
+   * entries whose validation rules accept an empty (unset) value ({@code allowEmpty=true}): a
+   * non-secret key or a non-nullable secret raises {@link IllegalArgumentException} (400 at the
+   * resource) and writes nothing; a read-only key is 405. Clearing backs up the prior source file
+   * first (so the clear can be undone by rolling back), removes the key from the backing file,
+   * refreshes the live value, marks restart-required keys pending-restart, and audit-logs the
+   * removal with action {@code CLEAR_SECRET} and secret-masked old/new values. Clearing a secret
+   * that is not configured is an idempotent no-op (no write, no audit row).
+   *
+   * <p>The default implementation returns {@code null} so existing test stubs and legacy bridges
+   * keep compiling and working unchanged; the production sitemanage adaptor overrides this method.
+   *
+   * @param key exact catalog key
+   * @return the entry after clearing (secret masked, not configured), or {@code null} when the key
+   *     is not in the catalog
+   */
+  default ConfigurationCatalogEntry clearSecret(String key) {
+    return null;
+  }
 }
