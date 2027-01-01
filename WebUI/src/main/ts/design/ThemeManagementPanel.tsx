@@ -723,7 +723,7 @@ export function ThemeManagementPanel({
   }
 
   async function handleCreate(): Promise<void> {
-    if (disabled || creating) return;
+    if (disabled || creating || deleting != null) return;
     setNotice(null);
     setDeleteError(null);
     const cleanName = newName.trim();
@@ -768,7 +768,7 @@ export function ThemeManagementPanel({
   }
 
   async function confirmDelete(themeName: string): Promise<void> {
-    if (disabled || deleting != null) return;
+    if (disabled || deleting != null || creating) return;
     setNotice(null);
     setDeleteError(null);
     setDeleting(themeName);
@@ -843,7 +843,7 @@ export function ThemeManagementPanel({
         loading={themesLoading}
         error={themesError}
         disabled={disabled}
-        deleting={deleting != null}
+        deleting={deleting != null || creating}
         selectedTheme={selectedTheme}
         onRetry={() => void loadThemes()}
         onViewCss={(name) => void handleViewCss(name)}
@@ -865,7 +865,7 @@ export function ThemeManagementPanel({
         source={source}
         error={createError}
         busy={creating}
-        disabled={disabled}
+        disabled={disabled || deleting != null}
         onNameChange={(value) => {
           setNewName(value);
           setCreateError(null);

@@ -736,7 +736,8 @@ export function PageTemplateLayoutEditor({
     metadataRefreshPending ||
     metadataRefreshFailed ||
     metadataSavePending ||
-    regionCssBusy;
+    regionCssBusy ||
+    themePanelBusy;
 
   const readOnly = layout?.readOnly === true;
   const disabled = busy || readOnly || regionCssLeaving;

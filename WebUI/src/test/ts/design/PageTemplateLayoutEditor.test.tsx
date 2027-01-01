@@ -3031,6 +3031,53 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(screen.getByTestId("design-theme-panel")).toBeTruthy();
   });
 
+  it("blocks layout saves while a theme mutation is pending (#9822)", async () => {
+    let resolveCreate: ((value: unknown) => void) | undefined;
+    createTheme.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    await openEditor();
+    // Dirty the layout so Save would otherwise be enabled.
+    fireEvent.change(screen.getByTestId("design-layout-css-override"), {
+      target: { value: ".qa { color: blue; }" },
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-theme-manage-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-create-name")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-theme-create-name"), {
+      target: { value: "qa-new" },
+    });
+    fireEvent.click(screen.getByTestId("design-theme-create-submit"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    expect(savePageTemplateLayout).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveCreate?.({ name: "qa-new" });
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-save") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+  });
+
   it("suspends layout shortcuts while the theme delete confirmation is open (#9822)", async () => {
     await openEditor();
     const contentLabels = () =>

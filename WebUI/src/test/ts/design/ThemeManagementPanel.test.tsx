@@ -350,6 +350,69 @@ describe("ThemeManagementPanel (#9822)", () => {
     confirmSpy.mockRestore();
   });
 
+  it("serializes theme mutations: create blocked during delete and delete blocked during create", async () => {
+    let resolveDelete: (() => void) | undefined;
+    deleteTheme.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        resolveDelete = resolve;
+      }),
+    );
+    renderPanel();
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-ok")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-ok"));
+    await waitFor(() => {
+      expect(deleteTheme).toHaveBeenCalledWith("perc-default");
+    });
+
+    const nameInput = screen.getByTestId(
+      "design-theme-create-name",
+    ) as HTMLInputElement;
+    const submit = screen.getByTestId(
+      "design-theme-create-submit",
+    ) as HTMLButtonElement;
+    await waitFor(() => {
+      expect(nameInput.disabled).toBe(true);
+      expect(submit.disabled).toBe(true);
+    });
+    fireEvent.change(nameInput, { target: { value: "qa-new" } });
+    fireEvent.click(submit);
+    expect(createTheme).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveDelete?.();
+    });
+    await waitFor(() => {
+      expect(nameInput.disabled).toBe(false);
+    });
+
+    let resolveCreate: ((value: unknown) => void) | undefined;
+    createTheme.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    fireEvent.change(nameInput, { target: { value: "qa-new" } });
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(createTheme).toHaveBeenCalledWith("qa-new", undefined);
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-theme-delete-1") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    });
+    await act(async () => {
+      resolveCreate?.({ name: "qa-new" });
+    });
+  });
+
   it("closes the CSS viewer when its theme is deleted and reports delete failures", async () => {
     renderPanel();
     await waitFor(() => {
