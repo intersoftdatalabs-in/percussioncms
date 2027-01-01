@@ -17,6 +17,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ConfigurationCatalogConflictError,
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogValidationError,
   bulkResetConfigurationCatalog,
@@ -199,6 +200,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   selectedKeyRef.current = selected?.key ?? null;
   const [editError, setEditError] = useState<string | null>(null);
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
+  // Optimistic-concurrency conflict (#9794): the server's 409 message (masked current state)
+  // while the detail panel offers Reload (discard draft, fetch latest) or Overwrite (retry the
+  // preserved draft with a fresh token). The draft in editValue is untouched while this shows.
+  const [editConflict, setEditConflict] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   // Redacted catalog export format (#9558): JSON keeps the #9068 default; CSV/.properties
   // download the server-rendered body for the same active filters.
@@ -831,6 +836,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         setListError(null);
         setEditError(null);
         setEditSuccess(null);
+        setEditConflict(null);
         // Invalidate any history load started for the previously selected key
         // during this detail-loading window, so a late response for the old key
         // can never populate the newly selected key's history panel (#9121).
@@ -900,6 +906,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
       setEditValue(updated.secret ? "" : initialEditValue(updated));
       setListDraft("");
       setListError(null);
+      // A successful save/overwrite/rollback/reset that installs this entry supersedes any
+      // #9794 conflict banner: its "preserved draft" has just been replaced by this result,
+      // so leaving it up would offer an overwrite of a draft that no longer exists.
+      setEditConflict(null);
     },
     [applyUpdatedEntryToCatalog],
   );
@@ -1114,6 +1124,27 @@ export const ConfigurationCatalogSection: React.FC = () => {
     [selected, editValue, canEdit],
   );
 
+  // Chip editor (#9483): fold a not-yet-added draft entry into the value being saved, with the
+  // same blank/duplicate guard as Add — an invalid draft blocks the save inline and sends
+  // nothing ({@code null}). Shared by saveEdit and the #9794 conflict Overwrite retry so a
+  // pending chip draft can never be silently discarded by either path (Codex review #9794).
+  const foldPendingListDraft = useCallback((): string | null => {
+    if (!selected || !isListEntry(selected) || listDraft.trim() === "") {
+      return editValue;
+    }
+    const segments = listDraft.split(",").map((token) => token.trim());
+    const draftError = newListTokenError(selected, parseListValue(editValue), segments);
+    if (draftError) {
+      setListError(draftError);
+      return null;
+    }
+    const folded = serializeListValue([...parseListValue(editValue), ...segments]);
+    setEditValue(folded);
+    setListDraft("");
+    setListError(null);
+    return folded;
+  }, [selected, listDraft, editValue]);
+
   const saveEdit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
@@ -1122,8 +1153,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
       }
       const inspectedKey = selected.key;
       const gen = inspectionGen.current;
+      // Optimistic concurrency (#9794): the token captured when this entry was loaded (or last
+      // refreshed) guards the write; absent on legacy payloads → unconditional legacy update.
+      const expectedCurrentValue = selected.concurrencyToken;
       setEditError(null);
       setEditSuccess(null);
+      setEditConflict(null);
       // #9397: enforce the advertised numeric bounds client-side before any request; the
       // server keeps validating everything (including rules not expressible as min/max).
       const constraintError = numericConstraintError(selected, editValue);
@@ -1131,25 +1166,19 @@ export const ConfigurationCatalogSection: React.FC = () => {
         setEditError(constraintError);
         return;
       }
-      // Chip editor (#9483): fold a not-yet-added draft entry into the value being saved, with the
-      // same blank/duplicate guard as Add — an invalid draft blocks the save inline and sends
-      // nothing. A valid draft is included in this save and the editor state re-serializes.
-      let valueToSave = editValue;
-      if (isListEntry(selected) && listDraft.trim() !== "") {
-        const segments = listDraft.split(",").map((token) => token.trim());
-        const draftError = newListTokenError(selected, parseListValue(editValue), segments);
-        if (draftError) {
-          setListError(draftError);
-          return;
-        }
-        valueToSave = serializeListValue([...parseListValue(editValue), ...segments]);
-        setEditValue(valueToSave);
-        setListDraft("");
-        setListError(null);
+      // Chip editor (#9483): fold a not-yet-added draft entry into the value being saved
+      // (shared with the conflict Overwrite path); an invalid draft blocks inline.
+      const valueToSave = foldPendingListDraft();
+      if (valueToSave === null) {
+        return;
       }
       setSaving(true);
       try {
-        const updated = await updateConfigurationCatalogEntry(inspectedKey, valueToSave);
+        const updated = await updateConfigurationCatalogEntry(
+          inspectedKey,
+          valueToSave,
+          expectedCurrentValue,
+        );
         // #9172: catalog row always updates; detail/editor/history only when
         // this inspection is still current (not closed/replaced meanwhile).
         if (inspectionGen.current === gen) {
@@ -1163,7 +1192,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
         }
       } catch (err) {
         if (inspectionGen.current === gen) {
-          handleEditFailure(err);
+          if (isSessionRedirectError(err)) {
+            return;
+          }
+          if (err instanceof ConfigurationCatalogConflictError) {
+            // #9794: stale token — show the conflict banner and keep the draft untouched in
+            // editValue so Reload-vs-Overwrite is a deliberate choice, never a silent loss.
+            setEditConflict(err.message);
+          } else {
+            handleEditFailure(err);
+          }
         }
       } finally {
         setSaving(false);
@@ -1173,6 +1211,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       selected,
       editValue,
       listDraft,
+      foldPendingListDraft,
       applyUpdatedEntry,
       applyUpdatedEntryToCatalog,
       handleEditFailure,
@@ -1182,6 +1221,79 @@ export const ConfigurationCatalogSection: React.FC = () => {
       canEdit,
     ],
   );
+
+  // Conflict Reload (#9794): discard the draft and re-inspect the key — inspect() clears the
+  // banner, resets the editor from the latest server entry, and stores its fresh token.
+  const reloadConflict = useCallback(() => {
+    if (!selected?.key || writeBusy) {
+      return;
+    }
+    void inspect(selected.key);
+  }, [selected, inspect, writeBusy]);
+
+  // Conflict Overwrite (#9794): keep the draft, fetch the entry's fresh token, and retry the
+  // same write once with it. A further concurrent change re-raises the banner with the draft
+  // still preserved; other failures surface exactly like a normal save failure.
+  const overwriteConflict = useCallback(async () => {
+    if (!selected?.key || !canEdit || selected.readOnly || writeBusy) {
+      return;
+    }
+    const inspectedKey = selected.key;
+    const gen = inspectionGen.current;
+    // Fold any not-yet-added chip draft into the retry exactly like saveEdit (Codex review
+    // #9794): an invalid pending entry blocks the overwrite inline with the banner kept, and
+    // a valid one is saved instead of being silently discarded by applyUpdatedEntry.
+    const draftValue = foldPendingListDraft();
+    if (draftValue === null) {
+      return;
+    }
+    setEditError(null);
+    setEditSuccess(null);
+    setSaving(true);
+    try {
+      const fresh = await getConfigurationCatalogEntry(inspectedKey);
+      if (inspectionGen.current !== gen) {
+        return;
+      }
+      const updated = await updateConfigurationCatalogEntry(
+        inspectedKey,
+        draftValue,
+        fresh.concurrencyToken,
+      );
+      if (inspectionGen.current === gen) {
+        applyUpdatedEntry(updated);
+        setEditConflict(null);
+        setEditSuccess(message(ADMIN_MSG.CONFIG_SAVE_OK));
+        if (historyOpen) {
+          void loadHistoryFor(updated.key ?? inspectedKey);
+        }
+      } else {
+        applyUpdatedEntryToCatalog(updated);
+      }
+    } catch (err) {
+      if (inspectionGen.current !== gen || isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof ConfigurationCatalogConflictError) {
+        setEditConflict(err.message);
+      } else {
+        handleEditFailure(err);
+      }
+    } finally {
+      setSaving(false);
+    }
+  }, [
+    selected,
+    editValue,
+    foldPendingListDraft,
+    canEdit,
+    writeBusy,
+    applyUpdatedEntry,
+    applyUpdatedEntryToCatalog,
+    handleEditFailure,
+    historyOpen,
+    loadHistoryFor,
+  ]);
 
   // Redacted export (#9068; filter parity + formats #9558): passes EVERY active filter —
   // search/category/source-file plus the browse toggles (modifiedOnly, pendingRestartOnly,
@@ -1819,6 +1931,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
 
   const closeDetail = useCallback(() => {
     setSelected(null);
+    setEditConflict(null);
     resetHistory();
     restoreFocusTo(detailTriggerRef.current);
   }, [resetHistory]);
@@ -2460,6 +2573,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
           detailLoading={detailLoading}
           editError={editError}
           editSuccess={editSuccess}
+          editConflict={editConflict}
+          onReloadConflict={reloadConflict}
+          onOverwriteConflict={() => void overwriteConflict()}
           onClose={closeDetail}
           onEditValueChange={setEditValue}
           onListDraftChange={(value) => {

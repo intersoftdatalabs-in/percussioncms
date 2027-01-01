@@ -21,6 +21,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigurationCatalogSection } from "../../../main/ts/admin/configuration/ConfigurationCatalogSection";
 import * as configApi from "../../../main/ts/api/configcatalog";
 import {
+  ConfigurationCatalogConflictError,
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogValidationError,
 } from "../../../main/ts/api/configcatalog";
@@ -605,11 +606,186 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
     );
-    expect(mockedUpdate).toHaveBeenCalledWith("bindPort", "9090");
+    expect(mockedUpdate).toHaveBeenCalledWith("bindPort", "9090", undefined);
     expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain("bindPort");
     expect(screen.getByTestId("config-pending-bindPort").textContent).toMatch(/Pending restart/);
     expect(screen.getByTestId("config-edit-success").textContent).toMatch(/saved/);
     expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9090");
+  });
+
+  it("a 409 save shows the conflict banner, keeps the draft, and Reload discards it for the latest value (#9794)", async () => {
+    const stalePort = { ...PORT, concurrencyToken: "v1.read-token" };
+    const latestPort = {
+      ...PORT,
+      currentValue: "8081",
+      concurrencyToken: "v1.fresh-token",
+    };
+    mockedList.mockResolvedValue([stalePort]);
+    mockedGet
+      .mockResolvedValueOnce(stalePort)
+      .mockResolvedValue(latestPort);
+    mockedUpdate.mockRejectedValue(
+      new ConfigurationCatalogConflictError(
+        "Configuration value for 'bindPort' changed since it was read (current: 8081).",
+      ),
+    );
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+
+    const banner = await screen.findByTestId("config-edit-conflict");
+    expect(banner.textContent).toContain("8081");
+    // The save carried the token captured at inspect time, and the draft survived the 409.
+    expect(mockedUpdate).toHaveBeenCalledWith("bindPort", "9090", "v1.read-token");
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("9090");
+    expect(screen.queryByTestId("config-edit-error")).toBeNull();
+
+    // Reload: fetch the latest entry, discard the draft, banner clears.
+    fireEvent.click(screen.getByTestId("config-conflict-reload"));
+    await waitFor(() =>
+      expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("8081"),
+    );
+    expect(screen.queryByTestId("config-edit-conflict")).toBeNull();
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8081");
+    // Reload must not write anything.
+    expect(mockedUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("conflict Overwrite retries the preserved draft with the fresh token (#9794)", async () => {
+    const stalePort = { ...PORT, concurrencyToken: "v1.read-token" };
+    const latestPort = {
+      ...PORT,
+      currentValue: "8081",
+      concurrencyToken: "v1.fresh-token",
+    };
+    mockedList.mockResolvedValue([stalePort]);
+    mockedGet.mockResolvedValueOnce(stalePort).mockResolvedValue(latestPort);
+    mockedUpdate
+      .mockRejectedValueOnce(
+        new ConfigurationCatalogConflictError(
+          "Configuration value for 'bindPort' changed since it was read (current: 8081).",
+        ),
+      )
+      .mockResolvedValue({ ...latestPort, currentValue: "9090", concurrencyToken: "v1.next" });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await screen.findByTestId("config-edit-conflict");
+
+    fireEvent.click(screen.getByTestId("config-conflict-overwrite"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
+    );
+    // Overwrite re-read the entry for its fresh token, then retried the SAME draft with it.
+    expect(mockedUpdate).toHaveBeenLastCalledWith("bindPort", "9090", "v1.fresh-token");
+    expect(mockedUpdate).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("config-edit-conflict")).toBeNull();
+    expect(screen.getByTestId("config-edit-success").textContent).toMatch(/saved/);
+  });
+
+  it("conflict Overwrite folds a pending chip draft instead of discarding it (#9794 Codex P2)", async () => {
+    const origins = {
+      key: "allowedOrigins",
+      displayName: "Allowed CORS origins",
+      category: "Security",
+      sourceFile: "server.properties",
+      dataType: "list",
+      defaultValue: "*",
+      currentValue: "https://example.com",
+      secret: false,
+      restartRequired: true,
+      visibility: "ADMIN",
+      modifiedFromDefault: true,
+      concurrencyToken: "v1.read-token",
+    };
+    const latest = {
+      ...origins,
+      currentValue: "https://example.com,https://other.example.com",
+      concurrencyToken: "v1.fresh-token",
+    };
+    mockedList.mockResolvedValue([origins]);
+    mockedGet.mockResolvedValueOnce(origins).mockResolvedValue(latest);
+    mockedUpdate
+      .mockRejectedValueOnce(
+        new ConfigurationCatalogConflictError(
+          "Configuration value for 'allowedOrigins' changed since it was read (current: https://example.com,https://other.example.com).",
+        ),
+      )
+      .mockResolvedValue({
+        ...latest,
+        currentValue: "https://example.com,https://new.example.com",
+        concurrencyToken: "v1.next",
+      });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-allowedOrigins"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await screen.findByTestId("config-edit-conflict");
+    expect(mockedUpdate).toHaveBeenCalledWith(
+      "allowedOrigins",
+      "https://example.com",
+      "v1.read-token",
+    );
+
+    // Type a chip entry but do not Add it: Overwrite must fold it in like Save does.
+    const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
+    fireEvent.change(draft, { target: { value: "https://new.example.com" } });
+    fireEvent.click(screen.getByTestId("config-conflict-overwrite"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-edit-success").textContent).toMatch(/saved/),
+    );
+    expect(mockedUpdate).toHaveBeenLastCalledWith(
+      "allowedOrigins",
+      "https://example.com,https://new.example.com",
+      "v1.fresh-token",
+    );
+    expect(screen.queryByTestId("config-edit-conflict")).toBeNull();
+    expect((screen.getByTestId("config-list-input") as HTMLInputElement).value).toBe("");
+  });
+
+  it("a successful reset after a 409 clears the stale conflict banner (#9794 Codex P2)", async () => {
+    const stalePort = { ...PORT, concurrencyToken: "v1.read-token" };
+    mockedList.mockResolvedValue([stalePort]);
+    mockedGet.mockResolvedValue(stalePort);
+    mockedUpdate.mockRejectedValue(
+      new ConfigurationCatalogConflictError(
+        "Configuration value for 'bindPort' changed since it was read (current: 8081).",
+      ),
+    );
+    mockedReset.mockResolvedValue({
+      ...PORT,
+      currentValue: "9992",
+      modifiedFromDefault: false,
+      concurrencyToken: "v1.after-reset",
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.change(screen.getByTestId("config-edit-input"), { target: { value: "9090" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await screen.findByTestId("config-edit-conflict");
+
+    // Reset succeeds against the server's latest state and installs the reset entry:
+    // the banner (and its now-replaced draft) must not linger.
+    fireEvent.click(screen.getByTestId("config-reset-button"));
+    await screen.findByTestId("config-reset-confirm");
+    fireEvent.click(screen.getByTestId("config-reset-confirm-ok"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
+    );
+    expect(screen.queryByTestId("config-edit-conflict")).toBeNull();
+    expect((screen.getByTestId("config-edit-input") as HTMLInputElement).value).toBe("9992");
   });
 
   it("durable pending-restart actor and timestamp render in banner, row, and detail (#9189)", async () => {
@@ -840,7 +1016,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("********"),
     );
-    expect(mockedUpdate).toHaveBeenCalledWith("auth.mail.password", "");
+    expect(mockedUpdate).toHaveBeenCalledWith("auth.mail.password", "", undefined);
     expect(screen.getByTestId("perc-configuration-section").textContent).not.toContain("s3cr3t");
   });
 
@@ -1087,7 +1263,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     );
     fireEvent.click(screen.getByTestId("config-save-button"));
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalled());
-    expect(mockedUpdate).toHaveBeenCalledWith("consoleColumns", "110");
+    expect(mockedUpdate).toHaveBeenCalledWith("consoleColumns", "110", undefined);
     expect(mockedUpdate).not.toHaveBeenCalledWith("consoleColumns", "120");
   });
 
@@ -4574,7 +4750,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
     fireEvent.change(editor, { target: { value: "DBMS" } });
     fireEvent.click(screen.getByTestId("config-save-button"));
-    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("logTo", "DBMS"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("logTo", "DBMS", undefined));
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("DBMS"),
     );
@@ -4598,7 +4774,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     mockedUpdate.mockResolvedValue({ ...PROXY_PROTOCOL, currentValue: "" });
     fireEvent.change(editor, { target: { value: "" } });
     fireEvent.click(screen.getByTestId("config-save-button"));
-    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("proxyProtocol", ""));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("proxyProtocol", "", undefined));
   });
 
   it("renders bounded numeric keys as number inputs with min/max attributes and localized constraint hints (#9397)", async () => {
@@ -4682,7 +4858,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     // A value at the advertised upper bound passes client validation and saves.
     fireEvent.change(input, { target: { value: "65535" } });
     fireEvent.click(screen.getByTestId("config-save-button"));
-    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("bindPort", "65535"));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("bindPort", "65535", undefined));
   });
 
   it("populates category/source filters and pill counts from server facets (#9482)", async () => {
@@ -5482,7 +5658,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     // Save sends exactly the remaining chips, comma-separated, and reloads them as chips.
     fireEvent.click(screen.getByTestId("config-save-button"));
     await waitFor(() =>
-      expect(mockedUpdate).toHaveBeenCalledWith("allowedOrigins", "https://app.example.com"),
+      expect(mockedUpdate).toHaveBeenCalledWith("allowedOrigins", "https://app.example.com", undefined),
     );
     await screen.findByTestId("config-edit-success");
     expect(screen.getByTestId("config-list-token-0").textContent).toContain(
@@ -5541,7 +5717,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     const draft = screen.getByTestId("config-list-input") as HTMLInputElement;
     fireEvent.change(draft, { target: { value: ` ${AAGUID_UUID} ` } });
     fireEvent.click(screen.getByTestId("config-save-button"));
-    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("auth.webauthn.allowedAaguids", AAGUID_UUID));
+    await waitFor(() => expect(mockedUpdate).toHaveBeenCalledWith("auth.webauthn.allowedAaguids", AAGUID_UUID, undefined));
     await screen.findByTestId("config-edit-success");
     expect(screen.getByTestId("config-list-token-0").textContent).toContain(AAGUID_UUID);
     expect((screen.getByTestId("config-list-input") as HTMLInputElement).value).toBe("");
@@ -5606,7 +5782,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.change(draft, { target: { value: "ARTICLE" } });
     fireEvent.click(screen.getByTestId("config-save-button"));
     await waitFor(() =>
-      expect(mockedUpdate).toHaveBeenCalledWith("noCacheTemplates", "article,Article,ARTICLE"),
+      expect(mockedUpdate).toHaveBeenCalledWith("noCacheTemplates", "article,Article,ARTICLE", undefined),
     );
     await screen.findByTestId("config-edit-success");
   });

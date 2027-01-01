@@ -48,6 +48,7 @@ import {
   CONFIG_CATALOG_IMPORT_STATUS_SKIPPED_SECRET,
   CONFIG_CATALOG_MASKED_VALUE,
   CONFIG_CATALOG_PROPERTIES_MAX_LENGTH,
+  ConfigurationCatalogConflictError,
   ConfigurationCatalogForbiddenError,
   ConfigurationCatalogNotFoundError,
   ConfigurationCatalogValidationError,
@@ -305,6 +306,50 @@ describe("configcatalog api", () => {
     await expect(updateConfigurationCatalogEntry("bindPort", "70000")).rejects.toMatchObject({
       message: expect.stringContaining("bindPort"),
     });
+  });
+
+  it("update sends expectedCurrentValue only when supplied (#9794)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ ...PORT_ENTRY, currentValue: "8080", concurrencyToken: "v1.next" }, 200),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const entry = await updateConfigurationCatalogEntry("bindPort", "8080", "v1.read-token");
+    expect(entry.concurrencyToken).toBe("v1.next");
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({
+      ConfigurationValueUpdate: { value: "8080", expectedCurrentValue: "v1.read-token" },
+    });
+  });
+
+  it("update 409 maps to ConfigurationCatalogConflictError with the masked server message (#9794)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          {
+            message:
+              "Configuration value for 'bindPort' changed since it was read (current: 9992).",
+          },
+          409,
+        ),
+      ),
+    );
+    await expect(updateConfigurationCatalogEntry("bindPort", "8080", "v1.stale")).rejects.toBeInstanceOf(
+      ConfigurationCatalogConflictError,
+    );
+    await expect(updateConfigurationCatalogEntry("bindPort", "8080")).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("9992"),
+    });
+  });
+
+  it("entry coercion carries the opaque concurrencyToken (#9794)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ ...PORT_ENTRY, concurrencyToken: "v1.abc" }, 200)),
+    );
+    const entry = await getConfigurationCatalogEntry("bindPort");
+    expect(entry.concurrencyToken).toBe("v1.abc");
   });
 
   it("update 403 maps to ConfigurationCatalogForbiddenError", async () => {

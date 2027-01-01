@@ -19,7 +19,13 @@ package com.percussion.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.services.auth.mfa.impl.PSWebAuthnConfigResolver;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -27,6 +33,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.apache.commons.lang3.StringUtils;
 
 /**
@@ -684,6 +692,95 @@ final class ConfigurationCatalog {
     return SECRET_KEY_MARKER.matcher(key).find();
   }
 
+  /**
+   * Per-JVM HMAC key for optimistic-concurrency tokens (#9794). Random per JVM (never persisted
+   * or logged), so a token cannot be used to brute-force a secret offline and a token minted
+   * before a restart / by another node simply fails the comparison (409 → reload-and-retry,
+   * never a silent overwrite). The plain-value expectation path for non-secret entries does not
+   * depend on this key, so cross-node plain expectations still match.
+   */
+  private static final byte[] CONCURRENCY_TOKEN_KEY = newConcurrencyTokenKey();
+
+  private static byte[] newConcurrencyTokenKey() {
+    byte[] key = new byte[32];
+    new SecureRandom().nextBytes(key);
+    return key;
+  }
+
+  /** Effective live value used by {@link #toEntry}: the raw value, else the catalog default. */
+  static String effectiveValue(Definition definition, String rawCurrentValue) {
+    return rawCurrentValue != null ? rawCurrentValue : definition.defaultValue();
+  }
+
+  /**
+   * Opaque optimistic-concurrency token for one entry's effective live value (#9794): {@code
+   * v1.} + hex HMAC-SHA256(per-JVM key, framed key + effective value). Deterministic within this
+   * JVM for an unchanged value and sensitive to every value change, for secrets and non-secrets
+   * alike — the token itself is safe to expose on masked entries because the key never leaves
+   * the server.
+   */
+  static String concurrencyToken(Definition definition, String rawCurrentValue) {
+    String effective = effectiveValue(definition, rawCurrentValue);
+    ByteArrayOutputStream framed = new ByteArrayOutputStream();
+    writeFramed(framed, definition.key());
+    writeFramed(framed, effective);
+    byte[] payload = framed.toByteArray();
+    try {
+      Mac mac = Mac.getInstance("HmacSHA256");
+      mac.init(new SecretKeySpec(CONCURRENCY_TOKEN_KEY.clone(), "HmacSHA256"));
+      return "v1." + HexFormat.of().formatHex(mac.doFinal(payload));
+    } catch (GeneralSecurityException e) {
+      // HmacSHA256 is a required JCA algorithm; this fallback (keyed SHA-256) is unreachable in
+      // practice but keeps reads alive rather than failing the whole catalog.
+      try {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        digest.update(CONCURRENCY_TOKEN_KEY.clone());
+        return "v1." + HexFormat.of().formatHex(digest.digest(payload));
+      } catch (GeneralSecurityException fallbackFailure) {
+        throw new IllegalStateException("SHA-256 unavailable", fallbackFailure);
+      }
+    }
+  }
+
+  /** Length-prefixed framing (length -1 = {@code null}) so key/value boundaries are unambiguous. */
+  private static void writeFramed(ByteArrayOutputStream out, String value) {
+    if (value == null) {
+      out.write(0xFF);
+      out.write(0xFF);
+      out.write(0xFF);
+      out.write(0xFF);
+      return;
+    }
+    byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+    out.write((bytes.length >>> 24) & 0xFF);
+    out.write((bytes.length >>> 16) & 0xFF);
+    out.write((bytes.length >>> 8) & 0xFF);
+    out.write(bytes.length & 0xFF);
+    out.writeBytes(bytes);
+  }
+
+  /**
+   * Whether a caller-supplied {@code expectedCurrentValue} (#9794) matches the live value: the
+   * opaque {@link #concurrencyToken} always matches (compared in constant time); for non-secret
+   * entries the exact effective current value also matches. A raw secret value and the {@code
+   * ********} mask never match a secret entry — neither distinguishes one secret from another,
+   * and accepting them would either leak or void the check.
+   */
+  static boolean concurrencyExpectationMatches(
+      Definition definition, String rawCurrentValue, String expectedCurrentValue) {
+    if (expectedCurrentValue == null) {
+      return false;
+    }
+    String token = concurrencyToken(definition, rawCurrentValue);
+    if (MessageDigest.isEqual(
+        token.getBytes(StandardCharsets.UTF_8),
+        expectedCurrentValue.getBytes(StandardCharsets.UTF_8))) {
+      return true;
+    }
+    return !isSecret(definition)
+        && Objects.equals(expectedCurrentValue, effectiveValue(definition, rawCurrentValue));
+  }
+
   /** Mask a value for transport: secrets become {@code ********} when present, else null. */
   static String maskValue(String rawValue, boolean secret) {
     if (!secret) {
@@ -712,8 +809,11 @@ final class ConfigurationCatalog {
     entry.setRestartRequired(definition.restartRequired());
     entry.setVisibility(definition.visibility());
     // Compare raw values internally only; the boolean result cannot leak a secret.
-    String effective = rawCurrentValue != null ? rawCurrentValue : definition.defaultValue();
+    String effective = effectiveValue(definition, rawCurrentValue);
     entry.setModifiedFromDefault(!Objects.equals(effective, definition.defaultValue()));
+    // Opaque optimistic-concurrency token (#9794): derived from the effective value under the
+    // per-JVM HMAC key, so it is safe on masked secret entries and on exports alike.
+    entry.setConcurrencyToken(concurrencyToken(definition, rawCurrentValue));
     entry.setPendingRestart(Boolean.FALSE);
     entry.setReadOnly(definition.readOnly());
     Constraints constraints = constraintsFor(definition);

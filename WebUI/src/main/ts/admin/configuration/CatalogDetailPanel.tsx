@@ -63,7 +63,16 @@ export interface CatalogDetailPanelProps {
   detailLoading: boolean;
   editError: string | null;
   editSuccess: string | null;
+  /**
+   * Server 409 message with the masked current state (#9794), or {@code null} when no
+   * optimistic-concurrency conflict is showing. The draft stays in the editor while set.
+   */
+  editConflict?: string | null;
   onClose: () => void;
+  /** Reload the latest server entry, discarding the draft (#9794 conflict banner). */
+  onReloadConflict?: () => void;
+  /** Retry the preserved draft with a fresh token (#9794 conflict banner). */
+  onOverwriteConflict?: () => void;
   onEditValueChange: (value: string) => void;
   onListDraftChange: (value: string) => void;
   onAddListTokens: () => void;
@@ -99,7 +108,10 @@ export function CatalogDetailPanel({
   detailLoading,
   editError,
   editSuccess,
+  editConflict = null,
   onClose,
+  onReloadConflict,
+  onOverwriteConflict,
   onEditValueChange,
   onListDraftChange,
   onAddListTokens,
@@ -341,6 +353,44 @@ export function CatalogDetailPanel({
             : message(ADMIN_MSG.CONFIG_HISTORY)}
         </button>
       </form>
+      {editConflict && (
+        <div
+          role="alert"
+          data-testid="config-edit-conflict"
+          style={{
+            marginTop: 12,
+            border: "1px solid #f59e0b",
+            borderRadius: 8,
+            padding: 12,
+            color: "#92400e",
+          }}
+        >
+          <p style={{ margin: "0 0 4px", fontWeight: 600 }}>
+            {message(ADMIN_MSG.CONFIG_CONFLICT_HEADING)}
+          </p>
+          <p style={{ margin: "0 0 8px" }}>{editConflict}</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <button
+              type="button"
+              data-testid="config-conflict-reload"
+              style={buttonStyle}
+              disabled={writeBusy || entryReadOnly}
+              onClick={onReloadConflict}
+            >
+              {message(ADMIN_MSG.CONFIG_CONFLICT_RELOAD)}
+            </button>
+            <button
+              type="button"
+              data-testid="config-conflict-overwrite"
+              style={buttonStyle}
+              disabled={writeBusy || entryReadOnly}
+              onClick={onOverwriteConflict}
+            >
+              {message(ADMIN_MSG.CONFIG_CONFLICT_OVERWRITE)}
+            </button>
+          </div>
+        </div>
+      )}
       {historyOpen && (
         <div data-testid="config-history-panel" style={{ marginTop: 16 }}>
           <h4 id="config-history-heading" style={{ margin: "0 0 8px" }}>

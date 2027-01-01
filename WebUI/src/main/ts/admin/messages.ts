@@ -967,6 +967,13 @@ export const ADMIN_MSG = {
   CONFIG_ROLLBACK: "perc.ui.admin.configcatalog@Roll back last change",
   CONFIG_ROLLING_BACK: "perc.ui.admin.configcatalog@Rolling back...",
   CONFIG_SAVE_OK: "perc.ui.admin.configcatalog@Configuration value saved.",
+  // Optimistic-concurrency conflict banner (#9794): a stale token on save (409) keeps the
+  // draft; Reload discards it for the latest server value, Overwrite retries with a fresh
+  // token. TMX serialization for these keys follows the owning pass (cf. #9702 precedent).
+  CONFIG_CONFLICT_HEADING:
+    "perc.ui.admin.configcatalog@This configuration changed since you loaded it. Your draft has not been saved.",
+  CONFIG_CONFLICT_RELOAD: "perc.ui.admin.configcatalog@Reload latest server value",
+  CONFIG_CONFLICT_OVERWRITE: "perc.ui.admin.configcatalog@Overwrite with my draft",
   CONFIG_ROLLBACK_OK: "perc.ui.admin.configcatalog@Rolled back to the previous backup.",
   // One-click reset to the shipped catalog default (#9481).
   CONFIG_RESET: "perc.ui.admin.configcatalog@Reset to default",

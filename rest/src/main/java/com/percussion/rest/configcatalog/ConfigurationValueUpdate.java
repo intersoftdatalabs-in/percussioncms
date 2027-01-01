@@ -28,6 +28,14 @@ import jakarta.xml.bind.annotation.XmlRootElement;
  * <p>Secret guardrail: for a secret entry, a blank value, {@code null}, or the mask {@code
  * ********} means "keep the stored secret" — the server never persists the mask as a real secret
  * and never echoes a secret back.
+ *
+ * <p>Optimistic concurrency (#9794): {@code expectedCurrentValue} is optional. Omit it (or send
+ * {@code null}) for the legacy unconditional update. When present, the server compares it —
+ * inside the per-file write lock — against the live value and rejects a stale expectation with
+ * HTTP 409 without writing the file or audit log. Send the entry's opaque {@code
+ * concurrencyToken}; for non-secret entries the exact current value is also accepted. For secret
+ * entries only the opaque token is accepted, so a raw secret (or the {@code ********} mask,
+ * which is identical for every secret) never has to cross the wire as the expectation.
  */
 @XmlRootElement(name = "ConfigurationValueUpdate")
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -35,11 +43,17 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 public class ConfigurationValueUpdate {
 
   private String value;
+  private String expectedCurrentValue;
 
   public ConfigurationValueUpdate() {}
 
   public ConfigurationValueUpdate(String value) {
     this.value = value;
+  }
+
+  public ConfigurationValueUpdate(String value, String expectedCurrentValue) {
+    this.value = value;
+    this.expectedCurrentValue = expectedCurrentValue;
   }
 
   @Schema(
@@ -51,5 +65,23 @@ public class ConfigurationValueUpdate {
 
   public void setValue(String value) {
     this.value = value;
+  }
+
+  /**
+   * Optional optimistic-concurrency expectation (#9794): the {@code concurrencyToken} returned
+   * with the entry the caller read (for non-secret entries, the exact current value is also
+   * accepted). {@code null}/absent keeps the legacy unconditional update.
+   */
+  @Schema(
+      description =
+          "Optional optimistic-concurrency expectation (#9794): the entry concurrencyToken"
+              + " (non-secret entries also accept the exact current value). Absent = legacy"
+              + " unconditional update; stale = HTTP 409, nothing written")
+  public String getExpectedCurrentValue() {
+    return expectedCurrentValue;
+  }
+
+  public void setExpectedCurrentValue(String expectedCurrentValue) {
+    this.expectedCurrentValue = expectedCurrentValue;
   }
 }

@@ -215,6 +215,32 @@ public interface IConfigurationCatalogAdaptor {
   ConfigurationCatalogEntry updateValue(String key, String newValue);
 
   /**
+   * Typed write with optimistic concurrency (#9794). Behaves exactly like {@link
+   * #updateValue(String, String)} when {@code expectedCurrentValue} is {@code null} (legacy
+   * unconditional update — existing clients that omit the token are unaffected). When an
+   * expectation is supplied, implementations compare it against the live value inside the
+   * per-file write lock and, when stale, throw a {@code WebApplicationException} with status
+   * {@code 409} (message carrying the masked current server state) without writing the backing
+   * file or the audit log. The expectation is the entry's opaque {@code concurrencyToken}; for
+   * non-secret entries the exact current value is also accepted. Secret expectations are only
+   * ever the opaque token — never a raw secret or the mask.
+   *
+   * <p>The default implementation delegates to {@link #updateValue(String, String)} so existing
+   * test stubs and legacy bridges keep compiling and working unchanged; the production
+   * sitemanage adaptor overrides this method.
+   *
+   * @param key exact catalog key
+   * @param newValue typed value as text; blank keeps a stored secret
+   * @param expectedCurrentValue optional concurrency token / expected live value, or {@code null}
+   *     to skip the check
+   * @return the updated entry (secret masked), or {@code null} when the key is not in the catalog
+   */
+  default ConfigurationCatalogEntry updateValue(
+      String key, String newValue, String expectedCurrentValue) {
+    return updateValue(key, newValue);
+  }
+
+  /**
    * Restore the most recent backup of the source file backing {@code key} (#9062). Admin role
    * required; audited like a write. The pre-rollback file is itself backed up first so a rollback
    * can be undone by rolling back again.

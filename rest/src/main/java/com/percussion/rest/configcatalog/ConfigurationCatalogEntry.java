@@ -60,6 +60,7 @@ public class ConfigurationCatalogEntry {
   private String changedAt;
   private String restartRequiredSince;
   private Boolean readOnly;
+  private String concurrencyToken;
 
   public ConfigurationCatalogEntry() {}
 
@@ -317,5 +318,27 @@ public class ConfigurationCatalogEntry {
 
   public void setReadOnly(Boolean readOnly) {
     this.readOnly = readOnly;
+  }
+
+  /**
+   * Opaque optimistic-concurrency token for the live value (#9794). Send it back verbatim as
+   * {@code expectedCurrentValue} on a single-key PUT to receive HTTP 409 (and no write) when
+   * another administrator changed the value since this entry was read. The token is keyed
+   * server-side, so for secret entries it never exposes — and cannot be used to brute-force —
+   * the stored secret; it changes whenever the live value changes. Tokens do not survive a
+   * server restart or node change: a stale/foreign token is simply a 409, recoverable by
+   * reloading the entry. Absent/{@code null} on legacy payloads means "send no expectation"
+   * (backwards-compatible unconditional update).
+   */
+  @Schema(
+      description =
+          "Opaque optimistic-concurrency token (#9794): echo as expectedCurrentValue on PUT;"
+              + " a stale token is HTTP 409 with nothing written. Never a raw secret value")
+  public String getConcurrencyToken() {
+    return concurrencyToken;
+  }
+
+  public void setConcurrencyToken(String concurrencyToken) {
+    this.concurrencyToken = concurrencyToken;
   }
 }
