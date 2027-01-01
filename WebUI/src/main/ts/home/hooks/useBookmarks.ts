@@ -63,6 +63,52 @@ function resolveId(item: ContentListItem | string | null | undefined): string | 
   return contentItemId(item);
 }
 
+/** Resolved mycontent snapshot: bookmark id set plus the row list. */
+interface BookmarkSnapshot {
+  ids: Set<string>;
+  items: ContentListItem[];
+}
+
+function snapshotFromList(list: ContentListItem[]): BookmarkSnapshot {
+  const items = Array.isArray(list) ? [...list] : [];
+  const ids = new Set<string>();
+  for (const row of items) {
+    const id = contentItemId(row);
+    if (id) {
+      ids.add(id);
+    }
+  }
+  return { ids, items };
+}
+
+/** Append an added bookmark row unless the id is already present (#9824). */
+function appendBookmarkRow(
+  prev: ContentListItem[],
+  id: string,
+  item: ContentListItem | string,
+): ContentListItem[] {
+  if (prev.some((row) => contentItemId(row) === id)) {
+    return prev;
+  }
+  return [...prev, typeof item === "string" ? { id } : item];
+}
+
+/** Drop a removed bookmark row by id (#9824). */
+function withoutBookmarkRow(
+  prev: ContentListItem[],
+  id: string,
+): ContentListItem[] {
+  return prev.filter((row) => contentItemId(row) !== id);
+}
+
+/** User-facing error text for a load/save failure, or null when redirecting. */
+function bookmarkErrorMessage(err: unknown): string | null {
+  if (isSessionRedirectError(err)) {
+    return null;
+  }
+  return formatApiError(err, message(MSG.ERROR_GENERIC));
+}
+
 /**
  * Shared My Pages / Bookmarks membership for Home sections.
  *
@@ -76,31 +122,33 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
 
+  const applySnapshot = useCallback((list: ContentListItem[]) => {
+    const snapshot = snapshotFromList(list);
+    setBookmarkIds(snapshot.ids);
+    setBookmarkItems(snapshot.items);
+    setError(null);
+  }, []);
+
+  const reportIfError = useCallback((err: unknown) => {
+    const text = bookmarkErrorMessage(err);
+    if (text != null) {
+      setError(text);
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     if (!enabled) {
       return;
     }
     setLoading(true);
     try {
-      const list = await fetchMyContent();
-      const next = new Set<string>();
-      for (const row of list) {
-        const id = contentItemId(row);
-        if (id) {
-          next.add(id);
-        }
-      }
-      setBookmarkIds(next);
-      setBookmarkItems(Array.isArray(list) ? [...list] : []);
-      setError(null);
+      applySnapshot(await fetchMyContent());
     } catch (err: unknown) {
-      if (!isSessionRedirectError(err)) {
-        setError(formatApiError(err, message(MSG.ERROR_GENERIC)));
-      }
+      reportIfError(err);
     } finally {
       setLoading(false);
     }
-  }, [enabled]);
+  }, [enabled, applySnapshot, reportIfError]);
 
   useEffect(() => {
     if (!enabled) {
@@ -111,25 +159,14 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
     setLoading(true);
     fetchMyContent()
       .then((list) => {
-        if (cancelled) {
-          return;
+        if (!cancelled) {
+          applySnapshot(list);
         }
-        const next = new Set<string>();
-        for (const row of list) {
-          const id = contentItemId(row);
-          if (id) {
-            next.add(id);
-          }
-        }
-        setBookmarkIds(next);
-        setBookmarkItems(Array.isArray(list) ? [...list] : []);
-        setError(null);
       })
       .catch((err: unknown) => {
-        if (cancelled || isSessionRedirectError(err)) {
-          return;
+        if (!cancelled) {
+          reportIfError(err);
         }
-        setError(formatApiError(err, message(MSG.ERROR_GENERIC)));
       })
       .finally(() => {
         if (!cancelled) {
@@ -139,7 +176,7 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
     return () => {
       cancelled = true;
     };
-  }, [enabled]);
+  }, [enabled, applySnapshot, reportIfError]);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -158,9 +195,7 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
       setError(null);
       return true;
     } catch (err: unknown) {
-      if (!isSessionRedirectError(err)) {
-        setError(formatApiError(err, message(MSG.ERROR_GENERIC)));
-      }
+      reportIfError(err);
       return false;
     } finally {
       setPendingIds((prev) => {
@@ -169,7 +204,7 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
         return next;
       });
     }
-  }, []);
+  }, [reportIfError]);
 
   const addBookmark = useCallback(
     async (item: ContentListItem | string) => {
@@ -181,14 +216,7 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
       return withPending(id, async () => {
         await addToMyPages(id);
         setBookmarkIds((prev) => new Set(prev).add(id));
-        setBookmarkItems((prev) => {
-          if (prev.some((row) => contentItemId(row) === id)) {
-            return prev;
-          }
-          const row: ContentListItem =
-            typeof item === "string" ? { id } : item;
-          return [...prev, row];
-        });
+        setBookmarkItems((prev) => appendBookmarkRow(prev, id, item));
       });
     },
     [withPending],
@@ -208,9 +236,7 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
           next.delete(id);
           return next;
         });
-        setBookmarkItems((prev) =>
-          prev.filter((row) => contentItemId(row) !== id),
-        );
+        setBookmarkItems((prev) => withoutBookmarkRow(prev, id));
       });
     },
     [withPending],
