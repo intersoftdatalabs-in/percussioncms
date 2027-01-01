@@ -52,6 +52,11 @@ import { SiteRenameSection } from "./SiteRenameSection";
 import { SiteNavSections } from "./SiteNavSections";
 import { VirtualSiteSourcePanel } from "./VirtualSiteSourcePanel";
 
+/** Canonical flag as rendered by the catalog badge (`SitesPanel.tsx`) and this panel. */
+function siteCanonicalFlag(site: SiteDef): boolean {
+  return (site.isCanonical ?? site.canonical) === true;
+}
+
 const inputStyle: React.CSSProperties = {
   padding: "8px",
   border: `1px solid ${catalogColors.softBorder}`,
@@ -100,6 +105,8 @@ export function SiteDetailPanel({
   const [overrideSystemJQueryUI, setOverrideSystemJQueryUI] = useState(
     site.overrideSystemJQueryUI === true,
   );
+  // #9851 canonical tag rendering flag (wire `canonical` / `isCanonical`).
+  const [isCanonical, setIsCanonical] = useState(() => siteCanonicalFlag(site));
   const [additionalHeadContent, setAdditionalHeadContent] = useState(
     site.siteAdditionalHeadContent || "",
   );
@@ -121,6 +128,9 @@ export function SiteDetailPanel({
   );
   const [baselineOverrideSystemJQueryUI, setBaselineOverrideSystemJQueryUI] = useState(
     site.overrideSystemJQueryUI === true,
+  );
+  const [baselineIsCanonical, setBaselineIsCanonical] = useState(() =>
+    siteCanonicalFlag(site),
   );
   const [baselineAdditionalHeadContent, setBaselineAdditionalHeadContent] = useState(
     site.siteAdditionalHeadContent || "",
@@ -187,6 +197,7 @@ export function SiteDetailPanel({
     setDefaultFileExtention(site.defaultFileExtention || "");
     setOverrideSystemJQuery(site.overrideSystemJQuery === true);
     setOverrideSystemJQueryUI(site.overrideSystemJQueryUI === true);
+    setIsCanonical(siteCanonicalFlag(site));
     setAdditionalHeadContent(site.siteAdditionalHeadContent || "");
     setAfterBodyOpenContent(site.siteAfterBodyOpenContent || "");
     setBeforeBodyCloseContent(site.siteBeforeBodyCloseContent || "");
@@ -195,6 +206,7 @@ export function SiteDetailPanel({
     setBaselineDefaultFileExtention(site.defaultFileExtention || "");
     setBaselineOverrideSystemJQuery(site.overrideSystemJQuery === true);
     setBaselineOverrideSystemJQueryUI(site.overrideSystemJQueryUI === true);
+    setBaselineIsCanonical(siteCanonicalFlag(site));
     setBaselineAdditionalHeadContent(site.siteAdditionalHeadContent || "");
     setBaselineAfterBodyOpenContent(site.siteAfterBodyOpenContent || "");
     setBaselineBeforeBodyCloseContent(site.siteBeforeBodyCloseContent || "");
@@ -206,7 +218,7 @@ export function SiteDetailPanel({
       setNewTplName("");
       setTplError(null);
     }
-  }, [site.description, site.baseUrl, site.workflowName, site.siteProtocol, site.defaultDocument, site.defaultFileExtention, site.overrideSystemJQuery, site.overrideSystemJQueryUI, site.siteAdditionalHeadContent, site.siteAfterBodyOpenContent, site.siteBeforeBodyCloseContent, site.associatedTemplates, site.associatedTemplatesGap, siteKey]);
+  }, [site.description, site.baseUrl, site.workflowName, site.siteProtocol, site.defaultDocument, site.defaultFileExtention, site.overrideSystemJQuery, site.overrideSystemJQueryUI, site.isCanonical, site.canonical, site.siteAdditionalHeadContent, site.siteAfterBodyOpenContent, site.siteBeforeBodyCloseContent, site.associatedTemplates, site.associatedTemplatesGap, siteKey]);
 
   // Catalog list rows omit associatedTemplates; load the site detail so the
   // Templates tab edits real server state instead of an empty baseline.
@@ -305,6 +317,7 @@ export function SiteDetailPanel({
   const defaultExtDirty = defaultFileExtention.trim() !== baselineDefaultFileExtention.trim();
   const jqueryDirty = overrideSystemJQuery !== baselineOverrideSystemJQuery;
   const jqueryUIDirty = overrideSystemJQueryUI !== baselineOverrideSystemJQueryUI;
+  const canonicalDirty = isCanonical !== baselineIsCanonical;
   const headContentDirty = additionalHeadContent.trim() !== baselineAdditionalHeadContent.trim();
   const afterBodyDirty = afterBodyOpenContent.trim() !== baselineAfterBodyOpenContent.trim();
   const beforeBodyDirty = beforeBodyCloseContent.trim() !== baselineBeforeBodyCloseContent.trim();
@@ -323,6 +336,7 @@ export function SiteDetailPanel({
     defaultExtDirty ||
     jqueryDirty ||
     jqueryUIDirty ||
+    canonicalDirty ||
     headContentDirty ||
     afterBodyDirty ||
     beforeBodyDirty;
@@ -360,6 +374,7 @@ export function SiteDetailPanel({
     setDefaultFileExtention(baselineDefaultFileExtention);
     setOverrideSystemJQuery(baselineOverrideSystemJQuery);
     setOverrideSystemJQueryUI(baselineOverrideSystemJQueryUI);
+    setIsCanonical(baselineIsCanonical);
     setAdditionalHeadContent(baselineAdditionalHeadContent);
     setAfterBodyOpenContent(baselineAfterBodyOpenContent);
     setBeforeBodyCloseContent(baselineBeforeBodyCloseContent);
@@ -448,6 +463,12 @@ export function SiteDetailPanel({
       typeof saved.overrideSystemJQueryUI === "boolean"
         ? saved.overrideSystemJQueryUI
         : overrideSystemJQueryUI;
+    const nextIsCanonical =
+      typeof saved.isCanonical === "boolean"
+        ? saved.isCanonical
+        : typeof saved.canonical === "boolean"
+          ? saved.canonical
+          : isCanonical;
     const nextHeadContent = saved.siteAdditionalHeadContent ?? additionalHeadContent.trim();
     const nextAfterBodyContent =
       saved.siteAfterBodyOpenContent ?? afterBodyOpenContent.trim();
@@ -462,6 +483,7 @@ export function SiteDetailPanel({
     setDefaultFileExtention(nextDefaultFileExtention);
     setOverrideSystemJQuery(nextOverrideJQuery);
     setOverrideSystemJQueryUI(nextOverrideJQueryUI);
+    setIsCanonical(nextIsCanonical);
     setAdditionalHeadContent(nextHeadContent);
     setAfterBodyOpenContent(nextAfterBodyContent);
     setBeforeBodyCloseContent(nextBeforeBodyContent);
@@ -475,6 +497,7 @@ export function SiteDetailPanel({
     setBaselineDefaultFileExtention(nextDefaultFileExtention);
     setBaselineOverrideSystemJQuery(nextOverrideJQuery);
     setBaselineOverrideSystemJQueryUI(nextOverrideJQueryUI);
+    setBaselineIsCanonical(nextIsCanonical);
     setBaselineAdditionalHeadContent(nextHeadContent);
     setBaselineAfterBodyOpenContent(nextAfterBodyContent);
     setBaselineBeforeBodyCloseContent(nextBeforeBodyContent);
@@ -497,6 +520,7 @@ export function SiteDetailPanel({
       ...(defaultExtDirty ? { defaultFileExtention: defaultFileExtention.trim() } : {}),
       ...(jqueryDirty ? { overrideSystemJQuery } : {}),
       ...(jqueryUIDirty ? { overrideSystemJQueryUI } : {}),
+      ...(canonicalDirty ? { canonical: isCanonical } : {}),
       ...(headContentDirty
         ? { siteAdditionalHeadContent: additionalHeadContent.trim() }
         : {}),
@@ -716,6 +740,20 @@ export function SiteDetailPanel({
             <dt>{DEV_MSG.SITE_COL_PAGE_BASED}</dt>
             <dd style={{ margin: 0 }}>
               {site.pageBasedSite ? DEV_MSG.SITE_YES : DEV_MSG.SITE_NO}
+            </dd>
+            <dt>{DEV_MSG.SITE_FLAG_CANONICAL}</dt>
+            <dd style={{ margin: 0 }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                <input
+                  type="checkbox"
+                  data-testid="developer-site-canonical"
+                  checked={isCanonical}
+                  disabled={fieldsLocked || saveBusy || deleteBusy}
+                  aria-label={DEV_MSG.SITE_FLAG_CANONICAL}
+                  onChange={(e) => setIsCanonical(e.target.checked)}
+                />
+                <span>{isCanonical ? DEV_MSG.SITE_YES : DEV_MSG.SITE_NO}</span>
+              </label>
             </dd>
             <dt>{DEV_MSG.SITE_COL_WORKFLOW}</dt>
             <dd style={{ margin: 0 }}>

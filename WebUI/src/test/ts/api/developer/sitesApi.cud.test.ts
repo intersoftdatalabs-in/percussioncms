@@ -94,6 +94,15 @@ describe("sitesApi CUD", () => {
     expect(out.description).toBe("n");
   });
 
+  it("updateSite sends canonical write flag and parses canonical response (#9851)", async () => {
+    put.mockResolvedValue({ Site: { name: "NightlySite", canonical: false } });
+    const out = await updateSite("NightlySite", { name: "NightlySite", canonical: false });
+    expect(put).toHaveBeenCalledWith("/services/sites/NightlySite", {
+      Site: { name: "NightlySite", canonical: false },
+    });
+    expect(out.canonical).toBe(false);
+  });
+
   it("deleteSite deletes encoded name", async () => {
     del.mockResolvedValue(undefined);
     await deleteSite("My Site");

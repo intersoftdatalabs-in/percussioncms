@@ -736,6 +736,122 @@ describe("SiteDetailPanel", () => {
     );
   });
 
+  it("renders canonical checkbox from wire flag and gates it behind Edit (#9851)", () => {
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonical: false }}
+        onBack={() => undefined}
+      />,
+    );
+    const box = screen.getByTestId("developer-site-canonical") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(box).toBeDisabled();
+    expect(box.getAttribute("aria-label")).toBe(DEV_MSG.SITE_FLAG_CANONICAL);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    expect(box).not.toBeDisabled();
+  });
+
+  it("prefers isCanonical over canonical fallback for the checkbox (#9851)", () => {
+    const { unmount } = render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonical: false, isCanonical: true }}
+        onBack={() => undefined}
+      />,
+    );
+    expect(
+      (screen.getByTestId("developer-site-canonical") as HTMLInputElement).checked,
+    ).toBe(true);
+    unmount();
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, isCanonical: false }}
+        onBack={() => undefined}
+      />,
+    );
+    expect(
+      (screen.getByTestId("developer-site-canonical") as HTMLInputElement).checked,
+    ).toBe(false);
+  });
+
+  it("saves toggled canonical flag and omits untouched fields (#9851)", async () => {
+    updateSite.mockResolvedValue({
+      ...sampleSite,
+      canonical: false,
+      associatedTemplates: [],
+    });
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonical: true }}
+        onBack={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-site-canonical"));
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledWith(
+        "Corporate",
+        expect.objectContaining({ canonical: false }),
+      );
+    });
+    const payload = updateSite.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty("siteProtocol");
+    expect(payload).not.toHaveProperty("overrideSystemJQuery");
+    expect(payload).not.toHaveProperty("canonicalReplace");
+    expect(
+      (screen.getByTestId("developer-site-canonical") as HTMLInputElement).checked,
+    ).toBe(false);
+  });
+
+  it("omits untouched canonical flag when saving other fields (#9851)", async () => {
+    updateSite.mockResolvedValue({
+      ...sampleSite,
+      description: "changed",
+      canonical: true,
+      associatedTemplates: [],
+    });
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonical: true }}
+        onBack={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-description-input"), {
+      target: { value: "changed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledWith(
+        "Corporate",
+        expect.objectContaining({ description: "changed" }),
+      );
+    });
+    const payload = updateSite.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty("canonical");
+    expect(
+      (screen.getByTestId("developer-site-canonical") as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+
+  it("restores canonical checkbox on Cancel (#9851)", () => {
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonical: true }}
+        onBack={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.click(screen.getByTestId("developer-site-canonical"));
+    expect(
+      (screen.getByTestId("developer-site-canonical") as HTMLInputElement).checked,
+    ).toBe(false);
+    fireEvent.click(screen.getByTestId("developer-site-lock-cancel"));
+    expect(
+      (screen.getByTestId("developer-site-canonical") as HTMLInputElement).checked,
+    ).toBe(true);
+  });
+
   it("pins client-only localEditMode: /services/sites has no lock endpoint (#9072)", () => {
     render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
     expect(screen.getByTestId("developer-site-lock-icon").getAttribute("aria-label")).toBe(

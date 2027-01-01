@@ -150,7 +150,7 @@ named Sites. A successful HTTP 200 with Site entries — including `SiteList`, n
 `Site`/`sites`/`item` wraps, or `SiteSummary` — must populate the table (never a silent
 blank). Load failures show **Could not load sites** rather than the empty state.
 
-### Edit site HTML injection, jQuery, protocol, and default document
+### Edit site HTML injection, jQuery, protocol, default document, and canonical flag
 
 On **Developer → Sites**, open a site and click **Edit** on the **General** tab to change
 the site-level publishing settings that were previously read-only or missing:
@@ -160,6 +160,10 @@ the site-level publishing settings that were previously read-only or missing:
   path separators are rejected.
 - **Default file extension** (`defaultFileExtention`) — letters or digits without a
   leading dot (for example `html`); blank clears the stored extension.
+- **Canonical** (`canonical`, the REST wire name for `isCanonical`) — checkbox that
+  enables or disables rendering of the site's canonical URL tags. The site catalog
+  **Flags** column shows **Canonical** only while this flag is enabled, so the catalog
+  badge and the checkbox stay in sync after save and reload.
 - **Override system jQuery** and **Override system jQuery UI** — checkboxes that store
   the site-level overrides instead of the system libraries.
 - **Additional head content** (`siteAdditionalHeadContent`), **After body open content**
@@ -171,10 +175,10 @@ the site-level publishing settings that were previously read-only or missing:
 Invalid protocol, default-document, or extension values are flagged on the field and
 **Save** does not call the server until they are corrected; the REST API
 (`PUT /services/sites/{nameOrId}`) rejects the same values with **400**. The REST write
-is partial: a field that is omitted (including the jQuery override flags, protocol,
-default document, and default file extension) preserves the stored value, so saving a
-description-only change never resets the other settings. **Cancel** restores every field
-to the last saved values.
+is partial: a field that is omitted (including the canonical flag, jQuery override
+flags, protocol, default document, and default file extension) preserves the stored
+value, so saving a description-only change never resets the other settings. **Cancel**
+restores every field to the last saved values.
 
 ### Create a site (two-step wizard)
 
