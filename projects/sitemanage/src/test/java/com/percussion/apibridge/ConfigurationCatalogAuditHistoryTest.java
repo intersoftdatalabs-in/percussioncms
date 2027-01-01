@@ -595,6 +595,53 @@ class ConfigurationCatalogAuditHistoryTest {
     assertFalse(Files.exists(auditPath));
   }
 
+  @Test
+  void auditStatsAreAdminOnlyAndReflectLiveRetentionKeys() {
+    // Non-Admin: fail-closed 403 before any store read (no audit file appears).
+    ConfigurationCatalogAdaptor denied = adaptor(() -> false);
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, denied::auditStats);
+    assertEquals(403, ex.getResponse().getStatus());
+    assertFalse(Files.exists(auditPath));
+
+    // Admin with tightened live retention keys: two accepted updates retain only the newest
+    // record and rotate the pruned one; stats report the effective limits and pruning.
+    propsMap.put("configCatalog.audit.maxEntries", "1");
+    // Age pruning stays off here: the store clock is real time while entry timestamps come
+    // from the fake adaptor clock (age pruning is covered in the store test with an
+    // injected clock); count-based rotation is what this test proves.
+    propsMap.put("configCatalog.audit.maxAgeDays", "0");
+    propsMap.put("configCatalog.audit.rotatedMaxEntries", "10");
+    ConfigurationCatalogAdaptor admin = adaptor(() -> true);
+    admin.updateValue("bindPort", "8080");
+    clock.advanceSeconds(60);
+    admin.updateValue("bindPort", "8888");
+
+    var stats = admin.auditStats();
+    assertEquals(1, stats.getRetainedCount());
+    assertEquals(1, stats.getMaxEntries());
+    assertEquals(0, stats.getMaxAgeDays());
+    assertEquals(10, stats.getRotatedMaxEntries());
+    assertEquals(1, stats.getRotatedCount());
+    assertEquals(1, stats.getPrunedCount());
+    assertTrue(stats.isPruningOccurred());
+    assertEquals("2026-02-01T00:01:00Z", stats.getNewestTimestamp());
+    assertEquals(stats.getNewestTimestamp(), stats.getOldestTimestamp());
+  }
+
+  @Test
+  void auditStatsDefaultsWhenRetentionKeysAbsent() {
+    var stats = adaptor(() -> true).auditStats();
+    assertEquals(0, stats.getRetainedCount());
+    assertEquals(2000, stats.getMaxEntries());
+    assertEquals(0, stats.getMaxAgeDays());
+    assertEquals(2000, stats.getRotatedMaxEntries());
+    assertEquals(0, stats.getPrunedCount());
+    assertFalse(stats.isPruningOccurred());
+    assertEquals(null, stats.getOldestTimestamp());
+    assertEquals(null, stats.getNewestTimestamp());
+  }
+
   /** Controllable UTC clock so audit timestamps and date-range filters are deterministic. */
   static final class MutableClock extends Clock {
     private Instant instant;

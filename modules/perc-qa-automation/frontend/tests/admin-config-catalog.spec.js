@@ -4879,6 +4879,62 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
   });
 
+  test("Admin sees audit retention health and Clear filters resets the panel (#9839)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    await page.getByTestId("config-audit-button").click();
+    await expect(page.getByTestId("config-audit-panel")).toBeVisible({ timeout: 20_000 });
+
+    // Retention health summary renders from GET /audit/stats (counts only, no values).
+    await expect(page.getByTestId("config-audit-retention")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-audit-retention")).toContainText("entries retained");
+    const statsResponse = await page.request.get(
+      `${BASE_URL}/Rhythmyx/services/configcatalog/audit/stats`,
+    );
+    expect(statsResponse.ok()).toBeTruthy();
+    const statsBody = await statsResponse.json();
+    const stats = statsBody.ConfigurationCatalogAuditStats || statsBody;
+    expect(typeof stats.retainedCount).toBe("number");
+    expect(stats.maxEntries).toBeGreaterThan(0);
+    expect(typeof stats.prunedCount).toBe("number");
+    expect(typeof stats.pruningOccurred).toBe("boolean");
+    // The banner must agree with the API snapshot (same retained count).
+    await expect(page.getByTestId("config-audit-retention")).toContainText(
+      String(stats.retainedCount),
+    );
+
+    // Apply a no-match filter, then Clear filters must reset draft + applied and reload.
+    await page.getByTestId("config-audit-filter-key").fill("noSuchKey9839");
+    await page.getByTestId("config-audit-apply").click();
+    await expect(page.getByTestId("config-audit-empty")).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId("config-audit-clear-filters").click();
+    await expect(page.getByTestId("config-audit-filter-key")).toHaveValue("");
+    // Unfiltered reload settles: either the empty state (fresh cell) or the table/summary.
+    await expect
+      .poll(
+        async () => {
+          const empty = (await page.getByTestId("config-audit-empty").count()) > 0;
+          const table = (await page.getByTestId("config-audit-table").count()) > 0;
+          return empty || table;
+        },
+        { timeout: 20_000 },
+      )
+      .toBe(true);
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9839-config-audit-retention.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
   test("audit export failure surfaces inline with no success line (#9269)", async ({ page }) => {
     await page.route("**/configcatalog/audit/export**", async (route) => {
       return route.fulfill({

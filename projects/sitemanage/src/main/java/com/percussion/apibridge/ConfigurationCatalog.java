@@ -393,6 +393,16 @@ final class ConfigurationCatalog {
               "Maximum valid POST /scim/v2/Bulk requests per token per minute"
                   + " (HTTP 429 + Retry-After above threshold); must be at least 1.",
               "Security", SOURCE_SERVER_PROPERTIES, "integer", "60", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: configuration catalog audit retention (#9839; read live, no restart) ---
+          def("configCatalog.audit.maxEntries", "Configuration audit max retained entries",
+              "Newest configuration-change audit records retained in configuration-catalog-audit.jsonl; older records rotate into the bounded archive on append. Must be at least 1.",
+              "Logging", SOURCE_SERVER_PROPERTIES, "integer", "2000", false, false, VISIBILITY_ADMIN),
+          def("configCatalog.audit.maxAgeDays", "Configuration audit max age (days)",
+              "Audit records older than this many days are pruned (rotated) on append; 0 disables age-based pruning. Must be 0 or greater.",
+              "Logging", SOURCE_SERVER_PROPERTIES, "integer", "0", false, false, VISIBILITY_ADMIN),
+          def("configCatalog.audit.rotatedMaxEntries", "Configuration audit rotated archive max entries",
+              "Newest pruned audit records kept in the bounded rotated archive (configuration-catalog-audit-rotated.jsonl); 0 disables rotation (pruned records are counted, not archived). Must be 0 or greater.",
+              "Logging", SOURCE_SERVER_PROPERTIES, "integer", "2000", false, false, VISIBILITY_ADMIN),
           // --- server.properties: auth WebAuthn + SSO break-glass override (#9119) ---
           def("auth.webauthn.rpId", "WebAuthn relying party ID",
               "Explicit WebAuthn RP ID; empty derives it from the public base URL or the request host.",
@@ -1183,6 +1193,13 @@ final class ConfigurationCatalog {
           Map.entry("clientSessionWarning", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
           Map.entry("maxUsersAllowed", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
           Map.entry("secureKeyRotationTime", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry(
+              "configCatalog.audit.maxEntries", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "configCatalog.audit.maxAgeDays", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          Map.entry(
+              "configCatalog.audit.rotatedMaxEntries",
+              NumericRule.min(0, ZERO_OR_GREATER_RULE)),
           Map.entry("systemAuditLogRetentionDays", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
           Map.entry("auth.mfa.totpAllowedDriftSteps", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
           Map.entry("auth.mfa.lockoutMinutes", NumericRule.min(0, ZERO_OR_GREATER_RULE)),

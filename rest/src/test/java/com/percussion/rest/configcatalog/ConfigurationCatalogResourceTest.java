@@ -670,6 +670,36 @@ public class ConfigurationCatalogResourceTest {
     assertEquals(400, ex.getResponse().getStatus());
   }
 
+  @Test
+  public void auditStatsDelegatesToAdaptor() {
+    ConfigurationCatalogAuditStats expected =
+        new ConfigurationCatalogAuditStats(
+            2, 1, 30, 10, 1, 1, true, "2026-02-01T00:01:00Z", "2026-02-01T00:01:00Z");
+    when(adaptor.auditStats()).thenReturn(expected);
+
+    ConfigurationCatalogAuditStats out = resource.getAuditStats();
+
+    assertEquals(2, out.getRetainedCount());
+    assertEquals(1, out.getMaxEntries());
+    assertEquals(30, out.getMaxAgeDays());
+    assertEquals(10, out.getRotatedMaxEntries());
+    assertEquals(1, out.getRotatedCount());
+    assertEquals(1, out.getPrunedCount());
+    assertTrue(out.isPruningOccurred());
+    assertEquals("2026-02-01T00:01:00Z", out.getOldestTimestamp());
+    verify(adaptor).auditStats();
+  }
+
+  @Test
+  public void auditStatsNullFromAdaptorBecomesEmptySnapshot() {
+    when(adaptor.auditStats()).thenReturn(null);
+    ConfigurationCatalogAuditStats out = resource.getAuditStats();
+    assertEquals(0, out.getRetainedCount());
+    assertEquals(0, out.getPrunedCount());
+    assertTrue(!out.isPruningOccurred());
+    assertNull(out.getOldestTimestamp());
+  }
+
   private static ConfigurationCatalogAuditEntry auditEntryForExport() {
     ConfigurationCatalogAuditEntry entry = new ConfigurationCatalogAuditEntry();
     entry.setKey("auth.mail.password");

@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditPage;
+import com.percussion.rest.configcatalog.ConfigurationCatalogAuditStats;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRow;
@@ -158,6 +159,13 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   static final int AUDIT_DEFAULT_LIMIT = 50;
 
   static final int AUDIT_MAX_LIMIT = 200;
+
+  /** Audit retention keys (#9839), registered in {@link ConfigurationCatalog} and read live. */
+  static final String AUDIT_MAX_ENTRIES_KEY = "configCatalog.audit.maxEntries";
+
+  static final String AUDIT_MAX_AGE_DAYS_KEY = "configCatalog.audit.maxAgeDays";
+
+  static final String AUDIT_ROTATED_MAX_ENTRIES_KEY = "configCatalog.audit.rotatedMaxEntries";
 
   /** Audit record for one catalog change. Old/new values are ALWAYS masked for secrets. */
   record ConfigurationChangeAudit(
@@ -458,7 +466,12 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         auditLogPath != null
             ? auditLogPath
             : () -> rxConfigPath(ConfigurationCatalogAuditStore.AUDIT_FILE_NAME);
-    this.auditStore = new ConfigurationCatalogAuditStore(resolvedAuditPath);
+    // Retention is read live through propertyLookup on every append/stats call (#9839), so
+    // catalog edits to the retention keys apply without a restart. The method reference only
+    // dereferences fields assigned below/above once the adaptor is fully constructed.
+    this.auditStore =
+        new ConfigurationCatalogAuditStore(
+            resolvedAuditPath, this::currentAuditRetention, Instant::now);
     this.auditSink = auditSink != null ? auditSink : this::recordAudit;
     this.actorSupplier = actorSupplier != null ? actorSupplier : this::currentUserName;
     this.clock = clock != null ? clock : Clock.systemUTC();
@@ -1603,6 +1616,24 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     int end = (int) Math.min((long) total, (long) safeOffset + safeLimit);
     return new ConfigurationCatalogAuditPage(
         new ArrayList<>(matched.subList(safeOffset, end)), total, safeOffset, safeLimit);
+  }
+
+  @Override
+  public ConfigurationCatalogAuditStats auditStats() {
+    // Admin-only (#9839), fail-closed exactly like the audit list: RBAC runs before any store
+    // read, so a non-Admin caller always receives 403 and no retention metadata.
+    requireWriteAccess();
+    ConfigurationCatalogAuditStore.AuditStats stats = auditStore.stats();
+    return new ConfigurationCatalogAuditStats(
+        stats.retainedCount(),
+        stats.maxEntries(),
+        stats.maxAgeDays(),
+        stats.rotatedMaxEntries(),
+        stats.rotatedCount(),
+        stats.prunedCount(),
+        stats.pruningOccurred(),
+        stats.oldestTimestamp(),
+        stats.newestTimestamp());
   }
 
   @Override
@@ -3046,6 +3077,36 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   private static String serverProperty(String key) {
     return PSServer.getProperty(key);
+  }
+
+  /**
+   * Live audit retention policy (#9839): the three {@code configCatalog.audit.*} server.properties
+   * values read through the same lookup as catalog entries, so typed catalog edits (which update
+   * the live property) take effect on the next append without a restart. Blank/unparseable values
+   * fall back to the shipped defaults; the store sanitizes ranges as a second line of defense.
+   */
+  private ConfigurationCatalogAuditStore.RetentionPolicy currentAuditRetention() {
+    return new ConfigurationCatalogAuditStore.RetentionPolicy(
+        parseAuditRetentionInt(
+            AUDIT_MAX_ENTRIES_KEY, ConfigurationCatalogAuditStore.MAX_AUDIT_ENTRIES),
+        parseAuditRetentionInt(
+            AUDIT_MAX_AGE_DAYS_KEY, ConfigurationCatalogAuditStore.DEFAULT_MAX_AGE_DAYS),
+        parseAuditRetentionInt(
+            AUDIT_ROTATED_MAX_ENTRIES_KEY,
+            ConfigurationCatalogAuditStore.DEFAULT_ROTATED_MAX_ENTRIES));
+  }
+
+  private int parseAuditRetentionInt(String key, int fallback) {
+    String raw = currentPropertyValue(key);
+    if (raw == null || raw.isBlank()) {
+      return fallback;
+    }
+    try {
+      return Integer.parseInt(raw.trim());
+    } catch (NumberFormatException e) {
+      log.warn("Ignoring invalid audit retention value for {}: {}", key, e.getMessage());
+      return fallback;
+    }
   }
 
   /**

@@ -25,6 +25,7 @@ import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -140,5 +141,152 @@ class ConfigurationCatalogAuditStoreTest {
             IllegalStateException.class,
             () -> store.append(entry("bindPort", "2026-02-01T00:00:00Z")));
     assertTrue(ex.getMessage().contains("unavailable"));
+  }
+
+  // --- Retention, rotation, and health stats (#9839) ---
+
+  private ConfigurationCatalogAuditStore storeWithPolicy(
+      Path file, int maxEntries, int maxAgeDays, int rotatedMaxEntries, Instant now) {
+    return new ConfigurationCatalogAuditStore(
+        () -> file,
+        () -> new ConfigurationCatalogAuditStore.RetentionPolicy(
+            maxEntries, maxAgeDays, rotatedMaxEntries),
+        () -> now);
+  }
+
+  @Test
+  void prunedEntriesRotateToBoundedArchiveInsteadOfSilentDiscard() throws Exception {
+    Path file = tempDir.resolve("audit.jsonl");
+    ConfigurationCatalogAuditStore store =
+        storeWithPolicy(file, 3, 0, 2, Instant.parse("2026-02-10T00:00:00Z"));
+
+    for (int i = 1; i <= 5; i++) {
+      store.append(entry("key" + i, "2026-02-01T00:00:0" + i + "Z"));
+    }
+
+    // Main file keeps the newest 3; the bounded archive keeps the newest 2 pruned (key1, key2
+    // rotated out; only key2 survives the archive bound of 2 alongside... key1+key2 pruned,
+    // archive bound 2 keeps both).
+    assertEquals(
+        List.of("key3", "key4", "key5"),
+        store.readAll().stream().map(ConfigurationCatalogAuditEntry::getKey).toList());
+    Path rotated = ConfigurationCatalogAuditStore.rotatedFile(file);
+    assertTrue(Files.isRegularFile(rotated), "pruned entries must rotate to the archive file");
+    String archived = Files.readString(rotated, StandardCharsets.UTF_8);
+    assertTrue(archived.contains("\"key\":\"key1\""));
+    assertTrue(archived.contains("\"key\":\"key2\""));
+    assertFalse(archived.contains("\"key\":\"key3\""));
+  }
+
+  @Test
+  void rotatedArchiveIsBoundedKeepingNewestPruned() throws Exception {
+    Path file = tempDir.resolve("audit.jsonl");
+    ConfigurationCatalogAuditStore store =
+        storeWithPolicy(file, 2, 0, 3, Instant.parse("2026-02-10T00:00:00Z"));
+
+    for (int i = 1; i <= 7; i++) {
+      store.append(entry("key" + i, "2026-02-01T00:00:0" + i + "Z"));
+    }
+
+    // 5 records pruned over time; archive bound 3 keeps only the newest pruned three.
+    List<ConfigurationCatalogAuditEntry> archived =
+        storeWithPolicy(
+                ConfigurationCatalogAuditStore.rotatedFile(file),
+                100,
+                0,
+                100,
+                Instant.parse("2026-02-10T00:00:00Z"))
+            .readAll();
+    assertEquals(
+        List.of("key3", "key4", "key5"),
+        archived.stream().map(ConfigurationCatalogAuditEntry::getKey).toList());
+  }
+
+  @Test
+  void agePruningRotatesExpiredEntriesButKeepsUnparseableTimestamps() {
+    Path file = tempDir.resolve("audit.jsonl");
+    ConfigurationCatalogAuditStore store =
+        storeWithPolicy(file, 100, 7, 100, Instant.parse("2026-02-20T00:00:00Z"));
+
+    store.append(entry("oldKey", "2026-01-01T00:00:00Z"));
+    store.append(entry("freshKey", "2026-02-19T00:00:00Z"));
+    store.append(entry("undatedKey", "not-a-timestamp"));
+    // A fresh append triggers the sweep; the expired record rotates, the rest stay.
+    store.append(entry("triggerKey", "2026-02-20T00:00:00Z"));
+
+    assertEquals(
+        List.of("freshKey", "undatedKey", "triggerKey"),
+        store.readAll().stream().map(ConfigurationCatalogAuditEntry::getKey).toList());
+    ConfigurationCatalogAuditStore.AuditStats stats = store.stats();
+    assertEquals(1, stats.prunedCount());
+    assertTrue(stats.pruningOccurred());
+    assertEquals(1, stats.rotatedCount());
+  }
+
+  @Test
+  void statsReportRetainedLimitsTimestampsAndLifetimePrunedCount() {
+    Path file = tempDir.resolve("audit.jsonl");
+    ConfigurationCatalogAuditStore store =
+        storeWithPolicy(file, 2, 0, 10, Instant.parse("2026-02-10T00:00:00Z"));
+
+    ConfigurationCatalogAuditStore.AuditStats empty = store.stats();
+    assertEquals(0, empty.retainedCount());
+    assertEquals(2, empty.maxEntries());
+    assertEquals(0, empty.maxAgeDays());
+    assertEquals(10, empty.rotatedMaxEntries());
+    assertEquals(0, empty.prunedCount());
+    assertFalse(empty.pruningOccurred());
+    assertEquals(null, empty.oldestTimestamp());
+    assertEquals(null, empty.newestTimestamp());
+
+    store.append(entry("key1", "2026-02-01T00:00:01Z"));
+    store.append(entry("key2", "2026-02-01T00:00:02Z"));
+    store.append(entry("key3", "2026-02-01T00:00:03Z"));
+    store.append(entry("key4", "2026-02-01T00:00:04Z"));
+
+    ConfigurationCatalogAuditStore.AuditStats stats = store.stats();
+    assertEquals(2, stats.retainedCount());
+    assertEquals("2026-02-01T00:00:03Z", stats.oldestTimestamp());
+    assertEquals("2026-02-01T00:00:04Z", stats.newestTimestamp());
+    assertEquals(2, stats.rotatedCount());
+    assertEquals(2, stats.prunedCount());
+    assertTrue(stats.pruningOccurred());
+  }
+
+  @Test
+  void rotatedArchiveCarriesMaskedValuesOnly() throws Exception {
+    Path file = tempDir.resolve("audit.jsonl");
+    ConfigurationCatalogAuditStore store =
+        storeWithPolicy(file, 1, 0, 10, Instant.parse("2026-02-10T00:00:00Z"));
+
+    ConfigurationCatalogAuditEntry secret = entry("auth.mail.password", "2026-02-01T00:00:01Z");
+    secret.setOldValueMasked("********");
+    secret.setNewValueMasked("********");
+    store.append(secret);
+    store.append(entry("nextKey", "2026-02-01T00:00:02Z"));
+
+    String archived =
+        Files.readString(
+            ConfigurationCatalogAuditStore.rotatedFile(file), StandardCharsets.UTF_8);
+    assertTrue(archived.contains("\"key\":\"auth.mail.password\""));
+    assertTrue(archived.contains("\"oldValueMasked\":\"********\""));
+    assertFalse(archived.contains("audit-old-mail-secret"), "rotated output must stay secret-free");
+  }
+
+  @Test
+  void zeroRotatedBoundCountsPrunedWithoutArchiving() {
+    Path file = tempDir.resolve("audit.jsonl");
+    ConfigurationCatalogAuditStore store =
+        storeWithPolicy(file, 1, 0, 0, Instant.parse("2026-02-10T00:00:00Z"));
+
+    store.append(entry("key1", "2026-02-01T00:00:01Z"));
+    store.append(entry("key2", "2026-02-01T00:00:02Z"));
+
+    assertFalse(Files.isRegularFile(ConfigurationCatalogAuditStore.rotatedFile(file)));
+    ConfigurationCatalogAuditStore.AuditStats stats = store.stats();
+    assertEquals(1, stats.retainedCount());
+    assertEquals(0, stats.rotatedCount());
+    assertEquals(1, stats.prunedCount());
+    assertTrue(stats.pruningOccurred());
   }
 }
