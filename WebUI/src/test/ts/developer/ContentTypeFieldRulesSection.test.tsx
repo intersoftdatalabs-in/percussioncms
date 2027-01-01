@@ -489,7 +489,14 @@ describe("ContentTypeFieldRulesSection", () => {
     expect(validation.disabled).toBe(true);
     expect(validation.readOnly).toBe(true);
     expect(screen.getByTestId("developer-ct-fr-visibility")).toBeDisabled();
-    expect(screen.getByTestId("developer-ct-fr-readonly-input-0")).toBeDisabled();
+    // ReadOnlyRulesEditor mirrors the loaded rules into local rows in an
+    // effect after the parent load renders; under full-suite load that
+    // follow-up render can trail the validation assertion (#9820).
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("developer-ct-fr-readonly-input-0"),
+      ).toBeDisabled();
+    });
     expect(screen.getByTestId("developer-ct-fr-readonly-add")).toBeDisabled();
     expect(screen.getByTestId("developer-ct-fr-apply-when-if-empty")).toBeDisabled();
     fireEvent.click(screen.getByTestId("developer-ct-fr-readonly-add"));

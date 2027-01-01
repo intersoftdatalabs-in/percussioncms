@@ -63,6 +63,24 @@ vi.mock("@/api/home/homeApi", async (importOriginal) => {
   };
 });
 
+/**
+ * Wait until a wizard's submit control is enabled (#9820). The wizards
+ * render their form as soon as the type catalog lands while the site-folder
+ * load is still settling (`busy` / empty folder path disables submit); under
+ * full-suite load a click fired against the disabled button is a silent no-op
+ * and the spec then burns its whole waitFor budget.
+ */
+async function awaitEnabledSubmit(
+  testId: string,
+): Promise<HTMLButtonElement> {
+  let button: HTMLButtonElement | null = null;
+  await waitFor(() => {
+    button = screen.getByTestId(testId) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+  });
+  return button as unknown as HTMLButtonElement;
+}
+
 describe("CreateWizard", () => {
   beforeEach(() => {
     (window as unknown as { I18N: { message: (k: string) => string } }).I18N = {
@@ -144,6 +162,7 @@ describe("CreateWizard", () => {
       />,
     );
     await waitFor(() => screen.getByTestId("content-wizard"));
+    await awaitEnabledSubmit("content-wizard-submit");
     fireEvent.change(screen.getByTestId("content-wizard-type"), {
       target: { value: "percArticle" },
     });
@@ -233,6 +252,7 @@ describe("CreateWizard", () => {
       />,
     );
     await waitFor(() => screen.getByTestId("content-wizard"));
+    await awaitEnabledSubmit("content-wizard-submit");
     fireEvent.change(screen.getByTestId("content-wizard-type"), {
       target: { value: "percArticle" },
     });
@@ -278,6 +298,7 @@ describe("CreateWizard", () => {
       />,
     );
     await waitFor(() => screen.getByTestId("asset-wizard"));
+    await awaitEnabledSubmit("asset-wizard-submit");
     fireEvent.click(screen.getByTestId("asset-wizard-submit"));
     await waitFor(() => {
       expect(createItem).toHaveBeenCalled();
@@ -304,6 +325,7 @@ describe("CreateWizard", () => {
     fireEvent.change(document.getElementById("pw-title") as HTMLInputElement, {
       target: { value: "About" },
     });
+    await awaitEnabledSubmit("page-wizard-submit");
     fireEvent.click(screen.getByTestId("page-wizard-submit"));
     await waitFor(() => {
       expect(homeApi.createPageAndItem).toHaveBeenCalled();

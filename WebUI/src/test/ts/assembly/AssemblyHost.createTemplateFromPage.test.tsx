@@ -255,6 +255,8 @@ describe("AssemblyHost create template from page (#9802)", () => {
         screen.getByTestId("assembly-overlay-field-displaytitle"),
       ).toBeTruthy();
     });
+    // Let the first paint snapshot the field baseline before the edit (#9820).
+    await flushAsync();
     fireEvent.change(screen.getByTestId("assembly-overlay-field-displaytitle"), {
       target: { value: "Changed title" },
     });

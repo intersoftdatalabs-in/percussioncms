@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -107,10 +107,28 @@ function renderHost(
   );
 }
 
+/**
+ * Let pending React work/effects finish before a spec edits a field-bar input
+ * (#9820, same flake class as PR #9781): the host snapshots the field baseline
+ * in a passive paint effect. Under full-suite load that paint can land after
+ * the spec's first change, capturing the edit as baseline so the session never
+ * goes dirty and the edit is dropped from saves. Draining macrotask rounds
+ * inside act runs the pending paint effects before the caller re-queries the
+ * live node.
+ */
+async function flushAsync(): Promise<void> {
+  await act(async () => {
+    for (let round = 0; round < 3; round += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  });
+}
+
 async function awaitTitleField(): Promise<HTMLInputElement> {
   await waitFor(() => {
     expect(screen.getByTestId("assembly-overlay-field-displaytitle")).toBeTruthy();
   });
+  await flushAsync();
   return screen.getByTestId(
     "assembly-overlay-field-displaytitle",
   ) as HTMLInputElement;
@@ -750,6 +768,7 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
       expect(screen.getByTestId("assembly-autosave-banner")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("assembly-autosave-restore"));
+    await flushAsync();
     const title = screen.getByTestId(
       "assembly-overlay-field-displaytitle",
     ) as HTMLInputElement;
@@ -821,6 +840,7 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
       expect(screen.getByTestId("assembly-autosave-banner")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("assembly-autosave-restore"));
+    await flushAsync();
     fireEvent.change(screen.getByTestId("assembly-overlay-field-displaytitle"), {
       target: { value: "Saved title" },
     });
@@ -953,6 +973,17 @@ describe("AssemblyHost visual editor modes and unified session (#8966)", () => {
       expect(screen.getByTestId("assembly-overlay-field-heroImage_alt")).toBeTruthy();
       expect(screen.getByTestId("assembly-overlay-field-layoutKind")).toBeTruthy();
     });
+    await waitFor(
+      () => {
+        expect(
+          screen
+            .getByTestId("assembly-overlay-field-layoutKind")
+            .getAttribute("data-catalog-ready"),
+        ).toBe("true");
+      },
+      { timeout: CHOICE_CATALOG_WAIT_TIMEOUT },
+    );
+    await flushAsync();
     const altInput = screen.getByTestId(
       "assembly-overlay-field-heroImage_alt",
     ) as HTMLInputElement;

@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +23,25 @@ import { AssemblyHost } from "../../../main/ts/assembly/AssemblyHost";
 import type { AutosaveStorage } from "../../../main/ts/editor/editorAutosave";
 import type { ItemEditorFields } from "../../../main/ts/editor/itemFieldsApi";
 import type { ContentTypeFieldSummary } from "../../../main/ts/api/developer/types";
+
+/**
+ * Explicit backstop for the drawer's live-wait assertions (#9820, PR #9781
+ * pattern): the suite setup pins RTL's asyncUtilTimeout to 15s (#7338), and
+ * this constant keeps that budget visible on every element-arrival wait so a
+ * future setup-default change cannot silently reintroduce a short cliff on a
+ * loaded host.
+ */
+const REVIEW_DRAWER_WAIT_TIMEOUT = 15_000;
+
+function waitForLive<T>(
+  callback: () => T,
+  options?: Parameters<typeof waitFor>[1],
+): Promise<T> {
+  return waitFor(callback, {
+    timeout: REVIEW_DRAWER_WAIT_TIMEOUT,
+    ...options,
+  });
+}
 
 const pageFields: ItemEditorFields = {
   contentId: "42",
@@ -102,10 +121,28 @@ function renderHost(
   );
 }
 
+/**
+ * Let the host's first overlay paint (and baseline snapshot) run before the
+ * spec edits a field-bar input (#9820). The host snapshots the field baseline
+ * in a passive paint effect tied to the field load; under full-suite load
+ * that effect can land after the first change, capturing the edit as baseline
+ * so the session never goes dirty and `assembly-review-open` never renders.
+ * Draining macrotask rounds inside act (the pageOverrides flushAsync idiom)
+ * runs the pending paint tasks; the caller then re-queries the live node.
+ */
+async function flushFirstPaint(): Promise<void> {
+  await act(async () => {
+    for (let round = 0; round < 3; round += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  });
+}
+
 async function awaitField(name: string): Promise<HTMLInputElement> {
-  await waitFor(() => {
+  await waitForLive(() => {
     expect(screen.getByTestId(`assembly-overlay-field-${name}`)).toBeTruthy();
   });
+  await flushFirstPaint();
   return screen.getByTestId(
     `assembly-overlay-field-${name}`,
   ) as HTMLInputElement;
@@ -116,7 +153,7 @@ async function dirtyTitleAndSummary(): Promise<void> {
   const summary = await awaitField("summary");
   fireEvent.change(title, { target: { value: "Edited title" } });
   fireEvent.change(summary, { target: { value: "Edited summary" } });
-  await waitFor(() => {
+  await waitForLive(() => {
     expect(screen.getByTestId("assembly-review-open")).toBeTruthy();
   });
 }
@@ -139,11 +176,11 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     renderHost(baseProps());
     const title = await awaitField("displaytitle");
     fireEvent.change(title, { target: { value: "Edited title" } });
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-review-open")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("assembly-review-open"));
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-review-drawer")).toBeTruthy();
     });
     expect(screen.getByTestId("assembly-review-row-42-displaytitle")).toBeTruthy();
@@ -163,11 +200,11 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     renderHost(baseProps());
     const title = await awaitField("displaytitle");
     fireEvent.change(title, { target: { value: "Edited title" } });
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-review-open")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("assembly-review-open"));
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-review-row-42-displaytitle")).toBeTruthy();
     });
     expect(
@@ -180,7 +217,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     fireEvent.change(screen.getByTestId("assembly-overlay-field-displaytitle"), {
       target: { value: "Edited title again" },
     });
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(
         screen.getByTestId("assembly-review-new-42-displaytitle").textContent,
       ).toBe("Edited title again");
@@ -196,7 +233,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     const storage = fakeStorage();
     renderHost(baseProps({ autosaveStorage: storage }));
     await dirtyTitleAndSummary();
-    await waitFor(() => {
+    await waitForLive(() => {
       const stored = JSON.parse(
         storage.map.get("perc-assembly-autosave-42") ?? "{}",
       );
@@ -204,7 +241,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     });
 
     fireEvent.click(screen.getByTestId("assembly-review-open"));
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(
         screen.getByTestId("assembly-review-revert-42-displaytitle"),
       ).toBeTruthy();
@@ -212,7 +249,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     fireEvent.click(screen.getByTestId("assembly-review-revert-42-displaytitle"));
 
     // Painted field-bar value returns to the baseline; sibling edit stays.
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(
         (screen.getByTestId(
           "assembly-overlay-field-displaytitle",
@@ -230,7 +267,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
 
     // Autosave draft mirrors the reverted value (no longer the edit)
     // and keeps the still-dirty sibling edit.
-    await waitFor(() => {
+    await waitForLive(() => {
       const stored = JSON.parse(
         storage.map.get("perc-assembly-autosave-42") ?? "{}",
       );
@@ -239,7 +276,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     });
 
     // Focus moved to the next remaining revert button.
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(document.activeElement?.getAttribute("data-testid")).toBe(
         "assembly-review-revert-42-summary",
       );
@@ -251,12 +288,12 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     renderHost(baseProps({ autosaveStorage: storage }));
     await dirtyTitleAndSummary();
     fireEvent.click(screen.getByTestId("assembly-review-open"));
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-review-revert-all")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("assembly-review-revert-all"));
 
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
     });
     expect(
@@ -271,7 +308,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     expect(screen.getByTestId("assembly-review-notice").textContent).toContain(
       "All changes reverted",
     );
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(storage.map.has("perc-assembly-autosave-42")).toBe(false);
     });
   });
@@ -286,7 +323,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     // stamped, baseline snapshot taken). After paint the page field is
     // inline-editable in the preview, so the edit happens there — the
     // field bar swaps its input for an inline chip at paint time.
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(
         previewDoc
           .querySelector('[data-assembly-content-id="77"]')
@@ -303,16 +340,16 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     const inputEvent = previewDoc.createEvent("Event");
     inputEvent.initEvent("input", true, false);
     pageNode!.dispatchEvent(inputEvent);
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-review-open")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("assembly-review-open"));
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-review-revert-all")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("assembly-review-revert-all"));
 
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-session-clean")).toBeTruthy();
     });
     // The page field returns to its stored value...
@@ -332,7 +369,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     // Wait for the overlay paint (page node stamped, baseline snapshot
     // taken). The snippet node below appears only AFTER that snapshot,
     // simulating the paint/snapshot race: its row has no baseline entry.
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(
         previewDoc.querySelector('[data-assembly-field="displaytitle"]'),
       ).toBeTruthy();
@@ -347,11 +384,11 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     const inputEvent = previewDoc.createEvent("Event");
     inputEvent.initEvent("input", true, false);
     snippetNode.dispatchEvent(inputEvent);
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-review-open")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("assembly-review-open"));
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(
         screen.getByTestId("assembly-review-revert-77-displaytitle"),
       ).toBeTruthy();
@@ -371,7 +408,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     // ...and reverting it refuses with an announced reason instead of
     // silently doing nothing: the always-mounted status notice names
     // the field and says the change was left unchanged.
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(
         screen.getByTestId("assembly-review-notice").textContent,
       ).toContain("Could not revert Title");
@@ -386,7 +423,7 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     expect(screen.getByTestId("assembly-review-row-77-displaytitle")).toBeTruthy();
     expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();
     // Focus returns to the refused row's revert button.
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(document.activeElement?.getAttribute("data-testid")).toBe(
         "assembly-review-revert-77-displaytitle",
       );
@@ -397,15 +434,15 @@ describe("AssemblyHost unsaved-changes review drawer (#9404)", () => {
     renderHost(baseProps());
     const title = await awaitField("displaytitle");
     fireEvent.change(title, { target: { value: "Edited title" } });
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-review-open")).toBeTruthy();
     });
     fireEvent.click(screen.getByTestId("assembly-review-open"));
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.getByTestId("assembly-review-drawer")).toBeTruthy();
     });
     fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => {
+    await waitForLive(() => {
       expect(screen.queryByTestId("assembly-review-drawer")).toBeNull();
     });
     expect(
