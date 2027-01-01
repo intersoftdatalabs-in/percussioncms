@@ -5782,6 +5782,28 @@ describe("ConfigurationCatalogSection URL deep links (#9795)", () => {
     expect(urlParams().get("q")).toBe("bind");
   });
 
+  // #9832 review: reaching the catalog via the AdminShell tab button leaves
+  // the address bar on the previous tab's pathname (/admin/tasks, /admin);
+  // the mount sync must canonicalize it to the configuration route so the
+  // bookmarked/reloaded URL reopens Configuration, not Tasks.
+  it("canonicalizes a Tasks-tab mount pathname when syncing catalog state (#9832)", async () => {
+    window.history.replaceState(null, "", "/cm/app/admin/tasks");
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/cm/app/admin/configuration"),
+    );
+
+    fireEvent.change(screen.getByTestId("config-search-input"), {
+      target: { value: "bind" },
+    });
+    await waitFor(() => expect(urlParams().get("q")).toBe("bind"));
+    expect(window.location.pathname).toBe("/cm/app/admin/configuration");
+  });
+
   it("degrades gracefully when a Designer opens an Admin-only ?key= link", async () => {
     window.history.replaceState(null, "", "/cm/app/admin/configuration?key=bindPort");
     mockedFacets.mockResolvedValue({ ...DEFAULT_FACETS, canEdit: false });

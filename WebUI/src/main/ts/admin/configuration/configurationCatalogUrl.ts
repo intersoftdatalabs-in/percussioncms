@@ -15,6 +15,7 @@
  */
 
 import type { AccessFilter } from "./configurationCatalogShared";
+import { SPA_APP_MOUNT, SPA_PAGES_MOUNT } from "../../app/deepLinks/spaBasename";
 
 /**
  * URL deep-link state for the Configuration Catalog browse view (#9795).
@@ -182,10 +183,50 @@ export function configurationCatalogUrlParams(
   return serializeConfigurationCatalogUrl(state);
 }
 
+const SPA_MOUNTS = [SPA_APP_MOUNT, SPA_PAGES_MOUNT] as const;
+
 /**
- * Replace the current URL query string with the serialized state via
- * {@code history.replaceState} (no navigation, no history entry — the SPA
- * route does not change). Unrelated params and the hash are preserved.
+ * Prefix preceding the client route (servlet context + SPA mount), or
+ * {@code null} when the pathname is not an SPA admin mount at all (bare
+ * section mounts / embedded frames keep their own pathname). A bare
+ * {@code /admin/…} pathname (no mount) maps to the empty prefix.
+ */
+function adminRoutePrefix(pathname: string): string | null {
+  for (const mount of SPA_MOUNTS) {
+    const idx = pathname.indexOf(mount);
+    if (idx >= 0) {
+      return pathname.slice(0, idx + mount.length);
+    }
+  }
+  const segments = pathname.split("/").filter(Boolean);
+  return segments[0] === "admin" ? "" : null;
+}
+
+/**
+ * Canonical pathname for an Admin shell tab under the same mount prefix as
+ * {@code pathname} (e.g. {@code /Rhythmyx/cm/app/admin/tasks} →
+ * {@code /Rhythmyx/cm/app/admin/configuration}). Non-SPA pathnames are
+ * returned unchanged so bare/embedded mounts are not rewritten.
+ */
+export function adminTabPathname(pathname: string, tab: string): string {
+  const prefix = adminRoutePrefix(pathname);
+  return prefix == null ? pathname : `${prefix}/admin/${tab}`;
+}
+
+/** Canonical pathname of the Configuration Catalog route for any mount pathname. */
+export function configurationCatalogPathname(pathname: string): string {
+  return adminTabPathname(pathname, "configuration");
+}
+
+/**
+ * Replace the current URL with the serialized state via
+ * {@code history.replaceState} (no navigation, no history entry). The
+ * pathname is canonicalized to the Configuration route
+ * ({@code …/admin/configuration}) regardless of the mount route: tab-button
+ * entry leaves the address bar at {@code /admin} (or another tab's path)
+ * because {@code AdminShell} switches tabs in local state only, and a
+ * bookmark of that pathname would reopen the default/other tab instead of
+ * the catalog (#9832 review). Unrelated params and the hash are preserved.
  * No-ops outside a browser-like window or when the URL is already exact.
  */
 export function replaceConfigurationCatalogUrl(state: ConfigurationCatalogUrlState): void {
@@ -195,7 +236,8 @@ export function replaceConfigurationCatalogUrl(state: ConfigurationCatalogUrlSta
   try {
     const params = serializeConfigurationCatalogUrl(state, window.location.search);
     const queryString = params.toString();
-    const next = `${window.location.pathname}${queryString ? `?${queryString}` : ""}${
+    const pathname = configurationCatalogPathname(window.location.pathname);
+    const next = `${pathname}${queryString ? `?${queryString}` : ""}${
       window.location.hash ?? ""
     }`;
     const current = `${window.location.pathname}${window.location.search ?? ""}${
@@ -206,5 +248,43 @@ export function replaceConfigurationCatalogUrl(state: ConfigurationCatalogUrlSta
     }
   } catch {
     // A blocked history write (embedded/test frames) must never break browse.
+  }
+}
+
+/**
+ * Reset the address bar for an Admin shell tab switch that enters or leaves
+ * the Configuration Catalog (#9832 review): entering canonicalizes the
+ * pathname to {@code …/admin/configuration} (the catalog section then syncs
+ * its owned params onto it); leaving strips the catalog-owned params and
+ * resets the pathname to the target tab so a reload/share restores the tab
+ * actually shown instead of reopening the catalog with stale filters.
+ * Unrelated params and the hash are preserved. No-ops outside a
+ * browser-like window or when the URL is already exact.
+ */
+export function replaceAdminTabUrl(tab: string): void {
+  if (typeof window === "undefined" || !window.history?.replaceState) {
+    return;
+  }
+  try {
+    const params =
+      tab === "configuration"
+        ? new URLSearchParams(window.location.search)
+        : serializeConfigurationCatalogUrl(
+            DEFAULT_CONFIGURATION_CATALOG_URL_STATE,
+            window.location.search,
+          );
+    const queryString = params.toString();
+    const pathname = adminTabPathname(window.location.pathname, tab);
+    const next = `${pathname}${queryString ? `?${queryString}` : ""}${
+      window.location.hash ?? ""
+    }`;
+    const current = `${window.location.pathname}${window.location.search ?? ""}${
+      window.location.hash ?? ""
+    }`;
+    if (next !== current) {
+      window.history.replaceState(null, "", next);
+    }
+  } catch {
+    // A blocked history write (embedded/test frames) must never break tabs.
   }
 }

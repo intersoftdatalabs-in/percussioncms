@@ -7559,6 +7559,62 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     assertQuietConsole(consoleErrors);
   });
 
+  test("Configuration entered via the Admin tab button bookmarks the configuration route and restores after reload; leaving strips catalog params (#9832)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    // Land on the Admin shell with no tab segment (Tasks default), then enter
+    // Configuration through the shell tab button — the ordinary navigation
+    // flow. The address bar must canonicalize to the configuration route so
+    // the bookmarked URL reopens Configuration, not Tasks.
+    await page.goto(`${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&_=${Date.now()}`, {
+      waitUntil: "domcontentloaded",
+    });
+    await expect(page.getByTestId("perc-spa-app")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("tab-configuration")).toBeVisible({
+      timeout: 30_000,
+    });
+    await page.getByTestId("tab-configuration").click();
+    await expect(page.getByTestId("perc-configuration-section")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect
+      .poll(() => new URL(page.url()).pathname, { timeout: 10_000 })
+      .toMatch(/\/admin\/configuration$/);
+
+    await page.getByTestId("config-search-input").fill("bindPort");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("q"), {
+        timeout: 10_000,
+      })
+      .toBe("bindPort");
+    expect(new URL(page.url()).pathname).toMatch(/\/admin\/configuration$/);
+
+    // Reloading the tab-button bookmark restores Configuration + filter.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("perc-configuration-section")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-search-input")).toHaveValue("bindPort");
+
+    // Leaving for another tab strips the catalog params and resets the
+    // pathname so a reload stays on the tab actually shown.
+    await page.getByTestId("tab-tasks").click();
+    await expect
+      .poll(() => new URL(page.url()).pathname, { timeout: 10_000 })
+      .toMatch(/\/admin\/tasks$/);
+    expect(new URL(page.url()).searchParams.has("q")).toBe(false);
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
+
   test("Designer opening an Admin-only ?key= deep link degrades gracefully with no detail or error (#9795)", async ({
     page,
     request,

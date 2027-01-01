@@ -370,6 +370,37 @@ export function parseEntryQuery(
 }
 
 /**
+ * Append the validated Configuration Catalog params for the configuration
+ * tab (#9795). The admin builder carries them only in {@code clientPath}
+ * ({@code /admin/configuration?q=…&key=…}); re-validating + re-serializing
+ * them here keeps the session-expiry login return
+ * ({@code currentSpaReturnUrl → resolveSpaReturnFromLocation →
+ * toSpaEntryUrl}) from rebuilding a plain
+ * {@code spa.jsp?entry=admin&tab=configuration} and dropping the
+ * filtered/inspected view (#9832 review). Gated to the configuration tab
+ * like the tool param in {@link toSpaEntryUrl}; anything else on
+ * {@code clientPath} is dropped.
+ */
+function appendConfigurationCatalogParams(
+  params: URLSearchParams,
+  parsed: ParsedSpaEntry,
+): void {
+  if (parsed.entry !== "admin" || parsed.tab !== "configuration") {
+    return;
+  }
+  const queryStart = parsed.clientPath?.indexOf("?") ?? -1;
+  if (queryStart < 0) {
+    return;
+  }
+  const catalogParams = configurationCatalogUrlParams(
+    parseConfigurationCatalogUrl(parsed.clientPath.slice(queryStart + 1)),
+  );
+  for (const [name, value] of catalogParams) {
+    params.set(name, value);
+  }
+}
+
+/**
  * Rebuild an allowlisted query entry URL for login return / server redirects.
  * Always uses the app-tree spa.jsp (query contract — never path or hash).
  */
@@ -380,6 +411,7 @@ export function toSpaEntryUrl(parsed: ParsedSpaEntry): string {
   if (parsed.tab) params.set("tab", parsed.tab);
   if (parsed.tool && parsed.entry === "admin" && parsed.tab === "tools")
     params.set("tool", parsed.tool);
+  appendConfigurationCatalogParams(params, parsed);
   if (parsed.siteId) params.set("siteId", parsed.siteId);
   if (parsed.serverId) params.set("serverId", parsed.serverId);
   if (parsed.itemId) params.set("itemId", parsed.itemId);
