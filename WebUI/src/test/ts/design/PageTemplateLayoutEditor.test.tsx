@@ -1891,6 +1891,58 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
   });
 
+  it("returns to the editor from the metadata panel Edit layout action and guards dirty metadata (#9803)", async () => {
+    await openEditor();
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-alt" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-panel")).toBeTruthy();
+    });
+
+    // Clean metadata: Edit layout returns straight to the still-mounted
+    // editor with the unsaved layout edit intact.
+    fireEvent.click(screen.getByTestId("design-layout-metadata-edit-layout"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+    expect(screen.getByTestId("design-layout-dirty")).toBeTruthy();
+
+    // Dirty metadata: Edit layout asks to discard before returning.
+    fireEvent.click(screen.getByTestId("design-layout-editor-metadata"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-description")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-metadata-description"), {
+      target: { value: "unsaved metadata description" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-metadata-edit-layout"));
+    await screen.findByTestId("design-layout-metadata-confirm");
+    fireEvent.click(screen.getByTestId("design-layout-metadata-confirm-cancel"));
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("design-layout-metadata-confirm"),
+      ).toBeNull(),
+    );
+    expect(screen.getByTestId("design-layout-metadata-panel")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-edit-layout"));
+    await screen.findByTestId("design-layout-metadata-confirm");
+    fireEvent.click(screen.getByTestId("design-layout-metadata-confirm-ok"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("perc-alt");
+  });
+
   it("reconciles saved metadata so a later layout save does not revert it (#9663)", async () => {
     await openEditor();
     fireEvent.change(screen.getByTestId("design-layout-theme"), {

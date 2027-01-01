@@ -76,6 +76,7 @@ public class PSHtmlMetadataUtils {
     to.setBeforeBodyCloseContent(from.getBeforeBodyCloseContent());
     to.setProtectedRegion(from.getProtectedRegion());
     to.setProtectedRegionText(from.getProtectedRegionText());
+    to.setDescription(from.getDescription());
     to.setDocType(from.getDocType());
   }
 }

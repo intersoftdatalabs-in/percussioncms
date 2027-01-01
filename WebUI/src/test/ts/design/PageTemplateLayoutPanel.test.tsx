@@ -534,6 +534,54 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
     });
   });
 
+  it("opens the layout editor from the list metadata panel Edit layout action (#9803)", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-metadata-0"));
+    await screen.findByTestId("design-layout-metadata-edit-layout");
+    fireEvent.click(screen.getByTestId("design-layout-metadata-edit-layout"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+  });
+
+  it("guards unsaved metadata when navigating to the layout editor (#9803)", async () => {
+    render(<PageTemplateLayoutPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-metadata-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-metadata-0"));
+    await screen.findByTestId("design-layout-metadata-description");
+    fireEvent.change(screen.getByTestId("design-layout-metadata-description"), {
+      target: { value: "unsaved description" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-metadata-edit-layout"));
+    await screen.findByTestId("design-layout-metadata-confirm");
+    expect(screen.queryByTestId("design-layout-editor")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-confirm-cancel"));
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("design-layout-metadata-confirm"),
+      ).toBeNull(),
+    );
+    expect(screen.getByTestId("design-layout-metadata-panel")).toBeTruthy();
+    expect(
+      screen.getByTestId("design-layout-metadata-description"),
+    ).toHaveValue("unsaved description");
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-edit-layout"));
+    await screen.findByTestId("design-layout-metadata-confirm");
+    fireEvent.click(screen.getByTestId("design-layout-metadata-confirm-ok"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("design-layout-metadata-panel")).toBeNull();
+  });
+
   it("imports a template XML file for the chosen site and reloads", async () => {
     render(<PageTemplateLayoutPanel />);
     await waitFor(() => {

@@ -481,6 +481,7 @@ interface LayoutEditorViewProps {
   metadataRefreshKey: number;
   metadataSaving: boolean;
   onMetadataBack: () => void;
+  onMetadataEditLayout: () => void;
   onMetadataSaved: () => void;
   onSavingChange: (saving: boolean) => void;
   sitesDialog: React.ReactNode;
@@ -511,6 +512,7 @@ function LayoutEditorView({
   metadataRefreshKey,
   metadataSaving,
   onMetadataBack,
+  onMetadataEditLayout,
   onMetadataSaved,
   onSavingChange,
   sitesDialog,
@@ -532,6 +534,7 @@ function LayoutEditorView({
         <PageTemplateMetadataPanel
           idOrName={metadataId}
           onBack={onMetadataBack}
+          onEditLayout={onMetadataEditLayout}
           onSaved={onMetadataSaved}
           onSavingChange={onSavingChange}
         />
@@ -878,6 +881,11 @@ export function PageTemplateLayoutPanel({
       <PageTemplateMetadataPanel
         idOrName={metadataId}
         onBack={() => setMetadataId(null)}
+        onEditLayout={() => {
+          setSelectedId(metadataId);
+          setMetadataId(null);
+          setMetadataSaving(false);
+        }}
       />
     );
   }
@@ -899,6 +907,10 @@ export function PageTemplateLayoutPanel({
         metadataRefreshKey={editorMetadataRefreshKey}
         metadataSaving={metadataSaving}
         onMetadataBack={() => {
+          setMetadataId(null);
+          setMetadataSaving(false);
+        }}
+        onMetadataEditLayout={() => {
           setMetadataId(null);
           setMetadataSaving(false);
         }}

@@ -977,6 +977,9 @@ public class PSTemplateService implements IPSTemplateService {
     if (object.getProtectedRegionText() == null) {
       object.setProtectedRegionText(metadata.getProtectedRegionText());
     }
+    if (object.getDescription() == null) {
+      object.setDescription(metadata.getDescription());
+    }
     if (object.getDocType() == null) {
       object.setDocType(metadata.getDocType());
     }

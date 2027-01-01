@@ -164,11 +164,18 @@ function metadataSnapshot(
 export function PageTemplateMetadataPanel({
   idOrName,
   onBack,
+  onEditLayout,
   onSaved,
   onSavingChange,
 }: {
   idOrName: string;
   onBack: () => void;
+  /**
+   * Reverse navigation to the layout editor (#9803). Rendered as an
+   * **Edit layout** button when provided; guarded by the same
+   * dirty-state discard confirmation as Back.
+   */
+  onEditLayout?: () => void;
   /**
    * Fired after a successful metadata save (#9663). The layout panel
    * uses it to reconcile the freshly saved metadata into a mounted
@@ -292,6 +299,22 @@ export function PageTemplateMetadataPanel({
     onBack();
   }
 
+  /**
+   * Reverse navigation to the layout editor (#9803): same in-flight and
+   * dirty-state guard as Back so unsaved metadata is never discarded
+   * silently.
+   */
+  async function handleEditLayout(): Promise<void> {
+    if (busy || !onEditLayout) return;
+    if (
+      dirty &&
+      !(await dialogs.confirm(message(DESIGN_MSG.PT_METADATA_DIRTY_CONFIRM)))
+    ) {
+      return;
+    }
+    onEditLayout();
+  }
+
   const previewRegions = useMemo(() => {
     if (previewLayout) {
       return flattenRegions(previewLayout.rootRegion).map((row) => ({
@@ -371,25 +394,56 @@ export function PageTemplateMetadataPanel({
       data-testid="design-layout-metadata-panel"
       data-dirty={dirty || undefined}
     >
-      <button
-        type="button"
-        data-testid="design-layout-metadata-back"
-        aria-label={DESIGN_MSG.PT_METADATA_BACK_ARIA}
-        disabled={busy}
-        onClick={() => void handleBack()}
+      <div
         style={{
+          display: "flex",
+          gap: 8,
+          flexWrap: "wrap",
           marginBottom: "12px",
-          background: "transparent",
-          border: `1px solid ${catalogColors.softBorder}`,
-          borderRadius: "4px",
-          padding: "6px 12px",
-          cursor: busy ? "not-allowed" : "pointer",
-          opacity: busy ? 0.6 : 1,
-          font: "inherit",
         }}
       >
-        {DESIGN_MSG.PT_METADATA_BACK}
-      </button>
+        <button
+          type="button"
+          data-testid="design-layout-metadata-back"
+          aria-label={DESIGN_MSG.PT_METADATA_BACK_ARIA}
+          disabled={busy}
+          onClick={() => void handleBack()}
+          style={{
+            background: "transparent",
+            border: `1px solid ${catalogColors.softBorder}`,
+            borderRadius: "4px",
+            padding: "6px 12px",
+            cursor: busy ? "not-allowed" : "pointer",
+            opacity: busy ? 0.6 : 1,
+            font: "inherit",
+          }}
+        >
+          {DESIGN_MSG.PT_METADATA_BACK}
+        </button>
+        {onEditLayout ? (
+          <button
+            type="button"
+            data-testid="design-layout-metadata-edit-layout"
+            aria-label={DESIGN_MSG.LAYOUT_OPEN_ARIA.replace(
+              "{0}",
+              idOrName,
+            )}
+            disabled={busy}
+            onClick={() => void handleEditLayout()}
+            style={{
+              background: "transparent",
+              border: `1px solid ${catalogColors.softBorder}`,
+              borderRadius: "4px",
+              padding: "6px 12px",
+              cursor: busy ? "not-allowed" : "pointer",
+              opacity: busy ? 0.6 : 1,
+              font: "inherit",
+            }}
+          >
+            {DESIGN_MSG.LAYOUT_OPEN}
+          </button>
+        ) : null}
+      </div>
       <h2 style={{ margin: "0 0 12px" }} data-testid="design-layout-metadata-title">
         {DESIGN_MSG.PT_METADATA_TITLE}
       </h2>
@@ -494,6 +548,28 @@ export function PageTemplateMetadataPanel({
                 patch((current) => ({
                   ...current,
                   beforeBodyCloseContent: e.target.value,
+                }))
+              }
+            />
+          </div>
+          <div style={{ marginBottom: 14 }}>
+            <label
+              htmlFor="design-layout-metadata-description"
+              style={labelStyle}
+            >
+              {DESIGN_MSG.TPL_CREATE_DESCRIPTION}
+            </label>
+            <textarea
+              id="design-layout-metadata-description"
+              data-testid="design-layout-metadata-description"
+              aria-label={DESIGN_MSG.TPL_CREATE_DESCRIPTION}
+              style={{ ...inputStyle, minHeight: "60px", resize: "vertical" }}
+              value={metadata.description ?? ""}
+              disabled={disabled}
+              onChange={(e) =>
+                patch((current) => ({
+                  ...current,
+                  description: e.target.value,
                 }))
               }
             />

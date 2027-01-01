@@ -117,6 +117,13 @@ public interface IPSHtmlMetadata {
   void setBeforeBodyCloseContent(String footer);
 
   /**
+   * Gets the description.
+   *
+   * @return may be {@code null} or empty.
+   */
+  String getDescription();
+
+  /**
    * Sets the description.
    *
    * @param description may be {@code null} or empty.
