@@ -181,19 +181,33 @@ final class ConfigurationCatalogAuditStore {
     entries.add(entry);
     Instant ageCutoff =
         policy.maxAgeDays() > 0 ? clock.get().minus(policy.maxAgeDays(), ChronoUnit.DAYS) : null;
-    List<ConfigurationCatalogAuditEntry> retained = new ArrayList<>(entries.size());
-    List<ConfigurationCatalogAuditEntry> pruned = new ArrayList<>();
-    for (ConfigurationCatalogAuditEntry item : entries) {
-      if (ageCutoff != null && isBeforeCutoff(item.getTimestamp(), ageCutoff)) {
-        pruned.add(item);
+    // Mark pruned indices first so the rotated archive preserves original append order when a
+    // single append triggers both age and count pruning (#9839 review): age-expired entries
+    // anywhere in the list, plus the oldest not-age-pruned entries beyond maxEntries.
+    boolean[] prune = new boolean[entries.size()];
+    int retainedCount = 0;
+    for (int i = 0; i < entries.size(); i++) {
+      if (ageCutoff != null && isBeforeCutoff(entries.get(i).getTimestamp(), ageCutoff)) {
+        prune[i] = true;
       } else {
-        retained.add(item);
+        retainedCount++;
       }
     }
-    int excess = retained.size() - policy.maxEntries();
-    if (excess > 0) {
-      pruned.addAll(0, retained.subList(0, excess));
-      retained = new ArrayList<>(retained.subList(excess, retained.size()));
+    int excess = retainedCount - policy.maxEntries();
+    for (int i = 0; i < entries.size() && excess > 0; i++) {
+      if (!prune[i]) {
+        prune[i] = true;
+        excess--;
+      }
+    }
+    List<ConfigurationCatalogAuditEntry> retained = new ArrayList<>(entries.size());
+    List<ConfigurationCatalogAuditEntry> pruned = new ArrayList<>();
+    for (int i = 0; i < entries.size(); i++) {
+      if (prune[i]) {
+        pruned.add(entries.get(i));
+      } else {
+        retained.add(entries.get(i));
+      }
     }
     StringBuilder text = new StringBuilder();
     for (ConfigurationCatalogAuditEntry item : retained) {
@@ -225,7 +239,14 @@ final class ConfigurationCatalogAuditStore {
     long rotatedCount = 0;
     Path file = auditFile == null ? null : auditFile.get();
     if (file != null) {
-      rotatedCount = readEntries(rotatedFile(file)).size();
+      try {
+        rotatedCount = readEntries(rotatedFile(file)).size();
+      } catch (RuntimeException e) {
+        // An unreadable archive must not blank the health banner (#9839 review): the retained
+        // count and the meta-backed pruned count below still describe retention accurately.
+        log.warn("Unreadable configuration audit rotated archive; count unknown: {}", e.getMessage());
+        rotatedCount = 0;
+      }
     }
     long prunedCount = Math.max(readPrunedTotal(file), rotatedCount);
     return new AuditStats(

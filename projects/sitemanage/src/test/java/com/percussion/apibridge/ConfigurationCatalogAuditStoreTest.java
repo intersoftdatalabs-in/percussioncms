@@ -274,6 +274,59 @@ class ConfigurationCatalogAuditStoreTest {
   }
 
   @Test
+  void combinedAgeAndCountPruningPreservesAppendOrderInArchive() throws Exception {
+    // Regression (#9839 review): when one append triggers both age pruning (key1, expired) and
+    // count pruning (key2, oldest retained), the archive must keep append order so its bound
+    // trims the OLDEST pruned record (key1), not the newer key2.
+    Path file = tempDir.resolve("audit.jsonl");
+    Files.writeString(
+        file,
+        String.join(
+            "\n",
+            "{\"key\":\"key1\",\"action\":\"UPDATE\",\"actor\":\"adminUser\","
+                + "\"timestamp\":\"2026-01-01T00:00:00Z\",\"sourceFile\":\"server.properties\"}",
+            "{\"key\":\"key2\",\"action\":\"UPDATE\",\"actor\":\"adminUser\","
+                + "\"timestamp\":\"2026-02-19T00:00:00Z\",\"sourceFile\":\"server.properties\"}",
+            "{\"key\":\"key3\",\"action\":\"UPDATE\",\"actor\":\"adminUser\","
+                + "\"timestamp\":\"2026-02-19T00:00:01Z\",\"sourceFile\":\"server.properties\"}",
+            ""),
+        StandardCharsets.UTF_8);
+    ConfigurationCatalogAuditStore store =
+        storeWithPolicy(file, 2, 7, 1, Instant.parse("2026-02-20T00:00:00Z"));
+
+    store.append(entry("key4", "2026-02-20T00:00:00Z"));
+
+    assertEquals(
+        List.of("key3", "key4"),
+        store.readAll().stream().map(ConfigurationCatalogAuditEntry::getKey).toList());
+    String archived =
+        Files.readString(
+            ConfigurationCatalogAuditStore.rotatedFile(file), StandardCharsets.UTF_8);
+    assertTrue(archived.contains("\"key\":\"key2\""), "newest pruned record must survive the bound");
+    assertFalse(archived.contains("\"key\":\"key1\""), "oldest pruned record must trim first");
+    assertEquals(2, store.stats().prunedCount());
+  }
+
+  @Test
+  void statsTolerateUnreadableRotatedArchive() throws Exception {
+    // Regression (#9839 review): a corrupt/unreadable archive degrades its count to 0 but must
+    // never fail stats — retained count and the meta-backed pruned count stay available.
+    Path file = tempDir.resolve("audit.jsonl");
+    ConfigurationCatalogAuditStore store =
+        storeWithPolicy(file, 1, 0, 10, Instant.parse("2026-02-10T00:00:00Z"));
+    store.append(entry("key1", "2026-02-01T00:00:01Z"));
+    store.append(entry("key2", "2026-02-01T00:00:02Z"));
+    Files.write(
+        ConfigurationCatalogAuditStore.rotatedFile(file), new byte[] {(byte) 0xC3, 0x28, (byte) 0xFF});
+
+    ConfigurationCatalogAuditStore.AuditStats stats = store.stats();
+    assertEquals(1, stats.retainedCount());
+    assertEquals(0, stats.rotatedCount());
+    assertEquals(1, stats.prunedCount());
+    assertTrue(stats.pruningOccurred());
+  }
+
+  @Test
   void zeroRotatedBoundCountsPrunedWithoutArchiving() {
     Path file = tempDir.resolve("audit.jsonl");
     ConfigurationCatalogAuditStore store =
