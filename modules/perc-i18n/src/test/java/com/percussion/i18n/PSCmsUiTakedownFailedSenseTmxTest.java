@@ -52,6 +52,13 @@ import org.xml.sax.InputSource;
  * {@code perc.ui.publish.modern@Take down failed} carries the reviewed product-sense renders for
  * all three locales, so the pin aligns the explorer cell with that sibling.
  *
+ * <p>The same pin was extended under residual issue #9793 (from PR #9792 / #9764) for the
+ * {@code fr}/{@code it}/{@code pt}/{@code nl} generic-removal stems ("Échec du retrait",
+ * "Rimozione fallita", "Falha na remoção", "Verwijdering is mislukt"), which likewise differed
+ * from the publish.modern take-down-from-publish sense. Those cells now carry the sibling
+ * renders ("Dépublication a échoué", "Ritiro fallito", "Despublicação falhou",
+ * "Depubliceren is mislukt") in the TMX and in the translate cache in lockstep.
+ *
  * <p>The shared translate cache ({@code scripts/cache/i18n_translate.json}) is keyed by {@code
  * sha256(target + NUL + en-us source)} only, so the cache entries must ship in lockstep with the
  * TMX or a re-translate would resurrect the wrong sense.
@@ -62,20 +69,29 @@ public class PSCmsUiTakedownFailedSenseTmxTest {
   private static final String SIBLING_TUID = "perc.ui.publish.modern@Take down failed";
   private static final String SOURCE = "Takedown failed";
 
-  /** Pinned #9764 cells: locale -> expected product-sense segment. */
+  /** Pinned #9764/#9793 cells: locale -> expected product-sense segment. */
   private static final Map<String, String> PINNED_9764 = new LinkedHashMap<>();
 
-  /** Defective batch-A cells replaced by #9764: locale -> wrong-sense segment. */
+  /** Defective cells replaced by #9764/#9793: locale -> wrong-sense segment. */
   private static final Map<String, String> WRONG_9764 = new LinkedHashMap<>();
 
   static {
     PINNED_9764.put("es", "Error al retirar");
     PINNED_9764.put("de", "Zurückziehen fehlgeschlagen");
     PINNED_9764.put("pl", "Wycofywanie publikacji nie powiodło się");
+    // #9793 generic-removal stems aligned to the publish.modern sibling sense.
+    PINNED_9764.put("fr", "Dépublication a échoué");
+    PINNED_9764.put("it", "Ritiro fallito");
+    PINNED_9764.put("pt", "Despublicação falhou");
+    PINNED_9764.put("nl", "Depubliceren is mislukt");
 
     WRONG_9764.put("es", "El derribo falló");
     WRONG_9764.put("de", "Die Deaktivierung ist fehlgeschlagen");
     WRONG_9764.put("pl", "Usunięcie nie powiodło się");
+    WRONG_9764.put("fr", "Échec du retrait");
+    WRONG_9764.put("it", "Rimozione fallita");
+    WRONG_9764.put("pt", "Falha na remoção");
+    WRONG_9764.put("nl", "Verwijdering is mislukt");
   }
 
   @Test
@@ -114,7 +130,8 @@ public class PSCmsUiTakedownFailedSenseTmxTest {
     }
     assertTrue(
         offenders.isEmpty(),
-        "CmsUi.tmx #9764 Takedown failed sense pins failed (es/de/pl product-sense): " + offenders);
+        "CmsUi.tmx #9764/#9793 Takedown failed sense pins failed (es/de/pl/fr/it/pt/nl product-sense): "
+            + offenders);
   }
 
   /**
@@ -133,7 +150,7 @@ public class PSCmsUiTakedownFailedSenseTmxTest {
       assertEquals(
           pin.getValue(),
           langs.get(pin.getKey()),
-          "Sibling " + SIBLING_TUID + " [" + pin.getKey() + "] must agree with #9764");
+          "Sibling " + SIBLING_TUID + " [" + pin.getKey() + "] must agree with #9764/#9793");
     }
   }
 
@@ -175,7 +192,8 @@ public class PSCmsUiTakedownFailedSenseTmxTest {
     }
     assertTrue(
         offenders.isEmpty(),
-        "Shared-cache companions disagree with #9764 Takedown failed product sense: " + offenders);
+        "Shared-cache companions disagree with #9764/#9793 Takedown failed product sense: "
+            + offenders);
   }
 
   /** Completeness guard: the explorer cell no longer carries any of the wrong batch-A senses. */
