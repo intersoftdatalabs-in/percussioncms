@@ -28,6 +28,7 @@ import {
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
   getConfigurationCatalogFacets,
+  getConfigurationCatalogAuditStats,
   getConfigurationCatalogRollbackDiff,
   importConfigurationCatalog,
   importConfigurationCatalogProperties,
@@ -42,6 +43,7 @@ import {
   type ConfigurationCatalogAuditEntry,
   type ConfigurationCatalogAuditExportFormat,
   type ConfigurationCatalogAuditPage,
+  type ConfigurationCatalogAuditStats,
   type ConfigurationCatalogBulkResetResult,
   type ConfigurationCatalogEntry,
   type ConfigurationCatalogExportFormat,
@@ -292,6 +294,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
     useState<AuditFilterSnapshot>(EMPTY_AUDIT_FILTERS);
   const [auditEntries, setAuditEntries] = useState<ConfigurationCatalogAuditEntry[]>([]);
   const [auditPage, setAuditPage] = useState<ConfigurationCatalogAuditPage | null>(null);
+  // Retention health snapshot (#9839): store-wide counts/limits behind the audit panel banner.
+  // Non-fatal — a failed stats load hides the banner and never blanks the history page.
+  const [auditStats, setAuditStats] = useState<ConfigurationCatalogAuditStats | null>(null);
   const [auditOffset, setAuditOffset] = useState(0);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState<string | null>(null);
@@ -1097,6 +1102,20 @@ export const ConfigurationCatalogSection: React.FC = () => {
         setAuditPage(page);
         setAuditOffset(page.offset ?? offset);
         setAuditEntries(page.entries ?? []);
+        // Retention health (#9839): refresh alongside the page; failures are non-fatal and
+        // simply hide the banner (same gen guard as the page itself).
+        void (async () => {
+          try {
+            const stats = await getConfigurationCatalogAuditStats();
+            if (gen === auditLoadGen.current) {
+              setAuditStats(stats ?? null);
+            }
+          } catch {
+            if (gen === auditLoadGen.current) {
+              setAuditStats(null);
+            }
+          }
+        })();
       } catch (err) {
         if (gen !== auditLoadGen.current) {
           return;
@@ -1158,6 +1177,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     auditLoadGen.current += 1;
     setAuditOpen(false);
     setAuditLoading(false);
+    setAuditStats(null);
     setAuditError(null);
     setAuditExportError(null);
     setAuditExportSuccess(null);
@@ -2261,6 +2281,19 @@ export const ConfigurationCatalogSection: React.FC = () => {
     loadAuditPage,
   ]);
 
+  // Clear filters (#9839): reset every draft input AND the applied snapshot, then reload the
+  // unfiltered first page — mirrors the per-key shortcut reset in openAuditForKey.
+  const clearAuditFilters = useCallback(() => {
+    setAuditKeyFilter("");
+    setAuditActorFilter("");
+    setAuditSourceFilter("");
+    setAuditActionFilter("");
+    setAuditSinceFilter("");
+    setAuditUntilFilter("");
+    setAppliedAuditFilters(EMPTY_AUDIT_FILTERS);
+    void loadAuditPage(0, EMPTY_AUDIT_FILTERS);
+  }, [loadAuditPage]);
+
   const handleAuditPrev = useCallback(() => {
     void loadAuditPage(Math.max(0, auditOffset - AUDIT_PAGE_SIZE), appliedAuditFilters);
   }, [auditOffset, appliedAuditFilters, loadAuditPage]);
@@ -2569,6 +2602,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           sourceFileOptions={sourceFileOptions}
           auditEntries={auditEntries}
           auditPage={auditPage}
+          auditStats={auditStats}
           auditOffset={auditOffset}
           auditLoading={auditLoading}
           auditError={auditError}
@@ -2583,6 +2617,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
           onSinceFilterChange={setAuditSinceFilter}
           onUntilFilterChange={setAuditUntilFilter}
           onApplyFilters={applyAuditFilters}
+          onClearFilters={clearAuditFilters}
           onExport={(format) => void handleAuditExport(format)}
           onPrevPage={handleAuditPrev}
           onNextPage={handleAuditNext}

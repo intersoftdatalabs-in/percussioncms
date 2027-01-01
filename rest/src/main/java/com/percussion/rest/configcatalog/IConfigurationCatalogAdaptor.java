@@ -321,6 +321,22 @@ public interface IConfigurationCatalogAdaptor {
       int limit);
 
   /**
+   * Retention health snapshot for the durable audit history (#9839). Admin role required
+   * (fail-closed before any store read, exactly like {@link #auditEntries(String, String, String,
+   * String, String, String, int, int)}). Returns retained count, the effective retention limits
+   * (max retained entries, max age in days, rotated-archive bound), oldest/newest retained
+   * timestamps, the rotated-archive count, and the lifetime pruned count — counts and timestamps
+   * only, never record values, so no secret can leak through this view. The default implementation
+   * returns an empty snapshot so existing test stubs and legacy bridges keep compiling and
+   * working unchanged; the production sitemanage adaptor overrides this method.
+   *
+   * @return the retention health snapshot, never {@code null}
+   */
+  default ConfigurationCatalogAuditStats auditStats() {
+    return new ConfigurationCatalogAuditStats();
+  }
+
+  /**
    * Redacted audit-history export (#9269). Admin role required (fail-closed before any read,
    * action validation, or date parsing — non-Admin callers always receive 403). Returns every
    * persisted entry matching the same optional filters as {@link #auditEntries(String, String,

@@ -20,6 +20,7 @@ import type {
   ConfigurationCatalogAuditEntry,
   ConfigurationCatalogAuditExportFormat,
   ConfigurationCatalogAuditPage,
+  ConfigurationCatalogAuditStats,
 } from "../../api/configcatalog";
 import { message } from "../../i18n/message";
 import {
@@ -46,6 +47,7 @@ export interface CatalogAuditPanelProps {
   sourceFileOptions: string[];
   auditEntries: ConfigurationCatalogAuditEntry[];
   auditPage: ConfigurationCatalogAuditPage | null;
+  auditStats: ConfigurationCatalogAuditStats | null;
   auditOffset: number;
   auditLoading: boolean;
   auditError: string | null;
@@ -60,6 +62,7 @@ export interface CatalogAuditPanelProps {
   onSinceFilterChange: (value: string) => void;
   onUntilFilterChange: (value: string) => void;
   onApplyFilters: () => void;
+  onClearFilters: () => void;
   onExport: (format: ConfigurationCatalogAuditExportFormat) => void;
   onPrevPage: () => void;
   onNextPage: () => void;
@@ -80,6 +83,7 @@ export function CatalogAuditPanel({
   sourceFileOptions,
   auditEntries,
   auditPage,
+  auditStats,
   auditOffset,
   auditLoading,
   auditError,
@@ -94,6 +98,7 @@ export function CatalogAuditPanel({
   onSinceFilterChange,
   onUntilFilterChange,
   onApplyFilters,
+  onClearFilters,
   onExport,
   onPrevPage,
   onNextPage,
@@ -130,6 +135,30 @@ export function CatalogAuditPanel({
         </button>
       </div>
       <p style={{ color: "#475569" }}>{message(ADMIN_MSG.CONFIG_AUDIT_HINT)}</p>
+      {auditStats && (
+        <div data-testid="config-audit-retention" style={{ marginBottom: 8 }}>
+          <p role="status" style={{ color: "#475569", margin: "0 0 4px" }}>
+            {message(ADMIN_MSG.CONFIG_AUDIT_RETENTION_SUMMARY, [
+              auditStats.retainedCount,
+              auditStats.maxEntries,
+              auditStats.oldestTimestamp ?? message(ADMIN_MSG.CONFIG_NOT_SET),
+              auditStats.newestTimestamp ?? message(ADMIN_MSG.CONFIG_NOT_SET),
+            ])}
+          </p>
+          {auditStats.pruningOccurred && (
+            <p
+              role="status"
+              data-testid="config-audit-retention-pruned"
+              style={{ color: "#b45309", margin: 0 }}
+            >
+              {message(ADMIN_MSG.CONFIG_AUDIT_RETENTION_PRUNED, [
+                auditStats.prunedCount,
+                auditStats.rotatedCount,
+              ])}
+            </p>
+          )}
+        </div>
+      )}
       <form
         data-testid="config-audit-filters"
         style={{
@@ -251,6 +280,15 @@ export function CatalogAuditPanel({
           disabled={auditLoading}
         >
           {message(ADMIN_MSG.CONFIG_AUDIT_APPLY)}
+        </button>
+        <button
+          type="button"
+          data-testid="config-audit-clear-filters"
+          style={buttonStyle}
+          disabled={auditLoading}
+          onClick={onClearFilters}
+        >
+          {message(ADMIN_MSG.CONFIG_AUDIT_CLEAR_FILTERS)}
         </button>
       </form>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>

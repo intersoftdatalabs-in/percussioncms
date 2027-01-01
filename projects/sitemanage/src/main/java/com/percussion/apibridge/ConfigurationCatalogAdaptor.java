@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditPage;
+import com.percussion.rest.configcatalog.ConfigurationCatalogAuditStats;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRow;
@@ -158,6 +159,13 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   static final int AUDIT_DEFAULT_LIMIT = 50;
 
   static final int AUDIT_MAX_LIMIT = 200;
+
+  /** Audit retention keys (#9839), registered in {@link ConfigurationCatalog} and read live. */
+  static final String AUDIT_MAX_ENTRIES_KEY = "configCatalog.audit.maxEntries";
+
+  static final String AUDIT_MAX_AGE_DAYS_KEY = "configCatalog.audit.maxAgeDays";
+
+  static final String AUDIT_ROTATED_MAX_ENTRIES_KEY = "configCatalog.audit.rotatedMaxEntries";
 
   /** Audit record for one catalog change. Old/new values are ALWAYS masked for secrets. */
   record ConfigurationChangeAudit(
@@ -458,7 +466,12 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         auditLogPath != null
             ? auditLogPath
             : () -> rxConfigPath(ConfigurationCatalogAuditStore.AUDIT_FILE_NAME);
-    this.auditStore = new ConfigurationCatalogAuditStore(resolvedAuditPath);
+    // Retention is read live through propertyLookup on every append/stats call (#9839), so
+    // catalog edits to the retention keys apply without a restart. The method reference only
+    // dereferences fields assigned below/above once the adaptor is fully constructed.
+    this.auditStore =
+        new ConfigurationCatalogAuditStore(
+            resolvedAuditPath, this::currentAuditRetention, Instant::now);
     this.auditSink = auditSink != null ? auditSink : this::recordAudit;
     this.actorSupplier = actorSupplier != null ? actorSupplier : this::currentUserName;
     this.clock = clock != null ? clock : Clock.systemUTC();
@@ -1311,13 +1324,19 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
           backupNameBySource.put(write.sourceFile(), name);
         }
       }
+      // Apply every live value before emitting any audit record (#9839 review): audit appends
+      // read the live retention policy, so an import that changes several retention settings
+      // must never prune under a transient intermediate policy (e.g. maxEntries lowered in
+      // an earlier row while rotatedMaxEntries is still disabled) and discard history.
+      for (ImportPlan plan : applicable) {
+        applyLiveValue(plan.row().getKey(), plan.normalizedValue());
+        if (plan.definition().restartRequired()) {
+          markPendingRestart(plan.row().getKey());
+        }
+      }
       for (ImportPlan plan : applicable) {
         String changedKey = plan.row().getKey();
         boolean secret = ConfigurationCatalog.isSecret(plan.definition());
-        applyLiveValue(changedKey, plan.normalizedValue());
-        if (plan.definition().restartRequired()) {
-          markPendingRestart(changedKey);
-        }
         audit(
             new ConfigurationChangeAudit(
                 actor(),
@@ -1606,6 +1625,24 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   @Override
+  public ConfigurationCatalogAuditStats auditStats() {
+    // Admin-only (#9839), fail-closed exactly like the audit list: RBAC runs before any store
+    // read, so a non-Admin caller always receives 403 and no retention metadata.
+    requireWriteAccess();
+    ConfigurationCatalogAuditStore.AuditStats stats = auditStore.stats();
+    return new ConfigurationCatalogAuditStats(
+        stats.retainedCount(),
+        stats.maxEntries(),
+        stats.maxAgeDays(),
+        stats.rotatedMaxEntries(),
+        stats.rotatedCount(),
+        stats.prunedCount(),
+        stats.pruningOccurred(),
+        stats.oldestTimestamp(),
+        stats.newestTimestamp());
+  }
+
+  @Override
   public List<ConfigurationCatalogAuditEntry> exportAuditEntries(
       String key, String actor, String sourceFile, String action, String since, String until) {
     // Admin-only (#9269), fail-closed exactly like the audit list: RBAC runs before action/date
@@ -1857,12 +1894,17 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
               ? preRollbackBackup.getFileName().toString()
               : backup.getFileName().toString();
       String restoredRequestedRaw = extractValue(definition, backupBytes);
+      // Live values first, audit records second (#9839 review, same batch rule as import):
+      // a file-wide rollback can restore several retention settings at once and must not
+      // prune under a transient intermediate policy.
+      for (RollbackChange change : changes) {
+        applyLiveValue(change.definition().key(), change.restoredRaw());
+        if (change.definition().restartRequired()) {
+          markPendingRestart(change.definition().key());
+        }
+      }
       for (RollbackChange change : changes) {
         ConfigurationCatalog.Definition changed = change.definition();
-        applyLiveValue(changed.key(), change.restoredRaw());
-        if (changed.restartRequired()) {
-          markPendingRestart(changed.key());
-        }
         audit(
             new ConfigurationChangeAudit(
                 actor(),
@@ -2383,13 +2425,17 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
           backupNameBySource.put(write.sourceFile(), name);
         }
       }
+      // Live values first, audit records second (#9839 review, same batch rule as import):
+      // bulk-resetting several retention keys must not prune under an intermediate policy.
+      for (ResetPlan plan : applicable) {
+        applyLiveValue(plan.row().getKey(), plan.resetValue());
+        if (plan.definition().restartRequired()) {
+          markPendingRestart(plan.row().getKey());
+        }
+      }
       for (ResetPlan plan : applicable) {
         String changedKey = plan.row().getKey();
         boolean secret = ConfigurationCatalog.isSecret(plan.definition());
-        applyLiveValue(changedKey, plan.resetValue());
-        if (plan.definition().restartRequired()) {
-          markPendingRestart(changedKey);
-        }
         audit(
             new ConfigurationChangeAudit(
                 actor(),
@@ -3046,6 +3092,36 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   private static String serverProperty(String key) {
     return PSServer.getProperty(key);
+  }
+
+  /**
+   * Live audit retention policy (#9839): the three {@code configCatalog.audit.*} server.properties
+   * values read through the same lookup as catalog entries, so typed catalog edits (which update
+   * the live property) take effect on the next append without a restart. Blank/unparseable values
+   * fall back to the shipped defaults; the store sanitizes ranges as a second line of defense.
+   */
+  private ConfigurationCatalogAuditStore.RetentionPolicy currentAuditRetention() {
+    return new ConfigurationCatalogAuditStore.RetentionPolicy(
+        parseAuditRetentionInt(
+            AUDIT_MAX_ENTRIES_KEY, ConfigurationCatalogAuditStore.MAX_AUDIT_ENTRIES),
+        parseAuditRetentionInt(
+            AUDIT_MAX_AGE_DAYS_KEY, ConfigurationCatalogAuditStore.DEFAULT_MAX_AGE_DAYS),
+        parseAuditRetentionInt(
+            AUDIT_ROTATED_MAX_ENTRIES_KEY,
+            ConfigurationCatalogAuditStore.DEFAULT_ROTATED_MAX_ENTRIES));
+  }
+
+  private int parseAuditRetentionInt(String key, int fallback) {
+    String raw = currentPropertyValue(key);
+    if (raw == null || raw.isBlank()) {
+      return fallback;
+    }
+    try {
+      return Integer.parseInt(raw.trim());
+    } catch (NumberFormatException e) {
+      log.warn("Ignoring invalid audit retention value for {}: {}", key, e.getMessage());
+      return fallback;
+    }
   }
 
   /**

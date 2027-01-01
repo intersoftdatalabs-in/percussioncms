@@ -1140,6 +1140,13 @@ export const ADMIN_MSG = {
   CONFIG_AUDIT_SINCE_PLACEHOLDER: "perc.ui.admin.configcatalog@2026-01-01T00:00:00Z",
   CONFIG_AUDIT_UNTIL_PLACEHOLDER: "perc.ui.admin.configcatalog@2026-12-31T23:59:59Z",
   CONFIG_AUDIT_APPLY: "perc.ui.admin.configcatalog@Apply filters",
+  // Retention health + clear-filters (#9839). TMX entries are serialized from these keys by the
+  // owning i18n pass; until then message() falls back to the English segment.
+  CONFIG_AUDIT_CLEAR_FILTERS: "perc.ui.admin.configcatalog@Clear filters",
+  CONFIG_AUDIT_RETENTION_SUMMARY:
+    "perc.ui.admin.configcatalog@Audit retention: {0} of {1} entries retained (oldest {2}, newest {3}).",
+  CONFIG_AUDIT_RETENTION_PRUNED:
+    "perc.ui.admin.configcatalog@Retention pruning has occurred: {0} earlier audit record(s) were pruned; {1} pruned record(s) are kept in the bounded rotated archive.",
   CONFIG_AUDIT_CLOSE: "perc.ui.admin.configcatalog@Close audit",
   CONFIG_AUDIT_LOADING: "perc.ui.admin.configcatalog@Loading audit history...",
   CONFIG_AUDIT_EMPTY:

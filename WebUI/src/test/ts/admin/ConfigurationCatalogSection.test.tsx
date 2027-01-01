@@ -44,6 +44,7 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     bulkResetConfigurationCatalog: vi.fn(),
     listConfigurationCatalogHistory: vi.fn(),
     listConfigurationCatalogAudit: vi.fn(),
+    getConfigurationCatalogAuditStats: vi.fn(),
     exportConfigurationCatalogAudit: vi.fn(),
     exportRedactedConfigurationCatalog: vi.fn(),
     importConfigurationCatalog: vi.fn(),
@@ -94,6 +95,7 @@ const mockedBulkReset = vi.mocked(configApi.bulkResetConfigurationCatalog);
 const mockedHistory = vi.mocked(configApi.listConfigurationCatalogHistory);
 const mockedAudit = vi.mocked(configApi.listConfigurationCatalogAudit);
 const mockedAuditExport = vi.mocked(configApi.exportConfigurationCatalogAudit);
+const mockedAuditStats = vi.mocked(configApi.getConfigurationCatalogAuditStats);
 const mockedExport = vi.mocked(configApi.exportRedactedConfigurationCatalog);
 const mockedImport = vi.mocked(configApi.importConfigurationCatalog);
 const mockedImportProperties = vi.mocked(configApi.importConfigurationCatalogProperties);
@@ -4461,6 +4463,93 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
     fireEvent.click(screen.getByTestId("config-audit-close"));
     expect(screen.queryByTestId("config-audit-panel")).toBeNull();
+  });
+
+  it("audit panel shows retention health and pruned warning from stats (#9839)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedAudit.mockResolvedValue({
+      entries: [],
+      total: 0,
+      offset: 0,
+      limit: 25,
+    });
+    mockedAuditStats.mockResolvedValue({
+      retainedCount: 2,
+      maxEntries: 2000,
+      maxAgeDays: 0,
+      rotatedMaxEntries: 2000,
+      rotatedCount: 3,
+      prunedCount: 5,
+      pruningOccurred: true,
+      oldestTimestamp: "2026-02-01T00:00:03Z",
+      newestTimestamp: "2026-02-01T00:00:04Z",
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-audit-button"));
+
+    const retention = await screen.findByTestId("config-audit-retention");
+    expect(retention.textContent).toContain("2 of 2000");
+    expect(retention.textContent).toContain("2026-02-01T00:00:03Z");
+    expect(retention.textContent).toContain("2026-02-01T00:00:04Z");
+    const pruned = await screen.findByTestId("config-audit-retention-pruned");
+    expect(pruned.textContent).toContain("5");
+    expect(pruned.textContent).toContain("3");
+  });
+
+  it("audit Clear filters resets drafts and applied snapshot and reloads unfiltered (#9839)", async () => {
+    mockedList.mockResolvedValue([PORT]);
+    mockedAudit.mockResolvedValue({
+      entries: [],
+      total: 0,
+      offset: 0,
+      limit: 25,
+    });
+    mockedAuditStats.mockResolvedValue({
+      retainedCount: 0,
+      maxEntries: 2000,
+      maxAgeDays: 0,
+      rotatedMaxEntries: 2000,
+      rotatedCount: 0,
+      prunedCount: 0,
+      pruningOccurred: false,
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-audit-button"));
+    await screen.findByTestId("config-audit-panel");
+
+    fireEvent.change(screen.getByTestId("config-audit-filter-key"), {
+      target: { value: "bindPort" },
+    });
+    fireEvent.change(screen.getByTestId("config-audit-filter-actor"), {
+      target: { value: "adminUser" },
+    });
+    fireEvent.click(screen.getByTestId("config-audit-apply"));
+    await waitFor(() =>
+      expect(mockedAudit).toHaveBeenLastCalledWith(
+        expect.objectContaining({ key: "bindPort", actor: "adminUser", offset: 0 }),
+      ),
+    );
+
+    fireEvent.click(screen.getByTestId("config-audit-clear-filters"));
+    expect(
+      (screen.getByTestId("config-audit-filter-key") as HTMLInputElement).value,
+    ).toBe("");
+    expect(
+      (screen.getByTestId("config-audit-filter-actor") as HTMLInputElement).value,
+    ).toBe("");
+    await waitFor(() =>
+      expect(mockedAudit).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          key: "",
+          actor: "",
+          sourceFile: "",
+          action: "",
+          since: "",
+          until: "",
+          offset: 0,
+        }),
+      ),
+    );
   });
 
   it("audit pagination uses applied filters after an unapplied draft edit, and Apply restarts at offset 0 (#9190, #9215)", async () => {

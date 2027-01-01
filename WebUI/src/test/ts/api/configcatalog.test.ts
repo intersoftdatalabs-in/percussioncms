@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   asConfigurationCatalogAuditEntry,
   asConfigurationCatalogAuditPage,
+  asConfigurationCatalogAuditStats,
   asConfigurationCatalogBulkResetResult,
   asConfigurationCatalogEntry,
   asConfigurationCatalogExport,
@@ -59,6 +60,7 @@ import {
   exportRedactedConfigurationCatalog,
   getConfigurationCatalogEntry,
   getConfigurationCatalogFacets,
+  getConfigurationCatalogAuditStats,
   getConfigurationCatalogRollbackDiff,
   importConfigurationCatalog,
   importConfigurationCatalogProperties,
@@ -1327,6 +1329,69 @@ describe("configcatalog api", () => {
       limit: 0,
     });
     expect(asConfigurationCatalogAuditPage({ junk: [] }).entries).toEqual([]);
+  });
+
+  it("audit stats coercion unwraps the CXF root and degrades junk to zeros (#9839)", () => {
+    const stats = asConfigurationCatalogAuditStats({
+      ConfigurationCatalogAuditStats: {
+        retainedCount: 2,
+        maxEntries: 2000,
+        maxAgeDays: 30,
+        rotatedMaxEntries: 2000,
+        rotatedCount: 3,
+        prunedCount: 5,
+        pruningOccurred: true,
+        oldestTimestamp: "2026-02-01T00:00:03Z",
+        newestTimestamp: "2026-02-01T00:00:04Z",
+      },
+    });
+    expect(stats).toEqual({
+      retainedCount: 2,
+      maxEntries: 2000,
+      maxAgeDays: 30,
+      rotatedMaxEntries: 2000,
+      rotatedCount: 3,
+      prunedCount: 5,
+      pruningOccurred: true,
+      oldestTimestamp: "2026-02-01T00:00:03Z",
+      newestTimestamp: "2026-02-01T00:00:04Z",
+    });
+    const empty = asConfigurationCatalogAuditStats(null);
+    expect(empty.retainedCount).toBe(0);
+    expect(empty.prunedCount).toBe(0);
+    expect(empty.pruningOccurred).toBe(false);
+    expect(empty.oldestTimestamp).toBeUndefined();
+  });
+
+  it("audit stats fetch hits /audit/stats and maps 403 to forbidden (#9839)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          ConfigurationCatalogAuditStats: {
+            retainedCount: 1,
+            maxEntries: 2000,
+            maxAgeDays: 0,
+            rotatedMaxEntries: 2000,
+            rotatedCount: 0,
+            prunedCount: 0,
+            pruningOccurred: false,
+          },
+        },
+        200,
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const stats = await getConfigurationCatalogAuditStats();
+    expect(stats.retainedCount).toBe(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/configcatalog/audit/stats");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "Admin role required" }, 403)),
+    );
+    await expect(getConfigurationCatalogAuditStats()).rejects.toBeInstanceOf(
+      ConfigurationCatalogForbiddenError,
+    );
   });
 
   it("audit history maps 403 to forbidden and 400 malformed bounds to validation errors (#9190)", async () => {

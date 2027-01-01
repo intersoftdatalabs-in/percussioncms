@@ -468,7 +468,20 @@ Choose **Audit history** in the catalog toolbar to review every accepted configu
 - **Durable and bounded.** Records persist in
   `rxconfig/Server/configuration-catalog-audit.jsonl` (one JSON object per line, next to
   `server.properties` / `config.xml`), rewritten atomically so a partial record cannot be left
-  behind. The newest 2,000 entries are retained; older entries are dropped as new changes arrive.
+  behind. Retention is configurable (#9839) via three `server.properties` keys read live on
+  every append (catalog edits apply without a restart):
+  `configCatalog.audit.maxEntries` (newest records retained in the main file, default `2000`,
+  allowed range `1`–`100000`),
+  `configCatalog.audit.maxAgeDays` (records older than this many days are pruned on append;
+  `0` disables age pruning, the default; allowed range `0`–`36500`), and
+  `configCatalog.audit.rotatedMaxEntries`
+  (newest pruned records kept in the bounded rotated archive
+  `configuration-catalog-audit-rotated.jsonl`, default `2000`; `0` disables rotation; allowed
+  range `0`–`100000`). Catalog edits outside these ranges are rejected; a hand-edited
+  `server.properties` value above a ceiling is clamped to the ceiling on the next append. Records
+  pruned by either bound are **rotated into that archive** with their masked values intact
+  instead of being silently discarded, and a cumulative pruned count is kept alongside the
+  store so pruning stays visible after the bounded archive itself trims.
 - **Secret-masked before/after.** Old and new values are always masked server-side before they are
   stored or returned: a secret key records `********` in both columns (or `<unset>` when the value
   was unset), and there is no way to read a raw secret through audit history, the audit store file,
@@ -491,8 +504,15 @@ Choose **Audit history** in the catalog toolbar to review every accepted configu
   on screen — secret values are always `********` or `<unset>`, never raw credentials or tokens.
   Exports are Admin-only (HTTP 403 for non-Admin callers) and never trigger on failure; errors are
   shown inline in the audit panel.
-
-## Exporting a redacted snapshot (#9068; multi-format #9558)
+- **Retention health and Clear filters (#9839).** The audit panel head shows a retention
+  summary — retained count against the configured maximum, plus the oldest and newest retained
+  timestamps — backed by the Admin-only `GET /services/configcatalog/audit/stats` endpoint
+  (counts and timestamps only, never record values). When retention pruning has occurred, an
+  amber warning reports how many records were pruned in total and how many pruned records the
+  bounded rotated archive still holds, so silent history loss is never mistaken for "no
+  changes". **Clear filters** resets every audit filter (key, actor, action, source file,
+  since, until — draft inputs and the applied snapshot alike) and reloads the unfiltered
+  first page.
 
 Choose an **Export format** (JSON, CSV, or `.properties`) and the matching export button to
 download a redacted snapshot of the catalog for auditing and environment diffing, without

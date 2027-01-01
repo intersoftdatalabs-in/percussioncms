@@ -770,6 +770,49 @@ public class ConfigurationCatalogResource {
   }
 
   /**
+   * Audit retention health snapshot (#9839). The literal {@code audit/stats} segments win over the
+   * {@code {key}} template (JAX-RS literal-over-template precedence). Admin only: the adaptor runs
+   * the fail-closed Admin check before any store read, so non-Admin callers always receive 403.
+   * Returns counts and timestamps only (retained count, effective limits, oldest/newest retained
+   * timestamps, rotated-archive count, lifetime pruned count) — never record values.
+   */
+  @GET
+  @Path("/audit/stats")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Audit retention health snapshot (counts and timestamps only)",
+      description =
+          "Admin only. Returns the retention health of the durable configuration change audit"
+              + " history: retained count, effective limits (maxEntries, maxAgeDays,"
+              + " rotatedMaxEntries), oldest/newest retained timestamps, rotated-archive count,"
+              + " lifetime pruned count, and whether pruning has occurred. Counts and timestamps"
+              + " only — no audit record values are returned. Non-Admin callers receive 403"
+              + " before any read.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content =
+                @Content(
+                    schema = @Schema(implementation = ConfigurationCatalogAuditStats.class))),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public ConfigurationCatalogAuditStats getAuditStats() {
+    try {
+      ConfigurationCatalogAuditStats stats = requireAdaptor().auditStats();
+      return stats != null ? stats : new ConfigurationCatalogAuditStats();
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
    * Redacted audit-history export (#9269). The literal {@code audit/export} segments win over the
    * {@code {key}} template (JAX-RS literal-over-template precedence). Admin only: the adaptor runs
    * the fail-closed Admin check (and action/date validation) before this handler formats anything,

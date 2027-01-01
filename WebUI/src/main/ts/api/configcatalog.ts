@@ -307,6 +307,23 @@ export type ConfigurationCatalogAuditFilters = {
   limit?: number;
 };
 
+/**
+ * Retention health snapshot from {@code GET /services/configcatalog/audit/stats} (#9839):
+ * retained count, effective limits, oldest/newest retained timestamps, rotated-archive count,
+ * and the lifetime pruned count. Counts and timestamps only — never record values.
+ */
+export type ConfigurationCatalogAuditStats = {
+  retainedCount: number;
+  maxEntries: number;
+  maxAgeDays: number;
+  rotatedMaxEntries: number;
+  rotatedCount: number;
+  prunedCount: number;
+  pruningOccurred: boolean;
+  oldestTimestamp?: string;
+  newestTimestamp?: string;
+};
+
 /** Export-shaped import payload: entries carry the proposed value in {@code currentValue}. */
 export type ConfigurationCatalogImportPayload = {
   schemaVersion?: string;
@@ -1451,6 +1468,48 @@ export async function listConfigurationCatalogAudit(
   try {
     const payload = await get<unknown>(url);
     return asConfigurationCatalogAuditPage(payload);
+  } catch (err) {
+    rethrowMapped(err);
+  }
+}
+
+/**
+ * Coerce an audit stats wire payload to the retention snapshot (never throws on junk; tolerates
+ * the CXF root wrap {@code ConfigurationCatalogAuditStats}). Missing numbers degrade to 0/false
+ * so the panel simply hides detail it cannot prove.
+ */
+export function asConfigurationCatalogAuditStats(
+  value: unknown,
+): ConfigurationCatalogAuditStats {
+  const rec = asRecord(value);
+  const body =
+    (rec &&
+      (asRecord(rec.ConfigurationCatalogAuditStats) ??
+        asRecord(rec.configurationCatalogAuditStats))) ??
+    rec ??
+    {};
+  return {
+    retainedCount: numberField(body.retainedCount) ?? 0,
+    maxEntries: numberField(body.maxEntries) ?? 0,
+    maxAgeDays: numberField(body.maxAgeDays) ?? 0,
+    rotatedMaxEntries: numberField(body.rotatedMaxEntries) ?? 0,
+    rotatedCount: numberField(body.rotatedCount) ?? 0,
+    prunedCount: numberField(body.prunedCount) ?? 0,
+    pruningOccurred: boolField(body.pruningOccurred) ?? false,
+    oldestTimestamp: textField(body.oldestTimestamp),
+    newestTimestamp: textField(body.newestTimestamp),
+  };
+}
+
+/**
+ * Audit retention health snapshot (#9839):
+ * {@code GET /services/configcatalog/audit/stats}. Admin required server-side
+ * (403 → {@link ConfigurationCatalogForbiddenError}). Counts and timestamps only.
+ */
+export async function getConfigurationCatalogAuditStats(): Promise<ConfigurationCatalogAuditStats> {
+  try {
+    const payload = await get<unknown>(`${PATHS.CONFIG_CATALOG}/audit/stats`);
+    return asConfigurationCatalogAuditStats(payload);
   } catch (err) {
     rethrowMapped(err);
   }
