@@ -196,6 +196,82 @@ describe("AssemblyHost create template from page (#9802)", () => {
     expect(openLink.getAttribute("href")).toContain(
       "/cm/app/design/page-templates?templateName=FromPageTpl",
     );
+    // Identity, not name alone: a same-named template on another site
+    // must never be the one Design opens (#9802 Erlang BLOCK).
+    expect(openLink.getAttribute("href")).toContain("templateId=99");
+  });
+
+  it("clears transferred head fields in a later save when the post-create refresh fails (#9802 Erlang BLOCK)", async () => {
+    const headFields = [
+      { name: "displaytitle", value: "Welcome" },
+      { name: "templateid", value: "7" },
+      { name: "additional_head_content", value: "<meta x>" },
+      { name: "code_insert_after_body_start", value: "after-start" },
+      { name: "code_insert_before_body_close", value: "before-close" },
+      { name: "page_description", value: "page desc" },
+    ];
+    let loadCount = 0;
+    const loadFields = vi.fn(async (id: string) => {
+      loadCount += 1;
+      if (loadCount > 1) {
+        throw new Error("fields boom");
+      }
+      return { ...pageFields, contentId: id, fields: headFields };
+    });
+    const saveFields = vi.fn(
+      async (_id: string, payload: ItemEditorFields) => ({
+        ...payload,
+        revision: 4,
+      }),
+    );
+    const createTemplateFromPage = vi
+      .fn()
+      .mockResolvedValue({ id: "99", name: "FromPageTpl" });
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({ createTemplateFromPage, loadFields, saveFields }),
+    );
+    await awaitHost();
+    await openCreateDialog();
+    fireEvent.change(screen.getByTestId("assembly-create-from-page-name"), {
+      target: { value: "FromPageTpl" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-create-from-page-confirm"));
+    await waitFor(() => {
+      expect(
+        screen
+          .getByTestId("assembly-page-template-switch-notice")
+          .textContent,
+      ).toMatch(/could not be refreshed/);
+    });
+    expect(screen.queryByTestId("assembly-create-from-page-dialog")).toBeNull();
+
+    // A later Content save submits the (locally patched) owner
+    // payload: templateid must be the created template and every
+    // head field the server transferred + cleared must submit
+    // empty, never resurrecting the transferred content.
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("assembly-overlay-field-displaytitle"),
+      ).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("assembly-overlay-field-displaytitle"), {
+      target: { value: "Changed title" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-field-save"));
+    await waitFor(() => {
+      expect(saveFields).toHaveBeenCalledTimes(1);
+    });
+    const savedPayload = saveFields.mock.calls[0]?.[1] as ItemEditorFields;
+    const byName = new Map(
+      savedPayload.fields.map((field) => [field.name, field.value]),
+    );
+    expect(byName.get("templateid")).toBe("99");
+    expect(byName.get("additional_head_content")).toBe("");
+    expect(byName.get("code_insert_after_body_start")).toBe("");
+    expect(byName.get("code_insert_before_body_close")).toBe("");
+    expect(byName.get("page_description")).toBe("");
+    expect(byName.get("displaytitle")).toBe("Changed title");
   });
 
   it("validates the name client-side and never calls the seam for invalid input", async () => {

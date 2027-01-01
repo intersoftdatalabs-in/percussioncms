@@ -288,6 +288,7 @@ import {
   changePageTemplate,
   pageTemplateIdFromFields,
   withPageTemplateField,
+  withPostCreateClearedFields,
 } from "../editor/editorPageTemplate";
 import {
   isExplorerPageType,
@@ -8142,12 +8143,20 @@ export function AssemblyHost({
    * fetch), and refresh the slot canvas. Returns whether every leg
    * refreshed; stale completions bail out through {@code isStale}
    * and the caller re-checks staleness before announcing.
+   *
+   * <p>{@code clearTransferredHeadFields} marks the create-from-page
+   * write (#9802): unlike a template switch, that server write also
+   * clears the page head fields it transferred into the new template,
+   * so the failed-reload fallback must clear them locally too —
+   * patching only {@code templateid} would leave stale head content
+   * submittable by a later save.</p>
    */
   async function refreshAfterPageTemplateWrite(
     itemId: string,
     targetId: string,
     targetName: string,
     isStale: () => boolean,
+    options: { clearTransferredHeadFields?: boolean } = {},
   ): Promise<boolean> {
     let refreshed = true;
     // Fields leg: adopt the reloaded payload and rebase the saved
@@ -8196,15 +8205,27 @@ export function AssemblyHost({
       refreshed = false;
       // Codex P2 round 6 (#9661): the PUT already committed, so the
       // local payload's templateid row is now stale. Patch it to
-      // the persisted target (the template write changes no other
-      // field) so a later field save can never submit the old
-      // template back and silently undo the switch; a stale
-      // revision still 409s honestly server-side.
-      setFieldPayload((prev) =>
-        prev == null
-          ? prev
-          : { ...prev, fields: withPageTemplateField(prev.fields, targetId) },
-      );
+      // the persisted target so a later field save can never submit
+      // the old template back and silently undo the switch; a stale
+      // revision still 409s honestly server-side. For a template
+      // switch that is the only server-side field change. For
+      // create-from-page (#9802 Erlang BLOCK) the committed write
+      // also cleared the transferred page head fields, so clear
+      // those too — otherwise the next save (which submits this
+      // owner payload) would resurrect content the server moved
+      // into the new template and cleared from the page.
+      setFieldPayload((prev) => {
+        if (prev == null) {
+          return prev;
+        }
+        const withTemplate = withPageTemplateField(prev.fields, targetId);
+        return {
+          ...prev,
+          fields: options.clearTransferredHeadFields
+            ? withPostCreateClearedFields(withTemplate)
+            : withTemplate,
+        };
+      });
     }
     // Overrides leg: reload the page document under its own
     // generation so a late pre-switch read can never reinstall the
@@ -8625,6 +8646,7 @@ export function AssemblyHost({
         created.id,
         created.name,
         isStale,
+        { clearTransferredHeadFields: true },
       );
       if (isStale()) {
         return;
@@ -9985,7 +10007,10 @@ export function AssemblyHost({
         {createdTemplateFromPage ? (
           <a
             className={styles.slotBtn}
-            href={buildDesignPageTemplateUrl(createdTemplateFromPage.name)}
+            href={buildDesignPageTemplateUrl(
+              createdTemplateFromPage.name,
+              createdTemplateFromPage.id,
+            )}
             data-testid="assembly-open-created-template"
           >
             {message(ASSEMBLY_MSG.CREATE_FROM_PAGE_OPEN_TEMPLATE)}

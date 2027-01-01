@@ -56,6 +56,13 @@ export interface DesignShellProps {
    */
   initialPageTemplateName?: string | null;
   /**
+   * Pagemanagement template id to focus on mount in the Page Templates
+   * section — carried alongside the name by the create-from-page
+   * landing ({@code ?templateId=}, issue #9802) so a same-named
+   * template on another site can never be selected instead.
+   */
+  initialPageTemplateId?: string | null;
+  /**
    * Open the blog base provisioning dialog on mount — the BlogsWidget
    * no-templates deep link ({@code ?blogBase=1}, issue #8343).
    */
@@ -86,6 +93,7 @@ export const DesignShell: React.FC<DesignShellProps> = ({
   initialSection = "templates",
   initialTemplateId = null,
   initialPageTemplateName = null,
+  initialPageTemplateId = null,
   initialBlogBaseOpen = false,
   embedded = false,
 }) => {
@@ -99,10 +107,16 @@ export const DesignShell: React.FC<DesignShellProps> = ({
   const [pageTemplateFocus, setPageTemplateFocus] = useState<string | null>(
     initialPageTemplateName,
   );
+  // Identity focus for the create-from-page landing (#9802); the
+  // synthesized-row jump below is name-only and clears it.
+  const [pageTemplateFocusId, setPageTemplateFocusId] = useState<
+    string | null
+  >(initialPageTemplateId);
   const [pageTemplateJumpTick, setPageTemplateJumpTick] = useState(0);
 
   const handleOpenPageTemplates = (templateName: string): void => {
     setPageTemplateFocus(templateName);
+    setPageTemplateFocusId(null);
     setPageTemplateJumpTick((n) => n + 1);
     setActive("page-templates");
   };
@@ -178,6 +192,7 @@ export const DesignShell: React.FC<DesignShellProps> = ({
           <PageTemplateLayoutPanel
             key={pageTemplateJumpTick}
             initialSelectedName={pageTemplateFocus}
+            initialSelectedId={pageTemplateFocusId}
           />
         ) : null}
       </div>

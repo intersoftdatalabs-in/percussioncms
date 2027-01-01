@@ -286,8 +286,11 @@ export { parseThemeSummaryXml } from "./pageTemplateXml";
 function pageTemplateSummaryFromXml(xml: string): PageTemplateSummary | null {
   const doc = parseXmlDocument(xml, "Template summary");
   const root = doc.documentElement;
+  // A full {@code Template} document (the create-from-page runtime type
+  // is PSTemplate, whose XML root is "Template") carries id/name as
+  // direct children of the root itself.
   const rows =
-    root.tagName === "TemplateSummary"
+    root.tagName === "TemplateSummary" || root.tagName === "Template"
       ? [root]
       : directChildren(root, "TemplateSummary");
   for (const el of rows) {
@@ -312,11 +315,20 @@ function pageTemplateSummariesFromPayload(
     const one = pageTemplateSummaryFromXml(payload);
     return one ? [one] : [];
   }
+  // "Template" is a real wire envelope, not a guess: the REST methods
+  // declare PSTemplateSummary but the runtime instance returned by
+  // templateService.createTemplate(...) is a PSTemplate
+  // (@JsonRootName("Template")), and JacksonContextResolver enables
+  // WRAP_ROOT_VALUE — the legacy caller reads result.data.Template.
+  // Without it a successful create fell through to [] and was
+  // misreported as a failure after the server had already committed.
   const rows = unwrapRows(payload, [
     "TemplateSummary",
     "TemplateSummaryList",
     "templateSummaryList",
     "templateSummary",
+    "Template",
+    "template",
   ]);
   const out: PageTemplateSummary[] = [];
   for (const row of rows) {

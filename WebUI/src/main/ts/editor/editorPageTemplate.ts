@@ -97,6 +97,61 @@ export function withPageTemplateField<T extends { name: string; value: string }>
   return next;
 }
 
+/**
+ * Editor field names the create-template-from-page server write clears
+ * on the page after transferring them into the new template
+ * ({@code PSSiteTemplateService.buildTemplateFromPage}: additional head
+ * content, after-body-start, before-body-close, and description). Both
+ * spellings are listed because payloads have carried the PSPage
+ * property names as well as the canonical editor field names
+ * ({@code PSPageDao} maps description to {@code page_description} and
+ * the head fields to the {@code additional_head_content} /
+ * {@code code_insert_*} columns the metadata dialog groups).
+ */
+export const CREATE_FROM_PAGE_CLEARED_FIELDS: readonly string[] = [
+  "additional_head_content",
+  "additionalHeadContent",
+  "code_insert_after_body_start",
+  "afterBodyStartContent",
+  "code_insert_before_body_close",
+  "beforeBodyCloseContent",
+  "page_description",
+  "description",
+];
+
+/**
+ * Clear the named fields (case-insensitive) in a field payload,
+ * preserving every other row property (dataType, bounds) and row name.
+ * Rows that are absent stay absent — this patches a stale local payload
+ * to match a server write; it never invents rows.
+ */
+export function withClearedFields<T extends { name: string; value: string }>(
+  fields: readonly T[],
+  fieldNames: readonly string[],
+): T[] {
+  const cleared = new Set(
+    fieldNames.map((name) => name.trim().toLowerCase()).filter(Boolean),
+  );
+  if (cleared.size === 0) {
+    return [...fields];
+  }
+  return fields.map((row) =>
+    cleared.has(row.name.trim().toLowerCase()) ? { ...row, value: "" } : row,
+  );
+}
+
+/**
+ * Patch a stale post-create payload ({@link CREATE_FROM_PAGE_CLEARED_FIELDS}):
+ * the server already transferred and cleared these page fields, so a
+ * later save of the stale payload must submit them empty instead of
+ * resurrecting the transferred content (#9802 Erlang BLOCK).
+ */
+export function withPostCreateClearedFields<
+  T extends { name: string; value: string },
+>(fields: readonly T[]): T[] {
+  return withClearedFields(fields, CREATE_FROM_PAGE_CLEARED_FIELDS);
+}
+
 export function pageChangeTemplatePath(pageId: string, templateId: string): string {
   const page = encodeURIComponent(pageId.trim());
   const template = encodeURIComponent(templateId.trim());

@@ -23,6 +23,7 @@ import {
   filterVisibleTemplates,
   layoutListEmptyKind,
   PageTemplateLayoutPanel,
+  resolvePageTemplateFocusId,
 } from "../../../main/ts/design/PageTemplateLayoutPanel";
 import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
 
@@ -706,6 +707,54 @@ describe("PageTemplateLayoutPanel lifecycle (#8540)", () => {
     });
     expect(loadPageTemplateLayout).toHaveBeenCalledWith("src-1");
   });
+
+  it("opens the template with the focus id when another site owns the same name (#9802)", async () => {
+    listPageTemplates.mockResolvedValue([
+      { id: "site-a-1", name: "DupTpl", label: "Site A copy", readOnly: false },
+      { id: "site-b-2", name: "DupTpl", label: "Site B copy", readOnly: false },
+    ]);
+    render(
+      <PageTemplateLayoutPanel
+        initialSelectedName="DupTpl"
+        initialSelectedId="site-b-2"
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    expect(loadPageTemplateLayout).toHaveBeenCalledWith("site-b-2");
+  });
+
+  it("does not open a same-named template on name alone when the name is ambiguous (#9802)", async () => {
+    listPageTemplates.mockResolvedValue([
+      { id: "site-a-1", name: "DupTpl", label: "Site A copy", readOnly: false },
+      { id: "site-b-2", name: "DupTpl", label: "Site B copy", readOnly: false },
+    ]);
+    render(<PageTemplateLayoutPanel initialSelectedName="DupTpl" />);
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-0").textContent).toBe(
+        "DupTpl",
+      );
+    });
+    expect(screen.queryByTestId("design-layout-editor")).toBeNull();
+    expect(loadPageTemplateLayout).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to a name match when the focus id is unknown (#9802)", async () => {
+    render(
+      <PageTemplateLayoutPanel
+        initialSelectedName="perc.base.Box"
+        initialSelectedId="missing-id"
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-row-name-0").textContent).toBe(
+        "perc.base.Box",
+      );
+    });
+    expect(screen.queryByTestId("design-layout-editor")).toBeNull();
+    expect(loadPageTemplateLayout).not.toHaveBeenCalled();
+  });
 });
 
 describe("filterVisibleTemplates / layoutListEmptyKind (#9731 extraction)", () => {
@@ -734,5 +783,30 @@ describe("filterVisibleTemplates / layoutListEmptyKind (#9731 extraction)", () =
     expect(layoutListEmptyKind([], [])).toBe("empty");
     expect(layoutListEmptyKind([base], [])).toBe("filter-empty");
     expect(layoutListEmptyKind([base], [base])).toBeNull();
+  });
+
+  it("resolvePageTemplateFocusId selects by id, then by unique name only (#9802)", () => {
+    const dupA = { id: "site-a-1", name: "DupTpl", label: "A", readOnly: false };
+    const dupB = { id: "site-b-2", name: "DupTpl", label: "B", readOnly: false };
+    // Id wins over an ambiguous name.
+    expect(resolvePageTemplateFocusId([dupA, dupB], "site-b-2", "DupTpl")).toBe(
+      "site-b-2",
+    );
+    // Id matching is case-insensitive (GUID casing varies by source).
+    expect(resolvePageTemplateFocusId([dupA, dupB], "SITE-A-1", null)).toBe(
+      "site-a-1",
+    );
+    // Unknown id never falls back to the name.
+    expect(resolvePageTemplateFocusId([dupA, dupB], "missing", "DupTpl")).toBe(
+      null,
+    );
+    // Name-only focus requires exactly one match.
+    expect(resolvePageTemplateFocusId([dupA, dupB], null, "DupTpl")).toBe(null);
+    expect(resolvePageTemplateFocusId([dupA, base], null, "dup")).toBe(null);
+    expect(resolvePageTemplateFocusId([dupA, base], null, "DUPTPL")).toBe(
+      "site-a-1",
+    );
+    expect(resolvePageTemplateFocusId([dupA], null, null)).toBe(null);
+    expect(resolvePageTemplateFocusId([dupA], " ", " ")).toBe(null);
   });
 });

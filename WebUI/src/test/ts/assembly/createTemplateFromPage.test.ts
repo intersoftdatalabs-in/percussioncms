@@ -17,7 +17,9 @@
 /**
  * Pure create-template-from-page rules (#9802): the name validation
  * codes mirror the server contract, and the Design landing URL focuses
- * the Page Templates section on the created template by name.
+ * the Page Templates section on the created template by id (name kept
+ * for display; a name alone can match a same-named template that
+ * belongs to another site).
  */
 
 import { describe, expect, it } from "vitest";
@@ -47,5 +49,25 @@ describe("buildDesignPageTemplateUrl (#9802)", () => {
     const href = buildDesignPageTemplateUrl("From Page Tpl");
     expect(href).toContain("/cm/app/design/page-templates?");
     expect(href).toContain("templateName=From+Page+Tpl");
+    expect(href).not.toContain("templateId=");
+  });
+
+  it("carries the created template id so Design selects by identity, not by name alone", () => {
+    const href = buildDesignPageTemplateUrl("FromPageTpl", "16777215-101-99");
+    expect(href).toContain("/cm/app/design/page-templates?");
+    expect(href).toContain("templateName=FromPageTpl");
+    expect(href).toContain("templateId=16777215-101-99");
+  });
+
+  it("omits a blank id and accepts numeric ids", () => {
+    expect(buildDesignPageTemplateUrl("FromPageTpl", "  ")).not.toContain(
+      "templateId=",
+    );
+    expect(buildDesignPageTemplateUrl("FromPageTpl", 99)).toContain(
+      "templateId=99",
+    );
+    expect(buildDesignPageTemplateUrl("FromPageTpl", null)).not.toContain(
+      "templateId=",
+    );
   });
 });

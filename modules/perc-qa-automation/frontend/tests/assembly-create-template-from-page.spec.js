@@ -188,10 +188,15 @@ test.describe("Active Assembly create template from page (#9802)", () => {
       {};
     const fullItemId = String(createdItem.itemId || createdItem.ItemId || "");
     expect(fullItemId).toBeTruthy();
-    // The assembly entry resolves the full GUID item id (the numeric
-    // suffix alone renders an empty host — verified live on the QA cell).
+    // The assembly entry parses contentId with parsePositiveInt
+    // (AssemblyHost.tsx), so it requires the numeric content id —
+    // a hyphenated GUID yields NaN -> null -> the missing-item render
+    // and can never reach the create action. Peer assembly specs pass
+    // the numeric id the same way. The full GUID is still used for
+    // the changeTemplate cleanup call below, whose contract is GUID.
     const pageContentId = fullItemId.split("-").pop();
-    const assemblyContentId = fullItemId;
+    expect(pageContentId).toMatch(/^[0-9]+$/);
+    const assemblyContentId = pageContentId;
 
     const before = await apiCall(
       page,
@@ -237,18 +242,24 @@ test.describe("Active Assembly create template from page (#9802)", () => {
     ).toContainText(templateName, { timeout: 60_000 });
     const openLink = page.locator('[data-testid="assembly-open-created-template"]');
     await expect(openLink).toBeVisible({ timeout: 30_000 });
-    expect(await openLink.getAttribute("href")).toContain(
+    await expect.poll(() => createResponses.length).toBeGreaterThan(0);
+    expect(createResponses[0].status).toBe(200);
+    const createdTemplateId = findSummaryId(createResponses[0].body, templateName);
+    const openHref = await openLink.getAttribute("href");
+    expect(openHref).toContain(
       `/cm/app/design/page-templates?templateName=${templateName}`,
     );
+    // The landing carries the created template id so Design selects
+    // by identity, not by a name another site could also own (#9802).
+    if (createdTemplateId) {
+      expect(openHref).toContain(`&templateId=${createdTemplateId}`);
+    }
     await expect(
       page.locator('[data-testid="assembly-create-from-page-dialog"]'),
     ).toHaveCount(0);
 
     // Server contract: createFromPage succeeded and the page's
     // persisted templateid moved to the new template.
-    await expect.poll(() => createResponses.length).toBeGreaterThan(0);
-    expect(createResponses[0].status).toBe(200);
-    const createdTemplateId = findSummaryId(createResponses[0].body, templateName);
     const after = await apiCall(
       page,
       "GET",
