@@ -62,6 +62,34 @@ Authentication and recovery settings live in `rxconfig/Server/server.properties`
 | `auth.sso.rateLimit.requestsPerIpPerMinute` | `60` | Per-minute OIDC and SAML SSO servlet request limit per client IP (returns HTTP `429` + `Retry-After`). |
 | `auth.sso.rateLimit.loginPerProviderPerMinute` | `120` | Per-minute OIDC/SAML handshake request limit per provider (`/login`, `/callback`, `/acs`) (returns HTTP `429` + `Retry-After`). |
 | `auth.sso.rateLimit.trustedProxies` | *(empty)* | Comma-separated trusted reverse-proxy IP addresses or CIDR blocks used to resolve the SSO client IP right-to-left from `X-Forwarded-For` when `requestBehindProxy=true`. Empty trusts the right-most valid `X-Forwarded-For` hop. |
+| `auth.housekeeping.enabled` | `true` | Runs the scheduled background purge of expired authentication and SSO state rows (see [Expired-row housekeeping](#expired-row-housekeeping)). |
+| `auth.housekeeping.intervalMinutes` | `60` | Minutes between background housekeeping runs; allowed range `1`–`1440` (`24` hours). Read live on each scheduler tick, so changes apply without a restart. |
+
+## Expired-row housekeeping
+
+Percussion CMS runs a bounded background task (`auth-housekeeping`) that deletes rows whose
+expiry has passed from the authentication and SSO persistence tables so they do not grow
+unboundedly:
+
+- `PSX_AUTH_TOKEN` — expired verification, password-reset, and admin break-glass tokens.
+- `PSX_AUTH_LOGIN_TX` — expired pending MFA/passkey login transactions.
+- `PSX_MFA_TRUSTED_DEVICE` — expired remembered-device rows.
+- SSO state (`PSX_SSO_*`) — expired assertion replay records, pending SAML/OIDC logins and
+  logout correlations, session registrations, and revocation tombstones.
+
+Behavior and safety:
+
+- **Schedule:** controlled by `auth.housekeeping.enabled` and
+  `auth.housekeeping.intervalMinutes`. When disabled, no scheduled purge runs (rows still expire
+  logically; lazy pruning on SSO state writes continues to apply).
+- **Per-table fail-safe isolation:** if one table purge throws, the other purges still run and the
+  scheduler keeps ticking; the failure is logged with the table name and exception type only.
+- **Sanitized logging:** the summary log line emits per-table row counts only — never tokens,
+  secrets, or user PII.
+- **Clean shutdown:** the housekeeping thread is a daemon and stops when the CMS Spring context
+  shuts down.
+- **Cluster behavior:** each node runs its own scheduler; the purges are safe to run concurrently
+  across cluster nodes because they only delete already-expired rows.
 
 ## Verified email lifecycle and staged email changes
 

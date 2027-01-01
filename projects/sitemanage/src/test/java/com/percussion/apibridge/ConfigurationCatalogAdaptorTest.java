@@ -273,6 +273,8 @@ class ConfigurationCatalogAdaptorTest {
           {"auth.sso.rateLimit.requestsPerIpPerMinute", "integer", "60", "false"},
           {"auth.sso.rateLimit.loginPerProviderPerMinute", "integer", "120", "false"},
           {"auth.sso.rateLimit.trustedProxies", "list", "", "false"},
+          {"auth.housekeeping.enabled", "boolean", "true", "false"},
+          {"auth.housekeeping.intervalMinutes", "integer", "60", "false"},
           {"auth.webauthn.rpId", "string", "", "false"},
           {"auth.webauthn.rpName", "string", "Percussion CMS", "false"},
           {"auth.webauthn.allowedOrigins", "list", "", "false"},
