@@ -434,7 +434,11 @@ Choose **Edit layout** to open the editor:
   installation, so the panel stays available on read-only templates while
   layout saves or unsaved region CSS edits are in flight. The **Theme**
   picker reflects created and deleted themes immediately, and deleting the
-  template's selected theme clears the selection. The panel uses
+  template's selected theme clears the selection (and removes the deleted
+  theme name from the editor's undo history, so undo cannot restore a reference
+  to a deleted theme). Leaving the editor is blocked while a theme create or
+  delete is in flight, and layout save waits for the mutation to finish. The
+  panel uses
   `GET /services/pagemanagement/theme/summary/all`, `GET .../theme/css/{name}`,
   `GET .../theme/create/{newTheme}` (from the default theme) and
   `GET .../theme/create/{newTheme}/{existingTheme}` (from an existing theme —

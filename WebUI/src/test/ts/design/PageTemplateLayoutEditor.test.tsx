@@ -3126,6 +3126,86 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     });
   });
 
+  it("blocks editor navigation while a theme mutation is pending (#9822)", async () => {
+    let resolveCreate: ((value: unknown) => void) | undefined;
+    createTheme.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-theme-manage-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-create-name")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-theme-create-name"), {
+      target: { value: "qa-new" },
+    });
+    fireEvent.click(screen.getByTestId("design-theme-create-submit"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-back") as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    expect(screen.getByTestId("design-theme-panel")).toBeTruthy();
+
+    await act(async () => {
+      resolveCreate?.({ name: "qa-new" });
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-back") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+  });
+
+  it("removes a deleted theme from undo history so undo cannot restore it (#9822)", async () => {
+    await openEditor();
+    // Create a history entry before the deletion.
+    fireEvent.change(screen.getByTestId("design-layout-css-override"), {
+      target: { value: ".qa { color: blue; }" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-theme-manage-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-0")).toBeTruthy();
+    });
+    listThemes.mockResolvedValueOnce([{ name: "perc-alt" }]);
+    fireEvent.click(screen.getByTestId("design-theme-delete-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-ok")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-ok"));
+    await waitFor(() => {
+      expect(deleteTheme).toHaveBeenCalledWith("perc-default");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+      ).toBe("");
+    });
+
+    // Undo reverts the CSS edit but never restores the deleted theme.
+    fireEvent.click(screen.getByTestId("design-layout-undo"));
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-css-override") as HTMLTextAreaElement)
+          .value,
+      ).toBe(".sample { color: red; }");
+    });
+    expect(
+      (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+    ).toBe("");
+    expect(
+      screen
+        .getByTestId("design-layout-theme")
+        .querySelector('option[value="perc-default"]'),
+    ).toBeNull();
+  });
+
   it("disables the theme management entry while region CSS is dirty (#9822)", async () => {
     await openEditor();
     fireEvent.click(screen.getByTestId("design-layout-region-css-open"));

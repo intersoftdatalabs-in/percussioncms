@@ -56,6 +56,7 @@ import {
   addWidgetProperty,
   canRedoLayoutHistory,
   canRemoveRegion,
+  clearThemeFromLayoutHistory,
   canUndoLayoutHistory,
   canvasSelectionsEqual,
   clampRegionColumnSpan,
@@ -883,11 +884,24 @@ export function PageTemplateLayoutEditor({
   }
 
   // Deleting the theme currently selected on this layout clears the
-  // selection so the editor never keeps a dangling theme name.
+  // selection so the editor never keeps a dangling theme name. Theme
+  // deletion is not an undoable layout edit: sanitize every history
+  // snapshot too so undo/redo cannot bring the deleted theme name back.
   function handleThemeDeleted(name: string): void {
     if (layout?.theme === name) {
-      patchLayout((current) => ({ ...current, theme: "" }));
+      setLayout((current) =>
+        current != null && current.theme === name
+          ? { ...current, theme: "" }
+          : current,
+      );
+      setNotice(null);
+      setValidation(null);
+      setIssues([]);
+      setError(null);
     }
+    setHistory((prev) =>
+      prev ? clearThemeFromLayoutHistory(prev, name) : prev,
+    );
   }
 
   function applyHistory(nextHistory: LayoutHistory): void {
@@ -1023,7 +1037,9 @@ export function PageTemplateLayoutEditor({
    * Escape, a displaced request, and unmount resolve false (fail-closed).
    */
   async function handleBack(): Promise<void> {
-    if (regionCssBusy || regionCssLeaving) return;
+    // Leaving while an installation-wide theme mutation is in flight would
+    // unmount the panel and discard its completion/error notice (#9822).
+    if (regionCssBusy || regionCssLeaving || themePanelBusy) return;
     if (
       anyDirty &&
       !(
@@ -1971,7 +1987,7 @@ export function PageTemplateLayoutEditor({
           type="button"
           data-testid="design-layout-back"
           aria-label={DESIGN_MSG.LAYOUT_BACK_ARIA}
-          disabled={regionCssBusy || regionCssLeaving}
+          disabled={regionCssBusy || regionCssLeaving || themePanelBusy}
           onClick={() => void handleBack()}
           style={headerActionStyle}
         >
