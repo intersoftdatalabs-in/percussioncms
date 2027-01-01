@@ -36,6 +36,7 @@ import jakarta.xml.bind.annotation.XmlAccessType;
 import jakarta.xml.bind.annotation.XmlAccessorType;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -371,17 +372,34 @@ public class RolesResource {
           @PathParam("pattern")
           String pattern) {
     try {
-      var decoded = pattern == null ? null : java.net.URLDecoder.decode(pattern, "UTF-8");
+      var decoded = decodeFindRolesPattern(pattern);
       var ret =
           requireAdaptor()
               .findRoles(
                   uriInfo != null ? uriInfo.getBaseUri() : null,
                   normalizeFindRolesPattern(decoded));
       return ret == null ? new RoleList() : new RoleList(ret);
-    } catch (BackendException | UnsupportedEncodingException e) {
+    } catch (BackendException e) {
       log.error(PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
       throw new WebApplicationException(e);
+    }
+  }
+
+  /**
+   * URL-decodes a pattern segment when it arrives still encoded ({@code %25thor%25}), and returns
+   * it verbatim when it arrives already decoded ({@code %thor%}) — {@code URLDecoder} throws
+   * {@link IllegalArgumentException} on a bare {@code %} escape, which is exactly the decoded
+   * wild-card form. Correct under either container delivery behavior.
+   */
+  static String decodeFindRolesPattern(String pattern) {
+    if (pattern == null) {
+      return null;
+    }
+    try {
+      return java.net.URLDecoder.decode(pattern, StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException e) {
+      return pattern;
     }
   }
 

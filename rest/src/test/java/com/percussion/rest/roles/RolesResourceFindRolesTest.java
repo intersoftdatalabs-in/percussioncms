@@ -68,6 +68,20 @@ public class RolesResourceFindRolesTest {
   }
 
   @Test
+  public void alreadyDecodedPatternPassesThroughVerbatim() throws Exception {
+    // Container-decoded delivery: the % wildcard arrives bare and URLDecoder would throw
+    // IllegalArgumentException on it; the pattern must reach the adaptor unchanged (#9867 review).
+    when(adaptor.findRoles(isNull(), eq("%thor%"))).thenReturn(List.of(role("Author")));
+
+    RoleList out = resource.findRoles("%thor%");
+
+    assertEquals(1, out.size());
+    verify(adaptor).findRoles(isNull(), eq("%thor%"));
+    assertEquals("%thor%", RolesResource.decodeFindRolesPattern("%thor%"));
+    assertEquals("%thor%", RolesResource.decodeFindRolesPattern("%25thor%25"));
+  }
+
+  @Test
   public void exactNamePatternPassesThrough() throws Exception {
     when(adaptor.findRoles(isNull(), eq("Author"))).thenReturn(List.of(role("Author")));
 
