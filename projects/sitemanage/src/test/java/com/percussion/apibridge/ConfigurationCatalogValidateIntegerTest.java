@@ -110,6 +110,15 @@ class ConfigurationCatalogValidateIntegerTest {
   }
 
   @Test
+  void authHousekeepingIntervalAcceptsOneTo1440Minutes() {
+    assertValid("auth.housekeeping.intervalMinutes", "1");
+    assertValid("auth.housekeeping.intervalMinutes", "60");
+    assertValid("auth.housekeeping.intervalMinutes", "1440");
+    assertInvalid("auth.housekeeping.intervalMinutes", "0", "must be at least 1");
+    assertInvalid("auth.housekeeping.intervalMinutes", "1441", "must be at most 1440");
+  }
+
+  @Test
   void rememberDeviceDaysAcceptsZeroToNinety() {
     assertValid("auth.mfa.rememberDeviceDays", "0");
     assertValid("auth.mfa.rememberDeviceDays", "90");
@@ -154,9 +163,10 @@ class ConfigurationCatalogValidateIntegerTest {
         "auth.rateLimit.passwordResetPerAccountPerHour", "auth.rateLimit.passwordResetPerIpPerHour",
         "auth.scim.rateLimit.failedAuthPerIpPerMinute",
         "auth.scim.rateLimit.requestsPerTokenPerMinute",
-        "auth.scim.rateLimit.bulkPerTokenPerMinute", "configCatalog.audit.maxEntries",
+        "auth.scim.rateLimit.bulkPerTokenPerMinute",
         "auth.sso.rateLimit.requestsPerIpPerMinute",
-        "auth.sso.rateLimit.loginPerProviderPerMinute"},
+        "auth.sso.rateLimit.loginPerProviderPerMinute",
+        "auth.housekeeping.intervalMinutes", "configCatalog.audit.maxEntries"},
       {"responseCloseDelay"},
       {"userThreadMin", "userThreadMax", "userThreadTimeout", "userSessionTimeout", "importTimeOut",
         "clientSessionWarning", "maxUsersAllowed", "secureKeyRotationTime",

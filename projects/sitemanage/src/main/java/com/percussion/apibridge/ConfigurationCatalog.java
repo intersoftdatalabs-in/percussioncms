@@ -447,6 +447,15 @@ final class ConfigurationCatalog {
               "Maximum valid POST /scim/v2/Bulk requests per token per minute"
                   + " (HTTP 429 + Retry-After above threshold); must be at least 1.",
               "Security", SOURCE_SERVER_PROPERTIES, "integer", "60", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: auth housekeeping (#9842; read live per tick, no restart) ---
+          def("auth.housekeeping.enabled", "Auth housekeeping enabled",
+              "True runs the scheduled background purge of expired auth tokens, login"
+                  + " transactions, trusted devices, and SSO state rows (#9842).",
+              "Security", SOURCE_SERVER_PROPERTIES, "boolean", "true", false, false, VISIBILITY_ADMIN),
+          def("auth.housekeeping.intervalMinutes", "Auth housekeeping interval (minutes)",
+              "Minutes between background expired-row housekeeping purges; must be between 1 and"
+                  + " 1440 minutes.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "60", false, false, VISIBILITY_ADMIN),
           // --- server.properties: configuration catalog audit retention (#9839; read live, no restart) ---
           def("configCatalog.audit.maxEntries", "Configuration audit max retained entries",
               "Newest configuration-change audit records retained in configuration-catalog-audit.jsonl; older records rotate into the bounded archive on append. Must be between 1 and "
@@ -1379,6 +1388,10 @@ final class ConfigurationCatalog {
           Map.entry(
               "auth.mfa.rememberDeviceDays",
               NumericRule.range(0, 90, "must be 0 (disabled) to 90 days")),
+          // 1..1440 minutes (24 hours) — auth housekeeping cadence (#9842)
+          Map.entry(
+              "auth.housekeeping.intervalMinutes",
+              NumericRule.range(1, 1440, AT_LEAST_ONE_RULE, "must be at most 1440")),
           // 1..10080 minutes (7 days)
           Map.entry(
               "auth.webauthn.trustAnchors.mdsCacheMinutes",
