@@ -395,13 +395,16 @@ final class ConfigurationCatalog {
               "Security", SOURCE_SERVER_PROPERTIES, "integer", "60", false, false, VISIBILITY_ADMIN),
           // --- server.properties: configuration catalog audit retention (#9839; read live, no restart) ---
           def("configCatalog.audit.maxEntries", "Configuration audit max retained entries",
-              "Newest configuration-change audit records retained in configuration-catalog-audit.jsonl; older records rotate into the bounded archive on append. Must be at least 1.",
+              "Newest configuration-change audit records retained in configuration-catalog-audit.jsonl; older records rotate into the bounded archive on append. Must be between 1 and "
+                  + ConfigurationCatalogAuditStore.MAX_ENTRIES_CEILING + ".",
               "Logging", SOURCE_SERVER_PROPERTIES, "integer", "2000", false, false, VISIBILITY_ADMIN),
           def("configCatalog.audit.maxAgeDays", "Configuration audit max age (days)",
-              "Audit records older than this many days are pruned (rotated) on append; 0 disables age-based pruning. Must be 0 or greater.",
+              "Audit records older than this many days are pruned (rotated) on append; 0 disables age-based pruning. Must be between 0 and "
+                  + ConfigurationCatalogAuditStore.MAX_AGE_DAYS_CEILING + ".",
               "Logging", SOURCE_SERVER_PROPERTIES, "integer", "0", false, false, VISIBILITY_ADMIN),
           def("configCatalog.audit.rotatedMaxEntries", "Configuration audit rotated archive max entries",
-              "Newest pruned audit records kept in the bounded rotated archive (configuration-catalog-audit-rotated.jsonl); 0 disables rotation (pruned records are counted, not archived). Must be 0 or greater.",
+              "Newest pruned audit records kept in the bounded rotated archive (configuration-catalog-audit-rotated.jsonl); 0 disables rotation (pruned records are counted, not archived). Must be between 0 and "
+                  + ConfigurationCatalogAuditStore.MAX_ENTRIES_CEILING + ".",
               "Logging", SOURCE_SERVER_PROPERTIES, "integer", "2000", false, false, VISIBILITY_ADMIN),
           // --- server.properties: auth WebAuthn + SSO break-glass override (#9119) ---
           def("auth.webauthn.rpId", "WebAuthn relying party ID",
@@ -1193,13 +1196,30 @@ final class ConfigurationCatalog {
           Map.entry("clientSessionWarning", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
           Map.entry("maxUsersAllowed", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
           Map.entry("secureKeyRotationTime", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+          // Audit retention (#9839): maxima mirror the store ceilings (#9868 Erlang BLOCK-1) so
+          // an accepted value never promises more history than RetentionPolicy.sanitized()
+          // delivers; sanitized() remains the clamp for hand-edited server.properties values.
           Map.entry(
-              "configCatalog.audit.maxEntries", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+              "configCatalog.audit.maxEntries",
+              NumericRule.range(
+                  1,
+                  ConfigurationCatalogAuditStore.MAX_ENTRIES_CEILING,
+                  AT_LEAST_ONE_RULE,
+                  "must be at most " + ConfigurationCatalogAuditStore.MAX_ENTRIES_CEILING)),
           Map.entry(
-              "configCatalog.audit.maxAgeDays", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+              "configCatalog.audit.maxAgeDays",
+              NumericRule.range(
+                  0,
+                  ConfigurationCatalogAuditStore.MAX_AGE_DAYS_CEILING,
+                  ZERO_OR_GREATER_RULE,
+                  "must be at most " + ConfigurationCatalogAuditStore.MAX_AGE_DAYS_CEILING)),
           Map.entry(
               "configCatalog.audit.rotatedMaxEntries",
-              NumericRule.min(0, ZERO_OR_GREATER_RULE)),
+              NumericRule.range(
+                  0,
+                  ConfigurationCatalogAuditStore.MAX_ENTRIES_CEILING,
+                  ZERO_OR_GREATER_RULE,
+                  "must be at most " + ConfigurationCatalogAuditStore.MAX_ENTRIES_CEILING)),
           Map.entry("systemAuditLogRetentionDays", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
           Map.entry("auth.mfa.totpAllowedDriftSteps", NumericRule.min(0, ZERO_OR_GREATER_RULE)),
           Map.entry("auth.mfa.lockoutMinutes", NumericRule.min(0, ZERO_OR_GREATER_RULE)),

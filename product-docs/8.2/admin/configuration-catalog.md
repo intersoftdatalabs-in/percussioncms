@@ -470,11 +470,15 @@ Choose **Audit history** in the catalog toolbar to review every accepted configu
   `server.properties` / `config.xml`), rewritten atomically so a partial record cannot be left
   behind. Retention is configurable (#9839) via three `server.properties` keys read live on
   every append (catalog edits apply without a restart):
-  `configCatalog.audit.maxEntries` (newest records retained in the main file, default `2000`),
+  `configCatalog.audit.maxEntries` (newest records retained in the main file, default `2000`,
+  allowed range `1`–`100000`),
   `configCatalog.audit.maxAgeDays` (records older than this many days are pruned on append;
-  `0` disables age pruning, the default), and `configCatalog.audit.rotatedMaxEntries`
+  `0` disables age pruning, the default; allowed range `0`–`36500`), and
+  `configCatalog.audit.rotatedMaxEntries`
   (newest pruned records kept in the bounded rotated archive
-  `configuration-catalog-audit-rotated.jsonl`, default `2000`; `0` disables rotation). Records
+  `configuration-catalog-audit-rotated.jsonl`, default `2000`; `0` disables rotation; allowed
+  range `0`–`100000`). Catalog edits outside these ranges are rejected; a hand-edited
+  `server.properties` value above a ceiling is clamped to the ceiling on the next append. Records
   pruned by either bound are **rotated into that archive** with their masked values intact
   instead of being silently discarded, and a cumulative pruned count is kept alongside the
   store so pruning stays visible after the bounded archive itself trims.

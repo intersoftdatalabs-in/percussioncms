@@ -154,6 +154,23 @@ class ConfigurationCatalogAuditStoreTest {
         () -> now);
   }
 
+  /**
+   * Defense-in-depth (#9868 Erlang BLOCK-1): hand-edited {@code server.properties} values above
+   * the ceilings still clamp in {@code sanitized()}, while the at-ceiling values the catalog now
+   * accepts pass through unchanged.
+   */
+  @Test
+  void sanitizedPolicyClampsAboveCeilingAndKeepsAtCeilingValues() {
+    assertEquals(
+        new ConfigurationCatalogAuditStore.RetentionPolicy(100_000, 36_500, 100_000),
+        new ConfigurationCatalogAuditStore.RetentionPolicy(
+                Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE)
+            .sanitized());
+    assertEquals(
+        new ConfigurationCatalogAuditStore.RetentionPolicy(100_000, 36_500, 100_000),
+        new ConfigurationCatalogAuditStore.RetentionPolicy(100_000, 36_500, 100_000).sanitized());
+  }
+
   @Test
   void prunedEntriesRotateToBoundedArchiveInsteadOfSilentDiscard() throws Exception {
     Path file = tempDir.resolve("audit.jsonl");

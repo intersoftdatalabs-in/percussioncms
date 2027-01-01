@@ -71,10 +71,15 @@ final class ConfigurationCatalogAuditStore {
   /** Default bound for the rotated archive, in entries; {@code 0} disables rotation (#9839). */
   static final int DEFAULT_ROTATED_MAX_ENTRIES = 2000;
 
-  /** Hard sanity ceilings so a pathological property value cannot balloon rewrite cost. */
-  private static final int MAX_ENTRIES_CEILING = 100_000;
+  /**
+   * Hard sanity ceilings so a pathological property value cannot balloon rewrite cost. The
+   * catalog validation maxima mirror these (#9868 Erlang BLOCK-1) so an accepted catalog value
+   * can never promise more history than the store delivers; {@link RetentionPolicy#sanitized()}
+   * still clamps hand-edited {@code server.properties} values as defense-in-depth.
+   */
+  static final int MAX_ENTRIES_CEILING = 100_000;
 
-  private static final int MAX_AGE_DAYS_CEILING = 36_500;
+  static final int MAX_AGE_DAYS_CEILING = 36_500;
 
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 

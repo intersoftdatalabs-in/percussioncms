@@ -154,12 +154,13 @@ class ConfigurationCatalogValidateIntegerTest {
         "auth.rateLimit.passwordResetPerAccountPerHour", "auth.rateLimit.passwordResetPerIpPerHour",
         "auth.scim.rateLimit.failedAuthPerIpPerMinute",
         "auth.scim.rateLimit.requestsPerTokenPerMinute",
-        "auth.scim.rateLimit.bulkPerTokenPerMinute"},
+        "auth.scim.rateLimit.bulkPerTokenPerMinute", "configCatalog.audit.maxEntries"},
       {"responseCloseDelay"},
       {"userThreadMin", "userThreadMax", "userThreadTimeout", "userSessionTimeout", "importTimeOut",
         "clientSessionWarning", "maxUsersAllowed", "secureKeyRotationTime",
         "systemAuditLogRetentionDays", "auth.mfa.totpAllowedDriftSteps", "auth.mfa.lockoutMinutes",
-        "auth.mfa.stepUpWindowMinutes", "stricttransportsecuritymaxage"},
+        "auth.mfa.stepUpWindowMinutes", "stricttransportsecuritymaxage",
+        "configCatalog.audit.maxAgeDays", "configCatalog.audit.rotatedMaxEntries"},
     };
     String[] belowBounds = {"0", "-2", "0", "9", "-1"};
     String[] messages = {
@@ -181,6 +182,31 @@ class ConfigurationCatalogValidateIntegerTest {
         "defaultActiveAssemblyMode",
         "2",
         "must be 0 (icons and borders) or 1 (no icons and borders)");
+  }
+
+  /**
+   * Audit retention keys (#9839 / #9868 Erlang BLOCK-1): catalog maxima mirror the store ceilings
+   * in {@code ConfigurationCatalogAuditStore} (100000 entries, 36500 days) so an accepted value
+   * never exceeds what {@code RetentionPolicy.sanitized()} delivers.
+   */
+  @Test
+  void auditRetentionKeysAcceptStoreCeilingsAndRejectAbove() {
+    assertValid("configCatalog.audit.maxEntries", "1");
+    assertValid("configCatalog.audit.maxEntries", "2000");
+    assertValid("configCatalog.audit.maxEntries", "100000");
+    assertInvalid("configCatalog.audit.maxEntries", "0", "must be at least 1");
+    assertInvalid("configCatalog.audit.maxEntries", "100001", "must be at most 100000");
+
+    assertValid("configCatalog.audit.maxAgeDays", "0");
+    assertValid("configCatalog.audit.maxAgeDays", "36500");
+    assertInvalid("configCatalog.audit.maxAgeDays", "-1", "must be 0 or greater");
+    assertInvalid("configCatalog.audit.maxAgeDays", "36501", "must be at most 36500");
+
+    assertValid("configCatalog.audit.rotatedMaxEntries", "0");
+    assertValid("configCatalog.audit.rotatedMaxEntries", "2000");
+    assertValid("configCatalog.audit.rotatedMaxEntries", "100000");
+    assertInvalid("configCatalog.audit.rotatedMaxEntries", "-1", "must be 0 or greater");
+    assertInvalid("configCatalog.audit.rotatedMaxEntries", "100001", "must be at most 100000");
   }
 
   @Test
