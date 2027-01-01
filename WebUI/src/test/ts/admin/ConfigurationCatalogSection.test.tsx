@@ -2460,6 +2460,74 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.getByTestId("config-detail-current").textContent).toContain("********");
   });
 
+  it("reopening history during a pending compare re-enables the compare controls (#9796 codex)", async () => {
+    const backupId = "server.properties.bak.20260101000000000";
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedHistory.mockResolvedValue([
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId,
+        timestamp: "2026-01-01T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9992",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+    ]);
+    const pendingCompare = deferred<
+      Awaited<ReturnType<typeof configApi.getConfigurationCatalogBackupCompare>>
+    >();
+    mockedBackupCompare.mockImplementationOnce(() => pendingCompare.promise);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    await screen.findByTestId("config-history-table");
+
+    // Start a compare, then close and reopen Backup history while it is still pending: the
+    // reopen invalidates the request generation, so its late completion must not leave the
+    // selectors/compare button stuck disabled (codex P2 regression).
+    fireEvent.click(screen.getByTestId("config-history-compare-button"));
+    expect(await screen.findByTestId("config-history-compare-loading")).toBeDefined();
+    fireEvent.click(screen.getByTestId("config-history-button")); // close
+    fireEvent.click(screen.getByTestId("config-history-button")); // reopen -> reload
+    await screen.findByTestId("config-history-table");
+    await act(async () => {
+      pendingCompare.resolve({
+        key: "bindPort",
+        sourceFile: "server.properties",
+        fromBackupId: backupId,
+        toBackupId: backupId,
+        changedCount: 1,
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            fromValue: "9992",
+            toValue: "8080",
+            secret: false,
+            restartRequired: true,
+          },
+        ],
+      });
+    });
+
+    expect(screen.queryByTestId("config-history-compare-table")).toBeNull();
+    expect(
+      (screen.getByTestId("config-history-compare-button") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId("config-history-compare-from") as HTMLSelectElement).disabled,
+    ).toBe(false);
+    expect(
+      (screen.getByTestId("config-history-compare-to") as HTMLSelectElement).disabled,
+    ).toBe(false);
+    expect(screen.queryByTestId("config-history-compare-loading")).toBeNull();
+  });
+
   it("history panel shows the empty state and surfaces load failures inline (#9121)", async () => {
     mockedList.mockResolvedValue([PORT]);
     mockedGet.mockResolvedValue(PORT);

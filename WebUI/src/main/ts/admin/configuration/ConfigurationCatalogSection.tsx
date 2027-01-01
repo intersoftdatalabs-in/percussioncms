@@ -1051,7 +1051,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // history panel and never blank the browsable catalog.
   const loadHistoryFor = useCallback(async (key: string) => {
     const gen = ++historyLoadGen.current;
+    // Invalidate any in-flight snapshot comparison (#9796): clear its loading state here,
+    // because the stale completion's finally skips clearing it (generation mismatch) — without
+    // this, closing/reopening Backup history mid-compare would leave the selectors and the
+    // Compare button disabled indefinitely.
     compareLoadGen.current += 1;
+    setCompareLoading(false);
     setHistoryLoading(true);
     setHistoryError(null);
     try {
@@ -1062,6 +1067,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
       setHistoryEntries(entries);
       // Snapshot-compare defaults (#9796): the two newest snapshots (or the single snapshot on
       // both sides), with any stale compare/download outcome from the previous load cleared.
+      // Bump the compare generation again so a comparison started during this load cannot
+      // repopulate the panel after the defaults reset.
+      compareLoadGen.current += 1;
+      setCompareLoading(false);
       setCompareFromBackupId(entries[0]?.backupId ?? "");
       setCompareToBackupId(entries[1]?.backupId ?? entries[0]?.backupId ?? "");
       setCompareResult(null);
