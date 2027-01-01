@@ -26,6 +26,8 @@ import {
 import {
   buildTemplatePreviewDocument,
   buildTemplatePreviewModel,
+  resolveCssUrlsAgainstStylesheet,
+  themeRegionStylesheetPreviewUrl,
   escapePreviewHtmlAttribute,
   escapePreviewHtmlText,
   extractStyleBlocksFromHeadContent,
@@ -259,9 +261,78 @@ describe("pageTemplateStylePreview (#8965)", () => {
     expect(doc).not.toContain("style=\"");
     expect(doc).toContain('data-testid="preview-region-0"');
     expect(doc).toContain('data-region-id="container"');
-    expect(doc).toContain('class="perc-preview-region hero"');
+    expect(doc).toContain('class="perc-preview-region perc-region hero"');
     expect(doc).toContain('data-depth="2"');
     expect(doc).toContain('<body class="perc-preview-root theme-perc-alt">');
+  });
+
+  it("nests preview regions with ids and perc-region class so region CSS selectors match (#9801)", () => {
+    const model = buildTemplatePreviewModel({
+      theme: "perc-default",
+      cssOverride: "",
+      viewportId: "desktop",
+      themePreviewEnabled: true,
+      regions: [
+        { regionId: "container", cssClass: "outer", depth: 0 },
+        { regionId: "content", cssClass: "body", depth: 1 },
+        { regionId: "header", cssClass: "head", depth: 2 },
+        { regionId: "footer", cssClass: "foot", depth: 1 },
+      ],
+    });
+    const doc = buildTemplatePreviewDocument({
+      model,
+      testIdPrefix: "preview",
+      emptyText: "Nothing here",
+    });
+    const parsed = new DOMParser().parseFromString(doc, "text/html");
+    // Outer self rule and descendant rules resolve against the preview DOM.
+    expect(parsed.querySelector("#container.perc-region")).toBeTruthy();
+    expect(
+      parsed.querySelector("#container.perc-region #content.perc-region"),
+    ).toBeTruthy();
+    expect(
+      parsed.querySelector(
+        "#container.perc-region #content.perc-region #header.perc-region",
+      ),
+    ).toBeTruthy();
+    expect(
+      parsed.querySelector("#container.perc-region #footer.perc-region"),
+    ).toBeTruthy();
+  });
+
+  it("resolves relative region CSS urls against the region stylesheet (#9801)", () => {
+    expect(themeRegionStylesheetPreviewUrl("perc-default")).toBe(
+      "/web_resources/themes/perc-default/perc/perc_region.css",
+    );
+    expect(themeRegionStylesheetPreviewUrl("../evil")).toBe("");
+    const css =
+      'a { background: url(\'../images/bg.png\'); mask: url("#m"); src: url("https://x.test/a.woff"); root: url(/abs.png); data: url(data:image/png;base64,AAA); }';
+    const resolved = resolveCssUrlsAgainstStylesheet(
+      css,
+      themeRegionStylesheetPreviewUrl("perc-default"),
+    );
+    expect(resolved).toContain(
+      "url('/web_resources/themes/perc-default/images/bg.png')",
+    );
+    expect(resolved).toContain('url("#m")');
+    expect(resolved).toContain('url("https://x.test/a.woff")');
+    expect(resolved).toContain("url(/abs.png)");
+    expect(resolved).toContain("url(data:image/png;base64,AAA)");
+    // Context-prefixed deployments keep the /Rhythmyx prefix.
+    const prefixed = resolveCssUrlsAgainstStylesheet(
+      "a { background: url('../images/x.png'); }",
+      "/Rhythmyx/web_resources/themes/perc-default/perc/perc_region.css",
+    );
+    expect(prefixed).toContain(
+      "url('/Rhythmyx/web_resources/themes/perc-default/images/x.png')",
+    );
+    const parens = resolveCssUrlsAgainstStylesheet(
+      'a { background: url("../images/hero (1).png"); }',
+      themeRegionStylesheetPreviewUrl("perc-default"),
+    );
+    expect(parens).toContain(
+      "url(\"/web_resources/themes/perc-default/images/hero%20(1).png\")",
+    );
   });
 
   it("preview document escapes region text and omits override when sanitizer blocks", () => {

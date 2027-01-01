@@ -60,6 +60,7 @@ import {
   redoLayoutHistory,
   regionCanvasSelection,
   regionColumnSpan,
+  regionCssSupportedRegionIds,
   regionRenameIssue,
   regionRenameIssueCode,
   renameRegion,
@@ -2150,5 +2151,20 @@ describe("pageTemplateLayoutModel region rename (#9570)", () => {
       regionSel,
     );
     expect(renameRegionInSelection(null, "content", "mainContent")).toBeNull();
+  });
+
+  it("regionCssSupportedRegionIds excludes regions outside the first top-level region (#9801)", () => {
+    const rows = flattenRegions(sample().rootRegion);
+    expect(regionCssSupportedRegionIds(rows)).toEqual(["container", "content"]);
+    const secondTop = {
+      ...rows[0],
+      path: [99],
+      region: { ...rows[0].region, regionId: "secondTop" },
+    };
+    expect(regionCssSupportedRegionIds([...rows, secondTop])).toEqual([
+      "container",
+      "content",
+    ]);
+    expect(regionCssSupportedRegionIds([])).toEqual([]);
   });
 });

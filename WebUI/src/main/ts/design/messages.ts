@@ -293,6 +293,73 @@ const KEYS = {
   LAYOUT_VIEWPORT_CUSTOM_WIDTH_INVALID:
     "perc.ui.design.modern@Custom width must be a whole number between 320 and 3840.",
   LAYOUT_THEME_PREVIEW: "perc.ui.design.modern@Theme preview",
+  /** Per-region theme CSS editor & cache lifecycle (#9801). */
+  REGION_CSS_OPEN: "perc.ui.design.modern@Edit region CSS",
+  REGION_CSS_OPEN_ARIA:
+    "perc.ui.design.modern@Edit theme CSS for region {0}",
+  REGION_CSS_NO_THEME:
+    "perc.ui.design.modern@Choose a theme before editing region CSS.",
+  REGION_CSS_UNSUPPORTED_REGION:
+    "perc.ui.design.modern@Region CSS is only supported for the outermost region and its child regions.",
+  REGION_CSS_TITLE: "perc.ui.design.modern@Region CSS (theme)",
+  REGION_CSS_HINT:
+    "perc.ui.design.modern@Per-region theme CSS rules staged in the edit cache and merged into the theme's region CSS.",
+  REGION_CSS_REGION: "perc.ui.design.modern@Region",
+  REGION_CSS_LOADING: "perc.ui.design.modern@Loading region CSS…",
+  REGION_CSS_LOAD_ERROR: "perc.ui.design.modern@Could not load region CSS.",
+  REGION_CSS_SAVE_ERROR: "perc.ui.design.modern@Could not save region CSS.",
+  REGION_CSS_DELETE_ERROR: "perc.ui.design.modern@Could not reset region CSS.",
+  REGION_CSS_MERGE_ERROR: "perc.ui.design.modern@Could not merge region CSS.",
+  REGION_CSS_REFRESH_ERROR: "perc.ui.design.modern@Could not refresh region CSS.",
+  REGION_CSS_CLEAR_CACHE_ERROR:
+    "perc.ui.design.modern@Could not clear the region CSS cache.",
+  REGION_CSS_SAVED:
+    "perc.ui.design.modern@Region CSS saved in the edit cache.",
+  REGION_CSS_DELETED:
+    "perc.ui.design.modern@Region CSS reset in the edit cache.",
+  REGION_CSS_MERGED:
+    "perc.ui.design.modern@Region CSS merged into the theme.",
+  REGION_CSS_CACHE_CLEARED:
+    "perc.ui.design.modern@Region CSS cache cleared and reloaded from the theme.",
+  REGION_CSS_DIRTY:
+    "perc.ui.design.modern@Unsaved region CSS changes.",
+  REGION_CSS_DIRTY_CONFIRM:
+    "perc.ui.design.modern@You have unsaved region CSS changes. Leave without saving?",
+  REGION_CSS_DIRTY_DISCARD:
+    "perc.ui.design.modern@Discard unsaved region CSS changes?",
+  REGION_CSS_DISCARD:
+    "perc.ui.design.modern@Discard changes",
+  REGION_CSS_CANCEL: "perc.ui.design.modern@Cancel",
+  REGION_CSS_PROPERTY_NAME: "perc.ui.design.modern@CSS property",
+  REGION_CSS_PROPERTY_VALUE: "perc.ui.design.modern@Value",
+  REGION_CSS_PROPERTY_ADD: "perc.ui.design.modern@Add property",
+  REGION_CSS_PROPERTY_REMOVE: "perc.ui.design.modern@Remove",
+  REGION_CSS_PROPERTY_REMOVE_ARIA:
+    "perc.ui.design.modern@Remove CSS property {0}",
+  REGION_CSS_EMPTY:
+    "perc.ui.design.modern@No region CSS rules yet. Add a property and save.",
+  REGION_CSS_SAVE: "perc.ui.design.modern@Save region CSS",
+  REGION_CSS_RESET: "perc.ui.design.modern@Reset region CSS",
+  REGION_CSS_REFRESH: "perc.ui.design.modern@Refresh",
+  REGION_CSS_CLEAR_CACHE: "perc.ui.design.modern@Clear cache",
+  REGION_CSS_MERGE: "perc.ui.design.modern@Merge to theme",
+  REGION_CSS_CLOSE: "perc.ui.design.modern@Close",
+  REGION_CSS_ERROR_REQUIRED:
+    "perc.ui.design.modern@CSS property name and value are required.",
+  REGION_CSS_ERROR_PROPERTY_NAME:
+    "perc.ui.design.modern@Invalid CSS property name. Use letters, digits, '-' or '_' (custom properties start with '--').",
+  REGION_CSS_ERROR_PROPERTY_VALUE:
+    "perc.ui.design.modern@Invalid CSS value. Values must be non-blank and cannot contain braces or a closing style tag.",
+  REGION_CSS_ERROR_REGION_ID:
+    "perc.ui.design.modern@Invalid region id for regional CSS.",
+  REGION_CSS_PREVIEW_BLOCKED:
+    "perc.ui.design.modern@Region CSS preview blocked: {0}",
+  REGION_CSS_MERGE_DIRTY:
+    "perc.ui.design.modern@Save or discard unsaved region CSS changes before merging.",
+  REGION_CSS_MERGE_LAYOUT_DIRTY:
+    "perc.ui.design.modern@Save the template layout before merging region CSS.",
+  REGION_CSS_STAGED_CONFIRM:
+    "perc.ui.design.modern@You have unmerged region CSS changes in the edit cache. Leave without merging?",
   LAYOUT_REGIONS: "perc.ui.design.modern@Regions",
   LAYOUT_REGIONS_HINT:
     "perc.ui.design.modern@Edit region CSS classes, add or remove regions, then place and configure widgets in each region.",

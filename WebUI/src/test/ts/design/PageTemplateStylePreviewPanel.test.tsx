@@ -94,7 +94,7 @@ describe("PageTemplateStylePreviewPanel (#8965)", () => {
     expect(doc).not.toContain("<link");
     expect(doc).toContain('data-testid="design-layout-style-preview-region-0"');
     expect(doc).toContain('data-region-id="container"');
-    expect(doc).toContain('class="perc-preview-region hero"');
+    expect(doc).toContain('class="perc-preview-region perc-region hero"');
     expect(doc).toContain('data-region-id="content"');
     expect(doc).toContain("theme-perc-alt");
 

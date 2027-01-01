@@ -417,6 +417,41 @@ Choose **Edit layout** to open the editor:
 
 - **Theme and CSS** — pick the template **Theme** from the installed theme
   catalog and edit the **CSS override** rules applied to the template.
+- **Region CSS (theme)** — select a region in the region tree or on the canvas
+  and choose **Edit region CSS** to inspect and edit that region's theme CSS
+  rule (`#outer.perc-region #region.perc-region`) without leaving the layout
+  editor. The panel lists the region's CSS property/value rows (**Add
+  property** / **Remove**), validates property names and values (property
+  names must be CSS identifiers or `--custom-properties`; values cannot be
+  blank, contain braces, a closing style tag, or script-bearing constructs),
+  and applies the rule to the live preview as you type. **Save region CSS**
+  stages the rule in the session's edit cache; **Reset region CSS** removes the
+  region's rule from the cache (clearing the rows); **Merge to theme** folds
+  the cached rules and any resets into the theme's `perc/perc_region.css`;
+  **Clear cache** discards the session cache and reloads the region's rule from
+  the theme's persisted CSS; **Refresh** reloads the current cache value.
+  **Merge to theme** requires the template layout to be saved first (the server
+  merges cached rules against the persisted template's region tree), and a
+  declaration the preview sanitizer rejects (for example `behavior:` /
+  `-moz-binding:` or a `javascript:` value) is refused on save as well.
+  Saving the template layout refreshes an open region CSS panel (for example
+  after a region rename migrates its rule) without overwriting an unsaved
+  draft; switching themes and back keeps each theme's staged session cache.
+  Region CSS editing is supported for the template's outermost (first
+  top-level) region and its child regions; selecting a region under another
+  top-level region disables **Edit region CSS** with an explanatory note. In
+  the live preview the region rule is applied before the template CSS
+  override, matching production cascade order.
+  Unsaved region CSS changes show an **Unsaved region CSS changes** warning and
+  are guarded before switching region, closing the panel, refreshing, clearing
+  the cache, resetting, or leaving the editor, and **Merge to theme** refuses
+  while edits are unsaved. Each action surfaces the server's error message if
+  it fails. A region CSS rule is only previewed after the same sanitizer used
+  by the CSS override accepts it (script-bearing rules are blocked with an
+  explanatory message and are not applied). The panel uses
+  `GET`/`POST`/`DELETE /services/pagemanagement/theme/regioncss/...`
+  (`getRegionCSS`, `saveRegionCSS`, `deleteRegionCSS`, `mergeRegionCSS`,
+  `prepareForEditRegionCSS`, `clearCacheRegionCSS`).
 - **Style and theme preview** — directly below the CSS override, a live
   preview sketches the template at the selected **Desktop** (1280px),
   **Tablet** (768px), **Mobile** (375px), or **Custom** width (whole number

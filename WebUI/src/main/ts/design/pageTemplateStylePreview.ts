@@ -181,6 +181,87 @@ export function themeStylesheetPreviewUrl(
     .join("/")}`;
 }
 
+const THEME_REGION_ATTR_RE = /^[A-Za-z0-9._~-]+$/;
+
+/**
+ * Preview URL for a theme's persisted per-region stylesheet
+ * ({@code perc/perc_region.css}). Empty when the theme name is not a plain
+ * single segment. Region declarations with relative {@code url(...)} values
+ * resolve against this location in production (#9801).
+ */
+export function themeRegionStylesheetPreviewUrl(
+  theme: string | null | undefined,
+): string {
+  const slug = (theme ?? "").trim();
+  if (
+    !slug ||
+    slug === "." ||
+    slug === ".." ||
+    !THEME_REGION_ATTR_RE.test(slug)
+  ) {
+    return "";
+  }
+  return `${TEMPLATE_PREVIEW_THEME_BASE_URL}/${encodeURIComponent(slug)}/perc/perc_region.css`;
+}
+
+const CSS_QUOTED_URL_RE = /(url\(\s*)(['"])([\s\S]*?)(\2\s*\))/gi;
+const CSS_UNQUOTED_URL_RE = /(url\(\s*)([^'"\s][^)]*?)(\s*\))/gi;
+const CSS_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+/**
+ * Resolve relative {@code url(...)} references in inline CSS against the
+ * stylesheet URL they belong to, rewriting them to root-relative paths so
+ * the preview document base (the main theme stylesheet) cannot change where
+ * they point. Quoted and unquoted URLs are parsed separately so quoted
+ * filenames containing parentheses resolve too. Absolute URLs, root-relative
+ * paths, fragments, and schemes are left untouched.
+ */
+export function resolveCssUrlsAgainstStylesheet(
+  css: string,
+  stylesheetHref: string,
+): string {
+  const href = (stylesheetHref ?? "").trim();
+  if (!css || !href) return css;
+  const base = new URL(
+    href.startsWith("/") ? href : `/${href}`,
+    "https://perc.invalid",
+  );
+  const resolveOne = (rawUrl: string): string | null => {
+    const raw = rawUrl.trim();
+    if (
+      !raw ||
+      raw.startsWith("/") ||
+      raw.startsWith("#") ||
+      raw.startsWith("//") ||
+      CSS_SCHEME_RE.test(raw)
+    ) {
+      return null;
+    }
+    try {
+      const resolved = new URL(raw, base);
+      return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+    } catch {
+      return null;
+    }
+  };
+  const withQuoted = css.replace(
+    CSS_QUOTED_URL_RE,
+    (match, prefix: string, quote: string, rawUrl: string, suffix: string) => {
+      const resolved = resolveOne(rawUrl);
+      return resolved == null
+        ? match
+        : `${prefix}${quote}${resolved}${suffix}`;
+    },
+  );
+  return withQuoted.replace(
+    CSS_UNQUOTED_URL_RE,
+    (match, prefix: string, rawUrl: string, suffix: string) => {
+      const resolved = resolveOne(rawUrl);
+      return resolved == null ? match : `${prefix}${resolved}${suffix}`;
+    },
+  );
+}
+
 /** Escape text for HTML element content in the generated preview document. */
 export function escapePreviewHtmlText(value: string): string {
   return value
@@ -458,26 +539,62 @@ export function buildTemplatePreviewDocument(
   const bodyClass = ["perc-preview-root", ...model.frameClassName.split(/\s+/)]
     .filter(Boolean)
     .join(" ");
+
+  // Nest region divs by depth and give each the real region id plus the
+  // `perc-region` class so theme region CSS selectors
+  // (`#outer.perc-region #region.perc-region`) match the preview DOM (#9801).
+  interface PreviewRegionNode {
+    index: number;
+    region: TemplatePreviewRegionModel;
+    children: PreviewRegionNode[];
+  }
+  const buildRegionTree = (
+    regions: readonly TemplatePreviewRegionModel[],
+  ): PreviewRegionNode[] => {
+    const roots: PreviewRegionNode[] = [];
+    const stack: { depth: number; node: PreviewRegionNode }[] = [];
+    regions.forEach((region, index) => {
+      const node: PreviewRegionNode = { index, region, children: [] };
+      while (
+        stack.length > 0 &&
+        stack[stack.length - 1].depth >= region.depth
+      ) {
+        stack.pop();
+      }
+      if (stack.length === 0) {
+        roots.push(node);
+      } else {
+        stack[stack.length - 1].node.children.push(node);
+      }
+      stack.push({ depth: region.depth, node });
+    });
+    return roots;
+  };
+  const renderRegionNode = (node: PreviewRegionNode): string => {
+    const { region, index } = node;
+    const classes = [
+      "perc-preview-region",
+      "perc-region",
+      ...region.classTokens,
+    ].join(" ");
+    const label = region.cssClass
+      ? ` <span>· ${escapePreviewHtmlText(region.cssClass)}</span>`
+      : "";
+    const widgetHtml = region.widgets
+      .map((widget, widgetIndex) => {
+        const widgetLabel = widget.name
+          ? `<span> ${escapePreviewHtmlText(widget.name)}</span>`
+          : "";
+        return `<div data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-region-${index}-widget-${widgetIndex}`)}" data-widget-id="${escapePreviewHtmlAttribute(widget.widgetId)}" class="perc-preview-widget"><code>${escapePreviewHtmlText(widget.widgetId)}</code>${widgetLabel}</div>`;
+      })
+      .join("");
+    const childrenHtml = node.children.map(renderRegionNode).join("\n");
+    return `<div id="${escapePreviewHtmlAttribute(region.regionId)}" data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-region-${index}`)}" data-region-id="${escapePreviewHtmlAttribute(region.regionId)}" data-depth="${region.depth}" class="${escapePreviewHtmlAttribute(classes)}"><code>${escapePreviewHtmlText(region.regionId)}</code>${label}${widgetHtml}${childrenHtml}</div>`;
+  };
   const regionHtml =
     model.regions.length === 0
       ? `<div data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-empty`)}">${escapePreviewHtmlText(emptyText)}</div>`
-      : model.regions
-          .map((region, index) => {
-            const classes = ["perc-preview-region", ...region.classTokens].join(" ");
-            const label = region.cssClass
-              ? ` <span>· ${escapePreviewHtmlText(region.cssClass)}</span>`
-              : "";
-            const widgetHtml = region.widgets
-              .map((widget, widgetIndex) => {
-                const widgetLabel = widget.name
-                  ? `<span> ${escapePreviewHtmlText(widget.name)}</span>`
-                  : "";
-                return `<div data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-region-${index}-widget-${widgetIndex}`)}" data-widget-id="${escapePreviewHtmlAttribute(widget.widgetId)}" class="perc-preview-widget"><code>${escapePreviewHtmlText(widget.widgetId)}</code>${widgetLabel}</div>`;
-              })
-              .join("");
-            return `<div data-testid="${escapePreviewHtmlAttribute(`${testIdPrefix}-region-${index}`)}" data-region-id="${escapePreviewHtmlAttribute(region.regionId)}" data-depth="${region.depth}" class="${escapePreviewHtmlAttribute(classes)}"><code>${escapePreviewHtmlText(region.regionId)}</code>${label}${widgetHtml}</div>`;
-          })
-          .join("\n");
+      : buildRegionTree(model.regions).map(renderRegionNode).join("\n");
   const themeStyle = themeCss.css
     ? `<style data-perc-preview-theme>${themeCss.css}</style>`
     : "";
