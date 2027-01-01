@@ -196,9 +196,14 @@ test.describe("Explorer folder security principal picker (#9848 / #4530)", () =>
       async function writeRows() {
         const rows = [];
         for (const li of await writeList.locator("li").all()) {
-          const txt = ((await li.textContent()) || "").trim();
-          const m = txt.match(/^(\S+) \((USER|ROLE)\)/);
-          if (m) rows.push({ name: m[1], type: m[2] });
+          // Row text is "Name (TYPE) Remove"; names may contain spaces
+          // (e.g. "Content Editors"), so parse losslessly from the end
+          // instead of a \S+ prefix (codex r6, #9848).
+          const txt = ((await li.textContent()) || "")
+            .trim()
+            .replace(/\s*Remove\s*$/, "");
+          const m = txt.match(/^(.+) \((USER|ROLE)\)$/);
+          if (m) rows.push({ name: m[1].trim(), type: m[2] });
         }
         return rows.sort((a, b) => `${a.type}:${a.name}`.localeCompare(`${b.type}:${b.name}`));
       }
