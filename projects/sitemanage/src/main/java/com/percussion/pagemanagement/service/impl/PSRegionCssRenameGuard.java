@@ -70,11 +70,18 @@ final class PSRegionCssRenameGuard {
    * synthetic layout root.
    */
   static Set<String> applicableSelectorKeys(PSTemplate template) {
+    return template == null
+        ? new LinkedHashSet<>()
+        : applicableSelectorKeys(template.getRegionTree());
+  }
+
+  /** Selector keys for every region in the given tree; empty when the tree carries no regions. */
+  static Set<String> applicableSelectorKeys(PSRegionTree tree) {
     var keys = new LinkedHashSet<String>();
-    if (template == null || template.getRegionTree() == null) {
+    if (tree == null) {
       return keys;
     }
-    var root = template.getRegionTree().getRootRegion();
+    var root = tree.getRootRegion();
     if (root == null || root.getChildren() == null) {
       return keys;
     }
@@ -137,27 +144,78 @@ final class PSRegionCssRenameGuard {
       if (!StringUtils.equals(other.getTheme(), theme)) {
         continue;
       }
-      var sharedOld = new LinkedHashSet<String>();
-      var sharedNew = new LinkedHashSet<String>();
-      for (var key : applicableSelectorKeys(other)) {
-        if (plan.getAffectedOldRuleKeys().contains(key)) {
-          sharedOld.add(describeSelectorKey(key));
-        }
-        if (plan.getAffectedNewRuleKeys().contains(key)) {
-          sharedNew.add(describeSelectorKey(key));
-        }
-      }
-      if (!sharedOld.isEmpty() || !sharedNew.isEmpty()) {
-        conflicts.add(
-            "template '"
-                + StringUtils.defaultString(other.getName(), otherId)
-                + "' ("
-                + otherId
-                + ") "
-                + describeSharedSelectors(sharedOld, sharedNew));
+      var conflict =
+          describeConflict(otherId, other.getName(), applicableSelectorKeys(other), plan);
+      if (conflict != null) {
+        conflicts.add(conflict);
       }
     }
     return conflicts;
+  }
+
+  /**
+   * A legacy assembly template flattened to the fields conflict detection needs. Legacy templates
+   * carry no persisted theme, so they are theme-agnostic: any of them can render with a theme
+   * whose region CSS a rename migrates.
+   */
+  record LegacyTemplate(String id, String name, PSRegionTree regionTree) {}
+
+  /**
+   * Legacy-assembly-template counterpart of {@link #findSharedThemeConflicts(List, String,
+   * PSRegionCSSMigration, String)}: legacy assembly templates carry no theme, so every one of them
+   * shares the migrated theme implicitly and conflicts when its regions match the migration's old
+   * or new selectors. Returns one description per conflicting legacy template; never {@code null}.
+   */
+  static List<String> findSharedThemeConflictsForLegacyTemplates(
+      List<LegacyTemplate> templates, PSRegionCSSMigration plan, String savedId) {
+    if (plan == null
+        || !plan.isChanged()
+        || (plan.getAffectedOldRuleKeys().isEmpty() && plan.getAffectedNewRuleKeys().isEmpty())) {
+      return List.of();
+    }
+    if (templates == null || templates.isEmpty()) {
+      return List.of();
+    }
+    var conflicts = new ArrayList<String>();
+    var seenIds = new LinkedHashSet<String>();
+    for (var other : templates) {
+      if (other == null) {
+        continue;
+      }
+      var otherId = other.id();
+      if (StringUtils.equals(otherId, savedId) || !seenIds.add(otherId)) {
+        continue;
+      }
+      var conflict =
+          describeConflict(otherId, other.name(), applicableSelectorKeys(other.regionTree()), plan);
+      if (conflict != null) {
+        conflicts.add(conflict);
+      }
+    }
+    return conflicts;
+  }
+
+  private static String describeConflict(
+      String otherId, String otherName, Set<String> selectorKeys, PSRegionCSSMigration plan) {
+    var sharedOld = new LinkedHashSet<String>();
+    var sharedNew = new LinkedHashSet<String>();
+    for (var key : selectorKeys) {
+      if (plan.getAffectedOldRuleKeys().contains(key)) {
+        sharedOld.add(describeSelectorKey(key));
+      }
+      if (plan.getAffectedNewRuleKeys().contains(key)) {
+        sharedNew.add(describeSelectorKey(key));
+      }
+    }
+    if (sharedOld.isEmpty() && sharedNew.isEmpty()) {
+      return null;
+    }
+    return "template '"
+        + StringUtils.defaultString(otherName, otherId)
+        + "' ("
+        + otherId
+        + ") "
+        + describeSharedSelectors(sharedOld, sharedNew);
   }
 
   private static String describeSharedSelectors(Set<String> sharedOld, Set<String> sharedNew) {

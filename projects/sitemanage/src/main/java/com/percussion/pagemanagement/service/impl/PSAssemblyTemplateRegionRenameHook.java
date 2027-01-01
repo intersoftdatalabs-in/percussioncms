@@ -27,6 +27,8 @@ import com.percussion.pagemanagement.data.PSRegionTree;
 import com.percussion.pagemanagement.data.PSTemplate;
 import com.percussion.pagemanagement.parser.PSTemplateRegionParser;
 import com.percussion.security.error.PSExceptionUtils;
+import com.percussion.services.assembly.IPSAssemblyService;
+import com.percussion.services.assembly.IPSAssemblyTemplate;
 import com.percussion.services.assembly.IPSAssemblyTemplateRegionRenameHook;
 import com.percussion.services.assembly.PSAssemblyException;
 import com.percussion.share.dao.PSSerializerUtils;
@@ -51,6 +53,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -71,7 +74,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * Legacy assembly templates carry no persisted theme, so theme {@code perc/perc_region.css} rules
  * keyed by the renamed ids (including descendant rules under a renamed outer region) are planned
  * for every theme whose region CSS actually references them, with the same collision, ambiguous
- * rename and shared-theme guards the page-management template save uses. Page saves and theme CSS
+ * rename and shared-theme guards the page-management template save uses; the shared-theme guard
+ * enumerates page templates by theme and every other legacy assembly template (which carries no
+ * theme) by its parsed region markup. Page saves and theme CSS
  * writes are compensated best-effort when a later step fails or when the enclosing template save
  * transaction does not commit, so a rename never leaves a renamed template behind pages or theme
  * CSS still keyed by the old ids.
@@ -89,6 +94,7 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
   private final IPSIdMapper idMapper;
   private final IPSThemeService themeService;
   private final IPSTemplateDao templateDao;
+  private final IPSAssemblyService assemblyService;
 
   @Autowired
   public PSAssemblyTemplateRegionRenameHook(
@@ -97,13 +103,15 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
       @Lazy IPSWorkflowHelper workflowHelper,
       IPSIdMapper idMapper,
       @Lazy IPSThemeService themeService,
-      @Lazy IPSTemplateDao templateDao) {
+      @Lazy IPSTemplateDao templateDao,
+      @Lazy @Qualifier("sys_assemblyService") IPSAssemblyService assemblyService) {
     this.pageDao = pageDao;
     this.pageDaoHelper = pageDaoHelper;
     this.workflowHelper = workflowHelper;
     this.idMapper = idMapper;
     this.themeService = themeService;
     this.templateDao = templateDao;
+    this.assemblyService = assemblyService;
   }
 
   @Override
@@ -216,6 +224,9 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
       return List.of();
     }
     var scope = PSRegionCssRenameGuard.outerRegionScope(storedTree);
+    // Loaded lazily on the first changed plan and reused for every theme: enumerating and parsing
+    // all legacy assembly templates per theme would repeat the same work for each migration.
+    List<PSRegionCssRenameGuard.LegacyTemplate> legacyTemplates = null;
     var planned = new ArrayList<PSRegionCSSMigration>();
     for (var theme : themeNames) {
       PSRegionCSSMigration plan;
@@ -242,7 +253,10 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
       if (plan == null || !plan.isChanged()) {
         continue;
       }
-      rejectSharedThemeRegionRename(templateName, templateId, theme, plan);
+      if (legacyTemplates == null) {
+        legacyTemplates = findLegacyTemplatesForThemeCheck(templateName, templateId);
+      }
+      rejectSharedThemeRegionRename(templateName, templateId, theme, plan, legacyTemplates);
       planned.add(plan);
     }
     return planned;
@@ -303,12 +317,89 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
   }
 
   /**
+   * Enumerates every legacy assembly template other than the one being saved, parsed into region
+   * trees for the shared-theme guard. Legacy templates carry no theme, so the guard treats each of
+   * them as sharing every migrated theme. Fails closed when the legacy templates cannot be listed
+   * or another template's markup cannot be parsed, because its selector dependence on the migrated
+   * CSS then cannot be verified.
+   */
+  private List<PSRegionCssRenameGuard.LegacyTemplate> findLegacyTemplatesForThemeCheck(
+      String templateName, String templateId) throws PSAssemblyException {
+    if (assemblyService == null) {
+      throw new PSAssemblyException(
+          "Cannot verify other legacy assembly templates before migrating renamed region CSS for"
+              + " assembly template '"
+              + displayName(templateName, templateId)
+              + "' ("
+              + templateId
+              + "): the assembly service is not available. No changes were saved.");
+    }
+    Set<IPSAssemblyTemplate> legacyTemplates;
+    try {
+      legacyTemplates = assemblyService.findAllTemplates();
+    } catch (PSAssemblyException | RuntimeException e) {
+      throw new PSAssemblyException(
+          "Cannot verify other legacy assembly templates before migrating renamed region CSS for"
+              + " assembly template '"
+              + displayName(templateName, templateId)
+              + "' ("
+              + templateId
+              + "). No changes were saved. Resolve the assembly service error, then save again.",
+          e);
+    }
+    if (legacyTemplates == null || legacyTemplates.isEmpty()) {
+      return List.of();
+    }
+    var templates = new ArrayList<PSRegionCssRenameGuard.LegacyTemplate>();
+    for (var legacy : legacyTemplates) {
+      if (legacy == null) {
+        continue;
+      }
+      var legacyGuid = legacy.getGUID();
+      var legacyId =
+          legacyGuid == null
+              ? null
+              : (idMapper == null ? legacyGuid.toString() : idMapper.getString(legacyGuid));
+      if (StringUtils.equals(legacyId, templateId)) {
+        continue;
+      }
+      PSRegionTree legacyTree;
+      try {
+        legacyTree = parseRegionTree(legacy.getTemplate());
+      } catch (RuntimeException e) {
+        throw new PSAssemblyException(
+            "Cannot verify legacy assembly template '"
+                + displayName(legacy.getName(), legacyId)
+                + "' ("
+                + legacyId
+                + ") before migrating renamed region CSS for assembly template '"
+                + displayName(templateName, templateId)
+                + "' ("
+                + templateId
+                + "): its template markup could not be parsed to verify region renames. No"
+                + " changes were saved. Fix the region markup (each perc-region element needs an"
+                + " id), then save again.",
+            e);
+      }
+      templates.add(
+          new PSRegionCssRenameGuard.LegacyTemplate(legacyId, legacy.getName(), legacyTree));
+    }
+    return templates;
+  }
+
+  /**
    * Rejects a theme region CSS migration when the concrete migrated selectors (old or new) also
    * apply to another template using the same theme, mirroring the page-management template save
-   * guard. Fails before anything is written and names the conflicting templates.
+   * guard. Page templates are matched by their persisted theme; legacy assembly templates carry no
+   * theme and are matched against every migrated theme. Fails before anything is written and names
+   * the conflicting templates.
    */
   private void rejectSharedThemeRegionRename(
-      String templateName, String templateId, String theme, PSRegionCSSMigration plan)
+      String templateName,
+      String templateId,
+      String theme,
+      PSRegionCSSMigration plan,
+      List<PSRegionCssRenameGuard.LegacyTemplate> legacyTemplates)
       throws PSAssemblyException {
     if (plan.getAffectedOldRuleKeys().isEmpty() && plan.getAffectedNewRuleKeys().isEmpty()) {
       return;
@@ -327,8 +418,12 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
               + ")",
           e);
     }
-    var conflicts =
-        PSRegionCssRenameGuard.findSharedThemeConflicts(templates, theme, plan, templateId);
+    var conflicts = new LinkedHashSet<String>();
+    conflicts.addAll(
+        PSRegionCssRenameGuard.findSharedThemeConflicts(templates, theme, plan, templateId));
+    conflicts.addAll(
+        PSRegionCssRenameGuard.findSharedThemeConflictsForLegacyTemplates(
+            legacyTemplates, plan, templateId));
     if (conflicts.isEmpty()) {
       return;
     }
@@ -570,15 +665,25 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
       if (!TransactionSynchronizationManager.isSynchronizationActive()) {
         return;
       }
-      TransactionSynchronizationManager.registerSynchronization(
-          new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-              if (status != TransactionSynchronization.STATUS_COMMITTED) {
-                compensate();
-              }
-            }
-          });
+      // All migrations applied in one transaction (a batch template save applies one per template)
+      // share a single synchronization so rollback unwinds them in reverse application order.
+      // Spring invokes afterCompletion callbacks in registration order, so per-migration callbacks
+      // would restore an earlier same-theme CSS snapshot first: the theme service verifies the
+      // file still holds exactly that migration's migrated content, which a later same-theme
+      // migration has already superseded, and the first rename would survive the DB rollback.
+      // Reusing the transaction's already-registered shared synchronization also keeps suspended
+      // (REQUIRES_NEW) transactions separate, because Spring swaps the registered set per
+      // transaction.
+      for (var synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+        if (synchronization instanceof SharedRollbackCompensation shared
+            && !shared.isCompleted()) {
+          shared.add(this::compensate);
+          return;
+        }
+      }
+      var shared = new SharedRollbackCompensation();
+      shared.add(this::compensate);
+      TransactionSynchronizationManager.registerSynchronization(shared);
     }
 
     @Override
@@ -629,6 +734,46 @@ public class PSAssemblyTemplateRegionRenameHook implements IPSAssemblyTemplateRe
               PSExceptionUtils.getMessageForLog(e));
           log.debug(PSExceptionUtils.getDebugMessageForLog(e));
         }
+      }
+    }
+  }
+
+  /**
+   * The single rollback synchronization for one enclosing transaction, shared by every {@link
+   * PendingMigration} applied in it. On non-commit it runs the registered compensations in reverse
+   * application order — the only order in which same-theme CSS snapshots verify, since each
+   * migration's migrated content supersedes the previous one's — and releases its references on
+   * either outcome. Compensation actions are themselves idempotent, so an explicit {@code
+   * compensate()} before rollback stays safe.
+   */
+  private static final class SharedRollbackCompensation implements TransactionSynchronization {
+    private final List<Runnable> compensations = new ArrayList<>();
+    private boolean completed;
+
+    synchronized void add(Runnable compensation) {
+      compensations.add(compensation);
+    }
+
+    synchronized boolean isCompleted() {
+      return completed;
+    }
+
+    @Override
+    public void afterCompletion(int status) {
+      List<Runnable> toRun;
+      synchronized (this) {
+        if (completed) {
+          return;
+        }
+        completed = true;
+        toRun = new ArrayList<>(compensations);
+        compensations.clear();
+      }
+      if (status == TransactionSynchronization.STATUS_COMMITTED) {
+        return;
+      }
+      for (int i = toRun.size() - 1; i >= 0; i--) {
+        toRun.get(i).run();
       }
     }
   }

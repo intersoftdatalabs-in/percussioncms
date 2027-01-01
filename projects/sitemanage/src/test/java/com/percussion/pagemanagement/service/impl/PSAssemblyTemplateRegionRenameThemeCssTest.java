@@ -42,7 +42,9 @@ import com.percussion.pagemanagement.data.PSRegionNode;
 import com.percussion.pagemanagement.data.PSRegionRenameUtils;
 import com.percussion.pagemanagement.data.PSRegionTree;
 import com.percussion.pagemanagement.data.PSTemplate;
+import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.services.assembly.PSAssemblyException;
+import com.percussion.services.assembly.data.PSAssemblyTemplate;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.share.service.IPSIdMapper;
@@ -85,6 +87,7 @@ class PSAssemblyTemplateRegionRenameThemeCssTest {
   private IPSPageDaoHelper pageDaoHelper;
   private IPSWorkflowHelper workflowHelper;
   private IPSTemplateDao templateDao;
+  private IPSAssemblyService assemblyService;
   private PSThemeService themeService;
   private IPSIdMapper idMapper;
   private PSAssemblyTemplateRegionRenameHook hook;
@@ -98,6 +101,8 @@ class PSAssemblyTemplateRegionRenameThemeCssTest {
     pageDaoHelper = mock(IPSPageDaoHelper.class);
     workflowHelper = mock(IPSWorkflowHelper.class);
     templateDao = mock(IPSTemplateDao.class);
+    assemblyService = mock(IPSAssemblyService.class);
+    when(assemblyService.findAllTemplates()).thenReturn(Set.of());
     idMapper = mock(IPSIdMapper.class);
     templateGuid = new PSGuid(PSTypeEnum.TEMPLATE, 101L);
     templateId = templateGuid.toString();
@@ -132,7 +137,15 @@ class PSAssemblyTemplateRegionRenameThemeCssTest {
 
   private PSAssemblyTemplateRegionRenameHook newHook(IPSThemeService themes) {
     return new PSAssemblyTemplateRegionRenameHook(
-        pageDao, pageDaoHelper, workflowHelper, idMapper, themes, templateDao);
+        pageDao, pageDaoHelper, workflowHelper, idMapper, themes, templateDao, assemblyService);
+  }
+
+  private static PSAssemblyTemplate legacyTemplate(long id, String name, String markup) {
+    var template = new PSAssemblyTemplate();
+    template.setGUID(new PSGuid(PSTypeEnum.TEMPLATE, id));
+    template.setName(name);
+    template.setTemplate(markup);
+    return template;
   }
 
   private void stubPageIds(int contentId, String pageId) {
@@ -616,5 +629,165 @@ class PSAssemblyTemplateRegionRenameThemeCssTest {
     assertTrue(error.getMessage().contains(THEME), error.getMessage());
     verify(pageDao, never()).save(any());
     assertTrue(Files.readString(regionCssFile).contains("#container.perc-region #content.perc-region"));
+  }
+
+  @Test
+  void sharedLegacyTemplateReferencingRenamedRegionRejectsLegacySave() throws Exception {
+    stubNoPages();
+    var legacy =
+        legacyTemplate(202L, "qa-legacy-clone.tpl", templateMarkup("container", "content"));
+    when(assemblyService.findAllTemplates()).thenReturn(Set.of(legacy));
+    var original = regionCss(cssRegion("container", "content", "color", "red"));
+    Files.writeString(regionCssFile, original);
+
+    var error =
+        assertThrows(
+            PSAssemblyException.class,
+            () ->
+                hook.planRegionRenameMigration(
+                    templateGuid,
+                    "qa.tpl",
+                    templateMarkup("container", "content"),
+                    templateMarkup("container", "main-body")));
+
+    assertTrue(error.getMessage().contains("qa-legacy-clone.tpl"), error.getMessage());
+    assertTrue(error.getMessage().contains("No changes were saved"), error.getMessage());
+    assertEquals(original, Files.readString(regionCssFile));
+    verify(pageDao, never()).save(any());
+  }
+
+  @Test
+  void sharedLegacyTemplateWithDifferentOuterDoesNotBlockLegacyMigration() throws Exception {
+    stubNoPages();
+    var savedItself =
+        legacyTemplate(101L, "qa.tpl", templateMarkup("container", "content"));
+    var other =
+        legacyTemplate(203L, "qa-legacy-other.tpl", templateMarkup("otherWrapper", "content"));
+    when(assemblyService.findAllTemplates()).thenReturn(Set.of(savedItself, other));
+    Files.writeString(
+        regionCssFile,
+        regionCss(
+            cssRegion("container", "content", "color", "red"),
+            cssRegion("otherWrapper", "content", "color", "blue")));
+
+    var pending =
+        hook.planRegionRenameMigration(
+            templateGuid,
+            "qa.tpl",
+            templateMarkup("container", "content"),
+            templateMarkup("container", "main-body"));
+    assertNotNull(pending);
+    pending.apply();
+
+    var migrated = Files.readString(regionCssFile);
+    assertTrue(migrated.contains("#container.perc-region #main-body.perc-region {"), migrated);
+    assertTrue(migrated.contains("color: red;"), migrated);
+    assertTrue(
+        migrated.contains("#otherWrapper.perc-region #content.perc-region {"), migrated);
+    assertTrue(migrated.contains("color: blue;"), migrated);
+  }
+
+  @Test
+  void legacyTemplateLookupFailureRejectsRenameBeforeAnyWrite() throws Exception {
+    stubNoPages();
+    when(assemblyService.findAllTemplates())
+        .thenThrow(new PSAssemblyException("legacy template list unavailable"));
+    var original = regionCss(cssRegion("container", "content", "color", "red"));
+    Files.writeString(regionCssFile, original);
+
+    var error =
+        assertThrows(
+            PSAssemblyException.class,
+            () ->
+                hook.planRegionRenameMigration(
+                    templateGuid,
+                    "qa.tpl",
+                    templateMarkup("container", "content"),
+                    templateMarkup("container", "main-body")));
+
+    assertTrue(error.getMessage().contains("legacy"), error.getMessage());
+    assertTrue(error.getMessage().contains("No changes were saved"), error.getMessage());
+    assertEquals(original, Files.readString(regionCssFile));
+    verify(pageDao, never()).save(any());
+  }
+
+  @Test
+  void unparseableLegacyTemplateRejectsRenameBeforeAnyWrite() throws Exception {
+    stubNoPages();
+    var legacy =
+        legacyTemplate(
+            204L, "qa-legacy-broken.tpl", "<div class=\"perc-region\"><span>no id</span></div>");
+    when(assemblyService.findAllTemplates()).thenReturn(Set.of(legacy));
+    var original = regionCss(cssRegion("container", "content", "color", "red"));
+    Files.writeString(regionCssFile, original);
+
+    var error =
+        assertThrows(
+            PSAssemblyException.class,
+            () ->
+                hook.planRegionRenameMigration(
+                    templateGuid,
+                    "qa.tpl",
+                    templateMarkup("container", "content"),
+                    templateMarkup("container", "main-body")));
+
+    assertTrue(error.getMessage().contains("qa-legacy-broken.tpl"), error.getMessage());
+    assertTrue(error.getMessage().contains("No changes were saved"), error.getMessage());
+    assertEquals(original, Files.readString(regionCssFile));
+    verify(pageDao, never()).save(any());
+  }
+
+  @Test
+  void rollbackOfEnclosingBatchWithTwoSameThemeTemplatesRestoresOriginalCss() throws Exception {
+    var secondGuid = new PSGuid(PSTypeEnum.TEMPLATE, 102L);
+    stubNoPages();
+    when(pageDaoHelper.findPageIdsByTemplateInRecentRevision(secondGuid.toString()))
+        .thenReturn(List.of());
+    var original =
+        regionCss(
+            cssRegion("container", "content", "color", "red"),
+            cssRegion("container", "sidebar", "width", "2%"));
+    Files.writeString(regionCssFile, original);
+
+    TransactionSynchronizationManager.initSynchronization();
+    try {
+      var first =
+          hook.planRegionRenameMigration(
+              templateGuid,
+              "qa-first.tpl",
+              templateMarkup("container", "content"),
+              templateMarkup("container", "main-body"));
+      assertNotNull(first);
+      first.apply();
+
+      var secondStored =
+          "<div id=\"container\" class=\"perc-region box\">"
+              + "<div id=\"sidebar\" class=\"perc-region hspan_2\">"
+              + "#region(\"sidebar\" '' '' '' '')\n"
+              + "</div>"
+              + "</div>";
+      var secondUpdated =
+          "<div id=\"container\" class=\"perc-region box\">"
+              + "<div id=\"nav-rail\" class=\"perc-region hspan_2\">"
+              + "#region(\"nav-rail\" '' '' '' '')\n"
+              + "</div>"
+              + "</div>";
+      var second =
+          hook.planRegionRenameMigration(secondGuid, "qa-second.tpl", secondStored, secondUpdated);
+      assertNotNull(second);
+      second.apply();
+
+      var migrated = Files.readString(regionCssFile);
+      assertTrue(migrated.contains("#container.perc-region #main-body.perc-region"), migrated);
+      assertTrue(migrated.contains("#container.perc-region #nav-rail.perc-region"), migrated);
+
+      for (var synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+        synchronization.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+      }
+
+      assertEquals(original, Files.readString(regionCssFile));
+    } finally {
+      TransactionSynchronizationManager.clearSynchronization();
+    }
   }
 }

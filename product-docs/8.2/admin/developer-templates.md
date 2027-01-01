@@ -487,8 +487,10 @@ outer region scope is migrated; a theme with no matching rules, or a save that d
 rename a region, leaves its CSS file unchanged. The save is refused with nothing written
 when the rewrite would collide with an existing rule for the new id, when a removed
 region's styling cannot be paired confidently with its new id, or when another template
-using that theme still depends on the affected selectors or already owns a destination
-region id (update those templates or use a separate theme, then save again). The same
+still depends on the affected selectors or already owns a destination region id — a page
+template using that theme, or another legacy assembly template (which carries no theme of
+its own, so it is checked against every migrated theme) (update those templates or use a
+separate theme, then save again). The same
 guards apply to the legacy cache/edit copy of the theme region CSS.
 
 ### Classic template dialogs use the npm CodeMirror bundle

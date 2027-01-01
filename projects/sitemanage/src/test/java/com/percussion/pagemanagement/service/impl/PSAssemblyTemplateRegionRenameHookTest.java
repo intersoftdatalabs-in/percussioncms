@@ -40,6 +40,7 @@ import com.percussion.pagemanagement.data.PSRegionCode;
 import com.percussion.pagemanagement.data.PSRegionRenameUtils;
 import com.percussion.pagemanagement.data.PSRegionWidgets;
 import com.percussion.pagemanagement.data.PSWidgetItem;
+import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.services.assembly.PSAssemblyException;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.guidmgr.data.PSGuid;
@@ -90,7 +91,13 @@ class PSAssemblyTemplateRegionRenameHookTest {
     stubPageIds(idMapper, 43, "page-43");
     hook =
         new PSAssemblyTemplateRegionRenameHook(
-            pageDao, pageDaoHelper, workflowHelper, idMapper, themeService, templateDao);
+            pageDao,
+            pageDaoHelper,
+            workflowHelper,
+            idMapper,
+            themeService,
+            templateDao,
+            mock(IPSAssemblyService.class));
   }
 
   private static void stubPageIds(IPSIdMapper idMapper, int contentId, String pageId) {
