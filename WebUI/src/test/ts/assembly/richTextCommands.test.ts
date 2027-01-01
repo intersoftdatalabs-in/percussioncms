@@ -2448,4 +2448,408 @@ describe("richTextCommands", () => {
       el.remove();
     });
   });
+
+  describe("table merge, split, and caption (#9874)", () => {
+    const GRID_HTML =
+      "<table><tbody>" +
+      '<tr><th scope="col">H1</th><th scope="col">H2</th><th scope="col">H3</th></tr>' +
+      "<tr><td>a1</td><td>a2</td><td>a3</td></tr>" +
+      "<tr><td>b1</td><td>b2</td><td>b3</td></tr>" +
+      "</tbody></table>";
+
+    /** Cell element at physical row/child index. */
+    function cellAt(el: HTMLElement, rowIndex: number, childIndex: number): Element {
+      return el.querySelectorAll("tr")[rowIndex].children[childIndex];
+    }
+
+    /** Collapse the caret into the text of the cell at (row, child). */
+    function caretInCell(el: HTMLElement, rowIndex: number, childIndex: number): void {
+      const text = cellAt(el, rowIndex, childIndex).firstChild as Text;
+      const range = el.ownerDocument.createRange();
+      range.setStart(text, 0);
+      range.collapse(true);
+      const selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+
+    /** Select from the start of {@code startCell} to the end of {@code endCell}. */
+    function selectCellRange(
+      el: HTMLElement,
+      startCell: Element,
+      endCell: Element,
+    ): void {
+      const range = el.ownerDocument.createRange();
+      range.setStart(startCell.firstChild as Text, 0);
+      const endText = endCell.lastChild as Text;
+      range.setEnd(endText, (endText.textContent ?? "").length);
+      const selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+
+    it("merges the selected horizontal cells and preserves their content", () => {
+      const el = region(GRID_HTML);
+      selectCellRange(el, cellAt(el, 1, 0), cellAt(el, 1, 1));
+      expect(mergeRichTableCells(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      expect(rows).toHaveLength(3);
+      expect(rows[1].children).toHaveLength(2);
+      const merged = rows[1].children[0];
+      expect(merged.getAttribute("colspan")).toBe("2");
+      expect(merged.getAttribute("rowspan")).toBeNull();
+      expect(merged.textContent).toBe("a1a2");
+      expect(rows[1].children[1].textContent).toBe("a3");
+      // The caret lands in the merged cell and the #9845 structural edits
+      // keep refusing merged-cell tables (guard regression).
+      expect(richInlineState(el).inTable).toBe(true);
+      expect(addRichTableRow(el)).toBe(false);
+      clearSelection();
+      el.remove();
+    });
+
+    it("merges a 2x2 block and collapses the fully covered row", () => {
+      const el = region(
+        "<table><tbody>" +
+          "<tr><td>a1</td><td>a2</td></tr>" +
+          "<tr><td>b1</td><td>b2</td></tr>" +
+          "</tbody></table>",
+      );
+      selectCellRange(el, cellAt(el, 0, 0), cellAt(el, 1, 1));
+      expect(mergeRichTableCells(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      expect(rows).toHaveLength(1);
+      const merged = rows[0].children[0];
+      expect(merged.getAttribute("colspan")).toBe("2");
+      // The covered row was removed, so the anchor's rowspan clamps to 1.
+      expect(merged.getAttribute("rowspan")).toBeNull();
+      expect(merged.textContent).toBe("a1a2b1b2");
+      clearSelection();
+      el.remove();
+    });
+
+    it("merges vertically and keeps a row another rowspan still covers", () => {
+      const el = region(
+        "<table><tbody>" +
+          '<tr><td rowspan="2">A</td><td>b1</td></tr>' +
+          "<tr><td>b2</td></tr>" +
+          "</tbody></table>",
+      );
+      // Row 1 holds only b2 (logical column 1, beside A's rowspan).
+      selectCellRange(el, cellAt(el, 0, 1), cellAt(el, 1, 0));
+      expect(mergeRichTableCells(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      expect(rows).toHaveLength(2);
+      const merged = rows[0].children[1];
+      expect(merged.getAttribute("rowspan")).toBe("2");
+      expect(merged.getAttribute("colspan")).toBeNull();
+      expect(merged.textContent).toBe("b1b2");
+      // A still spans row 1, so the empty row stays for its rowspan.
+      expect(rows[0].children[0].getAttribute("rowspan")).toBe("2");
+      expect(rows[1].children).toHaveLength(0);
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses merge on a single cell, outside a table, or on a non-rectangle", () => {
+      const single = region(GRID_HTML);
+      caretInCell(single, 1, 0);
+      const singleBefore = single.innerHTML;
+      expect(mergeRichTableCells(single)).toBe(false);
+      expect(single.innerHTML).toBe(singleBefore);
+      clearSelection();
+      single.remove();
+
+      const outside = region("<p>plain text</p>");
+      placeCaret(outside.querySelector("p") as HTMLElement, 2);
+      const outsideBefore = outside.innerHTML;
+      expect(mergeRichTableCells(outside)).toBe(false);
+      expect(outside.innerHTML).toBe(outsideBefore);
+      clearSelection();
+      outside.remove();
+
+      // L-shape selection (a1, a2, b1 — b2 missing) is not a rectangle.
+      const lshape = region(
+        "<table><tbody>" +
+          "<tr><td>a1</td><td>a2</td></tr>" +
+          "<tr><td>b1</td><td>b2</td></tr>" +
+          "</tbody></table>",
+      );
+      selectCellRange(lshape, cellAt(lshape, 0, 0), cellAt(lshape, 1, 0));
+      const lshapeBefore = lshape.innerHTML;
+      expect(mergeRichTableCells(lshape)).toBe(false);
+      expect(lshape.innerHTML).toBe(lshapeBefore);
+      clearSelection();
+      lshape.remove();
+    });
+
+    it("refuses a merge selection spanning two tables", () => {
+      const el = region(
+        "<table><tbody><tr><td>t1a</td><td>t1b</td></tr></tbody></table>" +
+          "<table><tbody><tr><td>t2a</td><td>t2b</td></tr></tbody></table>",
+      );
+      const tables = el.querySelectorAll("table");
+      selectCellRange(
+        el,
+        tables[0].querySelector("td") as Element,
+        tables[1].querySelectorAll("td")[1] as Element,
+      );
+      const before = el.innerHTML;
+      expect(mergeRichTableCells(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("splits a merged cell back into grid cells and mirrors its tag", () => {
+      const el = region(GRID_HTML);
+      selectCellRange(el, cellAt(el, 1, 0), cellAt(el, 1, 1));
+      expect(mergeRichTableCells(el)).toBe(true);
+      expect(el.querySelectorAll("tr")[1].children).toHaveLength(2);
+      // The merge parks the caret in the merged cell, so Split applies to it.
+      expect(splitRichTableCell(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      expect(rows[1].children).toHaveLength(3);
+      expect(rows[1].children[0].getAttribute("colspan")).toBeNull();
+      expect(rows[1].children[0].textContent).toBe("a1a2");
+      expect(rows[1].children[1].tagName).toBe("TD");
+      expect(rows[1].children[1].innerHTML).toBe("<br>");
+      expect(rows[1].children[2].textContent).toBe("a3");
+      clearSelection();
+      el.remove();
+    });
+
+    it("splits a rowspan cell into the rows below at logical column positions", () => {
+      const el = region(
+        "<table><tbody>" +
+          '<tr><td>a1</td><td rowspan="2">span</td><td>a3</td></tr>' +
+          "<tr><td>b1</td><td>b3</td></tr>" +
+          "</tbody></table>",
+      );
+      // Row 1 holds b1 (col 0) and b3 (col 2) around the spanning cell.
+      caretInCell(el, 0, 1);
+      expect(splitRichTableCell(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      expect(rows[0].children[1].getAttribute("rowspan")).toBeNull();
+      expect(rows[0].children[1].textContent).toBe("span");
+      expect(rows[1].children).toHaveLength(3);
+      expect(rows[1].children[0].textContent).toBe("b1");
+      expect(rows[1].children[1].innerHTML).toBe("<br>");
+      expect(rows[1].children[2].textContent).toBe("b3");
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses split on a plain cell and outside a table", () => {
+      const el = region(GRID_HTML);
+      caretInCell(el, 1, 0);
+      const before = el.innerHTML;
+      expect(splitRichTableCell(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+
+      const outside = region("<p>plain text</p>");
+      placeCaret(outside.querySelector("p") as HTMLElement, 1);
+      expect(splitRichTableCell(outside)).toBe(false);
+      clearSelection();
+      outside.remove();
+    });
+
+    it("sets, replaces, and removes the caret table caption", () => {
+      const el = region(GRID_HTML);
+      caretInCell(el, 1, 1);
+      expect(richTableCaption(el)).toBe("");
+      expect(setRichTableCaption(el, "  Quarterly results  ")).toBe(true);
+      const table = el.querySelector("table") as HTMLTableElement;
+      expect(table.firstElementChild?.tagName).toBe("CAPTION");
+      expect(table.querySelector("caption")?.textContent).toBe("Quarterly results");
+      expect(richTableCaption(el)).toBe("Quarterly results");
+      // Unchanged value is a no-op; replacing keeps exactly one caption.
+      expect(setRichTableCaption(el, "Quarterly results")).toBe(false);
+      expect(setRichTableCaption(el, "Updated caption")).toBe(true);
+      expect(table.querySelectorAll("caption")).toHaveLength(1);
+      expect(table.querySelector("caption")?.textContent).toBe("Updated caption");
+      // Survives a sanitize pass and re-places first in the table.
+      sanitizeRichDom(el);
+      expect(table.firstElementChild?.tagName).toBe("CAPTION");
+      expect(table.querySelector("caption")?.textContent).toBe("Updated caption");
+      // Empty removes (link/caption empty-removes contract); re-removing no-ops.
+      expect(setRichTableCaption(el, "   ")).toBe(true);
+      expect(table.querySelector("caption")).toBeNull();
+      expect(setRichTableCaption(el, "")).toBe(false);
+      expect(richTableCaption(el)).toBe("");
+      clearSelection();
+      el.remove();
+    });
+
+    it("caption lands before colgroup/tbody and text stays literal", () => {
+      const el = region(
+        '<table><colgroup><col></colgroup><tbody>' +
+          '<tr><td onclick="alert(1)">c1</td></tr></tbody></table>',
+      );
+      caretInCell(el, 0, 0);
+      expect(setRichTableCaption(el, "<img src=x onerror=alert(2)>")).toBe(true);
+      const table = el.querySelector("table") as HTMLTableElement;
+      expect(table.firstElementChild?.tagName).toBe("CAPTION");
+      const caption = table.querySelector("caption") as HTMLElement;
+      expect(caption.textContent).toBe("<img src=x onerror=alert(2)>");
+      expect(caption.querySelector("img")).toBeNull();
+      expect(el.innerHTML).not.toContain("onclick");
+      clearSelection();
+      el.remove();
+    });
+
+    it("captions the innermost table for a nested-table caret", () => {
+      const el = region(
+        "<table><tbody><tr><td>outer" +
+          "<table><tbody><tr><td>inner</td></tr></tbody></table>" +
+          "</td></tr></tbody></table>",
+      );
+      const innerCell = el.querySelector("table table td") as HTMLElement;
+      const range = el.ownerDocument.createRange();
+      range.setStart(innerCell.firstChild as Text, 0);
+      range.collapse(true);
+      const selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(setRichTableCaption(el, "Inner caption")).toBe(true);
+      expect(richTableCaption(el)).toBe("Inner caption");
+      expect(el.querySelector("table table caption")?.textContent).toBe("Inner caption");
+      const outerTable = el.querySelector("table") as HTMLTableElement;
+      expect(
+        [...outerTable.children].some((child) => child.tagName === "CAPTION"),
+      ).toBe(false);
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses captions outside a table", () => {
+      const el = region("<p>plain text</p>");
+      placeCaret(el.querySelector("p") as HTMLElement, 2);
+      expect(richTableCaption(el)).toBeNull();
+      const before = el.innerHTML;
+      expect(setRichTableCaption(el, "Nope")).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("clamps oversized colspan to the HTML limit when splitting (Codex P2)", () => {
+      const el = region(
+        '<table><tbody><tr><td colspan="1001">wide</td></tr></tbody></table>',
+      );
+      caretInCell(el, 0, 0);
+      expect(splitRichTableCell(el)).toBe(true);
+      const row = el.querySelectorAll("tr")[0];
+      // HTML caps colspan at 1000, so the split yields 1000 cells, never a
+      // 1001-column allocation from the raw attribute.
+      expect(row.children).toHaveLength(1000);
+      expect(row.children[0].textContent).toBe("wide");
+      expect(row.children[0].getAttribute("colspan")).toBeNull();
+      clearSelection();
+      el.remove();
+    });
+
+    it("edits and removes the caption when the caret sits inside it (Codex P2)", () => {
+      const el = region(
+        "<table><caption>Old caption</caption><tbody>" +
+          "<tr><td>a1</td></tr></tbody></table>",
+      );
+      const caretInCaption = (textNode: Text): void => {
+        const range = el.ownerDocument.createRange();
+        range.setStart(textNode, 0);
+        range.collapse(true);
+        const selection = el.ownerDocument.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      };
+      const captionNode = el.querySelector("caption") as HTMLElement;
+      caretInCaption(captionNode.firstChild as Text);
+      // inTable is true inside the caption; the caption commands still
+      // resolve the containing table instead of silently failing.
+      expect(richInlineState(el).inTable).toBe(true);
+      expect(richTableCaption(el)).toBe("Old caption");
+      expect(setRichTableCaption(el, "New caption")).toBe(true);
+      expect(el.querySelector("caption")?.textContent).toBe("New caption");
+      caretInCaption(
+        (el.querySelector("caption") as HTMLElement).firstChild as Text,
+      );
+      expect(setRichTableCaption(el, "")).toBe(true);
+      expect(el.querySelector("caption")).toBeNull();
+      clearSelection();
+      el.remove();
+    });
+
+    it("treats a negative rowspan as one instead of spanning to the group end (Codex P2)", () => {
+      const el = region(
+        "<table><tbody>" +
+          '<tr><td rowspan="-1">a</td><td>b</td></tr>' +
+          "<tr><td>c</td><td>d</td></tr>" +
+          "</tbody></table>",
+      );
+      caretInCell(el, 0, 0);
+      const before = el.innerHTML;
+      // Negative is invalid HTML (browsers render span 1), never rowspan=0.
+      expect(splitRichTableCell(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("normalizes explicit rowspans whose effective height is one (Codex P2)", () => {
+      // rowspan="0" in its group's last row spans one row, but the raw
+      // attribute still blocks structural edits until Split clears it.
+      const zeroRow = region(
+        "<table><tbody>" +
+          "<tr><td>a</td><td>b</td></tr>" +
+          '<tr><td rowspan="0">c</td><td>d</td></tr>' +
+          "</tbody></table>",
+      );
+      caretInCell(zeroRow, 1, 0);
+      expect(splitRichTableCell(zeroRow)).toBe(true);
+      expect(
+        zeroRow.querySelectorAll("tr")[1].children[0].getAttribute("rowspan"),
+      ).toBeNull();
+      expect(zeroRow.querySelectorAll("tr")).toHaveLength(2);
+      expect(zeroRow.querySelectorAll("tr")[1].children).toHaveLength(2);
+      clearSelection();
+      zeroRow.remove();
+
+      // rowspan="2" in a one-row group clamps to one row the same way.
+      const oneRow = region(
+        '<table><tbody><tr><td rowspan="2">x</td><td>y</td></tr></tbody></table>',
+      );
+      caretInCell(oneRow, 0, 0);
+      expect(splitRichTableCell(oneRow)).toBe(true);
+      expect(
+        oneRow.querySelectorAll("tr")[0].children[0].getAttribute("rowspan"),
+      ).toBeNull();
+      expect(oneRow.querySelectorAll("tr")).toHaveLength(1);
+      expect(oneRow.querySelectorAll("tr")[0].children).toHaveLength(2);
+      clearSelection();
+      oneRow.remove();
+    });
+
+    it("keeps merged/caption markup intact through serialize and reparse", () => {
+      const el = region(GRID_HTML);
+      selectCellRange(el, cellAt(el, 1, 0), cellAt(el, 1, 1));
+      expect(mergeRichTableCells(el)).toBe(true);
+      caretInCell(el, 1, 0);
+      expect(setRichTableCaption(el, "Persisted caption")).toBe(true);
+      const html = el.innerHTML;
+      clearSelection();
+      el.remove();
+      const reparsed = region(html);
+      expect(reparsed.querySelector("caption")?.textContent).toBe(
+        "Persisted caption",
+      );
+      expect(reparsed.querySelectorAll("tr")[1].children).toHaveLength(2);
+      expect(
+        reparsed.querySelectorAll("tr")[1].children[0].getAttribute("colspan"),
+      ).toBe("2");
+      clearSelection();
+      reparsed.remove();
+    });
+  });
 });

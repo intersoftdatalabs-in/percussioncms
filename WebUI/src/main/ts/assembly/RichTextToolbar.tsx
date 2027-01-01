@@ -27,7 +27,7 @@
  * {@code key={fieldName}} so switching fields resets the typed address.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { message } from "../i18n/message";
 import { EDITOR_MSG } from "../editor/messages";
 import { ASSEMBLY_MSG } from "./messages";
@@ -65,15 +65,19 @@ import {
   indentRichBlock,
   insertRichTable,
   isSafeRichUrl,
+  mergeRichTableCells,
   outdentRichBlock,
   removeRichLink,
   restoreRichSelection,
   richInlineState,
+  richTableCaption,
   type RichBlockTag,
   type RichInlineState,
   type RichTextAlign,
   setRichBlockFormat,
+  setRichTableCaption,
   setRichTextAlign,
+  splitRichTableCell,
   toggleRichBlockquote,
   toggleRichCodeBlock,
   toggleRichInline,
@@ -132,6 +136,9 @@ export type ToolbarButtonId =
   | "tableAddCol"
   | "tableDeleteCol"
   | "tableDelete"
+  | "tableMerge"
+  | "tableSplit"
+  | "tableCaption"
   | "insertHtml"
   | "variable"
   | "inlineTemplate"
@@ -148,7 +155,7 @@ export type ToolbarButtonId =
  * (strikethrough, subscript, superscript) follow Underline, the
  * horizontal rule and the table group follow the lists, browse triggers
  * slot in after the link group when present, and Unlink sits before
- * Clear (#9665, #9845). The alignment group, inline/block code toggles,
+ * Clear (#9665, #9845, #9874). The alignment group, inline/block code toggles,
  * and indent/outdent actions follow Superscript / the lists respectively
  * (#9914, mirroring the TipTap toolbar grouping); align and code reuse
  * the cataloged editor labels.
@@ -181,11 +188,22 @@ const BASE_BUTTON_ORDER: ToolbarButtonId[] = [
   "tableAddCol",
   "tableDeleteCol",
   "tableDelete",
+  "tableMerge",
+  "tableSplit",
+  "tableCaption",
   "insertHtml",
   "variable",
   "inlineTemplate",
   "link",
 ];
+
+/**
+ * Roving index of the Table caption control. It lives in the fixed base
+ * order (browse triggers and Unlink slot after it), so dialog close can
+ * return focus to it without re-deriving the rendered order.
+ */
+const TABLE_CAPTION_BUTTON_INDEX =
+  BASE_BUTTON_ORDER.indexOf("tableCaption");
 
 interface FormatDescriptor {
   label: string;
@@ -194,6 +212,10 @@ interface FormatDescriptor {
   pressed?: boolean;
   /** Disabled controls leave the roving travel order (Unlink #9665, table edits #9845). */
   disabled?: boolean;
+  /** Popup trigger reflects its dialog state (#9874). */
+  expanded?: boolean;
+  /** Popup trigger points at the controlled dialog id (#9874). */
+  controls?: string;
 }
 
 /** Labels, test ids, and pressed states for the toggle buttons. */
@@ -201,6 +223,8 @@ function describeFormatButton(
   id: Exclude<ToolbarButtonId, "link" | "blockFormat">,
   state: RichInlineState,
   history: { canUndo: boolean; canRedo: boolean },
+  captionOpen: boolean,
+  captionEditorId: string,
 ): FormatDescriptor {
   if (id === "undo") {
     // Labels reuse the Content Editor TipTap undo/redo keys (#9915): the
@@ -360,6 +384,26 @@ function describeFormatButton(
         testId: "assembly-rich-table-delete",
         disabled: !state.inTable,
       };
+    case "tableMerge":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_TABLE_MERGE),
+        testId: "assembly-rich-table-merge",
+        disabled: !state.inTable,
+      };
+    case "tableSplit":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_TABLE_SPLIT),
+        testId: "assembly-rich-table-split",
+        disabled: !state.inTable,
+      };
+    case "tableCaption":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_TABLE_CAPTION),
+        testId: "assembly-rich-table-caption",
+        disabled: !state.inTable,
+        expanded: captionOpen,
+        controls: captionEditorId,
+      };
     case "bullet":
       return {
         label: message(ASSEMBLY_MSG.RICH_BULLET),
@@ -419,6 +463,8 @@ interface ToolbarButtonProps {
   onBlockFormat: (tag: RichBlockTag) => void;
   canUndo: boolean;
   canRedo: boolean;
+  captionOpen: boolean;
+  captionEditorId: string;
 }
 
 /** One toolbar control: a toggle button, or the inline link field + apply. */
@@ -439,6 +485,8 @@ function ToolbarButton(props: ToolbarButtonProps): React.ReactElement {
     onBlockFormat,
     canUndo,
     canRedo,
+    captionOpen,
+    captionEditorId,
   } = props;
   const shared = {
     ref: (el: HTMLElement | null) => registerRef(index, el),
@@ -505,11 +553,15 @@ function ToolbarButton(props: ToolbarButtonProps): React.ReactElement {
       </span>
     );
   }
-  const descriptor = describeFormatButton(id, state, { canUndo, canRedo });
+  const descriptor = describeFormatButton(id, state, { canUndo, canRedo }, captionOpen, captionEditorId);
   const pressedProps =
     descriptor.pressed === undefined ? {} : { "aria-pressed": descriptor.pressed };
   const disabledProps =
     descriptor.disabled === undefined ? {} : { disabled: descriptor.disabled };
+  const expandedProps =
+    descriptor.expanded === undefined ? {} : { "aria-expanded": descriptor.expanded };
+  const controlsProps =
+    descriptor.controls === undefined ? {} : { "aria-controls": descriptor.controls };
   return (
     <button
       type="button"
@@ -518,6 +570,8 @@ function ToolbarButton(props: ToolbarButtonProps): React.ReactElement {
       aria-label={descriptor.label}
       {...pressedProps}
       {...disabledProps}
+      {...expandedProps}
+      {...controlsProps}
       {...shared}
       onClick={(event) => onRun(id, event.currentTarget)}
     >
@@ -642,6 +696,20 @@ export function RichTextToolbar({
   );
   const applyHistoryStepRef = useRef(applyHistoryStep);
   applyHistoryStepRef.current = applyHistoryStep;
+  const [captionOpen, setCaptionOpen] = useState(false);
+  const [captionText, setCaptionText] = useState("");
+  /** Whether the caret table already has a caption (shows the empty hint). */
+  const [captionExisting, setCaptionExisting] = useState(false);
+  const captionInputRef = useRef<HTMLInputElement | null>(null);
+  /**
+   * Region selection captured when the caption dialog opens (#9874): typing
+   * in the dialog field steals the document selection, so Apply replays the
+   * snapshot before resolving the caret table.
+   */
+  const captionSelectionRef = useRef<Range | null>(null);
+  const captionIdBase = useId();
+  const captionEditorId = `assembly-rich-table-caption-editor-${captionIdBase}`;
+  const captionHintId = `${captionEditorId}-hint`;
 
   // Direct typing in the contenteditable region does not re-render React, so
   // pressed states would stay stale until the next toolbar interaction.
@@ -738,6 +806,14 @@ export function RichTextToolbar({
     }
   }, [activeIndex, appliedCount, buttonOrder.length]);
 
+  // Opening the caption editor moves focus into its text field (dialog
+  // focus contract, mirroring the Content Editor caption dialog).
+  useEffect(() => {
+    if (captionOpen) {
+      captionInputRef.current?.focus();
+    }
+  }, [captionOpen]);
+
   const closeToTarget = useCallback(
     (region: HTMLElement): void => {
       refocusTarget(region);
@@ -827,6 +903,47 @@ export function RichTextToolbar({
       }
     },
     [applied],
+  );
+
+  // Focus return target for the caption dialog: the caption button sits in
+  // the fixed base order, so its roving index never shifts.
+  const focusCaptionButton = useCallback((): void => {
+    buttonRefs.current[TABLE_CAPTION_BUTTON_INDEX]?.focus();
+  }, []);
+
+  const openCaptionEditor = useCallback((region: HTMLElement): void => {
+    const current = richTableCaption(region);
+    if (current == null) {
+      return;
+    }
+    // Snapshot the region selection before the dialog field takes focus.
+    captionSelectionRef.current = captureRichSelection(region);
+    // Prefill with the caret table's caption (empty when it has none); the
+    // button stays disabled outside tables so null never opens.
+    setCaptionText(current);
+    setCaptionExisting(current.length > 0);
+    setCaptionOpen(true);
+  }, []);
+
+  const closeCaptionEditor = useCallback((): void => {
+    setCaptionOpen(false);
+    focusCaptionButton();
+  }, [focusCaptionButton]);
+
+  const applyCaption = useCallback(
+    (region: HTMLElement): void => {
+      // Replay the captured region selection (the dialog field stole it) so
+      // the command resolves the opener table; Apply keeps focus in the
+      // edited region (preview canvas must not auto-commit before Save).
+      restoreRichSelection(region, captionSelectionRef.current);
+      if (setRichTableCaption(region, captionText)) {
+        applied(region);
+      }
+      // Close on Apply either way (the empty-value remove path and the
+      // no-op unchanged value both dismiss the dialog, TipTap parity).
+      setCaptionOpen(false);
+    },
+    [applied, captionText],
   );
 
   const runCommand = useCallback(
@@ -963,6 +1080,19 @@ export function RichTextToolbar({
         case "inlineTemplate":
           openInsertPanel(region, "template", trigger);
           break;
+        case "tableMerge":
+          if (mergeRichTableCells(region)) {
+            applied(region);
+          }
+          break;
+        case "tableSplit":
+          if (splitRichTableCell(region)) {
+            applied(region);
+          }
+          break;
+        case "tableCaption":
+          openCaptionEditor(region);
+          break;
         case "link":
           // First activation focuses the address field; a second activation
           // (or Enter in the field) applies the typed address as the link.
@@ -1003,6 +1133,7 @@ export function RichTextToolbar({
       onBrowseManagedImage,
       onBrowseManagedLink,
       openInsertPanel,
+      openCaptionEditor,
     ],
   );
 
@@ -1117,8 +1248,66 @@ export function RichTextToolbar({
           onBlockFormat={(tag) => applyBlockFormat(region, tag)}
           canUndo={canUndoRichTextHistory(history)}
           canRedo={canRedoRichTextHistory(history)}
+          captionOpen={captionOpen}
+          captionEditorId={captionEditorId}
         />
       ))}
+      {captionOpen ? (
+        <span
+          role="dialog"
+          aria-label={message(ASSEMBLY_MSG.RICH_TABLE_CAPTION)}
+          id={captionEditorId}
+          className={styles.richLinkGroup}
+          data-testid="assembly-rich-table-caption-dialog"
+          // Escape anywhere in the dialog closes it and returns focus to the
+          // invoking caption button (dialog contract, TipTap parity).
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              closeCaptionEditor();
+            }
+          }}
+        >
+          <input
+            ref={captionInputRef}
+            className={styles.richLinkInput}
+            type="text"
+            value={captionText}
+            aria-label={message(ASSEMBLY_MSG.RICH_TABLE_CAPTION_TEXT)}
+            aria-describedby={captionExisting ? captionHintId : undefined}
+            data-testid="assembly-rich-table-caption-input"
+            onChange={(event) => setCaptionText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                applyCaption(region);
+              }
+            }}
+          />
+          {captionExisting ? (
+            <span id={captionHintId} className={styles.richError}>
+              {message(ASSEMBLY_MSG.RICH_TABLE_CAPTION_EMPTY_HINT)}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className={styles.richButton}
+            data-testid="assembly-rich-table-caption-apply"
+            onClick={() => applyCaption(region)}
+          >
+            {message(ASSEMBLY_MSG.RICH_TABLE_CAPTION_APPLY)}
+          </button>
+          <button
+            type="button"
+            className={styles.richButton}
+            data-testid="assembly-rich-table-caption-close"
+            aria-label={message(ASSEMBLY_MSG.RICH_TABLE_CAPTION_CLOSE)}
+            onClick={closeCaptionEditor}
+          >
+            ✕
+          </button>
+        </span>
+      ) : null}
       {linkError ? (
         <span
           className={styles.richError}
