@@ -30,6 +30,7 @@
  * the returned plan (notice + regions) to host state.</p>
  */
 
+import type { AssetDropCriteriaWire } from "../api/assetDropCriteria";
 import type { LayoutWidgetOption } from "../api/design/types";
 import type { PageRegionWire } from "../api/pages/pagesApi";
 import {
@@ -160,6 +161,7 @@ function planCanvasAssetDrop(
   item: Extract<CanvasDragItem, { kind: "asset" }>,
   widgetOptions: readonly LayoutWidgetOption[],
   fallbackAssetType: (path: string) => string,
+  dropCriteria: readonly AssetDropCriteriaWire[] | null,
 ): CanvasDropPlan {
   const segments = item.path
     .replace(/\\/g, "/")
@@ -185,9 +187,18 @@ function planCanvasAssetDrop(
       ...(authoritativeAssetId ? { assetId: authoritativeAssetId } : {}),
     },
     widgetOptions,
+    dropCriteria,
   );
   if (!placed.placed || placed.regions === lookup.regions) {
-    return { action: "refuse", key: ASSEMBLY_MSG.ASSET_PLACE_FAILED };
+    // Server drop-criteria refusals (#9844) get their own explanations;
+    // every other refusal keeps the generic placed-failed notice.
+    const key =
+      placed.reason === "lookup-failed"
+        ? ASSEMBLY_MSG.ASSET_DROP_CRITERIA_LOOKUP_FAILED
+        : placed.reason === "incompatible"
+          ? ASSEMBLY_MSG.ASSET_DROP_CRITERIA_INCOMPATIBLE
+          : ASSEMBLY_MSG.ASSET_PLACE_FAILED;
+    return { action: "refuse", key };
   }
   return {
     action: "apply",
@@ -321,6 +332,7 @@ export function planCanvasDrop(
   _index: number | null,
   widgetOptions: readonly LayoutWidgetOption[],
   fallbackAssetType: (path: string) => string,
+  dropCriteria: readonly AssetDropCriteriaWire[] | null,
 ): CanvasDropPlan {
   const regionName = canvasDropRegionName(target);
   if (regionName == null) {
@@ -335,7 +347,13 @@ export function planCanvasDrop(
   }
   const lookup: RegionLookup = { regions, region, regionName };
   if (item.kind === "asset") {
-    return planCanvasAssetDrop(lookup, item, widgetOptions, fallbackAssetType);
+    return planCanvasAssetDrop(
+      lookup,
+      item,
+      widgetOptions,
+      fallbackAssetType,
+      dropCriteria,
+    );
   }
   if (item.kind === "widget-move") {
     return planCanvasWidgetMoveDrop(lookup, target, item, position);

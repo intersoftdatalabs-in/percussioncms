@@ -359,6 +359,10 @@ import {
   type WidgetAssetUsageWire,
 } from "../api/pages/pagesApi";
 import {
+  fetchAssetWidgetDropCriteria,
+  type AssetDropCriteriaWire,
+} from "../api/assetDropCriteria";
+import {
   sharedAssetDragPayloadForItem,
   type SharedAssetDragPayload,
 } from "../contentBrowser/sharedAssetDrag";
@@ -724,6 +728,16 @@ export interface AssemblyHostProps {
     pageId: number | string,
     widgetId: number | string,
   ) => Promise<WidgetAssetUsageWire>;
+  /**
+   * Server-authoritative asset-widget drop criteria seam (#9844):
+   * undefined resolves {@code fetchAssetWidgetDropCriteria}. The host
+   * preloads the list for the edited page and fails closed (refuses
+   * shared-asset placement) while it is loading or after it fails.
+   */
+  loadAssetWidgetDropCriteria?: (
+    ownerId: number | string,
+    isPage: boolean,
+  ) => Promise<AssetDropCriteriaWire[]>;
   /**
    * Inline widget-asset binary upload seam (spec 998 FR-010 / #9197).
    * Undefined resolves {@code uploadItemEditorBinary}.
@@ -1400,6 +1414,7 @@ export function AssemblyHost({
   promoteWidgetAsset = promotePageWidgetAsset,
   detachWidgetAsset = detachPageWidgetAsset,
   loadWidgetAssetUsage = fetchPageWidgetAssetUsage,
+  loadAssetWidgetDropCriteria = fetchAssetWidgetDropCriteria,
   uploadWidgetAssetBinary = uploadItemEditorBinary,
   publishPage = publishEditorItem,
   loadCompare = fetchAssemblyRevisionCompare,
@@ -1784,6 +1799,32 @@ export function AssemblyHost({
   const [pageCssOverride, setPageCssOverride] = useState("");
   const [pageCssOverrideBaseline, setPageCssOverrideBaseline] = useState("");
   const [layoutWidgetOptions, setLayoutWidgetOptions] = useState<LayoutWidgetOption[]>([]);
+  /**
+   * Server drop criteria for the edited page (#9844): shared-asset
+   * placement (panel drag, Browse picker, canvas drop) is authorized
+   * only from the {@code ready} list; {@code loading} and {@code failed}
+   * both read as {@code null} to the pure placement helpers, which
+   * refuse fail-closed instead of trusting the catalog token heuristic.
+   */
+  const [assetDropCriteriaState, setAssetDropCriteriaState] = useState<
+    | { status: "loading" }
+    | {
+        status: "ready";
+        ownerId: number;
+        criteria: readonly AssetDropCriteriaWire[];
+      }
+    | { status: "failed" }
+  >({ status: "loading" });
+  // Only the current item's own criteria authorize placement: a list
+  // resolved for a previous item (navigation window before the new
+  // preload lands) must never green-light a drop on this page.
+  const assetDropCriteria =
+    assetDropCriteriaState.status === "ready" &&
+    contentId != null &&
+    assetDropCriteriaState.ownerId === contentId &&
+    pageOverrideContext != null
+      ? assetDropCriteriaState.criteria
+      : null;
   const [layoutOverrideNotice, setLayoutOverrideNotice] = useState<string | null>(null);
   const [layoutOverrideNoticeRole, setLayoutOverrideNoticeRole] = useState<
     "status" | "alert"
@@ -3980,6 +4021,39 @@ export function AssemblyHost({
       cancelled = true;
     };
   }, [contentId, pageOverrideContext, loadLayoutWidgets]);
+
+  /**
+   * Server-authoritative drop criteria for the edited page (#9844),
+   * preloaded with the page context so panel drags, the Browse picker,
+   * and canvas asset drops all gate on the same resolved list. A failed
+   * lookup leaves the state {@code failed} — placement then refuses
+   * fail-closed with the lookup-failed explanation.
+   */
+  useEffect(() => {
+    if (contentId == null || pageOverrideContext == null) {
+      return;
+    }
+    let cancelled = false;
+    setAssetDropCriteriaState({ status: "loading" });
+    void loadAssetWidgetDropCriteria(contentId, true)
+      .then((criteria) => {
+        if (!cancelled) {
+          setAssetDropCriteriaState({
+            status: "ready",
+            ownerId: contentId,
+            criteria: criteria ?? [],
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAssetDropCriteriaState({ status: "failed" });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contentId, pageOverrideContext, loadAssetWidgetDropCriteria]);
 
   /**
    * Preloads binary-field support for each distinct widget-asset content
@@ -7445,7 +7519,13 @@ export function AssemblyHost({
     return loadWidgetAssetUsage(contentId, widgetId);
   }
 
-  /** Places a dropped/picked shared asset into a region's working copy (T020). */
+  /**
+   * Places a dropped/picked shared asset into a region's working copy
+   * (T020), gated on the server drop-criteria verdict (#9844): a
+   * lookup failure or an asset type no page widget accepts refuses
+   * fail-closed with its own explanation; the Browse picker confirms
+   * through this same handler, so it inherits the gate.
+   */
   function handleDropSharedAsset(
     regionName: string,
     payload: SharedAssetDragPayload,
@@ -7455,10 +7535,19 @@ export function AssemblyHost({
       regionName,
       payload,
       layoutWidgetOptions,
+      assetDropCriteria,
     );
     if (!placed.placed) {
       setLayoutOverrideNoticeRole("alert");
-      setLayoutOverrideNotice(message(ASSEMBLY_MSG.ASSET_PLACE_FAILED));
+      setLayoutOverrideNotice(
+        message(
+          placed.reason === "lookup-failed"
+            ? ASSEMBLY_MSG.ASSET_DROP_CRITERIA_LOOKUP_FAILED
+            : placed.reason === "incompatible"
+              ? ASSEMBLY_MSG.ASSET_DROP_CRITERIA_INCOMPATIBLE
+              : ASSEMBLY_MSG.ASSET_PLACE_FAILED,
+        ),
+      );
       return;
     }
     applyLayoutOverrideRegions(placed.regions);
@@ -9535,6 +9624,7 @@ export function AssemblyHost({
       index,
       layoutWidgetOptions,
       canvasAssetContentType,
+      assetDropCriteria,
     );
     if (plan.action === "refuse") {
       setLayoutOverrideNoticeRole("alert");
@@ -9658,6 +9748,7 @@ export function AssemblyHost({
     previewReloadTick,
     pageRegions,
     layoutWidgetOptions,
+    assetDropCriteria,
     overlayFields,
     fieldPayload,
     savingFields,

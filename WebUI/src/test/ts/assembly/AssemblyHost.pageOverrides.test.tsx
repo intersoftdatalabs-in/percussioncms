@@ -129,6 +129,11 @@ function baseProps(
       // wire type must be option.id (Codex P1).
       { id: "quote-def", name: "Quote", type: "system" },
     ]),
+    // Server drop criteria (#9844): the page's widgets accept images and
+    // rich text, so shared-asset placement is authorized by default.
+    loadAssetWidgetDropCriteria: vi.fn().mockResolvedValue([
+      { widgetId: "w2", supportedCtypes: ["percImageAsset", "percRichTextAsset"] },
+    ]),
     ...overrides,
   };
 }
@@ -1415,5 +1420,90 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
     expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
       /placed/i,
     );
+  });
+
+  it("refuses a dropped shared asset the server drop criteria reject (#9844)", async () => {
+    const loadAssetWidgetDropCriteria = vi.fn().mockResolvedValue([
+      { widgetId: "w3", supportedCtypes: ["percRichTextAsset"] },
+    ]);
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadAssetWidgetDropCriteria,
+        loadLayoutWidgets: vi.fn().mockResolvedValue([
+          { id: "img-def", name: "Image", type: "image" },
+        ]),
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    await waitFor(() => {
+      expect(loadAssetWidgetDropCriteria).toHaveBeenCalledWith(42, true);
+    });
+    await flushAsync();
+
+    const payload = JSON.stringify({
+      assetId: "99-101-5",
+      assetPath: "Assets/SiteA/hero.jpg",
+      name: "hero.jpg",
+      type: "percImageAsset",
+    });
+    fireEvent.drop(screen.getByTestId("assembly-region-Main"), {
+      dataTransfer: {
+        types: [SHARED_ASSET_DRAG_MIME],
+        getData: () => payload,
+        files: [],
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /not compatible with any widget/i,
+      );
+    });
+    // Nothing was placed: Main still holds its three fixture widgets.
+    expect(screen.queryByTestId("assembly-region-widget-Main-3")).toBeNull();
+  });
+
+  it("fails closed when the drop-criteria lookup fails (#9844)", async () => {
+    const loadAssetWidgetDropCriteria = vi
+      .fn()
+      .mockRejectedValue(new Error("HTTP 500"));
+    renderHost(
+      "?contentId=42&templateId=7",
+      baseProps({
+        loadAssetWidgetDropCriteria,
+        loadLayoutWidgets: vi.fn().mockResolvedValue([
+          { id: "img-def", name: "Image", type: "image" },
+        ]),
+      }),
+    );
+    await awaitTitleField();
+    await openLayoutTab();
+    await waitFor(() => {
+      expect(loadAssetWidgetDropCriteria).toHaveBeenCalledWith(42, true);
+    });
+    await flushAsync();
+
+    const payload = JSON.stringify({
+      assetId: "99-101-5",
+      assetPath: "Assets/SiteA/hero.jpg",
+      name: "hero.jpg",
+      type: "percImageAsset",
+    });
+    fireEvent.drop(screen.getByTestId("assembly-region-Main"), {
+      dataTransfer: {
+        types: [SHARED_ASSET_DRAG_MIME],
+        getData: () => payload,
+        files: [],
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("assembly-layout-override-notice").textContent).toMatch(
+        /Could not verify that shared asset/i,
+      );
+    });
+    expect(screen.queryByTestId("assembly-region-widget-Main-3")).toBeNull();
   });
 });
