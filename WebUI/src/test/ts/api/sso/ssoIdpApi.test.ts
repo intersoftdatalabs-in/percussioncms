@@ -28,6 +28,8 @@ import {
   importSsoIdpConfigBundle,
   parseSsoIdpConfigBundleText,
   previewSsoClaimMapping,
+  promoteSsoIdpEncryptionKeypair,
+  promoteSsoIdpSigningKeypair,
   refreshSsoJwks,
   refreshSsoOidcDiscovery,
   saveSsoIdpConfig,
@@ -721,5 +723,66 @@ describe("configuration bundle export/import API (#9568)", () => {
     });
     await expect(downloadSsoIdpConfigBundle()).resolves.toBeUndefined();
     expect(vi.mocked(client.get).mock.calls.at(-1)?.[0]).toContain("/sso/idp-configs/export");
+  });
+});
+
+describe("SP keypair promotion (#9799)", () => {
+  it("POSTs the signing promotion and maps the updated redacted configuration", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      SsoIdpConfig: {
+        ...SAMPLE,
+        signingCertificate: "MIICertNext",
+        signingPrivateKeyConfigured: true,
+        secondarySigningPrivateKeyConfigured: false,
+      },
+    });
+
+    const out = await promoteSsoIdpSigningKeypair("okta");
+
+    expect(client.post).toHaveBeenCalledTimes(1);
+    const [url] = vi.mocked(client.post).mock.calls[0] as unknown as [string];
+    expect(url).toContain("/sso/idp-configs/okta/signing-keypair/promote");
+    expect(url).not.toContain("?");
+    expect(out.signingCertificate).toBe("MIICertNext");
+    expect(out.secondarySigningPrivateKeyConfigured).toBe(false);
+    expect(out.signingPrivateKey).toBeUndefined();
+  });
+
+  it("POSTs the encryption promotion against its own endpoint", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      SsoIdpConfig: {
+        ...SAMPLE,
+        id: "adfs",
+        type: "SAML",
+        encryptionCertificate: "MIICertEncNext",
+        secondaryEncryptionPrivateKeyConfigured: false,
+      },
+    });
+
+    const out = await promoteSsoIdpEncryptionKeypair("adfs");
+
+    const [url] = vi.mocked(client.post).mock.calls[0] as unknown as [string];
+    expect(url).toContain("/sso/idp-configs/adfs/encryption-keypair/promote");
+    expect(out.encryptionCertificate).toBe("MIICertEncNext");
+    expect(out.secondaryEncryptionPrivateKeyConfigured).toBe(false);
+  });
+
+  it("propagates 409/428 errors untouched and maps 403 to the typed forbidden error", async () => {
+    vi.mocked(client.post).mockRejectedValueOnce({
+      status: 409,
+      message: "No staged secondary SP signing keypair to promote",
+    });
+    await expect(promoteSsoIdpSigningKeypair("okta")).rejects.toMatchObject({ status: 409 });
+
+    vi.mocked(client.post).mockRejectedValueOnce({
+      status: 428,
+      body: { error: "STEP_UP_REQUIRED" },
+    });
+    await expect(promoteSsoIdpEncryptionKeypair("adfs")).rejects.toMatchObject({ status: 428 });
+
+    vi.mocked(client.post).mockRejectedValueOnce({ status: 403, message: "Admin required" });
+    await expect(promoteSsoIdpSigningKeypair("okta")).rejects.toBeInstanceOf(
+      SsoIdpForbiddenError,
+    );
   });
 });

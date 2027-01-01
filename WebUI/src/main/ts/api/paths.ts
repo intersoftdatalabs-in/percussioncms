@@ -1342,6 +1342,17 @@ export const PATHS = {
     return secondary ? `${base}?role=secondary` : base;
   },
   /**
+   * SP keypair promotion for one provider (#9799): `POST` atomically moves the staged secondary
+   * signing/encryption certificate and encrypted private key into the primary slot and clears
+   * the secondary slot.
+   */
+  ssoIdpSigningKeypairPromote(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/signing-keypair/promote`;
+  },
+  ssoIdpEncryptionKeypairPromote(id: string) {
+    return `${SERVICES_ROOT}/sso/idp-configs/${encodeURIComponent(id)}/encryption-keypair/promote`;
+  },
+  /**
    * Claim-mapping dry-run preview for one provider (#9241 OIDC, #9564 SAML): `POST` with sample
    * claims or sample SAML attributes plus an optional NameID; strictly read-only (no
    * user/role/configuration mutation).

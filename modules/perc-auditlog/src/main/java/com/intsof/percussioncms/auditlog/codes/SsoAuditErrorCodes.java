@@ -129,7 +129,15 @@ public enum SsoAuditErrorCodes implements SystemErrorCode {
       AuditEventType.AUTH_LOGOUT,
       AuditOutcome.SUCCESS,
       "SSO sessions revoked for user {}",
-      "SSO sessions revoked actor={} target={} detail={}");
+      "SSO sessions revoked actor={} target={} detail={}"),
+
+  KEYPAIR_PROMOTED(
+      2013,
+      true,
+      AuditEventType.CONFIG_CHANGE,
+      AuditOutcome.SUCCESS,
+      "SSO SP keypair promoted by {}",
+      "SSO keypair promoted actor={} target={} detail={}");
 
   private final int numericCode;
   private final boolean auditable;

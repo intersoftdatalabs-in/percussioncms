@@ -100,9 +100,9 @@ import tools.jackson.databind.node.ObjectNode;
  * instead of falling back to plaintext. Writes are atomic (temp file + move); corrupted registries
  * read as empty (logged); every method requires the Admin role (403 otherwise), and the high-risk
  * mutations ({@code saveConfig}, {@code deleteConfig}, {@code importSamlMetadata}, bundle
- * import apply ({@code dryRun=false} only), OIDC discovery refresh, and manual SAML metadata
- * refresh) additionally require recent MFA step-up when the acting admin has an enrolled factor
- * (#9707, #9777). The scheduled background SAML refresher is server-initiated (no acting
+ * import apply ({@code dryRun=false} only), OIDC discovery refresh, manual SAML metadata
+ * refresh, and SP keypair promotion (#9799)) additionally require recent MFA step-up when the
+ * acting admin has an enrolled factor (#9707, #9777). The scheduled background SAML refresher is server-initiated (no acting
  * session) and is not gated.
  */
 @PSSiteManageBean
@@ -1982,6 +1982,88 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           "No secondary SP signing certificate is configured for this provider");
     }
     return stored.secondarySigningCertificate();
+  }
+
+  /**
+   * Promote the staged secondary SP signing keypair to primary (#9799, Admin): atomically swaps
+   * the staged secondary signing certificate and encrypted private key into the primary signing
+   * slot and clears the secondary slot. The write-only private key never leaves the registry —
+   * only ciphertext moves — so an {@code private_key_jwt} or SAML request-signing rollover
+   * completes without re-uploading the key. Recent-MFA step-up is required when enrolled
+   * (#9707); a provider with no staged secondary signing keypair is a 409 that leaves the
+   * stored configuration untouched.
+   */
+  @Override
+  public SsoIdpConfig promoteSigningKeypair(String id) {
+    requireAdmin(ADMIN_REQUIRED_WRITE);
+    requireStepUpIfEnrolled();
+    String key = normalizeId(id);
+    synchronized (registryLock) {
+      return promoteKeypairLocked(key, true);
+    }
+  }
+
+  /**
+   * Promote the staged secondary SP encryption keypair to primary (#9799, Admin; SAML only).
+   * Same atomic swap and step-up/audit posture as {@link #promoteSigningKeypair(String)}; an
+   * OIDC provider has no SP encryption keypair, so promotion is a clean 400.
+   */
+  @Override
+  public SsoIdpConfig promoteEncryptionKeypair(String id) {
+    requireAdmin(ADMIN_REQUIRED_WRITE);
+    requireStepUpIfEnrolled();
+    String key = normalizeId(id);
+    synchronized (registryLock) {
+      return promoteKeypairLocked(key, false);
+    }
+  }
+
+  /**
+   * Atomically promote the staged secondary SP keypair into the primary slot (#9799). Caller
+   * must hold {@link #registryLock}: the registry is read strict, the promoted candidate is
+   * validated with the normal save rules (never persisting an invalid provider), and one
+   * {@link #writeRegistry(Map)} call swaps both certificate and ciphertext while clearing the
+   * secondary slot — a failure anywhere leaves the stored provider unchanged.
+   *
+   * @param key normalized provider id
+   * @param signing {@code true} for the shared signing pair, {@code false} for the SAML
+   *     encryption pair
+   */
+  private SsoIdpConfig promoteKeypairLocked(String key, boolean signing) {
+    Map<String, StoredIdp> registry = readRegistryStrict();
+    StoredIdp existing = registry.get(key);
+    if (existing == null) {
+      throw new WebApplicationException(PROVIDER_NOT_FOUND, Response.Status.NOT_FOUND);
+    }
+    if (!signing && existing.type() != SsoProviderType.SAML) {
+      throw new IllegalArgumentException(
+          "SP encryption keypair promotion is only available for SAML providers");
+    }
+    String stagedCertificate =
+        signing
+            ? existing.secondarySigningCertificate()
+            : existing.secondaryEncryptionCertificate();
+    String stagedKey =
+        signing
+            ? existing.encryptedSecondarySigningPrivateKey()
+            : existing.encryptedSecondaryEncryptionPrivateKey();
+    if (StringUtils.isBlank(stagedCertificate) || StringUtils.isBlank(stagedKey)) {
+      throw new WebApplicationException(
+          signing
+              ? "No staged secondary SP signing keypair to promote"
+              : "No staged secondary SP encryption keypair to promote",
+          Response.Status.CONFLICT);
+    }
+    StoredIdp promoted =
+        signing ? existing.withPromotedSigningKeypair() : existing.withPromotedEncryptionKeypair();
+    validateForSave(promoted);
+    registry.put(key, promoted);
+    writeRegistry(registry);
+    auditSso(
+        SsoAuditErrorCodes.KEYPAIR_PROMOTED,
+        key,
+        "type=" + promoted.type() + " keypair=" + (signing ? "signing" : "encryption"));
+    return toWire(key, promoted);
   }
 
   private SsoJwksDiagnostics buildJwksDiagnostics(
@@ -4751,6 +4833,127 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           newMetadataRefreshIntervalHours,
           newMetadataLastRefreshedAt,
           newMetadataLastRefreshError,
+          allowIdpInitiated,
+          displayOrder);
+    }
+
+    /**
+     * Copy with the staged secondary SP signing pair promoted to primary and the secondary slot
+     * cleared (#9799). The private key ciphertext moves verbatim — no decrypt/re-encrypt — so
+     * the write-only key never leaves the registry.
+     */
+    StoredIdp withPromotedSigningKeypair() {
+      return new StoredIdp(
+          displayName,
+          type,
+          enabled,
+          policy,
+          breakGlassLocalAdminEnabled,
+          jitProvisioningEnabled,
+          roleSyncMode,
+          issuer,
+          clientId,
+          encryptedClientSecret,
+          authorizationEndpoint,
+          tokenEndpoint,
+          tokenEndpointAuthMethod,
+          tokenEndpointAuthMethodExplicit,
+          jwksUri,
+          userInfoEndpoint,
+          endSessionEndpoint,
+          redirectUri,
+          scopes,
+          usernameClaim,
+          emailClaim,
+          groupsClaim,
+          entityId,
+          ssoServiceUrl,
+          ssoServiceBinding,
+          sloServiceUrl,
+          sloServiceBinding,
+          idpCertificate,
+          idpCertificates,
+          secondarySigningCertificate,
+          encryptedSecondarySigningPrivateKey,
+          encryptionCertificate,
+          encryptedEncryptionPrivateKey,
+          claimRoleMappings,
+          prompt,
+          acrValues,
+          maxAge,
+          requiredAcrValues,
+          stableAttribute,
+          nameIdFormat,
+          forceAuthn,
+          authnContextClassRef,
+          null,
+          null,
+          secondaryEncryptionCertificate,
+          encryptedSecondaryEncryptionPrivateKey,
+          metadataUrl,
+          metadataRefreshIntervalHours,
+          metadataLastRefreshedAt,
+          metadataLastRefreshError,
+          allowIdpInitiated,
+          displayOrder);
+    }
+
+    /**
+     * Copy with the staged secondary SP encryption pair promoted to primary and the secondary
+     * slot cleared (#9799; SAML only).
+     */
+    StoredIdp withPromotedEncryptionKeypair() {
+      return new StoredIdp(
+          displayName,
+          type,
+          enabled,
+          policy,
+          breakGlassLocalAdminEnabled,
+          jitProvisioningEnabled,
+          roleSyncMode,
+          issuer,
+          clientId,
+          encryptedClientSecret,
+          authorizationEndpoint,
+          tokenEndpoint,
+          tokenEndpointAuthMethod,
+          tokenEndpointAuthMethodExplicit,
+          jwksUri,
+          userInfoEndpoint,
+          endSessionEndpoint,
+          redirectUri,
+          scopes,
+          usernameClaim,
+          emailClaim,
+          groupsClaim,
+          entityId,
+          ssoServiceUrl,
+          ssoServiceBinding,
+          sloServiceUrl,
+          sloServiceBinding,
+          idpCertificate,
+          idpCertificates,
+          signingCertificate,
+          encryptedSigningPrivateKey,
+          secondaryEncryptionCertificate,
+          encryptedSecondaryEncryptionPrivateKey,
+          claimRoleMappings,
+          prompt,
+          acrValues,
+          maxAge,
+          requiredAcrValues,
+          stableAttribute,
+          nameIdFormat,
+          forceAuthn,
+          authnContextClassRef,
+          secondarySigningCertificate,
+          encryptedSecondarySigningPrivateKey,
+          null,
+          null,
+          metadataUrl,
+          metadataRefreshIntervalHours,
+          metadataLastRefreshedAt,
+          metadataLastRefreshError,
           allowIdpInitiated,
           displayOrder);
     }

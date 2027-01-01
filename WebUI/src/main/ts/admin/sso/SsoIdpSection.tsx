@@ -31,6 +31,8 @@ import {
   refreshSsoOidcDiscovery,
   importSamlMetadata,
   previewSsoClaimMapping,
+  promoteSsoIdpEncryptionKeypair,
+  promoteSsoIdpSigningKeypair,
   refreshSamlMetadata,
   saveSsoIdpConfig,
   testSsoIdpConfig,
@@ -58,6 +60,10 @@ import type {
 import { message } from "../../i18n/message";
 import { SimpleCatalogTable, type SimpleCatalogRow } from "../../components/CatalogTable";
 import { InlineStepUpPrompt } from "../../profile/InlineStepUpPrompt";
+import {
+  useDialogEscape,
+  useDialogFocusTrap,
+} from "../../architecture/useDialogEscape";
 import { ADMIN_MSG } from "../messages";
 
 const ID_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
@@ -242,8 +248,29 @@ export const SsoIdpSection: React.FC = () => {
     | { kind: "refreshMetadata"; targetId: string; metadataUrl: string; seq: number }
     | { kind: "refreshDiscovery"; targetId: string; seq: number }
     | { kind: "bundleImport"; bundleText: string }
+    | { kind: "promote"; id: string; keypair: "signing" | "encryption" }
     | null
   >(null);
+  // Staged secondary SP keypair awaiting in-app promotion confirmation (#9799): the dialog
+  // names the keypair role; confirming calls the promote endpoint (428 pauses for step-up).
+  const [promoteTarget, setPromoteTarget] = useState<
+    { id: string; keypair: "signing" | "encryption" } | null
+  >(null);
+  const [promoteBusy, setPromoteBusy] = useState<boolean>(false);
+  // Provider with a promotion in flight (#9799 Codex P2): its Edit action is blocked until the
+  // promoted configuration reloads so the editor can never reopen the retired primary pair.
+  const [promotingId, setPromotingId] = useState<string | null>(null);
+  // Synchronous mirrors of the editor state used by async promotion completions: a cancelled
+  // editor is never reopened, and a different provider's editor is never overwritten.
+  const editingIdRef = useRef<string | null>(null);
+  const formOpenRef = useRef<boolean>(false);
+  // Promote confirmation modal focus management (#9799 Codex P2 round 7): Escape cancels
+  // (unless the promotion is busy), Tab stays trapped, initial focus lands on Cancel so an
+  // accidental Enter cannot promote, and focus returns to the opener on close.
+  const promoteDialogRef = useRef<HTMLDivElement>(null);
+  const promoteCancelRef = useRef<HTMLButtonElement>(null);
+  useDialogEscape(promoteTarget != null, promoteBusy, () => setPromoteTarget(null));
+  useDialogFocusTrap(promoteTarget != null, promoteDialogRef, promoteCancelRef);
   // Passkey availability for the acting admin's step-up prompt (#9777, mirroring
   // AuthReadinessPanel): fetched lazily when a prompt opens so passkey-only admins see the
   // passkey verification button instead of only TOTP/recovery-code entry.
@@ -337,6 +364,8 @@ export const SsoIdpSection: React.FC = () => {
 
   const openCreate = (): void => {
     editorSeq.current += 1;
+    editingIdRef.current = null;
+    formOpenRef.current = true;
     setEditingId(null);
     setForm(blankForm());
     setScopesText("");
@@ -364,7 +393,15 @@ export const SsoIdpSection: React.FC = () => {
     if (discoveryBusy && config.id === discoveryProviderId) {
       return;
     }
+    // Never reopen the provider whose keypair promotion is still in flight: the list still
+    // holds the pre-promotion pair, and a save of that stale form would fail server validation
+    // (#9799 Codex P2). The Edit action is disabled while promoting as well.
+    if (promotingId === config.id) {
+      return;
+    }
     editorSeq.current += 1;
+    editingIdRef.current = config.id;
+    formOpenRef.current = true;
     authMethodDirtyRef.current = false;
     setSpJwksCopied(false);
     setEditingId(config.id);
@@ -614,8 +651,9 @@ export const SsoIdpSection: React.FC = () => {
   const onSave = async (e?: React.FormEvent): Promise<void> => {
     e?.preventDefault();
     // Serialize the editor writes: a save while discovery is refreshing could overwrite the
-    // endpoints the refresh just persisted (#9273 Codex P2).
-    if (discoveryBusy) {
+    // endpoints the refresh just persisted (#9273 Codex P2), and a save while a keypair
+    // promotion is in flight would submit pre-promotion keypair fields (#9799 Codex P2).
+    if (discoveryBusy || promoteBusy) {
       return;
     }
     const errors = validate();
@@ -833,6 +871,7 @@ export const SsoIdpSection: React.FC = () => {
       await saveSsoIdpConfig(payload);
       // Closing this editor session invalidates any in-flight metadata/discovery completion.
       editorSeq.current += 1;
+      formOpenRef.current = false;
       setFormOpen(false);
       setDiscoveryResult(null);
       setDiscoveryError(null);
@@ -877,6 +916,108 @@ export const SsoIdpSection: React.FC = () => {
       } else {
         setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
       }
+    }
+  };
+
+  /**
+   * Promote a saved provider's staged secondary SP keypair into the primary slot (#9799). The
+   * server swaps certificate + encrypted private key atomically and clears the secondary pair,
+   * so the admin never re-uploads the write-only private key. HTTP 428 pauses the operation for
+   * recent-MFA step-up and replays it once verified; the confirmation dialog closes on confirm.
+   */
+  const onPromoteKeypair = async (override?: {
+    id: string;
+    keypair: "signing" | "encryption";
+  }): Promise<void> => {
+    const target = override ?? promoteTarget;
+    if (!target) {
+      return;
+    }
+    // Serialize with configuration saves (#9799 Codex P2): a concurrent save would submit
+    // pre-promotion keypair fields; the promotion result must reconcile the editor first.
+    if (promoteBusy || saving || metadataBusy || bundleApplying) {
+      return;
+    }
+    // Serialize with an in-flight discovery refresh of the same provider (#9799 Codex P2
+    // rounds 3-4): openEdit cannot reconcile the editor while that refresh owns the endpoints
+    // or while a SAML metadata mutation persists different certificates/endpoints, so the
+    // promoted pair would otherwise stay stale in the form.
+    if (discoveryBusy && discoveryProviderId === target.id) {
+      return;
+    }
+    setPromoteTarget(null);
+    setPromoteBusy(true);
+    setPromotingId(target.id);
+    setError(null);
+    try {
+      const updated =
+        target.keypair === "signing"
+          ? await promoteSsoIdpSigningKeypair(target.id)
+          : await promoteSsoIdpEncryptionKeypair(target.id);
+      // Merge the authoritative promotion response into the cached provider list first so a
+      // failed background reload can never restore the pre-promotion certificates on reopen
+      // (#9799 Codex P2 round 3); load() then refreshes the full list when it succeeds.
+      setConfigs((prev) => {
+        const exists = prev.some((c) => c.id === updated.id);
+        return exists
+          ? prev.map((c) => (c.id === updated.id ? updated : c))
+          : [...prev, updated];
+      });
+      setNotice(message(ADMIN_MSG.SSO_PROMOTED));
+      await load();
+      // Reconcile an open editor for the promoted provider with the refreshed configuration
+      // (new primary pair, cleared secondary). A cancelled editor is never reopened and a
+      // different provider's editor (or a create form) is never overwritten (#9799 Codex P2).
+      if (formOpenRef.current && editingIdRef.current === target.id) {
+        // Merge only the promoted role's keypair fields from the authoritative response so
+        // unrelated unsaved edits (including the other role's keypair edits) are preserved,
+        // and clear any stale typed private-key / clear inputs for the promoted role so the
+        // next save can never resubmit an old key against the newly promoted certificate
+        // (#9799 Codex P2 rounds 5-6).
+        setForm((prev) =>
+          target.keypair === "signing"
+            ? {
+                ...prev,
+                signingCertificate: updated.signingCertificate,
+                signingPrivateKeyConfigured: updated.signingPrivateKeyConfigured,
+                signingPrivateKey: undefined,
+                clearSigningKeypair: undefined,
+                secondarySigningCertificate: updated.secondarySigningCertificate,
+                secondarySigningPrivateKeyConfigured:
+                  updated.secondarySigningPrivateKeyConfigured,
+                secondarySigningPrivateKey: undefined,
+                clearSecondarySigningKeypair: undefined,
+              }
+            : {
+                ...prev,
+                encryptionCertificate: updated.encryptionCertificate,
+                encryptionPrivateKeyConfigured: updated.encryptionPrivateKeyConfigured,
+                encryptionPrivateKey: undefined,
+                clearEncryptionKeypair: undefined,
+                secondaryEncryptionCertificate: updated.secondaryEncryptionCertificate,
+                secondaryEncryptionPrivateKeyConfigured:
+                  updated.secondaryEncryptionPrivateKeyConfigured,
+                secondaryEncryptionPrivateKey: undefined,
+                clearSecondaryEncryptionKeypair: undefined,
+              },
+        );
+      }
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "promote", id: target.id, keypair: target.keypair });
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setPromoteBusy(false);
+      setPromotingId(null);
     }
   };
 
@@ -1101,7 +1242,7 @@ export const SsoIdpSection: React.FC = () => {
   }): Promise<void> => {
     const targetId = override?.targetId ?? editingId;
     const xml = override?.metadataXml ?? metadataXmlText;
-    if (!targetId || !xml.trim()) {
+    if (!targetId || !xml.trim() || promoteBusy) {
       return;
     }
     const seq = override?.seq ?? editorSeq.current;
@@ -1138,6 +1279,8 @@ export const SsoIdpSection: React.FC = () => {
       await onRefreshMetadata(action);
     } else if (action.kind === "refreshDiscovery") {
       await onRefreshDiscovery(action);
+    } else if (action.kind === "promote") {
+      await onPromoteKeypair(action);
     } else {
       await runBundleImport(false, action.bundleText);
     }
@@ -1164,7 +1307,7 @@ export const SsoIdpSection: React.FC = () => {
     const effectiveMetadataUrl =
       override?.metadataUrl ??
       (metadataUrlText.trim() || form.metadataUrl?.trim() || "");
-    if (!targetId || !effectiveMetadataUrl) {
+    if (!targetId || !effectiveMetadataUrl || promoteBusy) {
       return;
     }
     const seq = override?.seq ?? editorSeq.current;
@@ -1572,6 +1715,9 @@ export const SsoIdpSection: React.FC = () => {
   ): Promise<void> => {
     setBundleError(null);
     const sourceText = textOverride ?? bundleText;
+    if (!dryRun && promoteBusy) {
+      return;
+    }
     const parsed = parseSsoIdpConfigBundleText(sourceText);
     if (!parsed) {
       setBundleError(message(ADMIN_MSG.SSO_BUNDLE_INVALID_JSON));
@@ -1667,6 +1813,73 @@ export const SsoIdpSection: React.FC = () => {
           onCancel={() => setStepUpAction(null)}
         />
       )}
+      {promoteTarget && (
+        <div
+          ref={promoteDialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sso-idp-promote-dialog-title"
+          data-testid="sso-idp-promote-dialog"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15,23,42,0.45)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 40,
+          }}
+        >
+          <div
+            style={{
+              background: "#fff",
+              color: "#0f172a",
+              minWidth: 320,
+              maxWidth: 560,
+              maxHeight: "90vh",
+              overflowY: "auto",
+              padding: 16,
+              borderRadius: 8,
+              boxShadow: "0 8px 24px rgba(0,0,0,0.18)",
+            }}
+          >
+            <h3
+              id="sso-idp-promote-dialog-title"
+              data-testid="sso-idp-promote-dialog-title"
+              style={{ fontSize: 16, margin: "0 0 12px" }}
+            >
+              {message(ADMIN_MSG.SSO_PROMOTE_CONFIRM_TITLE)}
+            </h3>
+            <p
+              data-testid="sso-idp-promote-dialog-body"
+              style={{ margin: "0 0 12px", fontSize: 14 }}
+            >
+              {promoteTarget.keypair === "signing"
+                ? message(ADMIN_MSG.SSO_PROMOTE_SIGNING_CONFIRM)
+                : message(ADMIN_MSG.SSO_PROMOTE_ENCRYPTION_CONFIRM)}
+            </p>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                ref={promoteCancelRef}
+                data-testid="sso-idp-promote-cancel"
+                disabled={promoteBusy}
+                onClick={() => setPromoteTarget(null)}
+              >
+                {message(ADMIN_MSG.CANCEL)}
+              </button>{" "}
+              <button
+                type="button"
+                data-testid="sso-idp-promote-confirm"
+                disabled={promoteBusy || saving}
+                onClick={() => void onPromoteKeypair()}
+              >
+                {message(ADMIN_MSG.SSO_PROMOTE_CONFIRM)}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <button type="button" data-testid="sso-idp-add" onClick={openCreate}>
         {message(ADMIN_MSG.SSO_ADD)}
@@ -1710,7 +1923,9 @@ export const SsoIdpSection: React.FC = () => {
             <button
               type="button"
               data-testid="sso-idp-bundle-preview"
-              disabled={bundleBusy || bundleApplying || bundleText.trim() === ""}
+              disabled={
+                bundleBusy || bundleApplying || promoteBusy || bundleText.trim() === ""
+              }
               onClick={() => void runBundleImport(true)}
             >
               {message(ADMIN_MSG.SSO_BUNDLE_PREVIEW)}
@@ -1722,7 +1937,7 @@ export const SsoIdpSection: React.FC = () => {
                 <button
                   type="button"
                   data-testid="sso-idp-bundle-apply"
-                  disabled={bundleBusy || bundleApplying}
+                  disabled={bundleBusy || bundleApplying || promoteBusy}
                   onClick={() => void runBundleImport(false)}
                 >
                   {message(ADMIN_MSG.SSO_BUNDLE_APPLY)}
@@ -1799,7 +2014,10 @@ export const SsoIdpSection: React.FC = () => {
                   <button
                     type="button"
                     data-testid={`sso-idp-edit-${config.id}`}
-                    disabled={discoveryBusy && discoveryProviderId === config.id}
+                    disabled={
+                      (discoveryBusy && discoveryProviderId === config.id) ||
+                      promotingId === config.id
+                    }
                     onClick={() => openEdit(config)}
                   >
                     {message(ADMIN_MSG.SSO_EDIT)}
@@ -2156,7 +2374,14 @@ export const SsoIdpSection: React.FC = () => {
                   <button
                     type="button"
                     data-testid="sso-idp-discovery-refresh"
-                    disabled={discoveryBusy || saving || !cleanOptional(form.issuer)}
+                    disabled={
+                      discoveryBusy ||
+                      saving ||
+                      promoteBusy ||
+                      (stepUpAction?.kind === "promote" &&
+                        stepUpAction.id === editingId) ||
+                      !cleanOptional(form.issuer)
+                    }
                     onClick={() => void onRefreshDiscovery()}
                   >
                     {discoveryBusy
@@ -2370,6 +2595,30 @@ export const SsoIdpSection: React.FC = () => {
                     />{" "}
                     {message(ADMIN_MSG.SSO_FORM_SECONDARY_SIGNING_CLEAR)}
                   </label>
+                )}
+              {/* Promote the staged secondary signing pair to primary (#9799): acts on the
+                  saved provider's staged pair; hidden while the pending clear tick is set. */}
+              {editingId != null &&
+                form.type === "OIDC" &&
+                form.secondarySigningPrivateKeyConfigured &&
+                !form.clearSecondarySigningKeypair && (
+                  <button
+                    type="button"
+                    data-testid="sso-idp-promote-signing"
+                    disabled={
+                      promoteBusy ||
+                      saving ||
+                      metadataBusy ||
+                      bundleApplying ||
+                      stepUpAction != null ||
+                      (discoveryBusy && discoveryProviderId === editingId)
+                    }
+                    onClick={() =>
+                      setPromoteTarget({ id: editingId, keypair: "signing" })
+                    }
+                  >
+                    {message(ADMIN_MSG.SSO_PROMOTE_TO_PRIMARY)}
+                  </button>
                 )}
               {/* SP publication artifacts (#9512): rendered independently of the selected auth
                   method (like the clear control above) whenever editing an OIDC provider with a
@@ -2826,6 +3075,27 @@ export const SsoIdpSection: React.FC = () => {
                   {message(ADMIN_MSG.SSO_FORM_SECONDARY_SIGNING_CLEAR)}
                 </label>
               )}
+              {editingId != null &&
+                form.secondarySigningPrivateKeyConfigured &&
+                !form.clearSecondarySigningKeypair && (
+                  <button
+                    type="button"
+                    data-testid="sso-idp-promote-signing"
+                    disabled={
+                      promoteBusy ||
+                      saving ||
+                      metadataBusy ||
+                      bundleApplying ||
+                      stepUpAction != null ||
+                      (discoveryBusy && discoveryProviderId === editingId)
+                    }
+                    onClick={() =>
+                      setPromoteTarget({ id: editingId, keypair: "signing" })
+                    }
+                  >
+                    {message(ADMIN_MSG.SSO_PROMOTE_TO_PRIMARY)}
+                  </button>
+                )}
               <label htmlFor="sso-idp-secondary-encryption-cert">
                 {message(ADMIN_MSG.SSO_FORM_SECONDARY_ENCRYPTION_CERT)}
               </label>
@@ -2871,6 +3141,27 @@ export const SsoIdpSection: React.FC = () => {
                   {message(ADMIN_MSG.SSO_FORM_SECONDARY_ENCRYPTION_CLEAR)}
                 </label>
               )}
+              {editingId != null &&
+                form.secondaryEncryptionPrivateKeyConfigured &&
+                !form.clearSecondaryEncryptionKeypair && (
+                  <button
+                    type="button"
+                    data-testid="sso-idp-promote-encryption"
+                    disabled={
+                      promoteBusy ||
+                      saving ||
+                      metadataBusy ||
+                      bundleApplying ||
+                      stepUpAction != null ||
+                      (discoveryBusy && discoveryProviderId === editingId)
+                    }
+                    onClick={() =>
+                      setPromoteTarget({ id: editingId, keypair: "encryption" })
+                    }
+                  >
+                    {message(ADMIN_MSG.SSO_PROMOTE_TO_PRIMARY)}
+                  </button>
+                )}
               <span>{message(ADMIN_MSG.SSO_FORM_IDP_CERTS_ADD)}</span>
               {(form.idpCertificates ?? []).map((entry, index) => (
                 <div key={index} data-testid={`sso-idp-cert-${index}`}>
@@ -2946,7 +3237,9 @@ export const SsoIdpSection: React.FC = () => {
                   <button
                     type="button"
                     data-testid="sso-idp-metadata-import-btn"
-                    disabled={metadataBusy || !metadataXmlText.trim()}
+                    disabled={
+                      metadataBusy || promoteBusy || stepUpAction != null || !metadataXmlText.trim()
+                    }
                     onClick={() => void onImportMetadata()}
                   >
                     {message(ADMIN_MSG.SSO_METADATA_IMPORT_BUTTON)}
@@ -2965,6 +3258,8 @@ export const SsoIdpSection: React.FC = () => {
                     data-testid="sso-idp-metadata-refresh-btn"
                     disabled={
                       metadataBusy ||
+                      promoteBusy ||
+                      stepUpAction != null ||
                       !(metadataUrlText.trim() || form.metadataUrl?.trim())
                     }
                     onClick={() => void onRefreshMetadata()}
@@ -3161,7 +3456,7 @@ export const SsoIdpSection: React.FC = () => {
           <button
             type="submit"
             data-testid="sso-idp-save"
-            disabled={saving || discoveryBusy}
+            disabled={saving || discoveryBusy || promoteBusy}
           >
             {message(ADMIN_MSG.SAVE)}
           </button>{" "}
@@ -3172,6 +3467,7 @@ export const SsoIdpSection: React.FC = () => {
               // Cancelling invalidates any in-flight metadata completion so it
               // cannot reopen this editor when it resolves (#9219 Erlang BLOCK).
               editorSeq.current += 1;
+              formOpenRef.current = false;
               setFormOpen(false);
               setFormErrors([]);
               resetClaimPreview();
