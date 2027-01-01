@@ -750,6 +750,225 @@ class SsoIdpConfigAdaptorTest {
     assertEquals(403, pemEx.getResponse().getStatus());
   }
 
+  // ------------------------------------------------ SP keypair promotion (#9799)
+
+  @Test
+  void promoteSigningKeypairSwapsOidcSecondaryIntoPrimaryAndClearsSecondary() throws Exception {
+    var primary = SsoSamlTestSupport.newKeyMaterial();
+    var secondary = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig create = oidcBody();
+    create.setClientSecret(null);
+    create.setTokenEndpointAuthMethod(SsoIdpConfig.TOKEN_AUTH_METHOD_PRIVATE_KEY_JWT);
+    create.setSigningCertificate(primary.certificatePem());
+    create.setSigningPrivateKey(primary.privateKeyPkcs8Pem());
+    create.setSecondarySigningCertificate(secondary.certificatePem());
+    create.setSecondarySigningPrivateKey(secondary.privateKeyPkcs8Pem());
+    adaptor.saveConfig("okta", create);
+    String beforeFile = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertTrue(beforeFile.contains(FAKE_CIPHER.encrypt(secondary.privateKeyPkcs8Pem())));
+    assertFalse(beforeFile.contains(secondary.privateKeyPkcs8Pem()));
+
+    SsoIdpConfig promoted = adaptor.promoteSigningKeypair("okta");
+
+    // Returned DTO: promoted certificate in primary, secondary cleared, private keys write-only.
+    assertEquals(secondary.certificatePem(), promoted.getSigningCertificate());
+    assertEquals(Boolean.TRUE, promoted.getSigningPrivateKeyConfigured());
+    assertNull(promoted.getSigningPrivateKey(), "read DTO must never carry the private key");
+    assertNull(promoted.getSecondarySigningCertificate());
+    assertEquals(Boolean.FALSE, promoted.getSecondarySigningPrivateKeyConfigured());
+    assertNull(promoted.getSecondarySigningPrivateKey());
+
+    // Stored ciphertext moved verbatim into the primary slot; secondary slot is gone.
+    var secrets = adaptor.decryptSecrets("okta").orElseThrow();
+    assertEquals(secondary.privateKeyPkcs8Pem(), secrets.signingPrivateKey());
+    assertNull(secrets.secondarySigningPrivateKey());
+    String afterFile = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertFalse(afterFile.contains(secondary.privateKeyPkcs8Pem()), "promoted key leaked to disk");
+    // The ciphertext moved to the single primary slot (still stored once, encrypted).
+    assertEquals(1, countOccurrences(afterFile, FAKE_CIPHER.encrypt(secondary.privateKeyPkcs8Pem())));
+
+    // The promoted key is now the single published SP key; the secondary download is gone.
+    String jwks = adaptor.getSpJwks("okta");
+    assertEquals(1, jwks.split("\"kid\"", -1).length - 1, "one published kid expected: " + jwks);
+    assertEquals(
+        SsoSpJwksPublisher.buildCertificatePem(secondary.certificatePem()),
+        adaptor.getSpSigningCertificatePem("okta"));
+    IllegalArgumentException noSecondary =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.getSpSigningCertificatePem("okta", true));
+    assertTrue(noSecondary.getMessage().contains("secondary"), noSecondary.getMessage());
+    assertTrue(adaptor.testConfig("okta").getValid());
+
+    // Promoting again with no staged pair is a 409 that leaves the promoted state untouched.
+    WebApplicationException again =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.promoteSigningKeypair("okta"));
+    assertEquals(409, again.getResponse().getStatus());
+    assertEquals(secondary.privateKeyPkcs8Pem(), adaptor.decryptSecrets("okta").orElseThrow().signingPrivateKey());
+  }
+
+  @Test
+  void promoteSigningKeypairForSamlKeepsEncryptionAndStagedEncryptionPairs() throws Exception {
+    var primary = SsoSamlTestSupport.newKeyMaterial();
+    var secondary = SsoSamlTestSupport.newKeyMaterial();
+    SsoIdpConfig create = samlBody();
+    create.setSigningCertificate(primary.certificatePem());
+    create.setSigningPrivateKey(primary.privateKeyPkcs8Pem());
+    create.setSecondarySigningCertificate(secondary.certificatePem());
+    create.setSecondarySigningPrivateKey(secondary.privateKeyPkcs8Pem());
+    create.setEncryptionCertificate("MIICertEncPrimary");
+    create.setEncryptionPrivateKey("encryption-key-primary");
+    create.setSecondaryEncryptionCertificate("MIICertEncSecondary");
+    create.setSecondaryEncryptionPrivateKey("encryption-key-secondary");
+    adaptor.saveConfig("adfs", create);
+
+    SsoIdpConfig promoted = adaptor.promoteSigningKeypair("adfs");
+
+    assertEquals(secondary.certificatePem(), promoted.getSigningCertificate());
+    assertNull(promoted.getSecondarySigningCertificate());
+    assertEquals("MIICertEncPrimary", promoted.getEncryptionCertificate());
+    assertEquals("MIICertEncSecondary", promoted.getSecondaryEncryptionCertificate());
+    assertEquals(Boolean.TRUE, promoted.getSecondaryEncryptionPrivateKeyConfigured());
+    var secrets = adaptor.decryptSecrets("adfs").orElseThrow();
+    assertEquals(secondary.privateKeyPkcs8Pem(), secrets.signingPrivateKey());
+    assertNull(secrets.secondarySigningPrivateKey());
+    assertEquals("encryption-key-primary", secrets.encryptionPrivateKey());
+    assertEquals("encryption-key-secondary", secrets.secondaryEncryptionPrivateKey());
+    assertTrue(adaptor.testConfig("adfs").getValid());
+  }
+
+  @Test
+  void promoteEncryptionKeypairSwapsSamlSecondaryAndRejectsOidc() throws Exception {
+    SsoIdpConfig saml = samlBody();
+    saml.setSigningCertificate("MIICertSignPrimary");
+    saml.setSigningPrivateKey("signing-key-primary");
+    saml.setSecondarySigningCertificate("MIICertSignSecondary");
+    saml.setSecondarySigningPrivateKey("signing-key-secondary");
+    saml.setEncryptionCertificate("MIICertEncPrimary");
+    saml.setEncryptionPrivateKey("encryption-key-primary");
+    saml.setSecondaryEncryptionCertificate("MIICertEncSecondary");
+    saml.setSecondaryEncryptionPrivateKey("encryption-key-secondary");
+    adaptor.saveConfig("adfs", saml);
+
+    SsoIdpConfig promoted = adaptor.promoteEncryptionKeypair("adfs");
+
+    assertEquals("MIICertEncSecondary", promoted.getEncryptionCertificate());
+    assertEquals(Boolean.TRUE, promoted.getEncryptionPrivateKeyConfigured());
+    assertNull(promoted.getEncryptionPrivateKey());
+    assertNull(promoted.getSecondaryEncryptionCertificate());
+    assertEquals(Boolean.FALSE, promoted.getSecondaryEncryptionPrivateKeyConfigured());
+    // The signing pair (primary and staged) is untouched.
+    assertEquals("MIICertSignPrimary", promoted.getSigningCertificate());
+    assertEquals("MIICertSignSecondary", promoted.getSecondarySigningCertificate());
+    var secrets = adaptor.decryptSecrets("adfs").orElseThrow();
+    assertEquals("encryption-key-secondary", secrets.encryptionPrivateKey());
+    assertNull(secrets.secondaryEncryptionPrivateKey());
+    assertEquals("signing-key-primary", secrets.signingPrivateKey());
+    assertEquals("signing-key-secondary", secrets.secondarySigningPrivateKey());
+    assertTrue(adaptor.testConfig("adfs").getValid());
+
+    // Second promote with no staged encryption pair is a 409 and keeps the promoted state.
+    WebApplicationException again =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.promoteEncryptionKeypair("adfs"));
+    assertEquals(409, again.getResponse().getStatus());
+    assertEquals("encryption-key-secondary", adaptor.decryptSecrets("adfs").orElseThrow().encryptionPrivateKey());
+
+    // OIDC has no SP encryption keypair: clean 400, and its staged signing pair is untouched.
+    SsoIdpConfig oidc = oidcBody();
+    oidc.setSigningCertificate("MIICertSignPrimary");
+    oidc.setSigningPrivateKey("signing-key-primary");
+    oidc.setSecondarySigningCertificate("MIICertSignSecondary");
+    oidc.setSecondarySigningPrivateKey("signing-key-secondary");
+    adaptor.saveConfig("okta", oidc);
+    IllegalArgumentException nonSaml =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.promoteEncryptionKeypair("okta"));
+    assertTrue(nonSaml.getMessage().contains("SAML"), nonSaml.getMessage());
+    assertEquals(
+        "signing-key-secondary", adaptor.decryptSecrets("okta").orElseThrow().secondarySigningPrivateKey());
+  }
+
+  @Test
+  void promoteKeypairWithoutStagedSecondaryIs409AndLeavesRegistryUnchanged() throws Exception {
+    adaptor.saveConfig("adfs", samlBody());
+    String before = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+
+    WebApplicationException signing =
+        assertThrows(WebApplicationException.class, () -> adaptor.promoteSigningKeypair("adfs"));
+    WebApplicationException encryption =
+        assertThrows(WebApplicationException.class, () -> adaptor.promoteEncryptionKeypair("adfs"));
+    assertEquals(409, signing.getResponse().getStatus());
+    assertEquals(409, encryption.getResponse().getStatus());
+    assertTrue(signing.getMessage().contains("No staged secondary SP signing keypair"));
+    assertTrue(encryption.getMessage().contains("No staged secondary SP encryption keypair"));
+    assertEquals(before, Files.readString(registryFile.get(), StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void promoteKeypairRequiresAdminStepUpValidIdAndExistingProvider() throws Exception {
+    SsoIdpConfig create = oidcBody();
+    create.setSecondarySigningCertificate("MIICertNext");
+    create.setSecondarySigningPrivateKey("secondary-key-next");
+    adaptor.saveConfig("okta", create);
+
+    SsoIdpConfigAdaptor nonAdmin =
+        new SsoIdpConfigAdaptor(registryFile::get, () -> false, FAKE_CIPHER);
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> nonAdmin.promoteSigningKeypair("okta"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> nonAdmin.promoteEncryptionKeypair("okta"))
+            .getResponse()
+            .getStatus());
+
+    IPSMfaService mfaService = Mockito.mock(IPSMfaService.class);
+    MockHttpSession session = new MockHttpSession();
+    SsoIdpConfigAdaptor gated = stepUpAdaptor(mfaService, session);
+    Mockito.doThrow(new PSStepUpRequiredException("Step-up required"))
+        .when(mfaService)
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(session));
+    assertThrows(PSStepUpRequiredException.class, () -> gated.promoteSigningKeypair("okta"));
+    assertThrows(PSStepUpRequiredException.class, () -> gated.promoteEncryptionKeypair("okta"));
+    Mockito.verify(mfaService, Mockito.times(2))
+        .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(session));
+    // Denied step-up leaves the stored pair untouched (nothing promoted, nothing cleared).
+    assertEquals(
+        "secondary-key-next", adaptor.decryptSecrets("okta").orElseThrow().secondarySigningPrivateKey());
+    assertNull(adaptor.decryptSecrets("okta").orElseThrow().signingPrivateKey());
+
+    IllegalArgumentException invalidId =
+        assertThrows(
+            IllegalArgumentException.class, () -> adaptor.promoteSigningKeypair("../evil"));
+    assertTrue(invalidId.getMessage().contains("Invalid identity provider id"));
+    assertEquals(
+        404,
+        assertThrows(WebApplicationException.class, () -> adaptor.promoteSigningKeypair("missing"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class, () -> adaptor.promoteEncryptionKeypair("missing"))
+            .getResponse()
+            .getStatus());
+  }
+
+  private static int countOccurrences(String haystack, String needle) {
+    int count = 0;
+    int idx = haystack.indexOf(needle);
+    while (idx >= 0) {
+      count++;
+      idx = haystack.indexOf(needle, idx + needle.length());
+    }
+    return count;
+  }
+
   // ------------------------------------------------ SAML protocol options & staged pairs (#9317)
 
   @Test

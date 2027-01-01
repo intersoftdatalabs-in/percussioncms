@@ -837,6 +837,93 @@ public class SsoIdpConfigsResourceTest {
   }
 
   @Test
+  public void promoteSigningKeypairDelegatesAndMissingIs404() {
+    SsoIdpConfig promoted = config("okta");
+    promoted.setSigningCertificate("MIICertPrimaryNew");
+    promoted.setSigningPrivateKeyConfigured(true);
+    promoted.setSecondarySigningPrivateKeyConfigured(false);
+    when(adaptor.promoteSigningKeypair(eq("okta"))).thenReturn(promoted);
+    when(adaptor.promoteSigningKeypair(eq("missing"))).thenReturn(null);
+
+    SsoIdpConfig out = resource.promoteSigningKeypair("okta");
+
+    assertEquals("okta", out.getId());
+    assertEquals("MIICertPrimaryNew", out.getSigningCertificate());
+    assertEquals(Boolean.FALSE, out.getSecondarySigningPrivateKeyConfigured());
+    verify(adaptor).promoteSigningKeypair(eq("okta"));
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.promoteSigningKeypair("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void promoteEncryptionKeypairDelegatesAndMissingIs404() {
+    SsoIdpConfig promoted = config("adfs");
+    promoted.setType(SsoProviderType.SAML);
+    promoted.setEncryptionCertificate("MIICertEncPrimaryNew");
+    when(adaptor.promoteEncryptionKeypair(eq("adfs"))).thenReturn(promoted);
+    when(adaptor.promoteEncryptionKeypair(eq("missing"))).thenReturn(null);
+
+    SsoIdpConfig out = resource.promoteEncryptionKeypair("adfs");
+
+    assertEquals("adfs", out.getId());
+    assertEquals("MIICertEncPrimaryNew", out.getEncryptionCertificate());
+    verify(adaptor).promoteEncryptionKeypair(eq("adfs"));
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.promoteEncryptionKeypair("missing"));
+    assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void promoteKeypairStepUpRequiredIs428() {
+    when(adaptor.promoteSigningKeypair(eq("okta")))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+    when(adaptor.promoteEncryptionKeypair(eq("adfs")))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+
+    WebApplicationException signing =
+        assertThrows(WebApplicationException.class, () -> resource.promoteSigningKeypair("okta"));
+    assertEquals(428, signing.getResponse().getStatus());
+    WebApplicationException encryption =
+        assertThrows(WebApplicationException.class, () -> resource.promoteEncryptionKeypair("adfs"));
+    assertEquals(428, encryption.getResponse().getStatus());
+  }
+
+  @Test
+  public void promoteKeypairConflictValidationAndForbiddenPreserved() {
+    when(adaptor.promoteSigningKeypair(eq("okta")))
+        .thenThrow(
+            new WebApplicationException(
+                "No staged secondary SP signing keypair to promote", 409));
+    when(adaptor.promoteEncryptionKeypair(eq("okta")))
+        .thenThrow(
+            new IllegalArgumentException(
+                "SP encryption keypair promotion is only available for SAML providers"));
+    when(adaptor.promoteEncryptionKeypair(eq("adfs")))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    when(adaptor.promoteSigningKeypair(eq("../evil")))
+        .thenThrow(new IllegalArgumentException("Invalid identity provider id"));
+
+    WebApplicationException conflict =
+        assertThrows(WebApplicationException.class, () -> resource.promoteSigningKeypair("okta"));
+    assertEquals(409, conflict.getResponse().getStatus());
+    WebApplicationException nonSaml =
+        assertThrows(
+            WebApplicationException.class, () -> resource.promoteEncryptionKeypair("okta"));
+    assertEquals(400, nonSaml.getResponse().getStatus());
+    WebApplicationException forbidden =
+        assertThrows(
+            WebApplicationException.class, () -> resource.promoteEncryptionKeypair("adfs"));
+    assertEquals(403, forbidden.getResponse().getStatus());
+    WebApplicationException invalidId =
+        assertThrows(WebApplicationException.class, () -> resource.promoteSigningKeypair("../evil"));
+    assertEquals(400, invalidId.getResponse().getStatus());
+  }
+
+  @Test
   public void exportBundleRedactsSecretsAndSetsDownloadHeaders() throws Exception {
     SsoIdpConfig cfg = config("okta");
     cfg.setClientSecret("must-never-export-this-secret");

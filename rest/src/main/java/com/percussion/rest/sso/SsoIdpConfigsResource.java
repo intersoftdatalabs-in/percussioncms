@@ -394,6 +394,91 @@ public class SsoIdpConfigsResource {
   }
 
   @POST
+  @Path("/{id}/signing-keypair/promote")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Promote the staged secondary SP signing keypair to primary (#9799)",
+      description =
+          "Admin. Atomically swaps the provider's staged secondary SP signing certificate and"
+              + " encrypted private key into the primary signing slot and clears the secondary"
+              + " pair, completing a SAML request-signing or OIDC private_key_jwt rollover"
+              + " without re-uploading the write-only private key. No request body is required;"
+              + " the response is the updated configuration with secrets redacted. A provider"
+              + " with no staged secondary signing keypair is a clean 409 that leaves the stored"
+              + " configuration unchanged. Requires recent Admin MFA step-up when enrolled"
+              + " (HTTP 428), and writes an SSO-2013 audit event.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Updated configuration (secrets redacted)",
+            content = @Content(schema = @Schema(implementation = SsoIdpConfig.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid provider id"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "No staged secondary SP signing keypair to promote"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoIdpConfig promoteSigningKeypair(@PathParam("id") String id) {
+    try {
+      SsoIdpConfig updated = requireAdaptor().promoteSigningKeypair(id);
+      if (updated == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return updated;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @POST
+  @Path("/{id}/encryption-keypair/promote")
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Promote the staged secondary SP encryption keypair to primary (#9799)",
+      description =
+          "Admin. Atomically swaps a SAML provider's staged secondary SP encryption certificate"
+              + " and encrypted private key into the primary encryption slot and clears the"
+              + " secondary pair, completing an assertion-encryption rollover without"
+              + " re-uploading the write-only private key. No request body is required; the"
+              + " response is the updated configuration with secrets redacted. OIDC providers"
+              + " have no SP encryption keypair (400), and a provider with no staged secondary"
+              + " encryption keypair is a clean 409 that leaves the stored configuration"
+              + " unchanged. Requires recent Admin MFA step-up when enrolled (HTTP 428), and"
+              + " writes an SSO-2013 audit event.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Updated configuration (secrets redacted)",
+            content = @Content(schema = @Schema(implementation = SsoIdpConfig.class))),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Invalid provider id or non-SAML provider"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Provider not configured"),
+        @ApiResponse(
+            responseCode = "409",
+            description = "No staged secondary SP encryption keypair to promote"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Error")
+      })
+  public SsoIdpConfig promoteEncryptionKeypair(@PathParam("id") String id) {
+    try {
+      SsoIdpConfig updated = requireAdaptor().promoteEncryptionKeypair(id);
+      if (updated == null) {
+        throw new WebApplicationException("Identity provider not found", 404);
+      }
+      return updated;
+    } catch (RuntimeException e) {
+      throw mapWriteFailure(e);
+    }
+  }
+
+  @POST
   @Path("/{id}/discovery/refresh")
   @Produces({MediaType.APPLICATION_JSON})
   @Operation(

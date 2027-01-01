@@ -35,6 +35,8 @@ vi.mock("../../../main/ts/api/sso/ssoIdpApi", async () => {
     refreshSsoOidcDiscovery: vi.fn(),
     saveSsoIdpConfig: vi.fn(),
     previewSsoClaimMapping: vi.fn(),
+    promoteSsoIdpSigningKeypair: vi.fn(),
+    promoteSsoIdpEncryptionKeypair: vi.fn(),
     deleteSsoIdpConfig: vi.fn(),
     testSsoIdpConfig: vi.fn(),
     testSsoIdpConfigLive: vi.fn(),
@@ -118,6 +120,23 @@ describe("SsoIdpSection", () => {
       clientSecretConfigured: true,
     }));
     vi.mocked(api.deleteSsoIdpConfig).mockResolvedValue(undefined);
+    vi.mocked(api.promoteSsoIdpSigningKeypair).mockImplementation(async (id) => ({
+      ...sampleConfig(),
+      id,
+      signingCertificate: "MIICertPromoted",
+      signingPrivateKeyConfigured: true,
+      secondarySigningCertificate: undefined,
+      secondarySigningPrivateKeyConfigured: false,
+    }));
+    vi.mocked(api.promoteSsoIdpEncryptionKeypair).mockImplementation(async (id) => ({
+      ...sampleConfig(),
+      id,
+      type: "SAML",
+      encryptionCertificate: "MIICertEncPromoted",
+      encryptionPrivateKeyConfigured: true,
+      secondaryEncryptionCertificate: undefined,
+      secondaryEncryptionPrivateKeyConfigured: false,
+    }));
     vi.mocked(api.previewSsoClaimMapping).mockResolvedValue({
       id: "okta",
       type: "OIDC",
@@ -3545,6 +3564,590 @@ describe("SsoIdpSection", () => {
 
     expect(await screen.findByTestId("sso-idp-stepup-passkey")).toBeDefined();
     expect(mfaApi.getMyMfaStatus).toHaveBeenCalled();
+  });
+
+  it("promotes a staged OIDC signing pair after an in-app confirmation (#9799)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "private_key_jwt",
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+        secondarySigningCertificate: "MIICertSpNext",
+        secondarySigningPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    fireEvent.click(screen.getByTestId("sso-idp-promote-signing"));
+    expect(await screen.findByTestId("sso-idp-promote-dialog")).toBeDefined();
+    expect(screen.getByTestId("sso-idp-promote-dialog-body").textContent).toContain("signing");
+
+    // Cancel closes the dialog without calling the API.
+    fireEvent.click(screen.getByTestId("sso-idp-promote-cancel"));
+    expect(screen.queryByTestId("sso-idp-promote-dialog")).toBeNull();
+    expect(api.promoteSsoIdpSigningKeypair).not.toHaveBeenCalled();
+
+    // Confirm calls the signing promotion, toasts, reloads, and reopens the updated editor.
+    fireEvent.click(screen.getByTestId("sso-idp-promote-signing"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-confirm"));
+
+    await waitFor(() => expect(api.promoteSsoIdpSigningKeypair).toHaveBeenCalledWith("okta"));
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-notice").textContent).toContain("promoted"),
+    );
+    await waitFor(() => expect(api.fetchSsoIdpConfigs).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("sso-idp-promote-dialog")).toBeNull();
+    expect(api.promoteSsoIdpEncryptionKeypair).not.toHaveBeenCalled();
+  });
+
+  it("hides the promote button without a staged secondary pair or while clearing (#9799)", async () => {
+    // No staged pair on the default fixture: nothing to promote.
+    const first = render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    expect(screen.queryByTestId("sso-idp-promote-signing")).toBeNull();
+    expect(screen.queryByTestId("sso-idp-promote-encryption")).toBeNull();
+    fireEvent.click(screen.getByTestId("sso-idp-cancel"));
+    first.unmount();
+
+    // A stored staged pair shows the promote button; ticking its clear box hides it.
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "private_key_jwt",
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+        secondarySigningCertificate: "MIICertSpNext",
+        secondarySigningPrivateKeyConfigured: true,
+      },
+    ]);
+    const second = render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    expect(screen.getByTestId("sso-idp-promote-signing")).toBeDefined();
+    fireEvent.click(screen.getByTestId("sso-idp-secondary-signing-clear"));
+    expect(screen.queryByTestId("sso-idp-promote-signing")).toBeNull();
+    second.unmount();
+  });
+
+  it("promotes a staged SAML encryption pair after confirmation and shows errors (#9799)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        id: "adfs",
+        type: "SAML",
+        entityId: "https://idp.example.com/saml",
+        ssoServiceUrl: "https://idp.example.com/saml/sso",
+        idpCertificate: "MIICertIdp",
+        encryptionCertificate: "MIICertEnc",
+        encryptionPrivateKeyConfigured: true,
+        secondaryEncryptionCertificate: "MIICertEncNext",
+        secondaryEncryptionPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    // A 409 conflict surfaces the server message and leaves the staged pair in place.
+    vi.mocked(api.promoteSsoIdpEncryptionKeypair).mockRejectedValueOnce({
+      status: 409,
+      body: { message: "No staged secondary SP encryption keypair to promote" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-promote-encryption"));
+    expect((await screen.findByTestId("sso-idp-promote-dialog-body")).textContent).toContain(
+      "encryption",
+    );
+    fireEvent.click(screen.getByTestId("sso-idp-promote-confirm"));
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-error").textContent).toContain("No staged secondary"),
+    );
+
+    // Retrying confirms the promotion against the real mock implementation.
+    fireEvent.click(screen.getByTestId("sso-idp-promote-encryption"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-confirm"));
+
+    await waitFor(() =>
+      expect(api.promoteSsoIdpEncryptionKeypair).toHaveBeenCalledTimes(2),
+    );
+    expect(api.promoteSsoIdpEncryptionKeypair).toHaveBeenLastCalledWith("adfs");
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-notice").textContent).toContain("promoted"),
+    );
+  });
+
+  it("prompts for step-up on HTTP 428 and retries keypair promotion (#9799)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "private_key_jwt",
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+        secondarySigningCertificate: "MIICertSpNext",
+        secondarySigningPrivateKeyConfigured: true,
+      },
+    ]);
+    vi.mocked(api.promoteSsoIdpSigningKeypair)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue({
+        ...sampleConfig(),
+        signingCertificate: "MIICertSpNext",
+        signingPrivateKeyConfigured: true,
+        secondarySigningPrivateKeyConfigured: false,
+      });
+    mockStepUpVerified();
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+
+    fireEvent.click(screen.getByTestId("sso-idp-promote-signing"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-confirm"));
+
+    // The paused promotion prompts inline instead of surfacing a generic error.
+    await submitStepUpCode("sso-idp-stepup");
+
+    await waitFor(() => expect(api.promoteSsoIdpSigningKeypair).toHaveBeenCalledTimes(2));
+    expect(api.promoteSsoIdpSigningKeypair).toHaveBeenLastCalledWith("okta");
+    expect(mfaApi.verifyMfaStepUp).toHaveBeenCalledWith("123456", false);
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-notice").textContent).toContain("promoted"),
+    );
+    // After the promoted config reloads, the staged pair is gone so the button disappears.
+    await waitFor(() => expect(screen.queryByTestId("sso-idp-promote-signing")).toBeNull());
+  });
+
+  it("does not reopen a cancelled editor when promotion resolves late (#9799 Codex P2)", async () => {
+    const staged: SsoIdpConfig = {
+      ...sampleConfig(),
+      tokenEndpointAuthMethod: "private_key_jwt",
+      signingCertificate: "MIICertSp",
+      signingPrivateKeyConfigured: true,
+      secondarySigningCertificate: "MIICertSpNext",
+      secondarySigningPrivateKeyConfigured: true,
+    };
+    const promoted: SsoIdpConfig = {
+      ...sampleConfig(),
+      tokenEndpointAuthMethod: "private_key_jwt",
+      signingCertificate: "MIICertSpNext",
+      signingPrivateKeyConfigured: true,
+      secondarySigningPrivateKeyConfigured: false,
+    };
+    vi.mocked(api.fetchSsoIdpConfigs)
+      .mockResolvedValueOnce([staged])
+      .mockResolvedValue([promoted]);
+    let resolvePromote: ((value: SsoIdpConfig) => void) | undefined;
+    vi.mocked(api.promoteSsoIdpSigningKeypair).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePromote = resolve;
+        }),
+    );
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-signing"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-confirm"));
+    await waitFor(() => expect(api.promoteSsoIdpSigningKeypair).toHaveBeenCalled());
+
+    // Save is serialized behind the pending promotion and does nothing while it runs.
+    expect((screen.getByTestId("sso-idp-save") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    expect(api.saveSsoIdpConfig).not.toHaveBeenCalled();
+
+    // Cancel the editor while the promotion is still in flight; the promoting provider's
+    // Edit action is disabled so the stale pre-promotion pair cannot be reopened (#9799 Codex
+    // P2 round 2).
+    fireEvent.click(screen.getByTestId("sso-idp-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("sso-idp-form")).toBeNull());
+    expect((screen.getByTestId("sso-idp-edit-okta") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("sso-idp-edit-okta"));
+    expect(screen.queryByTestId("sso-idp-form")).toBeNull();
+
+    await act(async () => {
+      resolvePromote?.(promoted);
+    });
+
+    // The superseded completion still reports the promotion but must not reopen the editor.
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-notice").textContent).toContain("promoted"),
+    );
+    expect(screen.queryByTestId("sso-idp-form")).toBeNull();
+    // Edit re-enables with the refreshed provider list: reopening loads the promoted pair.
+    await waitFor(() =>
+      expect((screen.getByTestId("sso-idp-edit-okta") as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(screen.getByTestId("sso-idp-edit-okta"));
+    expect(
+      (screen.getByTestId("sso-idp-signing-cert") as HTMLTextAreaElement).value,
+    ).toBe("MIICertSpNext");
+    expect(screen.queryByTestId("sso-idp-promote-signing")).toBeNull();
+  });
+
+  it("disables promotion while a configuration save is in flight (#9799 Codex P2)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "private_key_jwt",
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+        secondarySigningCertificate: "MIICertSpNext",
+        secondarySigningPrivateKeyConfigured: true,
+      },
+    ]);
+    let resolveSave: ((value: SsoIdpConfig) => void) | undefined;
+    vi.mocked(api.saveSsoIdpConfig).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    expect((screen.getByTestId("sso-idp-promote-signing") as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+
+    fireEvent.click(screen.getByTestId("sso-idp-save"));
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("sso-idp-promote-signing") as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByTestId("sso-idp-promote-signing"));
+    expect(screen.queryByTestId("sso-idp-promote-dialog")).toBeNull();
+
+    await act(async () => {
+      resolveSave?.({
+        ...sampleConfig(),
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+      });
+    });
+  });
+
+  it("disables promotion while a discovery refresh of the same provider is in flight (#9799 Codex P2)", async () => {
+    const staged: SsoIdpConfig = {
+      ...sampleConfig(),
+      tokenEndpointAuthMethod: "private_key_jwt",
+      authorizationEndpoint: "https://idp.example.com/authorize",
+      signingCertificate: "MIICertSp",
+      signingPrivateKeyConfigured: true,
+      secondarySigningCertificate: "MIICertSpNext",
+      secondarySigningPrivateKeyConfigured: true,
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([staged]);
+    let resolveDiscovery: ((value: unknown) => void) | undefined;
+    vi.mocked(api.refreshSsoOidcDiscovery).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDiscovery = resolve;
+        }) as never,
+    );
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-discovery-refresh"));
+
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("sso-idp-promote-signing") as HTMLButtonElement).disabled,
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByTestId("sso-idp-promote-signing"));
+    expect(screen.queryByTestId("sso-idp-promote-dialog")).toBeNull();
+
+    await act(async () => {
+      resolveDiscovery?.({
+        id: "okta",
+        type: "OIDC",
+        issuer: "https://idp.example.com",
+        changed: false,
+        changes: [],
+        config: staged,
+      });
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("sso-idp-promote-signing") as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+  });
+
+  it("keeps the promoted provider cached when the post-promotion list refresh fails (#9799 Codex P2)", async () => {
+    const staged: SsoIdpConfig = {
+      ...sampleConfig(),
+      tokenEndpointAuthMethod: "private_key_jwt",
+      signingCertificate: "MIICertSp",
+      signingPrivateKeyConfigured: true,
+      secondarySigningCertificate: "MIICertSpNext",
+      secondarySigningPrivateKeyConfigured: true,
+    };
+    const promoted: SsoIdpConfig = {
+      ...sampleConfig(),
+      tokenEndpointAuthMethod: "private_key_jwt",
+      signingCertificate: "MIICertSpNext",
+      signingPrivateKeyConfigured: true,
+      secondarySigningPrivateKeyConfigured: false,
+    };
+    vi.mocked(api.fetchSsoIdpConfigs)
+      .mockResolvedValueOnce([staged])
+      .mockRejectedValue(new Error("list reload failed"));
+    vi.mocked(api.promoteSsoIdpSigningKeypair).mockResolvedValue(promoted);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-signing"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-confirm"));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-notice").textContent).toContain("promoted"),
+    );
+    // Close and reopen the provider after the failed reload: the merged promotion response
+    // keeps the new primary certificate and cleared secondary pair in the cached list.
+    fireEvent.click(screen.getByTestId("sso-idp-cancel"));
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    expect(
+      (screen.getByTestId("sso-idp-signing-cert") as HTMLTextAreaElement).value,
+    ).toBe("MIICertSpNext");
+    expect(screen.queryByTestId("sso-idp-promote-signing")).toBeNull();
+  });
+
+  it("disables keypair promotion while a SAML metadata import is in flight (#9799 Codex P2 round 4)", async () => {
+    const saml: SsoIdpConfig = {
+      ...sampleConfig(),
+      id: "adfs",
+      type: "SAML",
+      entityId: "https://idp.example.com/saml",
+      ssoServiceUrl: "https://idp.example.com/saml/sso",
+      idpCertificate: "MIICertIdp",
+      encryptionCertificate: "MIICertEnc",
+      encryptionPrivateKeyConfigured: true,
+      secondaryEncryptionCertificate: "MIICertEncNext",
+      secondaryEncryptionPrivateKeyConfigured: true,
+      metadataUrl: "https://idp.example.com/metadata.xml",
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([saml]);
+    let resolveImport: ((value: SsoIdpConfig) => void) | undefined;
+    vi.mocked(api.importSamlMetadata).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveImport = resolve;
+        }),
+    );
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-xml"), {
+      target: { value: "<md:EntityDescriptor/>" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-metadata-import-btn"));
+    await waitFor(() => expect(api.importSamlMetadata).toHaveBeenCalled());
+
+    expect(
+      (screen.getByTestId("sso-idp-promote-encryption") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("sso-idp-promote-encryption"));
+    expect(screen.queryByTestId("sso-idp-promote-dialog")).toBeNull();
+    expect(api.promoteSsoIdpEncryptionKeypair).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveImport?.(saml);
+    });
+    await waitFor(() =>
+      expect(
+        (screen.getByTestId("sso-idp-promote-encryption") as HTMLButtonElement).disabled,
+      ).toBe(false),
+    );
+  });
+
+  it("disables SAML metadata mutations while keypair promotion is in flight (#9799 Codex P2 round 4)", async () => {
+    const saml: SsoIdpConfig = {
+      ...sampleConfig(),
+      id: "adfs",
+      type: "SAML",
+      entityId: "https://idp.example.com/saml",
+      ssoServiceUrl: "https://idp.example.com/saml/sso",
+      idpCertificate: "MIICertIdp",
+      encryptionCertificate: "MIICertEnc",
+      encryptionPrivateKeyConfigured: true,
+      secondaryEncryptionCertificate: "MIICertEncNext",
+      secondaryEncryptionPrivateKeyConfigured: true,
+      metadataUrl: "https://idp.example.com/metadata.xml",
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([saml]);
+    let resolvePromote: ((value: SsoIdpConfig) => void) | undefined;
+    vi.mocked(api.promoteSsoIdpEncryptionKeypair).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePromote = resolve;
+        }),
+    );
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+    fireEvent.change(screen.getByTestId("sso-idp-metadata-xml"), {
+      target: { value: "<md:EntityDescriptor/>" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-promote-encryption"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-confirm"));
+    await waitFor(() => expect(api.promoteSsoIdpEncryptionKeypair).toHaveBeenCalled());
+
+    expect(
+      (screen.getByTestId("sso-idp-metadata-import-btn") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("sso-idp-metadata-refresh-btn") as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    await act(async () => {
+      resolvePromote?.({
+        ...saml,
+        encryptionCertificate: "MIICertEncNext",
+        secondaryEncryptionPrivateKeyConfigured: false,
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-notice").textContent).toContain("promoted"),
+    );
+  });
+
+  it("preserves unrelated unsaved edits when promotion completes (#9799 Codex P2 round 5)", async () => {
+    const staged: SsoIdpConfig = {
+      ...sampleConfig(),
+      tokenEndpointAuthMethod: "private_key_jwt",
+      signingCertificate: "MIICertSp",
+      signingPrivateKeyConfigured: true,
+      secondarySigningCertificate: "MIICertSpNext",
+      secondarySigningPrivateKeyConfigured: true,
+    };
+    const promoted: SsoIdpConfig = {
+      ...sampleConfig(),
+      tokenEndpointAuthMethod: "private_key_jwt",
+      signingCertificate: "MIICertSpNext",
+      signingPrivateKeyConfigured: true,
+      secondarySigningPrivateKeyConfigured: false,
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([staged]);
+    let resolvePromote: ((value: SsoIdpConfig) => void) | undefined;
+    vi.mocked(api.promoteSsoIdpSigningKeypair).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePromote = resolve;
+        }),
+    );
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-signing"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-confirm"));
+    await waitFor(() => expect(api.promoteSsoIdpSigningKeypair).toHaveBeenCalled());
+
+    // Unsaved edit made while the promotion is in flight.
+    fireEvent.change(screen.getByTestId("sso-idp-display-name"), {
+      target: { value: "Edited Name" },
+    });
+
+    await act(async () => {
+      resolvePromote?.(promoted);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-notice").textContent).toContain("promoted"),
+    );
+    // The promotion-owned keypair fields merge while the unrelated unsaved edit survives.
+    expect(
+      (screen.getByTestId("sso-idp-display-name") as HTMLInputElement).value,
+    ).toBe("Edited Name");
+    expect(
+      (screen.getByTestId("sso-idp-signing-cert") as HTMLTextAreaElement).value,
+    ).toBe("MIICertSpNext");
+    expect(screen.queryByTestId("sso-idp-promote-signing")).toBeNull();
+  });
+
+  it("clears stale typed keys and preserves the other role's edits on promotion (#9799 Codex P2 round 6)", async () => {
+    const saml: SsoIdpConfig = {
+      ...sampleConfig(),
+      id: "adfs",
+      type: "SAML",
+      entityId: "https://idp.example.com/saml",
+      ssoServiceUrl: "https://idp.example.com/saml/sso",
+      idpCertificate: "MIICertIdp",
+      signingCertificate: "MIICertSignOld",
+      signingPrivateKeyConfigured: true,
+      secondarySigningCertificate: "MIICertSignNext",
+      secondarySigningPrivateKeyConfigured: true,
+      encryptionCertificate: "MIICertEnc",
+      encryptionPrivateKeyConfigured: true,
+    };
+    const promoted: SsoIdpConfig = {
+      ...saml,
+      signingCertificate: "MIICertSignNext",
+      signingPrivateKeyConfigured: true,
+      secondarySigningCertificate: undefined,
+      secondarySigningPrivateKeyConfigured: false,
+    };
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([saml]);
+    let resolvePromote: ((value: SsoIdpConfig) => void) | undefined;
+    vi.mocked(api.promoteSsoIdpSigningKeypair).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePromote = resolve;
+        }),
+    );
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-adfs"));
+
+    // Unsaved edits while the promotion is in flight: a stale primary signing key entry and
+    // an unrelated encryption-certificate edit.
+    fireEvent.change(screen.getByTestId("sso-idp-signing-key"), {
+      target: { value: "stale-typed-signing-key" },
+    });
+    fireEvent.change(screen.getByTestId("sso-idp-encryption-cert"), {
+      target: { value: "MIICertEncUnsaved" },
+    });
+    fireEvent.click(screen.getByTestId("sso-idp-promote-signing"));
+    fireEvent.click(screen.getByTestId("sso-idp-promote-confirm"));
+    await waitFor(() => expect(api.promoteSsoIdpSigningKeypair).toHaveBeenCalled());
+
+    await act(async () => {
+      resolvePromote?.(promoted);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("sso-idp-notice").textContent).toContain("promoted"),
+    );
+    expect(
+      (screen.getByTestId("sso-idp-signing-cert") as HTMLTextAreaElement).value,
+    ).toBe("MIICertSignNext");
+    // The stale typed private key for the promoted role is cleared, not resubmitted.
+    expect(
+      (screen.getByTestId("sso-idp-signing-key") as HTMLTextAreaElement).value,
+    ).toBe("");
+    expect(
+      (screen.getByTestId("sso-idp-secondary-signing-cert") as HTMLTextAreaElement).value,
+    ).toBe("");
+    // The other role's unrelated unsaved certificate edit survives.
+    expect(
+      (screen.getByTestId("sso-idp-encryption-cert") as HTMLTextAreaElement).value,
+    ).toBe("MIICertEncUnsaved");
+  });
+
+  it("moves focus into the promotion dialog and restores it on Escape (#9799 Codex P2 round 7)", async () => {
+    vi.mocked(api.fetchSsoIdpConfigs).mockResolvedValue([
+      {
+        ...sampleConfig(),
+        tokenEndpointAuthMethod: "private_key_jwt",
+        signingCertificate: "MIICertSp",
+        signingPrivateKeyConfigured: true,
+        secondarySigningCertificate: "MIICertSpNext",
+        secondarySigningPrivateKeyConfigured: true,
+      },
+    ]);
+    render(<SsoIdpSection />);
+    fireEvent.click(await screen.findByTestId("sso-idp-edit-okta"));
+    const trigger = screen.getByTestId("sso-idp-promote-signing");
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    await screen.findByTestId("sso-idp-promote-dialog");
+    expect(document.activeElement).toBe(screen.getByTestId("sso-idp-promote-cancel"));
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("sso-idp-promote-dialog")).toBeNull(),
+    );
+    expect(document.activeElement).toBe(trigger);
+    expect(api.promoteSsoIdpSigningKeypair).not.toHaveBeenCalled();
   });
 
   it("hides the apply button when the preview reports validation errors (#9568)", async () => {

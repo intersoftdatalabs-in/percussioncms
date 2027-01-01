@@ -171,6 +171,49 @@ class SsoScimAuditLoggingTest {
   }
 
   @Test
+  void keypairPromotionEmitsRedactedEventPerPromotedPair() {
+    SsoIdpConfig oidc = oidcBody("plain-secret-value-9799");
+    oidc.setSecondarySigningCertificate("MIICertNextSigning");
+    // Placeholder fixture value: proves the audit record never carries staged or promoted
+    // private-key material.
+    oidc.setSecondarySigningPrivateKey("next-signing-key-9799");
+    idpAdaptor.saveConfig("oidc-corp", oidc);
+
+    idpAdaptor.promoteSigningKeypair("oidc-corp");
+
+    List<AuditRecord> signing = recordsWithCode("SSO-2013");
+    assertEquals(1, signing.size());
+    assertEquals(AuditModule.SSO, signing.get(0).code().module());
+    assertEquals("oidc-corp", signing.get(0).target().orElseThrow());
+    String signingDetail = signing.get(0).attributes().get("detail");
+    assertTrue(signingDetail.contains("type=OIDC"));
+    assertTrue(signingDetail.contains("keypair=signing"));
+    assertNoRecordContains("next-signing-key-9799");
+
+    SsoIdpConfig saml = new SsoIdpConfig();
+    saml.setType(SsoProviderType.SAML);
+    saml.setEntityId("https://idp.example.com/saml");
+    saml.setSsoServiceUrl("https://idp.example.com/saml/sso");
+    saml.setIdpCertificate("MIICertIdp");
+    saml.setSecondaryEncryptionCertificate("MIICertNextEncryption");
+    // Placeholder fixture value: proves the audit record never carries staged or promoted
+    // private-key material.
+    saml.setSecondaryEncryptionPrivateKey("next-encryption-key-9799");
+    idpAdaptor.saveConfig("saml-corp", saml);
+
+    idpAdaptor.promoteEncryptionKeypair("saml-corp");
+
+    List<AuditRecord> encryption = recordsWithCode("SSO-2013");
+    assertEquals(2, encryption.size());
+    AuditRecord promoted = encryption.get(1);
+    assertEquals("saml-corp", promoted.target().orElseThrow());
+    String encryptionDetail = promoted.attributes().get("detail");
+    assertTrue(encryptionDetail.contains("type=SAML"));
+    assertTrue(encryptionDetail.contains("keypair=encryption"));
+    assertNoRecordContains("next-encryption-key-9799");
+  }
+
+  @Test
   void accountLinkAndUnlinkEmitDigestOnlyEvents() {
     SsoAccountLinkService links =
         new SsoAccountLinkService(() -> tempDir.resolve("account-links.json"));

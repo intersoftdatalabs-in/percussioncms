@@ -531,7 +531,7 @@ provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the ser
 | NameID Format, Force authentication (ForceAuthn), Required AuthnContext ClassRef | SAML | Optional SAML 2.0 protocol choices, all blank/off by default so existing providers keep their current behavior. **NameID Format** chooses the standard nameid-format URN requested in the AuthnRequest and advertised in the SP metadata (blank = `unspecified`); the `transient` format is offered only together with a **Stable Attribute** (see below) — in the Admin form the transient option stays disabled while the Stable Attribute field is blank, and the server rejects the combination on save. **Force authentication** adds `ForceAuthn="true"` to the AuthnRequest so the IdP re-authenticates the user even with an existing IdP session. **Required AuthnContext ClassRef** sends a `RequestedAuthnContext` (exact match) and rejects assertions whose authentication context does not match it. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
 | Allow IdP-initiated SSO (`allowIdpInitiated`) | SAML | Off by default. When on, this provider also accepts **unsolicited** SAML responses posted directly by the IdP (for example from an IdP app tile) with no pending SP sign-in request, after the same signature, Issuer, Audience, Recipient, validity-window, and replay validation as SP-initiated sign-in; assertions carrying any `InResponseTo` value are still rejected without a matching live request. The Admin form shows a security warning while the toggle is on. Only enablement for a trusted IdP is supported — see [IdP-initiated sign-in](#saml-20-service-provider-sign-in). On update via the provider API, omit the field to keep the stored value or send `false` to disable it again; OIDC providers drop it. |
 | Stable Attribute (`stableAttribute`) | SAML | Optional SAML attribute name carrying a stable authenticated account identifier (for example `uid` or `employeeNumber`), resolved before NameID and account-link mapping. The assertion must carry exactly one usable value (missing or ambiguous values fail sign-in with no session); the value selects the linked CMS account, names a first-time JIT account, or matches an existing CMS user, and links are recorded under it. Ephemeral per-login NameIDs therefore never become CMS user names or link keys, which is why the `transient` NameID format requires a Stable Attribute: with one configured, account selection uses it instead of the ephemeral NameID (the AuthnRequest omits `AllowCreate` for transient, as SAML Errata E14 requires). Email attributes (`email`, `mail`, and the standard OID/WS-Federation email URIs) are rejected on save and at sign-in because email attributes never select a CMS user. Blank/absent on a new provider keeps the historical NameID mapping; on update via the provider API (`PUT /services/sso/idp-configs/{providerId}`), omit the field to keep the stored value or send it blank to clear it — never clear it while the NameID format is `transient`. In the Admin form the field sits under **NameID Format**, is prefilled from the stored provider, and blanking it clears the stored value. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in). |
-| Secondary SP Signing Certificate / Private Key, Secondary SP Encryption Certificate / Private Key | SAML; signing pair also OIDC | Optional staged keypairs for SP key rollover, each supplied together like its primary counterpart. For SAML, the secondary **certificates** are public and are published in the SP metadata as additional signing/encryption `KeyDescriptor` entries (in addition to the primary certificates), so the IdP can trust — and, for encryption, encrypt to — the new keys before rollover. For **OIDC `private_key_jwt`** providers only the secondary **signing** pair applies: the form shows it next to the primary pair when **Private key JWT** is selected, and the secondary certificate is published in the SP JWKS document (both the Admin download and the public JWKS URL) as an additional public key with its own `kid` thumbprint, so the IdP can register the new key before rollover; **Download secondary SP signing certificate (PEM)** (or `GET /{id}/sp-signing-certificate?role=secondary`) downloads it for certificate-upload registration. The secondary **private keys** are write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key; tick **Clear the secondary SP signing/encryption keypair on save** to remove a staged pair deliberately. During SAML rollover the IdP may encrypt assertions to either published encryption certificate and the server decrypts with either private key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in) and [OIDC `private_key_jwt` client authentication](#oidc-private_key_jwt-client-authentication). |
+| Secondary SP Signing Certificate / Private Key, Secondary SP Encryption Certificate / Private Key | SAML; signing pair also OIDC | Optional staged keypairs for SP key rollover, each supplied together like its primary counterpart. For SAML, the secondary **certificates** are public and are published in the SP metadata as additional signing/encryption `KeyDescriptor` entries (in addition to the primary certificates), so the IdP can trust — and, for encryption, encrypt to — the new keys before rollover. For **OIDC `private_key_jwt`** providers only the secondary **signing** pair applies: the form shows it next to the primary pair when **Private key JWT** is selected, and the secondary certificate is published in the SP JWKS document (both the Admin download and the public JWKS URL) as an additional public key with its own `kid` thumbprint, so the IdP can register the new key before rollover; **Download secondary SP signing certificate (PEM)** (or `GET /{id}/sp-signing-certificate?role=secondary`) downloads it for certificate-upload registration. When a staged pair is stored, the edit form also offers **Promote to primary** (with a confirmation dialog and recent-MFA step-up retry on `428`), which atomically swaps the staged certificate and encrypted private key into the primary slot and clears the secondary slot without re-uploading the private key (`POST /{id}/signing-keypair/promote` and `POST /{id}/encryption-keypair/promote`; Admin-only, `409` when no secondary pair is staged, audit event `SSO-2013`). The secondary **private keys** are write-only, encrypted at rest, never returned, and blank-on-edit keeps the stored key; tick **Clear the secondary SP signing/encryption keypair on save** to remove a staged pair deliberately. During SAML rollover the IdP may encrypt assertions to either published encryption certificate and the server decrypts with either private key. See [SAML 2.0 Service Provider sign-in](#saml-20-service-provider-sign-in) and [OIDC `private_key_jwt` client authentication](#oidc-private_key_jwt-client-authentication). |
 | IdP Metadata URL, Metadata Refresh Interval | SAML | Optional persisted metadata document URL (`metadataUrl`, absolute `https`, loopback `http` only for mock IdPs, no embedded credentials) and refresh interval in hours (`metadataRefreshIntervalHours`, `0` = manual only, otherwise `1`–`720`). A successful manual refresh stores the URL it used; with a positive interval the server re-fetches it in the background (hourly due check, same SSRF/timeout/size bounds as manual refresh) so certificate rollovers apply automatically, keeping the active certificates on transient failures. The form shows the server-maintained last successful refresh time and last sanitized error. See **Scheduled SAML metadata refresh** below. |
 | Claim Role Mappings | both | External claim/attribute → CMS role rules (for example IdP `groups` value `cms-editors` → CMS role `Editor`). An empty external value matches any value for that claim. |
 | Username Claim, Email Claim, Groups Claim | OIDC | Optional claim-name overrides for IdPs that do not assert the standard claim names (for example `upn`, `mail`, or `memberOf`). All three are optional: leaving a field blank keeps the historical defaults — user name from `preferred_username`, email from `email`, groups from `groups`. A configured username claim is tried first and sign-in then falls through to the default chain; the email claim is used only when `email_verified` is boolean `true`, exactly as with the default `email` claim. The groups claim names the claim whose values the dry-run preview reports; role granting always stays claim-role-mapping driven. |
@@ -807,12 +807,17 @@ Setup:
    certificate (PEM)** (`GET /{id}/sp-signing-certificate?role=secondary`) downloads the staged
    certificate for IdPs that register by certificate upload. Client assertions keep signing
    with the primary pair while the secondary is staged. To promote the staged pair once the IdP
-   trusts it, copy the staged certificate and private key into the primary fields and, in the
-   same save, copy the outgoing primary pair into the secondary fields (do not tick **Clear the
-   secondary SP signing keypair on save** in that save); afterwards tick that clear box in a
-   later save to retire the outgoing pair. AuthReadiness reports the staged pair's expiry like
-   the primary's (`SSO_OIDC_SP_CERTIFICATE`: expired `FAIL`, expiring within 30 days or
-   unparseable `WARN`), so a staged certificate never ages out unnoticed.
+   trusts it, click **Promote to primary** in the edit form and confirm the dialog: the server
+   atomically swaps the staged certificate and encrypted private key into the primary slot and
+   clears the secondary slot, so the private key never has to be re-uploaded (via the API,
+   `POST /services/sso/idp-configs/{id}/signing-keypair/promote`, Admin-only; `409` when no
+   secondary signing pair is staged; recent-MFA step-up `428` when enrolled; audit event
+   `SSO-2013`). To keep the outgoing key usable during the transition instead, copy the staged
+   pair into the primary fields and the outgoing primary pair into the secondary fields in the
+   same save (do not tick **Clear the secondary SP signing keypair on save** in that save), then
+   tick that clear box in a later save to retire the outgoing pair. AuthReadiness reports the
+   staged pair's expiry like the primary's (`SSO_OIDC_SP_CERTIFICATE`: expired `FAIL`, expiring
+   within 30 days or unparseable `WARN`), so a staged certificate never ages out unnoticed.
 4. Alternatively leave the method on **Automatic (from discovery)** with the keypair
    configured: when discovery advertises only `private_key_jwt`, the server selects it
    automatically. An explicit **Private key JWT** choice always wins over discovery.
@@ -895,7 +900,13 @@ published as a second key with a distinct `kid`, for zero-downtime rollover) and
 `GET /{id}/sp-signing-certificate` (PEM download; append `?role=secondary` for the staged
 secondary certificate, a clean 400 when none is configured, and an unknown role is always a
 400), both
-Admin-only on this API, while the same JWKS document is served without sign-in at
+Admin-only on this API. The staged secondary keypairs are promoted to primary through
+`POST /{id}/signing-keypair/promote` (OIDC and SAML) and
+`POST /{id}/encryption-keypair/promote` (SAML only) — Admin-only, recent-MFA step-up `428`
+when enrolled, `409` when no secondary pair is staged (leaving the stored configuration
+unchanged), `400` for an OIDC encryption promotion, with an `SSO-2013` audit event; the
+response is the updated configuration with secrets redacted. The same JWKS document is served
+without sign-in at
 `GET /auth/sso/{providerId}/jwks` for JWKS-URI based IdP registrations
 (`application/jwk-set+json`). Saved SAML providers also expose the SP metadata
 download in Admin (**Download SP Metadata**, `GET /auth/saml/{providerId}/metadata`).
@@ -1057,20 +1068,24 @@ staged encryption certificate while the primary keys remain active. Encrypted as
 decrypted with whichever configured private key (primary or secondary) unwraps them, so
 rollover needs no sign-in gap. The staged private keys are write-only, encrypted at rest
 (like every SSO secret, including under secure-key rotation), and never appear in API reads
-or the SP metadata. To promote a staged pair once the IdP trusts it: copy the staged
-(new) certificate and private key into the **primary** SP signing/encryption fields and, in
-the same save, copy the outgoing primary pair into the **secondary** fields, replacing the
-staged copy there — do **not** tick the **Clear the secondary … keypair on save** box in
-that save. The server tries only the primary and secondary private keys when decrypting, so
-keeping the outgoing pair in the secondary slot means assertions the IdP still encrypts to
-the old certificate (cached metadata or already in flight) keep decrypting alongside
-assertions encrypted to the new certificate: rollover has no sign-in gap. Only after the
-IdP has stopped encrypting to the old certificate **and** any outstanding assertions
-encrypted to it have expired, tick the corresponding **Clear the secondary … keypair on
-save** box in a later save to retire the outgoing pair from the secondary slot. Clearing
-the secondary slot in the promotion save itself would retire the old decryption key while
-the IdP may still encrypt to the old certificate, and those sign-ins would fail decryption.
-A staged pair is all-or-nothing like a primary pair: a certificate
+or the SP metadata. Once the IdP trusts the staged pair, promote it with **Promote to
+primary** in the edit form (confirm the dialog): the server atomically swaps the staged
+certificate and encrypted private key into the primary signing and/or encryption slot and
+clears the secondary slot without re-uploading the private key — `POST
+/{id}/signing-keypair/promote` and `POST /{id}/encryption-keypair/promote` (Admin-only,
+recent-MFA step-up `428` when enrolled, `409` when no secondary pair is staged, audit event
+`SSO-2013`). Promotion retires the outgoing primary pair immediately, so for encryption
+wait until the IdP has stopped encrypting to the old certificate **and** any outstanding
+assertions encrypted to it have expired before promoting; to keep the outgoing key usable
+during the transition instead, copy the staged (new) certificate and private key into the
+**primary** SP signing/encryption fields and, in the same save, copy the outgoing primary
+pair into the **secondary** fields, replacing the staged copy there — do **not** tick the
+**Clear the secondary … keypair on save** box in that save — then tick the corresponding
+clear box in a later save to retire the outgoing pair. The server tries only the primary and
+secondary private keys when decrypting, so keeping the outgoing pair in the secondary slot
+means assertions the IdP still encrypts to the old certificate (cached metadata or already in
+flight) keep decrypting alongside assertions encrypted to the new certificate: rollover has
+no sign-in gap. A staged pair is all-or-nothing like a primary pair: a certificate
 without its private key (or vice versa) is rejected, and clearing the fields alone is a
 half-pair error rather than a silent removal — use the explicit clear checkbox. The same
 explicit-clear rule applies to the **primary** pairs: tick **Clear the SP signing keypair on

@@ -854,6 +854,17 @@ export const ADMIN_MSG = {
   SSO_FORM_OIDC_ROLLOVER_HELP:
     "perc.ui.admin.sso@The secondary SP signing certificate is published in the SP JWKS document as an additional public key so the IdP can trust the new key before rollover.",
 
+  /** SP keypair promotion (#9799, parent #8977): staged secondary pair becomes primary. */
+  SSO_PROMOTE_TO_PRIMARY: "perc.ui.admin.sso@Promote to primary",
+  SSO_PROMOTE_CONFIRM_TITLE:
+    "perc.ui.admin.sso@Promote staged SP keypair to primary?",
+  SSO_PROMOTE_SIGNING_CONFIRM:
+    "perc.ui.admin.sso@Promote the staged secondary SP signing keypair to primary? The current primary SP signing certificate and private key are replaced, and the staged pair is cleared. Confirm the IdP already trusts the new certificate before continuing.",
+  SSO_PROMOTE_ENCRYPTION_CONFIRM:
+    "perc.ui.admin.sso@Promote the staged secondary SP encryption keypair to primary? The current primary SP encryption certificate and private key are replaced, and the staged pair is cleared.",
+  SSO_PROMOTE_CONFIRM: "perc.ui.admin.sso@Promote keypair",
+  SSO_PROMOTED: "perc.ui.admin.sso@Staged SP keypair promoted to primary.",
+
   /** SCIM 2.0 provisioning panel (#9124, parent #8977) */
   SCIM_TITLE: "perc.ui.admin.scim@SCIM Provisioning",
   SCIM_DESCRIPTION:

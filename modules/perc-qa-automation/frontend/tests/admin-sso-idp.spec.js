@@ -58,6 +58,19 @@ const REFRESH_STEPUP_PROVIDER_ID = `qa-sso-refresh-stepup-${Date.now() + 14}`;
 const ORDER_SECOND_ID = `qa-sso-order-a-${Date.now() + 13}`;
 const BUNDLE_PROVIDER_ID = `qa-sso-bundle-${Date.now() + 12}`;
 const BUNDLE_SECRET = "qa-sso-bundle-secret-must-not-export";
+// SP keypair promotion (#9799): placeholder key material only — the Admin surface
+// presence-checks the pair and swaps the certificate + encrypted key pair; no real key
+// material belongs in this spec (Erlang secrets.heuristic / DLP, #9512 precedent).
+const PROMOTE_PROVIDER_ID = `qa-sso-promote-${Date.now() + 15}`;
+const PROMOTE_PRIMARY_CERT = "MIICertPromotePrimary";
+const PROMOTE_PRIMARY_KEY = "qa-sso-promote-primary-key-placeholder";
+const PROMOTE_SECONDARY_CERT = "MIICertPromoteSecondary";
+const PROMOTE_SECONDARY_KEY = "qa-sso-promote-secondary-key-placeholder";
+const PROMOTE_ENC_PROVIDER_ID = `qa-sso-promote-enc-${Date.now() + 16}`;
+const PROMOTE_ENC_PRIMARY_CERT = "MIICertEncPromotePrimary";
+const PROMOTE_ENC_PRIMARY_KEY = "qa-sso-promote-enc-primary-key-placeholder";
+const PROMOTE_ENC_SECONDARY_CERT = "MIICertEncPromoteSecondary";
+const PROMOTE_ENC_SECONDARY_KEY = "qa-sso-promote-enc-secondary-key-placeholder";
 // Real parseable RSA certificate fixture (#9512): SP JWKS/PEM publication parses the
 // certificate server-side, so placeholder material (above) cannot prove downloads. The
 // certificate is public material; the matching key is intentionally NOT embedded (below).
@@ -1591,6 +1604,192 @@ test.describe("Admin SSO Providers (#8978)", () => {
     await page.getByTestId(`sso-idp-delete-${REFRESH_STEPUP_PROVIDER_ID}`).click();
     await page
       .getByTestId(`sso-idp-delete-confirm-${REFRESH_STEPUP_PROVIDER_ID}`)
+      .click();
+    await expect(row).toHaveCount(0, { timeout: 20_000 });
+  });
+
+  test("promotes a staged OIDC signing pair with confirmation and 428 step-up (#9799)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-id").fill(PROMOTE_PROVIDER_ID);
+    await page.getByTestId("sso-idp-issuer").fill("https://idp.example.com");
+    await page.getByTestId("sso-idp-client-id").fill("percussion-qa");
+    await page
+      .getByTestId("sso-idp-token-auth-method")
+      .selectOption("private_key_jwt");
+    await page.getByTestId("sso-idp-signing-cert").fill(PROMOTE_PRIMARY_CERT);
+    await page.getByTestId("sso-idp-signing-key").fill(PROMOTE_PRIMARY_KEY);
+    await page.getByTestId("sso-idp-save").click();
+    const row = page.getByTestId(`sso-idp-row-${PROMOTE_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Stage the secondary signing pair and save.
+    await page.getByTestId(`sso-idp-edit-${PROMOTE_PROVIDER_ID}`).click();
+    await page
+      .getByTestId("sso-idp-secondary-signing-cert")
+      .fill(PROMOTE_SECONDARY_CERT);
+    await page
+      .getByTestId("sso-idp-secondary-signing-key")
+      .fill(PROMOTE_SECONDARY_KEY);
+    await page.getByTestId("sso-idp-save").click();
+    // Let the save finish and close the editor before reopening it (the row already exists
+    // from the create step, so its visibility alone does not prove the save completed).
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0, { timeout: 20_000 });
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    // Reopen the saved provider: the staged pair offers Promote to primary.
+    await page.getByTestId(`sso-idp-edit-${PROMOTE_PROVIDER_ID}`).click();
+    let stepUpAnswered = false;
+    await page.route("**/signing-keypair/promote", async (route) => {
+      if (!stepUpAnswered) {
+        stepUpAnswered = true;
+        return route.fulfill({
+          status: 428,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "STEP_UP_REQUIRED",
+            message: "Recent MFA verification is required",
+          }),
+        });
+      }
+      return route.continue();
+    });
+    await page.route("**/services/auth/mfa/step-up", async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          verified: true,
+          expiresAtEpochMs: Date.now() + 300_000,
+          message: "Step-up verification succeeded.",
+        }),
+      });
+    });
+
+    // Confirmation dialog: cancel leaves the stored pair untouched, confirm proceeds.
+    await page.getByTestId("sso-idp-promote-signing").click();
+    await expect(page.getByTestId("sso-idp-promote-dialog")).toBeVisible();
+    await expect(page.getByTestId("sso-idp-promote-dialog-body")).toContainText(
+      /signing/i,
+    );
+    await page.getByTestId("sso-idp-promote-cancel").click();
+    await expect(page.getByTestId("sso-idp-promote-dialog")).toHaveCount(0);
+
+    await page.getByTestId("sso-idp-promote-signing").click();
+    await page.getByTestId("sso-idp-promote-confirm").click();
+
+    // The simulated 428 pauses for recent-MFA step-up; verify then retry against the server.
+    await page.getByTestId("sso-idp-stepup-input").fill("123456");
+    await page.getByTestId("sso-idp-stepup-submit").click();
+
+    await expect(page.getByTestId("sso-idp-notice")).toContainText(/promoted/i, {
+      timeout: 20_000,
+    });
+    // The promoted secondary certificate is now primary and the staged slot is cleared.
+    await expect(page.getByTestId("sso-idp-signing-cert")).toHaveValue(
+      PROMOTE_SECONDARY_CERT,
+    );
+    await expect(page.getByTestId("sso-idp-promote-signing")).toHaveCount(0);
+    await expect(page.getByTestId("sso-idp-secondary-signing-cert")).toHaveValue("");
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9799-sp-keypair-promotion.png",
+      ),
+    });
+
+    // Zero unexpected console/page errors: the only expected error-shaped entry is the
+    // injected 428 STEP_UP_REQUIRED response surfaced by the browser's network logger.
+    expect(
+      consoleErrors.filter(
+        (msg) => !/428|STEP_UP_REQUIRED|signing-keypair\/promote/i.test(msg),
+      ),
+    ).toEqual([]);
+
+    await page.getByTestId("sso-idp-cancel").click();
+    await page.getByTestId(`sso-idp-delete-${PROMOTE_PROVIDER_ID}`).click();
+    await page
+      .getByTestId(`sso-idp-delete-confirm-${PROMOTE_PROVIDER_ID}`)
+      .click();
+    await expect(row).toHaveCount(0, { timeout: 20_000 });
+  });
+
+  test("promotes a staged SAML encryption pair with confirmation (#9799)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => consoleErrors.push(String(err)));
+    await openSsoTab(page);
+    await page.getByTestId("sso-idp-add").click();
+    await expect(page.getByTestId("sso-idp-form")).toBeVisible();
+    await page.getByTestId("sso-idp-type").selectOption("SAML");
+    await page.getByTestId("sso-idp-id").fill(PROMOTE_ENC_PROVIDER_ID);
+    await page.getByTestId("sso-idp-entity-id").fill("https://idp.example.com/saml");
+    await page
+      .getByTestId("sso-idp-sso-url")
+      .fill("https://idp.example.com/saml/sso");
+    await page.getByTestId("sso-idp-idp-cert").fill("MIICertIdp");
+    await page
+      .getByTestId("sso-idp-encryption-cert")
+      .fill(PROMOTE_ENC_PRIMARY_CERT);
+    await page
+      .getByTestId("sso-idp-encryption-key")
+      .fill(PROMOTE_ENC_PRIMARY_KEY);
+    await page.getByTestId("sso-idp-save").click();
+    const row = page.getByTestId(`sso-idp-row-${PROMOTE_ENC_PROVIDER_ID}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId(`sso-idp-edit-${PROMOTE_ENC_PROVIDER_ID}`).click();
+    await page
+      .getByTestId("sso-idp-secondary-encryption-cert")
+      .fill(PROMOTE_ENC_SECONDARY_CERT);
+    await page
+      .getByTestId("sso-idp-secondary-encryption-key")
+      .fill(PROMOTE_ENC_SECONDARY_KEY);
+    await page.getByTestId("sso-idp-save").click();
+    // Let the save finish and close the editor before reopening it (the row already exists
+    // from the create step, so its visibility alone does not prove the save completed).
+    await expect(page.getByTestId("sso-idp-form")).toHaveCount(0, { timeout: 20_000 });
+    await expect(row).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId(`sso-idp-edit-${PROMOTE_ENC_PROVIDER_ID}`).click();
+    await page.getByTestId("sso-idp-promote-encryption").click();
+    await expect(page.getByTestId("sso-idp-promote-dialog-body")).toContainText(
+      /encryption/i,
+    );
+    await page.getByTestId("sso-idp-promote-confirm").click();
+
+    await expect(page.getByTestId("sso-idp-notice")).toContainText(/promoted/i, {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("sso-idp-encryption-cert")).toHaveValue(
+      PROMOTE_ENC_SECONDARY_CERT,
+    );
+    await expect(page.getByTestId("sso-idp-promote-encryption")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+
+    await page.getByTestId("sso-idp-cancel").click();
+    await page.getByTestId(`sso-idp-delete-${PROMOTE_ENC_PROVIDER_ID}`).click();
+    await page
+      .getByTestId(`sso-idp-delete-confirm-${PROMOTE_ENC_PROVIDER_ID}`)
       .click();
     await expect(row).toHaveCount(0, { timeout: 20_000 });
   });

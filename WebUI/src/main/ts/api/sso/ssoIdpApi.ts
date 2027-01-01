@@ -658,6 +658,39 @@ export async function refreshSsoOidcDiscovery(
   }
 }
 
+/** Shared POST + unwrap for the SP keypair promotion endpoints (#9799). */
+async function promoteSsoIdpKeypair(path: string): Promise<SsoIdpConfig> {
+  try {
+    const raw = await post<unknown>(path, {});
+    const mapped = mapConfig(raw);
+    if (!mapped) {
+      throw new Error("SSO SP keypair promotion returned no configuration");
+    }
+    return mapped;
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * POST /sso/idp-configs/{id}/signing-keypair/promote — Admin-only promotion of the staged
+ * secondary SP signing keypair into primary (#9799). The server swaps certificate + encrypted
+ * private key atomically and clears the secondary slot; HTTP 409 means no secondary pair is
+ * staged, and HTTP 428 pauses for recent-MFA step-up (the caller retries once verified).
+ */
+export async function promoteSsoIdpSigningKeypair(id: string): Promise<SsoIdpConfig> {
+  return promoteSsoIdpKeypair(PATHS.ssoIdpSigningKeypairPromote(id));
+}
+
+/**
+ * POST /sso/idp-configs/{id}/encryption-keypair/promote — Admin-only promotion of a SAML
+ * provider's staged secondary SP encryption keypair into primary (#9799). Same swap, 409, and
+ * 428 step-up contract as the signing variant.
+ */
+export async function promoteSsoIdpEncryptionKeypair(id: string): Promise<SsoIdpConfig> {
+  return promoteSsoIdpKeypair(PATHS.ssoIdpEncryptionKeypairPromote(id));
+}
+
 /** POST /sso/idp-configs/{id}/metadata/refresh — SSRF-safe metadata URL refresh (#9193). */
 export async function refreshSamlMetadata(
   id: string,

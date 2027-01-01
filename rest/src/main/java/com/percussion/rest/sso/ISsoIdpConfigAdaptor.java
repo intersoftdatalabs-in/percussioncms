@@ -179,6 +179,49 @@ public interface ISsoIdpConfigAdaptor {
   }
 
   /**
+   * Promote the staged secondary SP signing keypair to primary (#9799, Admin): atomically swaps
+   * the staged secondary signing certificate and encrypted private key into the primary signing
+   * slot and clears the secondary slot in one registry write, so an {@code private_key_jwt} /
+   * SAML request-signing rollover completes without re-uploading the write-only private key. The
+   * caller must hold recent-MFA step-up when enrolled ({@code 428} otherwise). The default
+   * implementation exists only so existing test stubs keep compiling; the sitemanage production
+   * adaptor overrides it.
+   *
+   * @param id provider id
+   * @return updated stored configuration with secrets redacted (secondary signing pair cleared)
+   * @throws IllegalArgumentException invalid id (HTTP 400)
+   * @throws jakarta.ws.rs.WebApplicationException 403 non-Admin, 404 unknown id, 409 no staged
+   *     secondary signing keypair to promote, 428 step-up required
+   */
+  default SsoIdpConfig promoteSigningKeypair(String id) {
+    throw new jakarta.ws.rs.WebApplicationException(
+        "SP signing keypair promotion is not available",
+        jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
+  }
+
+  /**
+   * Promote the staged secondary SP encryption keypair to primary (#9799, Admin; SAML providers
+   * only — OIDC has no encryption keypair): atomically swaps the staged secondary encryption
+   * certificate and encrypted private key into the primary encryption slot and clears the
+   * secondary slot in one registry write, so assertions encrypted by the IdP to the new key
+   * continue to decrypt while the staged copy is retired. The caller must hold recent-MFA
+   * step-up when enrolled ({@code 428} otherwise). The default implementation exists only so
+   * existing test stubs keep compiling; the sitemanage production adaptor overrides it.
+   *
+   * @param id provider id
+   * @return updated stored configuration with secrets redacted (secondary encryption pair
+   *     cleared)
+   * @throws IllegalArgumentException invalid id or non-SAML provider (HTTP 400)
+   * @throws jakarta.ws.rs.WebApplicationException 403 non-Admin, 404 unknown id, 409 no staged
+   *     secondary encryption keypair to promote, 428 step-up required
+   */
+  default SsoIdpConfig promoteEncryptionKeypair(String id) {
+    throw new jakarta.ws.rs.WebApplicationException(
+        "SP encryption keypair promotion is not available",
+        jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
+  }
+
+  /**
    * Import SAML 2.0 IdP metadata XML into one stored SAML provider (#9193, Admin). The XML is
    * parsed XXE-hardened; entityID, SSO/SLO URLs, and signing certificates replace the stored
    * values. The default implementation exists only so existing test stubs keep compiling; the
