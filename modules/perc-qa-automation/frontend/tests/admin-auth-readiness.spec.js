@@ -1553,9 +1553,17 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
           }),
         });
       }
-      // inspectUserFactors always fires factors + policy + sso-links (#9634):
-      // mock every companion GET for both rows so nothing falls through to the
-      // real cell for fake users (which would log 404 console errors).
+      // inspectUserFactors always fires factors + policy + sso-links (#9634)
+      // + sessions (#9657): mock every companion GET for both rows so nothing
+      // falls through to the real cell for fake users (which would log 404
+      // console errors).
+      if (request.method() === "GET" && url.includes("/sessions")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ArrayList: [] }),
+        });
+      }
       if (request.method() === "GET" && url.includes("/sso-links")) {
         return route.fulfill({
           status: 200,
