@@ -1176,20 +1176,26 @@ stays on the result as an alert, naming the failed row, and is not reported as
 full success. **Cancel** copies nothing. This is not **Move**, not **Site Copy**,
 not **Subfolder Copy**, and not clipboard paste.
 
-### Move selected pages and assets to one folder
+### Move selected pages, assets, and folders to one folder
 
 **Content → Move selected to folder** is enabled after you check one or more rows
 in the detail list. One confirm uses the same destination path field as reduced-actions
 **Move**. Each checked **page, file, or asset** is moved with
-`POST /rest/folders/move/item` (`MoveFolderItem`). Checked **folders** are
-not moved; Explorer names them in the result (for example `Skipped folders: News`).
+`POST /rest/folders/move/item` (`MoveFolderItem`). Each checked **folder** is
+moved with `POST /rest/folders/move/folder` (`MoveFolderItem` with the folder
+as `itemPath`), the same call as single-folder **Move**. A folder cannot be
+moved into itself or one of its descendants: that row is rejected before any
+request is sent and is named in the result with the
+`Cannot move a folder into itself or one of its subfolders: {path}` message.
+The result names the rows that moved (for example `Moved: News, Banner`).
 
 Moves that already succeeded stay in the destination when a later item fails.
-The result is full success only when every page or asset moved. A partial HTTP
-failure (for example **404** on one item) stays on the result as an alert and is
-not reported as full success. A selection that is only folders moves nothing.
-This is not single-item **Move** of a folder, not **Copy selected to folder**,
-and not clipboard cut-and-paste.
+The result is full success only when every checked row moved. A partial HTTP
+failure (for example **404** on one item, or **403**/**404**/**409** on one
+folder) stays on the result as an alert, naming both the rows that succeeded
+and the failed row with its reason, and is not reported as full success. A
+selection that is only folders moves those folders. This is not **Copy
+selected to folder** and not clipboard cut-and-paste.
 
 ### Drag and drop move, copy, and file upload
 
@@ -1226,25 +1232,31 @@ success is a polite announcement, rejections and partial failures are alerts.
 This is not clipboard cut-and-paste, not **Site Copy**, and not bulk upload
 from Home.
 
-### Recycle selected items
+### Recycle selected items and folders
 
 **Content → Recycle selected** is enabled after you check one or more rows in
 the detail list. One confirm recycles each checked **item** — a page, file,
 asset, or custom content-type item — with
 public REST `DELETE /rest/folders/item/{path}` (the same call as single-item
-**Delete** for non-folders). Checked **folders** are not recycled; Explorer names
-them in the result (for example `Skipped folders: News`). Folder recycle stays
-on reduced-actions **Delete** (`POST …/path/deleteFolder`).
+**Delete** for non-folders). Each checked **folder** is recycled with the same
+recursive folder recycle call as single-folder **Delete**: pathmanagement
+`POST …/path/deleteFolder` (`DeleteFolderCriteria`, `shouldPurge=false`,
+`skipItems=NO`), which recycles the folder together with its contents. The
+confirm explains that selected folders are recycled with their contents, and
+the result names the rows that recycled (for example
+`Recycled: News, Banner`).
 
-Items that already recycled stay in the bin when a later item fails. The result
-is full success only when every item recycled. A partial HTTP failure
-(for example **404** on one item) stays on the result as an alert and is not
-reported as full success. A selection that is only folders recycles nothing.
+Rows that already recycled stay in the bin when a later row fails. The result
+is full success only when every checked row recycled. A partial HTTP failure
+(for example **404** on one item, or **403**/**404**/**409** on one folder)
+stays on the result as an alert, naming both the rows that succeeded and the
+failed row with its reason, and is not reported as full success. A selection
+that is only folders recycles those folders (with their contents).
 Confirm and **Cancel** outcomes are announced to assistive technology through a
 shared polite live region: success names the recycled count, a partial or failed
-run names each item that failed, and **Cancel** (or `Escape`) announces that
-nothing was recycled. Focus starts on **Cancel** so an accidental **Enter**
-cannot confirm, and returns to the **Content** menu on close.
+run names the rows that succeeded and each item that failed, and **Cancel** (or
+`Escape`) announces that nothing was recycled. Focus starts on **Cancel** so an
+accidental **Enter** cannot confirm, and returns to the **Content** menu on close.
 This is not **Empty recycle bin**, not **Purge selected**, and not multi-select copy or move.
 
 ### Purge selected items in Recycling

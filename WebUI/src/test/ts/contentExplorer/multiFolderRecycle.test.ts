@@ -44,39 +44,62 @@ const folder = (name: string, path: string): PSPathItem => ({
   leaf: false,
 });
 
-describe("multi-select recycle (#4857)", () => {
-  it("skips folders by name and recycles only pages and assets", () => {
+const failRecycle = async (): Promise<never> => {
+  throw new Error("must not be called");
+};
+
+describe("multi-select recycle (#4857 / #9805)", () => {
+  it("partitions folders to the folder recycle call and pages to the item call", () => {
     const parts = partitionMultiFolderRecycle([
       folder("Section", "/Assets/Section"),
       page("Home", "/Assets/Section/Home"),
       page("Logo", "/Assets/Section/Logo"),
     ]);
-    expect(parts.skippedFolderNames).toEqual(["Section"]);
+    expect(parts.folders.map((item) => item.name)).toEqual(["Section"]);
     expect(parts.recyclable.map((item) => item.name)).toEqual(["Home", "Logo"]);
+    expect(parts.missingPath).toEqual([]);
   });
 
-  it("recycles every movable item", async () => {
-    const calls: string[] = [];
+  it("recycles mixed items and folders with the folder recycle call", async () => {
+    const itemCalls: string[] = [];
+    const folderCalls: Array<[string, string]> = [];
     const result = await recycleCheckedItems(
-      [page("Home", "/Assets/Home"), page("Logo", "/Assets/Logo")],
+      [
+        page("Home", "/Assets/Home"),
+        folder("Section", "/Assets/Section"),
+        page("Logo", "/Assets/Logo"),
+      ],
       async (source) => {
-        calls.push(source);
+        itemCalls.push(source);
+      },
+      async (source, item) => {
+        folderCalls.push([source, String(item.id)]);
       },
     );
-    expect(calls).toEqual(["/Assets/Home", "/Assets/Logo"]);
+    expect(itemCalls).toEqual(["/Assets/Home", "/Assets/Logo"]);
+    expect(folderCalls).toEqual([["/Assets/Section/", "Section"]]);
+    expect(result.recycledNames).toEqual(["Home", "Logo", "Section"]);
+    expect(result.failures).toEqual([]);
     expect(result.fullSuccess).toBe(true);
     expect(multiRecycleOutcome(result)).toBe("success");
-    expect(formatMultiFolderRecycleStatus(result)).toContain("2");
-    expect(formatMultiFolderRecycleStatus(result)).not.toContain(
+    const text = formatMultiFolderRecycleStatus(result);
+    expect(text).toContain("3");
+    expect(text).toContain(
+      message(EXPLORER_MSG.MULTI_RECYCLE_RECYCLED).replace(
+        "{names}",
+        "Home, Logo, Section",
+      ),
+    );
+    expect(text).not.toContain(
       message(EXPLORER_MSG.MULTI_RECYCLE_PARTIAL).slice(0, 12),
     );
   });
 
-  it("keeps earlier recycles when a later HTTP recycle fails", async () => {
+  it("keeps earlier recycles when a later HTTP recycle fails and names both sides", async () => {
     const recycled: string[] = [];
     const result = await recycleCheckedItems(
       [
-        folder("SkipMe", "/Assets/SkipMe"),
+        folder("RecycledFolder", "/Assets/RecycledFolder"),
         page("Ok", "/Assets/Ok"),
         page("Missing", "/Assets/Missing"),
       ],
@@ -86,34 +109,68 @@ describe("multi-select recycle (#4857)", () => {
         }
         recycled.push(source);
       },
+      async (source) => {
+        recycled.push(source);
+      },
     );
-    expect(recycled).toEqual(["/Assets/Ok"]);
-    expect(result.recycledNames).toEqual(["Ok"]);
-    expect(result.skippedFolderNames).toEqual(["SkipMe"]);
+    expect(recycled).toEqual(["/Assets/Ok", "/Assets/RecycledFolder/"]);
+    expect(result.recycledNames).toEqual(["Ok", "RecycledFolder"]);
     expect(result.failures.map((failure) => failure.name)).toEqual(["Missing"]);
     expect(result.fullSuccess).toBe(false);
     expect(multiRecycleOutcome(result)).toBe("partial");
     const text = formatMultiFolderRecycleStatus(result);
-    expect(text).toContain("SkipMe");
+    expect(text).toContain("Recycled: Ok, RecycledFolder");
     expect(text).toContain("Missing");
     expect(text).toContain("were not rolled back");
     expect(text).not.toBe(
-      message(EXPLORER_MSG.MULTI_RECYCLE_SUCCESS).replace("{count}", "1"),
+      message(EXPLORER_MSG.MULTI_RECYCLE_SUCCESS).replace("{count}", "2"),
     );
   });
 
-  it("does not report success when every checked row is a folder", async () => {
+  it("names per-folder HTTP failures and stays partial", async () => {
+    const result = await recycleCheckedItems(
+      [
+        folder("Locked", "/Assets/Locked"),
+        page("Ok", "/Assets/Ok"),
+      ],
+      async () => {},
+      async () => {
+        throw { status: 409, statusText: "Conflict", body: {} };
+      },
+    );
+    expect(result.recycledNames).toEqual(["Ok"]);
+    expect(result.failures).toEqual([
+      { name: "Locked", message: message(EXPLORER_MSG.ACTION_DELETE_CONFLICT) },
+    ]);
+    expect(multiRecycleOutcome(result)).toBe("partial");
+    const text = formatMultiFolderRecycleStatus(result);
+    expect(text).toContain("Recycled: Ok");
+    expect(text).toContain("Locked");
+  });
+
+  it("does not report success when every row fails", async () => {
     const result = await recycleCheckedItems(
       [folder("Only", "/Assets/Only")],
-      async () => {
-        throw new Error("must not recycle a folder");
-      },
+      failRecycle,
+      failRecycle,
     );
     expect(result.fullSuccess).toBe(false);
     expect(multiRecycleOutcome(result)).toBe("none");
-    expect(formatMultiFolderRecycleStatus(result)).toContain("Only");
-    expect(formatMultiFolderRecycleStatus(result)).toContain(
-      message(EXPLORER_MSG.MULTI_RECYCLE_NONE),
-    );
+    const text = formatMultiFolderRecycleStatus(result);
+    expect(text).toContain("Only");
+    expect(text).toContain(message(EXPLORER_MSG.MULTI_RECYCLE_NONE));
+  });
+
+  it("treats rows with no path as failures, not recycles", async () => {
+    const parts = partitionMultiFolderRecycle([
+      { ...page("NoPath", ""), path: "" },
+      { ...folder("NoPathFolder", ""), path: "" },
+    ]);
+    expect(parts.recyclable).toEqual([]);
+    expect(parts.folders).toEqual([]);
+    expect(parts.missingPath.map((item) => item.id)).toEqual([
+      "NoPath",
+      "NoPathFolder",
+    ]);
   });
 });

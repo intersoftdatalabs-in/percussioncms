@@ -40,7 +40,6 @@ import {
   copyCheckedItemsToFolder,
   type MultiFolderCopyResult,
 } from "./multiFolderCopy";
-import { formatMoveItemError } from "./moveItemErrors";
 import {
   moveCheckedItemsToFolder,
   type MultiFolderMoveResult,
@@ -445,57 +444,23 @@ export interface ExplorerDropMoveTransports {
 }
 
 /**
- * Move dropped items: non-folders reuse the multi-move batch (which names
- * skipped folders and per-row HTTP failures), folders go through the
- * folder move endpoint one by one. Continues after an HTTP failure so
- * earlier moves stay in the destination — never claims full success on a
- * partial result.
+ * Move dropped items: delegates to the multi-move batch, which routes
+ * non-folders through the item move endpoint and folders through the
+ * folder move endpoint with the self/descendant guard and per-row HTTP
+ * failures. A hand-crafted payload with an empty source path becomes a
+ * named failure instead of a POST (#8135, parent #4530).
  */
-export async function runExplorerDropMove(
+export function runExplorerDropMove(
   items: ReadonlyArray<ExplorerDragItem>,
   targetPath: string,
   transports: ExplorerDropMoveTransports,
 ): Promise<MultiFolderMoveResult> {
-  const pathItems = items.map(asPathItem);
-  const folders = pathItems.filter((item) => isFolder(item));
-  const nonFolders = pathItems.filter((item) => !isFolder(item));
-  const batch = await moveCheckedItemsToFolder(
-    nonFolders,
+  return moveCheckedItemsToFolder(
+    items.map(asPathItem),
     targetPath,
     transports.moveItem,
+    transports.moveFolder,
   );
-  const movedNames = [...batch.movedNames];
-  const failures = [...batch.failures];
-  const target = targetPath.trim();
-  for (const folder of folders) {
-    const source = String(folder.path ?? "").trim();
-    if (!source) {
-      // validateExplorerDrop filters empty-path items before the shell
-      // ever calls this transport, but a hand-crafted payload can still
-      // reach here — record the row as a failure instead of POSTing a
-      // folder move with an empty source path (#8135, parent #4530).
-      failures.push({
-        name:
-          explorerDropDisplayName(folder) ||
-          message(EXPLORER_MSG.MULTI_UNNAMED_ITEM),
-        message: message(EXPLORER_MSG.ACTION_MOVE_NOT_FOUND),
-      });
-      continue;
-    }
-    const name = explorerDropDisplayName(folder);
-    try {
-      await transports.moveFolder(source, target);
-      movedNames.push(name);
-    } catch (err) {
-      failures.push({ name, message: formatMoveItemError(err) });
-    }
-  }
-  return {
-    movedNames,
-    skippedFolderNames: [...batch.skippedFolderNames],
-    failures,
-    fullSuccess: failures.length === 0 && movedNames.length > 0,
-  };
 }
 
 export interface ExplorerDropCopyTransports {

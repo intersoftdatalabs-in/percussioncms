@@ -92,6 +92,7 @@ import {
   copyFolder,
   copyFolderItem,
   deleteFolderItem,
+  deleteItem,
   findItemById,
   findItemByPath,
   moveFolder,
@@ -5249,8 +5250,13 @@ function ContentExplorerShellInner({
           onPick={(target) => {
             setMultiMoveOpen(false);
             const items = Array.from(multiSelectedItemsRef.current.values());
-            void moveCheckedItemsToFolder(items, target, (sourcePath, targetPath) =>
-              moveFolderItem({ sourcePath, targetPath }),
+            void moveCheckedItemsToFolder(
+              items,
+              target,
+              (sourcePath, targetPath) =>
+                moveFolderItem({ sourcePath, targetPath }),
+              (sourcePath, targetPath) =>
+                moveFolder({ sourcePath, targetPath }),
             ).then((result) => {
               setMultiMoveStatus({
                 text: formatMultiFolderMoveStatus(result, target),
@@ -5302,8 +5308,10 @@ function ContentExplorerShellInner({
           onConfirm={() => {
             const items = Array.from(multiSelectedItemsRef.current.values());
             closeBulkConfirm("recycle", null);
-            void recycleCheckedItems(items, (itemPath) =>
-              deleteFolderItem(itemPath),
+            void recycleCheckedItems(
+              items,
+              (itemPath) => deleteFolderItem(itemPath),
+              (itemPath, item) => deleteItem(itemPath, { guid: item.id }),
             ).then((result) => {
               setMultiRecycleStatus({
                 text: formatMultiFolderRecycleStatus(result),

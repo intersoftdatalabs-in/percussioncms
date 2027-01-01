@@ -16,10 +16,12 @@
  */
 
 /**
- * Playwright surface: #4857 / parent #4530 — Content → Recycle selected.
+ * Playwright surface: #4857 / #9805 / parent #4530 — Content → Recycle
+ * selected.
  *
- * One confirm recycles checked pages/assets, names skipped folders, and
- * does not report a partial HTTP failure as full success.
+ * One confirm recycles checked pages/assets and folders (folders via
+ * recursive pathmanagement deleteFolder) and does not report a partial HTTP
+ * failure as full success.
  *
  * Run (QA mode after perc-devctl qa-up):
  * npm run test:surface -- --path tests/explorer-multi-recycle.spec.js
@@ -51,6 +53,7 @@ const {
 const {
   expandExplorerTreeNode,
 } = require("./helpers/explorer-sites-list-create");
+const { listFolderChildren } = require("./helpers/empty-recycling");
 
 const TAGS = ["@explorer-multi-recycle", "@explorer", "@item", "@smoke"];
 
@@ -75,9 +78,9 @@ async function checkRow(page, list, name) {
   void page;
 }
 
-test.describe("Explorer multi-select recycle (#4857)", () => {
+test.describe("Explorer multi-select recycle (#4857 / #9805)", () => {
   test(
-    "UI: one confirm recycles pages, names skipped folders, partial failure stays visible",
+    "UI: one confirm recycles pages and folders, partial failure stays visible",
     { tag: TAGS },
     async ({ page, request }) => {
       test.setTimeout(180_000);
@@ -91,6 +94,8 @@ test.describe("Explorer multi-select recycle (#4857)", () => {
       const deleteItemUrls = [];
       /** @type {string[]} */
       const deleteFolderUrls = [];
+      /** @type {string[]} */
+      const deleteFolderBodies = [];
       page.on("request", (req) => {
         const url = req.url();
         if (req.method() === "OPTIONS") return;
@@ -102,6 +107,7 @@ test.describe("Explorer multi-select recycle (#4857)", () => {
           isPathmanagementDeleteFolderUrl(url)
         ) {
           deleteFolderUrls.push(url);
+          deleteFolderBodies.push(String(req.postData() || ""));
         }
       });
 
@@ -130,6 +136,12 @@ test.describe("Explorer multi-select recycle (#4857)", () => {
           adminBasicAuthHeaders(),
           { parentPath: sourcePath, name: folderName },
         );
+        await seedDisposableAsset(request, BASE_URL, adminBasicAuthHeaders(), {
+          parentPath: String(
+            nestedFolder.path || `${sourcePath}/${folderName}`,
+          ),
+          name: `qa9805child${stamp}`,
+        });
         await seedDisposableAsset(request, BASE_URL, adminBasicAuthHeaders(), {
           parentPath: sourcePath,
           name: okName,
@@ -191,11 +203,30 @@ test.describe("Explorer multi-select recycle (#4857)", () => {
         await expect(result).toHaveAttribute("data-outcome", "partial");
         await expect(result).toContainText(folderName);
         await expect(result).toContainText(missName);
+        await expect(result).toContainText("Recycled:");
         expect(
-          deleteFolderUrls,
-          "folders must not be posted to path deleteFolder",
-        ).toEqual([]);
+          deleteFolderUrls.length,
+          "checked folders are recycled via path deleteFolder",
+        ).toBe(1);
+        expect(
+          deleteFolderBodies.some(
+            (body) =>
+              body.includes(folderName) &&
+              body.includes('"skipItems":"NO"'),
+          ),
+          "folder recycle sends recursive DeleteFolderCriteria (skipItems NO)",
+        ).toBe(true);
         expect(deleteItemUrls.length).toBeGreaterThanOrEqual(1);
+        const recycledChildren = await listFolderChildren(
+          request,
+          BASE_URL,
+          adminBasicAuthHeaders(),
+          `Recycling/Assets/${sourceName}`,
+        );
+        expect(
+          recycledChildren.map((c) => String(c.name || "")),
+          "recycled folder is in the recycle bin under its original path",
+        ).toContain(folderName);
 
         await expectNoSeriousA11yViolations(page, {
           scope: `[data-testid="${COPY_TEST_IDS.shell}"]`,

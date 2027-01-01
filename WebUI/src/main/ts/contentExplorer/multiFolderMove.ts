@@ -28,12 +28,10 @@ export interface MultiFolderMoveFailure {
 
 export interface MultiFolderMoveResult {
   movedNames: string[];
-  skippedFolderNames: string[];
   failures: MultiFolderMoveFailure[];
   /**
-   * True only when at least one page or asset moved and none of those
-   * moves failed. Skipped folders do not make a partial HTTP failure look
-   * successful, and a selection of only folders is not success (#4856).
+   * True only when at least one page, asset, or folder moved and none of
+   * those moves failed. A partial HTTP failure is not full success (#4856).
    */
   fullSuccess: boolean;
 }
@@ -48,43 +46,94 @@ function displayName(item: PSPathItem): string {
 }
 
 /**
- * Folders are not moved by this command. Pages, assets, and other non-folder
- * rows with a path are. A non-folder row with no path is a failure.
+ * Canonical CMS path for a move guard. CMS paths are URL-style logical
+ * paths, never OS filesystem paths: collapse duplicate separators, drop
+ * trailing slash, and compare case-insensitively.
+ */
+function normalizeMovePath(path: string | null | undefined): string {
+  let p = String(path ?? "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/\/{2,}/g, "/");
+  if (p.length > 1) {
+    p = p.replace(/\/+$/, "");
+  }
+  p = p.toLowerCase();
+  // Folder rows from the listing carry the repository form
+  // (/Folders/$System$/Assets/…) while the destination picker carries the
+  // finder form (/Assets/…). Both name the same CMS folder (#9805).
+  const systemAssets = "/folders/$system$/assets";
+  if (p === systemAssets || p.startsWith(`${systemAssets}/`)) {
+    p = `/assets${p.slice(systemAssets.length)}`;
+  }
+  const systemSites = "/folders/$system$/sites";
+  if (p === systemSites || p.startsWith(`${systemSites}/`)) {
+    p = `/sites${p.slice(systemSites.length)}`;
+  }
+  return p;
+}
+
+/**
+ * True when moving {@code sourcePath} to {@code targetPath} would move a
+ * folder into itself or one of its descendants. The API rejects such a
+ * move; the caller names it as a failure instead of posting it (#9805).
+ */
+export function isFolderMoveIntoItselfOrDescendant(
+  sourcePath: string | null | undefined,
+  targetPath: string | null | undefined,
+): boolean {
+  const source = normalizeMovePath(sourcePath);
+  const target = normalizeMovePath(targetPath);
+  if (!source || !target) return false;
+  if (source === "/") return true;
+  return target === source || target.startsWith(`${source}/`);
+}
+
+/**
+ * Pages/assets go to the single-item move call and folders to the folder
+ * move call. Any row with no path is a failure, not a skipped folder.
  */
 export function partitionMultiFolderMove(items: readonly PSPathItem[]): {
   movable: PSPathItem[];
-  skippedFolderNames: string[];
+  folders: PSPathItem[];
   missingPath: PSPathItem[];
 } {
   const movable: PSPathItem[] = [];
-  const skippedFolderNames: string[] = [];
+  const folders: PSPathItem[] = [];
   const missingPath: PSPathItem[] = [];
   for (const item of items) {
-    if (isFolder(item)) {
-      skippedFolderNames.push(displayName(item));
-      continue;
-    }
     if (!(item.path || "").trim()) {
       missingPath.push(item);
       continue;
     }
+    if (isFolder(item)) {
+      folders.push(item);
+      continue;
+    }
     movable.push(item);
   }
-  return { movable, skippedFolderNames, missingPath };
+  return { movable, folders, missingPath };
 }
 
 /**
- * Moves each non-folder selection into {@code targetPath} with the existing
- * single-item move call. Continues after an HTTP failure so earlier moves
- * stay in the destination. Does not move folders.
+ * Moves each checked row into {@code targetPath}: pages, assets, and other
+ * non-folder rows with the single-item move call ({@code POST
+ * /folders/move/item}) and folders with the folder move call ({@code POST
+ * /folders/move/folder}). A folder cannot be moved into itself or a
+ * descendant — that row fails locally with the folder-aware message and
+ * no request is sent. Continues after an HTTP failure so earlier moves
+ * stay in the destination; partial failures are never full success.
  */
 export async function moveCheckedItemsToFolder(
   items: readonly PSPathItem[],
   targetPath: string,
   moveOne: (sourcePath: string, targetFolderPath: string) => Promise<void>,
+  moveOneFolder: (
+    sourcePath: string,
+    targetFolderPath: string,
+  ) => Promise<void>,
 ): Promise<MultiFolderMoveResult> {
-  const { movable, skippedFolderNames, missingPath } =
-    partitionMultiFolderMove(items);
+  const { movable, folders, missingPath } = partitionMultiFolderMove(items);
   const movedNames: string[] = [];
   const failures: MultiFolderMoveFailure[] = missingPath.map((item) => ({
     name: displayName(item),
@@ -102,9 +151,30 @@ export async function moveCheckedItemsToFolder(
       });
     }
   }
+  for (const item of folders) {
+    const source = item.path.trim();
+    if (isFolderMoveIntoItselfOrDescendant(source, target)) {
+      failures.push({
+        name: displayName(item),
+        message: message(EXPLORER_MSG.DROP_INVALID_DESCENDANT).replace(
+          "{path}",
+          target,
+        ),
+      });
+      continue;
+    }
+    try {
+      await moveOneFolder(source, target);
+      movedNames.push(displayName(item));
+    } catch (err) {
+      failures.push({
+        name: displayName(item),
+        message: formatMoveItemError(err),
+      });
+    }
+  }
   return {
     movedNames,
-    skippedFolderNames,
     failures,
     fullSuccess: failures.length === 0 && movedNames.length > 0,
   };
@@ -139,11 +209,11 @@ export function formatMultiFolderMoveStatus(
   } else {
     parts.push(message(EXPLORER_MSG.MULTI_MOVE_NONE));
   }
-  if (result.skippedFolderNames.length > 0) {
+  if (result.movedNames.length > 0) {
     parts.push(
-      message(EXPLORER_MSG.MULTI_MOVE_SKIPPED).replace(
+      message(EXPLORER_MSG.MULTI_MOVE_MOVED).replace(
         "{names}",
-        result.skippedFolderNames.join(", "),
+        result.movedNames.join(", "),
       ),
     );
   }
