@@ -21,6 +21,7 @@ import {
   buildRegionCssRuleCss,
   clearRegionCssCache,
   deleteRegionCss,
+  escapeRegionIdForCss,
   getRegionCss,
   isSafeRegionId,
   isValidCssPropertyName,
@@ -258,6 +259,33 @@ describe("themeRegionCssApi (#9801)", () => {
         { name: "color", value: " red " },
       ]),
     ).toEqual([{ name: "color", value: "red" }]);
+  });
+
+  it("escapeRegionIdForCss escapes backslashes before dots (CodeQL 2160)", () => {
+    // Valid (safe) ids: behaviour unchanged — dots escaped, rest untouched.
+    expect(escapeRegionIdForCss("new.name")).toBe("new\\.name");
+    expect(escapeRegionIdForCss("a-b_c1")).toBe("a-b_c1");
+    expect(escapeRegionIdForCss("container")).toBe("container");
+    // A pre-existing backslash must not hijack the dot escape: a\.b is the
+    // id `a\.b`, so both the backslash and the dot need escaping.
+    expect(escapeRegionIdForCss("a\\.b")).toBe("a\\\\\\.b");
+    expect(escapeRegionIdForCss("a\\")).toBe("a\\\\");
+    expect(escapeRegionIdForCss("\\")).toBe("\\\\");
+    // Callers gate on isSafeRegionId, so backslash ids never render a rule.
+    expect(
+      buildRegionCssRuleCss({
+        outerRegionName: "a\\.b",
+        regionName: "inner",
+        properties: [{ name: "color", value: "red" }],
+      }),
+    ).toBe("");
+    expect(
+      buildRegionCssRuleCss({
+        outerRegionName: "outer",
+        regionName: "a\\b",
+        properties: [{ name: "color", value: "red" }],
+      }),
+    ).toBe("");
   });
 
   it("buildRegionCssRuleCss mirrors the backend selector escaping", () => {

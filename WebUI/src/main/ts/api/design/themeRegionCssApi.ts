@@ -310,9 +310,17 @@ export async function clearRegionCssCache(
   );
 }
 
-/** Escape dots in a region id the same way the backend CSS writer does. */
+/**
+ * Escape a region id for a CSS id selector: backslashes first, then dots.
+ * Order matters — escaping dots first would let a pre-existing backslash
+ * hijack the inserted escape (a backslash before a dot would turn an id
+ * selector into id+class). For ids accepted by {@link isSafeRegionId} (the
+ * only callers, through {@link buildRegionCssRuleCss}) the output matches
+ * the backend CSS writer, which escapes dots the same way. CodeQL alert
+ * 2160, PR #9817.
+ */
 export function escapeRegionIdForCss(regionId: string): string {
-  return regionId.replace(/\./g, "\\.");
+  return regionId.replace(/\\/g, "\\\\").replace(/\./g, "\\.");
 }
 
 /**
