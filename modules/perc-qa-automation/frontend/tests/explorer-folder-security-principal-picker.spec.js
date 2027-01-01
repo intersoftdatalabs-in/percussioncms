@@ -32,6 +32,7 @@ const {
   isSaveFolderPropertiesUrl,
   isKnownExplorerSitesConsoleNoise,
 } = require("./helpers/explorer-folder-acl-save");
+const { expectNoSeriousA11yViolations } = require("./helpers/a11y");
 
 const TAGS = ["@explorer-folder-security-principal-picker", "@explorer", "@folder", "@smoke"];
 const WRITE = "folder-security-list-writePrincipals";
@@ -159,6 +160,11 @@ test.describe("Explorer folder security principal picker (#9848 / #4530)", () =>
           const suggestion = page.locator(`[data-testid="${WRITE}-suggestion-Admin"]`);
           await expect(suggestion, "Admin role suggestion from /roles/list").toBeVisible({
             timeout: 20_000,
+          });
+          // Live axe gate while the picker + suggestion list are visible,
+          // scoped to the security panel (WebUI/AGENTS.md a11y gate).
+          await expectNoSeriousA11yViolations(page, {
+            scope: '[data-testid="folder-security-panel"]',
           });
           await suggestion.click();
         } else {
