@@ -40,6 +40,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.context.annotation.Primary;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -60,9 +61,16 @@ import tools.jackson.databind.node.ObjectNode;
  * identifiers, not secrets, but are treated as account-identifying data: comparisons at sign-in
  * use constant-time equality and this store is never rendered outside the owning user's profile.
  * Structured audit events (#9238) are emitted here for both storage modes.
+ *
+ * <p>This delegating bean is {@code @Primary} for {@link IPSSsoAccountLinkService} (#9785): the
+ * database store bean ({@code sys_ssoAccountLinkStore}, #9706) implements the same interface in
+ * the same webapp context, so unqualified by-type resolution must still land here (the store
+ * stays reachable by bean name). Known login-service injection points also name this bean
+ * explicitly via {@code @Qualifier}.
  */
 @PSSiteManageBean("sys_ssoAccountLinkService")
 @Lazy
+@Primary
 public class SsoAccountLinkService implements IPSSsoAccountLinkService {
 
   private static final Logger log = LogManager.getLogger(SsoAccountLinkService.class);
