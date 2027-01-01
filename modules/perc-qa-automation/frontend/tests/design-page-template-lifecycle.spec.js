@@ -267,6 +267,7 @@ test.describe("Design page template lifecycle (#8540)", () => {
 
       // --- HTML metadata edit + reload persistence via UI ---
       const headMarker = `<meta name="qa-8540" content="${marker}">`;
+      const descriptionMarker = `QA description ${marker}`;
       rowIndex = await rowIndexForTemplateName(page, createdName);
       await page
         .locator(`[data-testid="design-layout-metadata-${rowIndex}"]`)
@@ -277,12 +278,43 @@ test.describe("Design page template lifecycle (#8540)", () => {
       await page
         .locator('[data-testid="design-layout-metadata-head"]')
         .fill(headMarker);
+      await page
+        .locator('[data-testid="design-layout-metadata-description"]')
+        .fill(descriptionMarker);
       await page.locator('[data-testid="design-layout-metadata-save"]').click();
       await expect(
         page.locator('[data-testid="design-layout-metadata-notice"]'),
       ).toBeVisible({ timeout: 20_000 });
 
       await openPageTemplatesTab(page);
+      rowIndex = await rowIndexForTemplateName(page, createdName);
+      await page
+        .locator(`[data-testid="design-layout-metadata-${rowIndex}"]`)
+        .click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-head"]'),
+      ).toHaveValue(headMarker, { timeout: 20_000 });
+      // #9803: the saved description round-trips through load/save.
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-description"]'),
+      ).toHaveValue(descriptionMarker, { timeout: 20_000 });
+
+      // #9803: Edit layout from the list metadata panel opens the
+      // template's layout editor.
+      await page
+        .locator('[data-testid="design-layout-metadata-edit-layout"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="design-layout-editor"]'),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-panel"]'),
+      ).toHaveCount(0);
+      await page.locator('[data-testid="design-layout-back"]').click();
+      await expect(page.locator('[data-testid="design-layout-table"]')).toBeVisible({
+        timeout: 20_000,
+      });
+
       rowIndex = await rowIndexForTemplateName(page, createdName);
       await page
         .locator(`[data-testid="design-layout-metadata-${rowIndex}"]`)
@@ -565,6 +597,50 @@ test.describe("Design page template lifecycle (#8540)", () => {
         page.locator('[data-testid="design-layout-metadata-head"]'),
       ).toBeVisible({ timeout: 20_000 });
       await page.locator('[data-testid="design-layout-metadata-back"]').click();
+      await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.locator('[data-testid="design-layout-css-override"]')).toHaveValue(
+        cssMarker,
+      );
+      await expect(
+        page.locator('[data-testid="design-layout-dirty"]'),
+      ).toBeVisible();
+
+      // #9803: reverse Edit layout navigation from the metadata panel.
+      // Dirty metadata is guarded by the same discard confirmation, and
+      // confirming returns to the still-open editor with CSS intact.
+      await page.locator('[data-testid="design-layout-editor-metadata"]').click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-description"]'),
+      ).toBeVisible({ timeout: 20_000 });
+      await page
+        .locator('[data-testid="design-layout-metadata-description"]')
+        .fill(`unsaved ${marker}`);
+      await page
+        .locator('[data-testid="design-layout-metadata-edit-layout"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-confirm"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="design-layout-metadata-confirm-cancel"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-panel"]'),
+      ).toBeVisible();
+      await page
+        .locator('[data-testid="design-layout-metadata-edit-layout"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-confirm"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="design-layout-metadata-confirm-ok"]')
+        .click();
+      await expect(
+        page.locator('[data-testid="design-layout-metadata-panel"]'),
+      ).toHaveCount(0, { timeout: 10_000 });
       await expect(page.locator('[data-testid="design-layout-editor"]')).toBeVisible({
         timeout: 20_000,
       });

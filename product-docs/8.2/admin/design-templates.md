@@ -661,10 +661,11 @@ The layout editor header (next to **Page templates** back) offers two
 direct actions for the template being edited, so you do not have to return
 to the list and re-locate the row:
 
-- **HTML metadata** opens the template's metadata panel (head/body code,
-  protected region, doc type — see [Edit HTML metadata](#edit-html-metadata)
-  below). **Page templates** (back) in that panel returns to the layout
-  editor.
+- **HTML metadata** opens the template's metadata panel (description,
+  head/body code, protected region, doc type — see
+  [Edit HTML metadata](#edit-html-metadata) below). **Page templates** (back)
+  in that panel returns to the layout editor, and the panel's **Edit layout**
+  button also returns directly to the layout editor.
 - **Sites** opens the site-assignment dialog over the editor (see
   [Assign a page template to sites](#assign-a-page-template-to-sites)
   below). For **read-only base** templates the Sites action is disabled,
@@ -680,6 +681,13 @@ metadata with **Save metadata** in its panel — each surface persists its
 own changes. The editor's **Page templates** (back) navigation itself is
 unchanged: leaving the editor with unsaved edits still asks you to
 confirm discarding them.
+
+Navigation works in both directions. The metadata panel's **Edit layout**
+button returns to the layout editor — from the editor jump it reveals
+the still-open editor with unsaved layout edits intact; from the library
+row jump (no editor open yet) it opens that template's layout editor.
+When metadata has unsaved edits, **Edit layout** asks you to confirm
+discarding them first, the same guard as **Page templates** (back).
 
 ### Create or clone a page template
 
@@ -725,11 +733,12 @@ sites) and `POST /sitemanage/sitetemplates/` with one `assignTemplates` row.
 
 ### Edit HTML metadata
 
-Choose **HTML metadata** on a row to edit the template's head/body code
-slots and doc type, independently of the layout editor:
+Choose **HTML metadata** on a row to edit the template's description,
+head/body code slots, and doc type, independently of the layout editor:
 
 | Field | Meaning |
 |-------|---------|
+| **Description** | Free-text description of the template. Saved with the rest of the metadata and shown on the template library row after reload. |
 | **Additional code in head** | Markup inserted into the page `<head>` (for example meta tags or styles). |
 | **Code after body start** | Markup inserted immediately after the opening `<body>` tag. |
 | **Code before body close** | Markup inserted immediately before the closing `</body>` tag. |
@@ -739,10 +748,11 @@ slots and doc type, independently of the layout editor:
 **Save metadata** stays disabled until you change a field; while edits
 are unsaved the panel shows **Unsaved metadata changes**. After a
 successful save the panel is clean again and Save disables. Leaving
-with unsaved edits — choosing **Page templates** (Back) or closing or
-reloading the browser tab — asks you to confirm discarding them first,
-so head/body code, protected-region, and doc-type edits are not lost
-silently. Reopening the panel shows the saved values.
+with unsaved edits — choosing **Page templates** (Back), choosing
+**Edit layout**, or closing or reloading the browser tab — asks you to
+confirm discarding them first, so description, head/body code,
+protected-region, and doc-type edits are not lost silently. Reopening
+the panel shows the saved values (including the saved description).
 Metadata uses `GET /services/pagemanagement/template/loadTemplateMetadata/{id}`
 and `POST /services/pagemanagement/template/saveTemplateMetadata`.
 

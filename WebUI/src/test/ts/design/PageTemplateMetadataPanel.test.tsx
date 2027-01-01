@@ -119,9 +119,19 @@ function metadataFixture(
   };
 }
 
-function renderPanel() {
+function renderPanel({
+  onEditLayout,
+}: {
+  onEditLayout?: () => void;
+} = {}) {
   const onBack = vi.fn();
-  render(<PageTemplateMetadataPanel idOrName="tpl-1" onBack={onBack} />);
+  render(
+    <PageTemplateMetadataPanel
+      idOrName="tpl-1"
+      onBack={onBack}
+      onEditLayout={onEditLayout}
+    />,
+  );
   return { onBack };
 }
 
@@ -509,6 +519,102 @@ describe("PageTemplateMetadataPanel (#8825)", () => {
       target: { value: "unsaved" },
     });
     expect(dispatchBeforeUnload()).toHaveBeenCalled();
+  });
+
+  it("renders an editable description wired to dirty tracking and save (#9803)", async () => {
+    renderPanel();
+    const description = await screen.findByTestId(
+      "design-layout-metadata-description",
+    );
+    expect(description).toHaveValue("desc");
+    // Loaded value is not dirty.
+    expect(screen.getByTestId("design-layout-metadata-save")).toBeDisabled();
+
+    fireEvent.change(description, {
+      target: { value: "Updated template description" },
+    });
+    expect(screen.getByTestId("design-layout-metadata-dirty")).toHaveTextContent(
+      DESIGN_MSG.PT_METADATA_DIRTY,
+    );
+    fireEvent.click(screen.getByTestId("design-layout-metadata-save"));
+    await waitFor(() =>
+      expect(savePageTemplateHtmlMetadata).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "tpl-1",
+          description: "Updated template description",
+        }),
+      ),
+    );
+    await screen.findByTestId("design-layout-metadata-notice");
+    // Saved value becomes the new clean baseline.
+    expect(
+      screen.getByTestId("design-layout-metadata-description"),
+    ).toHaveValue("Updated template description");
+    expect(screen.getByTestId("design-layout-metadata-save")).toBeDisabled();
+
+    // Reverting to the saved value reads clean.
+    fireEvent.change(
+      screen.getByTestId("design-layout-metadata-description"),
+      { target: { value: "another" } },
+    );
+    expect(screen.getByTestId("design-layout-metadata-dirty")).toBeTruthy();
+    fireEvent.change(
+      screen.getByTestId("design-layout-metadata-description"),
+      { target: { value: "Updated template description" } },
+    );
+    expect(screen.queryByTestId("design-layout-metadata-dirty")).toBeNull();
+  });
+
+  it("does not render Edit layout when onEditLayout is not provided (#9803)", async () => {
+    renderPanel();
+    await screen.findByTestId("design-layout-metadata-head");
+    expect(
+      screen.queryByTestId("design-layout-metadata-edit-layout"),
+    ).toBeNull();
+  });
+
+  it("Edit layout navigates without confirmation when metadata is clean (#9803)", async () => {
+    const onEditLayout = vi.fn();
+    renderPanel({ onEditLayout });
+    await screen.findByTestId("design-layout-metadata-head");
+    const editLayout = screen.getByTestId(
+      "design-layout-metadata-edit-layout",
+    );
+    expect(editLayout).toHaveTextContent(DESIGN_MSG.LAYOUT_OPEN);
+    fireEvent.click(editLayout);
+    expect(onEditLayout).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("design-layout-metadata-confirm")).toBeNull();
+  });
+
+  it("Edit layout confirms before discarding unsaved metadata edits (#9803)", async () => {
+    const onEditLayout = vi.fn();
+    renderPanel({ onEditLayout });
+    await screen.findByTestId("design-layout-metadata-head");
+    fireEvent.change(screen.getByTestId("design-layout-metadata-description"), {
+      target: { value: "unsaved description" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-metadata-edit-layout"));
+    await screen.findByTestId("design-layout-metadata-confirm");
+    expect(
+      screen.getByTestId("design-layout-metadata-confirm-body"),
+    ).toHaveTextContent(DESIGN_MSG.PT_METADATA_DIRTY_CONFIRM);
+    expect(onEditLayout).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-confirm-cancel"));
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("design-layout-metadata-confirm"),
+      ).toBeNull(),
+    );
+    expect(onEditLayout).not.toHaveBeenCalled();
+    expect(
+      screen.getByTestId("design-layout-metadata-description"),
+    ).toHaveValue("unsaved description");
+
+    fireEvent.click(screen.getByTestId("design-layout-metadata-edit-layout"));
+    await screen.findByTestId("design-layout-metadata-confirm");
+    fireEvent.click(screen.getByTestId("design-layout-metadata-confirm-ok"));
+    await waitFor(() => expect(onEditLayout).toHaveBeenCalledTimes(1));
   });
 
   it("surfaces an API load failure with its status and renders no editor", async () => {
