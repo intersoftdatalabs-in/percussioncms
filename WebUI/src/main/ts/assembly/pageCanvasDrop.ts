@@ -25,8 +25,9 @@
  * locked, unknown, or non-region target is ignored; a locked-region drop
  * is refused with the locked hint; shared assets place through
  * {@code placeSharedAssetWidget}; widgets move/reorder/add through the
- * guarded page-region helpers. The caller applies the returned plan
- * (notice + regions) to host state.</p>
+ * guarded page-region helpers. The type-less asset content-type guess is
+ * injected by the caller so the planner stays pure. The caller applies
+ * the returned plan (notice + regions) to host state.</p>
  */
 
 import type { LayoutWidgetOption } from "../api/design/types";
@@ -170,7 +171,7 @@ function planCanvasAssetDrop(
     return { action: "refuse", key: ASSEMBLY_MSG.ASSET_PLACE_FAILED };
   }
   // The sender propagates the drag payload's authoritative asset
-  // content type/id; the extension guess is only a fallback for
+  // content type/id; the injected type guess is only a fallback for
   // payloads that carry none.
   const authoritativeType = (item.type ?? "").trim();
   const authoritativeAssetId = (item.assetId ?? "").trim();
