@@ -44,7 +44,9 @@ import org.apache.commons.lang3.StringUtils;
  * perc-datasources} definitions; #9237 — outbound {@code allowedUrls}/{@code blockedUrls}
  * patterns, {@code proxy-config.xml}, and {@code delivery-servers.xml}) are appended at read
  * time by {@code ReadOnlyConfigDomains} with {@code readOnly=true}; they are never written
- * through this catalog.
+ * through this catalog. The one promoted exception is the CMS {@code log4j2.xml} logger levels
+ * (#9836): discovered writable typed-enum entries ({@link #LOG4J2_LEVEL_VALUES}) written back
+ * to {@code log4j2.xml} by the adaptor; appender paths and every DTS log4j2 file stay read-only.
  *
  * <p>Pure and server-singleton-free so masking/search behavior is unit-testable: callers inject
  * the live-value lookup. Secret classification is defense-in-depth — an entry is secret when the
@@ -61,6 +63,56 @@ final class ConfigurationCatalog {
   static final String SOURCE_CONFIG_XML = "config.xml";
   static final String VISIBILITY_ADMIN = "ADMIN";
   static final String VISIBILITY_DEVELOPER = "DEVELOPER";
+
+  /**
+   * CMS {@code log4j2.xml} logger-level vocabulary (#9836): the levels accepted for the typed
+   * writable logger-level entries, in canonical upper-case form. Writes are matched
+   * case-insensitively and persisted in this canonical form; the shipped file's lower-case
+   * spellings (e.g. {@code info}) normalize to the same tokens on read.
+   */
+  static final List<String> LOG4J2_LEVEL_VALUES =
+      List.of("OFF", "FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE", "ALL");
+
+  private static final Set<String> LOG4J2_LEVEL_SET = Set.copyOf(LOG4J2_LEVEL_VALUES);
+
+  private static final String LOG4J2_LEVEL_KEY_PREFIX = "log4j2.logger.";
+  private static final String LOG4J2_LEVEL_KEY_SUFFIX = ".level";
+
+  /**
+   * True for a CMS {@code log4j2.xml} logger-level catalog key ({@code log4j2.logger.<name>.level},
+   * including {@code log4j2.logger.root.level} for the root logger) (#9836). Logger names are
+   * dynamic (they may contain dots or any other characters), so the level enum is pattern-based
+   * rather than a per-key rule table. DTS per-service/Tomcat keys ({@code dts.log4j2.…}) never
+   * match and stay read-only.
+   */
+  static boolean isCmsLog4j2LoggerLevelKey(String key) {
+    return key != null
+        && key.startsWith(LOG4J2_LEVEL_KEY_PREFIX)
+        && key.endsWith(LOG4J2_LEVEL_KEY_SUFFIX)
+        && key.length() > LOG4J2_LEVEL_KEY_PREFIX.length() + LOG4J2_LEVEL_KEY_SUFFIX.length();
+  }
+
+  /** Logger namesegment of a CMS log4j2 level key ({@code root} for the root logger), or null. */
+  static String log4j2LoggerName(String key) {
+    if (!isCmsLog4j2LoggerLevelKey(key)) {
+      return null;
+    }
+    return key.substring(
+        LOG4J2_LEVEL_KEY_PREFIX.length(), key.length() - LOG4J2_LEVEL_KEY_SUFFIX.length());
+  }
+
+  /**
+   * Canonical upper-case form of a log4j2 level when it names a known level (case-insensitive),
+   * else the value unchanged (custom levels in a hand-edited file stay visible verbatim; they are
+   * still not writable through the catalog until an operator picks a known level).
+   */
+  static String normalizeLog4j2Level(String value) {
+    if (value == null) {
+      return null;
+    }
+    String upper = value.trim().toUpperCase(Locale.ROOT);
+    return LOG4J2_LEVEL_SET.contains(upper) ? upper : value.trim();
+  }
 
   /**
    * Credential-bearing key-name markers, aligned with {@code ReadOnlyConfigDomains.SECRET_KEY_NAME}
@@ -848,6 +900,10 @@ final class ConfigurationCatalog {
       EnumRule rule = enumRule(key);
       if (rule != null) {
         allowedValues = rule.allowedValues().stream().sorted().toList();
+      } else if (isCmsLog4j2LoggerLevelKey(key)) {
+        // Dynamic logger names (#9836): the typed enum is pattern-based, sorted like every
+        // other enum rule so the schema-driven editor renders one vocabulary.
+        allowedValues = LOG4J2_LEVEL_VALUES.stream().sorted().toList();
       }
     }
     NumericRule numeric =
@@ -897,6 +953,9 @@ final class ConfigurationCatalog {
         return true;
       }
       default -> {
+        if (isCmsLog4j2LoggerLevelKey(key)) {
+          return false;
+        }
         EnumRule rule = enumRule(key);
         return rule == null || rule.allowEmpty();
       }
@@ -1031,7 +1090,10 @@ final class ConfigurationCatalog {
       default:
         rejectLineBreaks(definition.key(), value);
         validateEnum(definition.key(), value);
-        return value;
+        // CMS log4j2 logger levels persist in canonical upper-case form (#9836).
+        return isCmsLog4j2LoggerLevelKey(definition.key())
+            ? value.toUpperCase(Locale.ROOT)
+            : value;
     }
   }
 
@@ -1577,6 +1639,15 @@ final class ConfigurationCatalog {
   }
 
   private static void validateEnum(String key, String value) {
+    if (isCmsLog4j2LoggerLevelKey(key)) {
+      // Pattern-based level enum (#9836): matched case-insensitively (the shipped file mixes
+      // cases) and canonicalized to upper case by validateAndNormalize; empty is never a level.
+      if (!LOG4J2_LEVEL_SET.contains(value.toUpperCase(Locale.ROOT))) {
+        throw invalid(
+            key, "must be OFF, FATAL, ERROR, WARN, INFO, DEBUG, TRACE, or ALL");
+      }
+      return;
+    }
     EnumRule exact = EXACT_ENUM_RULES.get(key);
     if (exact != null) {
       if (!exact.allowedValues().contains(value)) {

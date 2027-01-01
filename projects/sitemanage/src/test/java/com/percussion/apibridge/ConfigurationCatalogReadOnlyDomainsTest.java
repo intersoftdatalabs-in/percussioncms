@@ -138,24 +138,32 @@ class ConfigurationCatalogReadOnlyDomainsTest {
   }
 
   @Test
-  void log4j2LoggerLevelsAndAppenderPathsAreDiscoveredReadOnly() throws Exception {
+  void log4j2LoggerLevelsAreWritableEnumAndAppenderPathsStayReadOnly() throws Exception {
     ConfigurationCatalogAdaptor adaptor = adaptor(write("log4j2.xml", LOG4J2), null, null);
 
+    // Promoted logger levels (#9836): writable typed enum entries, restart-required, with the
+    // shipped mixed-case spellings canonicalized to the upper-case enum vocabulary.
     ConfigurationCatalogEntry root = adaptor.findEntryByKey("log4j2.logger.root.level");
     assertNotNull(root);
-    assertEquals("info", root.getCurrentValue());
-    assertTrue(root.getReadOnly());
+    assertEquals("INFO", root.getCurrentValue());
+    assertFalse(root.getReadOnly());
+    assertTrue(root.getRestartRequired());
+    assertNotNull(root.getAllowedValues());
+    assertTrue(
+        root.getAllowedValues().containsAll(
+            List.of("OFF", "FATAL", "ERROR", "WARN", "INFO", "DEBUG", "TRACE", "ALL")),
+        "logger level entries must expose the full level enum: " + root.getAllowedValues());
     assertEquals("Logging", root.getCategory());
     assertEquals("log4j2.xml", root.getSourceFile());
     assertFalse(root.getSecret());
 
     ConfigurationCatalogEntry percussion =
         adaptor.findEntryByKey("log4j2.logger.com.percussion.level");
-    assertEquals("info", percussion.getCurrentValue());
-    assertTrue(percussion.getReadOnly());
+    assertEquals("INFO", percussion.getCurrentValue());
+    assertFalse(percussion.getReadOnly());
 
     assertEquals(
-        "error", adaptor.findEntryByKey("log4j2.logger.org.hibernate.level").getCurrentValue());
+        "ERROR", adaptor.findEntryByKey("log4j2.logger.org.hibernate.level").getCurrentValue());
     // A logger without an explicit level inherits — nothing is discovered for it.
     assertNull(adaptor.findEntryByKey("log4j2.logger.com.example.inherited.level"));
 
@@ -173,7 +181,10 @@ class ConfigurationCatalogReadOnlyDomainsTest {
     // Category and sourceFile filters reach the discovered domain.
     List<ConfigurationCatalogEntry> logging = adaptor.listEntries(null, "Logging", null);
     assertTrue(logging.stream().allMatch(e -> "Logging".equals(e.getCategory())));
-    assertTrue(logging.stream().filter(e -> e.getKey().startsWith("log4j2."))
+    // Logger levels are writable (#9836); appender paths in the same file stay read-only.
+    assertTrue(logging.stream().filter(e -> e.getKey().startsWith("log4j2.logger."))
+        .allMatch(e -> Boolean.FALSE.equals(e.getReadOnly())));
+    assertTrue(logging.stream().filter(e -> e.getKey().startsWith("log4j2.appender."))
         .allMatch(e -> Boolean.TRUE.equals(e.getReadOnly())));
     List<ConfigurationCatalogEntry> ds = adaptor.listEntries(null, null, "log4j2.XML");
     assertFalse(ds.isEmpty());
@@ -440,10 +451,12 @@ class ConfigurationCatalogReadOnlyDomainsTest {
     String log4j2Before = Files.readString(log4j2);
     String propsBefore = Files.readString(props);
 
+    // CMS logger levels are writable since #9836 (covered by ConfigurationCatalogLog4j2WritableTest);
+    // appender paths in the same file stay read-only and reject every write shape with 405.
     WebApplicationException updateEx =
         assertThrows(
             WebApplicationException.class,
-            () -> adaptor.updateValue("log4j2.logger.com.percussion.level", "DEBUG"));
+            () -> adaptor.updateValue("log4j2.appender.FILE.fileName", "/var/log/other.log"));
     assertEquals(405, updateEx.getResponse().getStatus());
 
     WebApplicationException dsEx =
@@ -462,7 +475,7 @@ class ConfigurationCatalogReadOnlyDomainsTest {
     WebApplicationException resetEx =
         assertThrows(
             WebApplicationException.class,
-            () -> adaptor.resetToDefault("log4j2.logger.com.percussion.level"));
+            () -> adaptor.resetToDefault("log4j2.appender.FILE.fileName"));
     assertEquals(405, resetEx.getResponse().getStatus());
 
     assertEquals(log4j2Before, Files.readString(log4j2), "log4j2.xml must be untouched");
@@ -470,7 +483,8 @@ class ConfigurationCatalogReadOnlyDomainsTest {
   }
 
   @Test
-  void importRestatedReadOnlyValuesAreUnchangedAndChangesInvalid() throws Exception {
+  void importRestatedLoggerLevelUnchangedChangedIsChangedAndReadOnlyAppenderInvalid()
+      throws Exception {
     Path log4j2 = write("log4j2.xml", LOG4J2);
     Path props = write("perc-datasources.properties", DATASOURCE_PROPERTIES);
     ConfigurationCatalogAdaptor adaptor = adaptor(log4j2, props, null);
@@ -481,6 +495,9 @@ class ConfigurationCatalogReadOnlyDomainsTest {
     ConfigurationCatalogEntry changed = new ConfigurationCatalogEntry();
     changed.setKey("log4j2.logger.org.hibernate.level");
     changed.setCurrentValue("DEBUG");
+    ConfigurationCatalogEntry appenderChange = new ConfigurationCatalogEntry();
+    appenderChange.setKey("log4j2.appender.FILE.fileName");
+    appenderChange.setCurrentValue("${logdir}/other.log");
     ConfigurationCatalogEntry maskedSecret = new ConfigurationCatalogEntry();
     maskedSecret.setKey("datasources.password");
     maskedSecret.setCurrentValue("********");
@@ -488,10 +505,11 @@ class ConfigurationCatalogReadOnlyDomainsTest {
     ConfigurationCatalogImportRequest request = new ConfigurationCatalogImportRequest();
     request.setSchemaVersion("1");
     request.setDryRun(true);
-    request.setEntries(List.of(restated, changed, maskedSecret));
+    request.setEntries(List.of(restated, changed, appenderChange, maskedSecret));
 
     ConfigurationCatalogImportResult result = adaptor.importEntries(request);
-    assertEquals(3, result.getRows().size());
+    assertEquals(4, result.getRows().size());
+    // Restated in lower case: normalized to the canonical INFO, so still UNCHANGED (#9836).
     assertEquals(
         "UNCHANGED",
         result.getRows().stream()
@@ -499,10 +517,19 @@ class ConfigurationCatalogReadOnlyDomainsTest {
             .findFirst()
             .orElseThrow()
             .getStatus());
+    // A promoted logger level is a real writable change now (#9836), not an INVALID row.
+    assertEquals(
+        "CHANGED",
+        result.getRows().stream()
+            .filter(r -> r.getKey().equals("log4j2.logger.org.hibernate.level"))
+            .findFirst()
+            .orElseThrow()
+            .getStatus());
+    // Appender paths stay read-only: a differing proposed value is INVALID.
     assertEquals(
         "INVALID",
         result.getRows().stream()
-            .filter(r -> r.getKey().equals("log4j2.logger.org.hibernate.level"))
+            .filter(r -> r.getKey().equals("log4j2.appender.FILE.fileName"))
             .findFirst()
             .orElseThrow()
             .getStatus());
@@ -518,7 +545,8 @@ class ConfigurationCatalogReadOnlyDomainsTest {
     request.setDryRun(false);
     IllegalArgumentException applyEx =
         assertThrows(IllegalArgumentException.class, () -> adaptor.importEntries(request));
-    assertTrue(applyEx.getMessage().contains("log4j2.logger.org.hibernate.level"));
+    assertTrue(applyEx.getMessage().contains("log4j2.appender.FILE.fileName"));
+    assertEquals(LOG4J2, Files.readString(log4j2), "blocked import must not touch log4j2.xml");
   }
 
   @Test

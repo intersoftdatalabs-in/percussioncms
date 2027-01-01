@@ -88,6 +88,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
 
 /**
  * Configuration catalog adaptor (#9029 Slice 1 read, Slice 2 typed writes). Live {@code
@@ -98,7 +99,9 @@ import org.w3c.dom.Element;
  * {@code perc-datasources} driver/URL-host/credential-masked metadata, via {@link
  * ReadOnlyConfigDomains}) are merged into reads/exports with {@code readOnly=true}; writes,
  * rollbacks, and import changes against them are rejected (405 / INVALID import row) without
- * touching disk.
+ * touching disk. The promoted exception is the CMS {@code log4j2.xml} logger levels (#9836):
+ * typed writable enum entries written back to {@code log4j2.xml} through the same lock/backup/
+ * audit/rollback/concurrency machinery as {@code server.properties} and {@code config.xml}.
  *
  * <p>Read RBAC: Admin or Designer (Developer) — checked before any lookup so non-privileged
  * callers get 403 without an existence oracle for keys. Visibility (#9067): Designer-only
@@ -238,6 +241,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   private final Supplier<String> actorSupplier;
   private final Clock clock;
   private final Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery;
+  // Write target for the promoted CMS log4j2.xml logger levels (#9836); defaults to the
+  // production discovery layout resolver.
+  private final Supplier<Path> log4j2XmlPath;
   // Durable audit history (#9190, merged in #9215).
   private final ConfigurationCatalogAuditStore auditStore;
 
@@ -366,6 +372,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         null,
         null,
         null,
+        null,
         null);
   }
 
@@ -408,7 +415,51 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         pendingRestartPath,
         bootTimestampSupplier,
         bootIdSupplier,
-        nodeIdSupplier);
+        nodeIdSupplier,
+        null);
+  }
+
+  /**
+   * Full seam including the CMS {@code log4j2.xml} write target (#9836): pending-restart
+   * durability arguments exactly as in the overload above, plus the logger-level backing file
+   * (temp dirs in tests). {@code null} falls back to production discovery-layout resolution
+   * ({@link ReadOnlyConfigDomains#resolveLog4j2XmlPath()}).
+   */
+  ConfigurationCatalogAdaptor(
+      BooleanSupplier readChecker,
+      BooleanSupplier adminChecker,
+      Function<String, String> propertyLookup,
+      Supplier<Map<String, String>> configXmlLookup,
+      Supplier<Path> serverPropertiesPath,
+      Supplier<Path> configXmlPath,
+      BiConsumer<String, String> liveValueUpdater,
+      Consumer<ConfigurationChangeAudit> auditSink,
+      Supplier<String> actorSupplier,
+      Clock clock,
+      Supplier<ReadOnlyConfigDomains.Discovery> readOnlyDiscovery,
+      Supplier<Path> pendingRestartPath,
+      Supplier<Instant> bootTimestampSupplier,
+      Supplier<String> bootIdSupplier,
+      Supplier<String> nodeIdSupplier,
+      Supplier<Path> log4j2XmlPath) {
+    this(
+        readChecker,
+        adminChecker,
+        propertyLookup,
+        configXmlLookup,
+        serverPropertiesPath,
+        configXmlPath,
+        liveValueUpdater,
+        auditSink,
+        actorSupplier,
+        clock,
+        readOnlyDiscovery,
+        null,
+        pendingRestartPath,
+        bootTimestampSupplier,
+        bootIdSupplier,
+        nodeIdSupplier,
+        log4j2XmlPath);
   }
 
   /**
@@ -432,7 +483,10 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       Supplier<Path> pendingRestartPath,
       Supplier<Instant> bootTimestampSupplier,
       Supplier<String> bootIdSupplier,
-      Supplier<String> nodeIdSupplier) {
+      Supplier<String> nodeIdSupplier,
+      Supplier<Path> log4j2XmlPath) {
+    this.log4j2XmlPath =
+        log4j2XmlPath != null ? log4j2XmlPath : ReadOnlyConfigDomains::resolveLog4j2XmlPath;
     this.pendingRestartPath = pendingRestartPath;
     this.bootTimestampSupplier =
         bootTimestampSupplier != null ? bootTimestampSupplier : () -> JVM_BOOT_TIMESTAMP;
@@ -1345,6 +1399,16 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
    * is written here so a parse/serialize failure cannot leave a partial apply).
    */
   private byte[] buildImportedFileBytes(Path target, List<ImportPlan> plans) throws IOException {
+    if (isWritableLog4j2Level(plans.get(0).definition())) {
+      if (!Files.isRegularFile(target)) {
+        throw new IOException("log4j2.xml not found at " + target.getFileName());
+      }
+      Document doc = parseXml(target);
+      for (ImportPlan plan : plans) {
+        applyLog4j2Level(doc, plan.definition(), plan.normalizedValue());
+      }
+      return documentToBytes(doc);
+    }
     if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(plans.get(0).definition().sourceFile())) {
       if (!Files.isRegularFile(target)) {
         throw new IOException("config.xml not found at " + target.getFileName());
@@ -2414,6 +2478,16 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   /** Build the new bytes for one source file from all of its CHANGED bulk-reset plans. */
   private byte[] buildResetFileBytes(Path target, List<ResetPlan> plans) throws IOException {
+    if (isWritableLog4j2Level(plans.get(0).definition())) {
+      if (!Files.isRegularFile(target)) {
+        throw new IOException("log4j2.xml not found at " + target.getFileName());
+      }
+      Document doc = parseXml(target);
+      for (ResetPlan plan : plans) {
+        applyLog4j2Level(doc, plan.definition(), plan.resetValue());
+      }
+      return documentToBytes(doc);
+    }
     if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(plans.get(0).definition().sourceFile())) {
       if (!Files.isRegularFile(target)) {
         throw new IOException("config.xml not found at " + target.getFileName());
@@ -2445,7 +2519,14 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   private Path persistValue(ConfigurationCatalog.Definition definition, Path target, String value)
       throws IOException {
     Path backup = ConfigurationCatalogFileStore.backup(target, clock);
-    if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())) {
+    if (isWritableLog4j2Level(definition)) {
+      if (!Files.isRegularFile(target)) {
+        throw new IOException("log4j2.xml not found at " + target.getFileName());
+      }
+      Document doc = parseXml(target);
+      applyLog4j2Level(doc, definition, value);
+      ConfigurationCatalogFileStore.atomicWrite(target, documentToBytes(doc), backup);
+    } else if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())) {
       if (!Files.isRegularFile(target)) {
         throw new IOException("config.xml not found at " + target.getFileName());
       }
@@ -2469,6 +2550,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   /** Read one key's raw value out of restored file bytes (rollback target state). */
   private String extractValue(ConfigurationCatalog.Definition definition, byte[] bytes)
       throws IOException {
+    if (isWritableLog4j2Level(definition)) {
+      return extractLog4j2Level(parseXmlBytes(bytes), definition);
+    }
     if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())) {
       Document doc = parseXmlBytes(bytes);
       return extractFromXml(doc, definition);
@@ -2488,6 +2572,84 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
           "Configuration key '" + definition.key() + "' is not writable in config.xml",
           Response.Status.INTERNAL_SERVER_ERROR);
     }
+  }
+
+  /**
+   * True for a promoted CMS {@code log4j2.xml} logger-level definition (#9836): writable, sourced
+   * from {@code log4j2.xml}, and keyed {@code log4j2.logger.<name>.level}. Appender paths (same
+   * source file, still read-only) and all DTS/Tomcat log4j2 entries never match.
+   */
+  private static boolean isWritableLog4j2Level(ConfigurationCatalog.Definition definition) {
+    return definition != null
+        && !definition.readOnly()
+        && ReadOnlyConfigDomains.SOURCE_LOG4J2.equals(definition.sourceFile())
+        && ConfigurationCatalog.isCmsLog4j2LoggerLevelKey(definition.key());
+  }
+
+  /** Logger element tags in the CMS {@code log4j2.xml}, in discovery order (mirrors the parser). */
+  private static final String[] LOG4J2_LOGGER_TAGS = {"Logger", "AsyncLogger", "Root", "AsyncRoot"};
+
+  /**
+   * The {@code <Logger>}/{@code <AsyncLogger>} element named by a level key, or the unnamed
+   * {@code <Root>}/{@code <AsyncRoot>} element for the {@code root} key — first match in
+   * discovery tag order, exactly how the entry was discovered. Null when no such element exists.
+   */
+  private static Element findLog4j2LoggerElement(Document doc, String key) {
+    String loggerName = ConfigurationCatalog.log4j2LoggerName(key);
+    if (loggerName == null) {
+      return null;
+    }
+    boolean rootKey = "root".equals(loggerName);
+    for (String tag : LOG4J2_LOGGER_TAGS) {
+      NodeList loggers = doc.getElementsByTagName(tag);
+      for (int i = 0; i < loggers.getLength(); i++) {
+        if (!(loggers.item(i) instanceof Element logger)) {
+          continue;
+        }
+        String name = StringUtils.trimToNull(logger.getAttribute("name"));
+        boolean rootTag = tag.equals("Root") || tag.equals("AsyncRoot");
+        if (rootKey && name == null && rootTag) {
+          return logger;
+        }
+        if (name != null && name.equals(loggerName)) {
+          return logger;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Rewrite one logger's {@code level} attribute in the parsed {@code log4j2.xml} (#9836). A
+   * {@code null} value (reset-to-default) removes the attribute so the logger inherits again.
+   * Only that attribute changes — appenders, sibling loggers, comments, and every other node are
+   * carried through the DOM untouched (the same secured round-trip {@code config.xml} writes use).
+   */
+  private static void applyLog4j2Level(
+      Document doc, ConfigurationCatalog.Definition definition, String value) throws IOException {
+    Element logger = findLog4j2LoggerElement(doc, definition.key());
+    if (logger == null) {
+      throw new IOException(
+          "Logger '"
+              + ConfigurationCatalog.log4j2LoggerName(definition.key())
+              + "' not found in log4j2.xml");
+    }
+    if (value == null) {
+      logger.removeAttribute("level");
+    } else {
+      logger.setAttribute("level", value);
+    }
+  }
+
+  /** Raw level for a writable log4j2 key inside restored backup bytes (#9836), canonicalized. */
+  private static String extractLog4j2Level(
+      Document doc, ConfigurationCatalog.Definition definition) {
+    Element logger = findLog4j2LoggerElement(doc, definition.key());
+    if (logger == null) {
+      return null;
+    }
+    String level = StringUtils.trimToNull(logger.getAttribute("level"));
+    return level == null ? null : ConfigurationCatalog.normalizeLog4j2Level(level);
   }
 
   private static Document parseXml(Path path) throws IOException {
@@ -2613,9 +2775,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       throw readOnlyRejection(definition);
     }
     Supplier<Path> supplier =
-        ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())
-            ? configXmlPath
-            : serverPropertiesPath;
+        isWritableLog4j2Level(definition)
+            ? log4j2XmlPath
+            : ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())
+                ? configXmlPath
+                : serverPropertiesPath;
     Path target;
     try {
       target = supplier.get();
@@ -2970,6 +3134,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   private static void updateLiveServerProperty(String key, String value) {
+    if (ConfigurationCatalog.isCmsLog4j2LoggerLevelKey(key)) {
+      return; // CMS log4j2 levels are re-discovered from log4j2.xml on every read (#9836).
+    }
     ConfigurationCatalog.Definition definition = ConfigurationCatalog.findByKey(key);
     if (definition != null
         && ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())) {
@@ -3000,6 +3167,12 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       Map<String, String> xmlValues,
       Map<String, String> readOnlyRawValues) {
     if (definition.readOnly()) {
+      return readOnlyRawValues != null ? readOnlyRawValues.get(definition.key()) : null;
+    }
+    if (isWritableLog4j2Level(definition)) {
+      // Promoted CMS logger levels (#9836) are live-discovered from log4j2.xml, so their raw
+      // value comes from the discovery map exactly like the read-only domains above — never
+      // from the server.properties lookup.
       return readOnlyRawValues != null ? readOnlyRawValues.get(definition.key()) : null;
     }
     if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())) {

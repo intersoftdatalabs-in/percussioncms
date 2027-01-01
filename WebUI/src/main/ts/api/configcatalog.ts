@@ -67,8 +67,10 @@ export type ConfigurationCatalogEntry = {
   /** ISO-8601 instant a restart has been required since (#9189; mirrors {@code changedAt}). */
   restartRequiredSince?: string;
   /**
-   * True for discovered read-only domain entries (#9122: log4j2.xml / perc-datasources):
-   * inspectable/exportable, but writes and rollbacks are rejected (405).
+   * True for discovered read-only domain entries (#9122: log4j2.xml appender paths,
+   * perc-datasources): inspectable/exportable, but writes and rollbacks are rejected (405).
+   * CMS log4j2 logger levels are the promoted exception (#9836): {@code readOnly=false} with
+   * the level vocabulary in {@code allowedValues}.
    */
   readOnly?: boolean;
   /**

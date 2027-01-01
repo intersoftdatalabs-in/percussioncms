@@ -352,7 +352,8 @@ class ConfigurationCatalogPropertiesImportTest {
   }
 
   @Test
-  void readOnlyKeyRestatedIsUnchangedAndDifferingIsInvalid() throws Exception {
+  void loggerLevelKeyRestatedUnchangedDifferingValidChangedAndInvalidLevelInvalid()
+      throws Exception {
     Path log4j2 = tempDir.resolve("log4j2.xml");
     Files.writeString(
         log4j2,
@@ -369,17 +370,24 @@ class ConfigurationCatalogPropertiesImportTest {
         adaptor.importProperties(key + "=info\n", Boolean.TRUE);
     assertEquals(ConfigurationCatalogImportRow.STATUS_UNCHANGED, rowByKey(restated, key).getStatus());
 
+    // Promoted writable logger level (#9836): a differing valid level is a CHANGED row now.
     ConfigurationCatalogImportResult differing =
         adaptor.importProperties(key + "=debug\n", Boolean.TRUE);
-    ConfigurationCatalogImportRow row = rowByKey(differing, key);
+    assertEquals(
+        ConfigurationCatalogImportRow.STATUS_CHANGED, rowByKey(differing, key).getStatus());
+
+    // An invalid level is rejected as INVALID and blocks the apply without writing anything.
+    ConfigurationCatalogImportResult invalidLevel =
+        adaptor.importProperties(key + "=verbose\n", Boolean.TRUE);
+    ConfigurationCatalogImportRow row = rowByKey(invalidLevel, key);
     assertEquals(ConfigurationCatalogImportRow.STATUS_INVALID, row.getStatus());
     assertNotNull(row.getValidationError());
-    assertTrue(row.getValidationError().contains("read-only"));
+    assertTrue(row.getValidationError().contains("must be OFF"));
 
     IllegalArgumentException blocked =
         assertThrows(
             IllegalArgumentException.class,
-            () -> adaptor.importProperties(key + "=debug\n", Boolean.FALSE));
+            () -> adaptor.importProperties(key + "=verbose\n", Boolean.FALSE));
     assertTrue(blocked.getMessage().contains(key));
     assertTrue(audits.isEmpty());
   }
