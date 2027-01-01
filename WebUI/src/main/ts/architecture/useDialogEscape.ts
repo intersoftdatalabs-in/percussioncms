@@ -193,12 +193,26 @@ export function useDialogEscape(
   useEscapeKey(open, busy, fireRef);
 }
 
+/**
+ * Focusable selector for the trap. {@code iframe} is natively tabbable in
+ * browsers, so it must participate in the cycle: excluding it makes a
+ * preview frame inside a modal keyboard-unreachable (Tab wraps from the
+ * last chrome control back to the first, skipping the frame — #9804).
+ * Elements marked {@code data-focus-trap-sentinel} are native tab stops
+ * placed after an iframe so focus leaving the frame document lands back
+ * inside the dialog; they are excluded from the trap list so the frame
+ * stays the wrap target for Shift+Tab from the first control (see
+ * PreviewDrawer).
+ */
 const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'button:not([disabled]), [href], iframe, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function focusableIn(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-    (el) => el.tabIndex !== -1 && !el.hasAttribute("disabled"),
+    (el) =>
+      el.tabIndex !== -1 &&
+      !el.hasAttribute("disabled") &&
+      !el.hasAttribute("data-focus-trap-sentinel"),
   );
 }
 
@@ -278,6 +292,16 @@ function createTabTrapHandler(root: HTMLElement): (ev: KeyboardEvent) => void {
  * When focus is somehow outside the container, Tab re-anchors to the
  * first control (Shift+Tab to the last), and Tab with no focusable
  * control at all is swallowed.</p>
+ *
+ * <p>An {@code iframe} inside the container participates as a tab stop
+ * (last by DOM order unless controls follow it): Tab from the control
+ * before the frame enters the framed document natively, and Shift+Tab
+ * from the first control wraps onto the frame. Tab pressed inside the
+ * framed document never reaches this handler (separate document), so a
+ * dialog that needs a closed forward cycle places a
+ * {@code data-focus-trap-sentinel} tab stop after the frame whose focus
+ * handler redirects to the first control; backward exit from the frame
+ * lands on the control before the frame natively.</p>
  */
 export function useDialogFocusTrap(
   open: boolean,

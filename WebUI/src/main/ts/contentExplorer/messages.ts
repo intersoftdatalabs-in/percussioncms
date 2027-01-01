@@ -152,6 +152,16 @@ export const EXPLORER_MSG = {
   ASSEMBLER_PREVIEW_NO_TARGET:
     "perc.ui.explorer@This item has no assembler preview target",
   PREVIEW_OPEN_ERROR: "perc.ui.explorer@Could not open preview",
+  /** Embedded quick-preview drawer title (#9804). */
+  PREVIEW_DRAWER_TITLE: "perc.ui.explorer@Quick preview",
+  /** Accessible name for the drawer desktop/mobile viewport toggle (#9804). */
+  PREVIEW_DRAWER_VIEWPORT_ARIA: "perc.ui.explorer@Preview viewport",
+  /** Desktop viewport toggle option (#9804). */
+  PREVIEW_DRAWER_DESKTOP: "perc.ui.explorer@Desktop",
+  /** Mobile viewport toggle option (#9804). */
+  PREVIEW_DRAWER_MOBILE: "perc.ui.explorer@Mobile",
+  /** Open-in-new-tab fallback action for the drawer (#9804). */
+  PREVIEW_DRAWER_OPEN_NEW_TAB: "perc.ui.explorer@Open in new tab",
   ACTION_CREATE_FOLDER: "perc.ui.explorer@Create Folder",
   ACTION_CREATE_FOLDER_NOT_FOUND:
     "perc.ui.explorer@The destination folder was not found",

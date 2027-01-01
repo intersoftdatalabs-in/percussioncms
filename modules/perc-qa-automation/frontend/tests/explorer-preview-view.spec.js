@@ -507,7 +507,16 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
     async ({ page }) => {
       test.setTimeout(90_000);
       const pageErrors = [];
-      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      page.on("pageerror", (err) => {
+        const text = String(err);
+        // The H2 sample page preview renders legacy inline body scripts
+        // (MM_preloadImages) inside the drawer iframe; that content error is
+        // not a shell error (#9804). Keep the gate for shell errors.
+        if (/MM_preloadImages/.test(text)) {
+          return;
+        }
+        pageErrors.push(text);
+      });
       const { hits: findMenuHits } = attachFindMenuStatusCollector(page, BASE_URL);
       const checkInFailures = [];
       page.on("response", (res) => {
@@ -618,7 +627,6 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
       const preview = page.locator(`[data-testid="${TEST_IDS.preview}"]`);
       await expect(preview).toBeEnabled({ timeout: 10_000 });
 
-      const popupPromise = page.waitForEvent("popup", { timeout: 15_000 });
       const previewResponsePromise = page
         .waitForResponse(
           (res) =>
@@ -628,23 +636,25 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
         )
         .catch(() => null);
       await preview.click();
-      const popup = await popupPromise;
-      let popupUrl = popup ? popup.url() : "";
-      if (popup && (!popupUrl || /about:blank/i.test(popupUrl))) {
-        // Best-effort settle wait: the popup may finish loading (or close)
-        // before the wait attaches; the URL assertions below are the hard gate.
-        // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — optional popup load-state wait; rejection means already settled or closed.
-        await popup.waitForLoadState("domcontentloaded").catch(() => {});
-        popupUrl = popup.url();
-      }
+      const drawer = page.locator('[data-testid="explorer-preview-drawer"]');
+      await expect(drawer).toBeVisible({ timeout: 15_000 });
+      await expect(drawer).toHaveAttribute("data-viewport", "desktop");
+      const frame = page.locator('[data-testid="explorer-preview-frame"]');
+      const frameSrc = (await frame.getAttribute("src")) || "";
+      expect(frameSrc, "drawer iframe src").toBeTruthy();
       expect(
-        isEditorHostPreviewUrl(popupUrl),
-        `Preview must not open the React editor host; got ${popupUrl}`,
+        isEditorHostPreviewUrl(frameSrc),
+        `Preview must not open the React editor host; got ${frameSrc}`,
       ).toBe(false);
       expect(
-        isProductPagePreviewUrl(popupUrl),
-        `Preview popup URL should be page render or site-path preview; got ${popupUrl}`,
+        isProductPagePreviewUrl(frameSrc),
+        `Preview drawer URL should be page render or site-path preview; got ${frameSrc}`,
       ).toBe(true);
+      expect(
+        (await frame.getAttribute("sandbox")) || "",
+        "preview iframe must be sandboxed",
+      ).toMatch(/allow-scripts/);
+      const frameAbsUrl = new URL(frameSrc, BASE_URL).toString();
       const previewRes = await previewResponsePromise;
       let previewBody = "";
       if (previewRes) {
@@ -654,16 +664,16 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
         ).toBe(200);
         previewBody = await previewRes.text();
       } else {
-        const probe = await page.request.get(popupUrl);
+        const probe = await page.request.get(frameAbsUrl);
         expect(
           probe.status(),
-          `Preview host ${popupUrl} should be HTTP 200`,
+          `Preview host ${frameAbsUrl} should be HTTP 200`,
         ).toBe(200);
         previewBody = await probe.text();
       }
       if (
         /percmobilepreview=|\/assembler\/render|\/pagemanagement\/render\/page\//i.test(
-          popupUrl,
+          frameSrc,
         )
       ) {
         expect(
@@ -675,6 +685,18 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
           `Assembled preview must be HTML, not NPE/JSP/PSErrors writer text; body=${String(previewBody).slice(0, 240)}`,
         ).toBe(true);
       }
+
+      // Desktop / Mobile viewport toggle (#9804).
+      await page.locator('[data-testid="explorer-preview-viewport-mobile"]').click();
+      await expect(drawer).toHaveAttribute("data-viewport", "mobile");
+      await expect(
+        page.locator('[data-testid="explorer-preview-frame"]'),
+      ).toHaveAttribute("src", /percmobilepreview=true/);
+      await page.locator('[data-testid="explorer-preview-viewport-desktop"]').click();
+      await expect(drawer).toHaveAttribute("data-viewport", "desktop");
+      await expect(
+        page.locator('[data-testid="explorer-preview-frame"]'),
+      ).not.toHaveAttribute("src", /percmobilepreview=true/);
 
       const listedPath = listedPagePreviewCmsPath(listed);
       const siteGet = cmsSitePathPreviewGetUrl(BASE_URL, listedPath);
@@ -690,36 +712,11 @@ test.describe("modern React Content Explorer — preview + view residual (#2733 
           `rffHome site-path must assemble HTML not NPE (#3719); body=${asmBody.slice(0, 240)}`,
         ).toBe(true);
       }
-      if (popup && !popup.isClosed()) {
-        // Best-effort settle wait: the popup may already be settled or may
-        // close before the wait attaches; the document assertions below
-        // are the hard gate.
-        // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — optional popup load-state wait; rejection means already settled or closed.
-        await popup.waitForLoadState("domcontentloaded").catch(() => {});
-        await expect(
-          popup.locator('[data-testid="editor-host"]'),
-          "Preview window must not be the Content Editor host",
-        ).toHaveCount(0);
-        const html = await popup.content().catch(() => "");
-        // Floor against about:blank / empty shell. Error pages also exceed
-        // 80 chars, so require an HTML document without Jetty/Tomcat error markers.
-        expect(
-          html.length,
-          "Preview window should not be a blank document",
-        ).toBeGreaterThan(80);
-        expect(
-          /<html[\s>]/i.test(html),
-          "Preview window should contain an HTML document",
-        ).toBe(true);
-        expect(
-          /HTTP ERROR|error\.jsp|<title>\s*Error/i.test(html),
-          "Preview window should not be a server error page",
-        ).toBe(false);
-        // Best-effort cleanup: the popup may already be closed by the app;
-        // rejection means there is nothing left to close.
-        // mkd-code-review[patterns.hard_gate]: adjudicated intentional tests.empty-catch (issue #8725; precedent #7211) — popup cleanup close; rejection means already closed.
-        await popup.close().catch(() => {});
-      }
+
+      // Escape closes the drawer and restores focus to the Preview action.
+      await page.keyboard.press("Escape");
+      await expect(drawer).toHaveCount(0);
+      await expect(preview).toBeFocused();
 
       const folderRows = list.locator(
         'tbody tr[data-testid^="detail-row-"][data-row-kind="folder"]',

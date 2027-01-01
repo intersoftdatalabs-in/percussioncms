@@ -20,6 +20,7 @@ import type { PSPathItem } from "../../../main/ts/api/contentExplorer/types";
 import {
   isMobilePreviewPage,
   openMobilePreview,
+  resolveMobilePreviewTarget,
   resolveMobilePreviewUrl,
 } from "../../../main/ts/contentExplorer/mobilePreview";
 import {
@@ -221,5 +222,26 @@ describe("mobile preview of the selected page (#5078)", () => {
       },
     });
     expect(thrown.status).toBe("blocked");
+  });
+
+  it("resolves a ready mobile preview target without opening a window (#9804)", () => {
+    const ready = resolveMobilePreviewTarget({
+      item: PAGE,
+      servicesRoot: SERVICES,
+    });
+    expect(ready.status).toBe("ready");
+    if (ready.status === "ready") {
+      expect(ready.url).toContain("/pagemanagement/render/page/");
+      expect(ready.url).toContain("percmobilepreview=true");
+    }
+    expect(
+      resolveMobilePreviewTarget({ item: FOLDER, servicesRoot: SERVICES }),
+    ).toEqual({ status: "folder", name: "Pages" });
+    expect(
+      resolveMobilePreviewTarget({ item: ASSET, servicesRoot: SERVICES }),
+    ).toEqual({ status: "not-page", name: "logo.png" });
+    expect(resolveMobilePreviewTarget({ item: null })).toEqual({
+      status: "none",
+    });
   });
 });

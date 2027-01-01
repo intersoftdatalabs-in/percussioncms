@@ -30,6 +30,7 @@ import {
   EXPLORER_NEUTRAL_BACKGROUND,
 } from "../../../main/ts/contentExplorer/explorerDragDrop";
 import { EXPLORER_MSG } from "../../../main/ts/contentExplorer/messages";
+import { message } from "../../../main/ts/i18n/message";
 import { renderA11yGate } from "./a11y";
 import { mockFetch } from "./setup";
 
@@ -2173,6 +2174,219 @@ describe("ContentExplorerShell product composition (#2400)", () => {
     const arg = onPreview.mock.calls[0][0] as { id?: string; type?: string };
     expect(arg.id).toBe("42");
     expect(arg.type).toBe("page");
+  });
+
+  it("default Preview opens the embedded quick-preview drawer with viewport toggle and focus restore (#9804)", async () => {
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    stubPathFetch();
+    mockFetch(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("paginatedFolder") || url.includes("/folder/")) {
+        return new Response(
+          JSON.stringify({
+            PagedItemList: {
+              childrenInPage: [
+                {
+                  id: "42",
+                  name: "Home",
+                  path: "/Sites/Demo/Home",
+                  type: "page",
+                  accessLevel: "READ",
+                },
+              ],
+              childrenCount: 1,
+              startIndex: 0,
+            },
+            PathItem: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    renderShell(
+      <ContentExplorerShell
+        initialPath="/Sites/Demo"
+        loadDisplayFormats={async () => []}
+        loadMenuActions={async () => []}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("detail-row-42")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("detail-row-42"));
+    await waitFor(() => {
+      expect(screen.getByTestId("action-preview")).toBeEnabled();
+    });
+    const previewButton = screen.getByTestId("action-preview");
+    fireEvent.click(previewButton);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-preview-drawer")).toBeInTheDocument();
+    });
+    expect(openSpy).not.toHaveBeenCalled();
+    const frame = screen.getByTestId("explorer-preview-frame");
+    expect(frame.getAttribute("src")).toContain(
+      "/pagemanagement/render/page/42",
+    );
+    expect(frame.getAttribute("sandbox") ?? "").toContain("allow-scripts");
+
+    fireEvent.click(screen.getByTestId("explorer-preview-viewport-mobile"));
+    expect(
+      screen.getByTestId("explorer-preview-frame").getAttribute("src"),
+    ).toContain("percmobilepreview=true");
+    fireEvent.click(screen.getByTestId("explorer-preview-viewport-desktop"));
+    expect(
+      screen.getByTestId("explorer-preview-frame").getAttribute("src"),
+    ).not.toContain("percmobilepreview=true");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("explorer-preview-drawer")).toBeNull();
+    });
+    expect(previewButton).toHaveFocus();
+  });
+
+  it("Content -> Mobile preview drawer restores focus to the Content menu trigger on close (#9804)", async () => {
+    stubPathFetch();
+    mockFetch(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("paginatedFolder") || url.includes("/folder/")) {
+        return new Response(
+          JSON.stringify({
+            PagedItemList: {
+              childrenInPage: [
+                {
+                  id: "42",
+                  name: "Home",
+                  path: "/Sites/Demo/Home",
+                  type: "page",
+                  accessLevel: "READ",
+                },
+              ],
+              childrenCount: 1,
+              startIndex: 0,
+            },
+            PathItem: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    renderShell(
+      <ContentExplorerShell
+        initialPath="/Sites/Demo"
+        loadDisplayFormats={async () => []}
+        loadMenuActions={async () => []}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("detail-row-42")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("detail-row-42"));
+
+    const contentTrigger = screen.getByTestId("explorer-menu-content");
+    fireEvent.click(contentTrigger);
+    const mobilePreviewItem = screen.getByTestId("explorer-mobile-preview");
+    // Keyboard activation leaves focus on the menu item, which the menu
+    // unmounts on close; the drawer must not capture it as the restore
+    // target or focus is stranded on a detached node.
+    mobilePreviewItem.focus();
+    fireEvent.click(mobilePreviewItem);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-preview-drawer")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("explorer-preview-drawer")).toHaveAttribute(
+      "data-viewport",
+      "mobile",
+    );
+    expect(screen.queryByTestId("explorer-mobile-preview")).toBeNull();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("explorer-preview-drawer")).toBeNull();
+    });
+    expect(contentTrigger).toHaveFocus();
+  });
+
+  it("default Preview opens the drawer fallback when an asset view URL is empty (#9804)", async () => {
+    stubPathFetch();
+    mockFetch(async (input) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      if (url.includes("/asset/assetViewUrl/")) {
+        return new Response("   ", {
+          status: 200,
+          headers: { "Content-Type": "text/plain" },
+        });
+      }
+      if (url.includes("paginatedFolder") || url.includes("/folder/")) {
+        return new Response(
+          JSON.stringify({
+            PagedItemList: {
+              childrenInPage: [
+                {
+                  id: "16777216-101-2",
+                  name: "logo.png",
+                  path: "/Assets/uploads/logo.png",
+                  type: "asset",
+                  category: "asset",
+                  accessLevel: "READ",
+                },
+              ],
+              childrenCount: 1,
+              startIndex: 0,
+            },
+            PathItem: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+
+    renderShell(
+      <ContentExplorerShell
+        initialPath="/Assets/uploads"
+        loadDisplayFormats={async () => []}
+        loadMenuActions={async () => []}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("detail-row-16777216-101-2")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("detail-row-16777216-101-2"));
+    await waitFor(() => {
+      expect(screen.getByTestId("action-preview")).toBeEnabled();
+    });
+    fireEvent.click(screen.getByTestId("action-preview"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("explorer-preview-drawer")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("explorer-preview-drawer")).toHaveAttribute(
+      "data-preview-kind",
+      "asset",
+    );
+    expect(screen.queryByTestId("explorer-preview-frame")).toBeNull();
+    expect(screen.getByTestId("explorer-preview-fallback").textContent).toBe(
+      message(EXPLORER_MSG.PREVIEW_UNAVAILABLE),
+    );
   });
 
   it("enables Preview for a listed percPage row (#3456)", async () => {

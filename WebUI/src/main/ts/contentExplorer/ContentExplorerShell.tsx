@@ -352,7 +352,14 @@ import {
   type MultiSelectRestoreOutcome,
 } from "./multiSelectRestore";
 import { describeOpenItemUnavailable, openInEditor, openItemUnavailable } from "./openInEditor";
-import { openPreviewItem } from "./previewItem";
+import {
+  buildUrlPreviewDrawerModel,
+  loadPreviewDrawerModel,
+  type PreviewDrawerModel,
+  type PreviewViewport,
+} from "./previewDrawerModel";
+import { PreviewDrawer } from "./PreviewDrawer";
+import { openSnippetPreview } from "./snippetPreview";
 import {
   ReducedActions,
   defaultReducedActionHandlers,
@@ -379,7 +386,7 @@ import {
 import { isWorkflowEligibleItem } from "./workflowEligibility";
 import { copySelectedFolderPath } from "./copyFolderPath";
 import { copySelectedItemGuid } from "./copyItemGuid";
-import { openMobilePreview } from "./mobilePreview";
+import { resolveMobilePreviewTarget } from "./mobilePreview";
 import {
   isFolderIdLookupPath,
   parentExplorerPath,
@@ -1124,6 +1131,12 @@ function ContentExplorerShellInner({
     url: string;
     text: string;
   } | null>(null);
+  /** Embedded quick-preview drawer state (#9804). */
+  const [previewDrawer, setPreviewDrawer] = useState<{
+    model: PreviewDrawerModel;
+    viewport: PreviewViewport;
+  } | null>(null);
+  const previewDrawerRequestRef = useRef(0);
   const [setCommunityNotice, setSetCommunityNotice] = useState<{
     kind: "success" | "error";
     reason: string;
@@ -1711,6 +1724,25 @@ function ContentExplorerShellInner({
 
   const stockReducedHandlers = useMemo(() => defaultReducedActionHandlers(), []);
 
+  /**
+   * Open the embedded quick-preview drawer for a selection (#9804). Captures
+   * the triggering control first so Escape / Close restores focus to it.
+   */
+  const openPreviewDrawer = async (
+    item: PSPathItem,
+    viewport: PreviewViewport = "desktop",
+    opener?: HTMLElement | null,
+  ): Promise<void> => {
+    const requestId = previewDrawerRequestRef.current + 1;
+    previewDrawerRequestRef.current = requestId;
+    captureDialogOpener(opener ?? document.activeElement);
+    const model = await loadPreviewDrawerModel(item);
+    if (previewDrawerRequestRef.current !== requestId) {
+      return;
+    }
+    setPreviewDrawer({ model, viewport });
+  };
+
   const handlers: ReducedActionHandlers = {
     ...stockReducedHandlers,
     ...actionHandlers,
@@ -1742,12 +1774,12 @@ function ContentExplorerShellInner({
       recordRecentOpen(item);
       onOpenItem(item);
     },
-    // Product default: Finder-equivalent page/asset preview (#2733). Hosts
+    // Product default: embedded quick-preview drawer (#2733 / #9804). Hosts
     // may still override via actionHandlers.onPreview.
     onPreview:
       actionHandlers?.onPreview ??
-      (async (item) => {
-        await openPreviewItem(item);
+      (async (item, opener) => {
+        await openPreviewDrawer(item, "desktop", opener ?? null);
       }),
     // Product Create Folder must refresh list + tree after pathmanagement
     // succeeds so operators see the new name without View → Refresh (#3640).
@@ -4599,22 +4631,28 @@ function ContentExplorerShellInner({
         }
         case "content-mobile-preview": {
           const current = selectionRef.current;
-          const result = openMobilePreview({
-            item: current.item,
-            openWindow: (url, target) => {
-              if (typeof window === "undefined") {
-                return null;
-              }
-              return window.open(url, target ?? "_blank");
-            },
-          });
-          if (result.status === "opened") {
+          const result = resolveMobilePreviewTarget({ item: current.item });
+          if (result.status === "ready") {
             setMobilePreviewNotice({
               kind: "opened",
               reason: "",
               url: result.url,
               text: message(EXPLORER_MSG.MOBILE_PREVIEW_OPENED),
             });
+            // Restore target must outlive the menu: activateItem unmounts
+            // the Mobile preview menu item right after this command runs,
+            // so capturing document.activeElement here would strand the
+            // drawer's focus restore on a detached node. Pass the
+            // persistent Content menu trigger instead (#9804).
+            const contentMenuTrigger =
+              document.querySelector<HTMLElement>(
+                '[data-testid="explorer-menu-content"]',
+              );
+            void openPreviewDrawer(
+              current.item as PSPathItem,
+              "mobile",
+              contentMenuTrigger,
+            );
             break;
           }
           if (result.status === "none") {
@@ -4648,20 +4686,11 @@ function ContentExplorerShellInner({
             });
             break;
           }
-          if (result.status === "no-target") {
-            setMobilePreviewNotice({
-              kind: "error",
-              reason: "no-target",
-              url: "",
-              text: message(EXPLORER_MSG.MOBILE_PREVIEW_NO_TARGET),
-            });
-            break;
-          }
           setMobilePreviewNotice({
             kind: "error",
-            reason: "blocked",
-            url: result.url,
-            text: message(EXPLORER_MSG.MOBILE_PREVIEW_BLOCKED),
+            reason: "no-target",
+            url: "",
+            text: message(EXPLORER_MSG.MOBILE_PREVIEW_NO_TARGET),
           });
           break;
         }
@@ -4728,6 +4757,7 @@ function ContentExplorerShellInner({
       showSubfolderCopy,
       openBulkConfirm,
       confirmViaDialog,
+      openPreviewDrawer,
     ],
   );
 
@@ -6132,6 +6162,20 @@ function ContentExplorerShellInner({
                       typeof id === "number" && Number.isFinite(id) && id > 0,
                   ),
               }}
+              previewSnippet={async (request) => {
+                captureDialogOpener(document.activeElement);
+                await openSnippetPreview(request, {
+                  openPreview: (url) => {
+                    setPreviewDrawer({
+                      model: buildUrlPreviewDrawerModel(
+                        url,
+                        message(EXPLORER_MSG.RELATIONSHIPS_PREVIEW_SNIPPET),
+                      ),
+                      viewport: "desktop",
+                    });
+                  },
+                });
+              }}
             />
           </section>
         )}
@@ -7195,6 +7239,13 @@ function ContentExplorerShellInner({
             onApply={(pick) => finishSlotTemplatePicker(pick)}
           />
         </div>
+      ) : null}
+      {previewDrawer ? (
+        <PreviewDrawer
+          model={previewDrawer.model}
+          initialViewport={previewDrawer.viewport}
+          onClose={() => setPreviewDrawer(null)}
+        />
       ) : null}
     </div>
   );
