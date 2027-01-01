@@ -51,6 +51,11 @@ import org.xml.sax.InputSource;
  * {@code en-us}), and shared-cache agreement for the back-filled batch-A cells (cache key
  * {@code sha256(target + "\0" + enText)}, same mechanics as {@code
  * PSExplorerScheduleConfirmKeysTmxTest}).
+ *
+ * <p>Issue #9856 aligned the remaining divergent batch-B cells ({@code Preview viewport} {@code
+ * he/ja-jp/te/uk/zh-tw}, {@code Mobile} {@code ar}) to the shared cache/design.modern peer wording
+ * and pins cache agreement for every batch-B cell as well, so a pipeline re-run or copy-edit cannot
+ * drift the explorer cells away from the cache again.
  */
 public class PSExplorerQuickPreviewKeysTmxTest {
 
@@ -70,6 +75,10 @@ public class PSExplorerQuickPreviewKeysTmxTest {
   /** Batch-A locales back-filled for #9804 via the direct translate pipeline. */
   private static final List<String> BATCH_A_LOCALES =
       List.of("de", "es", "fr", "it", "nb", "nl", "pl", "pt", "sv", "tr");
+
+  /** Batch-B locales aligned to the shared cache for #9856. */
+  private static final List<String> BATCH_B_LOCALES =
+      List.of("ar", "bn", "he", "hi", "ja-jp", "ru", "te", "uk", "zh-cn", "zh-tw");
 
   @Test
   public void quickPreviewKeys_carryEveryShippedLocale() throws Exception {
@@ -118,6 +127,30 @@ public class PSExplorerQuickPreviewKeysTmxTest {
     assertTrue(
         offenders.isEmpty(),
         "i18n_translate.json cache disagrees with #9804 batch-A back-fill: " + offenders);
+  }
+
+  @Test
+  public void quickPreviewBatchBKeys_cacheAgreesWithShippedTmx() throws Exception {
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    Map<String, Map<String, List<String>>> segsByTuidAndLang = loadSegsByTuidAndLang();
+    List<String> offenders = new ArrayList<>();
+    for (String en : EXPECTED_ENGLISH) {
+      String tuid = PREFIX + en;
+      Map<String, List<String>> byLang = segsByTuidAndLang.getOrDefault(tuid, Map.of());
+      for (String loc : BATCH_B_LOCALES) {
+        List<String> segs = byLang.get(loc);
+        String tmxSeg = segs == null || segs.isEmpty() ? null : segs.get(0);
+        String cachedSeg = cached.get(cacheKey(en, loc));
+        if (tmxSeg == null || !tmxSeg.equals(cachedSeg)) {
+          offenders.add(tuid + " [" + loc + "] tmx=" + tmxSeg + " cache=" + cachedSeg);
+        }
+      }
+    }
+    assertTrue(
+        offenders.isEmpty(),
+        "i18n_translate.json cache disagrees with #9856 batch-B alignment: " + offenders);
   }
 
   private static Map<String, Map<String, List<String>>> loadSegsByTuidAndLang() throws Exception {
