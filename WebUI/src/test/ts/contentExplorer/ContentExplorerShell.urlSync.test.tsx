@@ -155,7 +155,7 @@ function jsonResponse(body: unknown): Response {
   });
 }
 
-/** Stub the explorer tree/list REST; optionally expose a Sites child site. */
+/** Stub the explorer tree/list REST; optionally expose Sites child sites. */
 function stubExplorerFetch(withSitesChild = false) {
   const site = {
     id: "site-ci",
@@ -167,12 +167,25 @@ function stubExplorerFetch(withSitesChild = false) {
     hasFolderChildren: true,
     accessLevel: "READ" as const,
   };
+  // Sibling of the navigated-into site (#9849 erlang-fix P1): re-rooting
+  // the tree at the selected folder would drop this row (and the selected
+  // node itself) from the rendered tree.
+  const siblingSite = {
+    id: "site-demo",
+    name: "Demo_Site",
+    path: "/Sites/Demo_Site/",
+    folderPath: "//Sites/DemoSite",
+    type: "site",
+    leaf: false,
+    hasFolderChildren: true,
+    accessLevel: "READ" as const,
+  };
   mockFetch(async (input) => {
     const url = typeof input === "string" ? input : (input as Request).url;
     const pathPart = url.split("?")[0] ?? url;
     if (withSitesChild) {
       if (pathPart.endsWith("/pathmanagement/path/folder/Sites")) {
-        return jsonResponse({ PathItem: [site] });
+        return jsonResponse({ PathItem: [site, siblingSite] });
       }
       if (pathPart.includes("/paginatedFolder/Sites/Corporate_Investments")) {
         return jsonResponse({
@@ -187,8 +200,8 @@ function stubExplorerFetch(withSitesChild = false) {
       if (pathPart.endsWith("/paginatedFolder/Sites") || pathPart.endsWith("/paginatedFolder/Sites/")) {
         return jsonResponse({
           PagedItemList: {
-            childrenInPage: [site],
-            childrenCount: 1,
+            childrenInPage: [site, siblingSite],
+            childrenCount: 2,
             startIndex: 0,
           },
           PathItem: [],
@@ -220,7 +233,10 @@ function renderShell(
           capturedApi = api;
           return (
             <ContentExplorerShell
-              initialPath={parseExplorerUrlState(entries[0] ?? "").path ?? "/"}
+              // Mirror ExplorerRoute: initialPath follows the CURRENT
+              // location. A shell that feeds this straight back into the
+              // tree root re-roots on every folder click (#9849 P1).
+              initialPath={sync.state.path ?? "/"}
               urlSync={sync}
               loadDisplayFormats={async () => []}
               loadMenuActions={async () => []}
@@ -311,6 +327,18 @@ describe("Explorer URL deep-linking & history sync (#9849)", () => {
     const navigatedPath = urlParam("path");
     expect(navigatedPath).not.toBeNull();
 
+    // #9849 erlang-fix P1: folder navigation updates ?path= and the
+    // selection, but must NOT re-root the tree — the selected node (an
+    // empty folder here) and its sibling stay rendered under /Sites.
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("tree-node-/Sites/Corporate_Investments/"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByTestId("tree-node-/Sites/Demo_Site/"),
+      ).toBeInTheDocument();
+    });
+
     fireEvent.click(screen.getByTestId("harness-back"));
     await waitFor(() => {
       expect(urlParam("path")).toBe("/Sites");
@@ -319,10 +347,24 @@ describe("Explorer URL deep-linking & history sync (#9849)", () => {
         "/Sites",
       );
     });
+    expect(
+      screen.getByTestId("tree-node-/Sites/Corporate_Investments/"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("tree-node-/Sites/Demo_Site/"),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("harness-forward"));
     await waitFor(() => {
       expect(urlParam("path")).toBe(navigatedPath);
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("tree-node-/Sites/Corporate_Investments/"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByTestId("tree-node-/Sites/Demo_Site/"),
+      ).toBeInTheDocument();
     });
   });
 
@@ -409,6 +451,59 @@ describe("Explorer URL deep-linking & history sync (#9849)", () => {
       expect(search).toHaveBeenCalledWith(
         expect.objectContaining({ query: "welcome" }),
       );
+    });
+  });
+
+  it("restores the synthesized Inbox ?view= when the REST catalog omits Inbox (#9849 erlang-fix P2)", async () => {
+    const executeView = vi.fn(async () => ({
+      children: [
+        { id: "88", title: "Inbox hit", folderPath: "/Sites", type: "page" },
+      ],
+      totalCount: 1,
+      startIndex: 1,
+      viewName: "Inbox",
+    }));
+    // Catalog without Inbox: the Views tree synthesizes the Inbox leaf, so
+    // selecting it writes ?view=Inbox — reload/Back must resolve that key
+    // against the same normalized catalog, not the raw REST rows.
+    const listViews = vi.fn(async () => [
+      { name: "View_All", label: "All Content", parentCategory: 1, standardView: true },
+    ]);
+    const { api } = renderShell(["?path=%2FSites&view=Inbox"], {
+      listViews,
+      executeView,
+    });
+    await waitFor(() => {
+      expect(executeView).toHaveBeenCalledWith("Inbox", {
+        startIndex: 1,
+        maxResults: 50,
+      });
+      expect(screen.getByTestId("explorer-view-results")).toBeInTheDocument();
+    });
+    // The synthesized Inbox key survives restore: no force-replace drops it.
+    expect(urlParam("view")).toBe("Inbox");
+    expect(historyEntries()).toHaveLength(1);
+    expect(
+      screen.getByTestId("explorer-views-leaf-Inbox"),
+    ).toBeInTheDocument();
+
+    // Navigating away (external entry without ?view=) clears the run, and
+    // Back restores ?view=Inbox and re-runs the synthesized view.
+    api?.pushExternal("?path=%2FSites");
+    await waitFor(() => {
+      expect(urlParam("view")).toBeNull();
+      expect(screen.queryByTestId("explorer-view-results")).toBeNull();
+    });
+    const callsBeforeBack = executeView.mock.calls.length;
+    fireEvent.click(screen.getByTestId("harness-back"));
+    await waitFor(() => {
+      expect(urlParam("view")).toBe("Inbox");
+      expect(screen.getByTestId("explorer-view-results")).toBeInTheDocument();
+    });
+    expect(executeView.mock.calls.length).toBeGreaterThan(callsBeforeBack);
+    expect(executeView).toHaveBeenLastCalledWith("Inbox", {
+      startIndex: 1,
+      maxResults: 50,
     });
   });
 

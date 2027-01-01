@@ -230,6 +230,17 @@ test.describe("Explorer URL deep-linking & history sync (#9849 / #4530)", () => 
         })
         .toBe(navigatedPath);
 
+      // #9849 erlang-fix P1: folder navigation must not re-root the
+      // tree at the selected folder — the /Sites ancestor row and the
+      // selected Corporate node stay rendered (pre-fix the tree showed
+      // only the empty Corporate folder's children).
+      await expect(rootNode.first()).toBeVisible({ timeout: 15_000 });
+      await expect(
+        page
+          .locator(`${TREE} [data-testid^="tree-node-/Sites/Corporate"]`)
+          .first(),
+      ).toBeVisible({ timeout: 15_000 });
+
       await page.goBack();
       await expect(shell).toHaveAttribute(
         "data-selected-folder-path",
@@ -245,6 +256,65 @@ test.describe("Explorer URL deep-linking & history sync (#9849 / #4530)", () => 
       await expect
         .poll(async () => queryParam(page, "path"), { timeout: 15_000 })
         .toBe(navigatedPath);
+      expect(await page.evaluate(() => window.__explorerUrlSyncMarker)).toBe(
+        "kept",
+      );
+      // Tree root is still the mount root after Back/Forward (P1).
+      await expect(rootNode.first()).toBeVisible({ timeout: 15_000 });
+      expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+    },
+  );
+
+  test(
+    "synthesized Inbox ?view= runs, survives reload, and Back restores it (#9849 P2)",
+    { tag: TAGS },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const jsErrors = collectJsErrors(page);
+      // Catalog stub omits Inbox (Outbox only): the tree synthesizes the
+      // Inbox leaf, and its execute stub answers any view key. Pre-fix,
+      // ?view=Inbox resolved against the raw catalog, was treated as
+      // unknown, and was dropped on reload/Back.
+      await stubViewsRoutes(page);
+
+      await gotoExplorer(
+        page,
+        `${explorerSpaUrl(BASE_URL)}&path=%2FSites&view=Inbox`,
+      );
+      await expect(page.getByTestId("explorer-view-open-91")).toBeVisible({
+        timeout: 30_000,
+      });
+      expect(queryParam(page, "view")).toBe("Inbox");
+      await expect(
+        page.getByTestId("explorer-views-leaf-Inbox"),
+      ).toBeVisible({ timeout: 15_000 });
+
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(page.getByTestId("explorer-view-open-91")).toBeVisible({
+        timeout: 30_000,
+      });
+      expect(queryParam(page, "view")).toBe("Inbox");
+
+      // Folder click pushes a folder-only entry (view cleared); Back
+      // restores ?view=Inbox in-page (window marker proves no reload).
+      await page.evaluate(() => {
+        window.__explorerUrlSyncMarker = "kept";
+      });
+      await page
+        .locator(`${TREE} [data-testid^="tree-node-/Sites/Corporate"]`)
+        .first()
+        .click();
+      await expectQueryParam(page, "view", null);
+      expect(await page.evaluate(() => window.__explorerUrlSyncMarker)).toBe(
+        "kept",
+      );
+
+      await page.goBack();
+      await expectQueryParam(page, "view", "Inbox");
+      await expect(page.getByTestId("explorer-view-open-91")).toBeVisible({
+        timeout: 30_000,
+      });
+      expect(queryParam(page, "view")).toBe("Inbox");
       expect(await page.evaluate(() => window.__explorerUrlSyncMarker)).toBe(
         "kept",
       );

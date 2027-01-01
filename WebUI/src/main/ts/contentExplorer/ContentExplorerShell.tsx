@@ -419,7 +419,7 @@ import {
   shellStyleWithPanels,
   sidePanelsRegionStyle,
 } from "./styles";
-import { viewKey, viewLabel } from "./viewCatalog";
+import { normalizedViewCatalog, viewKey, viewLabel } from "./viewCatalog";
 import {
   EXPLORER_URL_SEARCH_DEBOUNCE_MS,
   isSearchOnlyExplorerUrlChange,
@@ -970,6 +970,16 @@ function ContentExplorerShellInner({
   // the security/properties panel resolve a folder without a tree click
   // (#2410, #9849).
   const initialFolderPath = initialUrlState?.path ?? initialPath;
+  /**
+   * Mount-time tree root (#9849 erlang-fix P1). {@link ExplorerTree}
+   * renders {@code initialPath} as its root, so the root stays the
+   * deep-link folder captured at mount; feeding it the live URL path (or
+   * a host recomputing {@code initialPath} per location change) re-rooted
+   * the tree at every folder click, dropping the selected folder, its
+   * ancestors, and its siblings. Folder selection itself still follows
+   * the URL via {@code selection} / {@code selectedPath} below.
+   */
+  const [treeRootPath] = useState(() => initialFolderPath);
   const [selection, setSelection] = useState<Selection>(() =>
     initialFolderPath
       ? { folderPath: initialFolderPath, item: null }
@@ -3673,10 +3683,18 @@ function ContentExplorerShellInner({
    * catalog definition (label) and run it. An unknown key clears the pending
    * request and replaces the URL so folder browse stays usable; an
    * inaccessible view surfaces the existing results error panel.
+   *
+   * <p>Resolution searches the normalized catalog the tree renders
+   * ({@link normalizedViewCatalog}), not raw REST rows: when the catalog
+   * omits Inbox the tree synthesizes the leaf, so {@code ?view=Inbox}
+   * written from that leaf must resolve on reload/Back instead of being
+   * treated as unknown and dropped (#9849 erlang-fix P2).</p>
    */
   useEffect(() => {
     if (!pendingUrlView || viewCatalog == null) return;
-    const def = viewCatalog.find((v) => viewKey(v) === pendingUrlView);
+    const def = normalizedViewCatalog(viewCatalog).find(
+      (v) => viewKey(v) === pendingUrlView,
+    );
     setPendingUrlView(null);
     if (def) {
       void runSelectedView(def);
@@ -6165,7 +6183,7 @@ function ContentExplorerShellInner({
         data-folder-tree-epoch={folderTreeEpoch}
       >
         <ExplorerTree
-          initialPath={initialPath}
+          initialPath={treeRootPath}
           selectedPath={selection.folderPath}
           onSelectFolder={handleSelectFolder}
           onActivate={handleActivate}

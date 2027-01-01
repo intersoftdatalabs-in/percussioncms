@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import React, { lazy, useCallback, useMemo } from "react";
+import React, { lazy, useCallback, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import {
   BootstrapProvider,
@@ -60,7 +60,17 @@ export function ExplorerRoute(): React.ReactElement {
     () => serializeExplorerUrlState(urlState),
     [urlState],
   );
-  const initialPath = urlState.path ?? "/";
+  /**
+   * Mount-time tree root (#9849 erlang-fix P1). The shell renders
+   * {@code initialPath} as the ExplorerTree root, so it must stay the
+   * deep-link path captured at mount: deriving it from the live
+   * {@code urlState} re-rooted the tree at every folder click (the URL
+   * sync pushes {@code ?path=} per navigation), dropping the selected
+   * folder, its ancestors, and its siblings. The current folder still
+   * flows to the shell via {@code urlSync.state}; leaving and re-entering
+   * the route remounts and re-captures a fresh deep-link root.
+   */
+  const [initialPath] = useState(() => urlState.path ?? "/");
   const handleUrlStateChange = useCallback(
     (next: ExplorerUrlState, mode: ExplorerUrlSyncMode) => {
       const query = serializeExplorerUrlState(next);

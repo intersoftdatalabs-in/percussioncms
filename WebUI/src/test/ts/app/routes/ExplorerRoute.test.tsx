@@ -187,6 +187,47 @@ describe("ExplorerRoute (#3331 / #3332)", () => {
     });
   });
 
+  it("keeps the mount-time tree root stable across folder navigation and Back/Forward (#9849 erlang-fix P1)", async () => {
+    renderRoute("/explorer?path=/Sites");
+    await waitFor(() => {
+      expect(screen.getByTestId("content-explorer-shell").textContent).toBe("stub:/Sites");
+    });
+
+    // Folder navigation pushes a new ?path= — the URL state follows, but
+    // the shell's tree root (initialPath) must stay at the mount-time
+    // deep-link root, or ExplorerTree re-roots at the selected folder and
+    // its ancestors/siblings vanish from the tree.
+    fireEvent.click(screen.getByTestId("stub-push"));
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-search").textContent).toBe(
+        "?path=%2FSites%2FDemo&panel=recent",
+      );
+    });
+    expect(screen.getByTestId("content-explorer-shell").textContent).toBe("stub:/Sites");
+    expect(
+      JSON.parse(
+        screen.getByTestId("content-explorer-shell").getAttribute("data-url-state") ??
+          "null",
+      ),
+    ).toMatchObject({ path: "/Sites/Demo" });
+
+    fireEvent.click(screen.getByTestId("probe-back"));
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-search").textContent).toBe(
+        "?path=/Sites",
+      );
+    });
+    expect(screen.getByTestId("content-explorer-shell").textContent).toBe("stub:/Sites");
+
+    fireEvent.click(screen.getByTestId("probe-forward"));
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-search").textContent).toBe(
+        "?path=%2FSites%2FDemo&panel=recent",
+      );
+    });
+    expect(screen.getByTestId("content-explorer-shell").textContent).toBe("stub:/Sites");
+  });
+
   it("does not navigate when the change serializes to the current search (#9849)", async () => {
     renderRoute("/explorer?path=%2FSites%2FDemo&panel=recent");
     await waitFor(() => {

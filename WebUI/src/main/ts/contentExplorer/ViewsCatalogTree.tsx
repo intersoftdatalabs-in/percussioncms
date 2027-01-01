@@ -61,6 +61,7 @@ import {
   VIEW_PARENT_CATEGORIES,
   groupViewsByParentCategory,
   isInboxView,
+  normalizedViewCatalog,
   type ViewCatalogGroups,
   type ViewParentCategory,
   viewKey,
@@ -79,6 +80,10 @@ export interface ViewsCatalogTreeProps {
   /**
    * Fires with the loaded catalog (#9849, parent #4530) so the host can
    * resolve a {@code ?view=} deep link to its {@link ViewDef} (label + run).
+   * The payload is the normalized catalog the tree renders
+   * ({@link normalizedViewCatalog}: deduped, with the synthesized Inbox
+   * stub when REST omits Inbox), so a {@code ?view=Inbox} written from
+   * that leaf resolves on reload/Back (#9849 erlang-fix P2).
    */
   onCatalogLoaded?: (views: ViewDef[]) => void;
 }
@@ -204,7 +209,7 @@ export function ViewsCatalogTree({
         if (cancelled) return;
         const ready = Array.isArray(views) ? views : [];
         setState({ kind: "ready", views: ready });
-        onCatalogLoadedRef.current?.(ready);
+        onCatalogLoadedRef.current?.(normalizedViewCatalog(ready));
       })
       .catch((err: unknown) => {
         if (cancelled) return;
