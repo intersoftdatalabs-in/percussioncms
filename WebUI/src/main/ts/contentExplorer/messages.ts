@@ -1256,6 +1256,35 @@ export const EXPLORER_MSG = {
   PUBLISH_NOTHING_ELIGIBLE:
     "perc.ui.explorer@Nothing in the selection can be published. Folders are not published.",
   /**
+   * Bulk Publish Now dialog (#9850, parent #4530). Multi-select publish
+   * uses the same confirm → lock preflight → run → per-item report chrome
+   * as {@link BULK_TAKEDOWN_TITLE}: the confirm lists publishable rows,
+   * locked rows, and skipped folders before execution, then the report
+   * names each row outcome with summary counts instead of a flat banner.
+   */
+  BULK_PUBLISH_TITLE: "perc.ui.explorer@Publish selected items",
+  BULK_PUBLISH_ITEMS_LABEL: "perc.ui.explorer@Items to publish:",
+  BULK_PUBLISH_LOCKED_LABEL:
+    "perc.ui.explorer@Locked items that will be skipped:",
+  BULK_PUBLISH_CONFIRM_BUTTON: "perc.ui.explorer@Publish {count} items",
+  BULK_PUBLISH_RUNNING: "perc.ui.explorer@Publishing {count} items…",
+  BULK_PUBLISH_CHECKING_LOCK:
+    "perc.ui.explorer@Checking item locks…",
+  BULK_PUBLISH_REPORT_TITLE: "perc.ui.explorer@Publish results",
+  BULK_PUBLISH_SUMMARY:
+    "perc.ui.explorer@{ok} published, {skipped} skipped, {failed} failed.",
+  BULK_PUBLISH_ROW_OK: "perc.ui.explorer@Published",
+  BULK_PUBLISH_CANCELLED:
+    "perc.ui.explorer@Publish cancelled — nothing was published.",
+  /**
+   * Bulk Publish Now locked-row detail (#9850, parent #4530): same shape
+   * as {@link BULK_TAKEDOWN_CHECKED_OUT} — the skipped row is named in
+   * the confirm and the report with only the holder in the detail.
+   */
+  BULK_PUBLISH_CHECKED_OUT: "perc.ui.explorer@Checked out to {user}",
+  BULK_PUBLISH_NOTHING_PUBLISHABLE:
+    "perc.ui.explorer@Nothing in the selection can be published. Locked items and folders are not published.",
+  /**
    * Demand-publish preflight throw fallback — catalog-routed so session
    * locales apply instead of hardcoded English (#6987, parent #4532).
    * en-us default unchanged ("Publish failed").
