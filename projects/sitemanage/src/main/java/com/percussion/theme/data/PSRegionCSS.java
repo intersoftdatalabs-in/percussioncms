@@ -180,12 +180,16 @@ public class PSRegionCSS extends PSAbstractDataObject
   }
 
   /**
-   * Escapes dots in a region id for a CSS id selector. Region ids allow dots (for example {@code
-   * new.name}); an unescaped dot in {@code #new.name.perc-region} would select id {@code new} with
-   * class {@code name} instead of id {@code new.name}.
+   * Escapes a region id for a CSS id selector: backslashes first, then dots. Region ids allow
+   * dots (for example {@code new.name}); an unescaped dot in {@code #new.name.perc-region} would
+   * select id {@code new} with class {@code name} instead of id {@code new.name}. The order
+   * matters — escaping dots first would let a pre-existing backslash hijack the inserted escape
+   * (a backslash before a dot would turn an id selector into id+class, CodeQL 2160 class; backend
+   * twin of the TypeScript fix in PR #9817). Behavior is unchanged for valid region ids, which
+   * contain no backslashes.
    */
   private static String escapeRegionId(String name) {
-    return name == null ? null : name.replace(".", "\\.");
+    return name == null ? null : name.replace("\\", "\\\\").replace(".", "\\.");
   }
 
   private void addAsCSSStringProperties(StringBuilder buffer) {

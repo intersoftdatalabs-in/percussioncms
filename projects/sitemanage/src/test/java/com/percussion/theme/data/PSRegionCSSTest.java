@@ -153,4 +153,32 @@ class PSRegionCSSTest {
         "#outer\\.one.perc-region #inner\\.two.perc-region {\n   color: red;\n}\n",
         css.getAsCSSString());
   }
+
+  @Test
+  void getAsCSSStringEscapesBackslashesBeforeDotsInRegionIds() throws Exception {
+    // Valid ids: behavior unchanged — dots escaped, rest untouched (mirrors the TS twin tests
+    // in themeRegionCssApi.test.ts, PR #9817 / CodeQL 2160).
+    var dotted = region("new.name", "new.name", prop("color", "red"));
+    assertEquals("#new\\.name.perc-region {\n   color: red;\n}\n", dotted.getAsCSSString());
+
+    var plain = region("a-b_c1", "a-b_c1", prop("color", "red"));
+    assertEquals("#a-b_c1.perc-region {\n   color: red;\n}\n", plain.getAsCSSString());
+
+    // A pre-existing backslash must not hijack the dot escape: a\.b is the id `a\.b`, so both
+    // the backslash and the dot need escaping, in the outer and inner selectors alike.
+    var backslashDot = region("a\\.b", "a\\.b", prop("color", "red"));
+    assertEquals("#a\\\\\\.b.perc-region {\n   color: red;\n}\n", backslashDot.getAsCSSString());
+
+    var innerBackslashDot = region("outer", "a\\.b", prop("color", "red"));
+    assertEquals(
+        "#outer.perc-region #a\\\\\\.b.perc-region {\n   color: red;\n}\n",
+        innerBackslashDot.getAsCSSString());
+
+    // Trailing / lone backslashes are doubled so they cannot escape the class dot that follows.
+    var trailing = region("a\\", "a\\", prop("color", "red"));
+    assertEquals("#a\\\\.perc-region {\n   color: red;\n}\n", trailing.getAsCSSString());
+
+    var lone = region("\\", "\\", prop("color", "red"));
+    assertEquals("#\\\\.perc-region {\n   color: red;\n}\n", lone.getAsCSSString());
+  }
 }
