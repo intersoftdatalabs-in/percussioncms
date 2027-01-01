@@ -154,6 +154,43 @@ class ConfigurationCatalogValidateEnumTest {
   }
 
   @Test
+  void ssoTrustedProxiesListRequiresIpOrCidrEntries() {
+    assertValid("auth.sso.rateLimit.trustedProxies", "");
+    assertValid("auth.sso.rateLimit.trustedProxies", "10.0.0.0/8");
+    assertValid("auth.sso.rateLimit.trustedProxies", "10.0.0.0/8, 192.168.1.10");
+    assertValid("auth.sso.rateLimit.trustedProxies", "fe80::/10, 2001:db8::1");
+    assertValid("auth.sso.rateLimit.trustedProxies", "::ffff:10.0.0.0/24");
+    assertInvalid(
+        "auth.sso.rateLimit.trustedProxies",
+        "evil.example.com",
+        "list entries must be IP addresses or CIDR blocks");
+    assertInvalid(
+        "auth.sso.rateLimit.trustedProxies",
+        "10.0.0.0/33",
+        "list entries must be IP addresses or CIDR blocks");
+    assertInvalid(
+        "auth.sso.rateLimit.trustedProxies",
+        "2001:db8::/129",
+        "list entries must be IP addresses or CIDR blocks");
+    assertInvalid(
+        "auth.sso.rateLimit.trustedProxies",
+        "10.0.0.0/",
+        "list entries must be IP addresses or CIDR blocks");
+    assertInvalid(
+        "auth.sso.rateLimit.trustedProxies",
+        "300.1.1.1",
+        "list entries must be IP addresses or CIDR blocks");
+    assertInvalid(
+        "auth.sso.rateLimit.trustedProxies",
+        "2001:db8:::1",
+        "list entries must be IP addresses or CIDR blocks");
+    assertInvalid(
+        "auth.sso.rateLimit.trustedProxies",
+        "::ffff:10.0.0.0/120",
+        "list entries must be IP addresses or CIDR blocks");
+  }
+
+  @Test
   void webauthnTrustAnchorKeystoreTypeAcceptsJksOrPkcs12() {
     assertValid("auth.webauthn.trustAnchors.keystoreType", "JKS");
     assertValid("auth.webauthn.trustAnchors.keystoreType", "pkcs12");

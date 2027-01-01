@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,6 +38,8 @@ import com.percussion.services.auth.policy.PSLoginPolicyDecision;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
 import com.percussion.services.auth.sso.IPSSsoSamlLoginService;
 import com.percussion.services.auth.sso.IPSSsoStateStore;
+import com.percussion.services.auth.ratelimit.IPSAuthRateLimiter;
+import com.percussion.services.auth.ratelimit.impl.PSAuthRateLimiter;
 import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
 import com.percussion.services.auth.sso.PSSsoSamlException;
@@ -56,6 +59,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -116,12 +120,18 @@ class PSSsoSamlAuthServletTest {
           mfaMarkers.add(idpInitiatedProviderId);
         };
     servlet = new PSSsoSamlAuthServlet(service, finalizer, evaluator, mfaStarter);
+    servlet.setRequestRateLimiter(
+        new PSSsoRequestRateLimiter(PSAuthRateLimiter::new, Properties::new));
   }
 
   private static MockHttpServletRequest request(String method, String pathInfo) {
     MockHttpServletRequest req = new MockHttpServletRequest(method, "/auth" + pathInfo);
     req.setPathInfo(pathInfo);
     return req;
+  }
+
+  private void useRateLimit(IPSAuthRateLimiter buckets, Properties props) {
+    servlet.setRequestRateLimiter(new PSSsoRequestRateLimiter(() -> buckets, () -> props));
   }
 
   private PSSsoSamlLoginState state() {
@@ -1190,5 +1200,132 @@ class PSSsoSamlAuthServletTest {
     assertEquals(null, PSSsoSamlAuthServlet.providerIdFromPath("/other/corp/metadata", "/metadata"));
     assertTrue(PSSsoSamlAuthServlet.handlesPath("/saml/corp/login"));
     assertFalse(PSSsoSamlAuthServlet.handlesPath("/sso/corp/login"));
+  }
+
+  // ------------------------------------------------------ rate limiting (#9841)
+
+  @Test
+  void loginStartIsPerIpThrottledWith429AndRetryAfterBeforeStateOrIdpCall() throws Exception {
+    Properties props = new Properties();
+    props.setProperty(PSSsoRequestRateLimiter.PROP_REQUESTS_PER_IP_PER_MINUTE, "2");
+    props.setProperty(PSSsoRequestRateLimiter.PROP_LOGIN_PER_PROVIDER_PER_MINUTE, "100");
+    useRateLimit(new PSAuthRateLimiter(), props);
+    when(service.startLogin(eq("corp"), anyString(), any(), any(), any()))
+        .thenReturn(
+            new PSSsoSamlLoginStart(
+                "https://idp.example.com/sso?SAMLRequest=x&RelayState=" + RELAY_STATE,
+                null,
+                state()));
+
+    for (int i = 0; i < 2; i++) {
+      MockHttpServletRequest req = request("GET", "/saml/corp/login");
+      req.setServerName("cms.example.com");
+      req.setScheme("https");
+      req.setServerPort(443);
+      MockHttpServletResponse res = new MockHttpServletResponse();
+      servlet.doGet(req, res);
+      assertEquals(302, res.getStatus(), "request " + i);
+    }
+    int pendingBeforeThrottle = servlet.pendingLoginCount();
+
+    MockHttpServletRequest throttled = request("GET", "/saml/corp/login");
+    throttled.setServerName("cms.example.com");
+    throttled.setScheme("https");
+    throttled.setServerPort(443);
+    MockHttpServletResponse throttledRes = new MockHttpServletResponse();
+    servlet.doGet(throttled, throttledRes);
+
+    assertEquals(429, throttledRes.getStatus());
+    String retryAfter = throttledRes.getHeader("Retry-After");
+    assertNotNull(retryAfter, "429 must carry Retry-After");
+    assertEquals(60L, Long.parseLong(retryAfter));
+    assertTrue(throttledRes.getContentType().startsWith("application/json"));
+    assertTrue(throttledRes.getContentAsString().contains("\"rate_limited\""));
+    assertNull(throttledRes.getHeader("Set-Cookie"), "throttled start must not set cookies");
+    assertNull(throttled.getSession(false), "throttled login start must not create a session");
+    assertEquals(
+        pendingBeforeThrottle,
+        servlet.pendingLoginCount(),
+        "throttled login start must not allocate a pending state row");
+    verify(service, times(2)).startLogin(eq("corp"), anyString(), any(), any(), any());
+  }
+
+  @Test
+  void acsCallbackIsThrottledWith429WithoutCreatingSessionOrCallingIdp() throws Exception {
+    Properties props = new Properties();
+    props.setProperty(PSSsoRequestRateLimiter.PROP_REQUESTS_PER_IP_PER_MINUTE, "100");
+    props.setProperty(PSSsoRequestRateLimiter.PROP_LOGIN_PER_PROVIDER_PER_MINUTE, "1");
+    useRateLimit(new PSAuthRateLimiter(), props);
+    startLogin();
+
+    MockHttpServletRequest req = acsRequest("/saml/corp/acs", RELAY_STATE, "SAML-RESPONSE");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doPost(req, res);
+
+    assertEquals(429, res.getStatus());
+    assertEquals("60", res.getHeader("Retry-After"));
+    assertNull(req.getSession(false), "throttled ACS must not create an HTTP session");
+    assertEquals(1, servlet.pendingLoginCount(), "throttled ACS must not consume pending state");
+    verify(service, never()).completeLogin(eq("corp"), eq("SAML-RESPONSE"), eq(state()), anyString());
+  }
+
+  @Test
+  void metadataIsPerIpThrottledWith429AndNumericRetryAfter() throws Exception {
+    Properties props = new Properties();
+    props.setProperty(PSSsoRequestRateLimiter.PROP_REQUESTS_PER_IP_PER_MINUTE, "1");
+    props.setProperty(PSSsoRequestRateLimiter.PROP_LOGIN_PER_PROVIDER_PER_MINUTE, "100");
+    useRateLimit(new PSAuthRateLimiter(), props);
+    String xml = "<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\"/>";
+    when(service.buildSpMetadata(eq("corp"), anyString())).thenReturn(xml);
+
+    MockHttpServletRequest first = request("GET", "/saml/corp/metadata");
+    first.setScheme("https");
+    first.setServerName("cms.example.com");
+    first.setServerPort(443);
+    MockHttpServletResponse firstRes = new MockHttpServletResponse();
+    servlet.doGet(first, firstRes);
+    assertEquals(200, firstRes.getStatus());
+
+    MockHttpServletRequest throttled = request("GET", "/saml/corp/metadata");
+    throttled.setScheme("https");
+    throttled.setServerName("cms.example.com");
+    throttled.setServerPort(443);
+    MockHttpServletResponse throttledRes = new MockHttpServletResponse();
+    servlet.doGet(throttled, throttledRes);
+
+    assertEquals(429, throttledRes.getStatus());
+    String retryAfter = throttledRes.getHeader("Retry-After");
+    assertNotNull(retryAfter);
+    assertEquals(60L, Long.parseLong(retryAfter));
+    assertNull(throttled.getSession(false));
+    verify(service, times(1)).buildSpMetadata(eq("corp"), anyString());
+  }
+
+  @Test
+  void sloRouteIsPerIpThrottledBeforeTouchingTheSession() throws Exception {
+    Properties props = new Properties();
+    props.setProperty(PSSsoRequestRateLimiter.PROP_REQUESTS_PER_IP_PER_MINUTE, "1");
+    props.setProperty(PSSsoRequestRateLimiter.PROP_LOGIN_PER_PROVIDER_PER_MINUTE, "100");
+    useRateLimit(new PSAuthRateLimiter(), props);
+    when(service.buildSpMetadata(eq("corp"), anyString()))
+        .thenReturn("<md:EntityDescriptor xmlns:md=\"urn:oasis:names:tc:SAML:2.0:metadata\"/>");
+
+    MockHttpServletRequest metadata = request("GET", "/saml/corp/metadata");
+    metadata.setScheme("https");
+    metadata.setServerName("cms.example.com");
+    metadata.setServerPort(443);
+    MockHttpServletResponse metadataRes = new MockHttpServletResponse();
+    servlet.doGet(metadata, metadataRes);
+    assertEquals(200, metadataRes.getStatus());
+
+    MockHttpServletRequest slo = request("GET", "/saml/corp/slo");
+    MockHttpSession session = new MockHttpSession();
+    slo.setSession(session);
+    MockHttpServletResponse sloRes = new MockHttpServletResponse();
+    servlet.doGet(slo, sloRes);
+
+    assertEquals(429, sloRes.getStatus());
+    assertEquals("60", sloRes.getHeader("Retry-After"));
+    assertFalse(session.isInvalid(), "throttled SLO must not terminate the session");
   }
 }

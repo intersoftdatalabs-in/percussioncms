@@ -59,6 +59,9 @@ Authentication and recovery settings live in `rxconfig/Server/server.properties`
 | `auth.scim.rateLimit.failedAuthPerIpPerMinute` | `20` | Per-minute failed SCIM bearer authentication limit per client IP (returns SCIM `429` + `Retry-After`). |
 | `auth.scim.rateLimit.requestsPerTokenPerMinute` | `600` | Per-minute valid SCIM request limit per bearer token (returns SCIM `429` + `Retry-After`). |
 | `auth.scim.rateLimit.bulkPerTokenPerMinute` | `60` | Per-minute `POST /scim/v2/Bulk` request limit per bearer token (returns SCIM `429` + `Retry-After`). |
+| `auth.sso.rateLimit.requestsPerIpPerMinute` | `60` | Per-minute OIDC and SAML SSO servlet request limit per client IP (returns HTTP `429` + `Retry-After`). |
+| `auth.sso.rateLimit.loginPerProviderPerMinute` | `120` | Per-minute OIDC/SAML handshake request limit per provider (`/login`, `/callback`, `/acs`) (returns HTTP `429` + `Retry-After`). |
+| `auth.sso.rateLimit.trustedProxies` | *(empty)* | Comma-separated trusted reverse-proxy IP addresses or CIDR blocks used to resolve the SSO client IP right-to-left from `X-Forwarded-For` when `requestBehindProxy=true`. Empty trusts the right-most valid `X-Forwarded-For` hop. |
 
 ## Verified email lifecycle and staged email changes
 
@@ -1452,6 +1455,44 @@ notification, so the server only ever acts on sessions registered for the exact 
 and never resolves users by subject. Treat the `sid` as a confidential, opaque session
 identifier, and prefer back-channel logout (signed `logout_token`) where your IdP supports it;
 front-channel logout complements it for IdPs that notify relying parties through the browser.
+
+### SSO endpoint rate limiting (`429` and `Retry-After`)
+
+The public OIDC (`/auth/sso/*`) and SAML (`/auth/saml/*`) servlet endpoints are protected by
+Bucket4j rate limits backed by the shared `sys_authRateLimiter` bean, so unauthenticated
+`/login`, `/callback`, `/acs`, `/slo`, `/metadata`, `/jwks`, and logout endpoints cannot be used
+to flood the server, exhaust the pending-login state store, or trigger unbounded outbound IdP
+calls:
+
+- **Per-source client IP** (`auth.sso.rateLimit.requestsPerIpPerMinute`, default `60` per minute):
+  every request to any OIDC or SAML SSO servlet route consumes one token from the caller's IP
+  budget. When `requestBehindProxy=true` (read from `server.properties` regardless of the request
+  `Host` header), the client address is resolved from `X-Forwarded-For`: with
+  `auth.sso.rateLimit.trustedProxies` configured (comma-separated trusted reverse-proxy IP
+  addresses or CIDR blocks, for example `10.0.0.0/8, 192.168.1.10`), the chain is walked from the
+  socket peer right-to-left, each trusted-proxy hop is skipped, and the first untrusted IP
+  literal is the client — so multi-proxy deployments keep distinct client budgets while
+  attacker-supplied header prefixes are ignored (a socket peer that is not a listed trusted proxy
+  has its headers ignored entirely). With the list empty, the right-most valid IP literal of
+  `X-Forwarded-For` (the hop appended by the nearest proxy) is used; a nonempty but malformed
+  trusted-proxy list ignores `X-Forwarded-For` and uses the socket peer. Without
+  `requestBehindProxy=true` the TCP peer address is always used. The OIDC and SAML servlets share
+  this budget.
+- **Per-provider handshake** (`auth.sso.rateLimit.loginPerProviderPerMinute`, default `120` per
+  minute): requests that start or complete an identity-provider handshake — OIDC `/login` and
+  `/callback`, SAML `/login` and `/acs` — additionally consume a token for the addressed provider
+  id.
+
+When either budget is exhausted the request is answered with HTTP `429 Too Many Requests` and a
+numeric `Retry-After` response header (seconds until the one-minute window refills) plus a fixed
+JSON body (`{"status":"rate_limited"}`); no request or IdP data is echoed. The limit is checked
+before route handling, so a throttled request creates no HTTP session, persists no pending-login
+or replay state row, and performs no outbound identity-provider call. Both limits are read live
+from `server.properties` (no restart) and must be at least `1`; invalid or non-positive values
+fall back to the defaults. If the shared limiter bean cannot be resolved, both SSO servlets
+enforce the limits with one shared node-local Bucket4j limiter (retrying the bean lookup on later
+requests so accounting rejoins the shared bean once available); if the limiter itself throws the
+request is denied (fail-closed) rather than opening the endpoint.
 
 ## SCIM 2.0 provisioning (`/services/scim/v2/*`)
 

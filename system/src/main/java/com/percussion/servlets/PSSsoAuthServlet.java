@@ -229,6 +229,9 @@ public class PSSsoAuthServlet extends HttpServlet {
   // Production construction swaps in the database-backed store; tests keep the per-instance
   // in-memory fallback unless a shared store is injected.
   private transient IPSSsoStateStore stateStore = new PSInMemorySsoStateStore();
+  // #9841: per-IP (every route) and per-provider (login/callback handshake) SSO rate limits.
+  private transient PSSsoRequestRateLimiter requestRateLimiter =
+      PSSsoRequestRateLimiter.production();
 
   /** Production constructor: resolves the service bean lazily from the Spring context. */
   public PSSsoAuthServlet() {
@@ -281,6 +284,9 @@ public class PSSsoAuthServlet extends HttpServlet {
     String pathInfo = normalizePathInfo(request.getPathInfo());
     if (pathInfo.isEmpty() || pathInfo.length() > MAX_PATH_LENGTH) {
       response.sendError(HttpServletResponse.SC_NOT_FOUND);
+      return;
+    }
+    if (rateLimitExceeded(request, response, pathInfo)) {
       return;
     }
     if (PATH_PROVIDERS.equals(pathInfo)) {
@@ -345,6 +351,9 @@ public class PSSsoAuthServlet extends HttpServlet {
     String pathInfo = normalizePathInfo(request.getPathInfo());
     if (pathInfo.isEmpty() || pathInfo.length() > MAX_PATH_LENGTH) {
       response.sendError(HttpServletResponse.SC_NOT_FOUND);
+      return;
+    }
+    if (rateLimitExceeded(request, response, pathInfo)) {
       return;
     }
     if (pathInfo.endsWith(SUFFIX_JWKS)) {
@@ -1175,6 +1184,37 @@ public class PSSsoAuthServlet extends HttpServlet {
     if (stateStore != null) {
       this.stateStore = stateStore;
     }
+  }
+
+  /** Package-visible test seam for the OIDC servlet rate limiter (#9841). */
+  void setRequestRateLimiter(PSSsoRequestRateLimiter requestRateLimiter) {
+    this.requestRateLimiter =
+        requestRateLimiter != null
+            ? requestRateLimiter
+            : PSSsoRequestRateLimiter.production();
+  }
+
+  /**
+   * Enforce the SSO request rate limits (#9841) before any route handler runs: every route
+   * consumes the per-source-IP budget and the state-allocating handshake routes ({@code /login},
+   * {@code /callback}) also consume the per-provider budget. A throttled request receives HTTP 429
+   * with a numeric {@code Retry-After} header and creates no HTTP session, state row, or IdP call.
+   */
+  private boolean rateLimitExceeded(
+      HttpServletRequest request, HttpServletResponse response, String pathInfo)
+      throws IOException {
+    String handshakeProviderId = null;
+    if (pathInfo.endsWith(SUFFIX_LOGIN)) {
+      handshakeProviderId = providerIdFromPath(pathInfo, SUFFIX_LOGIN);
+    } else if (pathInfo.endsWith(SUFFIX_CALLBACK)) {
+      handshakeProviderId = providerIdFromPath(pathInfo, SUFFIX_CALLBACK);
+    }
+    if (requestRateLimiter.allow(request, handshakeProviderId)) {
+      return false;
+    }
+    log.debug("SSO OIDC request throttled by rate limit for path {}", pathInfo);
+    PSSsoRequestRateLimiter.writeRateLimitedResponse(response);
+    return true;
   }
 
   int pendingLoginCount() {
