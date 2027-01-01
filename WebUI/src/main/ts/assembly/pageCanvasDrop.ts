@@ -45,29 +45,6 @@ import {
   reorderPageRegionWidget,
 } from "./pageLayoutOverrides";
 
-/**
- * Fallback content type used to match a dragged canvas asset to a widget
- * catalog option when the validated canvas drag payload carries no
- * authoritative asset type. The drag payload's own type always wins;
- * this guess (image extensions to {@code percImageAsset}, markup to
- * {@code percRawHtmlAsset}, plain-text-like to
- * {@code percSimpleTextAsset}, anything else to {@code percFileAsset})
- * only applies to type-less payloads.
- */
-export function canvasAssetContentType(path: string): string {
-  const lower = path.toLowerCase();
-  if (/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/.test(lower)) {
-    return "percImageAsset";
-  }
-  if (/\.(html?|htm)$/.test(lower)) {
-    return "percRawHtmlAsset";
-  }
-  if (/\.(txt|md|csv|json|xml)$/.test(lower)) {
-    return "percSimpleTextAsset";
-  }
-  return "percFileAsset";
-}
-
 /** Page region name for a canvas drop target, or null for non-region targets. */
 export function canvasDropRegionName(target: CanvasTarget): string | null {
   if (target.kind === "region") return target.regionId;
@@ -181,6 +158,7 @@ function planCanvasAssetDrop(
   lookup: RegionLookup,
   item: Extract<CanvasDragItem, { kind: "asset" }>,
   widgetOptions: readonly LayoutWidgetOption[],
+  fallbackAssetType: (path: string) => string,
 ): CanvasDropPlan {
   const segments = item.path
     .replace(/\\/g, "/")
@@ -202,7 +180,7 @@ function planCanvasAssetDrop(
     {
       assetPath: item.path,
       name: assetName,
-      type: authoritativeType || canvasAssetContentType(item.path),
+      type: authoritativeType || fallbackAssetType(item.path),
       ...(authoritativeAssetId ? { assetId: authoritativeAssetId } : {}),
     },
     widgetOptions,
@@ -341,6 +319,7 @@ export function planCanvasDrop(
   position: CanvasDropPosition | null,
   _index: number | null,
   widgetOptions: readonly LayoutWidgetOption[],
+  fallbackAssetType: (path: string) => string,
 ): CanvasDropPlan {
   const regionName = canvasDropRegionName(target);
   if (regionName == null) {
@@ -355,7 +334,7 @@ export function planCanvasDrop(
   }
   const lookup: RegionLookup = { regions, region, regionName };
   if (item.kind === "asset") {
-    return planCanvasAssetDrop(lookup, item, widgetOptions);
+    return planCanvasAssetDrop(lookup, item, widgetOptions, fallbackAssetType);
   }
   if (item.kind === "widget-move") {
     return planCanvasWidgetMoveDrop(lookup, target, item, position);

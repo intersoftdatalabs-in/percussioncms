@@ -19,7 +19,6 @@ import { describe, expect, it } from "vitest";
 import type { LayoutWidgetOption } from "../../../main/ts/api/design/types";
 import type { PageRegionWire } from "../../../main/ts/api/pages/pagesApi";
 import {
-  canvasAssetContentType,
   canvasDropRegionName,
   canvasDropTargetKeyFor,
   planCanvasDrop,
@@ -65,6 +64,11 @@ function widgetOptions(): LayoutWidgetOption[] {
   ];
 }
 
+/** Fallback asset-type guess stub: image extensions to the image asset type. */
+function guessAssetType(path: string): string {
+  return /\.(png|jpe?g)$/i.test(path) ? "percImageAsset" : "percFileAsset";
+}
+
 const REGION_TARGET: CanvasTarget = { kind: "region", regionId: "Main" };
 const WIDGET_TARGET: CanvasTarget = {
   kind: "widget",
@@ -78,28 +82,18 @@ function plan(
   position: CanvasDropPosition | null = null,
   options: readonly LayoutWidgetOption[] = widgetOptions(),
 ) {
-  return planCanvasDrop(regions(), target, item, position, null, options);
+  return planCanvasDrop(
+    regions(),
+    target,
+    item,
+    position,
+    null,
+    options,
+    guessAssetType,
+  );
 }
 
 describe("pageCanvasDrop (#9385 slice 3)", () => {
-  it("guesses the fallback asset content type from the extension", () => {
-    expect(canvasAssetContentType("Assets/Demo/hero.JPG")).toBe(
-      "percImageAsset",
-    );
-    expect(canvasAssetContentType("Assets/Demo/logo.svg")).toBe(
-      "percImageAsset",
-    );
-    expect(canvasAssetContentType("Assets/Demo/page.html")).toBe(
-      "percRawHtmlAsset",
-    );
-    expect(canvasAssetContentType("Assets/Demo/notes.md")).toBe(
-      "percSimpleTextAsset",
-    );
-    expect(canvasAssetContentType("Assets/Demo/guide.pdf")).toBe(
-      "percFileAsset",
-    );
-  });
-
   it("resolves region and widget targets to their owning region, other targets to null", () => {
     expect(canvasDropRegionName(REGION_TARGET)).toBe("Main");
     expect(canvasDropRegionName(WIDGET_TARGET)).toBe("Main");
@@ -196,7 +190,7 @@ describe("pageCanvasDrop (#9385 slice 3)", () => {
     });
   });
 
-  it("falls back to the extension type and last path segment when the asset payload omits them", () => {
+  it("falls back to the injected type guess and last path segment when the asset payload omits them", () => {
     const result = plan(REGION_TARGET, {
       kind: "asset",
       path: "Assets/Demo/photo.png",
@@ -216,7 +210,7 @@ describe("pageCanvasDrop (#9385 slice 3)", () => {
       plan(REGION_TARGET, { kind: "asset", path: "" }),
     ).toEqual({ action: "refuse", key: ASSEMBLY_MSG.ASSET_PLACE_FAILED });
     expect(
-      plan(REGION_TARGET, { kind: "asset", path: "Assets/Demo/file.bin" }),
+      plan(REGION_TARGET, { kind: "asset", path: "Assets/Demo/page.html" }),
     ).toEqual({ action: "refuse", key: ASSEMBLY_MSG.ASSET_PLACE_FAILED });
     expect(
       plan(
@@ -291,6 +285,7 @@ describe("pageCanvasDrop (#9385 slice 3)", () => {
       null,
       null,
       widgetOptions(),
+      guessAssetType,
     );
     expect(result).toMatchObject({
       action: "apply",
