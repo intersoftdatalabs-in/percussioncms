@@ -20,6 +20,9 @@ package com.percussion.apibridge;
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditPage;
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditStats;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBackupCompare;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBackupCompareRow;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBackupExport;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRow;
@@ -2104,6 +2107,171 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
           "Failed to preview configuration rollback for key {}: {}", definition.key(), e.getMessage());
       throw new WebApplicationException(
           "Failed to preview configuration rollback: " + e.getMessage(),
+          e,
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /**
+   * Trim a required backup ID (#9796): blank/null is a caller error (400), unlike the rollback
+   * preview/write paths where blank selects the latest backup.
+   */
+  private static String requireBackupId(String backupId, String paramName) {
+    if (backupId == null || backupId.isBlank()) {
+      throw new IllegalArgumentException(paramName + " is required");
+    }
+    return backupId.trim();
+  }
+
+  @Override
+  public ConfigurationCatalogBackupCompare compareBackups(
+      String key, String fromBackupId, String toBackupId) {
+    // Admin-only (#9796): comparing snapshots reveals past non-secret sibling values, so it
+    // carries the same fail-closed Admin gate as history/rollbackDiff, before any lookup.
+    requireWriteAccess();
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    ConfigurationCatalog.Definition definition =
+        ConfigurationCatalog.findByKey(combinedDefinitions(discovery), key);
+    if (definition == null) {
+      return null;
+    }
+    // Read-only domains have no managed backup snapshots to compare — mirror the rollback
+    // preview's 405 (targetPathFor would reject them identically).
+    if (definition.readOnly()) {
+      throw readOnlyRejection(definition);
+    }
+    String fromId = requireBackupId(fromBackupId, "fromBackupId");
+    String toId = requireBackupId(toBackupId, "toBackupId");
+    Path target = targetPathFor(definition);
+    // Take the same per-file lock as writes so both snapshots are read consistently (#9796)
+    // and retention pruning cannot drop one mid-comparison.
+    return withFileWriteLocks(
+        List.of(target), () -> compareBackupsLocked(definition, discovery, fromId, toId));
+  }
+
+  /** Locked body of {@link #compareBackups(String, String, String)}; never writes a file. */
+  private ConfigurationCatalogBackupCompare compareBackupsLocked(
+      ConfigurationCatalog.Definition definition,
+      ReadOnlyConfigDomains.Discovery discovery,
+      String fromBackupId,
+      String toBackupId) {
+    Path target = targetPathFor(definition);
+    try {
+      Path from = resolveBackup(target, definition.key(), fromBackupId);
+      Path to = resolveBackup(target, definition.key(), toBackupId);
+      byte[] fromBytes = ConfigurationCatalogFileStore.readAll(from);
+      byte[] toBytes = ConfigurationCatalogFileStore.readAll(to);
+      List<ConfigurationCatalogBackupCompareRow> rows = new ArrayList<>();
+      for (ConfigurationCatalog.Definition candidate : combinedDefinitions(discovery)) {
+        if (candidate.readOnly() || !candidate.sourceFile().equals(definition.sourceFile())) {
+          continue;
+        }
+        String fromRaw = extractValue(candidate, fromBytes);
+        String toRaw = extractValue(candidate, toBytes);
+        if (Objects.equals(fromRaw, toRaw)) {
+          continue;
+        }
+        boolean secret = ConfigurationCatalog.isSecret(candidate);
+        ConfigurationCatalogBackupCompareRow row = new ConfigurationCatalogBackupCompareRow();
+        row.setKey(candidate.key());
+        row.setSourceFile(candidate.sourceFile());
+        // Masking happens here, at the only place raw snapshot values are touched for the
+        // wire — secrets cross as ******** (or null when unset), exactly like history rows.
+        row.setFromValue(ConfigurationCatalog.maskValue(fromRaw, secret));
+        row.setToValue(ConfigurationCatalog.maskValue(toRaw, secret));
+        row.setSecret(secret);
+        row.setRestartRequired(candidate.restartRequired());
+        rows.add(row);
+      }
+      Instant fromTakenAt = ConfigurationCatalogFileStore.backupTimestamp(from);
+      Instant toTakenAt = ConfigurationCatalogFileStore.backupTimestamp(to);
+      return new ConfigurationCatalogBackupCompare(
+          definition.key(),
+          definition.sourceFile(),
+          ConfigurationCatalogFileStore.backupId(from),
+          ConfigurationCatalogFileStore.backupId(to),
+          fromTakenAt != null ? fromTakenAt.toString() : null,
+          toTakenAt != null ? toTakenAt.toString() : null,
+          rows);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IOException e) {
+      log.error(
+          "Failed to compare configuration backups for key {}: {}",
+          definition.key(),
+          e.getMessage());
+      throw new WebApplicationException(
+          "Failed to compare configuration backups: " + e.getMessage(),
+          e,
+          Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  @Override
+  public ConfigurationCatalogBackupExport exportBackup(String key, String backupId) {
+    // Admin-only (#9796): a snapshot export reveals past non-secret sibling values, so it
+    // carries the same fail-closed Admin gate as history/rollbackDiff, before any lookup.
+    requireWriteAccess();
+    ReadOnlyConfigDomains.Discovery discovery = discovery();
+    ConfigurationCatalog.Definition definition =
+        ConfigurationCatalog.findByKey(combinedDefinitions(discovery), key);
+    if (definition == null) {
+      return null;
+    }
+    // Read-only domains have no managed backup snapshots to export — mirror the rollback
+    // preview's 405 (targetPathFor would reject them identically).
+    if (definition.readOnly()) {
+      throw readOnlyRejection(definition);
+    }
+    String resolvedId = requireBackupId(backupId, "backupId");
+    Path target = targetPathFor(definition);
+    // Take the same per-file lock as writes so retention pruning cannot drop the snapshot
+    // mid-export (#9796).
+    return withFileWriteLocks(
+        List.of(target), () -> exportBackupLocked(definition, discovery, resolvedId));
+  }
+
+  /** Locked body of {@link #exportBackup(String, String)}; never writes a backing file. */
+  private ConfigurationCatalogBackupExport exportBackupLocked(
+      ConfigurationCatalog.Definition definition,
+      ReadOnlyConfigDomains.Discovery discovery,
+      String backupId) {
+    Path target = targetPathFor(definition);
+    try {
+      Path backup = resolveBackup(target, definition.key(), backupId);
+      byte[] backupBytes = ConfigurationCatalogFileStore.readAll(backup);
+      List<ConfigurationCatalogEntry> entries = new ArrayList<>();
+      for (ConfigurationCatalog.Definition candidate : combinedDefinitions(discovery)) {
+        if (candidate.readOnly() || !candidate.sourceFile().equals(definition.sourceFile())) {
+          continue;
+        }
+        // toEntry masks secrets at the only place raw snapshot values are touched, and derives
+        // secretConfigured/modifiedFromDefault from the snapshot value rather than the live file.
+        ConfigurationCatalogEntry entry =
+            ConfigurationCatalog.toEntry(candidate, extractValue(candidate, backupBytes));
+        // The optimistic-concurrency token is defined over the live value (#9794); a snapshot
+        // entry must never present its token as if it guarded the current file.
+        entry.setConcurrencyToken(null);
+        entries.add(entry);
+      }
+      Instant takenAt = ConfigurationCatalogFileStore.backupTimestamp(backup);
+      return new ConfigurationCatalogBackupExport(
+          ConfigurationCatalogExport.SCHEMA_VERSION,
+          Instant.now(clock).toString(),
+          definition.key(),
+          definition.sourceFile(),
+          ConfigurationCatalogFileStore.backupId(backup),
+          takenAt != null ? takenAt.toString() : null,
+          entries);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IOException e) {
+      log.error(
+          "Failed to export configuration backup for key {}: {}",
+          definition.key(),
+          e.getMessage());
+      throw new WebApplicationException(
+          "Failed to export configuration backup: " + e.getMessage(),
           e,
           Response.Status.INTERNAL_SERVER_ERROR);
     }

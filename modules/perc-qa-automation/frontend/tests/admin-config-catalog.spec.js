@@ -4564,6 +4564,233 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
   });
 
+  test("Admin compares two backup snapshots and downloads a redacted snapshot (#9796)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // responseCloseDelay is a live-reload integer key — safe to edit on the QA cell. Two saves
+    // create two snapshots (before-first = initial, before-second = first edited); comparing
+    // them must show initial beside first-edited (neither side is the live second-edited value).
+    await page.getByTestId("config-search-input").fill("responseCloseDelay");
+    await page.getByTestId("config-refresh").click();
+    await expect(page.getByTestId("config-row-responseCloseDelay")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-inspect-responseCloseDelay").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+
+    const initial = await page.getByTestId("config-edit-input").inputValue();
+    const choices = ["25", "30", "35"].filter((v) => v !== initial);
+    const [firstEdited, secondEdited] = choices;
+
+    try {
+      await page.getByTestId("config-edit-input").fill(firstEdited);
+      await page.getByTestId("config-save-button").click();
+      await expect(page.getByTestId("config-detail-current")).toContainText(firstEdited, {
+        timeout: 20_000,
+      });
+      await page.getByTestId("config-edit-input").fill(secondEdited);
+      await page.getByTestId("config-save-button").click();
+      await expect(page.getByTestId("config-detail-current")).toContainText(secondEdited, {
+        timeout: 20_000,
+      });
+
+      await page.getByTestId("config-history-button").click();
+      await expect(page.getByTestId("config-history-table")).toBeVisible({ timeout: 20_000 });
+
+      // Identify the two snapshots through the masked history API itself.
+      const snapshots = await page.evaluate(
+        async ({ baseUrl, initialValue, firstValue }) => {
+          const meta = (name) =>
+            document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+          const token =
+            (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+          const headers = { Accept: "application/json" };
+          if (token) {
+            headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+          }
+          const response = await fetch(
+            `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay/history`,
+            { headers },
+          );
+          const body = JSON.parse(await response.text());
+          const findEntries = (payload) => {
+            if (Array.isArray(payload)) {
+              return payload;
+            }
+            if (payload && typeof payload === "object") {
+              for (const value of Object.values(payload)) {
+                if (Array.isArray(value)) {
+                  return value;
+                }
+              }
+              const single =
+                payload.ConfigurationCatalogHistoryEntry ||
+                payload.configurationCatalogHistoryEntry;
+              if (single && typeof single === "object") {
+                return [single];
+              }
+            }
+            return [];
+          };
+          const entries = findEntries(body);
+          const pick = (backupValue) =>
+            entries.find((e) => String(e.backupValue) === backupValue)?.backupId || null;
+          return {
+            status: response.status,
+            fromId: pick(initialValue),
+            toId: pick(firstValue),
+          };
+        },
+        { baseUrl: BASE_URL, initialValue: initial, firstValue: firstEdited },
+      );
+      expect(snapshots.status, JSON.stringify(snapshots)).toBe(200);
+      expect(snapshots.fromId, "a snapshot holding the initial value must exist").toBeTruthy();
+      expect(
+        snapshots.toId,
+        "a snapshot holding the first-edited value must exist",
+      ).toBeTruthy();
+
+      // UI compare: From = initial snapshot, To = first-edited snapshot.
+      await page.getByTestId("config-history-compare-from").selectOption(snapshots.fromId);
+      await page.getByTestId("config-history-compare-to").selectOption(snapshots.toId);
+      await page.getByTestId("config-history-compare-button").click();
+      const compareTable = page.getByTestId("config-history-compare-table");
+      await expect(compareTable).toBeVisible({ timeout: 20_000 });
+      const compareRow = page.getByTestId("config-history-compare-row-responseCloseDelay");
+      await expect(compareRow).toContainText(initial);
+      await expect(compareRow).toContainText(firstEdited);
+      await expect(compareRow).not.toContainText(secondEdited);
+
+      // UI download: the From snapshot downloads redacted JSON valued as of that snapshot.
+      const downloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+      await page.getByTestId(`config-history-download-${snapshots.fromId}`).click();
+      const download = await downloadPromise;
+      expect(download.suggestedFilename()).toBe(
+        `configuration-catalog-backup-${snapshots.fromId}.json`,
+      );
+      const downloadPath = await download.path();
+      expect(downloadPath).toBeTruthy();
+      const parsed = JSON.parse(fs.readFileSync(downloadPath, "utf8"));
+      expect(parsed.backupId).toBe(snapshots.fromId);
+      expect(parsed.sourceFile).toBe("server.properties");
+      const portEntry = parsed.entries.find((e) => e.key === "responseCloseDelay");
+      expect(portEntry?.currentValue).toBe(initial);
+      for (const entry of parsed.entries) {
+        if (entry.secret) {
+          expect(["********", null, undefined]).toContain(entry.currentValue);
+        }
+      }
+      await expect(page.getByTestId("config-history-download-ok")).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId("config-history-download-error")).toHaveCount(0);
+
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9796-config-backup-compare.png",
+        ),
+      });
+
+      // API gates: traversal/missing compare ids are 400, unknown ids are 404, and the
+      // .properties snapshot export is redacted text valued as of the snapshot.
+      const gates = await page.evaluate(
+        async ({ baseUrl, fromId, toId, initialValue }) => {
+          const meta = (name) =>
+            document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+          const token =
+            (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+          const headers = { Accept: "application/json, text/plain" };
+          if (token) {
+            headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+          }
+          const compare = (query) =>
+            fetch(
+              `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay/history/compare?${query}`,
+              { headers },
+            );
+          const traversal = await compare(
+            `fromBackupId=${encodeURIComponent("../server.properties.bak.19990101000000000")}&toBackupId=${encodeURIComponent(toId)}`,
+          );
+          const missing = await compare(
+            `fromBackupId=${encodeURIComponent(fromId)}`,
+          );
+          const unknown = await compare(
+            `fromBackupId=${encodeURIComponent(fromId)}&toBackupId=server.properties.bak.19990101000000000`,
+          );
+          const unknownExport = await fetch(
+            `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay/history/server.properties.bak.19990101000000000/export`,
+            { headers },
+          );
+          const propsExport = await fetch(
+            `${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay/history/${encodeURIComponent(fromId)}/export?format=properties`,
+            { headers },
+          );
+          const propsText = await propsExport.text();
+          const bodies = await Promise.all([
+            traversal.text(),
+            missing.text(),
+            unknown.text(),
+            unknownExport.text(),
+          ]);
+          return {
+            traversalStatus: traversal.status,
+            missingStatus: missing.status,
+            unknownStatus: unknown.status,
+            unknownExportStatus: unknownExport.status,
+            propsStatus: propsExport.status,
+            propsText,
+            bodyLengths: bodies.map((b) => b.length),
+          };
+        },
+        {
+          baseUrl: BASE_URL,
+          fromId: snapshots.fromId,
+          toId: snapshots.toId,
+          initialValue: initial,
+        },
+      );
+      expect(gates.traversalStatus, JSON.stringify(gates)).toBe(400);
+      expect(gates.missingStatus).toBe(400);
+      expect(gates.unknownStatus).toBe(404);
+      expect(gates.unknownExportStatus).toBe(404);
+      expect(gates.propsStatus).toBe(200);
+      expect(gates.propsText).toContain(`responseCloseDelay=${initial}`);
+      assertQuietConsole(consoleErrors);
+    } finally {
+      // Failure-safe restore: put responseCloseDelay back to its captured initial value.
+      try {
+        await page.evaluate(
+          async ({ baseUrl, initialValue }) => {
+            const meta = (name) =>
+              document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+            const token =
+              (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+            const headers = { Accept: "application/json", "Content-Type": "application/json" };
+            if (token) {
+              headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+            }
+            await fetch(`${baseUrl}/Rhythmyx/services/configcatalog/responseCloseDelay`, {
+              method: "PUT",
+              headers,
+              body: JSON.stringify({ ConfigurationValueUpdate: { value: initialValue } }),
+            });
+          },
+          { baseUrl: BASE_URL, initialValue: initial },
+        );
+      } catch {
+        // Best-effort cleanup only: swallow restore failures so the original
+        // test outcome (pass or failure) is never masked by this finally block.
+      }
+    }
+  });
+
   test("history diffs for secret entries render masked only (#9121)", async ({ page }) => {
     // Deterministic intercept: feed raw secret values on the wire — the client must
     // re-mask them (defense in depth) so they can never render in the diff drawer.

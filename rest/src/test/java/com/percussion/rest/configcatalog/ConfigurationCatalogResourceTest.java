@@ -536,6 +536,211 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void backupCompareDelegatesAndReturnsMaskedRows() {
+    ConfigurationCatalogBackupCompareRow port = new ConfigurationCatalogBackupCompareRow();
+    port.setKey("bindPort");
+    port.setSourceFile("server.properties");
+    port.setFromValue("9992");
+    port.setToValue("8080");
+    port.setSecret(false);
+    port.setRestartRequired(true);
+    ConfigurationCatalogBackupCompareRow secret = new ConfigurationCatalogBackupCompareRow();
+    secret.setKey("auth.mail.password");
+    secret.setSourceFile("server.properties");
+    secret.setFromValue("********");
+    secret.setToValue("********");
+    secret.setSecret(true);
+    secret.setRestartRequired(true);
+    ConfigurationCatalogBackupCompare expected =
+        new ConfigurationCatalogBackupCompare(
+            "bindPort",
+            "server.properties",
+            "server.properties.bak.20260101000000000",
+            "server.properties.bak.20260102000000000",
+            "2026-01-01T00:00:00Z",
+            "2026-01-02T00:00:00Z",
+            List.of(port, secret));
+    when(adaptor.compareBackups(
+            "bindPort",
+            "server.properties.bak.20260101000000000",
+            "server.properties.bak.20260102000000000"))
+        .thenReturn(expected);
+    ConfigurationCatalogBackupCompare out =
+        resource.compareBackups(
+            "bindPort",
+            "server.properties.bak.20260101000000000",
+            "server.properties.bak.20260102000000000");
+    assertEquals("server.properties.bak.20260101000000000", out.getFromBackupId());
+    assertEquals("server.properties.bak.20260102000000000", out.getToBackupId());
+    assertEquals(2, out.getChangedCount());
+    assertEquals("********", out.getRows().get(1).getToValue());
+    verify(adaptor)
+        .compareBackups(
+            "bindPort",
+            "server.properties.bak.20260101000000000",
+            "server.properties.bak.20260102000000000");
+  }
+
+  @Test
+  public void backupCompareUnknownKeyIs404AndNullCountsNormalize() {
+    when(adaptor.compareBackups("no.such.key", "a.bak.1", "a.bak.2")).thenReturn(null);
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.compareBackups("no.such.key", "a.bak.1", "a.bak.2"));
+    assertEquals(404, ex.getResponse().getStatus());
+
+    ConfigurationCatalogBackupCompare bare = new ConfigurationCatalogBackupCompare();
+    when(adaptor.compareBackups("bindPort", "a.bak.1", "a.bak.2")).thenReturn(bare);
+    ConfigurationCatalogBackupCompare out = resource.compareBackups("bindPort", "a.bak.1", "a.bak.2");
+    assertEquals(0, out.getChangedCount());
+    assertTrue(out.getRows().isEmpty());
+  }
+
+  @Test
+  public void backupCompareInvalidForbiddenAndReadOnlyPassThrough() {
+    // Blank/traversal backupIds are 400 from the adaptor; Admin-only 403 and read-only 405 pass
+    // through unchanged (#9796).
+    when(adaptor.compareBackups("bindPort", null, "server.properties.bak.20260102000000000"))
+        .thenThrow(new IllegalArgumentException("fromBackupId is required"));
+    WebApplicationException invalid =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.compareBackups("bindPort", null, "server.properties.bak.20260102000000000"));
+    assertEquals(400, invalid.getResponse().getStatus());
+
+    when(adaptor.compareBackups("bindPort", "../server.properties.bak.1", "server.properties.bak.2"))
+        .thenThrow(new IllegalArgumentException("Invalid backupId '../server.properties.bak.1'"));
+    WebApplicationException traversal =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.compareBackups(
+                    "bindPort", "../server.properties.bak.1", "server.properties.bak.2"));
+    assertEquals(400, traversal.getResponse().getStatus());
+
+    when(adaptor.compareBackups("bindPort", "a.bak.1", "a.bak.2"))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException forbidden =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.compareBackups("bindPort", "a.bak.1", "a.bak.2"));
+    assertEquals(403, forbidden.getResponse().getStatus());
+
+    when(adaptor.compareBackups("log4j2.logger.example.level", "a.bak.1", "a.bak.2"))
+        .thenThrow(new WebApplicationException("is read-only", 405));
+    WebApplicationException readOnly =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.compareBackups("log4j2.logger.example.level", "a.bak.1", "a.bak.2"));
+    assertEquals(405, readOnly.getResponse().getStatus());
+  }
+
+  private ConfigurationCatalogBackupExport backupExportFixture() {
+    ConfigurationCatalogEntry port = entry("bindPort");
+    port.setCurrentValue("9992");
+    ConfigurationCatalogEntry secret = entry("auth.mail.password");
+    secret.setSecret(true);
+    secret.setCurrentValue("********");
+    secret.setDisplayName("Auth mail password");
+    return new ConfigurationCatalogBackupExport(
+        ConfigurationCatalogExport.SCHEMA_VERSION,
+        "2026-01-03T00:00:00Z",
+        "bindPort",
+        "server.properties",
+        "server.properties.bak.20260101000000000",
+        "2026-01-01T00:00:00Z",
+        List.of(port, secret));
+  }
+
+  @Test
+  public void backupExportJsonReturnsEnvelopeWithDownloadHeaders() {
+    ConfigurationCatalogBackupExport expected = backupExportFixture();
+    when(adaptor.exportBackup("bindPort", "server.properties.bak.20260101000000000"))
+        .thenReturn(expected);
+    Response response =
+        resource.exportBackup("bindPort", "server.properties.bak.20260101000000000", null);
+    assertEquals(200, response.getStatus());
+    assertEquals(
+        "attachment; filename=\"configuration-catalog-backup-"
+            + "server.properties.bak.20260101000000000.json\"",
+        response.getHeaderString("Content-Disposition"));
+    assertEquals("no-store", response.getHeaderString("Cache-Control"));
+    assertEquals(expected, response.getEntity());
+    verify(adaptor).exportBackup("bindPort", "server.properties.bak.20260101000000000");
+  }
+
+  @Test
+  public void backupExportPropertiesAndCsvRenderRedactedText() {
+    ConfigurationCatalogBackupExport expected = backupExportFixture();
+    when(adaptor.exportBackup("bindPort", "server.properties.bak.20260101000000000"))
+        .thenReturn(expected);
+
+    Response properties =
+        resource.exportBackup("bindPort", "server.properties.bak.20260101000000000", "properties");
+    assertEquals(200, properties.getStatus());
+    assertEquals("text/plain", properties.getMediaType().toString());
+    assertEquals(
+        "attachment; filename=\"configuration-catalog-backup-"
+            + "server.properties.bak.20260101000000000.properties\"",
+        properties.getHeaderString("Content-Disposition"));
+    String propertiesBody = (String) properties.getEntity();
+    assertTrue(propertiesBody.contains("bindPort=9992"), propertiesBody);
+    assertTrue(propertiesBody.contains("auth.mail.password=********"), propertiesBody);
+
+    Response csv =
+        resource.exportBackup("bindPort", "server.properties.bak.20260101000000000", "csv");
+    assertEquals(200, csv.getStatus());
+    assertEquals("text/csv", csv.getMediaType().toString());
+    String csvBody = (String) csv.getEntity();
+    assertTrue(csvBody.startsWith("key,displayName,description,category,sourceFile"), csvBody);
+    assertTrue(csvBody.contains("********"), csvBody);
+  }
+
+  @Test
+  public void backupExportGatesUnknownInvalidForbiddenAndBadFormat() {
+    when(adaptor.exportBackup("no.such.key", "server.properties.bak.20260101000000000"))
+        .thenReturn(null);
+    WebApplicationException unknown =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.exportBackup(
+                    "no.such.key", "server.properties.bak.20260101000000000", null));
+    assertEquals(404, unknown.getResponse().getStatus());
+
+    when(adaptor.exportBackup("bindPort", "../server.properties.bak.1"))
+        .thenThrow(new IllegalArgumentException("Invalid backupId '../server.properties.bak.1'"));
+    WebApplicationException traversal =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.exportBackup("bindPort", "../server.properties.bak.1", null));
+    assertEquals(400, traversal.getResponse().getStatus());
+
+    when(adaptor.exportBackup("bindPort", "server.properties.bak.20260101000000000"))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException forbidden =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.exportBackup(
+                    "bindPort", "server.properties.bak.20260101000000000", "xml"));
+    assertEquals(403, forbidden.getResponse().getStatus());
+
+    // Invalid format is 400 only after the adaptor (RBAC) ran. A distinct backupId avoids
+    // re-stubbing over the preceding thenThrow stub (the stubbing invocation would rethrow).
+    when(adaptor.exportBackup("bindPort", "server.properties.bak.20260102000000000"))
+        .thenReturn(backupExportFixture());
+    WebApplicationException badFormat =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.exportBackup(
+                    "bindPort", "server.properties.bak.20260102000000000", "xml"));
+    assertEquals(400, badFormat.getResponse().getStatus());
+  }
+
+  @Test
   public void auditDelegatesFiltersPaginationAndReturnsPage() {
     ConfigurationCatalogAuditEntry entry = new ConfigurationCatalogAuditEntry();
     entry.setKey("auth.mail.password");

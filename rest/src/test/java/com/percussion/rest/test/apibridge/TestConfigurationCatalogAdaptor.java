@@ -19,6 +19,9 @@ package com.percussion.rest.test.apibridge;
 
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditEntry;
 import com.percussion.rest.configcatalog.ConfigurationCatalogAuditPage;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBackupCompare;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBackupCompareRow;
+import com.percussion.rest.configcatalog.ConfigurationCatalogBackupExport;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRequest;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetResult;
 import com.percussion.rest.configcatalog.ConfigurationCatalogBulkResetRow;
@@ -435,6 +438,121 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
         resolvedBackupId,
         "2026-01-01T00:00:00Z",
         rows);
+  }
+
+  /** Test stub (#9796): the two known sample snapshots and their bindPort value per snapshot. */
+  private static final String STUB_FROM_BACKUP = "server.properties.bak.20260101000000000";
+  private static final String STUB_TO_BACKUP = "server.properties.bak.20260102000000000";
+
+  /** Test stub (#9796): mirror production — blank ids are 400, traversal is 400, unknown is 404. */
+  private String resolveStubBackupId(ConfigurationCatalogEntry entry, String backupId, String name) {
+    if (backupId == null || backupId.isBlank()) {
+      throw new IllegalArgumentException(name + " is required");
+    }
+    String trimmed = backupId.trim();
+    if (!trimmed.startsWith(entry.getSourceFile() + ".bak.")
+        || trimmed.contains("/")
+        || trimmed.contains("\\")
+        || trimmed.contains("..")) {
+      throw new IllegalArgumentException("Invalid backupId '" + trimmed + "'");
+    }
+    if (!STUB_FROM_BACKUP.equals(trimmed) && !STUB_TO_BACKUP.equals(trimmed)) {
+      throw new WebApplicationException(
+          "No backup '" + trimmed + "' for '" + entry.getKey() + "'", Response.Status.NOT_FOUND);
+    }
+    return trimmed;
+  }
+
+  private static String stubBindPortValue(String backupId) {
+    return STUB_TO_BACKUP.equals(backupId) ? "8080" : "9992";
+  }
+
+  private static String stubBackupTimestamp(String backupId) {
+    return STUB_TO_BACKUP.equals(backupId) ? "2026-01-02T00:00:00Z" : "2026-01-01T00:00:00Z";
+  }
+
+  @Override
+  public ConfigurationCatalogBackupCompare compareBackups(
+      String key, String fromBackupId, String toBackupId) {
+    ConfigurationCatalogEntry entry = findEntryByKey(key);
+    if (entry == null) {
+      return null;
+    }
+    // Test stub (#9796): mirror the production adaptor — read-only keys reject with 405.
+    if (Boolean.TRUE.equals(entry.getReadOnly())) {
+      throw new WebApplicationException(
+          "Configuration key '" + key + "' is read-only and cannot be compared",
+          Response.Status.METHOD_NOT_ALLOWED);
+    }
+    String fromId = resolveStubBackupId(entry, fromBackupId, "fromBackupId");
+    String toId = resolveStubBackupId(entry, toBackupId, "toBackupId");
+    // Test stub (#9796): file-wide rows over the two known snapshots — bindPort differs
+    // (9992 vs 8080) and the secret sibling changed too but stays masked. Same snapshot on
+    // both sides yields zero rows, exactly like production.
+    List<ConfigurationCatalogBackupCompareRow> rows = new ArrayList<>();
+    if (!fromId.equals(toId)) {
+      ConfigurationCatalogBackupCompareRow port = new ConfigurationCatalogBackupCompareRow();
+      port.setKey("bindPort");
+      port.setSourceFile(entry.getSourceFile());
+      port.setFromValue(stubBindPortValue(fromId));
+      port.setToValue(stubBindPortValue(toId));
+      port.setSecret(false);
+      port.setRestartRequired(true);
+      rows.add(port);
+      ConfigurationCatalogBackupCompareRow secret = new ConfigurationCatalogBackupCompareRow();
+      secret.setKey("auth.mail.password");
+      secret.setSourceFile(entry.getSourceFile());
+      secret.setFromValue(ConfigurationCatalogEntry.MASKED_VALUE);
+      secret.setToValue(ConfigurationCatalogEntry.MASKED_VALUE);
+      secret.setSecret(true);
+      secret.setRestartRequired(true);
+      rows.add(secret);
+    }
+    return new ConfigurationCatalogBackupCompare(
+        entry.getKey(),
+        entry.getSourceFile(),
+        fromId,
+        toId,
+        stubBackupTimestamp(fromId),
+        stubBackupTimestamp(toId),
+        rows);
+  }
+
+  @Override
+  public ConfigurationCatalogBackupExport exportBackup(String key, String backupId) {
+    ConfigurationCatalogEntry entry = findEntryByKey(key);
+    if (entry == null) {
+      return null;
+    }
+    // Test stub (#9796): mirror the production adaptor — read-only keys reject with 405.
+    if (Boolean.TRUE.equals(entry.getReadOnly())) {
+      throw new WebApplicationException(
+          "Configuration key '" + key + "' is read-only and cannot be exported",
+          Response.Status.METHOD_NOT_ALLOWED);
+    }
+    String resolvedId = resolveStubBackupId(entry, backupId, "backupId");
+    // Test stub (#9796): snapshot-valued sample entries for the anchor's source file; secrets
+    // stay masked and snapshot entries never carry a live concurrency token.
+    List<ConfigurationCatalogEntry> entries = new ArrayList<>();
+    for (ConfigurationCatalogEntry sample : listEntries(null, null, null)) {
+      if (!entry.getSourceFile().equals(sample.getSourceFile())
+          || Boolean.TRUE.equals(sample.getReadOnly())) {
+        continue;
+      }
+      if ("bindPort".equals(sample.getKey())) {
+        sample.setCurrentValue(stubBindPortValue(resolvedId));
+      }
+      sample.setConcurrencyToken(null);
+      entries.add(sample);
+    }
+    return new ConfigurationCatalogBackupExport(
+        ConfigurationCatalogExport.SCHEMA_VERSION,
+        "2026-01-01T00:00:00Z",
+        entry.getKey(),
+        entry.getSourceFile(),
+        resolvedId,
+        stubBackupTimestamp(resolvedId),
+        entries);
   }
 
   @Override

@@ -284,6 +284,45 @@ public interface IConfigurationCatalogAdaptor {
   ConfigurationCatalogRollbackDiff rollbackDiff(String key, String backupId);
 
   /**
+   * Backup-versus-backup comparison (#9796): every writable catalog key sharing {@code key}'s
+   * source file whose raw value differs between the {@code fromBackupId} and {@code toBackupId}
+   * managed snapshots — neither side is the live value, unlike {@link
+   * #rollbackDiff(String, String)}. Admin role required (fail-closed before any lookup, exactly
+   * like {@link #history(String)}). Both IDs are required: blank/null raises {@link
+   * IllegalArgumentException} (400 at the resource); malformed IDs (traversal shapes) are likewise
+   * 400 and unknown well-formed IDs are 404. Comparing a snapshot against itself yields zero rows.
+   * Secret values are always masked. Read-only domain keys are rejected with {@code 405} (they have
+   * no managed snapshots), mirroring {@link #rollbackDiff(String, String)}. Computing the
+   * comparison never modifies a backing file.
+   *
+   * @param key exact catalog key
+   * @param fromBackupId managed backup file name of the base snapshot (required)
+   * @param toBackupId managed backup file name of the comparison snapshot (required)
+   * @return the masked snapshot comparison, never {@code null}; or {@code null} when the key is
+   *     not in the catalog
+   */
+  ConfigurationCatalogBackupCompare compareBackups(
+      String key, String fromBackupId, String toBackupId);
+
+  /**
+   * Redacted export of one managed backup snapshot (#9796): every writable catalog key sharing
+   * {@code key}'s source file, valued as stored in the snapshot and secret-masked exactly like
+   * the live {@link #exportEntries(String, String, String, Boolean, Boolean, Boolean, String)}
+   * path, so a snapshot can be downloaded (JSON or {@code .properties}) before retention pruning
+   * drops it. Admin role required (fail-closed before any lookup). A blank/null, malformed, or
+   * traversal-shaped {@code backupId} raises {@link IllegalArgumentException} (400 at the
+   * resource); an unknown well-formed ID raises 404. Read-only domain keys are rejected with
+   * {@code 405}, mirroring {@link #rollbackDiff(String, String)}. Exporting a snapshot writes
+   * nothing.
+   *
+   * @param key exact catalog key
+   * @param backupId managed backup file name from {@link #history(String)} (required)
+   * @return the masked snapshot export envelope, never {@code null}; or {@code null} when the key
+   *     is not in the catalog
+   */
+  ConfigurationCatalogBackupExport exportBackup(String key, String backupId);
+
+  /**
    * Durable configuration change audit history (#9190). Admin role required (fail-closed before
    * any read or date parsing — non-Admin callers always receive 403, so no audit metadata leaks).
    * Returns a page of persisted audit entries newest first, filtered by optional exact key,

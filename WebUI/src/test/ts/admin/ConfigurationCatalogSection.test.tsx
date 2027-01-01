@@ -40,6 +40,8 @@ vi.mock("../../../main/ts/api/configcatalog", async () => {
     updateConfigurationCatalogEntry: vi.fn(),
     rollbackConfigurationCatalogEntry: vi.fn(),
     getConfigurationCatalogRollbackDiff: vi.fn(),
+    getConfigurationCatalogBackupCompare: vi.fn(),
+    exportConfigurationCatalogBackup: vi.fn(),
     resetConfigurationCatalogEntry: vi.fn(),
     bulkResetConfigurationCatalog: vi.fn(),
     listConfigurationCatalogHistory: vi.fn(),
@@ -60,6 +62,8 @@ const mockedGet = vi.mocked(configApi.getConfigurationCatalogEntry);
 const mockedUpdate = vi.mocked(configApi.updateConfigurationCatalogEntry);
 const mockedRollback = vi.mocked(configApi.rollbackConfigurationCatalogEntry);
 const mockedRollbackDiff = vi.mocked(configApi.getConfigurationCatalogRollbackDiff);
+const mockedBackupCompare = vi.mocked(configApi.getConfigurationCatalogBackupCompare);
+const mockedBackupExport = vi.mocked(configApi.exportConfigurationCatalogBackup);
 
 /** Resolved snapshot id the default preview mock reports (#9702). */
 const ROLLBACK_DIFF_BACKUP_ID = "server.properties.bak.20260101000000000";
@@ -279,6 +283,34 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     mockedRollbackDiff.mockImplementation(async (key, backupId) =>
       rollbackDiffFor(key, backupId),
     );
+    // #9796: default snapshot comparison echoes the requested ids with one changed row.
+    mockedBackupCompare.mockImplementation(async (key, fromBackupId, toBackupId) => ({
+      key,
+      sourceFile: "server.properties",
+      fromBackupId,
+      toBackupId,
+      fromTimestamp: "2026-01-01T00:00:00Z",
+      toTimestamp: "2026-01-02T00:00:00Z",
+      changedCount: 1,
+      rows: [
+        {
+          key,
+          sourceFile: "server.properties",
+          fromValue: "9992",
+          toValue: "8080",
+          secret: false,
+          restartRequired: true,
+        },
+      ],
+    }));
+    mockedBackupExport.mockResolvedValue({
+      filename: "configuration-catalog-backup-server.properties.bak.20260101000000000.json",
+      format: "json",
+      json: "{}",
+      text: "{}",
+      payload: { entries: [PORT] },
+      entryCount: 1,
+    });
   });
 
   it("renders rows with restart indicator and masked secret (never raw)", async () => {
@@ -2203,6 +2235,229 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     const section = screen.getByTestId("perc-configuration-section").textContent ?? "";
     expect(section).not.toContain("raw-current-secret-9121");
     expect(section).not.toContain("raw-backup-secret-9121");
+  });
+
+  it("history compare diffs two snapshots masked and downloads a redacted snapshot (#9796)", async () => {
+    const newestId = "server.properties.bak.20260102000000000";
+    const oldestId = "server.properties.bak.20260101000000000";
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedHistory.mockResolvedValue([
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId: newestId,
+        timestamp: "2026-01-02T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9090",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId: oldestId,
+        timestamp: "2026-01-01T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9992",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+    ]);
+    mockedBackupCompare.mockResolvedValue({
+      key: "bindPort",
+      sourceFile: "server.properties",
+      fromBackupId: newestId,
+      toBackupId: oldestId,
+      fromTimestamp: "2026-01-02T00:00:00Z",
+      toTimestamp: "2026-01-01T00:00:00Z",
+      changedCount: 2,
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          fromValue: "9090",
+          toValue: "9992",
+          secret: false,
+          restartRequired: true,
+        },
+        {
+          key: "auth.mail.password",
+          sourceFile: "server.properties",
+          fromValue: "raw-from-secret-9796",
+          toValue: "raw-to-secret-9796",
+          secret: true,
+          restartRequired: true,
+        },
+      ],
+    });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    await screen.findByTestId("config-history-table");
+
+    // Defaults are the two newest snapshots, newest first.
+    expect(
+      (screen.getByTestId("config-history-compare-from") as HTMLSelectElement).value,
+    ).toBe(newestId);
+    expect((screen.getByTestId("config-history-compare-to") as HTMLSelectElement).value).toBe(
+      oldestId,
+    );
+    fireEvent.click(screen.getByTestId("config-history-compare-button"));
+
+    const compareTable = await screen.findByTestId("config-history-compare-table");
+    expect(mockedBackupCompare).toHaveBeenCalledWith("bindPort", newestId, oldestId);
+    expect(compareTable.textContent).toContain("9090");
+    expect(compareTable.textContent).toContain("9992");
+    // The secret sibling row renders masked only, never the raw mock values.
+    expect(
+      screen.getByTestId("config-history-compare-from-auth.mail.password").textContent,
+    ).toContain("********");
+    expect(
+      screen.getByTestId("config-history-compare-to-auth.mail.password").textContent,
+    ).toContain("********");
+    expect(screen.getByTestId("perc-configuration-section").textContent).not.toContain(
+      "raw-from-secret-9796",
+    );
+    expect(screen.getByTestId("perc-configuration-section").textContent).not.toContain(
+      "raw-to-secret-9796",
+    );
+
+    // Per-row redacted download for the oldest snapshot.
+    fireEvent.click(screen.getByTestId(`config-history-download-${oldestId}`));
+    await screen.findByTestId("config-history-download-ok");
+    expect(mockedBackupExport).toHaveBeenCalledWith("bindPort", oldestId, "json");
+    expect(screen.getByTestId("config-history-download-ok").textContent).toMatch(
+      /Downloaded redacted backup snapshot/,
+    );
+  });
+
+  it("history compare and download failures surface inline without blanking the detail (#9796)", async () => {
+    const backupId = "server.properties.bak.20260101000000000";
+    mockedList.mockResolvedValue([PORT]);
+    mockedGet.mockResolvedValue(PORT);
+    mockedHistory.mockResolvedValue([
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId,
+        timestamp: "2026-01-01T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9992",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+    ]);
+    mockedBackupCompare.mockRejectedValue(new Error("compare exploded"));
+    mockedBackupExport.mockRejectedValue(new Error("download exploded"));
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    await screen.findByTestId("config-history-table");
+
+    fireEvent.click(screen.getByTestId("config-history-compare-button"));
+    await screen.findByTestId("config-history-compare-error");
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+
+    fireEvent.click(screen.getByTestId(`config-history-download-${backupId}`));
+    await screen.findByTestId("config-history-download-error");
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("8080");
+  });
+
+  it("ignores a stale compare response for a previously selected key (#9796)", async () => {
+    const bindPortHistory = [
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId: "server.properties.bak.20260102000000000",
+        timestamp: "2026-01-02T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9090",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+      {
+        key: "bindPort",
+        sourceFile: "server.properties",
+        backupId: "server.properties.bak.20260101000000000",
+        timestamp: "2026-01-01T00:00:00Z",
+        currentValue: "8080",
+        backupValue: "9992",
+        changed: true,
+        secret: false,
+        restartRequired: true,
+      },
+    ];
+    mockedList.mockResolvedValue([PORT, MAIL_SECRET]);
+    mockedGet.mockImplementation(async (key: string) => (key === "bindPort" ? PORT : MAIL_SECRET));
+    mockedHistory.mockImplementation(async (key: string) =>
+      key === "bindPort"
+        ? bindPortHistory
+        : [
+            {
+              key: "auth.mail.password",
+              sourceFile: "server.properties",
+              backupId: "server.properties.bak.20260101000000000",
+              timestamp: "2026-01-01T00:00:00Z",
+              currentValue: "********",
+              backupValue: "********",
+              changed: true,
+              secret: true,
+              restartRequired: true,
+            },
+          ],
+    );
+    const pendingCompare = deferred<
+      Awaited<ReturnType<typeof configApi.getConfigurationCatalogBackupCompare>>
+    >();
+    mockedBackupCompare.mockImplementationOnce(() => pendingCompare.promise);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    await screen.findByTestId("config-history-table");
+
+    // Start a bindPort compare and leave it pending, then switch keys.
+    fireEvent.click(screen.getByTestId("config-history-compare-button"));
+    expect(await screen.findByTestId("config-history-compare-loading")).toBeDefined();
+    fireEvent.click(screen.getByTestId("config-inspect-auth.mail.password"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("********"),
+    );
+    fireEvent.click(screen.getByTestId("config-history-button"));
+    await screen.findByTestId("config-history-table");
+
+    // The stale bindPort compare resolves late and must not populate the mail panel.
+    await act(async () => {
+      pendingCompare.resolve({
+        key: "bindPort",
+        sourceFile: "server.properties",
+        fromBackupId: "server.properties.bak.20260102000000000",
+        toBackupId: "server.properties.bak.20260101000000000",
+        changedCount: 1,
+        rows: [
+          {
+            key: "bindPort",
+            sourceFile: "server.properties",
+            fromValue: "9090",
+            toValue: "9992",
+            secret: false,
+            restartRequired: true,
+          },
+        ],
+      });
+    });
+    expect(screen.queryByTestId("config-history-compare-table")).toBeNull();
+    expect(screen.queryByTestId("config-history-compare-row-bindPort")).toBeNull();
+    expect(screen.getByTestId("config-detail-current").textContent).toContain("********");
   });
 
   it("history panel shows the empty state and surfaces load failures inline (#9121)", async () => {

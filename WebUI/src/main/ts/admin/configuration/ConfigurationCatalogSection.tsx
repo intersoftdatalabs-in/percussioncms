@@ -25,7 +25,9 @@ import {
   clearConfigurationCatalogPendingRestarts,
   exportConfigurationCatalogAudit,
   detectConfigurationCatalogImportFormat,
+  exportConfigurationCatalogBackup,
   exportRedactedConfigurationCatalog,
+  getConfigurationCatalogBackupCompare,
   getConfigurationCatalogEntry,
   getConfigurationCatalogFacets,
   getConfigurationCatalogAuditStats,
@@ -44,6 +46,7 @@ import {
   type ConfigurationCatalogAuditExportFormat,
   type ConfigurationCatalogAuditPage,
   type ConfigurationCatalogAuditStats,
+  type ConfigurationCatalogBackupCompare,
   type ConfigurationCatalogBulkResetResult,
   type ConfigurationCatalogEntry,
   type ConfigurationCatalogExportFormat,
@@ -193,6 +196,23 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [rollingBackId, setRollingBackId] = useState<string | null>(null);
+  // Backup snapshot comparison + redacted download (#9796): selected from/to snapshots default
+  // to the two newest history entries on every load; the masked diff result and the download
+  // outcome live beside the history they describe.
+  const [compareFromBackupId, setCompareFromBackupId] = useState("");
+  const [compareToBackupId, setCompareToBackupId] = useState("");
+  const [compareResult, setCompareResult] = useState<ConfigurationCatalogBackupCompare | null>(
+    null,
+  );
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [exportingBackupId, setExportingBackupId] = useState<string | null>(null);
+  const [backupExportError, setBackupExportError] = useState<string | null>(null);
+  const [backupExportSuccess, setBackupExportSuccess] = useState<string | null>(null);
+  // Compare-load generation (#9796 race guard, mirrors historyLoadGen): resetHistory and each
+  // new history load bump it, so a late compare response for key A can never populate key B's
+  // compare panel.
+  const compareLoadGen = useRef(0);
   // File-wide rollback confirmation (#9702): clicking rollback (last-change or a history
   // snapshot) first fetches the masked affected-keys diff; the confirm dialog is the only path
   // to the rollback API write, and Escape/Cancel perform zero writes. The pending backupId is
@@ -835,6 +855,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
 
   const resetHistory = useCallback(() => {
     historyLoadGen.current += 1;
+    compareLoadGen.current += 1;
+    setCompareFromBackupId("");
+    setCompareToBackupId("");
+    setCompareResult(null);
+    setCompareLoading(false);
+    setCompareError(null);
+    setBackupExportError(null);
+    setBackupExportSuccess(null);
     // resetHistory runs exactly when the inspection is closed or replaced by
     // inspecting another key (see inspect / detail-close), so this is also
     // the moment pending write completions for the old key go stale (#9172).
@@ -1023,6 +1051,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // history panel and never blank the browsable catalog.
   const loadHistoryFor = useCallback(async (key: string) => {
     const gen = ++historyLoadGen.current;
+    compareLoadGen.current += 1;
     setHistoryLoading(true);
     setHistoryError(null);
     try {
@@ -1031,6 +1060,14 @@ export const ConfigurationCatalogSection: React.FC = () => {
         return undefined;
       }
       setHistoryEntries(entries);
+      // Snapshot-compare defaults (#9796): the two newest snapshots (or the single snapshot on
+      // both sides), with any stale compare/download outcome from the previous load cleared.
+      setCompareFromBackupId(entries[0]?.backupId ?? "");
+      setCompareToBackupId(entries[1]?.backupId ?? entries[0]?.backupId ?? "");
+      setCompareResult(null);
+      setCompareError(null);
+      setBackupExportError(null);
+      setBackupExportSuccess(null);
       return entries;
     } catch (err) {
       if (gen !== historyLoadGen.current) {
@@ -1074,6 +1111,86 @@ export const ConfigurationCatalogSection: React.FC = () => {
       void loadHistoryFor(selected.key);
     }
   }, [historyOpen, selected, loadHistoryFor, detailLoading, canEdit]);
+
+  // Backup snapshot comparison (#9796): Admin-only server-side; failures surface inline in the
+  // history panel and never blank the browsable catalog. A stale completion (key switched or a
+  // newer history load started) is discarded via compareLoadGen.
+  const compareSnapshots = useCallback(async () => {
+    const inspectedKey = selectedKeyRef.current;
+    const fromId = compareFromBackupId.trim();
+    const toId = compareToBackupId.trim();
+    if (!inspectedKey || !fromId || !toId) {
+      return;
+    }
+    const gen = ++compareLoadGen.current;
+    setCompareLoading(true);
+    setCompareError(null);
+    try {
+      const result = await getConfigurationCatalogBackupCompare(inspectedKey, fromId, toId);
+      if (gen !== compareLoadGen.current || selectedKeyRef.current !== inspectedKey) {
+        return;
+      }
+      setCompareResult(result);
+    } catch (err) {
+      if (gen !== compareLoadGen.current || selectedKeyRef.current !== inspectedKey) {
+        return;
+      }
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      setCompareResult(null);
+      if (err instanceof ConfigurationCatalogForbiddenError) {
+        setCompareError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
+      } else if (err instanceof ConfigurationCatalogValidationError) {
+        setCompareError(err.message);
+      } else {
+        setCompareError(formatApiError(err, message(ADMIN_MSG.CONFIG_HISTORY_COMPARE_ERROR)));
+      }
+    } finally {
+      if (gen === compareLoadGen.current) {
+        setCompareLoading(false);
+      }
+    }
+  }, [compareFromBackupId, compareToBackupId]);
+
+  // Redacted backup snapshot download (#9796): Admin-only server-side (403 surfaces inline);
+  // the server body is already secret-masked and the JSON path re-masks client-side. Failures
+  // surface beside the history table and never blank the catalog.
+  const downloadBackup = useCallback(async (entry: ConfigurationCatalogHistoryEntry) => {
+    const inspectedKey = selectedKeyRef.current;
+    const backupId = entry.backupId;
+    if (!inspectedKey || !backupId) {
+      return;
+    }
+    setExportingBackupId(backupId);
+    setBackupExportError(null);
+    setBackupExportSuccess(null);
+    try {
+      const downloaded = await exportConfigurationCatalogBackup(inspectedKey, backupId, "json");
+      if (selectedKeyRef.current !== inspectedKey) {
+        return;
+      }
+      setBackupExportSuccess(
+        message(ADMIN_MSG.CONFIG_HISTORY_DOWNLOAD_OK, [downloaded.entryCount]),
+      );
+    } catch (err) {
+      if (selectedKeyRef.current !== inspectedKey) {
+        return;
+      }
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (err instanceof ConfigurationCatalogForbiddenError) {
+        setBackupExportError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
+      } else {
+        setBackupExportError(
+          formatApiError(err, message(ADMIN_MSG.CONFIG_HISTORY_DOWNLOAD_ERROR)),
+        );
+      }
+    } finally {
+      setExportingBackupId(null);
+    }
+  }, []);
 
   // Audit history load (#9190): Admin-only server-side; failures surface inline in the audit
   // panel and never blank the browsable catalog. Filters/pagination go to the server.
@@ -2734,6 +2851,26 @@ export const ConfigurationCatalogSection: React.FC = () => {
           onResetEdit={() => void resetEdit()}
           onToggleHistory={toggleHistory}
           onRollbackToBackup={(entry) => void rollbackToBackup(entry)}
+          compareFromBackupId={compareFromBackupId}
+          compareToBackupId={compareToBackupId}
+          onCompareFromChange={(backupId) => {
+            setCompareFromBackupId(backupId);
+            setCompareResult(null);
+            setCompareError(null);
+          }}
+          onCompareToChange={(backupId) => {
+            setCompareToBackupId(backupId);
+            setCompareResult(null);
+            setCompareError(null);
+          }}
+          onCompareSnapshots={() => void compareSnapshots()}
+          compareLoading={compareLoading}
+          compareError={compareError}
+          compareResult={compareResult}
+          exportingBackupId={exportingBackupId}
+          onDownloadBackup={(entry) => void downloadBackup(entry)}
+          backupExportError={backupExportError}
+          backupExportSuccess={backupExportSuccess}
           onViewAuditHistory={
             canEdit && selected.key ? () => openAuditForKey(selected.key as string) : undefined
           }
