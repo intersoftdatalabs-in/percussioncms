@@ -24,6 +24,7 @@ import com.intsof.percussioncms.auditlog.AuditOutcome;
 import com.intsof.percussioncms.auditlog.AuditRecord;
 import com.intsof.percussioncms.auditlog.codes.AuthenticationErrorCodes;
 import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ConcurrentMemoryAuditLogRepositoryTest {
@@ -45,5 +46,43 @@ class ConcurrentMemoryAuditLogRepositoryTest {
     repo.save(rec);
     assertTrue(repo.find(id).isPresent());
     assertEquals(1, repo.size());
+  }
+
+  private static AuditRecord record(String idValue, Instant eventTime) {
+    return AuditRecord.builder()
+        .logId(AuditLogId.of(idValue))
+        .eventTime(eventTime)
+        .code(AuthenticationErrorCodes.LOGIN_SUCCESS)
+        .outcome(AuditOutcome.SUCCESS)
+        .userMessage("u")
+        .logMessage("l")
+        .formattedLine("[AUTH-1001]-[" + idValue + "] l")
+        .build();
+  }
+
+  @Test
+  void findAllIsDeterministicallyOrderedByEventTimeThenLogId() {
+    // #9870: the ConcurrentHashMap backing store iterates in hash-bucket order, unrelated to
+    // insertion order or event time, so findAll must impose a total order. Records are saved
+    // in an order that is neither chronological nor logId order, with an eventTime tie that
+    // only the logId tie-breaker can resolve.
+    ConcurrentMemoryAuditLogRepository repo = new ConcurrentMemoryAuditLogRepository();
+    Instant earlier = Instant.parse("2026-08-09T00:00:00Z");
+    Instant later = Instant.parse("2026-08-09T00:01:00Z");
+    repo.save(record("00000000-0000-0000-0000-000000000001", later));
+    repo.save(record("ffffffff-ffff-ffff-ffff-ffffffffffff", earlier));
+    repo.save(record("00000000-0000-0000-0000-000000000002", earlier));
+
+    List<String> expected =
+        List.of(
+            "00000000-0000-0000-0000-000000000002",
+            "ffffffff-ffff-ffff-ffff-ffffffffffff",
+            "00000000-0000-0000-0000-000000000001");
+    List<String> actual =
+        repo.findAll().stream().map(r -> r.logId().value()).toList();
+    assertEquals(expected, actual);
+    // Repeated snapshots are stable: the order does not depend on map iteration.
+    assertEquals(
+        actual, repo.findAll().stream().map(r -> r.logId().value()).toList());
   }
 }

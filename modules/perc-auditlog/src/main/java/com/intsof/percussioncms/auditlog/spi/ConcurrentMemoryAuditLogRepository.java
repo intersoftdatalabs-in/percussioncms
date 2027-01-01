@@ -19,6 +19,7 @@ package com.intsof.percussioncms.auditlog.spi;
 import com.intsof.percussioncms.auditlog.AuditLogId;
 import com.intsof.percussioncms.auditlog.AuditRecord;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -48,8 +49,18 @@ public final class ConcurrentMemoryAuditLogRepository implements AuditLogReposit
     return Optional.ofNullable(byId.get(id.value()));
   }
 
+  /**
+   * Returns a snapshot of all records in a deterministic order: {@code eventTime} ascending,
+   * then {@code logId} ascending as a tie-breaker. The backing {@link ConcurrentHashMap} iterates
+   * in hash-bucket order, so an unsorted snapshot made multi-record assertions order-dependent
+   * and flaky (#9870); sorting here removes that without changing any persisted state.
+   */
   public List<AuditRecord> findAll() {
-    return new ArrayList<>(byId.values());
+    List<AuditRecord> snapshot = new ArrayList<>(byId.values());
+    snapshot.sort(
+        Comparator.comparing(AuditRecord::eventTime)
+            .thenComparing(record -> record.logId().value()));
+    return snapshot;
   }
 
   public void clear() {
