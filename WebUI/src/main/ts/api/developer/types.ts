@@ -1811,6 +1811,11 @@ export interface ExtensionDef {
   version?: number;
   deprecated?: boolean;
   restoreRequestParamsOnError?: boolean;
+  /**
+   * Read-only (#9806): derived server-side from `supportedInterfaces`
+   * containing `com.percussion.extension.IPSJexlExpression`. Ignored on
+   * write — see `ExtensionWriteBody`, which deliberately omits this field.
+   */
   jexlExtension?: boolean;
   supportedInterfaces?: string[];
   /** Resource addresses loaded by the extension (#9408). */

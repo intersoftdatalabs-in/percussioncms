@@ -23,10 +23,11 @@ multi-tab editor with a sticky header, sticky **Edit / Save / Cancel** toolbar
 with an interactive lock-status icon (hover for lock user and time, click for a
 toast with lock user, lock time, and last-save timestamp), and three tabs:
 
-- **General** — FQN/context/version metadata, interfaces, class name (Java)
-  or script body (JavaScript), deprecated flag, **Restore request parameters
-  on error**, **Resource locations**, **Supplied resources**, **Required
-  applications**, and design gaps when reported by the server.
+- **General** — FQN/context/version metadata, read-only **JEXL Extension**
+  status, interfaces, class name (Java) or script body (JavaScript),
+  deprecated flag, **Restore request parameters on error**, **Resource
+  locations**, **Supplied resources**, **Required applications**, and design
+  gaps when reported by the server.
 - **Methods** — Extension method map and per-method parameters.
 - **Parameters** — Extra initialization parameters dialog and runtime
   parameters table.
@@ -131,6 +132,27 @@ Delete disabled.
    The catalog returns with a green **Extension deleted** notice. Delete of a
    missing extension is **404**. Delete of a **system** or **handler-owned**
    extension is blocked in the UI and would be **409** on REST.
+
+## JEXL Extension status (read-only)
+
+An extension is a **JEXL extension** when its supported interfaces include
+`com.percussion.extension.IPSJexlExpression`. The server derives the
+`jexlExtension` flag from that interface list alone, so the flag is
+**read-only** everywhere it appears:
+
+- The catalog **Flags** column shows **JEXL** for a JEXL extension.
+- The detail **General** metadata shows a **JEXL Extension** badge (or `—`
+  when the interface is absent).
+- While creating or editing, a **JEXL Extension** badge appears under the
+  interfaces editor as soon as the `IPSJexlExpression` line is present and
+  disappears when it is removed — it previews the derived flag, it does not
+  set it.
+
+To change JEXL status, add or remove
+`com.percussion.extension.IPSJexlExpression` in **Interfaces** and **Save**.
+Sending `jexlExtension` on the REST write body has no effect; the field is
+returned on reads for information only (see the
+[Extensions (catalog)](id:developer-rest) write contract).
 
 ## Keyboard
 

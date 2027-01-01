@@ -152,6 +152,98 @@ describe("ExtensionDetailPanel", () => {
     );
   });
 
+  it("shows the read-only JEXL Extension metadata badge for a JEXL interface (#9806)", async () => {
+    getExtensionDetailMock.mockResolvedValue({
+      ...sampleUserDetail,
+      supportedInterfaces: [
+        "com.percussion.extension.IPSUdfProcessor",
+        "com.percussion.extension.IPSJexlExpression",
+      ],
+    });
+    render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-jexl-value")).toBeTruthy();
+    });
+    const value = screen.getByTestId("developer-ex-jexl-value");
+    expect(value.getAttribute("data-jexl-extension")).toBe("true");
+    expect(screen.getByTestId("developer-ex-jexl-metadata-badge").textContent).toBe(
+      DEV_MSG.EX_JEXL_EXTENSION,
+    );
+    // The editor textarea already lists the interface, so the live preview shows too.
+    expect(screen.getByTestId("developer-ex-jexl-badge")).toBeTruthy();
+    expect(screen.getByTestId("developer-ex-jexl-hint").textContent).toBe(DEV_MSG.EX_JEXL_HINT);
+  });
+
+  it("honors the server jexlExtension flag in metadata even without the interface (#9806)", async () => {
+    getExtensionDetailMock.mockResolvedValue({
+      ...sampleUserDetail,
+      jexlExtension: true,
+    });
+    render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-jexl-value")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-ex-jexl-value").getAttribute("data-jexl-extension")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("developer-ex-jexl-metadata-badge")).toBeTruthy();
+    // Live preview derives from the editor interfaces only, so it stays hidden.
+    expect(screen.queryByTestId("developer-ex-jexl-badge")).toBeNull();
+  });
+
+  it("renders no JEXL badge for a non-JEXL extension (#9806)", async () => {
+    getExtensionDetailMock.mockResolvedValue(sampleUserDetail);
+    render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-jexl-value")).toBeTruthy();
+    });
+    expect(screen.getByTestId("developer-ex-jexl-value").getAttribute("data-jexl-extension")).toBe(
+      "false",
+    );
+    expect(screen.queryByTestId("developer-ex-jexl-metadata-badge")).toBeNull();
+    expect(screen.queryByTestId("developer-ex-jexl-badge")).toBeNull();
+  });
+
+  it("reflects IPSJexlExpression edits live in the preview badge (#9806)", async () => {
+    getExtensionDetailMock.mockResolvedValue(sampleUserDetail);
+    render(<ExtensionDetailPanel idOrName="my_user_ext" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-lock-edit")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-lock-edit"));
+    expect(screen.queryByTestId("developer-ex-jexl-badge")).toBeNull();
+    fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
+      target: {
+        value:
+          "com.percussion.extension.IPSUdfProcessor\ncom.percussion.extension.IPSJexlExpression",
+      },
+    });
+    expect(screen.getByTestId("developer-ex-jexl-badge")).toBeTruthy();
+    fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
+      target: { value: "com.percussion.extension.IPSUdfProcessor" },
+    });
+    expect(screen.queryByTestId("developer-ex-jexl-badge")).toBeNull();
+    // Removing the line restores the loaded metadata state.
+    expect(screen.getByTestId("developer-ex-jexl-value").getAttribute("data-jexl-extension")).toBe(
+      "false",
+    );
+  });
+
+  it("previews the JEXL badge in the create wizard interfaces step (#9806)", () => {
+    render(<ExtensionDetailPanel idOrName={null} onBack={() => undefined} />);
+    fireEvent.change(screen.getByTestId("developer-ex-name"), {
+      target: { value: "my_jexl_ext" },
+    });
+    fireEvent.click(screen.getByTestId("developer-ex-create-wizard-next"));
+    expect(screen.queryByTestId("developer-ex-jexl-badge")).toBeNull();
+    fireEvent.change(screen.getByTestId("developer-ex-interfaces"), {
+      target: { value: "com.percussion.extension.IPSJexlExpression" },
+    });
+    expect(screen.getByTestId("developer-ex-jexl-badge").textContent).toBe(
+      DEV_MSG.EX_JEXL_EXTENSION,
+    );
+  });
+
   it("gates Continue on a valid name and shows save only on the details step", () => {
     render(<ExtensionDetailPanel idOrName={null} onBack={() => undefined} />);
     // Save lives on the details step — the identity step offers Continue.

@@ -99,6 +99,32 @@ describe("ExtensionsPanel", () => {
     });
   });
 
+  it("flags JEXL from supportedInterfaces when the read flag is omitted (#9806)", async () => {
+    listExtensionsMock.mockResolvedValue([
+      {
+        ...sampleUser,
+        supportedInterfaces: ["com.percussion.extension.IPSJexlExpression"],
+      },
+      {
+        ...sampleUser,
+        extensionName: "plain_user_ext",
+        fqn: "Java/user/plain_user_ext",
+        supportedInterfaces: ["com.percussion.extension.IPSUdfProcessor"],
+      },
+    ]);
+    render(<ExtensionsPanel />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-ex-table")).toBeTruthy();
+    });
+    const text = screen.getByTestId("developer-ex-table").textContent ?? "";
+    expect(text).toContain(DEV_MSG.EX_FLAG_JEXL);
+    const rows = screen.getByTestId("developer-ex-table").querySelectorAll("tbody tr");
+    const rowText = (name: string) =>
+      Array.from(rows).find((r) => r.textContent?.includes(name))?.textContent ?? "";
+    expect(rowText("my_user_ext")).toContain(DEV_MSG.EX_FLAG_JEXL);
+    expect(rowText("plain_user_ext")).not.toContain(DEV_MSG.EX_FLAG_JEXL);
+  });
+
   it("opens create chrome from New extension", async () => {
     listExtensionsMock.mockResolvedValue([sampleExtension]);
     render(<ExtensionsPanel />);
