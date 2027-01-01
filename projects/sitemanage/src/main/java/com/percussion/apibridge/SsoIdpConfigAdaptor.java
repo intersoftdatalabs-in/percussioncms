@@ -2184,15 +2184,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * Atomically promote the staged secondary SP keypair into the primary slot (#9799). Caller
    * must hold {@link #registryLock}: the registry is read strict, the promoted candidate is
    * validated with the normal save rules (never persisting an invalid provider), and one
-   * {@link #writeRegistry(Map)} call swaps both certificate and ciphertext while clearing the
-   * secondary slot — a failure anywhere leaves the stored provider unchanged.
+   * {@link #writeRegistry(Map, long)} call swaps both certificate and ciphertext while clearing
+   * the secondary slot — a failure anywhere leaves the stored provider unchanged.
    *
    * @param key normalized provider id
    * @param signing {@code true} for the shared signing pair, {@code false} for the SAML
    *     encryption pair
    */
   private SsoIdpConfig promoteKeypairLocked(String key, boolean signing) {
-    Map<String, StoredIdp> registry = readRegistryStrict();
+    StrictRegistry snapshot = readRegistryStrict();
+    Map<String, StoredIdp> registry = snapshot.providers();
     StoredIdp existing = registry.get(key);
     if (existing == null) {
       throw new WebApplicationException(PROVIDER_NOT_FOUND, Response.Status.NOT_FOUND);
@@ -2220,7 +2221,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         signing ? existing.withPromotedSigningKeypair() : existing.withPromotedEncryptionKeypair();
     validateForSave(promoted);
     registry.put(key, promoted);
-    writeRegistry(registry);
+    writeRegistry(registry, snapshot.version());
     auditSso(
         SsoAuditErrorCodes.KEYPAIR_PROMOTED,
         key,
