@@ -29,6 +29,13 @@
  * realm.
  */
 
+import {
+  buildGlobalVariableHtml,
+  buildPercInlineLinkHtml,
+  PERC_DEFAULT_VARIANT_SLOT,
+  PERC_INLINE_TYPE_TEMPLATE,
+} from "../editor/tiptap/tiptapPercussion";
+
 export type RichInlineTag = "STRONG" | "EM" | "U" | "S" | "SUB" | "SUP";
 
 export type RichListTag = "UL" | "OL";
@@ -74,6 +81,17 @@ const UNSAFE_ELEMENTS = new Set([
   // A nested template's fragment is not traversed by querySelectorAll, so
   // drop the carrier instead of trusting its hidden content.
   "TEMPLATE",
+  // SVG SMIL/animation elements can rewrite an attribute after sanitization
+  // (e.g. animate attributeName="href" values="javascript:..." on an SVG
+  // anchor), so drop the mutators even when the static markup looks safe.
+  "ANIMATE",
+  "ANIMATECOLOR",
+  "ANIMATEMOTION",
+  "ANIMATETRANSFORM",
+  "SET",
+  "DISCARD",
+  "MPATH",
+  "HANDLER",
 ]);
 
 /**
@@ -2207,4 +2225,319 @@ export function richInlineState(target: HTMLElement): RichInlineState {
     blockquote: block.blockquote,
     linked: block.linked,
   };
+}
+
+
+/**
+ * Percussion insertions for the Active Assembly inline toolbar (#9846,
+ * parent #8960): raw HTML fragments, global-variable markers, and inline
+ * template/variant links — the plain-contenteditable counterparts of the
+ * Content Editor TipTap plugin bar ({@code rxinserthtml},
+ * {@code percglobalvariables}, {@code rxinline}). Every insertion
+ * reuses the shared TipTap stored-markup builders, parses through an
+ * inert template with {@link sanitizeRichHtml}'s stripping contract
+ * (scripts, styles, frames, inline event handlers, and unsafe URL
+ * schemes are dropped before the nodes touch the live region), and
+ * finishes with {@link sanitizeRichDom}.
+ */
+
+/** Inline template/variant insert reference (#9846). */
+export interface RichInlineTemplateRef {
+  /** Template/site path the stored anchor points at. */
+  path: string;
+  /** Visible link text (falls back to the path). */
+  text?: string;
+  /** Managed item id when the path came from a picked CMS item. */
+  dependentId?: string;
+  /** Snippet-template variant id paired with the managed item. */
+  dependentVariantId?: string;
+  /** Repository path of the managed target. */
+  jcrPath?: string;
+}
+
+/** Parse a fragment in an inert template and strip unsafe markup in place. */
+function sanitizeRichFragment(fragment: string, doc: Document): DocumentFragment {
+  const template = doc.createElement("template");
+  template.innerHTML = fragment ?? "";
+  stripUnsafeMarkup(template.content);
+  return template.content;
+}
+
+/**
+ * HTML block-level elements a raw fragment can carry (broader than the
+ * toolbar retag set {@link BLOCK_TAGS}: figure/aside/main/nav and friends
+ * are still block containers whose insertion must split a leaf paragraph
+ * and refuse a phrasing-only host so a reparse cannot strand trailing text).
+ */
+const FRAGMENT_BLOCK_TAGS = new Set<string>([
+  ...BLOCK_TAGS,
+  "ADDRESS",
+  "ASIDE",
+  "CAPTION",
+  "DD",
+  "DETAILS",
+  "DIALOG",
+  "DL",
+  "DT",
+  "FIELDSET",
+  "FIGCAPTION",
+  "FIGURE",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "HGROUP",
+  "HR",
+  "MAIN",
+  "NAV",
+  "PRE",
+  "TBODY",
+  "TFOOT",
+  "THEAD",
+]);
+
+/**
+ * True when any node of the fragment — top-level or nested (e.g. a block
+ * card inside an anchor) — is a block container.
+ */
+function nodesContainBlock(nodes: Node[]): boolean {
+  return nodes.some((node) => {
+    if (node.nodeType !== 1) {
+      return false;
+    }
+    const el = node as Element;
+    if (FRAGMENT_BLOCK_TAGS.has(el.tagName)) {
+      return true;
+    }
+    return [...el.querySelectorAll("*")].some((child) =>
+      FRAGMENT_BLOCK_TAGS.has(child.tagName),
+    );
+  });
+}
+
+/** True when any node of the fragment is (or contains) an anchor. */
+function nodesContainAnchor(nodes: Node[]): boolean {
+  return nodes.some((node) => {
+    if (node.nodeType !== 1) {
+      return false;
+    }
+    const el = node as Element;
+    return el.tagName === "A" || el.querySelector("a") != null;
+  });
+}
+
+/**
+ * True when {@code node} sits inside an anchor — including the region host
+ * itself or an enclosing anchor around the field (an assembled HTML field
+ * can map onto an {@code <a>} or a span inside one).
+ */
+function nodeInsideAnchor(node: Node): boolean {
+  let el = hostElementOf(node);
+  while (el != null) {
+    if (el.tagName === "A") {
+      return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
+/**
+ * True when either selection endpoint sits inside an existing anchor —
+ * inserting another anchor there would nest invalid HTML.
+ */
+function selectionInsideAnchor(range: Range): boolean {
+  return (
+    nodeInsideAnchor(range.startContainer) ||
+    nodeInsideAnchor(range.endContainer)
+  );
+}
+
+/** Collapse the region selection to just after {@code node}. */
+function placeCaretAfter(target: HTMLElement, node: Node): void {
+  try {
+    const doc = target.ownerDocument;
+    const caret = doc.createRange();
+    caret.setStartAfter(node);
+    caret.collapse(true);
+    const selection = doc.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(caret);
+  } catch {
+    // The live selection stays wherever the browser left it.
+  }
+}
+
+/** Append nodes at the region end (no selection inside the region). */
+function appendRichNodes(
+  target: HTMLElement,
+  doc: Document,
+  nodes: Node[],
+): void {
+  const fragment = doc.createDocumentFragment();
+  for (const node of nodes) {
+    fragment.appendChild(node);
+  }
+  target.appendChild(fragment);
+}
+
+/** Insert nodes at the live range; false when the range refuses/throws. */
+function insertRichNodesAtRange(
+  target: HTMLElement,
+  doc: Document,
+  range: Range,
+  nodes: Node[],
+  blockContent: boolean,
+): boolean {
+  try {
+    range.deleteContents();
+    const fragment = doc.createDocumentFragment();
+    for (const node of nodes) {
+      fragment.appendChild(node);
+    }
+    if (blockContent) {
+      return insertNodeSplittingBlock(target, doc, range, fragment);
+    }
+    range.insertNode(fragment);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** True when the selection context refuses these nodes (markup untouched). */
+function insertContextRefused(
+  target: HTMLElement,
+  range: Range,
+  nodes: Node[],
+): boolean {
+  // A cross-cell selection or a table-structure anchor would collapse
+  // deleteContents() into the row, stranding any insertion (inline or
+  // block) outside its cell after reparse — refuse before deleting.
+  if (selectionCannotHostBlockInsert(target, range)) {
+    return true;
+  }
+  // Anchors cannot nest: refuse rather than split an existing link.
+  return nodesContainAnchor(nodes) && selectionInsideAnchor(range);
+}
+
+/**
+ * Insert sanitized nodes at the live caret (replacing any selection) or at
+ * the region end when no selection lives in the region. Block-level nodes
+ * split the caret's leaf format block exactly like the table/rule inserts,
+ * and refuse (leaving the markup untouched) when the selection cannot host
+ * a block insert. The caret lands after the inserted nodes.
+ */
+function insertSanitizedRichNodes(
+  target: HTMLElement,
+  nodes: Node[],
+): boolean {
+  if (nodes.length === 0) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const blockContent = nodesContainBlock(nodes);
+  if (blockContent && targetCannotHostBlockInsert(target)) {
+    return false;
+  }
+  const range = captureRichSelection(target);
+  if (range != null && insertContextRefused(target, range, nodes)) {
+    return false;
+  }
+  const last = nodes[nodes.length - 1];
+  const inserted =
+    range != null &&
+    insertRichNodesAtRange(target, doc, range, nodes, blockContent);
+  if (!inserted) {
+    appendRichNodes(target, doc, nodes);
+  }
+  sanitizeRichDom(target);
+  if (last.parentNode != null) {
+    placeCaretAfter(target, last);
+  } else {
+    caretAtRegionEnd(target);
+  }
+  return true;
+}
+
+/**
+ * Insert a raw HTML fragment at the caret/selection (or region end). The
+ * fragment is sanitized first — script/style/frame elements, inline event
+ * handlers, and {@code javascript:}/{@code data:}/{@code vbscript:} URLs
+ * never enter the region. False (markup untouched) for a blank fragment or
+ * one whose every node was unsafe.
+ */
+export function insertRichHtmlFragment(
+  target: HTMLElement,
+  fragment: string,
+): boolean {
+  const markup = (fragment ?? "").trim();
+  if (!markup) {
+    return false;
+  }
+  const content = sanitizeRichFragment(markup, target.ownerDocument);
+  const nodes = [...content.childNodes];
+  return insertSanitizedRichNodes(target, nodes);
+}
+
+/**
+ * Insert the stored Percussion global-variable marker
+ * ({@code span.perc-global-variable-marker}) for {@code name}/{@code value}
+ * at the caret/selection (or region end), reusing the Content Editor
+ * builder. False (markup untouched) when the name is blank.
+ */
+export function insertRichGlobalVariable(
+  target: HTMLElement,
+  name: string,
+  value: string,
+): boolean {
+  const variable = (name ?? "").trim();
+  if (!variable) {
+    return false;
+  }
+  const content = sanitizeRichFragment(
+    buildGlobalVariableHtml(variable, value ?? ""),
+    target.ownerDocument,
+  );
+  return insertSanitizedRichNodes(target, [...content.childNodes]);
+}
+
+/**
+ * Insert an inline template/variant link at the caret/selection (or region
+ * end), reusing the Content Editor inline-link builder with the inline
+ * variant slot ({@code 105}) and {@code inlinetype="rxvariant"} the server
+ * assembly relationship keys on. Both relationship ids are required
+ * ({@code PSInlineLinkField.processInlineLink} throws on a variant anchor
+ * missing {@code sys_dependentid} or {@code sys_dependentvariantid}), so a
+ * blank/unresolved reference — or an unsafe address ({@code javascript:},
+ * {@code data:}, …) — refuses (markup untouched).
+ */
+export function insertRichInlineTemplate(
+  target: HTMLElement,
+  ref: RichInlineTemplateRef,
+): boolean {
+  const path = (ref?.path ?? "").trim();
+  const dependentId = (ref?.dependentId ?? "").trim();
+  const dependentVariantId = (ref?.dependentVariantId ?? "").trim();
+  if (!path || !isSafeRichUrl(path)) {
+    return false;
+  }
+  if (!dependentId || !dependentVariantId) {
+    return false;
+  }
+  const label = (ref.text ?? "").trim() || path;
+  const html = buildPercInlineLinkHtml({
+    href: path,
+    text: label,
+    slot: PERC_DEFAULT_VARIANT_SLOT,
+    inlineType: PERC_INLINE_TYPE_TEMPLATE,
+    selectedText: label,
+    dependentId,
+    dependentVariantId,
+    jcrPath: ref.jcrPath,
+  });
+  const content = sanitizeRichFragment(html, target.ownerDocument);
+  return insertSanitizedRichNodes(target, [...content.childNodes]);
 }

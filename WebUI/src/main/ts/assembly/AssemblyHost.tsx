@@ -547,6 +547,7 @@ import {
   setPreviewOnly,
   type OverlayField,
   type OverlayFieldEdit,
+  unsafeHtmlFieldNames,
 } from "./overlayFields";
 import type { AssemblySlotContext } from "./slotContext";
 import { SlotChangeDialog } from "./SlotChangeDialog";
@@ -1070,6 +1071,7 @@ export interface FieldValidationSnapshot {
   nulText: string[];
   nulLongText: string[];
   nulHtml: string[];
+  unsafeHtml: string[];
   nulLink: string[];
   nulKeyword: string[];
   nulChoices: string[];
@@ -1112,6 +1114,7 @@ export function validateFieldEdits(
   const nulText = nulSingleLineTextFieldNames(fields, visibleEdits);
   const nulLongText = nulLongTextFieldNames(fields, visibleEdits);
   const nulHtml = nulHtmlFieldNames(fields, visibleEdits);
+  const unsafeHtml = unsafeHtmlFieldNames(fields, visibleEdits, baseline);
   const nulLink = nulLinkFieldNames(fields, visibleEdits);
   const nulKeyword = nulKeywordFieldNames(fields, visibleEdits);
   const nulChoices = nulChoiceFieldNames(fields, visibleEdits);
@@ -1153,6 +1156,7 @@ export function validateFieldEdits(
     nulText,
     nulLongText,
     nulHtml,
+    unsafeHtml,
     nulLink,
     nulKeyword,
     nulChoices,
@@ -1180,6 +1184,7 @@ export function validateFieldEdits(
     nulText,
     nulLongText,
     nulHtml,
+    unsafeHtml,
     nulLink,
     nulKeyword,
     nulChoices,
@@ -1198,6 +1203,7 @@ interface FieldErrorTexts {
   textNul: string;
   longTextNul: string;
   htmlNul: string;
+  htmlUnsafe: string;
   linkNul: string;
   keywordNul: string;
   choiceNul: string;
@@ -1215,6 +1221,7 @@ function fieldErrorTexts(): FieldErrorTexts {
     textNul: message(ASSEMBLY_MSG.FIELD_TEXT_NUL),
     longTextNul: message(ASSEMBLY_MSG.FIELD_LONGTEXT_NUL),
     htmlNul: message(ASSEMBLY_MSG.FIELD_HTML_NUL),
+    htmlUnsafe: message(EDITOR_MSG.HTML_UNSAFE),
     linkNul: message(ASSEMBLY_MSG.FIELD_LINK_NUL),
     keywordNul: message(ASSEMBLY_MSG.FIELD_KEYWORD_NUL),
     choiceNul: message(ASSEMBLY_MSG.FIELD_CHOICE_NUL),
@@ -1242,6 +1249,8 @@ function metadataValidationErrors(
       errors[issue.name] = message(ASSEMBLY_MSG.FIELD_REQUIRED);
     } else if (issue.kind === "longtext") {
       errors[issue.name] = message(ASSEMBLY_MSG.FIELD_LONGTEXT_NUL);
+    } else if (issue.reason === "unsafe") {
+      errors[issue.name] = message(EDITOR_MSG.HTML_UNSAFE);
     } else if (issue.kind === "html") {
       errors[issue.name] = message(ASSEMBLY_MSG.FIELD_HTML_NUL);
     } else if (issue.kind === "link") {
@@ -1279,6 +1288,7 @@ export function buildFieldSaveErrors(
   assignFieldErrors(errors, validation.nulText, texts.textNul);
   assignFieldErrors(errors, validation.nulLongText, texts.longTextNul);
   assignFieldErrors(errors, validation.nulHtml, texts.htmlNul);
+  assignFieldErrors(errors, validation.unsafeHtml, texts.htmlUnsafe);
   assignFieldErrors(errors, validation.nulLink, texts.linkNul);
   assignFieldErrors(errors, validation.nulKeyword, texts.keywordNul);
   assignFieldErrors(errors, validation.nulChoices, texts.choiceNul);
@@ -1319,6 +1329,9 @@ export function pickFieldSaveNotice(
   }
   if (validation.nulHtml.length > 0) {
     return texts.htmlNul;
+  }
+  if (validation.unsafeHtml.length > 0) {
+    return texts.htmlUnsafe;
   }
   if (validation.nulLink.length > 0) {
     return texts.linkNul;

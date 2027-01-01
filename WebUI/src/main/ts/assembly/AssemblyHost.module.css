@@ -663,6 +663,74 @@ input.fieldEdit {
   color: #fecaca;
 }
 
+/* Percussion insertion panels (#9846): docked under the toolbar strip in the
+ * host stage, above the preview but below a browse dialog. */
+.richPanel {
+  position: absolute;
+  top: 48px;
+  left: 12px;
+  z-index: 5;
+  max-width: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  background: #1e293b;
+  color: #e2e8f0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+.richPanelTitle {
+  color: #93c5fd;
+  font-weight: 600;
+}
+
+.richPanelInput,
+.richPanelTextarea,
+.richPanelSelect {
+  padding: 2px 6px;
+  border: 1px solid #475569;
+  border-radius: 3px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font: inherit;
+}
+
+.richPanelInput {
+  width: 16rem;
+}
+
+.richPanelTextarea {
+  width: 24rem;
+  min-height: 6rem;
+  font-family: monospace;
+}
+
+.richPanelActions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.richPanelRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Managed content picker nested inside the inline-template panel (#9846):
+ * the shared ContentBrowser lays itself out inside a bounded frame. */
+.richPanelPicker {
+  width: min(880px, 80vw);
+  height: 520px;
+  overflow: auto;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  background: #fff;
+  color: #111827;
+}
+
 .workflowPanel {
   flex: 1 1 100%;
 }

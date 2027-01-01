@@ -39,7 +39,11 @@ import {
   type PageMetadataSection,
 } from "../editor/editorPageMetadata";
 import type { ItemEditorFields } from "../editor/itemFieldsApi";
-import { yesNoText, type OverlayFieldEdit } from "./overlayFields";
+import {
+  htmlContainsUnsafeMarkup,
+  yesNoText,
+  type OverlayFieldEdit,
+} from "./overlayFields";
 
 const METADATA_GROUP_FIELD_NAMES: ReadonlySet<string> = new Set(
   PAGE_METADATA_GROUP_DEFS.flatMap((def) =>
@@ -176,7 +180,7 @@ export function metadataFieldEdits(
 
 export interface MetadataValidationIssue {
   name: string;
-  reason: "required" | "nul";
+  reason: "required" | "nul" | "unsafe";
   kind: EditorFieldRow["kind"];
 }
 
@@ -201,6 +205,8 @@ export function validateMetadataDraft(
     }
     if (value.includes("\u0000")) {
       issues.push({ name: row.name, reason: "nul", kind: row.kind });
+    } else if (row.kind === "html" && htmlContainsUnsafeMarkup(value)) {
+      issues.push({ name: row.name, reason: "unsafe", kind: row.kind });
     } else if (row.required && value.trim().length === 0) {
       issues.push({ name: row.name, reason: "required", kind: row.kind });
     }

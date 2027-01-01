@@ -75,6 +75,8 @@ export interface CanvasInlineRefusalFlags {
   readonly badDates: readonly string[];
   readonly badDatetimes: readonly string[];
   readonly badYesNo: readonly string[];
+  /** Unsafe-markup HTML fields; optional so older callers stay valid. */
+  readonly unsafeHtml?: readonly string[];
 }
 
 /**
@@ -91,7 +93,8 @@ export function refusedCanvasInlineFields(
       validation.badNumbers.includes(row.name) ||
       validation.badDates.includes(row.name) ||
       validation.badDatetimes.includes(row.name) ||
-      validation.badYesNo.includes(row.name),
+      validation.badYesNo.includes(row.name) ||
+      (validation.unsafeHtml ?? []).includes(row.name),
   );
 }
 

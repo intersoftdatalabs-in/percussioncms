@@ -26,8 +26,11 @@ import {
   deleteRichTable,
   deleteRichTableColumn,
   deleteRichTableRow,
+  insertRichGlobalVariable,
   insertRichHorizontalRule,
+  insertRichHtmlFragment,
   insertRichImage,
+  insertRichInlineTemplate,
   insertRichTable,
   isRichImageInsertable,
   isRichImagePick,
@@ -1620,6 +1623,338 @@ describe("richTextCommands", () => {
       expect(addRichTableRow(el)).toBe(true);
       expect(el.querySelectorAll("tr")).toHaveLength(2);
       expect(deleteRichTable(el)).toBe(true);
+      clearSelection();
+      el.remove();
+    });
+  });
+  describe("Percussion inserts (#9846)", () => {
+    it("inserts a sanitized HTML fragment at the caret", () => {
+      const el = region("<p>Hello world</p>");
+      placeCaret(el.querySelector("p") as Element, 5);
+      expect(insertRichHtmlFragment(el, "<em>bold</em>")).toBe(true);
+      expect(el.innerHTML).toContain("<em>bold</em>");
+      expect(el.textContent).toBe("Hellobold world");
+      // The caret lands after the inserted node.
+      const selection = document.getSelection();
+      expect(selection?.rangeCount).toBe(1);
+      clearSelection();
+      el.remove();
+    });
+
+    it("strips scripts, event handlers, and javascript: links on insert", () => {
+      const el = region("<p>Start</p>");
+      placeCaret(el.querySelector("p") as Element, 5);
+      expect(
+        insertRichHtmlFragment(
+          el,
+          '<div onclick="alert(1)">Hi <a href="javascript:alert(1)">x</a></div><script>alert(2)</script>',
+        ),
+      ).toBe(true);
+      expect(el.innerHTML).toContain("Hi");
+      expect(el.innerHTML).not.toMatch(/script/i);
+      expect(el.innerHTML).not.toMatch(/onclick/i);
+      expect(el.innerHTML).not.toMatch(/javascript:/i);
+      clearSelection();
+      el.remove();
+    });
+
+    it("drops SVG SMIL animation mutators that can assign javascript: URLs", () => {
+      const el = region("<p>Start</p>");
+      placeCaret(el.querySelector("p") as Element, 5);
+      expect(
+        insertRichHtmlFragment(
+          el,
+          '<svg><a href="/x"><animate attributeName="href" values="javascript:alert(1)" dur="1ms" fill="freeze"/><set attributeName="href" to="javascript:alert(2)"/></a></svg>',
+        ),
+      ).toBe(true);
+      expect(el.querySelector("animate")).toBeNull();
+      expect(el.querySelector("set")).toBeNull();
+      expect(el.innerHTML).not.toMatch(/javascript:/i);
+      expect(el.querySelector("svg a")?.getAttribute("href")).toBe("/x");
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses blank or all-unsafe fragments without touching the region", () => {
+      const el = region("<p>Hello</p>");
+      const before = el.innerHTML;
+      expect(insertRichHtmlFragment(el, "   ")).toBe(false);
+      expect(insertRichHtmlFragment(el, "<script>alert(1)</script>")).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("splits the caret paragraph for a block fragment", () => {
+      const el = region("<p>Hello world</p>");
+      placeCaret(el.querySelector("p") as Element, 5);
+      expect(insertRichHtmlFragment(el, "<p>New</p>")).toBe(true);
+      const paragraphs = [...el.querySelectorAll("p")].map(
+        (p) => p.textContent,
+      );
+      expect(paragraphs).toContain("New");
+      expect(el.textContent).toContain("Hello");
+      expect(el.textContent).toContain("world");
+      expect(el.querySelectorAll("p").length).toBeGreaterThan(1);
+      clearSelection();
+      el.remove();
+    });
+
+    it("inserts the global variable marker with escaped name/value", () => {
+      const el = region("<p>Total: </p>");
+      placeCaret(el.querySelector("p") as Element, 7);
+      expect(insertRichGlobalVariable(el, 'site"name', "a<b>c")).toBe(true);
+      const marker = el.querySelector("span.perc-global-variable-marker");
+      expect(marker).not.toBeNull();
+      expect(marker?.getAttribute("title")).toBe('site"name');
+      expect(marker?.textContent).toBe("a<b>c");
+      // Escaped text stays text, never markup.
+      expect(marker?.querySelector("b")).toBeNull();
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses inline inserts across a cross-cell selection", () => {
+      const el = region(
+        "<table><tr><td>a1</td><td>a2</td></tr>" +
+          "<tr><td>b1</td><td>b2</td></tr></table>",
+      );
+      const first = el.querySelectorAll("td")[0].firstChild as Text;
+      const last = el.querySelectorAll("td")[3].firstChild as Text;
+      const range = el.ownerDocument.createRange();
+      range.setStart(first, 0);
+      range.setEnd(last, 1);
+      const selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const before = el.innerHTML;
+      expect(insertRichGlobalVariable(el, "siteName", "Acme")).toBe(false);
+      expect(
+        insertRichInlineTemplate(el, {
+          path: "/Sites/corp/teasers/news",
+          dependentId: "4242",
+          dependentVariantId: "7",
+        }),
+      ).toBe(false);
+      expect(insertRichHtmlFragment(el, "<em>x</em>")).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      expect(el.querySelector("tr > span")).toBeNull();
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses a blank global variable name", () => {
+      const el = region("<p>Hello</p>");
+      const before = el.innerHTML;
+      expect(insertRichGlobalVariable(el, "  ", "value")).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("inserts an inline template anchor with the shared variant attributes", () => {
+      const el = region("<p>Read </p>");
+      placeCaret(el.querySelector("p") as Element, 5);
+      expect(
+        insertRichInlineTemplate(el, {
+          path: "/Sites/corp/teasers/news",
+          text: "News teaser",
+          dependentId: "4242",
+          dependentVariantId: "7",
+          jcrPath: "/Sites/corp/teasers/news",
+        }),
+      ).toBe(true);
+      const anchor = el.querySelector("a");
+      expect(anchor).not.toBeNull();
+      expect(anchor?.getAttribute("href")).toBe("/Sites/corp/teasers/news");
+      expect(anchor?.textContent).toBe("News teaser");
+      expect(anchor?.getAttribute("rxinlineslot")).toBe("105");
+      expect(anchor?.getAttribute("inlinetype")).toBe("rxvariant");
+      expect(anchor?.getAttribute("sys_dependentid")).toBe("4242");
+      expect(anchor?.getAttribute("sys_dependentvariantid")).toBe("7");
+      expect(anchor?.getAttribute("data-jcrpath")).toBe(
+        "/Sites/corp/teasers/news",
+      );
+      expect(anchor?.getAttribute("rxselectedtext")).toBe("News teaser");
+      clearSelection();
+      el.remove();
+    });
+
+    it("falls back to the path as anchor text when text is blank", () => {
+      const el = region("<p>x</p>");
+      expect(
+        insertRichInlineTemplate(el, {
+          path: "/Sites/corp/teasers/news",
+          dependentId: "4242",
+          dependentVariantId: "7",
+        }),
+      ).toBe(true);
+      expect(el.querySelector("a")?.textContent).toBe(
+        "/Sites/corp/teasers/news",
+      );
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses an inline template without resolved relationship ids", () => {
+      // PSInlineLinkField.processInlineLink throws on a variant anchor
+      // missing sys_dependentid or sys_dependentvariantid.
+      const el = region("<p>Read </p>");
+      const before = el.innerHTML;
+      expect(
+        insertRichInlineTemplate(el, { path: "/Sites/corp/teasers/news" }),
+      ).toBe(false);
+      expect(
+        insertRichInlineTemplate(el, {
+          path: "/Sites/corp/teasers/news",
+          dependentId: "4242",
+        }),
+      ).toBe(false);
+      expect(
+        insertRichInlineTemplate(el, {
+          path: "/Sites/corp/teasers/news",
+          dependentVariantId: "7",
+        }),
+      ).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses an anchor insert inside an existing link", () => {
+      const el = region('<p><a href="https://example.com">About the site</a></p>');
+      const anchorText = el.querySelector("a")?.firstChild as Text;
+      const range = el.ownerDocument.createRange();
+      range.setStart(anchorText, 6);
+      range.collapse(true);
+      const selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const before = el.innerHTML;
+      expect(
+        insertRichInlineTemplate(el, {
+          path: "/Sites/corp/teasers/news",
+          text: "Teaser",
+          dependentId: "4242",
+          dependentVariantId: "7",
+        }),
+      ).toBe(false);
+      expect(insertRichHtmlFragment(el, '<a href="https://x.test">x</a>')).toBe(
+        false,
+      );
+      expect(el.innerHTML).toBe(before);
+      expect(el.querySelectorAll("a")).toHaveLength(1);
+      clearSelection();
+      el.remove();
+    });
+
+    it("splits the caret paragraph for a semantic block fragment", () => {
+      const el = region("<p>Hello world</p>");
+      placeCaret(el.querySelector("p") as Element, 5);
+      expect(
+        insertRichHtmlFragment(el, "<figure><img src=\"/a.png\"></figure>"),
+      ).toBe(true);
+      expect(el.querySelector("figure img")).not.toBeNull();
+      expect(el.textContent).toContain("Hello");
+      expect(el.textContent).toContain("world");
+      expect(el.querySelectorAll("p").length).toBeGreaterThan(1);
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses an anchor insert inside an anchor-hosted region", () => {
+      // An assembled HTML field can map onto an <a> host itself.
+      const host = document.createElement("a");
+      host.setAttribute("href", "https://example.com");
+      host.textContent = "Hello world";
+      document.body.appendChild(host);
+      const text = host.firstChild as Text;
+      const range = host.ownerDocument.createRange();
+      range.setStart(text, 5);
+      range.collapse(true);
+      const selection = host.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const before = host.innerHTML;
+      expect(
+        insertRichInlineTemplate(host, {
+          path: "/Sites/corp/teasers/news",
+          text: "Teaser",
+          dependentId: "4242",
+          dependentVariantId: "7",
+        }),
+      ).toBe(false);
+      expect(insertRichHtmlFragment(host, '<a href="https://x.test">x</a>')).toBe(
+        false,
+      );
+      expect(host.innerHTML).toBe(before);
+      expect(host.querySelectorAll("a")).toHaveLength(0);
+      clearSelection();
+      host.remove();
+    });
+
+    it("refuses an anchor insert into a field nested inside a link", () => {
+      // The assembled field can be a span inside an anchoring paragraph.
+      const outer = document.createElement("a");
+      outer.setAttribute("href", "https://example.com/outer");
+      const regionEl = document.createElement("span");
+      regionEl.textContent = "Hello world";
+      outer.appendChild(regionEl);
+      document.body.appendChild(outer);
+      const text = regionEl.firstChild as Text;
+      const range = document.createRange();
+      range.setStart(text, 5);
+      range.collapse(true);
+      const selection = document.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const before = outer.innerHTML;
+      expect(
+        insertRichInlineTemplate(regionEl, {
+          path: "/Sites/corp/teasers/news",
+          text: "Teaser",
+          dependentId: "4242",
+          dependentVariantId: "7",
+        }),
+      ).toBe(false);
+      expect(insertRichHtmlFragment(regionEl, '<a href="/x">x</a>')).toBe(false);
+      expect(outer.innerHTML).toBe(before);
+      expect(outer.querySelectorAll("a")).toHaveLength(0);
+      clearSelection();
+      outer.remove();
+    });
+
+    it("treats a nested block descendant as block content", () => {
+      const el = region("<p>Hello world</p>");
+      placeCaret(el.querySelector("p") as Element, 5);
+      expect(
+        insertRichHtmlFragment(el, '<a href="/x"><div>Card</div></a>'),
+      ).toBe(true);
+      expect(el.querySelector("a div")).not.toBeNull();
+      expect(el.textContent).toContain("Hello");
+      expect(el.textContent).toContain("world");
+      // The caret paragraph split so the div never nests inside a <p>.
+      expect(el.querySelector("p a div")).toBeNull();
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses unsafe or blank inline template paths", () => {
+      const el = region("<p>Hello</p>");
+      const before = el.innerHTML;
+      const ids = { dependentId: "4242", dependentVariantId: "7" };
+      expect(insertRichInlineTemplate(el, { path: "  ", ...ids })).toBe(false);
+      expect(
+        insertRichInlineTemplate(el, {
+          path: "javascript:alert(1)",
+          ...ids,
+        }),
+      ).toBe(false);
+      expect(
+        insertRichInlineTemplate(el, { path: "data:text/html,x", ...ids }),
+      ).toBe(false);
+      expect(el.querySelector("a")).toBeNull();
+      expect(el.innerHTML).toBe(before);
       clearSelection();
       el.remove();
     });
