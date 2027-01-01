@@ -1416,6 +1416,13 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   @Override
   public ConfigurationCatalogEntry updateValue(String key, String newValue) {
+    // Legacy unconditional update (#9794): a null expectation skips the concurrency check.
+    return updateValue(key, newValue, null);
+  }
+
+  @Override
+  public ConfigurationCatalogEntry updateValue(
+      String key, String newValue, String expectedCurrentValue) {
     requireWriteAccess();
     ReadOnlyConfigDomains.Discovery discovery = discovery();
     ConfigurationCatalog.Definition definition =
@@ -1433,17 +1440,37 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     // locked body) per canonical source file (#9702).
     Path target = targetPathFor(definition);
     return withFileWriteLocks(
-        List.of(target), () -> updateValueLocked(key, newValue, definition, discovery));
+        List.of(target),
+        () -> updateValueLocked(key, newValue, expectedCurrentValue, definition, discovery));
   }
 
   private ConfigurationCatalogEntry updateValueLocked(
       String key,
       String newValue,
+      String expectedCurrentValue,
       ConfigurationCatalog.Definition definition,
       ReadOnlyConfigDomains.Discovery discovery) {
     boolean secret = ConfigurationCatalog.isSecret(definition);
     Map<String, String> xmlValues = configXmlLookup.get();
     String oldRaw = rawValue(definition, xmlValues, discovery.rawValues());
+
+    // Optimistic concurrency (#9794): a supplied expectation that no longer matches the live
+    // value (re-read here, under the per-file write lock) is a stale read-then-write — reject
+    // with 409 BEFORE validation, the secret-keep shortcut, any backup/file write, or audit,
+    // so a lost update can never silently overwrite another administrator's edit. The message
+    // carries only the masked current server state (secrets stay ********) so the caller can
+    // reload/overwrite deliberately. A null expectation is the legacy unconditional update.
+    if (expectedCurrentValue != null
+        && !ConfigurationCatalog.concurrencyExpectationMatches(
+            definition, oldRaw, expectedCurrentValue)) {
+      throw new WebApplicationException(
+          "Configuration value for '"
+              + key
+              + "' changed since it was read (current: "
+              + maskedForAudit(oldRaw, secret)
+              + "). Reload the latest value before saving again.",
+          Response.Status.CONFLICT);
+    }
 
     // Secret rotate guardrail: blank / masked input keeps the stored secret — no file
     // write, no backup, no audit row (nothing changed), and the mask is never persisted.

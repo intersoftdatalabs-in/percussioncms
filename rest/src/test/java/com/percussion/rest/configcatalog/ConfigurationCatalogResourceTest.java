@@ -135,12 +135,12 @@ public class ConfigurationCatalogResourceTest {
     expected.setRestartRequired(true);
     expected.setPendingRestart(true);
     expected.setCurrentValue("8080");
-    when(adaptor.updateValue("bindPort", "8080")).thenReturn(expected);
+    when(adaptor.updateValue("bindPort", "8080", null)).thenReturn(expected);
     ConfigurationCatalogEntry out =
         resource.updateEntry("bindPort", new ConfigurationValueUpdate("8080"));
     assertEquals("8080", out.getCurrentValue());
     assertEquals(Boolean.TRUE, out.getPendingRestart());
-    verify(adaptor).updateValue("bindPort", "8080");
+    verify(adaptor).updateValue("bindPort", "8080", null);
   }
 
   @Test
@@ -155,7 +155,7 @@ public class ConfigurationCatalogResourceTest {
     expected.setRestartRequiredSince("2026-01-01T10:00:00Z");
     when(adaptor.listEntries(null, null, null, null, null, null, null))
         .thenReturn(List.of(expected));
-    when(adaptor.updateValue("bindPort", "8080")).thenReturn(expected);
+    when(adaptor.updateValue("bindPort", "8080", null)).thenReturn(expected);
 
     ConfigurationCatalogEntry listed =
         resource.listEntries(null, null, null, null, null, null, null).get(0);
@@ -204,7 +204,7 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void updateUnknownKeyIs404() {
-    when(adaptor.updateValue("no.such.key", "x")).thenReturn(null);
+    when(adaptor.updateValue("no.such.key", "x", null)).thenReturn(null);
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
@@ -214,7 +214,7 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void updateInvalidTypedValueIs400() {
-    when(adaptor.updateValue("bindPort", "not-a-port"))
+    when(adaptor.updateValue("bindPort", "not-a-port", null))
         .thenThrow(new IllegalArgumentException("Invalid value for 'bindPort': must be an integer"));
     WebApplicationException ex =
         assertThrows(
@@ -225,13 +225,58 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void updateForbiddenIs403() {
-    when(adaptor.updateValue("bindPort", "8080"))
+    when(adaptor.updateValue("bindPort", "8080", null))
         .thenThrow(new WebApplicationException("Admin role required", 403));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
             () -> resource.updateEntry("bindPort", new ConfigurationValueUpdate("8080")));
     assertEquals(403, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void updateDelegatesExpectedCurrentValue() {
+    // #9794: the optimistic-concurrency expectation rides through verbatim, and the updated
+    // entry's fresh concurrency token passes through unchanged.
+    ConfigurationCatalogEntry expected = entry("bindPort");
+    expected.setCurrentValue("8080");
+    expected.setConcurrencyToken("v1.fresh-token");
+    when(adaptor.updateValue("bindPort", "8080", "v1.read-token")).thenReturn(expected);
+    ConfigurationCatalogEntry out =
+        resource.updateEntry("bindPort", new ConfigurationValueUpdate("8080", "v1.read-token"));
+    assertEquals("8080", out.getCurrentValue());
+    assertEquals("v1.fresh-token", out.getConcurrencyToken());
+    verify(adaptor).updateValue("bindPort", "8080", "v1.read-token");
+  }
+
+  @Test
+  public void updateStaleExpectationIs409() {
+    // #9794: a stale expectation surfaces as 409 (adaptor WebApplicationException, verbatim).
+    when(adaptor.updateValue("bindPort", "8080", "v1.stale-token"))
+        .thenThrow(
+            new WebApplicationException(
+                "Configuration value for 'bindPort' changed since it was read (current: 9992)."
+                    + " Reload the latest value before saving again.",
+                409));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                resource.updateEntry(
+                    "bindPort", new ConfigurationValueUpdate("8080", "v1.stale-token")));
+    assertEquals(409, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage() != null && ex.getMessage().contains("9992"));
+  }
+
+  @Test
+  public void updateValueUpdateTokenAccessors() {
+    // #9794 DTO round-trip: omitted token stays null (legacy), supplied token is preserved.
+    assertNull(new ConfigurationValueUpdate("8080").getExpectedCurrentValue());
+    ConfigurationValueUpdate update = new ConfigurationValueUpdate();
+    update.setValue("8080");
+    update.setExpectedCurrentValue("v1.token");
+    assertEquals("8080", update.getValue());
+    assertEquals("v1.token", update.getExpectedCurrentValue());
   }
 
   @Test

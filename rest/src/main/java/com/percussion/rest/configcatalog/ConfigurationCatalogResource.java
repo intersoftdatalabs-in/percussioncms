@@ -904,7 +904,13 @@ public class ConfigurationCatalogResource {
               + " write (invalid values are 400 and nothing is persisted), backs up the prior"
               + " file, writes atomically, audits the masked diff, and flags restart-required"
               + " keys pendingRestart=true in the response. For secret keys a blank value or"
-              + " ******** keeps the stored secret. Secrets are never returned raw.",
+              + " ******** keeps the stored secret. Secrets are never returned raw."
+              + " Optimistic concurrency (#9794): echo the entry's concurrencyToken as"
+              + " expectedCurrentValue (non-secret entries also accept the exact current value)"
+              + " to guard against stale read-then-write lost updates between administrators —"
+              + " a stale expectation is 409 with the masked current server state in the message,"
+              + " and neither the backing file nor the audit log is touched. Omitting"
+              + " expectedCurrentValue keeps the legacy unconditional update.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -917,6 +923,11 @@ public class ConfigurationCatalogResource {
         @ApiResponse(
             responseCode = "405",
             description = "Configuration key is read-only (log4j2.xml / perc-datasources); nothing written"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Stale expectedCurrentValue (#9794): the value changed since it was read; nothing"
+                    + " written or audit-logged. Reload the latest entry and retry explicitly"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Write failed (backup restored)")
       })
@@ -926,7 +937,10 @@ public class ConfigurationCatalogResource {
       if (body == null) {
         throw new IllegalArgumentException("body is required");
       }
-      ConfigurationCatalogEntry updated = requireAdaptor().updateValue(key, body.getValue());
+      // 409 (#9794) reaches the caller unchanged: the adaptor throws it as a
+      // WebApplicationException, rethrown verbatim by the catch below.
+      ConfigurationCatalogEntry updated =
+          requireAdaptor().updateValue(key, body.getValue(), body.getExpectedCurrentValue());
       if (updated == null) {
         throw new WebApplicationException("Configuration key not found", 404);
       }

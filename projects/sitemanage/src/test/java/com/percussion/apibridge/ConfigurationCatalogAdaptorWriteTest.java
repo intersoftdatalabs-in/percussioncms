@@ -163,6 +163,99 @@ class ConfigurationCatalogAdaptorWriteTest {
   }
 
   @Test
+  void staleExpectationIs409WithoutWriteBackupOrAudit() throws Exception {
+    // #9794: a stale plain expectation for a non-secret key is a lost update — 409, and neither
+    // the backing file, backups, live map, nor audit log may move.
+    byte[] before = Files.readAllBytes(propsPath);
+    long backupsBefore = backupCount();
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> adaptor.updateValue("bindPort", "8080", "1111"));
+    assertEquals(409, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains("9992"), "409 must carry the masked current state");
+
+    WebApplicationException tokenEx =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.updateValue("bindPort", "8080", "v1.bogus-token"));
+    assertEquals(409, tokenEx.getResponse().getStatus());
+
+    assertTrue(
+        java.util.Arrays.equals(before, Files.readAllBytes(propsPath)),
+        "stale write must not touch the backing file");
+    assertEquals(backupsBefore, backupCount(), "stale write must not create a backup");
+    assertEquals("9992", propsMap.get("bindPort"));
+    assertTrue(audits.isEmpty(), "stale write must not audit");
+  }
+
+  @Test
+  void matchingPlainAndTokenExpectationsSucceedAndTokenRotates() {
+    // #9794 happy paths: exact current value (non-secret) and the opaque entry token both
+    // match; the token rotates after every successful change, so a replayed token goes stale.
+    // A null expectation (and the legacy two-arg overload) stays unconditional.
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    String tokenAt9992 = adaptor.findEntryByKey("bindPort").getConcurrencyToken();
+    assertNotNull(tokenAt9992);
+    assertTrue(tokenAt9992.startsWith("v1."), "token must be the opaque v1 form");
+
+    assertEquals("8080", adaptor.updateValue("bindPort", "8080", "9992").getCurrentValue());
+    String tokenAt8080 = adaptor.findEntryByKey("bindPort").getConcurrencyToken();
+    assertFalse(tokenAt8080.equals(tokenAt9992), "token must rotate when the value changes");
+
+    assertEquals(
+        "8081", adaptor.updateValue("bindPort", "8081", tokenAt8080).getCurrentValue());
+    assertThrows(
+        WebApplicationException.class, () -> adaptor.updateValue("bindPort", "8082", tokenAt8080));
+
+    assertEquals(
+        "8082", adaptor.updateValue("bindPort", "8082", null).getCurrentValue());
+    assertEquals(3, audits.size(), "only the three successful writes audit");
+  }
+
+  @Test
+  void secretExpectationUsesOpaqueTokenOnly() throws Exception {
+    // #9794 secret guardrail: the entry token never exposes the raw secret; neither the raw
+    // secret nor the ******** mask is accepted as an expectation (the mask is identical for
+    // every secret, so accepting it would void the check). Only the opaque token rotates it.
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    ConfigurationCatalogEntry secretEntry = adaptor.findEntryByKey("auth.mail.password");
+    String token = secretEntry.getConcurrencyToken();
+    assertNotNull(token);
+    assertFalse(token.contains(OLD_SECRET), "token must never expose the raw secret");
+    assertFalse(ConfigurationCatalogEntry.MASKED_VALUE.equals(token));
+
+    for (String badExpectation : List.of("v1.bogus-token", OLD_SECRET, "********")) {
+      WebApplicationException ex =
+          assertThrows(
+              WebApplicationException.class,
+              () -> adaptor.updateValue("auth.mail.password", NEW_SECRET, badExpectation));
+      assertEquals(409, ex.getResponse().getStatus());
+      assertFalse(
+          ex.getMessage().contains(OLD_SECRET), "409 message must mask the current secret");
+      assertTrue(ex.getMessage().contains("********"));
+    }
+    // Even the no-op secret-keep submission honors a stale expectation as a conflict.
+    assertThrows(
+        WebApplicationException.class,
+        () -> adaptor.updateValue("auth.mail.password", "", "v1.bogus-token"));
+
+    assertEquals(OLD_SECRET, propsMap.get("auth.mail.password"));
+    assertTrue(audits.isEmpty());
+
+    ConfigurationCatalogEntry rotated =
+        adaptor.updateValue("auth.mail.password", NEW_SECRET, token);
+    assertEquals("********", rotated.getCurrentValue());
+    assertEquals(NEW_SECRET, propsMap.get("auth.mail.password"));
+    assertEquals(1, audits.size());
+    assertEquals("********", audits.get(0).oldValueMasked());
+    assertEquals("********", audits.get(0).newValueMasked());
+    assertFalse(
+        rotated.getConcurrencyToken().equals(token), "secret token must rotate after a change");
+  }
+
+  @Test
   void liveReloadKeyWriteIsNotPendingRestart() throws Exception {
     ConfigurationCatalogEntry updated = adaptor(() -> true).updateValue("responseCloseDelay", "25");
     assertEquals("25", updated.getCurrentValue());

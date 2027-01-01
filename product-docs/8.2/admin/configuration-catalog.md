@@ -258,6 +258,27 @@ In the detail panel, set **New value** and choose **Save**:
 - **Secrets are write-only.** A secret field starts blank: leaving it blank
   keeps the stored secret unchanged and writes nothing. Type a new value to
   rotate it; the secret is never displayed back.
+- **Concurrent edits are guarded (optimistic concurrency, #9794).** Every catalog
+  entry carries an opaque `concurrencyToken` for its live value. When you save
+  from the detail panel, the token captured when the entry was loaded is sent
+  back with the update. If another administrator changed the same key in the
+  meantime, the server answers **HTTP 409 Conflict** with the current
+  (secret-masked) server value in the message — and writes nothing: the backing
+  file and the audit log are untouched, so the other administrator's edit is
+  never silently overwritten. The detail panel then shows a conflict banner
+  with the server's current value while **your draft stays in the editor**;
+  choose **Reload latest server value** to discard the draft and load the
+  server's value, or **Overwrite with my draft** to deliberately retry your
+  draft against the latest value. For secret keys the token is a keyed,
+  opaque hash of the stored value: the raw secret (and the `********` mask)
+  never cross the wire as the expectation, and the Masked current value in a
+  conflict message stays `********`. Tokens do not survive a server restart or
+  a move to another cluster node; an unmatched token is simply a 409, which
+  the same reload flow resolves. API clients that omit `expectedCurrentValue`
+  keep the legacy unconditional update — sending the token is what opts a
+  client into the conflict check. (`expectedCurrentValue` accepts the entry's
+  `concurrencyToken`; for non-secret keys the exact current value read by the
+  client is also accepted.)
 - On save, the prior source file (`server.properties` or `config.xml`) is
   backed up next to it as `<file>.bak.<timestamp>`, the new file is written
   atomically (a failed write restores the backup), and the change is

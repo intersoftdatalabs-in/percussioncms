@@ -1370,6 +1370,109 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     });
   });
 
+  test("stale-token save shows the 409 conflict banner and Overwrite retries the draft with a fresh token (#9794)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: first detail read carries token v1.read-token; the first PUT
+    // answers 409 (another admin changed the value); the fresh detail read carries
+    // v1.fresh-token and the overwrite PUT carrying it succeeds. Records every PUT body so
+    // the token round-trip (stale -> fresh, same draft) is asserted on the wire.
+    const consoleErrors = watchConsole(page);
+    const putBodies = [];
+    let detailReads = 0;
+    const staleEntry = {
+      ...PORT_ENTRY,
+      currentValue: "8080",
+      concurrencyToken: "v1.read-token",
+    };
+    const latestEntry = {
+      ...PORT_ENTRY,
+      currentValue: "8081",
+      modifiedFromDefault: true,
+      concurrencyToken: "v1.fresh-token",
+    };
+    await page.route("**/configcatalog**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (request.method() === "PUT") {
+        putBodies.push(request.postDataJSON());
+        if (putBodies.length === 1) {
+          return route.fulfill({
+            status: 409,
+            contentType: "application/json",
+            body: JSON.stringify({
+              message:
+                "Configuration value for 'bindPort' changed since it was read (current: 8081). Reload the latest value before saving again.",
+            }),
+          });
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ...latestEntry, currentValue: "9090" }),
+        });
+      }
+      if (request.method() !== "GET") {
+        return route.continue();
+      }
+      const isDetail = /\/configcatalog\/bindPort(\?|$)/.test(url);
+      if (isDetail) {
+        detailReads += 1;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(detailReads === 1 ? staleEntry : latestEntry),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([staleEntry]),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-edit-input").fill("9090");
+    await page.getByTestId("config-save-button").click();
+
+    await expect(page.getByTestId("config-edit-conflict")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-edit-conflict")).toContainText("8081");
+    // Draft preserved across the conflict — nothing was silently discarded or saved.
+    await expect(page.getByTestId("config-edit-input")).toHaveValue("9090");
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0].ConfigurationValueUpdate).toMatchObject({
+      value: "9090",
+      expectedCurrentValue: "v1.read-token",
+    });
+
+    await page.getByTestId("config-conflict-overwrite").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-edit-conflict")).toHaveCount(0);
+    await expect(page.getByTestId("config-detail-current")).toContainText("9090");
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1].ConfigurationValueUpdate).toMatchObject({
+      value: "9090",
+      expectedCurrentValue: "v1.fresh-token",
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
   test("403 from the API surfaces the forbidden message, not a table", async ({
     page,
   }) => {

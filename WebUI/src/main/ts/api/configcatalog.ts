@@ -71,6 +71,12 @@ export type ConfigurationCatalogEntry = {
    * inspectable/exportable, but writes and rollbacks are rejected (405).
    */
   readOnly?: boolean;
+  /**
+   * Opaque optimistic-concurrency token for the live value (#9794): echo it as
+   * {@code expectedCurrentValue} on a single-key PUT; a stale token is HTTP 409 with nothing
+   * written. Keyed server-side, so it never exposes a secret. Absent on legacy payloads.
+   */
+  concurrencyToken?: string;
 };
 
 /** The only value a secret entry may ever carry across the wire. */
@@ -376,6 +382,21 @@ export class ConfigurationCatalogValidationError extends Error {
   }
 }
 
+/**
+ * Thrown when a single-key PUT carries a stale optimistic-concurrency expectation (#9794;
+ * HTTP 409 — the value changed since it was read, and nothing was written or audit-logged).
+ * The message carries the masked current server state from the server; callers offer reload
+ * (discard the draft, fetch the latest entry) or an explicit overwrite retry with a fresh
+ * token while keeping the draft.
+ */
+export class ConfigurationCatalogConflictError extends Error {
+  readonly status = 409;
+  constructor(message = "Configuration value changed since it was read") {
+    super(message);
+    this.name = "ConfigurationCatalogConflictError";
+  }
+}
+
 function rethrowMapped(err: unknown): never {
   if (isApiError(err) && err.status === 400) {
     throw new ConfigurationCatalogValidationError(
@@ -391,6 +412,11 @@ function rethrowMapped(err: unknown): never {
   if (isApiError(err) && err.status === 404) {
     throw new ConfigurationCatalogNotFoundError(
       extractRestErrorMessage(err.body) ?? "Configuration key not found",
+    );
+  }
+  if (isApiError(err) && err.status === 409) {
+    throw new ConfigurationCatalogConflictError(
+      extractRestErrorMessage(err.body) ?? "Configuration value changed since it was read",
     );
   }
   throw err;
@@ -471,6 +497,7 @@ export function asConfigurationCatalogEntry(
     changedAt: textField(body.changedAt),
     restartRequiredSince: textField(body.restartRequiredSince),
     readOnly: boolField(body.readOnly),
+    concurrencyToken: textField(body.concurrencyToken),
   };
 }
 
@@ -1276,10 +1303,17 @@ export async function getConfigurationCatalogEntry(
  * Admin required server-side (403 → {@link ConfigurationCatalogForbiddenError}); invalid typed
  * values are 400 and nothing was written ({@link ConfigurationCatalogValidationError}). For secret
  * entries the caller passes blank to keep the stored secret — the mask is never a real value.
+ *
+ * <p>Optimistic concurrency (#9794): when {@code expectedCurrentValue} is supplied (the entry's
+ * opaque {@code concurrencyToken} from the read being edited), it rides along as {@code
+ * expectedCurrentValue} and a stale expectation surfaces as {@link
+ * ConfigurationCatalogConflictError} (409, nothing written). Omitted/undefined keeps the legacy
+ * unconditional update — the field is not sent at all.
  */
 export async function updateConfigurationCatalogEntry(
   key: string,
   value: string,
+  expectedCurrentValue?: string,
 ): Promise<ConfigurationCatalogEntry> {
   const trimmed = (key ?? "").trim();
   if (!trimmed) {
@@ -1289,7 +1323,10 @@ export async function updateConfigurationCatalogEntry(
     // Root-wrapped body: CXF/Jackson UNWRAP_ROOT_VALUE binding expects the
     // @XmlRootElement name around the payload (peer pattern: ServerConfig PUT).
     const payload = await put<unknown>(`${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}`, {
-      ConfigurationValueUpdate: { value },
+      ConfigurationValueUpdate: {
+        value,
+        ...(expectedCurrentValue !== undefined ? { expectedCurrentValue } : {}),
+      },
     });
     const entry = asConfigurationCatalogEntry(payload);
     if (!entry?.key) {
