@@ -671,6 +671,38 @@ describe("FolderSecurityPanel", () => {
     expect(row.closest("li")?.textContent).toContain("(ROLE)");
   });
 
+  it("add-principal: keyboard ArrowDown + Enter picks the active suggestion (#9848)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+    const props = makeProps({ permission: permission(["Admin"], [], [], []) });
+    render(
+      <FolderSecurityPanel
+        folderId={props.id}
+        currentUserIdentities={["Admin"]}
+        initial={props}
+        lookupPrincipals={async () => ["EditorRole", "Admin"]}
+      />,
+    );
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-readPrincipals-add"),
+    );
+    const input = screen.getByTestId(
+      "folder-security-list-readPrincipals-input",
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Ed" } });
+    await screen.findByTestId(
+      "folder-security-list-readPrincipals-suggestion-EditorRole",
+      undefined,
+      { timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toContain("option-0");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toContain("option-1");
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(input.getAttribute("aria-activedescendant")).toContain("option-0");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("EditorRole");
+  });
+
   it("add-principal: empty directory result shows the no-matches state (#9848)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
     const props = makeProps({ permission: permission(["Admin"], [], [], []) });
     render(

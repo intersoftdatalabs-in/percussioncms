@@ -786,6 +786,34 @@ function PrincipalListEditor(props: {
       lookupPrincipals,
       selectedNameRef,
     });
+  /** Keyboard/mouse active suggestion index (-1 = none, #9848 codex P2). */
+  const [activeSuggestion, setActiveSuggestion] = useState(-1);
+
+  useEffect(() => {
+    setActiveSuggestion(-1);
+  }, [suggestions, principalType]);
+
+  function onNameKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
+    if (e.key === "ArrowDown" && suggestions.length > 0) {
+      e.preventDefault();
+      setSuggestionsOpen(true);
+      setActiveSuggestion((i) => Math.min(i + 1, suggestions.length - 1));
+    } else if (e.key === "ArrowUp" && suggestions.length > 0) {
+      e.preventDefault();
+      setActiveSuggestion((i) => (i <= 0 ? 0 : i - 1));
+    } else if (
+      e.key === "Enter" &&
+      suggestionsOpen &&
+      activeSuggestion >= 0 &&
+      suggestions[activeSuggestion]
+    ) {
+      e.preventDefault();
+      pickSuggestion(suggestions[activeSuggestion]!);
+    } else if (e.key === "Escape" && suggestionsOpen) {
+      setSuggestionsOpen(false);
+      setActiveSuggestion(-1);
+    }
+  }
 
   function resetAdding(): void {
     setAdding(false);
@@ -877,7 +905,13 @@ function PrincipalListEditor(props: {
                 aria-autocomplete="list"
                 aria-expanded={suggestionsOpen}
                 aria-controls={`folder-security-list-${draft.level}-suggestions`}
+                aria-activedescendant={
+                  suggestionsOpen && activeSuggestion >= 0
+                    ? `folder-security-list-${draft.level}-suggestions-option-${activeSuggestion}`
+                    : undefined
+                }
                 onChange={(e) => setDraftName(e.target.value)}
+                onKeyDown={onNameKeyDown}
                 data-testid={`folder-security-list-${draft.level}-input`}
               />
               <PrincipalSuggestions
@@ -885,7 +919,9 @@ function PrincipalListEditor(props: {
                 suggestions={suggestions}
                 suggestState={suggestState}
                 open={suggestionsOpen}
+                activeIndex={activeSuggestion}
                 onPick={pickSuggestion}
+                onActivate={setActiveSuggestion}
               />
             </span>
             <button
@@ -948,9 +984,12 @@ function PrincipalSuggestions(props: {
   suggestions: string[];
   suggestState: SuggestState;
   open: boolean;
+  activeIndex: number;
   onPick: (name: string) => void;
+  onActivate: (index: number) => void;
 }): React.JSX.Element | null {
-  const { level, suggestions, suggestState, open, onPick } = props;
+  const { level, suggestions, suggestState, open, activeIndex, onPick, onActivate } =
+    props;
   if (suggestState === "loading") {
     return (
       <div
@@ -1001,15 +1040,21 @@ function PrincipalSuggestions(props: {
         maxWidth: 320,
       }}
     >
-      {suggestions.map((name) => (
+      {suggestions.map((name, index) => (
         <li
           key={name}
+          id={`folder-security-list-${level}-suggestions-option-${index}`}
           role="option"
-          aria-selected={false}
+          aria-selected={index === activeIndex}
           data-testid={`folder-security-list-${level}-suggestion-${name}`}
           onMouseDown={(e) => e.preventDefault()}
+          onMouseEnter={() => onActivate(index)}
           onClick={() => onPick(name)}
-          style={{ padding: "2px 8px", cursor: "pointer" }}
+          style={{
+            padding: "2px 8px",
+            cursor: "pointer",
+            backgroundColor: index === activeIndex ? "#e8e8e8" : undefined,
+          }}
         >
           {name}
         </li>

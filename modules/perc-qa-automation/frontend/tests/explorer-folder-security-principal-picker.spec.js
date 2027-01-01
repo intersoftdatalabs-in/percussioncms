@@ -124,43 +124,76 @@ test.describe("Explorer folder security principal picker (#9848 / #4530)", () =>
         await expect(dirty).toHaveText("○", { timeout: 20_000 });
       }
 
-      // Clean slate: if a previous run left ROLE Admin on Write, remove + save first.
-      if (await removeAdmin.count()) {
-        await removeAdmin.first().click();
-        await saveWithLockoutConfirm();
+      // Snapshot the Admin rows originally on Write (name+type) so the
+      // finally-restore below can put back exactly what was there —
+      // running this spec must never permanently alter the fixture ACL
+      // (codex review r1, #9848).
+      const writeList = page.locator(`[data-testid="${WRITE}"]`);
+      async function adminRowTypes() {
+        const types = [];
+        for (const li of await writeList.locator("li").all()) {
+          const txt = ((await li.textContent()) || "").trim();
+          if (!txt.startsWith("Admin")) continue;
+          if (txt.includes("(ROLE)")) types.push("ROLE");
+          else if (txt.includes("(USER)")) types.push("USER");
+        }
+        return types.sort();
+      }
+      async function removeAllAdminRows() {
+        for (let i = 0; i < 3; i++) {
+          if (!(await removeAdmin.count())) break;
+          await removeAdmin.first().click();
+          await saveWithLockoutConfirm();
+        }
+      }
+      async function addAdminPrincipal(type, viaSuggestion) {
+        await page.locator(`[data-testid="${WRITE}-add"]`).click();
+        const typeSelect = page.locator(`[data-testid="${WRITE}-type"]`);
+        await expect(typeSelect).toBeVisible({ timeout: 10_000 });
+        await expect(typeSelect).toHaveValue("USER");
+        await typeSelect.selectOption(type);
+        await expect(typeSelect).toHaveValue(type);
+        const input = page.locator(`[data-testid="${WRITE}-input"]`);
+        if (viaSuggestion) {
+          await input.fill("Adm");
+          const suggestion = page.locator(`[data-testid="${WRITE}-suggestion-Admin"]`);
+          await expect(suggestion, "Admin role suggestion from /roles/list").toBeVisible({
+            timeout: 20_000,
+          });
+          await suggestion.click();
+        } else {
+          await input.fill("Admin");
+        }
+        await expect(input).toHaveValue("Admin");
+        await page.locator(`[data-testid="${WRITE}-add-confirm"]`).click();
+        await expect(removeAdmin).toBeVisible({ timeout: 10_000 });
       }
 
-      await page.locator(`[data-testid="${WRITE}-add"]`).click();
-      const typeSelect = page.locator(`[data-testid="${WRITE}-type"]`);
-      await expect(typeSelect).toBeVisible({ timeout: 10_000 });
-      await expect(typeSelect).toHaveValue("USER");
-      await typeSelect.selectOption("ROLE");
-      await expect(typeSelect).toHaveValue("ROLE");
+      const initialAdminTypes = await adminRowTypes();
+      try {
+        // Clean slate regardless of what a previous run left behind.
+        await removeAllAdminRows();
 
-      const input = page.locator(`[data-testid="${WRITE}-input"]`);
-      await input.fill("Adm");
-      const suggestion = page.locator(`[data-testid="${WRITE}-suggestion-Admin"]`);
-      await expect(suggestion, "Admin role suggestion from /roles/list").toBeVisible({
-        timeout: 20_000,
-      });
-      await suggestion.click();
-      await expect(input).toHaveValue("Admin");
+        await addAdminPrincipal("ROLE", true);
+        const rowText = await removeAdmin.locator("xpath=ancestor::li").textContent();
+        // The row format is "Name (TYPE)".
+        expect(rowText).toContain("(ROLE)");
 
-      await page.locator(`[data-testid="${WRITE}-add-confirm"]`).click();
-      await expect(removeAdmin).toBeVisible({ timeout: 10_000 });
-      const rowText = await removeAdmin.locator("xpath=ancestor::li").textContent();
-      // The row format is "Name (TYPE)".
-      expect(rowText).toContain("(ROLE)");
-
-      await expect(save).toBeEnabled({ timeout: 10_000 });
-      await save.click();
-      await expect(page.locator(`[data-testid="${ACL_TEST_IDS.securityError}"]`)).toHaveCount(0);
-      await expect(dirty).toHaveText("○", { timeout: 20_000 });
-      expect(saveStatuses[saveStatuses.length - 1]).toBe(200);
-
-      // Cleanup: remove the ROLE Admin we just saved so the seed folder is unchanged.
-      await removeAdmin.click();
-      await saveWithLockoutConfirm();
+        await saveWithLockoutConfirm();
+        await expect(page.locator(`[data-testid="${ACL_TEST_IDS.securityError}"]`)).toHaveCount(0);
+        expect(saveStatuses[saveStatuses.length - 1]).toBe(200);
+      } finally {
+        // Restore the original Write ACL for Admin exactly (best-effort
+        // if the panel itself failed to load above).
+        await removeAllAdminRows().catch(() => {});
+        for (const type of initialAdminTypes) {
+          await addAdminPrincipal(type, false).catch(() => {});
+        }
+        if (initialAdminTypes.length > 0) {
+          await saveWithLockoutConfirm().catch(() => {});
+        }
+      }
+      expect(await adminRowTypes()).toEqual(initialAdminTypes);
       expect(saveStatuses[saveStatuses.length - 1]).toBe(200);
 
       await page.screenshot({
