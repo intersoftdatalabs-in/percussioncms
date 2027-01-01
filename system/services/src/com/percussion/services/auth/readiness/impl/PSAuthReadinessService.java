@@ -20,6 +20,8 @@ import com.percussion.services.auth.IPSAuthSecurityDao;
 import com.percussion.services.auth.mail.IPSAuthMailService;
 import com.percussion.services.auth.mail.PSAuthMailConfig;
 import com.percussion.services.auth.mail.PSAuthMailConfig.ConfigSource;
+import com.percussion.services.auth.mfa.impl.PSWebAuthnConfigResolver;
+import com.percussion.services.auth.mfa.impl.PSWebAuthnTrustAnchorResolver;
 import com.percussion.services.auth.readiness.IPSAuthReadinessService;
 import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
@@ -30,17 +32,28 @@ import com.percussion.services.auth.readiness.PSSsoAccountLinkReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoIdpConfigReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.system.utils.PSBaseBean;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateException;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -83,10 +96,19 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
   public static final String CHECK_SSO_ACCOUNT_LINKS = "SSO_ACCOUNT_LINKS";
   public static final String CHECK_SSO_IDP_CONFIG_STORAGE = "SSO_IDP_CONFIG_STORAGE";
   public static final String CHECK_SSO_SCIM_STORAGE = "SSO_SCIM_STORAGE";
+  public static final String CHECK_WEBAUTHN_TRUST_ANCHORS = "WEBAUTHN_TRUST_ANCHORS";
+
+  /** Trust-anchor keystore / FIDO MDS root certificates expiring within this window are WARN. */
+  public static final int TRUST_ANCHOR_CERT_EXPIRY_WARN_DAYS = 30;
 
   private static final String SCIM_REMEDIATION =
       "Open SSO Providers and use SCIM Provisioning to rotate the expiring or expired SCIM bearer"
           + " token(s), or revoke tokens that are no longer used.";
+
+  private static final String WEBAUTHN_TRUST_ANCHOR_REMEDIATION =
+      "Review auth.webauthn.attestation, allowedAaguids/blockedAaguids, and"
+          + " auth.webauthn.trustAnchors.* in server.properties (or Admin → System Tools →"
+          + " Configuration Catalog) and fix the reported values.";
 
   public static final int DEFAULT_PASSWORD_MIN_LENGTH = 12;
   public static final int MIN_ALLOWED_PASSWORD_LENGTH = 8;
@@ -142,6 +164,7 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
             props.getProperty(PROP_WEBAUTHN_RP_ID),
             props.getProperty(PROP_WEBAUTHN_ALLOWED_ORIGINS),
             mfaRequired));
+    checks.add(checkWebAuthnTrustAnchors(props, Instant.now()));
     checks.add(checkMfaMode(rawMfaMode));
 
     PasswordPolicyEval pwEval = checkPasswordPolicy(props.getProperty(PROP_PASSWORD_MIN_LENGTH));
@@ -1307,6 +1330,441 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
     }
   }
 
+  /**
+   * WebAuthn attestation policy, trust-anchor keystore, and FIDO MDS health (#9840). Reports one
+   * aggregated {@code WEBAUTHN_TRUST_ANCHORS} check:
+   *
+   * <ul>
+   *   <li>an {@code auth.webauthn.attestation} value other than {@code none} or {@code direct},
+   *       a malformed AAGUID entry in {@code allowedAaguids}/{@code blockedAaguids}, or an
+   *       allowlist where every entry is also blocked (no authenticator can register) is FAIL;
+   *   <li>{@code direct} attestation with no trust anchors configured at all is WARN because
+   *       certificate-based attestation registrations are rejected until an anchor is configured;
+   *   <li>a configured trust-anchor keystore that is missing, unreadable (wrong password or
+   *       format), contains no certificates, or contains only expired certificates is FAIL; an
+   *       expired certificate alongside a still-valid one, or any certificate expiring within
+   *       {@link #TRUST_ANCHOR_CERT_EXPIRY_WARN_DAYS} days, is WARN;
+   *   <li>a configured FIDO MDS metadata URL that is not {@code https://}, a missing/unreadable
+   *       or expired MDS root certificate, or an out-of-range {@code mdsCacheMinutes} is FAIL; an
+   *       MDS root expiring within the same 30-day window is WARN; a MDS root path without a
+   *       metadata URL is reported as an ignored-setting WARN.
+   * </ul>
+   *
+   * <p>The check is secret-free: the keystore password is only fed to {@link KeyStore#load} and
+   * is never echoed into summaries, remediation, logs, or exported reports. Certificate material
+   * is never included either; summaries carry counts, paths, and expiry instants only.
+   */
+  private PSAuthInfraCheck checkWebAuthnTrustAnchors(Properties props, Instant now) {
+    List<String> failures = new ArrayList<>();
+    List<String> warnings = new ArrayList<>();
+    List<String> okParts = new ArrayList<>();
+
+    String attestation = evaluateAttestationPolicy(props, failures);
+    Set<String> allowedAaguids =
+        parseAaguidsSafely(
+            props.getProperty(PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS),
+            PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS,
+            failures);
+    Set<String> blockedAaguids =
+        parseAaguidsSafely(
+            props.getProperty(PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS),
+            PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS,
+            failures);
+    evaluateAaguidConflicts(allowedAaguids, blockedAaguids, failures, warnings);
+
+    String keystorePath =
+        StringUtils.trimToEmpty(
+            props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_PATH));
+    String mdsUrl =
+        StringUtils.trimToEmpty(
+            props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL));
+    String mdsRootPath =
+        StringUtils.trimToEmpty(
+            props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH));
+    boolean keystoreConfigured = !keystorePath.isEmpty();
+    boolean mdsConfigured = !mdsUrl.isEmpty();
+    if (keystoreConfigured) {
+      evaluateTrustAnchorKeystore(props, keystorePath, now, failures, warnings, okParts);
+    }
+    evaluateMdsTrustAnchor(props, mdsUrl, mdsRootPath, now, failures, warnings, okParts);
+
+    if (!keystoreConfigured && !mdsConfigured) {
+      if (PSWebAuthnConfigResolver.ATTESTATION_DIRECT.equals(attestation)) {
+        warnings.add(
+            "auth.webauthn.attestation=direct is configured without any trust anchors"
+                + " (trust-anchor keystore or FIDO MDS metadata); certificate-based attestation"
+                + " registrations are rejected until an anchor is configured");
+      } else {
+        okParts.add("no trust-anchor keystore or FIDO MDS metadata configured");
+      }
+    }
+
+    if (!failures.isEmpty()) {
+      List<String> problems = new ArrayList<>(failures);
+      problems.addAll(warnings);
+      return webAuthnTrustAnchorCheck(
+          PSAuthCheckStatus.FAIL, String.join("; ", problems), WEBAUTHN_TRUST_ANCHOR_REMEDIATION);
+    }
+    if (!warnings.isEmpty()) {
+      return webAuthnTrustAnchorCheck(
+          PSAuthCheckStatus.WARN,
+          String.join("; ", warnings),
+          WEBAUTHN_TRUST_ANCHOR_REMEDIATION);
+    }
+    StringBuilder summary =
+        new StringBuilder("Attestation policy '").append(attestation).append("'");
+    if (!okParts.isEmpty()) {
+      summary.append("; ").append(String.join("; ", okParts));
+    }
+    summary.append('.');
+    return webAuthnTrustAnchorCheck(PSAuthCheckStatus.PASS, summary.toString(), "");
+  }
+
+  private static PSAuthInfraCheck webAuthnTrustAnchorCheck(
+      PSAuthCheckStatus status, String summary, String remediation) {
+    return new PSAuthInfraCheck(
+        CHECK_WEBAUTHN_TRUST_ANCHORS,
+        "WebAuthn Attestation & Trust Anchors",
+        status,
+        summary,
+        remediation);
+  }
+
+  private static String evaluateAttestationPolicy(Properties props, List<String> failures) {
+    String raw =
+        StringUtils.trimToEmpty(props.getProperty(PSWebAuthnConfigResolver.PROP_ATTESTATION))
+            .toLowerCase(Locale.ROOT);
+    if (raw.isEmpty()) {
+      return PSWebAuthnConfigResolver.ATTESTATION_NONE;
+    }
+    if (!PSWebAuthnConfigResolver.ATTESTATION_NONE.equals(raw)
+        && !PSWebAuthnConfigResolver.ATTESTATION_DIRECT.equals(raw)) {
+      failures.add(
+          PSWebAuthnConfigResolver.PROP_ATTESTATION + " must be none or direct: " + raw);
+    }
+    return raw;
+  }
+
+  private static Set<String> parseAaguidsSafely(
+      String raw, String propName, List<String> failures) {
+    try {
+      return PSWebAuthnConfigResolver.parseAaguidsCsv(raw, propName);
+    } catch (IllegalStateException ex) {
+      failures.add(ex.getMessage());
+      return Set.of();
+    }
+  }
+
+  private static void evaluateAaguidConflicts(
+      Set<String> allowedAaguids,
+      Set<String> blockedAaguids,
+      List<String> failures,
+      List<String> warnings) {
+    if (allowedAaguids.isEmpty() || blockedAaguids.isEmpty()) {
+      return;
+    }
+    List<String> conflicts = new ArrayList<>();
+    for (String aaguid : allowedAaguids) {
+      if (blockedAaguids.contains(aaguid)) {
+        conflicts.add(aaguid);
+      }
+    }
+    if (conflicts.isEmpty()) {
+      return;
+    }
+    if (blockedAaguids.containsAll(allowedAaguids)) {
+      failures.add(
+          "Every AAGUID in "
+              + PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS
+              + " is also in "
+              + PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS
+              + " (blocked AAGUIDs always win), so no authenticator can register: "
+              + String.join(", ", conflicts));
+    } else {
+      warnings.add(
+          conflicts.size()
+              + " AAGUID(s) appear in both "
+              + PSWebAuthnConfigResolver.PROP_ALLOWED_AAGUIDS
+              + " and "
+              + PSWebAuthnConfigResolver.PROP_BLOCKED_AAGUIDS
+              + " (blocked AAGUIDs always win): "
+              + String.join(", ", conflicts));
+    }
+  }
+
+  private static void evaluateTrustAnchorKeystore(
+      Properties props,
+      String keystorePath,
+      Instant now,
+      List<String> failures,
+      List<String> warnings,
+      List<String> okParts) {
+    int failuresBefore = failures.size();
+    int warningsBefore = warnings.size();
+    String keystoreType =
+        StringUtils.trimToEmpty(
+                props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_TYPE))
+            .toUpperCase(Locale.ROOT);
+    if (keystoreType.isEmpty()) {
+      keystoreType = PSWebAuthnTrustAnchorResolver.KEYSTORE_TYPE_JKS;
+    }
+    if (!PSWebAuthnTrustAnchorResolver.KEYSTORE_TYPE_JKS.equals(keystoreType)
+        && !PSWebAuthnTrustAnchorResolver.KEYSTORE_TYPE_PKCS12.equals(keystoreType)) {
+      failures.add(
+          PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_TYPE
+              + " must be JKS or PKCS12: "
+              + keystoreType);
+      return;
+    }
+    Path keystoreFile = toPathOrNull(keystorePath);
+    if (keystoreFile == null) {
+      failures.add(
+          PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_PATH
+              + " is not a valid filesystem path: "
+              + keystorePath);
+      return;
+    }
+    if (!Files.isRegularFile(keystoreFile)) {
+      failures.add("WebAuthn trust-anchor keystore not found: " + keystorePath);
+      return;
+    }
+    String rawPassword = props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_PASSWORD);
+    char[] password = rawPassword == null ? new char[0] : rawPassword.toCharArray();
+    List<X509Certificate> certificates = new ArrayList<>();
+    try (InputStream in = Files.newInputStream(keystoreFile)) {
+      KeyStore keyStore = KeyStore.getInstance(keystoreType);
+      keyStore.load(in, password);
+      for (String alias : Collections.list(keyStore.aliases())) {
+        Certificate cert = keyStore.getCertificate(alias);
+        if (cert instanceof X509Certificate x509) {
+          certificates.add(x509);
+        }
+      }
+    } catch (Exception ex) {
+      // Never echo the password or key material into the readiness report or logs.
+      failures.add(
+          "WebAuthn trust-anchor keystore could not be loaded (check"
+              + " auth.webauthn.trustAnchors.keystoreType and the keystore password): "
+              + keystorePath);
+      return;
+    } finally {
+      Arrays.fill(password, '\0');
+    }
+    if (certificates.isEmpty()) {
+      failures.add("WebAuthn trust-anchor keystore contains no X.509 certificates: " + keystorePath);
+      return;
+    }
+    CertificateExpiry expiry = summarizeCertificateExpiries(certificates, now);
+    if (expiry.valid() == 0) {
+      failures.add(
+          "All "
+              + certificates.size()
+              + " trust-anchor certificate(s) in the keystore are expired (earliest "
+              + expiry.earliestExpiredAt()
+              + ")");
+    } else if (expiry.expired() > 0) {
+      warnings.add(
+          expiry.expired()
+              + " of "
+              + certificates.size()
+              + " trust-anchor certificate(s) in the keystore are expired (earliest "
+              + expiry.earliestExpiredAt()
+              + ")");
+    }
+    if (expiry.expiringSoon() > 0) {
+      warnings.add(
+          expiry.expiringSoon()
+              + " of "
+              + certificates.size()
+              + " trust-anchor certificate(s) in the keystore expire within "
+              + TRUST_ANCHOR_CERT_EXPIRY_WARN_DAYS
+              + " days (earliest "
+              + expiry.earliestExpiringSoonAt()
+              + ")");
+    }
+    if (failures.size() == failuresBefore && warnings.size() == warningsBefore) {
+      okParts.add(
+          "trust-anchor keystore "
+              + keystorePath
+              + " ("
+              + certificates.size()
+              + " certificate(s), "
+              + keystoreType
+              + ", earliest expiry "
+              + expiry.earliestAnyExpiry()
+              + ")");
+    }
+  }
+
+  private static void evaluateMdsTrustAnchor(
+      Properties props,
+      String mdsUrl,
+      String mdsRootPath,
+      Instant now,
+      List<String> failures,
+      List<String> warnings,
+      List<String> okParts) {
+    if (mdsUrl.isEmpty()) {
+      if (!mdsRootPath.isEmpty()) {
+        warnings.add(
+            PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH
+                + " is configured without "
+                + PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL
+                + " and is ignored");
+      }
+      return;
+    }
+    int failuresBefore = failures.size();
+    int warningsBefore = warnings.size();
+    boolean urlValid = false;
+    try {
+      URI uri = URI.create(mdsUrl);
+      if (!"https".equalsIgnoreCase(uri.getScheme()) || StringUtils.isBlank(uri.getHost())) {
+        failures.add(
+            PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL
+                + " must be an https:// URL with a host: "
+                + mdsUrl);
+      } else {
+        urlValid = true;
+      }
+    } catch (IllegalArgumentException ex) {
+      failures.add(
+          PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL + " is not a valid URI: " + mdsUrl);
+    }
+    evaluateMdsCacheMinutes(
+        props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_CACHE_MINUTES), failures);
+    if (mdsRootPath.isEmpty()) {
+      failures.add(
+          PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH
+              + " is required when "
+              + PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL
+              + " is set");
+      return;
+    }
+    Path rootFile = toPathOrNull(mdsRootPath);
+    if (rootFile == null || !Files.isRegularFile(rootFile)) {
+      failures.add("WebAuthn MDS root certificate not found: " + mdsRootPath);
+      return;
+    }
+    X509Certificate rootCertificate;
+    try {
+      rootCertificate = parseTrustAnchorCertificate(Files.readAllBytes(rootFile));
+    } catch (Exception ex) {
+      failures.add(
+          "WebAuthn MDS root certificate could not be read or is not a valid X.509 certificate: "
+              + mdsRootPath);
+      return;
+    }
+    Instant notAfter = rootCertificate.getNotAfter().toInstant();
+    if (!notAfter.isAfter(now)) {
+      failures.add(
+          "WebAuthn MDS root certificate is expired (notAfter "
+              + notAfter
+              + "): "
+              + mdsRootPath);
+    } else if (!notAfter.isAfter(now.plus(Duration.ofDays(TRUST_ANCHOR_CERT_EXPIRY_WARN_DAYS)))) {
+      warnings.add(
+          "WebAuthn MDS root certificate expires within "
+              + TRUST_ANCHOR_CERT_EXPIRY_WARN_DAYS
+              + " days (notAfter "
+              + notAfter
+              + "): "
+              + mdsRootPath);
+    }
+    if (urlValid && failures.size() == failuresBefore && warnings.size() == warningsBefore) {
+      okParts.add(
+          "FIDO MDS metadata "
+              + mdsUrl
+              + " configured with MDS root certificate (notAfter "
+              + notAfter
+              + ")");
+    }
+  }
+
+  private static void evaluateMdsCacheMinutes(String raw, List<String> failures) {
+    String trimmed = StringUtils.trimToEmpty(raw);
+    if (trimmed.isEmpty()) {
+      return;
+    }
+    String range =
+        PSWebAuthnTrustAnchorResolver.MIN_MDS_CACHE_MINUTES
+            + " and "
+            + PSWebAuthnTrustAnchorResolver.MAX_MDS_CACHE_MINUTES;
+    try {
+      int minutes = Integer.parseInt(trimmed);
+      if (minutes < PSWebAuthnTrustAnchorResolver.MIN_MDS_CACHE_MINUTES
+          || minutes > PSWebAuthnTrustAnchorResolver.MAX_MDS_CACHE_MINUTES) {
+        failures.add(
+            PSWebAuthnTrustAnchorResolver.PROP_MDS_CACHE_MINUTES
+                + " must be between "
+                + range
+                + ": "
+                + trimmed);
+      }
+    } catch (NumberFormatException ex) {
+      failures.add(
+          PSWebAuthnTrustAnchorResolver.PROP_MDS_CACHE_MINUTES
+              + " must be an integer between "
+              + range
+              + ": "
+              + trimmed);
+    }
+  }
+
+  private static Path toPathOrNull(String rawPath) {
+    try {
+      return Path.of(rawPath);
+    } catch (RuntimeException ex) {
+      return null;
+    }
+  }
+
+  private static CertificateExpiry summarizeCertificateExpiries(
+      List<X509Certificate> certificates, Instant now) {
+    Instant warnBoundary = now.plus(Duration.ofDays(TRUST_ANCHOR_CERT_EXPIRY_WARN_DAYS));
+    int expired = 0;
+    int expiringSoon = 0;
+    Instant earliestExpired = null;
+    Instant earliestExpiringSoon = null;
+    Instant earliestAny = null;
+    for (X509Certificate certificate : certificates) {
+      Instant expiry = certificate.getNotAfter().toInstant();
+      earliestAny = earlierOf(earliestAny, expiry);
+      if (!expiry.isAfter(now)) {
+        expired++;
+        earliestExpired = earlierOf(earliestExpired, expiry);
+      } else if (!expiry.isAfter(warnBoundary)) {
+        expiringSoon++;
+        earliestExpiringSoon = earlierOf(earliestExpiringSoon, expiry);
+      }
+    }
+    return new CertificateExpiry(
+        certificates.size() - expired,
+        expired,
+        expiringSoon,
+        earliestExpired,
+        earliestExpiringSoon,
+        earliestAny);
+  }
+
+  private static X509Certificate parseTrustAnchorCertificate(byte[] raw)
+      throws CertificateException {
+    if (raw == null || raw.length == 0) {
+      throw new CertificateException("Empty certificate");
+    }
+    byte[] der = raw;
+    String text = new String(raw, StandardCharsets.US_ASCII);
+    if (text.contains("BEGIN CERTIFICATE")) {
+      String encoded =
+          text.replace("-----BEGIN CERTIFICATE-----", "")
+              .replace("-----END CERTIFICATE-----", "")
+              .replaceAll("\\s", "");
+      der = Base64.getDecoder().decode(encoded);
+    }
+    CertificateFactory factory = CertificateFactory.getInstance("X.509");
+    return (X509Certificate) factory.generateCertificate(new ByteArrayInputStream(der));
+  }
+
   private PSAuthInfraCheck checkMfaMode(String mfaMode) {
     if (!VALID_MFA_MODES.contains(mfaMode)) {
       return new PSAuthInfraCheck(
@@ -1479,4 +1937,12 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
   private record PasswordPolicyEval(int effectiveMinLength, PSAuthInfraCheck check) {}
 
   private record KeyEval(String fingerprint, PSAuthInfraCheck check) {}
+
+  private record CertificateExpiry(
+      int valid,
+      int expired,
+      int expiringSoon,
+      Instant earliestExpiredAt,
+      Instant earliestExpiringSoonAt,
+      Instant earliestAnyExpiry) {}
 }
