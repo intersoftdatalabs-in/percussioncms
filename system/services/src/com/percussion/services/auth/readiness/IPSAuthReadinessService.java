@@ -66,4 +66,31 @@ public interface IPSAuthReadinessService {
       PSSsoAccountLinkReadinessInput input, Instant now) {
     return List.of();
   }
+
+  /**
+   * Evaluates SSO IdP configuration HA storage health (#9798): database-backed providers with the
+   * legacy JSON import recorded are PASS; the legacy node-local JSON registry, a database store
+   * whose legacy import is not yet recorded, and an unavailable snapshot are WARN (single-node
+   * file mode still works, but multi-node clusters would diverge). The supplied snapshot is
+   * secret-free (storage mode, import flag, and provider count only). The default implementation
+   * returns no checks so existing stubs keep compiling; the production service overrides it and
+   * the sitemanage adaptor appends the check to the readiness report.
+   */
+  default List<PSAuthInfraCheck> evaluateSsoIdpConfigStorageHealth(
+      PSSsoIdpConfigReadinessInput input, Instant now) {
+    return List.of();
+  }
+
+  /**
+   * Evaluates SCIM provisioning state HA storage health (#9798): database-backed SCIM state with
+   * the legacy JSON import recorded are PASS; the legacy node-local JSON registries, a database
+   * store whose legacy import is not yet recorded, and an unavailable snapshot are WARN. The
+   * supplied snapshot is secret-free (storage mode, import flag, and token count only). The
+   * default implementation returns no checks so existing stubs keep compiling; the production
+   * service overrides it and the sitemanage adaptor appends the check to the readiness report.
+   */
+  default List<PSAuthInfraCheck> evaluateScimStorageHealth(
+      PSScimStorageReadinessInput input, Instant now) {
+    return List.of();
+  }
 }

@@ -32,6 +32,9 @@
     <class>com.percussion.services.auth.data.PSSsoSessionRevocation</class>
     <class>com.percussion.services.auth.data.PSSsoAccountLink</class>
     <class>com.percussion.services.auth.data.PSSsoAccountLinkImport</class>
+    <class>com.percussion.services.auth.data.PSSsoIdpConfig</class>
+    <class>com.percussion.services.auth.data.PSSsoIdpConfigImport</class>
+    <class>com.percussion.services.auth.data.PSSsoIdpConfigState</class>
     <class>com.percussion.services.auth.data.PSAccountSecurity</class>
     <class>com.percussion.services.auth.data.PSAuthLoginTx</class>
     <class>com.percussion.services.auth.data.PSMfaTrustedDevice</class>

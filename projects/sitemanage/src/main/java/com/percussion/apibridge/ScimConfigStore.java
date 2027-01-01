@@ -224,6 +224,25 @@ class ScimConfigStore {
         : new ScimConfigStore(ScimConfigStore::defaultRegistryFile);
   }
 
+  /** True when SCIM provisioning state persists in the shared cluster database (#9705/#9798). */
+  boolean isDatabaseBacked() {
+    return dbStore != null;
+  }
+
+  /** True when the one-time legacy JSON import marker is recorded in the database (#9705). */
+  boolean isLegacyImportRecorded() {
+    return dbStore != null && dbStore.isLegacyImportRecorded();
+  }
+
+  /** Secret-free configured bearer-token count for readiness reporting (#9798). */
+  int tokenCountForReadiness() {
+    try {
+      return load().tokens().size();
+    } catch (RuntimeException e) {
+      return -1;
+    }
+  }
+
   /** Directory of the legacy JSON registries below the Rx dir, or {@code null} if unavailable. */
   static Path defaultRegistryDir() {
     Path base = rxDirFromServer();
@@ -259,6 +278,7 @@ class ScimConfigStore {
 
   Config load() {
     if (dbStore != null) {
+      // database-backed registry shared across cluster nodes (#9705)
       try {
         return toConfig(dbStore.loadConfig());
       } catch (RuntimeException e) {

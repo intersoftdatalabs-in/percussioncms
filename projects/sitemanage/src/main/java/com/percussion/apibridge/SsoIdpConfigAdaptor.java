@@ -37,6 +37,8 @@ import com.percussion.rest.sso.SsoProviderType;
 import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
 import com.percussion.services.audit.PSSystemAuditLogger;
 import com.percussion.services.auth.mfa.IPSMfaService;
+import com.percussion.services.auth.sso.IPSSsoIdpConfigStore;
+import com.percussion.services.auth.sso.PSSsoIdpConfigSnapshot;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.security.PSEncryptor;
 import com.percussion.security.PSEncryptionException;
@@ -238,6 +240,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
   private final Supplier<Path> registryFile;
+  private final Supplier<IPSSsoIdpConfigStore> databaseStore;
   private final BooleanSupplier adminChecker;
   private final SecretCipher cipher;
   private final SsoLiveIdpProbe.Fetcher liveFetcher;
@@ -280,7 +283,13 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private static final AtomicBoolean ROTATION_LISTENER_REGISTERED = new AtomicBoolean(false);
 
   public SsoIdpConfigAdaptor() {
-    this(SsoIdpConfigAdaptor::defaultRegistryFile, null, new PsEncryptorCipher());
+    this(
+        SsoIdpConfigAdaptor::defaultRegistryFile,
+        null,
+        new PsEncryptorCipher(),
+        SsoLiveIdpProbe.defaultFetcher(),
+        SsoIdpConfigAdaptor::definedRolesOrNull,
+        SsoIdpConfigStoreResolver::dbStore);
     registerRotationListenerOnce();
     startMetadataRefreshSchedulerOnce();
   }
@@ -389,7 +398,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    */
   void rotateSecrets() {
     synchronized (registryLock) {
-      Map<String, StoredIdp> registry = readRegistryStrict();
+      StrictRegistry snapshot = readRegistryStrict();
+      Map<String, StoredIdp> registry = snapshot.providers();
       Map<String, StoredIdp> rotated = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
       boolean changed = false;
       for (Map.Entry<String, StoredIdp> e : registry.entrySet()) {
@@ -455,7 +465,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
         }
       }
       if (changed) {
-        writeRegistry(rotated);
+        writeRegistry(rotated, snapshot.version());
       }
     }
   }
@@ -491,14 +501,93 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       SecretCipher cipher,
       SsoLiveIdpProbe.Fetcher liveFetcher,
       Supplier<List<String>> allRolesSupplier) {
+    this(registryFile, adminChecker, cipher, liveFetcher, allRolesSupplier, () -> null);
+  }
+
+  /**
+   * Package-visible for tests that exercise the database-backed store (#9798). Production wires
+   * {@link SsoIdpConfigStoreResolver#dbStore}; isolated file-mode tests use the overloads above
+   * which install a {@code null}-returning store supplier.
+   */
+  SsoIdpConfigAdaptor(
+      Supplier<Path> registryFile,
+      BooleanSupplier adminChecker,
+      SecretCipher cipher,
+      SsoLiveIdpProbe.Fetcher liveFetcher,
+      Supplier<List<String>> allRolesSupplier,
+      Supplier<IPSSsoIdpConfigStore> databaseStore) {
     this.registryFile =
         registryFile != null ? registryFile : SsoIdpConfigAdaptor::defaultRegistryFile;
+    this.databaseStore = databaseStore != null ? databaseStore : () -> null;
     this.adminChecker = adminChecker != null ? adminChecker : this::isCurrentUserAdmin;
     this.cipher = cipher != null ? cipher : new PsEncryptorCipher();
     this.liveFetcher = liveFetcher != null ? liveFetcher : SsoLiveIdpProbe.defaultFetcher();
     this.allRolesSupplier =
         allRolesSupplier != null ? allRolesSupplier : SsoIdpConfigAdaptor::definedRolesOrNull;
     this.jwksCache = new SsoOidcJwksCache();
+  }
+
+  /** The shared database store, or {@code null} in legacy file mode. Fail-soft by design. */
+  private IPSSsoIdpConfigStore dbStore() {
+    try {
+      return databaseStore.get();
+    } catch (RuntimeException e) {
+      log.debug(
+          "SSO IdP database store unavailable; using legacy JSON registry: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /** True when provider configurations persist in the shared cluster database (#9798). */
+  boolean isDatabaseBacked() {
+    return dbStore() != null;
+  }
+
+  /**
+   * True when a legacy {@code idp-configs.json} exists on this node but the one-time database
+   * import has not been recorded yet (#9798). A fresh installation with no legacy file needs no
+   * migration, while an unreadable/corrupt legacy file keeps mutations blocked until repaired.
+   */
+  boolean isLegacyMigrationRequired() {
+    return !isLegacyImportRecorded() && legacyRegistryFileExists();
+  }
+
+  /** True when this node's legacy {@code idp-configs.json} file exists on disk (#9798). */
+  private boolean legacyRegistryFileExists() {
+    try {
+      Path file = registryFile.get();
+      return file != null && Files.isRegularFile(file);
+    } catch (RuntimeException e) {
+      return false;
+    }
+  }
+
+  /** True when the one-time legacy JSON import marker is recorded in the database (#9798). */
+  boolean isLegacyImportRecorded() {
+    IPSSsoIdpConfigStore db = dbStore();
+    if (db == null) {
+      return false;
+    }
+    try {
+      return db.isLegacyImportRecorded();
+    } catch (RuntimeException e) {
+      log.debug("SSO IdP legacy import marker unavailable: {}", e.getMessage());
+      return false;
+    }
+  }
+
+  /** Secret-free stored provider count for readiness reporting (#9798). */
+  int providerCountForReadiness() {
+    IPSSsoIdpConfigStore db = dbStore();
+    if (db != null) {
+      try {
+        return db.providerCount();
+      } catch (RuntimeException e) {
+        log.debug("SSO IdP provider count unavailable: {}", e.getMessage());
+        return -1;
+      }
+    }
+    return readRegistry().size();
   }
 
   /** Defined CMS roles for preview canonicalization; {@code null} when the directory is down. */
@@ -627,7 +716,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   private SsoIdpConfig saveConfigLocked(String key, SsoIdpConfig body) {
-    Map<String, StoredIdp> registry = readRegistryStrict();
+    StrictRegistry snapshot = readRegistryStrict();
+    Map<String, StoredIdp> registry = snapshot.providers();
     StoredIdp existing = registry.get(key);
     if (existing != null && existing.type() != body.getType()) {
       throw new IllegalArgumentException(TYPE_CHANGE_FORBIDDEN);
@@ -640,7 +730,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     validateForSave(candidate);
 
     registry.put(key, candidate);
-    writeRegistry(registry);
+    writeRegistry(registry, snapshot.version());
     // Structured audit (#9238): redacted summary only — the supplied secret itself never
     // reaches the audit log; only whether a new secret was supplied is recorded.
     boolean secretChanged =
@@ -1097,7 +1187,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     requireStepUpIfEnrolled();
     String key = normalizeId(id);
     synchronized (registryLock) {
-      Map<String, StoredIdp> registry = readRegistryStrict();
+      StrictRegistry snapshot = readRegistryStrict();
+      Map<String, StoredIdp> registry = snapshot.providers();
       // Remove before writing: an unknown id leaves the registry file untouched (404, fail
       // closed) instead of rewriting it. Inside registryLock so a concurrent save cannot be
       // undone by a stale snapshot (Codex P2, #8978).
@@ -1105,7 +1196,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       if (removed == null) {
         throw new WebApplicationException(PROVIDER_NOT_FOUND, Response.Status.NOT_FOUND);
       }
-      writeRegistry(registry);
+      writeRegistry(registry, snapshot.version());
       auditSso(SsoAuditErrorCodes.CONFIG_DELETED, key, "type=" + removed.type());
     }
   }
@@ -1155,7 +1246,15 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       requireStepUpIfEnrolled();
     }
     synchronized (registryLock) {
-      Map<String, StoredIdp> registry = dryRun ? readRegistry() : readRegistryStrict();
+      long expectedVersion = 0L;
+      Map<String, StoredIdp> registry;
+      if (dryRun) {
+        registry = readRegistry();
+      } else {
+        StrictRegistry snapshot = readRegistryStrict();
+        registry = snapshot.providers();
+        expectedVersion = snapshot.version();
+      }
       List<SsoIdpConfigImportRow> rows = new ArrayList<>();
       Map<String, StoredIdp> candidates = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
       Map<String, Boolean> candidateExisted = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -1240,7 +1339,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       }
       if (!candidates.isEmpty()) {
         registry.putAll(candidates);
-        writeRegistry(registry);
+        writeRegistry(registry, expectedVersion);
       }
       for (SsoIdpConfigImportRow row : rows) {
         boolean isCreate = SsoIdpConfigImportRow.ACTION_CREATE.equals(row.getAction());
@@ -2309,7 +2408,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   private SsoOidcDiscoveryRefreshResult applyOidcDiscovery(
       DiscoveryTarget target, OidcDiscoveryResolved discovered) {
     String key = target.key();
-    Map<String, StoredIdp> registry = readRegistryStrict();
+    StrictRegistry snapshot = readRegistryStrict();
+    Map<String, StoredIdp> registry = snapshot.providers();
     StoredIdp latest = registry.get(key);
     if (latest == null) {
       return null;
@@ -2362,7 +2462,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
               auth.newAuth(),
               auth.explicitAuth());
       registry.put(key, updated);
-      writeRegistry(registry);
+      writeRegistry(registry, snapshot.version());
       auditSso(
           SsoAuditErrorCodes.CONFIG_UPDATED,
           key,
@@ -2738,7 +2838,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     boolean record = true;
     try {
       synchronized (registryLock) {
-        Map<String, StoredIdp> registry = readRegistryStrict();
+        StrictRegistry snapshot = readRegistryStrict();
+        Map<String, StoredIdp> registry = snapshot.providers();
         StoredIdp existing = registry.get(key);
         if (existing != null && existing.type() == SsoProviderType.SAML) {
           if ((requireStoredUrlUnchanged
@@ -2757,7 +2858,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
                     existing.metadataRefreshIntervalHours(),
                     existing.metadataLastRefreshedAt(),
                     error));
-            writeRegistry(registry);
+            writeRegistry(registry, snapshot.version());
           }
         }
       }
@@ -2897,7 +2998,8 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    */
   private ApplyResult applyParsedMetadata(
       String key, SamlIdpMetadataParser.ParsedMetadata parsed, MetadataRefreshOutcome outcome) {
-    Map<String, StoredIdp> registry = readRegistryStrict();
+    StrictRegistry snapshot = readRegistryStrict();
+    Map<String, StoredIdp> registry = snapshot.providers();
     StoredIdp existing = registry.get(key);
     if (existing == null) {
       throw new WebApplicationException(PROVIDER_NOT_FOUND, Response.Status.NOT_FOUND);
@@ -2979,7 +3081,7 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
             existing.allowIdpInitiated(),
             existing.displayOrder());
     registry.put(key, candidate);
-    writeRegistry(registry);
+    writeRegistry(registry, snapshot.version());
     if (outcome == null) {
       // Structured audit (#9238): certificate count only — never certificate material itself.
       auditSso(
@@ -3946,6 +4048,15 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
 
   /** Registry read. Corrupt or unreadable files read as empty (logged, fail closed). */
   Map<String, StoredIdp> readRegistry() {
+    IPSSsoIdpConfigStore db = dbStore();
+    if (db != null) {
+      try {
+        return parseProviderRows(db.loadSnapshot().providers());
+      } catch (RuntimeException e) {
+        log.error("SSO IdP registry unreadable, treating as empty", e);
+        return new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      }
+    }
     Path file = registryFileOrWarn();
     if (file == null || !Files.isRegularFile(file)) {
       return new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -3964,7 +4075,27 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
    * destroy every previously configured provider and secret (Codex round-4 P2, #8978). An absent
    * file is still an empty registry.
    */
-  Map<String, StoredIdp> readRegistryStrict() {
+  /** Strict registry snapshot plus the database version it was read at (#9798). */
+  private record StrictRegistry(Map<String, StoredIdp> providers, long version) {}
+
+  StrictRegistry readRegistryStrict() {
+    IPSSsoIdpConfigStore db = dbStore();
+    if (db != null) {
+      try {
+        if (!db.isLegacyImportRecorded() && legacyRegistryFileExists()) {
+          throw new IllegalStateException(
+              "Legacy SSO IdP configuration registry has not been imported");
+        }
+        PSSsoIdpConfigSnapshot snapshot = db.loadSnapshot();
+        return new StrictRegistry(
+            parseProviderRowsStrict(snapshot.providers()), snapshot.version());
+      } catch (RuntimeException e) {
+        log.error("SSO IdP registry unreadable; refusing mutation", e);
+        throw new WebApplicationException(
+            "SSO identity provider registry is unreadable; refusing to overwrite it",
+            Response.Status.INTERNAL_SERVER_ERROR);
+      }
+    }
     Path file = registryFile.get();
     if (file == null) {
       throw new WebApplicationException(
@@ -3972,16 +4103,89 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
           Response.Status.INTERNAL_SERVER_ERROR);
     }
     if (!Files.isRegularFile(file)) {
-      return new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      return new StrictRegistry(new TreeMap<>(String.CASE_INSENSITIVE_ORDER), 0L);
     }
     try {
-      return parseRegistryTextStrict(Files.readString(file, StandardCharsets.UTF_8));
+      return new StrictRegistry(
+          parseRegistryTextStrict(Files.readString(file, StandardCharsets.UTF_8)), 0L);
     } catch (IOException | RuntimeException e) {
       log.error("SSO IdP registry unreadable; refusing mutation", e);
       throw new WebApplicationException(
           "SSO identity provider registry is unreadable; refusing to overwrite it",
           Response.Status.INTERNAL_SERVER_ERROR);
     }
+  }
+
+  /**
+   * Parse database provider rows (provider id → serialized provider node). Malformed rows are
+   * skipped (logged) for the read-only seam.
+   */
+  static Map<String, StoredIdp> parseProviderRows(Map<String, String> rows) {
+    Map<String, StoredIdp> out = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    if (rows == null) {
+      return out;
+    }
+    for (Map.Entry<String, String> row : rows.entrySet()) {
+      try {
+        JsonNode node = MAPPER.readTree(row.getValue());
+        parseStoredEntry(row.getKey(), node).ifPresent(e -> out.put(e.getKey(), e.getValue()));
+      } catch (RuntimeException e) {
+        log.warn("Skipping unreadable SSO provider entry in database: {}", row.getKey(), e);
+      }
+    }
+    return out;
+  }
+
+  /** Strict database row parse for mutations: any unreadable/unsafe row refuses the write. */
+  static Map<String, StoredIdp> parseProviderRowsStrict(Map<String, String> rows) {
+    Map<String, StoredIdp> out = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    if (rows == null) {
+      return out;
+    }
+    for (Map.Entry<String, String> row : rows.entrySet()) {
+      JsonNode node = MAPPER.readTree(row.getValue());
+      Optional<Map.Entry<String, StoredIdp>> parsed = parseStoredEntry(row.getKey(), node);
+      if (parsed.isEmpty()) {
+        throw new IllegalStateException("SSO IdP database row is unusable: " + row.getKey());
+      }
+      out.put(parsed.get().getKey(), parsed.get().getValue());
+    }
+    return out;
+  }
+
+  /**
+   * Parse the legacy {@code rxconfig/SsoIdp/idp-configs.json} document into canonical provider
+   * JSON rows for the one-time database import (#9798). Malformed or unsafe entries are skipped
+   * (logged), mirroring the file registry's tolerance.
+   */
+  static Map<String, String> parseLegacyProviderJsonRows(String text) {
+    Map<String, String> out = new java.util.LinkedHashMap<>();
+    if (text == null || text.isBlank()) {
+      return out;
+    }
+    JsonNode providers = MAPPER.readTree(text).get("providers");
+    if (providers == null || !providers.isObject()) {
+      throw new IllegalStateException("SSO IdP registry has no providers object");
+    }
+    providers.properties().forEach(
+        entry -> {
+          String candidate = entry.getKey() == null ? "" : entry.getKey().trim();
+          if (!SAFE_ID.matcher(candidate).matches()) {
+            log.warn("Skipping unsafe SSO provider id in legacy registry: {}", entry.getKey());
+            return;
+          }
+          parseStoredEntry(candidate, entry.getValue())
+              .ifPresent(
+                  parsed -> {
+                    try {
+                      out.put(parsed.getKey(), providerNodeJson(parsed.getValue()));
+                    } catch (RuntimeException e) {
+                      throw new IllegalStateException(
+                          "Unable to serialize legacy SSO identity provider", e);
+                    }
+                  });
+        });
+    return out;
   }
 
   static Map<String, StoredIdp> parseRegistryTextStrict(String text) {
@@ -4179,8 +4383,16 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     return out;
   }
 
-  /** Atomic registry write (temp file + move). Parent dirs are created on first write. */
-  void writeRegistry(Map<String, StoredIdp> registry) {
+  /**
+   * Registry write: database-backed when the shared store is available (#9798), otherwise the
+   * atomic JSON file (temp file + move). Parent dirs are created on first file write.
+   */
+  void writeRegistry(Map<String, StoredIdp> registry, long expectedVersion) {
+    IPSSsoIdpConfigStore db = dbStore();
+    if (db != null) {
+      writeRegistryToDatabase(db, registry, expectedVersion);
+      return;
+    }
     Path file = registryFile.get();
     if (file == null) {
       throw new IllegalStateException("SSO IdP registry location unavailable");
@@ -4202,12 +4414,51 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   }
 
   /**
+   * Persist the full provider map as per-provider database rows (#9798): only added/changed
+   * providers are written and rows absent from {@code registry} are deleted. Diffing means a
+   * concurrent edit of a different provider on another node is never clobbered by this node's
+   * snapshot.
+   */
+  private static void writeRegistryToDatabase(
+      IPSSsoIdpConfigStore db, Map<String, StoredIdp> registry, long expectedVersion) {
+    Map<String, String> next = new java.util.LinkedHashMap<>();
+    for (Map.Entry<String, StoredIdp> e : registry.entrySet()) {
+      next.put(e.getKey(), providerNodeJson(e.getValue()));
+    }
+    boolean replaced;
+    try {
+      replaced = db.replaceProvidersIfVersion(expectedVersion, next);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException("Unable to persist SSO identity providers", e);
+    }
+    if (!replaced) {
+      throw new WebApplicationException(
+          "SSO identity provider registry was modified concurrently; reload and retry",
+          Response.Status.CONFLICT);
+    }
+  }
+
+  /** Serialize one provider node alone (the database row payload) (#9798). */
+  static String providerNodeJson(StoredIdp s) {
+    ObjectNode node = MAPPER.createObjectNode();
+    putStoredIdpFields(node, s);
+    try {
+      return MAPPER.writeValueAsString(node);
+    } catch (RuntimeException e) {
+      throw new IllegalStateException("Unable to serialize SSO identity provider", e);
+    }
+  }
+
+  /**
    * Serialize one stored provider into the registry document (#9167; formerly inline in {@link
    * #writeRegistry}, cognitive 22). Field insertion order is the on-disk contract and is
    * unchanged; conditional fields keep their former presence rules.
    */
   private static void putStoredIdp(ObjectNode providers, String key, StoredIdp s) {
-    ObjectNode node = providers.putObject(key);
+    putStoredIdpFields(providers.putObject(key), s);
+  }
+
+  private static void putStoredIdpFields(ObjectNode node, StoredIdp s) {
     putText(node, "displayName", s.displayName());
     node.put("type", s.type().name());
     node.put("enabled", s.enabled());

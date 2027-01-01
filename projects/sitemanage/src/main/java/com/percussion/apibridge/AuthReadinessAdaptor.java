@@ -59,7 +59,9 @@ import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
+import com.percussion.services.auth.readiness.PSScimStorageReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoAccountLinkReadinessInput;
+import com.percussion.services.auth.readiness.PSSsoIdpConfigReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.recovery.PSAdminRecoveryIssueResult;
@@ -134,11 +136,27 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
    */
   private Supplier<List<SsoIdpConfig>> ssoProvidersSupplier = List::of;
 
+  /**
+   * Secret-free SSO IdP configuration storage snapshot (#9798). Defaults to unavailable until
+   * Spring injects {@link #setSsoIdpConfigAdaptor(SsoIdpConfigAdaptor)} or a test installs a
+   * snapshot supplier.
+   */
+  private Supplier<PSSsoIdpConfigReadinessInput> ssoIdpConfigStorageSupplier = () -> null;
+
   @Autowired(required = false)
   public void setSsoIdpConfigAdaptor(SsoIdpConfigAdaptor ssoIdpConfigAdaptor) {
     if (ssoIdpConfigAdaptor != null) {
       this.ssoProvidersSupplier = ssoIdpConfigAdaptor::listEnabledProvidersForLogin;
+      this.ssoIdpConfigStorageSupplier =
+          () -> toSsoIdpConfigReadinessInput(ssoIdpConfigAdaptor);
     }
+  }
+
+  /** Package-visible seam for isolated unit tests (#9798). */
+  void setSsoIdpConfigStorageSupplier(
+      Supplier<PSSsoIdpConfigReadinessInput> ssoIdpConfigStorageSupplier) {
+    this.ssoIdpConfigStorageSupplier =
+        ssoIdpConfigStorageSupplier != null ? ssoIdpConfigStorageSupplier : () -> null;
   }
 
   /**
@@ -171,6 +189,17 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
   void setScimConfigSupplier(Supplier<ScimConfigStore.Config> supplier) {
     this.scimConfigSupplier =
         supplier != null ? supplier : () -> ScimConfigStore.production().load();
+  }
+
+  /**
+   * SCIM provisioning state storage snapshot for HA storage health checks (#9798). Defaults to
+   * the production store (database-backed when its bean is available); tests install a supplier.
+   */
+  private Supplier<ScimConfigStore> scimStoreSupplier = ScimConfigStore::production;
+
+  /** Package-visible seam for isolated unit tests (#9798). */
+  void setScimStoreSupplier(Supplier<ScimConfigStore> supplier) {
+    this.scimStoreSupplier = supplier != null ? supplier : ScimConfigStore::production;
   }
 
   @Autowired
@@ -307,6 +336,8 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     snapshotChecks.addAll(evaluateSsoChecksSafely());
     snapshotChecks.addAll(evaluateScimChecksSafely());
     snapshotChecks.addAll(evaluateSsoAccountLinkChecksSafely());
+    snapshotChecks.addAll(evaluateSsoIdpConfigStorageChecksSafely());
+    snapshotChecks.addAll(evaluateScimStorageChecksSafely());
     for (PSAuthInfraCheck extraCheck : snapshotChecks) {
       if (extraCheck.getStatus() == PSAuthCheckStatus.FAIL) {
         anyInfraFail = true;
@@ -1326,6 +1357,68 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     }
     return new PSSsoAccountLinkReadinessInput(
         service.isDatabaseBacked(), service.isLegacyImportRecorded(), service.linkCount());
+  }
+
+  private List<PSAuthInfraCheck> evaluateSsoIdpConfigStorageChecksSafely() {
+    try {
+      PSSsoIdpConfigReadinessInput snapshot = ssoIdpConfigStorageSupplier.get();
+      List<PSAuthInfraCheck> evaluated =
+          readinessService.evaluateSsoIdpConfigStorageHealth(snapshot, Instant.now());
+      return evaluated != null ? evaluated : List.of();
+    } catch (RuntimeException ex) {
+      log.warn(
+          "SSO IdP configuration storage health evaluation failed during readiness check: {}",
+          ex.getMessage());
+      return List.of();
+    }
+  }
+
+  /**
+   * Projects the IdP adaptor's storage mode onto the secret-free system snapshot (#9798). Only
+   * the storage mode (database vs legacy JSON), the legacy-import marker flag, and the provider
+   * count are read; provider ids, endpoints, certificates, and secrets never cross into the
+   * snapshot. A missing adaptor yields {@code null}, which the evaluator reports as unavailable
+   * (WARN).
+   */
+  static PSSsoIdpConfigReadinessInput toSsoIdpConfigReadinessInput(
+      SsoIdpConfigAdaptor adaptor) {
+    if (adaptor == null) {
+      return null;
+    }
+    return new PSSsoIdpConfigReadinessInput(
+        adaptor.isDatabaseBacked(),
+        adaptor.isLegacyImportRecorded(),
+        adaptor.isLegacyMigrationRequired(),
+        adaptor.providerCountForReadiness());
+  }
+
+  private List<PSAuthInfraCheck> evaluateScimStorageChecksSafely() {
+    try {
+      ScimConfigStore store = scimStoreSupplier.get();
+      PSScimStorageReadinessInput snapshot = toScimStorageReadinessInput(store);
+      List<PSAuthInfraCheck> evaluated =
+          readinessService.evaluateScimStorageHealth(snapshot, Instant.now());
+      return evaluated != null ? evaluated : List.of();
+    } catch (RuntimeException ex) {
+      log.warn(
+          "SCIM storage health evaluation failed during readiness check: {}", ex.getMessage());
+      return List.of();
+    }
+  }
+
+  /**
+   * Projects the SCIM store's storage mode onto the secret-free system snapshot (#9798). Only the
+   * storage mode (database vs legacy JSON), the legacy-import marker flag, and the configured
+   * bearer-token count are read; token values, hashes, names, scopes, deactivated users, and
+   * resource metadata never cross into the snapshot. A missing store yields {@code null}, which
+   * the evaluator reports as unavailable (WARN).
+   */
+  static PSScimStorageReadinessInput toScimStorageReadinessInput(ScimConfigStore store) {
+    if (store == null) {
+      return null;
+    }
+    return new PSScimStorageReadinessInput(
+        store.isDatabaseBacked(), store.isLegacyImportRecorded(), store.tokenCountForReadiness());
   }
 
   private List<PSAuthInfraCheck> evaluateScimChecksSafely() {
