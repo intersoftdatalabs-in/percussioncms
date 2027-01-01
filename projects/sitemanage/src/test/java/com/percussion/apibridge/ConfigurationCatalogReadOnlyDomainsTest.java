@@ -164,8 +164,14 @@ class ConfigurationCatalogReadOnlyDomainsTest {
 
     assertEquals(
         "ERROR", adaptor.findEntryByKey("log4j2.logger.org.hibernate.level").getCurrentValue());
-    // A logger without an explicit level inherits — nothing is discovered for it.
-    assertNull(adaptor.findEntryByKey("log4j2.logger.com.example.inherited.level"));
+    // A CMS logger without an explicit level inherits, but its writable definition is retained
+    // with a null current value — so it (and any reset logger) stays settable/rollback-able
+    // instead of vanishing from discovery. Read-only DTS/Tomcat loggers keep the old skip.
+    ConfigurationCatalogEntry inherited =
+        adaptor.findEntryByKey("log4j2.logger.com.example.inherited.level");
+    assertNotNull(inherited);
+    assertFalse(inherited.getReadOnly());
+    assertNull(inherited.getCurrentValue());
 
     ConfigurationCatalogEntry fileName =
         adaptor.findEntryByKey("log4j2.appender.FILE.fileName");

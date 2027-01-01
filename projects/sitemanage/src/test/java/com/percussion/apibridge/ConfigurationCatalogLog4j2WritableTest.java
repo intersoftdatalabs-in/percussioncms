@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -58,6 +59,7 @@ class ConfigurationCatalogLog4j2WritableTest {
   private static final Instant BOOT = Instant.parse("2026-01-01T09:00:00Z");
   private static final String KEY = "log4j2.logger.com.percussion.level";
   private static final String ROOT_KEY = "log4j2.logger.root.level";
+  private static final String INHERITED_KEY = "log4j2.logger.com.example.inherited.level";
 
   private static final String LOG4J2 =
       """
@@ -106,6 +108,11 @@ class ConfigurationCatalogLog4j2WritableTest {
   }
 
   private ConfigurationCatalogAdaptor adaptor(boolean admin) {
+    return adaptor(admin, () -> ReadOnlyConfigDomains.discover(log4j2Path, null, null));
+  }
+
+  private ConfigurationCatalogAdaptor adaptor(
+      boolean admin, Supplier<ReadOnlyConfigDomains.Discovery> discoverySupplier) {
     return new ConfigurationCatalogAdaptor(
         () -> true,
         () -> admin,
@@ -123,7 +130,7 @@ class ConfigurationCatalogLog4j2WritableTest {
         audits::add,
         () -> "adminUser",
         Clock.fixed(BOOT, ZoneOffset.UTC),
-        () -> ReadOnlyConfigDomains.discover(log4j2Path, null, null),
+        discoverySupplier,
         () -> sidecarPath,
         () -> BOOT,
         () -> "boot-1",
@@ -162,9 +169,13 @@ class ConfigurationCatalogLog4j2WritableTest {
     assertFalse(root.getReadOnly());
     assertEquals("INFO", root.getCurrentValue());
 
-    // Inherited loggers (no explicit level) still produce no entry, and appender paths in the
-    // same file stay read-only.
-    assertNull(adaptor.findEntryByKey("log4j2.logger.com.example.inherited.level"));
+    // Inherited loggers (no explicit level) retain a writable definition with a null current
+    // value, so they can be given a level — and a reset logger can be rolled back / re-set —
+    // without hand-editing the file. Appender paths in the same file stay read-only.
+    ConfigurationCatalogEntry inherited = adaptor.findEntryByKey(INHERITED_KEY);
+    assertNotNull(inherited);
+    assertFalse(inherited.getReadOnly());
+    assertNull(inherited.getCurrentValue());
     assertTrue(adaptor.findEntryByKey("log4j2.appender.FILE.fileName").getReadOnly());
   }
 
@@ -291,6 +302,35 @@ class ConfigurationCatalogLog4j2WritableTest {
   }
 
   @Test
+  void staleDiscoverySnapshotTokenIs409ForLoggerLevel() throws Exception {
+    // Deterministic interleaving of the pre-lock race: the second admin's discovery snapshot
+    // was taken at INFO (before the first admin's write landed), and both hold the INFO token.
+    // The locked body must re-read the level from disk — trusting the stale snapshot would let
+    // the second write silently overwrite DEBUG with no 409 and a wrong audit old-value.
+    ConfigurationCatalogAdaptor adaptor = adaptor(true);
+    String staleToken = adaptor.findEntryByKey(KEY).getConcurrencyToken();
+    assertNotNull(staleToken);
+    ReadOnlyConfigDomains.Discovery staleDiscovery =
+        ReadOnlyConfigDomains.discover(log4j2Path, null, null);
+
+    adaptor.updateValue(KEY, "DEBUG", staleToken);
+    int auditsBefore = audits.size();
+
+    ConfigurationCatalogAdaptor staleSnapshotAdaptor = adaptor(true, () -> staleDiscovery);
+    assertEquals(
+        "INFO",
+        staleSnapshotAdaptor.findEntryByKey(KEY).getCurrentValue(),
+        "setup: the stale snapshot still reports the pre-write level");
+    WebApplicationException conflict =
+        assertThrows(
+            WebApplicationException.class,
+            () -> staleSnapshotAdaptor.updateValue(KEY, "WARN", staleToken));
+    assertEquals(409, conflict.getResponse().getStatus());
+    assertEquals("DEBUG", discoveredLevel(KEY), "a stale-token write must not overwrite");
+    assertEquals(auditsBefore, audits.size(), "a 409 must not audit a phantom change");
+  }
+
+  @Test
   void rollbackAndHistoryRestorePreviousLevel() throws Exception {
     ConfigurationCatalogAdaptor adaptor = adaptor(true);
     adaptor.updateValue(KEY, "DEBUG");
@@ -310,19 +350,61 @@ class ConfigurationCatalogLog4j2WritableTest {
   }
 
   @Test
-  void resetToDefaultRemovesExplicitLevel() throws Exception {
+  void resetRetainsDefinitionSoRollbackAndReSetStillWork() throws Exception {
     ConfigurationCatalogAdaptor adaptor = adaptor(true);
     adaptor.updateValue(KEY, "DEBUG");
 
     adaptor.resetToDefault(KEY);
 
-    assertNull(
-        discoveredLevel(KEY), "after reset the logger inherits again (no explicit level entry)");
+    // The explicit level is gone from the file (the logger inherits again) …
+    assertNull(discoveredLevel(KEY), "after reset the logger has no explicit level");
     String after = Files.readString(log4j2Path, StandardCharsets.UTF_8);
     assertTrue(after.contains("com.percussion"), "the logger element itself stays in place");
     assertEquals("INFO", discoveredLevel(ROOT_KEY), "sibling levels are untouched by the reset");
     assertTrue(
         audits.stream().anyMatch(a -> ConfigurationCatalogAdaptor.ACTION_RESET.equals(a.action())));
+    // … but the writable definition is retained (unset), pending-restart included, so the
+    // reset is not a one-way door: history and rollback stay reachable (never a 404).
+    ConfigurationCatalogEntry retained = adaptor.findEntryByKey(KEY);
+    assertNotNull(retained, "a reset logger level must remain discoverable");
+    assertFalse(retained.getReadOnly());
+    assertNull(retained.getCurrentValue());
+    assertTrue(retained.getPendingRestart(), "pending-restart survives the reset");
+
+    var history = adaptor.history(KEY);
+    assertNotNull(history);
+    assertTrue(
+        history.stream()
+            .anyMatch(
+                h ->
+                    "DEBUG".equals(h.getBackupValue())
+                        && h.getCurrentValue() == null
+                        && h.getChanged()),
+        "history after reset must show the pre-reset level vs the unset current value: " + history);
+
+    ConfigurationCatalogEntry restored = adaptor.rollback(KEY);
+    assertEquals("DEBUG", restored.getCurrentValue(), "rollback must undo the reset");
+    assertEquals("DEBUG", discoveredLevel(KEY));
+    assertTrue(
+        audits.stream()
+            .anyMatch(a -> ConfigurationCatalogAdaptor.ACTION_ROLLBACK.equals(a.action())));
+
+    // Reset again, then re-set through the catalog — no hand-editing the file in between.
+    adaptor.resetToDefault(KEY);
+    assertNotNull(adaptor.findEntryByKey(KEY), "the definition is retained after a second reset");
+    adaptor.updateValue(KEY, "WARN");
+    assertEquals("WARN", discoveredLevel(KEY));
+  }
+
+  @Test
+  void inheritedLoggerCanBeGivenAnExplicitLevelThroughCatalog() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(true);
+    assertNull(adaptor.findEntryByKey(INHERITED_KEY).getCurrentValue());
+
+    adaptor.updateValue(INHERITED_KEY, "DEBUG");
+
+    assertEquals("DEBUG", discoveredLevel(INHERITED_KEY));
+    assertEquals("INFO", discoveredLevel(KEY), "sibling loggers keep their own levels");
   }
 
   @Test

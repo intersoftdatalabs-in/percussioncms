@@ -615,7 +615,10 @@ final class ReadOnlyConfigDomains {
     final Map<String, String> rawValues = new LinkedHashMap<>();
 
     void add(ConfigurationCatalog.Definition definition, String rawValue) {
-      if (definitionsByKey.putIfAbsent(definition.key(), definition) == null) {
+      if (definitionsByKey.putIfAbsent(definition.key(), definition) == null && rawValue != null) {
+        // A retained definition may legitimately have no raw value yet (a CMS logger with no
+        // explicit level, #9836): absent-from-the-map reads back as null (= unset) exactly like
+        // every other unset key, and {@link Map#copyOf} in {@link #toDiscovery} rejects nulls.
         rawValues.put(definition.key(), rawValue);
       }
     }
@@ -856,16 +859,20 @@ final class ReadOnlyConfigDomains {
         if (!(loggers.item(i) instanceof Element logger)) {
           continue;
         }
-        String level = StringUtils.trimToNull(logger.getAttribute("level"));
-        if (level == null) {
-          continue; // No explicit level: the logger inherits; nothing to discover.
-        }
         String name = StringUtils.trimToNull(logger.getAttribute("name"));
         boolean root = tag.equals("Root") || tag.equals("AsyncRoot");
         String keyName = name != null ? name : (root ? "root" : null);
         if (keyName == null) {
           continue;
         }
+        String level = StringUtils.trimToNull(logger.getAttribute("level"));
+        if (level == null && !writableLoggerLevels) {
+          continue; // Read-only domains: no explicit level — the logger inherits; nothing to show.
+        }
+        // Writable CMS loggers (#9836): retain the definition even with no explicit level, so a
+        // reset-to-default (which removes the attribute) or a never-set inherited logger stays
+        // discoverable — history/rollback/re-set remain reachable instead of a 404 after reset.
+        // The raw value is then null (unset/inherited); read-only/DTS loggers keep the skip above.
         // Preserve the logger name verbatim so distinct names never collide on a lossy
         // sanitization (a/b vs a-b) and existing CMS log4j2 keys keep their identity.
         String key = keyPrefix + "logger." + keyName + ".level";
@@ -893,18 +900,30 @@ final class ReadOnlyConfigDomains {
       // 400 validation), restart-required like the read-only row it replaces. The raw
       // value is canonicalized to upper case so the shipped mixed-case spellings match
       // the enum vocabulary; a null shipped default means reset-to-default removes the
-      // explicit level (the logger then inherits).
-      acc.add(
-          writableDef(
-              key,
-              display,
-              "Level configured for logger '"
+      // explicit level (the logger then inherits) — and a null live level (reset, or never
+      // set) still adds this writable definition with a null raw value, so the logger
+      // stays editable/rollback-able instead of vanishing from the catalog.
+      String description =
+          level == null
+              ? "No explicit level is set for logger '"
+                  + keyName
+                  + "' in "
+                  + sourceFile
+                  + " (it inherits). Setting one backs up "
+                  + sourceFile
+                  + ", rewrites only this logger's level, and requires a restart to apply."
+              : "Level configured for logger '"
                   + keyName
                   + "' in "
                   + sourceFile
                   + ". Changing it backs up "
                   + sourceFile
-                  + ", rewrites only this logger's level, and requires a restart to apply.",
+                  + ", rewrites only this logger's level, and requires a restart to apply.";
+      acc.add(
+          writableDef(
+              key,
+              display,
+              description,
               CATEGORY_LOGGING,
               sourceFile,
               "string",
@@ -10136,7 +10155,8 @@ final class ReadOnlyConfigDomains {
   /**
    * Writable twin of {@link #readOnlyDef} (#9836): same shape, {@code readOnly=false}. Used only
    * for the promoted CMS {@code log4j2.xml} logger levels; the shipped default stays null (a
-   * reset removes the explicit level — see {@code addLoggerLevelEntries}).
+   * reset removes the explicit level, but discovery retains this definition with a null raw
+   * value — see {@code addLoggerLevelEntries}).
    */
   private static ConfigurationCatalog.Definition writableDef(
       String key,

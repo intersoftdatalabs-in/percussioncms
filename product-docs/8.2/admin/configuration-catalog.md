@@ -609,7 +609,10 @@ The catalog also discovers entries from two files:
   (`log4j2.logger.<name>.level`, plus `log4j2.logger.root.level`) and per
   appender file path / rolled-file pattern (`log4j2.appender.<name>.fileName` /
   `.filePattern`), discovered from the deployed Jetty perc-logging `log4j2.xml`.
-  Loggers without an explicit level (they inherit) produce no entry.
+  In the CMS file every named/root logger element produces a writable level entry —
+  including loggers without an explicit level (they inherit), whose current value is
+  blank/unset until a level is set. (Level-less loggers in the read-only DTS/Tomcat
+  files still produce no entry.)
   - **Logger levels are writable typed enum entries (#9836).** Admin callers edit a
     level from the schema-driven select (`OFF`, `FATAL`, `ERROR`, `WARN`, `INFO`,
     `DEBUG`, `TRACE`, `ALL`; matching is case-insensitive and the value is saved in
@@ -620,7 +623,9 @@ The catalog also discovers entries from two files:
     are preserved), the change is audit-logged, and the key is flagged **Pending
     restart** — restart the server (or reload logging) to apply the new level.
     Rollback, history, reset-to-default (which removes the explicit level so the
-    logger inherits again), and import all work for these keys. Designer callers can
+    logger inherits again — the entry stays in the catalog with a blank current value,
+    so the reset can be rolled back or a new level set without editing the file by
+    hand), and import all work for these keys. Designer callers can
     browse and inspect logger levels but every write control stays disabled
     (`canEdit=false`), and the server rejects their writes with HTTP 403.
   - **Appender paths stay read-only**: shown with a **Read-only** badge, with the

@@ -1516,7 +1516,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       ReadOnlyConfigDomains.Discovery discovery) {
     boolean secret = ConfigurationCatalog.isSecret(definition);
     Map<String, String> xmlValues = configXmlLookup.get();
-    String oldRaw = rawValue(definition, xmlValues, discovery.rawValues());
+    String oldRaw = rawValueLocked(definition, xmlValues, discovery.rawValues());
 
     // Optimistic concurrency (#9794): a supplied expectation that no longer matches the live
     // value (re-read here, under the per-file write lock) is a stale read-then-write — reject
@@ -1992,7 +1992,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       if (candidate.readOnly() || !candidate.sourceFile().equals(requested.sourceFile())) {
         continue;
       }
-      String oldRaw = rawValue(candidate, xmlValues, discovery.rawValues());
+      String oldRaw = rawValueLocked(candidate, xmlValues, discovery.rawValues());
       String restoredRaw = extractValue(candidate, backupBytes);
       if (!Objects.equals(oldRaw, restoredRaw)) {
         changes.add(new RollbackChange(candidate, oldRaw, restoredRaw));
@@ -2101,7 +2101,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       ReadOnlyConfigDomains.Discovery discovery) {
     boolean secret = ConfigurationCatalog.isSecret(definition);
     Map<String, String> xmlValues = configXmlLookup.get();
-    String oldRaw = rawValue(definition, xmlValues, discovery.rawValues());
+    String oldRaw = rawValueLocked(definition, xmlValues, discovery.rawValues());
     // The shipped default is a catalog constant, not user input, so it is persisted verbatim
     // (null = remove the key); the cross-key guards still run so a reset can never produce a
     // rejected pair (e.g. allowedOrigins=* while allowCredentials=true).
@@ -2621,9 +2621,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   /**
    * Rewrite one logger's {@code level} attribute in the parsed {@code log4j2.xml} (#9836). A
-   * {@code null} value (reset-to-default) removes the attribute so the logger inherits again.
-   * Only that attribute changes — appenders, sibling loggers, comments, and every other node are
-   * carried through the DOM untouched (the same secured round-trip {@code config.xml} writes use).
+   * {@code null} value (reset-to-default) removes the attribute so the logger inherits again;
+   * discovery still retains the writable definition for the (now level-less) logger element, so
+   * the reset stays rollback-able and re-settable through the catalog. Only that attribute
+   * changes — appenders, sibling loggers, comments, and every other node are carried through
+   * the DOM untouched (the same secured round-trip {@code config.xml} writes use).
    */
   private static void applyLog4j2Level(
       Document doc, ConfigurationCatalog.Definition definition, String value) throws IOException {
@@ -3158,6 +3160,40 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   }
 
   /**
+   * Raw value as seen <em>inside</em> a per-file write lock (#9836): identical to {@link
+   * #rawValue} for every source except writable CMS {@code log4j2.xml} levels, whose discovery
+   * snapshot was taken before the lock (a concurrent writer may have changed the level in
+   * between — the optimistic-concurrency check and the audit old-value must not trust that
+   * stale snapshot, or two admins with the same token both pass and the second silently
+   * overwrites the first). The level is therefore re-read fresh from the backing file here,
+   * exactly like the config.xml lookup and the live server.properties lookup already re-read
+   * theirs under the lock. When the backing file cannot be resolved/read (broken seam in a
+   * unit context) the discovery value is the fallback — the subsequent persist re-reads the
+   * same file and surfaces any real I/O failure as a 500 instead of writing blind.
+   */
+  private String rawValueLocked(
+      ConfigurationCatalog.Definition definition,
+      Map<String, String> xmlValues,
+      Map<String, String> readOnlyRawValues) {
+    String discovered = rawValue(definition, xmlValues, readOnlyRawValues);
+    if (!isWritableLog4j2Level(definition)) {
+      return discovered;
+    }
+    try {
+      Path target = targetPathFor(definition);
+      if (target != null && Files.isRegularFile(target)) {
+        return extractLog4j2Level(parseXml(target), definition);
+      }
+    } catch (IOException | RuntimeException e) {
+      log.debug(
+          "Unable to re-read log4j2 level for {} under lock; using discovery value: {}",
+          definition.key(),
+          e.getMessage());
+    }
+    return discovered;
+  }
+
+  /**
    * Raw internal value for one definition: discovered values for read-only domains (#9122, from
    * the discovery raw map — secrets masked later in {@code toEntry}), the config.xml lookup for
    * config.xml keys, else the live server.properties lookup.
@@ -3172,7 +3208,8 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (isWritableLog4j2Level(definition)) {
       // Promoted CMS logger levels (#9836) are live-discovered from log4j2.xml, so their raw
       // value comes from the discovery map exactly like the read-only domains above — never
-      // from the server.properties lookup.
+      // from the server.properties lookup. Locked write paths use {@link #rawValueLocked},
+      // which re-reads the level from disk under the lock instead of trusting this snapshot.
       return readOnlyRawValues != null ? readOnlyRawValues.get(definition.key()) : null;
     }
     if (ConfigurationCatalog.SOURCE_CONFIG_XML.equals(definition.sourceFile())) {
