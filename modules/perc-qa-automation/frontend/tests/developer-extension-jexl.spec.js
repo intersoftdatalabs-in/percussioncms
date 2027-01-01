@@ -229,7 +229,7 @@ test.describe("Developer extension JEXL read-only parity (#9806)", () => {
         "JEXL Extension",
       );
       await expect(page.locator('[data-testid="developer-ex-interfaces"]')).toHaveValue(
-        new RegExp(JEXL_INTERFACE.replace(/\./g, "\\.")),
+        new RegExp(JEXL_INTERFACE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
       );
       await page.screenshot({
         path: path.join(
