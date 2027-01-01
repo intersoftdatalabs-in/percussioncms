@@ -31,9 +31,16 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { message } from "../i18n/message";
 import { ASSEMBLY_MSG } from "./messages";
 import {
+  addRichTableColumn,
+  addRichTableRow,
   applyRichLink,
   captureRichSelection,
   clearRichFormatting,
+  deleteRichTable,
+  deleteRichTableColumn,
+  deleteRichTableRow,
+  insertRichHorizontalRule,
+  insertRichTable,
   isSafeRichUrl,
   removeRichLink,
   richInlineState,
@@ -71,8 +78,18 @@ export type ToolbarButtonId =
   | "bold"
   | "italic"
   | "underline"
+  | "strikethrough"
+  | "subscript"
+  | "superscript"
   | "bullet"
   | "numbered"
+  | "hrule"
+  | "tableInsert"
+  | "tableAddRow"
+  | "tableDeleteRow"
+  | "tableAddCol"
+  | "tableDeleteCol"
+  | "tableDelete"
   | "link"
   | "linkBrowse"
   | "imageBrowse"
@@ -81,8 +98,10 @@ export type ToolbarButtonId =
 
 /**
  * Base order: the block-format group leads (mirroring the Content Editor
- * TipTap style selector), browse triggers slot in after the link group
- * when present, and Unlink sits before Clear (#9665).
+ * TipTap style selector), the extended inline toggles (strikethrough,
+ * subscript, superscript) follow Underline, the horizontal rule and the
+ * table group follow the lists, browse triggers slot in after the link
+ * group when present, and Unlink sits before Clear (#9665, #9845).
  */
 const BASE_BUTTON_ORDER: ToolbarButtonId[] = [
   "blockFormat",
@@ -90,8 +109,18 @@ const BASE_BUTTON_ORDER: ToolbarButtonId[] = [
   "bold",
   "italic",
   "underline",
+  "strikethrough",
+  "subscript",
+  "superscript",
   "bullet",
   "numbered",
+  "hrule",
+  "tableInsert",
+  "tableAddRow",
+  "tableDeleteRow",
+  "tableAddCol",
+  "tableDeleteCol",
+  "tableDelete",
   "link",
 ];
 
@@ -100,7 +129,7 @@ interface FormatDescriptor {
   testId: string;
   /** Toggle buttons announce state; action buttons omit the prop. */
   pressed?: boolean;
-  /** Disabled controls leave the roving travel order (Unlink, #9665). */
+  /** Disabled controls leave the roving travel order (Unlink #9665, table edits #9845). */
   disabled?: boolean;
 }
 
@@ -145,6 +174,64 @@ function describeFormatButton(
         label: message(ASSEMBLY_MSG.RICH_UNDERLINE),
         testId: "assembly-rich-underline",
         pressed: state.underline,
+      };
+    case "strikethrough":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_STRIKETHROUGH),
+        testId: "assembly-rich-strikethrough",
+        pressed: state.strikethrough,
+      };
+    case "subscript":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_SUBSCRIPT),
+        testId: "assembly-rich-subscript",
+        pressed: state.subscript,
+      };
+    case "superscript":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_SUPERSCRIPT),
+        testId: "assembly-rich-superscript",
+        pressed: state.superscript,
+      };
+    case "hrule":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_HRULE),
+        testId: "assembly-rich-hrule",
+      };
+    case "tableInsert":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_TABLE_INSERT),
+        testId: "assembly-rich-table-insert",
+      };
+    case "tableAddRow":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_TABLE_ADD_ROW),
+        testId: "assembly-rich-table-add-row",
+        disabled: !state.inTable,
+      };
+    case "tableDeleteRow":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_TABLE_DELETE_ROW),
+        testId: "assembly-rich-table-delete-row",
+        disabled: !state.inTable,
+      };
+    case "tableAddCol":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_TABLE_ADD_COL),
+        testId: "assembly-rich-table-add-col",
+        disabled: !state.inTable,
+      };
+    case "tableDeleteCol":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_TABLE_DELETE_COL),
+        testId: "assembly-rich-table-delete-col",
+        disabled: !state.inTable,
+      };
+    case "tableDelete":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_TABLE_DELETE),
+        testId: "assembly-rich-table-delete",
+        disabled: !state.inTable,
       };
     case "bullet":
       return {
@@ -434,6 +521,18 @@ export function RichTextToolbar({
           toggleRichInline(region, "U");
           applied(region);
           break;
+        case "strikethrough":
+          toggleRichInline(region, "S");
+          applied(region);
+          break;
+        case "subscript":
+          toggleRichInline(region, "SUB");
+          applied(region);
+          break;
+        case "superscript":
+          toggleRichInline(region, "SUP");
+          applied(region);
+          break;
         case "bullet":
           toggleRichList(region, "UL");
           applied(region);
@@ -441,6 +540,41 @@ export function RichTextToolbar({
         case "numbered":
           toggleRichList(region, "OL");
           applied(region);
+          break;
+        case "hrule":
+          if (insertRichHorizontalRule(region)) {
+            applied(region);
+          }
+          break;
+        case "tableInsert":
+          if (insertRichTable(region)) {
+            applied(region);
+          }
+          break;
+        case "tableAddRow":
+          if (addRichTableRow(region)) {
+            applied(region);
+          }
+          break;
+        case "tableDeleteRow":
+          if (deleteRichTableRow(region)) {
+            applied(region);
+          }
+          break;
+        case "tableAddCol":
+          if (addRichTableColumn(region)) {
+            applied(region);
+          }
+          break;
+        case "tableDeleteCol":
+          if (deleteRichTableColumn(region)) {
+            applied(region);
+          }
+          break;
+        case "tableDelete":
+          if (deleteRichTable(region)) {
+            applied(region);
+          }
           break;
         case "link":
           // First activation focuses the address field; a second activation

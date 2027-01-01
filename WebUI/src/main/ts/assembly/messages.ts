@@ -153,6 +153,23 @@ export const ASSEMBLY_MSG = {
   RICH_BLOCK_PARAGRAPH: "perc.ui.assembly@Paragraph",
   RICH_BLOCKQUOTE: "perc.ui.assembly@Blockquote",
   RICH_UNLINK: "perc.ui.assembly@Unlink",
+  /**
+   * Extended formatting & table editing parity (#9845): the strikethrough,
+   * subscript, and superscript toggles, the horizontal-rule insert, and the
+   * table group (insert 3x3, then row/column add/delete and delete-table —
+   * the edit controls stay disabled outside a table). Full 21-locale
+   * segments ship in CmsUi.tmx.
+   */
+  RICH_STRIKETHROUGH: "perc.ui.assembly@Strikethrough",
+  RICH_SUBSCRIPT: "perc.ui.assembly@Subscript",
+  RICH_SUPERSCRIPT: "perc.ui.assembly@Superscript",
+  RICH_HRULE: "perc.ui.assembly@Horizontal rule",
+  RICH_TABLE_INSERT: "perc.ui.assembly@Insert table",
+  RICH_TABLE_ADD_ROW: "perc.ui.assembly@Add row",
+  RICH_TABLE_DELETE_ROW: "perc.ui.assembly@Delete row",
+  RICH_TABLE_ADD_COL: "perc.ui.assembly@Add column",
+  RICH_TABLE_DELETE_COL: "perc.ui.assembly@Delete column",
+  RICH_TABLE_DELETE: "perc.ui.assembly@Delete table",
   COMPARE_TITLE: "perc.ui.assembly@Compare revisions",
   COMPARE_TAB_FIELDS: "perc.ui.assembly@Fields",
   COMPARE_TAB_SLOTS: "perc.ui.assembly@Slots",

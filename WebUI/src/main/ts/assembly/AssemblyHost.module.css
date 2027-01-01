@@ -574,7 +574,13 @@ input.fieldEdit {
   z-index: 3;
   max-width: calc(100% - 24px);
   display: flex;
-  flex-wrap: wrap;
+  /* Single-row strip (#9845): the extended formatting/table controls grew
+   * the toolbar past one row, and a wrapped multi-row overlay both covers
+   * more of the edited region and breaks scroll-into-view clicking on
+   * wrap-boundary buttons (Unlink sat under Clear after page scroll in
+   * Playwright). The strip scrolls horizontally inside its own box. */
+  flex-wrap: nowrap;
+  overflow-x: auto;
   align-items: center;
   gap: 4px 6px;
   padding: 4px 8px;
@@ -588,6 +594,11 @@ input.fieldEdit {
   margin-right: 4px;
   color: #93c5fd;
   font-weight: 600;
+}
+
+/* Strip items keep their natural width; the toolbar scrolls instead. */
+.richToolbar > * {
+  flex-shrink: 0;
 }
 
 .richButton {

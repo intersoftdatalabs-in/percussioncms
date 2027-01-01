@@ -19,7 +19,9 @@
  * Inline rich-text commands for the Active Assembly HTML overlay (spec 996,
  * R15 / #8118). The assembled HTML node stays a plain contenteditable; this
  * module applies small deterministic DOM transforms (bold, italic, underline,
- * bullet/numbered lists, links, clear formatting, block formats) and
+ * strikethrough, subscript, superscript, bullet/numbered lists, links,
+ * clear formatting, block formats, horizontal rules, and plain table
+ * insert/row/column editing — #9845) and
  * sanitizes the resulting markup with the same unsafe-HTML contract as the
  * React Content Editor (script/style removed, inline event handlers removed,
  * {@code javascript:} URLs rejected). Numeric node-type constants are used
@@ -27,7 +29,7 @@
  * realm.
  */
 
-export type RichInlineTag = "STRONG" | "EM" | "U";
+export type RichInlineTag = "STRONG" | "EM" | "U" | "S" | "SUB" | "SUP";
 
 export type RichListTag = "UL" | "OL";
 
@@ -38,6 +40,17 @@ export interface RichInlineState {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  /** Selection/region carries strikethrough (#9845). */
+  strikethrough: boolean;
+  /** Selection/region carries subscript (#9845). */
+  subscript: boolean;
+  /** Selection/region carries superscript (#9845). */
+  superscript: boolean;
+  /**
+   * Selection/caret sits inside a table; gates the table-edit controls
+   * (add/delete row/column, delete table) like Unlink's {@code linked} (#9845).
+   */
+  inTable: boolean;
   bullet: boolean;
   numbered: boolean;
   /** Current block format at the selection/caret (#9665). */
@@ -441,6 +454,9 @@ const INLINE_TAG_ALIASES: Record<RichInlineTag, string[]> = {
   STRONG: ["STRONG", "B"],
   EM: ["EM", "I"],
   U: ["U"],
+  S: ["S", "STRIKE"],
+  SUB: ["SUB"],
+  SUP: ["SUP"],
 };
 
 /** Assign markup to a live element only after an inert-template sanitize
@@ -1518,6 +1534,561 @@ export function removeRichLink(target: HTMLElement): boolean {
   return true;
 }
 
+/**
+ * Inline table editing and horizontal-rule insertion (#9845, parent #8960):
+ * TipTap parity for the plain contenteditable overlay. Every command builds
+ * nodes with DOM APIs only (attribute values escaped by construction, no
+ * HTML-string reparsing) and finishes with {@link sanitizeRichDom}, so the
+ * stored markup carries the same unsafe-HTML contract as every sibling
+ * command. Table edits act on the innermost table owning the caret (nested
+ * tables keep their own rows/cells); with no caret in a table — or in a
+ * merged-cell table, whose child indexes are not logical rows/columns —
+ * they refuse ({@code false}) and leave the markup untouched, mirroring
+ * Unlink. Block inserts split the caret's leaf paragraph/heading instead
+ * of nesting inside it, so a later reparse cannot strand trailing text.
+ */
+
+/** Author-sane clamp for an inserted table dimension. */
+function clampTableDimension(value: number, fallback: number): number {
+  const count = Number.isFinite(value) ? Math.trunc(value) : fallback;
+  return Math.min(10, Math.max(1, count));
+}
+
+/** One empty table cell; header cells carry {@code scope="col"} (the
+ * {@code tiptapTableProperties} convention). The {@code <br>} gives the
+ * empty cell a caret stop and line height in the preview. */
+function buildRichTableCell(doc: Document, tag: "TD" | "TH"): Element {
+  const cell = doc.createElement(tag);
+  if (tag === "TH") {
+    cell.setAttribute("scope", "col");
+  }
+  cell.appendChild(doc.createElement("br"));
+  return cell;
+}
+
+/**
+ * An empty cell mirroring {@code source}: same tag, {@code scope} copied when
+ * the source carries one (a {@code scope="row"} header clone must not become
+ * {@code col}), and no other attributes (colspan/rowspan layout attributes
+ * deliberately do not clone — plain-grid parity only).
+ */
+function cloneRichTableCell(doc: Document, source: Element): Element {
+  const tag = source.tagName === "TH" ? "TH" : "TD";
+  const cell = buildRichTableCell(doc, tag);
+  const scope = source.getAttribute("scope");
+  if (scope != null) {
+    cell.setAttribute("scope", scope);
+  } else if (tag === "TH") {
+    cell.removeAttribute("scope");
+  }
+  return cell;
+}
+
+function buildRichTable(doc: Document, rows: number, cols: number): Element {
+  const table = doc.createElement("table");
+  const body = doc.createElement("tbody");
+  for (let rowIndex = 0; rowIndex < rows; rowIndex += 1) {
+    const row = doc.createElement("tr");
+    for (let colIndex = 0; colIndex < cols; colIndex += 1) {
+      row.appendChild(
+        buildRichTableCell(doc, rowIndex === 0 ? "TH" : "TD"),
+      );
+    }
+    body.appendChild(row);
+  }
+  table.appendChild(body);
+  return table;
+}
+
+/** Nearest table at or above {@code el} (realm-safe ancestor walk). */
+function ancestorTableOf(el: Element | null): Element | null {
+  let current = el;
+  while (current != null) {
+    if (current.tagName === "TABLE") {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return null;
+}
+
+/** Rows owned by {@code table} itself (nested-table rows excluded). */
+function ownTableRows(table: Element): Element[] {
+  return [...table.querySelectorAll("tr")].filter(
+    (row) => ancestorTableOf(row.parentElement) === table,
+  );
+}
+
+/** The caret's cell/row/table context, or null when no caret sits in a table. */
+interface RichTableContext {
+  table: Element;
+  row: Element;
+  cell: Element;
+  colIndex: number;
+}
+
+function caretTableContext(target: HTMLElement): RichTableContext | null {
+  const range = captureRichSelection(target);
+  if (range == null) {
+    return null;
+  }
+  let el = hostElementOf(range.startContainer);
+  let cell: Element | null = null;
+  let row: Element | null = null;
+  let table: Element | null = null;
+  while (el != null && el !== target) {
+    if (cell == null && (el.tagName === "TD" || el.tagName === "TH")) {
+      cell = el;
+    } else if (row == null && el.tagName === "TR") {
+      row = el;
+    } else if (el.tagName === "TABLE") {
+      table = el;
+      break;
+    }
+    el = el.parentElement;
+  }
+  if (table == null || row == null || cell == null) {
+    return null;
+  }
+  const colIndex = [...row.children].indexOf(cell);
+  return { table, row, cell, colIndex: colIndex < 0 ? 0 : colIndex };
+}
+
+/** Collapse the caret to the start of {@code cell} so typing lands in it. */
+function placeCaretInCell(target: HTMLElement, cell: Element | null): void {
+  if (cell == null) {
+    return;
+  }
+  try {
+    const doc = target.ownerDocument;
+    const range = doc.createRange();
+    range.setStart(cell, 0);
+    range.collapse(true);
+    const selection = doc.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  } catch {
+    // The live selection stays wherever the browser left it.
+  }
+}
+
+/** First cell of {@code row} at (clamped) {@code colIndex}, or null. */
+function cellAt(row: Element | null, colIndex: number): Element | null {
+  if (row == null || row.children.length === 0) {
+    return null;
+  }
+  const index = Math.min(Math.max(0, colIndex), row.children.length - 1);
+  return row.children[index];
+}
+
+/**
+ * True when {@code range} cannot host a block insert (Codex round-2 P2,
+ * #9845): anchored on table-structure elements (TABLE/TBODY/TR sections —
+ * {@code deleteContents()} can collapse a cross-cell selection into the
+ * row, and a block node inserted there produces invalid HTML that loses
+ * structure on reparse), or spanning two different cells. Block inserts
+ * refuse through this check BEFORE any contents are deleted.
+ */
+function selectionCannotHostBlockInsert(
+  target: HTMLElement,
+  range: Range,
+): boolean {
+  const cellContext = (node: Node): { cell: Element | null; structure: boolean } => {
+    let el = hostElementOf(node);
+    while (el != null && el !== target) {
+      if (el.tagName === "TD" || el.tagName === "TH") {
+        return { cell: el, structure: false };
+      }
+      if (
+        el.tagName === "TR" ||
+        el.tagName === "TABLE" ||
+        el.tagName === "TBODY" ||
+        el.tagName === "THEAD" ||
+        el.tagName === "TFOOT"
+      ) {
+        return { cell: null, structure: true };
+      }
+      el = el.parentElement;
+    }
+    return { cell: null, structure: false };
+  };
+  const start = cellContext(range.startContainer);
+  const end = cellContext(range.endContainer);
+  if (start.structure || end.structure) {
+    return true;
+  }
+  return start.cell != null && end.cell != null && start.cell !== end.cell;
+}
+
+/** True when the block carries nothing but whitespace/`<br>` filler. */
+function isEmptyRichBlock(el: Element): boolean {
+  if ((el.textContent ?? "").trim().length > 0) {
+    return false;
+  }
+  return [...el.querySelectorAll("*")].every((child) => child.tagName === "BR");
+}
+
+/**
+ * Insert {@code node} at a collapsed caret, splitting the leaf format block
+ * that owns the caret when there is one (Codex P2, #9845): a table/rule
+ * nested inside a `<p>` would be reparented by the next HTML reparse,
+ * stranding the trailing text outside its styled paragraph. The block's
+ * attributes clone onto the trailing half, and halves the split leaves
+ * empty are pruned. Outside a leaf format block (bare text, a list item, a
+ * table cell, a wrapper with block children) the node inserts at the caret
+ * directly — those parents legally contain block-level children. Returns
+ * whether the node landed via the caret (vs. the caller's end fallback).
+ */
+function insertNodeSplittingBlock(
+  target: HTMLElement,
+  doc: Document,
+  range: Range,
+  node: Node,
+): boolean {
+  try {
+    if (selectionCannotHostBlockInsert(target, range)) {
+      return false;
+    }
+    let block: Element | null = null;
+    let el = hostElementOf(range.startContainer);
+    while (el != null && el !== target) {
+      if (FORMAT_BLOCK_TAGS.has(el.tagName)) {
+        block = el;
+        break;
+      }
+      if (BLOCK_TAGS.has(el.tagName)) {
+        // LI/table parts own the caret: block children are legal there.
+        break;
+      }
+      el = el.parentElement;
+    }
+    if (block == null || hasBlockChild(block) || block.parentNode == null) {
+      range.insertNode(node);
+      return true;
+    }
+    const second = block.cloneNode(false) as Element;
+    const after = doc.createRange();
+    after.selectNodeContents(block);
+    after.setStart(range.startContainer, range.startOffset);
+    second.appendChild(after.extractContents());
+    const parent = block.parentNode;
+    parent.insertBefore(second, block.nextSibling);
+    parent.insertBefore(node, second);
+    if (isEmptyRichBlock(block)) {
+      block.remove();
+    }
+    if (isEmptyRichBlock(second)) {
+      second.remove();
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when the region host itself cannot legally contain a block-level
+ * child (Codex round-3 P2, #9845): assembled fields map to arbitrary page
+ * elements, and a `<p>`/heading/inline host would lose an inserted
+ * table/rule (and the trailing text) to the parser's paragraph splitting
+ * on reparse. Flow containers (DIV/BLOCKQUOTE/LI/cells…) still host.
+ */
+function targetCannotHostBlockInsert(target: HTMLElement): boolean {
+  return (
+    INLINE_WRAPPER_TAGS.has(target.tagName) ||
+    target.tagName === "STRIKE" ||
+    target.tagName === "CODE" ||
+    target.tagName === "PRE" ||
+    target.tagName === "P" ||
+    target.tagName === "H1" ||
+    target.tagName === "H2" ||
+    target.tagName === "H3" ||
+    target.tagName === "H4" ||
+    target.tagName === "H5" ||
+    target.tagName === "H6"
+  );
+}
+
+/**
+ * Insert a horizontal rule at the saved/live caret (replacing a
+ * non-collapsed selection), or at the region end when no selection lives in
+ * the region (#9845). The caret lands after the rule. A selection that
+ * cannot host a block insert (cross-cell / table-structure anchored,
+ * Codex round-2 P2), or a phrasing-only region host (round-3 P2), refuses
+ * with the markup untouched.
+ */
+export function insertRichHorizontalRule(target: HTMLElement): boolean {
+  if (targetCannotHostBlockInsert(target)) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const range = captureRichSelection(target);
+  if (range != null && selectionCannotHostBlockInsert(target, range)) {
+    return false;
+  }
+  const hr = doc.createElement("hr");
+  let inserted = false;
+  if (range != null) {
+    try {
+      range.deleteContents();
+      inserted = insertNodeSplittingBlock(target, doc, range, hr);
+    } catch {
+      inserted = false;
+    }
+  }
+  if (!inserted) {
+    target.appendChild(hr);
+  }
+  sanitizeRichDom(target);
+  try {
+    const caret = doc.createRange();
+    caret.setStartAfter(hr);
+    caret.collapse(true);
+    const selection = doc.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(caret);
+  } catch {
+    // The live selection stays wherever the browser left it.
+  }
+  return true;
+}
+
+/**
+ * Insert a plain table ({@code rows} × {@code cols}, first row header cells,
+ * TipTap's 3×3 default — {@code TipTapToolbar} insertTable parity) at the
+ * saved/live caret, replacing a non-collapsed selection, or at the region
+ * end when no selection lives in the region (#9845). The caret lands in the
+ * first body cell so the table-edit controls arm immediately. Dimensions
+ * clamp to 1–10. A selection that cannot host a block insert (cross-cell /
+ * table-structure anchored, Codex round-2 P2), or a phrasing-only region
+ * host (round-3 P2), refuses untouched.
+ */
+export function insertRichTable(
+  target: HTMLElement,
+  rows = 3,
+  cols = 3,
+): boolean {
+  if (targetCannotHostBlockInsert(target)) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const range = captureRichSelection(target);
+  if (range != null && selectionCannotHostBlockInsert(target, range)) {
+    return false;
+  }
+  const table = buildRichTable(
+    doc,
+    clampTableDimension(rows, 3),
+    clampTableDimension(cols, 3),
+  );
+  let inserted = false;
+  if (range != null) {
+    try {
+      range.deleteContents();
+      inserted = insertNodeSplittingBlock(target, doc, range, table);
+    } catch {
+      inserted = false;
+    }
+  }
+  if (!inserted) {
+    target.appendChild(table);
+  }
+  sanitizeRichDom(target);
+  placeCaretInCell(target, table.querySelector("td") ?? table.querySelector("th"));
+  return true;
+}
+
+/**
+ * True when any cell of the caret's table spans: {@code colspan > 1}, or
+ * {@code rowspan > 1} — including {@code rowspan="0"}, which the HTML spec
+ * defines as spanning to the end of its row group (Codex round-2 P2,
+ * #9845). Child indexes then stop representing logical rows/columns, so
+ * index-based row/column edits would silently hit unrelated cells. Such
+ * tables refuse structural edits; insert/delete-table still apply.
+ */
+function tableHasMergedCells(table: Element): boolean {
+  return ownTableRows(table).some((row) =>
+    [...row.children].some((cell) => {
+      const colspan = Number.parseInt(cell.getAttribute("colspan") ?? "", 10);
+      const rowspan = Number.parseInt(cell.getAttribute("rowspan") ?? "", 10);
+      return colspan > 1 || rowspan > 1 || rowspan === 0;
+    }),
+  );
+}
+
+/**
+ * True when the caret's table carries `<colgroup>`/`<col>` definitions of
+ * its own (incl. TipTap-serialized tables): column add/delete would leave
+ * phantom/mis-sized columns behind, so column edits refuse until colgroup
+ * sync is supported (Codex round-3 P2, #9845). Row edits are unaffected.
+ */
+function tableHasColumnDefinitions(table: Element): boolean {
+  return [...table.children].some(
+    (child) => child.tagName === "COLGROUP" || child.tagName === "COL",
+  );
+}
+
+/**
+ * Add a row after the caret's row, mirroring its cell tags (#9845). False
+ * (markup untouched) when no caret sits in a table.
+ */
+export function addRichTableRow(target: HTMLElement): boolean {
+  const context = caretTableContext(target);
+  if (context == null) {
+    return false;
+  }
+  if (tableHasMergedCells(context.table)) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const points = recordSelectionPoints(captureRichSelection(target));
+  const newRow = doc.createElement("tr");
+  for (const cell of [...context.row.children]) {
+    if (cell.tagName === "TD" || cell.tagName === "TH") {
+      newRow.appendChild(cloneRichTableCell(doc, cell));
+    }
+  }
+  if (newRow.children.length === 0) {
+    return false;
+  }
+  context.row.parentNode?.insertBefore(newRow, context.row.nextSibling);
+  sanitizeRichDom(target);
+  restoreSnapshotSelection(target, points);
+  return true;
+}
+
+/**
+ * Delete the caret's row (#9845); deleting the last remaining row deletes
+ * the whole table instead of leaving an empty husk. The caret lands in the
+ * row that takes the deleted row's place (or the new last row). False
+ * (markup untouched) when no caret sits in a table.
+ */
+export function deleteRichTableRow(target: HTMLElement): boolean {
+  const context = caretTableContext(target);
+  if (context == null) {
+    return false;
+  }
+  if (tableHasMergedCells(context.table)) {
+    return false;
+  }
+  const rows = ownTableRows(context.table);
+  if (rows.length <= 1) {
+    context.table.remove();
+    sanitizeRichDom(target);
+    caretAtRegionEnd(target);
+    return true;
+  }
+  const rowIndex = rows.indexOf(context.row);
+  const successor = rows[rowIndex + 1] ?? rows[rowIndex - 1];
+  context.row.remove();
+  sanitizeRichDom(target);
+  placeCaretInCell(target, cellAt(successor, context.colIndex));
+  return true;
+}
+
+/**
+ * Add a column after the caret's column in every row of the caret's table,
+ * each new cell mirroring the tag/scope of the cell it follows (#9845).
+ * Ragged rows shorter than the caret column gain a plain cell at their end.
+ * False (markup untouched) when no caret sits in a table.
+ */
+export function addRichTableColumn(target: HTMLElement): boolean {
+  const context = caretTableContext(target);
+  if (context == null) {
+    return false;
+  }
+  if (tableHasMergedCells(context.table)) {
+    return false;
+  }
+  if (tableHasColumnDefinitions(context.table)) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const points = recordSelectionPoints(captureRichSelection(target));
+  for (const row of ownTableRows(context.table)) {
+    const reference = row.children[context.colIndex] ?? null;
+    const cell =
+      reference != null && (reference.tagName === "TD" || reference.tagName === "TH")
+        ? cloneRichTableCell(doc, reference)
+        : buildRichTableCell(doc, "TD");
+    if (reference != null) {
+      row.insertBefore(cell, reference.nextSibling);
+    } else {
+      row.appendChild(cell);
+    }
+  }
+  sanitizeRichDom(target);
+  restoreSnapshotSelection(target, points);
+  return true;
+}
+
+/**
+ * Delete the caret's column from every row of the caret's table (#9845);
+ * deleting the last remaining column deletes the whole table instead of
+ * leaving cell-less rows. The caret lands in the column that takes the
+ * deleted column's place (clamped). False (markup untouched) when no caret
+ * sits in a table.
+ */
+export function deleteRichTableColumn(target: HTMLElement): boolean {
+  const context = caretTableContext(target);
+  if (context == null) {
+    return false;
+  }
+  if (tableHasMergedCells(context.table)) {
+    return false;
+  }
+  if (tableHasColumnDefinitions(context.table)) {
+    return false;
+  }
+  const rows = ownTableRows(context.table);
+  const widest = Math.max(0, ...rows.map((row) => row.children.length));
+  if (widest <= 1) {
+    context.table.remove();
+    sanitizeRichDom(target);
+    caretAtRegionEnd(target);
+    return true;
+  }
+  for (const row of rows) {
+    row.children[context.colIndex]?.remove();
+  }
+  sanitizeRichDom(target);
+  placeCaretInCell(target, cellAt(context.row, context.colIndex));
+  return true;
+}
+
+/**
+ * Delete the caret's whole table (#9845). False (markup untouched) when no
+ * caret sits in a table.
+ */
+export function deleteRichTable(target: HTMLElement): boolean {
+  const context = caretTableContext(target);
+  if (context == null) {
+    return false;
+  }
+  context.table.remove();
+  sanitizeRichDom(target);
+  caretAtRegionEnd(target);
+  return true;
+}
+
+/**
+ * True when the selection/caret sits in (or spans into) a table; without a
+ * selection, true when the region carries any table — the whole-region
+ * fallback {@link richInlineState} already uses for bold/linked (#9845).
+ */
+function selectionInTable(target: HTMLElement): boolean {
+  if (caretTableContext(target) != null) {
+    return true;
+  }
+  const range = captureRichSelection(target);
+  if (range == null) {
+    return target.querySelector("table") != null;
+  }
+  return [...target.querySelectorAll("table")].some((table) =>
+    rangeIntersectsNode(range, table),
+  );
+}
+
 /** The offered format tag for a block element, or null when not offered. */
 function formatBlockTagOf(el: Element | null): RichBlockTag | null {
   if (el == null || !ALLOWED_BLOCK_FORMATS.has(el.tagName)) {
@@ -1626,6 +2197,10 @@ export function richInlineState(target: HTMLElement): RichInlineState {
     bold: has("strong") || has("b"),
     italic: has("em") || has("i"),
     underline: has("u"),
+    strikethrough: has("s") || has("strike"),
+    subscript: has("sub"),
+    superscript: has("sup"),
+    inTable: selectionInTable(target),
     bullet: has("ul"),
     numbered: has("ol"),
     blockFormat: block.blockFormat,

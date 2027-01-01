@@ -488,7 +488,12 @@ appears for that region:
 | Paragraph / H2 / H3 / H4 | Switches the block at the cursor (or every block the selection spans) between a paragraph and a level-2, level-3, or level-4 heading; bare inline text is wrapped in the chosen block |
 | Blockquote | Toggles a blockquote around the current block; toggling again unwraps it, and the block keeps its paragraph/heading format inside the quote |
 | Bold, Italic, Underline | Toggle inline emphasis on the selection |
+| Strikethrough, Subscript, Superscript | Toggle struck-through, lowered, or raised text on the selection |
 | Bulleted list, Numbered list | Toggle list formatting |
+| Horizontal rule | Inserts a divider line at the cursor (replacing any selected text) |
+| Insert table | Inserts a 3×3 table at the cursor — a header row plus two body rows — and leaves the cursor in the first body cell |
+| Add row, Delete row, Add column, Delete column | Grows or shrinks the table the cursor is in; enabled only while the cursor is inside a table. Deleting the last row or column removes the whole table |
+| Delete table | Removes the table the cursor is in; enabled only while the cursor is inside a table |
 | Link | Applies the typed address; only `http`, `https`, `mailto`, or a site path is accepted — anything else shows **That link address cannot be used** |
 | Browse managed link | Opens the content picker; picking a managed page or asset links the current selection to it (with its dependent-id reference) without leaving the editor |
 | Insert image | Opens the content picker; picking a managed image inserts it at the cursor/selection with its alt text and dependent-id reference |
