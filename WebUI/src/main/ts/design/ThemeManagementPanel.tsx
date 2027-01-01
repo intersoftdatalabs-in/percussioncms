@@ -42,6 +42,12 @@ export interface ThemeManagementPanelProps {
   /** Theme selected on the open template layout (marked as current). */
   selectedTheme?: string;
   disabled?: boolean;
+  /**
+   * Reports whether a theme mutation is in flight or the delete confirmation
+   * dialog is open. Hosts should keep the panel mounted and suspend their own
+   * shortcuts while true (a completion notice must not be lost on unmount).
+   */
+  onBusyChange?: (busy: boolean) => void;
   /** Reports the current theme catalog after every load/refresh. */
   onThemesChanged?: (themes: readonly ThemeSummaryRow[]) => void;
   /** Reports a deleted theme so the host can clear an in-use selection. */
@@ -595,6 +601,7 @@ function CustomStylesSection({
 export function ThemeManagementPanel({
   selectedTheme,
   disabled = false,
+  onBusyChange,
   onThemesChanged,
   onThemeDeleted,
   onClose,
@@ -625,6 +632,21 @@ export function ThemeManagementPanel({
   onThemesChangedRef.current = onThemesChanged;
   const onThemeDeletedRef = useRef(onThemeDeleted);
   onThemeDeletedRef.current = onThemeDeleted;
+  const onBusyChangeRef = useRef(onBusyChange);
+  onBusyChangeRef.current = onBusyChange;
+  // The confirmation dialog counts as busy so the host keeps the panel
+  // mounted and suspends its keyboard shortcuts while the modal owns focus.
+  const mutating = creating || deleting != null || pendingDelete != null;
+
+  useEffect(() => {
+    onBusyChangeRef.current?.(mutating);
+  }, [mutating]);
+
+  useEffect(() => {
+    return () => {
+      onBusyChangeRef.current?.(false);
+    };
+  }, []);
 
   const loadThemes = useCallback(async (): Promise<void> => {
     setThemesLoading(true);
@@ -710,7 +732,15 @@ export function ThemeManagementPanel({
       setCreateError(nameIssueMessage(issue));
       return;
     }
-    if (themesRef.current.some((theme) => theme.name === cleanName)) {
+    // Compare case-insensitively: Windows and default macOS volumes treat
+    // `Brand` and `brand` as the same folder, so an exact-match check would
+    // let the server copy over an existing theme there (#9822 review).
+    const lowerName = cleanName.toLowerCase();
+    if (
+      themesRef.current.some(
+        (theme) => theme.name.toLowerCase() === lowerName,
+      )
+    ) {
       setCreateError(message(DESIGN_MSG.THEME_CREATE_NAME_DUPLICATE));
       return;
     }
@@ -761,8 +791,6 @@ export function ThemeManagementPanel({
       if (mountedRef.current) setDeleting(null);
     }
   }
-
-  const mutating = creating || deleting != null;
 
   return (
     <section

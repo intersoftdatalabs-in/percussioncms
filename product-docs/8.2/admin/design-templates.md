@@ -425,7 +425,9 @@ Choose **Edit layout** to open the editor:
   **Default theme** or from an existing theme; names are validated
   client-side against the same rules the server enforces (non-blank, no `/`
   or `\`, no `.` / `..` segments, no control characters) and duplicates are
-  rejected before any request is sent. **Delete** asks for confirmation in an
+  rejected before any request is sent (names are compared
+  case-insensitively, and the server also refuses to create over an existing
+  theme name instead of merging into its folder). **Delete** asks for confirmation in an
   in-app dialog (never a native browser confirm) and removes the theme
   folder. The panel also lists the custom rich-text styles returned by the
   theme service (label and CSS class) read-only. Theme changes apply to the

@@ -564,8 +564,11 @@ export function PageTemplateLayoutEditor({
   // Pages-using-this-template drawer (#9709); opened from the header.
   const [usageOpen, setUsageOpen] = useState(false);
   // Theme management panel (#9822): theme CRUD + CSS view + custom styles,
-  // surfaced from the Theme and CSS section.
+  // surfaced from the Theme and CSS section. `themePanelBusy` covers an
+  // in-flight mutation or the panel's delete confirmation dialog: the toggle
+  // stays disabled (no unmount mid-mutation) and background shortcuts pause.
   const [themePanelOpen, setThemePanelOpen] = useState(false);
+  const [themePanelBusy, setThemePanelBusy] = useState(false);
   // Per-region theme CSS editor (#9801): panel open state, its live-preview
   // rule CSS, and unsaved-edit flag feeding the editor's dirty guards.
   const [regionCssOpen, setRegionCssOpen] = useState(false);
@@ -618,6 +621,7 @@ export function PageTemplateLayoutEditor({
     setPaletteQuery("");
     setPaletteDefinitionId("");
     setThemePanelOpen(false);
+    setThemePanelBusy(false);
     setRegionCssOpen(false);
     setRegionCssPreviewCss("");
     setRegionCssDirty(false);
@@ -741,10 +745,11 @@ export function PageTemplateLayoutEditor({
   // or region CSS session mutation is in flight.
   const themePanelDisabled =
     busy || regionCssLeaving || regionCssDirty || regionCssBusy;
-  // While the discard confirmation is open, the focus-trapped modal owns
-  // the keyboard: background shortcuts must not mutate the layout behind
-  // it (see the shortcut effect below).
-  const confirmDialogOpen = dialogs.isOpen;
+  const themePanelToggleDisabled = themePanelDisabled || themePanelBusy;
+  // While the discard confirmation or the theme panel's delete confirmation
+  // is open, the focus-trapped modal owns the keyboard: background shortcuts
+  // must not mutate the layout behind it (see the shortcut effect below).
+  const confirmDialogOpen = dialogs.isOpen || themePanelBusy;
   const dirty = isLayoutDirty(layout, baseline);
   // Unsaved or unmerged staged region CSS also guards leaving the editor /
   // closing the tab, but only layout edits drive the layout Save button.
@@ -2195,14 +2200,14 @@ export function PageTemplateLayoutEditor({
                 data-testid="design-layout-theme-manage-open"
                 aria-label={message(DESIGN_MSG.THEME_MANAGE_OPEN_ARIA)}
                 aria-expanded={themePanelOpen}
-                disabled={themePanelDisabled}
+                disabled={themePanelToggleDisabled}
                 onClick={() => setThemePanelOpen((open) => !open)}
                 style={{
                   background: "transparent",
                   border: `1px solid ${catalogColors.softBorder}`,
                   borderRadius: "4px",
                   padding: "5px 10px",
-                  cursor: themePanelDisabled ? "not-allowed" : "pointer",
+                  cursor: themePanelToggleDisabled ? "not-allowed" : "pointer",
                   font: "inherit",
                 }}
               >
@@ -2212,6 +2217,7 @@ export function PageTemplateLayoutEditor({
                 <ThemeManagementPanel
                   selectedTheme={layout.theme}
                   disabled={themePanelDisabled}
+                  onBusyChange={setThemePanelBusy}
                   onThemesChanged={handleThemeCatalogChanged}
                   onThemeDeleted={handleThemeDeleted}
                   onClose={() => setThemePanelOpen(false)}

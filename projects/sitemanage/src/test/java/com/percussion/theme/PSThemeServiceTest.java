@@ -145,6 +145,30 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void createRejectsExistingThemeNameIncludingCaseInsensitiveCollision() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    createTheme(themesRoot, "SourceTheme", "body { color: blue; }");
+
+    var exact =
+        assertThrows(
+            DataServiceSaveException.class, () -> service.create("MyTheme", "SourceTheme"));
+    assertTrue(exact.getMessage().contains("already exists"), exact.getMessage());
+
+    var caseOnly =
+        assertThrows(
+            DataServiceSaveException.class, () -> service.create("mytheme", "SourceTheme"));
+    assertTrue(caseOnly.getMessage().contains("already exists"), caseOnly.getMessage());
+
+    // The existing theme was neither overwritten nor merged with the source,
+    // and no case-variant duplicate directory was created.
+    assertEquals(
+        THEME_CSS, Files.readString(themesRoot.resolve("MyTheme").resolve("MyTheme.css")));
+    try (var entries = Files.list(themesRoot)) {
+      assertEquals(2L, entries.filter(Files::isDirectory).count());
+    }
+  }
+
+  @Test
   void createFromDefaultCopiesDefaultThemeAndSuffixesCollisions() throws Exception {
     Files.writeString(defaultThemeRoot.resolve("Default.css"), THEME_CSS);
 

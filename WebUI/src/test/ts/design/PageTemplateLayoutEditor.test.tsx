@@ -2987,6 +2987,98 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(screen.getByTestId("design-theme-panel")).toBeTruthy();
   });
 
+  it("locks the theme panel toggle while a theme mutation is pending (#9822)", async () => {
+    let resolveCreate: ((value: unknown) => void) | undefined;
+    createTheme.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-theme-manage-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-create-name")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-theme-create-name"), {
+      target: { value: "qa-new" },
+    });
+    fireEvent.click(screen.getByTestId("design-theme-create-submit"));
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-theme-manage-open",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
+    });
+    // Clicking the disabled toggle cannot unmount the panel mid-mutation.
+    fireEvent.click(screen.getByTestId("design-layout-theme-manage-open"));
+    expect(screen.getByTestId("design-theme-panel")).toBeTruthy();
+
+    await act(async () => {
+      resolveCreate?.({ name: "qa-new" });
+    });
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-theme-manage-open",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    expect(screen.getByTestId("design-theme-panel")).toBeTruthy();
+  });
+
+  it("suspends layout shortcuts while the theme delete confirmation is open (#9822)", async () => {
+    await openEditor();
+    const contentLabels = () =>
+      screen.queryAllByTestId(/^design-layout-widget-def-label-1-/);
+    expect(contentLabels()).toHaveLength(2);
+
+    // Select Hero, copy it, then duplicate once so paste can act later.
+    fireEvent.click(screen.getByTestId("design-layout-widget-select-1-0"));
+    fireEvent.keyDown(document.body, { key: "c", ctrlKey: true });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-notice").textContent).toBe(
+        DESIGN_MSG.LAYOUT_WIDGET_COPIED.replace("{0}", "Hero"),
+      );
+    });
+    fireEvent.keyDown(document.body, { key: "d", ctrlKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(3);
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-theme-manage-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-0")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-0"));
+    await screen.findByTestId("design-theme-delete");
+    const cancelBtn = screen.getByTestId("design-theme-delete-cancel");
+    expect(cancelBtn).toHaveFocus();
+
+    // Shortcuts fired at the focused Cancel button must not mutate the
+    // layout behind the confirmation modal.
+    fireEvent.keyDown(cancelBtn, { key: "d", ctrlKey: true });
+    fireEvent.keyDown(cancelBtn, { key: "v", ctrlKey: true });
+    fireEvent.keyDown(cancelBtn, { key: "z", ctrlKey: true });
+    expect(contentLabels()).toHaveLength(3);
+    expect(screen.getByTestId("design-theme-delete")).toBeTruthy();
+    expect(deleteTheme).not.toHaveBeenCalled();
+
+    fireEvent.click(cancelBtn);
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-theme-delete")).toBeNull();
+    });
+    // Shortcuts are live again after the confirmation closes.
+    fireEvent.keyDown(document.body, { key: "v", ctrlKey: true });
+    await waitFor(() => {
+      expect(contentLabels()).toHaveLength(4);
+    });
+  });
+
   it("disables the theme management entry while region CSS is dirty (#9822)", async () => {
     await openEditor();
     fireEvent.click(screen.getByTestId("design-layout-region-css-open"));

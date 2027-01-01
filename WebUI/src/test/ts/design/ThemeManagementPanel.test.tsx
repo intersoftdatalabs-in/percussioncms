@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as themeApi from "../../../main/ts/api/design/themeManagementApi";
@@ -188,7 +188,58 @@ describe("ThemeManagementPanel (#9822)", () => {
         screen.getByTestId("design-theme-create-error").textContent,
       ).toContain("already exists");
     });
+
+    // Case-insensitive collision (Windows / default macOS volumes treat
+    // PERC-ALT and perc-alt as the same folder).
+    fireEvent.change(nameInput, { target: { value: "PERC-ALT" } });
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-theme-create-error").textContent,
+      ).toContain("already exists");
+    });
     expect(createTheme).not.toHaveBeenCalled();
+  });
+
+  it("reports busy while a create/delete is pending or the delete confirmation is open", async () => {
+    let resolveCreate: ((value: unknown) => void) | undefined;
+    createTheme.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    const onBusyChange = vi.fn();
+    renderPanel({ onBusyChange });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-create-name")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    });
+
+    fireEvent.change(screen.getByTestId("design-theme-create-name"), {
+      target: { value: "qa-new" },
+    });
+    fireEvent.click(screen.getByTestId("design-theme-create-submit"));
+    await waitFor(() => {
+      expect(onBusyChange).toHaveBeenLastCalledWith(true);
+    });
+    await act(async () => {
+      resolveCreate?.({ name: "qa-new" });
+    });
+    await waitFor(() => {
+      expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    });
+
+    fireEvent.click(screen.getByTestId("design-theme-delete-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete")).toBeTruthy();
+    });
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByTestId("design-theme-delete-cancel"));
+    await waitFor(() => {
+      expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    });
   });
 
   it("creates a theme from the default theme and refreshes the list", async () => {
