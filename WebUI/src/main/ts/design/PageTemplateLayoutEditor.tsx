@@ -22,6 +22,7 @@ import {
   isSessionRedirectError,
 } from "../api/client";
 import { clearRegionCssCache } from "../api/design/themeRegionCssApi";
+import type { ThemeSummaryRow } from "../api/design/themeManagementApi";
 import {
   downloadPageTemplateXml,
   listLayoutThemes,
@@ -46,6 +47,7 @@ import { LayoutCanvas } from "./LayoutCanvas";
 import { DESIGN_MSG } from "./messages";
 import { PageTemplateRegionCssPanel } from "./PageTemplateRegionCssPanel";
 import { PageTemplateUsagePanel } from "./PageTemplateUsagePanel";
+import { ThemeManagementPanel } from "./ThemeManagementPanel";
 import { PageTemplateStylePreviewPanel } from "./PageTemplateStylePreviewPanel";
 import type { TemplatePreviewViewportId } from "./pageTemplateStylePreview";
 import {
@@ -561,6 +563,9 @@ export function PageTemplateLayoutEditor({
   const [paletteDefinitionId, setPaletteDefinitionId] = useState("");
   // Pages-using-this-template drawer (#9709); opened from the header.
   const [usageOpen, setUsageOpen] = useState(false);
+  // Theme management panel (#9822): theme CRUD + CSS view + custom styles,
+  // surfaced from the Theme and CSS section.
+  const [themePanelOpen, setThemePanelOpen] = useState(false);
   // Per-region theme CSS editor (#9801): panel open state, its live-preview
   // rule CSS, and unsaved-edit flag feeding the editor's dirty guards.
   const [regionCssOpen, setRegionCssOpen] = useState(false);
@@ -612,6 +617,7 @@ export function PageTemplateLayoutEditor({
     setWidgetClipboard(null);
     setPaletteQuery("");
     setPaletteDefinitionId("");
+    setThemePanelOpen(false);
     setRegionCssOpen(false);
     setRegionCssPreviewCss("");
     setRegionCssDirty(false);
@@ -730,6 +736,11 @@ export function PageTemplateLayoutEditor({
 
   const readOnly = layout?.readOnly === true;
   const disabled = busy || readOnly || regionCssLeaving;
+  // Theme catalog changes are installation-scoped (not template edits), so
+  // they stay available on read-only templates but pause while a layout save
+  // or region CSS session mutation is in flight.
+  const themePanelDisabled =
+    busy || regionCssLeaving || regionCssDirty || regionCssBusy;
   // While the discard confirmation is open, the focus-trapped modal owns
   // the keyboard: background shortcuts must not mutate the layout behind
   // it (see the shortcut effect below).
@@ -851,6 +862,26 @@ export function PageTemplateLayoutEditor({
     setValidation(null);
     setIssues([]);
     setError(null);
+  }
+
+  // Theme management (#9822): mirror the installed theme catalog reported by
+  // the panel so the theme select reflects creates/deletes immediately.
+  function handleThemeCatalogChanged(rows: readonly ThemeSummaryRow[]): void {
+    setThemes(
+      rows.map((row) => ({
+        name: row.name,
+        cssFilePath: row.cssFilePath,
+        thumbUrl: row.thumbUrl,
+      })),
+    );
+  }
+
+  // Deleting the theme currently selected on this layout clears the
+  // selection so the editor never keeps a dangling theme name.
+  function handleThemeDeleted(name: string): void {
+    if (layout?.theme === name) {
+      patchLayout((current) => ({ ...current, theme: "" }));
+    }
   }
 
   function applyHistory(nextHistory: LayoutHistory): void {
@@ -2157,6 +2188,35 @@ export function PageTemplateLayoutEditor({
                   </option>
                 ))}
               </select>
+            </div>
+            <div style={{ marginTop: "8px", marginBottom: "10px" }}>
+              <button
+                type="button"
+                data-testid="design-layout-theme-manage-open"
+                aria-label={message(DESIGN_MSG.THEME_MANAGE_OPEN_ARIA)}
+                aria-expanded={themePanelOpen}
+                disabled={themePanelDisabled}
+                onClick={() => setThemePanelOpen((open) => !open)}
+                style={{
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  padding: "5px 10px",
+                  cursor: themePanelDisabled ? "not-allowed" : "pointer",
+                  font: "inherit",
+                }}
+              >
+                {message(DESIGN_MSG.THEME_MANAGE_OPEN)}
+              </button>
+              {themePanelOpen ? (
+                <ThemeManagementPanel
+                  selectedTheme={layout.theme}
+                  disabled={themePanelDisabled}
+                  onThemesChanged={handleThemeCatalogChanged}
+                  onThemeDeleted={handleThemeDeleted}
+                  onClose={() => setThemePanelOpen(false)}
+                />
+              ) : null}
             </div>
             <label
               htmlFor="design-layout-css-override"

@@ -25,6 +25,7 @@ import {
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as layoutApi from "../../../main/ts/api/design/pageTemplateLayoutApi";
+import * as themeApi from "../../../main/ts/api/design/themeManagementApi";
 import * as regionCssApi from "../../../main/ts/api/design/themeRegionCssApi";
 import {
   decodeLayoutDrag,
@@ -53,6 +54,19 @@ vi.mock("../../../main/ts/api/design/themeRegionCssApi", async (importOriginal) 
     deleteRegionCss: vi.fn(),
     mergeRegionCss: vi.fn(),
     clearRegionCssCache: vi.fn(),
+  };
+});
+
+vi.mock("../../../main/ts/api/design/themeManagementApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/design/themeManagementApi")>();
+  return {
+    ...actual,
+    listThemes: vi.fn(),
+    loadThemeCss: vi.fn(),
+    createTheme: vi.fn(),
+    deleteTheme: vi.fn(),
+    listRichTextCustomStyles: vi.fn(),
   };
 });
 
@@ -107,6 +121,12 @@ const deleteRegionCss = regionCssApi.deleteRegionCss as ReturnType<typeof vi.fn>
 const mergeRegionCss = regionCssApi.mergeRegionCss as ReturnType<typeof vi.fn>;
 const clearRegionCssCache =
   regionCssApi.clearRegionCssCache as ReturnType<typeof vi.fn>;
+const listThemes = themeApi.listThemes as ReturnType<typeof vi.fn>;
+const loadThemeCss = themeApi.loadThemeCss as ReturnType<typeof vi.fn>;
+const createTheme = themeApi.createTheme as ReturnType<typeof vi.fn>;
+const deleteTheme = themeApi.deleteTheme as ReturnType<typeof vi.fn>;
+const listRichTextCustomStyles =
+  themeApi.listRichTextCustomStyles as ReturnType<typeof vi.fn>;
 
 function freshLayout() {
   return layoutApi.parsePageTemplateXml(SAMPLE_TEMPLATE_XML);
@@ -171,6 +191,21 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     deleteRegionCss.mockReset().mockResolvedValue(undefined);
     mergeRegionCss.mockReset().mockResolvedValue(undefined);
     clearRegionCssCache.mockReset().mockResolvedValue(undefined);
+    listThemes.mockReset().mockResolvedValue([
+      { name: "perc-default", cssFilePath: "perc-default/perc.css" },
+      { name: "perc-alt" },
+    ]);
+    loadThemeCss.mockReset().mockResolvedValue({
+      theme: "perc-default",
+      css: "body { color: red; }",
+    });
+    createTheme.mockReset().mockResolvedValue({ name: "qa-new" });
+    deleteTheme.mockReset().mockResolvedValue(undefined);
+    listRichTextCustomStyles
+      .mockReset()
+      .mockResolvedValue([
+        { className: "perc-body-text-1", classLabel: "Body text 1" },
+      ]);
     listPageTemplateSites.mockReset().mockResolvedValue([
       { id: "Demo", name: "Demo" },
       { id: "Other", name: "Other" },
@@ -2879,6 +2914,110 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       expect(screen.getByTestId("design-layout-list-error").textContent).toContain(
         "catalog down",
       );
+    });
+  });
+
+  it("manages themes from the Theme and CSS section and keeps the select in sync (#9822)", async () => {
+    await openEditor();
+    expect(screen.queryByTestId("design-theme-panel")).toBeNull();
+    fireEvent.click(screen.getByTestId("design-layout-theme-manage-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-panel")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-row-0")).toBeTruthy();
+    });
+    expect(screen.getByTestId("design-theme-name-0").textContent).toBe(
+      "perc-default",
+    );
+    expect(screen.getByTestId("design-theme-current-0")).toBeTruthy();
+    expect(screen.getByTestId("design-theme-custom-style-0").textContent).toContain(
+      "Body text 1",
+    );
+
+    // Read-only CSS view loads the theme CSS through the panel.
+    fireEvent.click(screen.getByTestId("design-theme-view-css-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-css-view").textContent).toBe(
+        "body { color: red; }",
+      );
+    });
+    expect(loadThemeCss).toHaveBeenCalledWith("perc-default");
+
+    // Creating a theme refreshes the editor's theme select options.
+    listThemes.mockResolvedValueOnce([
+      { name: "perc-default", cssFilePath: "perc-default/perc.css" },
+      { name: "perc-alt" },
+      { name: "qa-new" },
+    ]);
+    createTheme.mockResolvedValueOnce({ name: "qa-new" });
+    fireEvent.change(screen.getByTestId("design-theme-create-name"), {
+      target: { value: "qa-new" },
+    });
+    fireEvent.click(screen.getByTestId("design-theme-create-submit"));
+    await waitFor(() => {
+      expect(createTheme).toHaveBeenCalledWith("qa-new", undefined);
+    });
+    await waitFor(() => {
+      const options = Array.from(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement)
+          .options,
+      ).map((option) => option.value);
+      expect(options).toContain("qa-new");
+    });
+
+    // Deleting the layout's selected theme clears the editor selection.
+    listThemes.mockResolvedValueOnce([
+      { name: "perc-alt" },
+      { name: "qa-new" },
+    ]);
+    fireEvent.click(screen.getByTestId("design-theme-delete-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-ok")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-ok"));
+    await waitFor(() => {
+      expect(deleteTheme).toHaveBeenCalledWith("perc-default");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+      ).toBe("");
+    });
+    expect(screen.getByTestId("design-theme-panel")).toBeTruthy();
+  });
+
+  it("disables the theme management entry while region CSS is dirty (#9822)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-css-prop-name-0"),
+      ).toBeTruthy();
+    });
+    // The manage entry pauses only while the region CSS panel is busy
+    // (loading/saving); wait for its initial load to settle.
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-theme-manage-open",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false);
+    });
+    fireEvent.change(
+      screen.getByTestId("design-layout-region-css-prop-value-0"),
+      { target: { value: "blue" } },
+    );
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByTestId(
+            "design-layout-theme-manage-open",
+          ) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true);
     });
   });
 });
