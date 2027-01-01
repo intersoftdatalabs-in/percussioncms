@@ -1808,11 +1808,21 @@ export function AssemblyHost({
    */
   const [assetDropCriteriaState, setAssetDropCriteriaState] = useState<
     | { status: "loading" }
-    | { status: "ready"; criteria: readonly AssetDropCriteriaWire[] }
+    | {
+        status: "ready";
+        ownerId: number;
+        criteria: readonly AssetDropCriteriaWire[];
+      }
     | { status: "failed" }
   >({ status: "loading" });
+  // Only the current item's own criteria authorize placement: a list
+  // resolved for a previous item (navigation window before the new
+  // preload lands) must never green-light a drop on this page.
   const assetDropCriteria =
-    assetDropCriteriaState.status === "ready"
+    assetDropCriteriaState.status === "ready" &&
+    contentId != null &&
+    assetDropCriteriaState.ownerId === contentId &&
+    pageOverrideContext != null
       ? assetDropCriteriaState.criteria
       : null;
   const [layoutOverrideNotice, setLayoutOverrideNotice] = useState<string | null>(null);
@@ -4030,6 +4040,7 @@ export function AssemblyHost({
         if (!cancelled) {
           setAssetDropCriteriaState({
             status: "ready",
+            ownerId: contentId,
             criteria: criteria ?? [],
           });
         }
