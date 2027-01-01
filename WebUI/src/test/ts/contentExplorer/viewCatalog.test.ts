@@ -27,6 +27,7 @@ import {
   isInboxView,
   isPackagedCxView,
   normalizeViewParentCategory,
+  normalizedViewCatalog,
   viewCatalogIdentity,
   viewKey,
   viewLabel,
@@ -110,6 +111,56 @@ describe("viewCatalog grouping (#3116)", () => {
       { name: "Inbox", parentCategory: 4, customView: true },
     ]);
     expect(ensured[0].parentCategory).toBe(1);
+  });
+});
+
+describe("normalizedViewCatalog (#9849 erlang-fix P2)", () => {
+  it("synthesizes the Inbox stub the tree renders when REST omits Inbox", () => {
+    const normalized = normalizedViewCatalog([
+      v({ name: "View_All", label: "All Content", parentCategory: 1 }),
+    ]);
+    const inbox = normalized.find((d) => viewKey(d) === "Inbox");
+    expect(inbox).toBeDefined();
+    expect(isInboxView(inbox)).toBe(true);
+    expect(inbox?.parentCategory).toBe(1);
+    expect(inbox?.customView).toBe(true);
+    // The URL write for that leaf is view=Inbox, and resolution must find it.
+    expect(normalized.map((d) => viewKey(d))).toContain("Inbox");
+  });
+
+  it("keeps one real Inbox (forced to My Content) and dedupes duplicates", () => {
+    const normalized = normalizedViewCatalog([
+      v({ name: "Inbox", label: "Inbox", parentCategory: 4, customView: true }),
+      v({ name: "View_All", label: "All", parentCategory: 3, id: 1 }),
+      v({ name: "View_All", label: "All", parentCategory: 3, id: 2 }),
+    ]);
+    const inboxes = normalized.filter((d) => isInboxView(d));
+    expect(inboxes).toHaveLength(1);
+    expect(inboxes[0].parentCategory).toBe(1);
+    expect(normalized.filter((d) => viewKey(d) === "View_All")).toHaveLength(1);
+  });
+
+  it("is idempotent and covers every rendered leaf", () => {
+    const raw = [
+      v({ name: "View_All", label: "All Content", parentCategory: 1 }),
+      v({ name: "Outbox", label: "Outbox", parentCategory: 1, customView: true }),
+    ];
+    const once = normalizedViewCatalog(raw);
+    const twice = normalizedViewCatalog(once);
+    expect(twice.map((d) => viewKey(d))).toEqual(once.map((d) => viewKey(d)));
+    const grouped = groupViewsByParentCategory(raw);
+    const rendered = [1, 2, 3, 4].flatMap((cat) =>
+      grouped[cat as 1 | 2 | 3 | 4].map((d) => viewKey(d)),
+    );
+    for (const def of once) {
+      expect(rendered).toContain(viewKey(def));
+    }
+    expect(normalizedViewCatalog(null).map((d) => viewKey(d))).toEqual([
+      "Inbox",
+    ]);
+    expect(normalizedViewCatalog(undefined).map((d) => viewKey(d))).toEqual([
+      "Inbox",
+    ]);
   });
 });
 

@@ -654,6 +654,55 @@ describe("parse entry refactor parity (#6113)", () => {
       }),
     ).toBe("/cm/app/spa.jsp?entry=admin&tab=tasks");
   });
+
+  it("forwards validated Explorer URL state (view/search/panel) alongside path (#9849)", () => {
+    const p = parseEntryQuery(
+      "?entry=explorer&path=/Sites/Demo&view=View_All&search=home&panel=recent,clipboard,bogus",
+    );
+    expect(p.entry).toBe("explorer");
+    expect(p.path).toBe("/Sites/Demo");
+    expect(p.view).toBe("View_All");
+    expect(p.search).toBe("home");
+    expect(p.panel).toBe("search,clipboard,recent");
+    expect(p.clientPath).toBe(
+      "/explorer?path=%2FSites%2FDemo&view=View_All&search=home&panel=search%2Cclipboard%2Crecent",
+    );
+    // Invalid values are dropped, never echoed.
+    const hostile = parseEntryQuery(
+      "?entry=explorer&view=bad/view&search=%00&panel=nope",
+    );
+    expect(hostile.view).toBeUndefined();
+    expect(hostile.search).toBeUndefined();
+    expect(hostile.panel).toBeUndefined();
+    expect(hostile.clientPath).toBe("/explorer");
+  });
+
+  it("path-based explorer URLs keep the same URL state contract (#9849)", () => {
+    const p = parseClientPath(
+      "/explorer",
+      "?path=/Sites/Demo&view=Inbox&panel=search&search=home",
+    );
+    expect(p.path).toBe("/Sites/Demo");
+    expect(p.view).toBe("Inbox");
+    expect(p.search).toBe("home");
+    expect(p.clientPath).toBe(
+      "/explorer?path=%2FSites%2FDemo&view=Inbox&search=home&panel=search",
+    );
+  });
+
+  it("login return preserves Explorer URL state and applyEntryQueryToPath keeps it (#9849)", () => {
+    const q =
+      "?entry=explorer&path=/Sites/Demo&view=View_All&search=home&panel=recent";
+    expect(resolveSpaReturnFromLocation("/cm/app/spa.jsp", q)).toBe(
+      "/cm/app/spa.jsp?entry=explorer&path=%2FSites%2FDemo&view=View_All&search=home&panel=search%2Crecent",
+    );
+    window.history.replaceState({}, "", `/cm/app/spa.jsp${q}`);
+    const next = applyEntryQueryToPath("/cm/app/spa.jsp", q, "/cm/app");
+    expect(next).toBe(
+      "/cm/app/explorer?path=%2FSites%2FDemo&view=View_All&search=home&panel=search%2Crecent",
+    );
+    window.history.replaceState({}, "", "/");
+  });
 });
 
 

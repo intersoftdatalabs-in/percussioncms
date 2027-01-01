@@ -296,6 +296,22 @@ export function ensureInboxInMyContent(
   return list;
 }
 
+/**
+ * Flat catalog in the same normalized form the tree renders: logical
+ * duplicates collapsed and the synthesized Inbox stub injected when the
+ * REST catalog omits Inbox (#9849 erlang-fix P2).
+ *
+ * <p>URL {@code ?view=} writes come from rendered leaves, including that
+ * stub ({@code view=Inbox}), so deep-link resolution must search this
+ * normalized list — searching raw REST rows treats the stub key as
+ * unknown on reload/Back and drops the view.</p>
+ */
+export function normalizedViewCatalog(
+  views: readonly ViewDef[] | null | undefined,
+): ViewDef[] {
+  return ensureInboxInMyContent(dedupeViewCatalog(views));
+}
+
 export function emptyViewCatalogGroups(): ViewCatalogGroups {
   return { 1: [], 2: [], 3: [], 4: [] };
 }
@@ -309,7 +325,7 @@ export function groupViewsByParentCategory(
   views: readonly ViewDef[] | null | undefined,
 ): ViewCatalogGroups {
   const groups = emptyViewCatalogGroups();
-  const list = ensureInboxInMyContent(dedupeViewCatalog(views));
+  const list = normalizedViewCatalog(views);
   for (const def of list) {
     const key = viewKey(def);
     if (!key) {

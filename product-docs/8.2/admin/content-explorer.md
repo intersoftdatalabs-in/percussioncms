@@ -166,6 +166,44 @@ your role allows them). A `500` whose message mentions
 (fixed in 8.2 for the `relatedObject` field) — collect that response body for
 support.
 
+## URL deep links and browser history
+
+Explorer keeps its browsing state in the address bar, so refreshing the page,
+sharing the URL, or using the browser **Back** and **Forward** buttons restores
+where you were without a full page reload. The same parameters work on the
+entry link (`spa.jsp?entry=explorer&…`) and on the client route
+(`/cm/app/explorer?…`):
+
+| Parameter | Meaning | Example |
+|-----------|---------|---------|
+| `path` | Open folder. The product root (`/`) is omitted from the URL. | `path=%2FSites%2FDemo` |
+| `view` | Running **Views** catalog entry (view name, including custom URL views). Selecting a folder clears the view. | `view=Inbox` |
+| `search` | Free-text query in the **Search** side panel (trimmed, up to 512 characters). A `search` value also opens the Search panel. | `search=welcome` |
+| `panel` | Open side panels, comma-separated. Allowlisted values: `search`, `clipboard`, `favorites`, `recent`, `security`, `properties`, `translations`, `relationships`, `dependencies`, `revisions`, `lifecycle`. | `panel=recent,search` |
+
+Behavior:
+
+- **Folder navigation, view selection, and opening or closing a side panel**
+  each add one browser history entry, so **Back** returns to the previous
+  folder, view, or panel state and **Forward** re-applies it.
+- **Typing in the Search box** updates `search` with a replace (debounced)
+  instead of adding history entries — pressing **Back** while you type does not
+  step through every keystroke. Closing the Search panel clears `search`.
+- **Reloading or opening a shared link** restores the folder, runs the view
+  once the Views catalog loads, re-runs a saved search query, and re-opens the
+  listed panels.
+- **Invalid or inaccessible targets fall back safely.** A `path` outside the
+  deep-link charset (it must start with `/` and use letters, digits, `.`, `_`,
+  `-`), a path with a `..` segment, an unknown `panel` id, or an unsafe `view`
+  key is dropped instead of echoed. A view key that is not in the catalog is
+  removed from the URL and Explorer stays on folder browse. A view or folder
+  that exists but is not accessible (HTTP 403 / 404) shows the normal Explorer
+  results or list error and does not crash the shell. Folders whose names
+  contain characters outside the deep-link charset are not deep-linkable and
+  load from `/` on refresh.
+- **Session expiry return** preserves the Explorer parameters, so signing back
+  in lands on the same folder, view, search, and panels.
+
 ## Folder mutations dual-run (diagnostic)
 
 By default, Explorer **create / rename / move / delete** folder actions use the same

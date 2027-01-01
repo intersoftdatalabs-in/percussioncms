@@ -35,6 +35,12 @@ import {
   configurationCatalogUrlParams,
   parseConfigurationCatalogUrl,
 } from "../../admin/configuration/configurationCatalogUrl";
+import {
+  normalizeExplorerPanels,
+  normalizeExplorerSearchQuery,
+  normalizeExplorerViewKey,
+  serializeExplorerUrlState,
+} from "../../contentExplorer/explorerUrlState";
 
 /**
  * Parsed server-driven SPA entry (query contract only — never hash on server).
@@ -56,6 +62,12 @@ export interface ParsedSpaEntry {
   /** Demand-publish request to surface (Publish Status, issue #6215). */
   requestId?: string;
   path?: string;
+  /** Explorer running view key ({@code ?view=}, #9849). */
+  view?: string;
+  /** Explorer free-text search query ({@code ?search=}, #9849). */
+  search?: string;
+  /** Explorer open panels ({@code ?panel=}, canonical comma list, #9849). */
+  panel?: string;
   /** Architecture site name (path or query; #3094). */
   site?: string;
   /** Developer object deep-link token (`?object=`, issue #8179). */
@@ -248,12 +260,19 @@ function buildArchitectureEntry(src: EntryFieldSource): ParsedSpaEntry {
 }
 
 function buildExplorerEntry(src: EntryFieldSource): ParsedSpaEntry {
+  // #9849: forward the validated Explorer URL state (view / search / panels)
+  // alongside ?path= so a server query deep link (spa.jsp?entry=explorer&…)
+  // lands on the same state the client route restores.
   const path = normalizeExplorerPath(src.params.get("path"));
-  let clientPath = "/explorer";
-  if (path) {
-    clientPath += `?path=${encodeURIComponent(path)}`;
-  }
-  return { entry: "explorer", path, clientPath };
+  const view = normalizeExplorerViewKey(src.params.get("view"));
+  const search = normalizeExplorerSearchQuery(src.params.get("search"));
+  const panels = normalizeExplorerPanels(src.params.get("panel"), {
+    ensureSearch: search != null,
+  });
+  const query = serializeExplorerUrlState({ path, view, search, panels });
+  const clientPath = query ? `/explorer?${query}` : "/explorer";
+  const panel = panels.length > 0 ? panels.join(",") : undefined;
+  return { entry: "explorer", path, view, search, panel, clientPath };
 }
 
 function buildAssemblyEntry(src: EntryFieldSource): ParsedSpaEntry {
@@ -418,6 +437,11 @@ export function toSpaEntryUrl(parsed: ParsedSpaEntry): string {
   if (parsed.jobId) params.set("jobId", parsed.jobId);
   if (parsed.requestId) params.set("requestId", parsed.requestId);
   if (parsed.path) params.set("path", parsed.path);
+  if (parsed.entry === "explorer") {
+    if (parsed.view) params.set("view", parsed.view);
+    if (parsed.search) params.set("search", parsed.search);
+    if (parsed.panel) params.set("panel", parsed.panel);
+  }
   if (parsed.site) params.set("site", parsed.site);
   if (parsed.contentId) params.set("contentId", parsed.contentId);
   if (parsed.templateId) params.set("templateId", parsed.templateId);
