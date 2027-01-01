@@ -52,6 +52,18 @@ describe("principalDirectoryApi", () => {
     expect(unwrapPrincipalNames(payload)).toEqual(["Admin", "Designer"]);
   });
 
+  it("extracts role names from realistic Role objects carrying member users (#9848 codex r3)", () => {
+    const payload = {
+      RoleList: {
+        Role: [
+          { name: "Admin", users: ["bob", "carol"] },
+          { name: "Designer", users: [] },
+        ],
+      },
+    };
+    expect(unwrapPrincipalNames(payload)).toEqual(["Admin", "Designer"]);
+  });
+
   it("unwraps single-item and string-wrapper envelopes", () => {
     expect(unwrapPrincipalNames({ RoleList: { Role: { name: "Admin" } } })).toEqual([
       "Admin",

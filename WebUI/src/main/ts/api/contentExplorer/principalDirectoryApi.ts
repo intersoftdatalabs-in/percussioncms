@@ -109,10 +109,14 @@ function collectPrincipalNames(raw: unknown, depth: number): string[] {
   }
   const obj = asJsonRecord(raw);
   if (!obj) return [];
+  // A name-bearing object is a directory entry (Role/User summary):
+  // Role objects also carry a `users` member list, so `name` must win
+  // over wrapper keys or members would be returned as role names
+  // (codex r3 [P1], #9848). Pure envelopes have no string `name`.
+  if (typeof obj.name === "string" && obj.name.trim()) return [obj.name];
   for (const key of WRAPPER_KEYS) {
     if (key in obj) return collectPrincipalNames(obj[key], depth + 1);
   }
-  if (typeof obj.name === "string") return [obj.name];
   return [];
 }
 

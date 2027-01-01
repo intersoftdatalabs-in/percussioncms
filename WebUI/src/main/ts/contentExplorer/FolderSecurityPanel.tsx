@@ -908,8 +908,18 @@ function PrincipalListEditor(props: {
                 value={draftName}
                 autoComplete="off"
                 aria-autocomplete="list"
-                aria-expanded={suggestionsOpen}
-                aria-controls={`folder-security-list-${draft.level}-suggestions`}
+                aria-expanded={
+                  suggestionsOpen &&
+                  suggestState === "done" &&
+                  suggestions.length > 0
+                }
+                aria-controls={
+                  suggestionsOpen &&
+                  suggestState === "done" &&
+                  suggestions.length > 0
+                    ? `folder-security-list-${draft.level}-suggestions`
+                    : undefined
+                }
                 aria-activedescendant={
                   suggestionsOpen && activeSuggestion >= 0
                     ? `folder-security-list-${draft.level}-suggestions-option-${activeSuggestion}`

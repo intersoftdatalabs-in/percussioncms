@@ -763,6 +763,54 @@ describe("FolderSecurityPanel", () => {
     await renderA11yGate(container);
   });
 
+  it("axe gate: lookup loading/empty/error states keep combobox attrs valid (#9848 codex r3)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
+    const props = makeProps({ permission: permission(["Admin"], [], [], []) });
+    let mode: "pending" | "empty" | "error" = "pending";
+    const lookup = vi.fn().mockImplementation(() => {
+      if (mode === "empty") return Promise.resolve([]);
+      if (mode === "error") return Promise.reject(new Error("down"));
+      return new Promise<string[]>(() => {});
+    });
+    const { container } = render(
+      <FolderSecurityPanel
+        folderId={props.id}
+        currentUserIdentities={["Admin"]}
+        initial={props}
+        lookupPrincipals={lookup}
+      />,
+    );
+    fireEvent.click(
+      screen.getByTestId("folder-security-list-adminPrincipals-add"),
+    );
+    const input = screen.getByTestId(
+      "folder-security-list-adminPrincipals-input",
+    ) as HTMLInputElement;
+    const statusId = (kind: string) =>
+      `folder-security-list-adminPrincipals-suggest-${kind}`;
+
+    fireEvent.change(input, { target: { value: "Ad" } });
+    await screen.findByTestId(statusId("loading"), undefined, {
+      timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT,
+    });
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(input.getAttribute("aria-controls")).toBeNull();
+    await renderA11yGate(container);
+
+    mode = "empty";
+    fireEvent.change(input, { target: { value: "Adm" } });
+    await screen.findByTestId(statusId("empty"), undefined, {
+      timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT,
+    });
+    await renderA11yGate(container);
+
+    mode = "error";
+    fireEvent.change(input, { target: { value: "Admi" } });
+    await screen.findByTestId(statusId("error"), undefined, {
+      timeout: FOLDER_SECURITY_PANEL_ROUND_TRIP_TIMEOUT,
+    });
+    await renderA11yGate(container);
+  });
+
   it("add-principal: empty directory result shows the no-matches state (#9848)", { timeout: FOLDER_SECURITY_PANEL_TEST_TIMEOUT }, async () => {
     const props = makeProps({ permission: permission(["Admin"], [], [], []) });
     render(
