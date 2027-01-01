@@ -17,11 +17,18 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  addRichTableColumn,
+  addRichTableRow,
   applyRichLink,
   applyRichManagedLink,
   captureRichSelection,
   clearRichFormatting,
+  deleteRichTable,
+  deleteRichTableColumn,
+  deleteRichTableRow,
+  insertRichHorizontalRule,
   insertRichImage,
+  insertRichTable,
   isRichImageInsertable,
   isRichImagePick,
   isSafeRichUrl,
@@ -1120,6 +1127,499 @@ describe("richTextCommands", () => {
       expect(state.blockFormat).toBe("H3");
       expect(state.blockquote).toBe(true);
       expect(state.linked).toBe(true);
+      clearSelection();
+      el.remove();
+    });
+  });
+
+  describe("extended inline toggles (#9845)", () => {
+    it("wraps a selection in strikethrough and unwraps it on a second toggle", () => {
+      const el = region("<p>Hello world</p>");
+      selectContents(el.querySelector("p") as HTMLElement);
+      toggleRichInline(el, "S");
+      expect(el.querySelector("p s")?.textContent).toBe("Hello world");
+      expect(richInlineState(el).strikethrough).toBe(true);
+      clearSelection();
+      selectContents(el.querySelector("p s") as HTMLElement);
+      toggleRichInline(el, "S");
+      expect(el.querySelector("s")).toBeNull();
+      expect(richInlineState(el).strikethrough).toBe(false);
+      expect(el.textContent).toContain("Hello world");
+      clearSelection();
+      el.remove();
+    });
+
+    it("unwraps legacy strike markup instead of double-wrapping", () => {
+      const el = region("<p><strike>Gone</strike> here</p>");
+      toggleRichInline(el, "S");
+      expect(el.querySelector("s")).toBeNull();
+      expect(el.querySelector("strike")).toBeNull();
+      expect(el.textContent).toContain("Gone");
+      el.remove();
+    });
+
+    it("wraps subscript and superscript selections and reports both states", () => {
+      const el = region("<p>H2O and x2</p>");
+      const paragraph = el.querySelector("p") as HTMLElement;
+      const text = paragraph.firstChild as Text;
+      let range = el.ownerDocument.createRange();
+      range.setStart(text, 1);
+      range.setEnd(text, 2);
+      let selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      toggleRichInline(el, "SUB");
+      expect(el.querySelector("sub")?.textContent).toBe("2");
+      expect(richInlineState(el).subscript).toBe(true);
+
+      clearSelection();
+      // The SUB toggle reparses the region, so re-query the live paragraph.
+      const liveParagraph = el.querySelector("p") as HTMLElement;
+      const supText = [...liveParagraph.childNodes].find(
+        (node) => node.nodeType === 3 && (node.textContent ?? "").includes("x2"),
+      ) as Text;
+      range = el.ownerDocument.createRange();
+      const supOffset = (supText.textContent ?? "").indexOf("2");
+      range.setStart(supText, supOffset);
+      range.setEnd(supText, supOffset + 1);
+      selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      toggleRichInline(el, "SUP");
+      expect(el.querySelector("sup")?.textContent).toBe("2");
+      const state = richInlineState(el);
+      expect(state.superscript).toBe(true);
+      expect(state.subscript).toBe(true);
+      clearSelection();
+      el.remove();
+    });
+
+    it("sanitizes markup produced by an extended toggle", () => {
+      const el = region(`<p onclick="alert(1)">Hi</p><script>alert(2)<\/script>`);
+      toggleRichInline(el, "S");
+      expect(el.innerHTML).not.toContain("<script");
+      expect(el.innerHTML).not.toContain("onclick");
+      expect(el.querySelector("s")).not.toBeNull();
+      el.remove();
+    });
+  });
+
+  describe("horizontal rule and table commands (#9845)", () => {
+    const TABLE_HTML =
+      "<table><tbody>" +
+      "<tr><th>H1</th><th>H2</th></tr>" +
+      "<tr><td>a1</td><td>a2</td></tr>" +
+      "<tr><td>b1</td><td>b2</td></tr>" +
+      "</tbody></table>";
+
+    /** Collapse the caret into the text of the cell at (row, col). */
+    function caretInCell(el: HTMLElement, rowIndex: number, colIndex: number): void {
+      const cell = el.querySelectorAll("tr")[rowIndex].children[colIndex];
+      const text = cell.firstChild as Text;
+      const range = el.ownerDocument.createRange();
+      range.setStart(text, 0);
+      range.collapse(true);
+      const selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+
+    it("inserts a horizontal rule at the caret, keeping the surrounding text", () => {
+      const el = region("<p>Hello world</p>");
+      placeCaret(el.querySelector("p") as HTMLElement, 5);
+      expect(insertRichHorizontalRule(el)).toBe(true);
+      expect(el.querySelector("hr")).not.toBeNull();
+      expect(el.textContent).toContain("Hello");
+      expect(el.textContent).toContain("world");
+      clearSelection();
+      el.remove();
+    });
+
+    it("appends a horizontal rule at the region end with no selection", () => {
+      const el = region("<p>Only text</p>");
+      expect(insertRichHorizontalRule(el)).toBe(true);
+      expect(el.lastElementChild?.tagName).toBe("HR");
+      el.remove();
+    });
+
+    it("strips unsafe markup already in the region when inserting a rule", () => {
+      const el = region(
+        `<p onclick="alert(1)">Hi <a href="javascript:alert(2)">bad</a></p><script>alert(3)<\/script>`,
+      );
+      expect(insertRichHorizontalRule(el)).toBe(true);
+      expect(el.innerHTML).not.toContain("<script");
+      expect(el.innerHTML).not.toContain("onclick");
+      expect(el.innerHTML).not.toContain("javascript:");
+      expect(el.querySelector("hr")).not.toBeNull();
+      el.remove();
+    });
+
+    it("inserts the TipTap-parity default 3x3 table with a header row", () => {
+      const el = region("<p>Hi</p>");
+      expect(insertRichTable(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      expect(rows).toHaveLength(3);
+      const headers = el.querySelectorAll("th");
+      expect(headers).toHaveLength(3);
+      expect(headers[0].getAttribute("scope")).toBe("col");
+      expect(el.querySelectorAll("td")).toHaveLength(6);
+      el.remove();
+    });
+
+    it("inserts a custom-sized table and clamps dimensions to 1-10", () => {
+      const el = region("");
+      expect(insertRichTable(el, 2, 4)).toBe(true);
+      expect(el.querySelectorAll("tr")).toHaveLength(2);
+      expect(el.querySelectorAll("th")).toHaveLength(4);
+      expect(el.querySelectorAll("td")).toHaveLength(4);
+      el.remove();
+
+      const clamped = region("");
+      expect(insertRichTable(clamped, 0, 99)).toBe(true);
+      expect(clamped.querySelectorAll("tr")).toHaveLength(1);
+      expect(clamped.querySelectorAll("th")).toHaveLength(10);
+      clamped.remove();
+    });
+
+    it("inserts at the caret, replaces a selection, and arms table state", () => {
+      const el = region("<p>Hello world</p>");
+      selectContents(el.querySelector("p") as HTMLElement);
+      expect(insertRichTable(el, 2, 2)).toBe(true);
+      expect(el.textContent).not.toContain("Hello");
+      expect(el.querySelectorAll("table tr")).toHaveLength(2);
+      // The insert leaves the caret in the first body cell.
+      expect(richInlineState(el).inTable).toBe(true);
+      clearSelection();
+      el.remove();
+    });
+
+    it("adds a row after the caret row, mirroring its cell tags", () => {
+      const el = region(TABLE_HTML);
+      caretInCell(el, 1, 0);
+      expect(addRichTableRow(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      expect(rows).toHaveLength(4);
+      expect(rows[1].textContent).toBe("a1a2");
+      expect(rows[2].querySelectorAll("td")).toHaveLength(2);
+      expect(rows[2].textContent.trim()).toBe("");
+      expect(rows[3].textContent).toBe("b1b2");
+      clearSelection();
+      el.remove();
+    });
+
+    it("adds a header-style row after the header row", () => {
+      const el = region(TABLE_HTML);
+      caretInCell(el, 0, 1);
+      expect(addRichTableRow(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      expect(rows).toHaveLength(4);
+      expect(rows[1].querySelectorAll("th")).toHaveLength(2);
+      clearSelection();
+      el.remove();
+    });
+
+    it("adds a column after the caret column in every row", () => {
+      const el = region(TABLE_HTML);
+      caretInCell(el, 1, 0);
+      expect(addRichTableColumn(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      for (const row of [...rows]) {
+        expect(row.children).toHaveLength(3);
+      }
+      expect(rows[0].children[1].tagName).toBe("TH");
+      expect(rows[0].children[1].textContent.trim()).toBe("");
+      expect([...rows[1].children].map((cell) => cell.textContent)).toEqual([
+        "a1",
+        "",
+        "a2",
+      ]);
+      clearSelection();
+      el.remove();
+    });
+
+    it("deletes the caret row and lands the caret in the successor row", () => {
+      const el = region(TABLE_HTML);
+      caretInCell(el, 1, 1);
+      expect(deleteRichTableRow(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      expect(rows).toHaveLength(2);
+      expect(rows[1].textContent).toBe("b1b2");
+      expect(richInlineState(el).inTable).toBe(true);
+      const snapshot = captureRichSelection(el);
+      expect(snapshot?.startContainer.textContent).toBe("b2");
+      clearSelection();
+      el.remove();
+    });
+
+    it("deleting the last row deletes the whole table", () => {
+      const el = region(
+        "<p>Keep</p><table><tbody><tr><td>only</td></tr></tbody></table>",
+      );
+      caretInCell(el, 0, 0);
+      expect(deleteRichTableRow(el)).toBe(true);
+      expect(el.querySelector("table")).toBeNull();
+      expect(el.textContent).toContain("Keep");
+      clearSelection();
+      el.remove();
+    });
+
+    it("deletes the caret column from every row", () => {
+      const el = region(TABLE_HTML);
+      caretInCell(el, 2, 0);
+      expect(deleteRichTableColumn(el)).toBe(true);
+      const rows = el.querySelectorAll("tr");
+      for (const row of [...rows]) {
+        expect(row.children).toHaveLength(1);
+      }
+      expect(rows[0].textContent).toBe("H2");
+      expect(rows[1].textContent).toBe("a2");
+      expect(rows[2].textContent).toBe("b2");
+      expect(richInlineState(el).inTable).toBe(true);
+      clearSelection();
+      el.remove();
+    });
+
+    it("deleting the last column deletes the whole table", () => {
+      const el = region(
+        "<table><tbody><tr><td>x</td></tr><tr><td>y</td></tr></tbody></table>",
+      );
+      caretInCell(el, 0, 0);
+      expect(deleteRichTableColumn(el)).toBe(true);
+      expect(el.querySelector("table")).toBeNull();
+      clearSelection();
+      el.remove();
+    });
+
+    it("deletes the caret table and keeps sibling content", () => {
+      const el = region(`<p>Before</p>${TABLE_HTML}<p>After</p>`);
+      caretInCell(el, 1, 0);
+      expect(deleteRichTable(el)).toBe(true);
+      expect(el.querySelector("table")).toBeNull();
+      expect(el.textContent).toContain("Before");
+      expect(el.textContent).toContain("After");
+      expect(richInlineState(el).inTable).toBe(false);
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses every table edit outside a table, markup untouched", () => {
+      const el = region("<p>plain text</p>");
+      const before = el.innerHTML;
+      expect(addRichTableRow(el)).toBe(false);
+      expect(deleteRichTableRow(el)).toBe(false);
+      expect(addRichTableColumn(el)).toBe(false);
+      expect(deleteRichTableColumn(el)).toBe(false);
+      expect(deleteRichTable(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      expect(richInlineState(el).inTable).toBe(false);
+      el.remove();
+    });
+
+    it("edits only the innermost table for a nested-table caret", () => {
+      const el = region(
+        "<table><tbody><tr><td>outer" +
+          "<table><tbody><tr><td>i1</td></tr><tr><td>i2</td></tr></tbody></table>" +
+          "</td></tr></tbody></table>",
+      );
+      const innerRows = el.querySelectorAll("table table tr");
+      const innerText = innerRows[0].querySelector("td")?.firstChild as Text;
+      const range = el.ownerDocument.createRange();
+      range.setStart(innerText, 0);
+      range.collapse(true);
+      const selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(addRichTableRow(el)).toBe(true);
+      expect(el.querySelectorAll("table table tr")).toHaveLength(3);
+      expect(el.querySelectorAll(":scope > table > tbody > tr")).toHaveLength(1);
+      clearSelection();
+      el.remove();
+    });
+
+    it("strips unsafe markup already in the table when a table edit lands", () => {
+      const el = region(
+        `<table><tbody><tr><td onclick="alert(1)">a1<script>alert(2)<\/script></td>` +
+          `<td><a href="javascript:alert(3)">a2</a></td></tr></tbody></table>`,
+      );
+      caretInCell(el, 0, 0);
+      expect(addRichTableRow(el)).toBe(true);
+      expect(el.innerHTML).not.toContain("<script");
+      expect(el.innerHTML).not.toContain("onclick");
+      expect(el.innerHTML).not.toContain("javascript:");
+      expect(el.querySelectorAll("tr")).toHaveLength(2);
+      clearSelection();
+      el.remove();
+    });
+
+    it("reports extended state from stored markup without a selection", () => {
+      const el = region(
+        "<p><s>gone</s> H<sub>2</sub>O x<sup>2</sup></p>" +
+          "<table><tbody><tr><td>c</td></tr></tbody></table>",
+      );
+      const state = richInlineState(el);
+      expect(state.strikethrough).toBe(true);
+      expect(state.subscript).toBe(true);
+      expect(state.superscript).toBe(true);
+      expect(state.inTable).toBe(true);
+      el.remove();
+    });
+
+    it("splits the caret paragraph around an inserted rule instead of nesting in it (Codex P2)", () => {
+      const el = region('<p class="styled">Hello world</p>');
+      placeCaret(el.querySelector("p") as HTMLElement, 5);
+      expect(insertRichHorizontalRule(el)).toBe(true);
+      const hr = el.querySelector("hr") as HTMLElement;
+      expect(hr).not.toBeNull();
+      // The rule sits BETWEEN the paragraph halves at region level, so a
+      // reparse cannot strand " world" outside the styled paragraph.
+      expect(hr.parentElement).toBe(el);
+      const paragraphs = [...el.querySelectorAll("p")];
+      expect(paragraphs.map((p) => p.textContent)).toEqual(["Hello", " world"]);
+      expect(paragraphs[0].getAttribute("class")).toBe("styled");
+      expect(paragraphs[1].getAttribute("class")).toBe("styled");
+      clearSelection();
+      el.remove();
+    });
+
+    it("splits the caret paragraph around an inserted table, prunes empty halves (Codex P2)", () => {
+      const el = region('<p class="styled">Hello world</p>');
+      placeCaret(el.querySelector("p") as HTMLElement, 5);
+      expect(insertRichTable(el, 2, 2)).toBe(true);
+      const table = el.querySelector("table") as HTMLElement;
+      expect(table.parentElement).toBe(el);
+      const paragraphs = [...el.querySelectorAll("p")];
+      expect(paragraphs.map((p) => p.textContent)).toEqual(["Hello", " world"]);
+      expect(paragraphs[1].getAttribute("class")).toBe("styled");
+      clearSelection();
+      el.remove();
+
+      const atStart = region('<p class="styled">Hello</p>');
+      placeCaret(atStart.querySelector("p") as HTMLElement, 0);
+      expect(insertRichHorizontalRule(atStart)).toBe(true);
+      // Caret at the very start: the empty leading half is pruned, not left
+      // as a stray empty paragraph.
+      expect(atStart.querySelectorAll("p")).toHaveLength(1);
+      expect(atStart.querySelector("p")?.textContent).toBe("Hello");
+      expect(atStart.querySelector("p")?.getAttribute("class")).toBe("styled");
+      clearSelection();
+      atStart.remove();
+    });
+
+    it("refuses structural edits on merged-cell tables, markup untouched (Codex P2)", () => {
+      const merged =
+        "<table><tbody>" +
+        '<tr><td colspan="2">AB</td></tr>' +
+        "<tr><td>A</td><td>B</td></tr>" +
+        "</tbody></table>";
+      const el = region(merged);
+      caretInCell(el, 1, 1);
+      const before = el.innerHTML;
+      // Child indexes are not logical columns here: deleting "column 1"
+      // from the first row's C-equivalent would remove B from row two.
+      expect(addRichTableColumn(el)).toBe(false);
+      expect(deleteRichTableColumn(el)).toBe(false);
+      expect(addRichTableRow(el)).toBe(false);
+      expect(deleteRichTableRow(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      // Whole-table delete stays available on merged tables.
+      expect(deleteRichTable(el)).toBe(true);
+      expect(el.querySelector("table")).toBeNull();
+      clearSelection();
+      el.remove();
+
+      const rowspan = region(
+        '<table><tbody><tr><td rowspan="2">X</td><td>1</td></tr>' +
+          "<tr><td>2</td></tr></tbody></table>",
+      );
+      caretInCell(rowspan, 1, 0);
+      expect(deleteRichTableColumn(rowspan)).toBe(false);
+      expect(rowspan.querySelectorAll("table tr")).toHaveLength(2);
+      clearSelection();
+      rowspan.remove();
+    });
+
+    it("treats rowspan=0 (span to row-group end) as merged (Codex round-2 P2)", () => {
+      const el = region(
+        '<table><tbody><tr><td rowspan="0">A</td><td>B</td></tr>' +
+          "<tr><td>C</td></tr></tbody></table>",
+      );
+      caretInCell(el, 1, 0);
+      const before = el.innerHTML;
+      expect(deleteRichTableColumn(el)).toBe(false);
+      expect(addRichTableColumn(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses block inserts for cross-cell selections, contents preserved (Codex round-2 P2)", () => {
+      const el = region(TABLE_HTML);
+      const firstCellText = el.querySelectorAll("td")[0].firstChild as Text;
+      const lastCellText = el.querySelectorAll("td")[3].firstChild as Text;
+      const range = el.ownerDocument.createRange();
+      range.setStart(firstCellText, 0);
+      range.setEnd(lastCellText, 1);
+      const selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      const before = el.innerHTML;
+      expect(insertRichTable(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      expect(insertRichHorizontalRule(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      expect(el.textContent).toContain("a1");
+      expect(el.textContent).toContain("b2");
+      clearSelection();
+      el.remove();
+    });
+
+    it("still inserts a medial block inside a single cell selection", () => {
+      const el = region(TABLE_HTML);
+      const cellText = el.querySelectorAll("td")[1].firstChild as Text;
+      const range = el.ownerDocument.createRange();
+      range.setStart(cellText, 0);
+      range.setEnd(cellText, 2);
+      const selection = el.ownerDocument.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(insertRichHorizontalRule(el)).toBe(true);
+      const cell = [...el.querySelectorAll("td")].find(
+        (candidate) => candidate.querySelector("hr") != null,
+      );
+      expect(cell).not.toBeUndefined();
+      clearSelection();
+      el.remove();
+    });
+
+    it("refuses block inserts into a paragraph-hosted field (Codex round-3 P2)", () => {
+      // Assembled fields can map directly onto a <p>; nesting a block
+      // inside it would lose the trailing text on reparse.
+      const host = document.createElement("p");
+      host.textContent = "Hello world";
+      document.body.appendChild(host);
+      placeCaret(host, 5);
+      const before = host.innerHTML;
+      expect(insertRichHorizontalRule(host)).toBe(false);
+      expect(insertRichTable(host)).toBe(false);
+      expect(host.innerHTML).toBe(before);
+      clearSelection();
+      host.remove();
+    });
+
+    it("refuses column edits on colgroup tables but still allows row edits (Codex round-3 P2)", () => {
+      const el = region(
+        "<table><colgroup><col><col></colgroup><tbody>" +
+          "<tr><td>a1</td><td>a2</td></tr>" +
+          "</tbody></table>",
+      );
+      caretInCell(el, 0, 0);
+      const before = el.innerHTML;
+      expect(addRichTableColumn(el)).toBe(false);
+      expect(deleteRichTableColumn(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      expect(addRichTableRow(el)).toBe(true);
+      expect(el.querySelectorAll("tr")).toHaveLength(2);
+      expect(deleteRichTable(el)).toBe(true);
       clearSelection();
       el.remove();
     });

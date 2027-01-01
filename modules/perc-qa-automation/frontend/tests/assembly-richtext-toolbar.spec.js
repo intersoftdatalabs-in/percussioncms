@@ -983,4 +983,131 @@ test.describe("assembly host rich-text toolbar", () => {
       assertQuiet(blocked, consoleErrors);
     },
   );
+
+  test(
+    "strikethrough and horizontal rule persist through Save (#9845)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const html = { current: OLD_HTML };
+      const puts = await installAssemblyRoutes(page, { html });
+      const { body } = await openToolbar(page);
+
+      const strike = page.locator('[data-testid="assembly-rich-strikethrough"]');
+      await expect(strike).toHaveAttribute("aria-pressed", "false");
+      await strike.click();
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML))
+        .toContain("<s>");
+      await expect(strike).toHaveAttribute("aria-pressed", "true");
+
+      await page.locator('[data-testid="assembly-rich-hrule"]').click();
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML))
+        .toContain("<hr");
+      expect(puts, "formatting without Save must not write").toEqual([]);
+
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(/saved/i, {
+        timeout: 10_000,
+      });
+      expect(puts.some((bodyText) => bodyText.includes("<s>"))).toBeTruthy();
+      expect(puts.some((bodyText) => bodyText.includes("<hr"))).toBeTruthy();
+
+      // Reload keeps the extended formatting markup.
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloaded = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      await expect
+        .poll(async () =>
+          reloaded
+            .locator('[data-testid="assembly-inline-field-description"]')
+            .evaluate((el) => el.innerHTML.trim()),
+        )
+        .toContain("<s>");
+      await expect
+        .poll(async () =>
+          reloaded
+            .locator('[data-testid="assembly-inline-field-description"]')
+            .evaluate((el) => el.innerHTML),
+        )
+        .toContain("<hr");
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "table insert, add-row, and delete-column persist through Save (#9845)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const html = { current: OLD_HTML };
+      const puts = await installAssemblyRoutes(page, { html });
+      const { body } = await openToolbar(page);
+
+      const rowCount = () =>
+        body.evaluate((el) => el.querySelectorAll("table tr").length);
+      const colCount = () =>
+        body.evaluate((el) => el.querySelector("table tr")?.children.length ?? 0);
+
+      // Table-edit controls stay disabled until the caret sits in a table.
+      await expect(
+        page.locator('[data-testid="assembly-rich-table-add-row"]'),
+      ).toBeDisabled();
+
+      await page.locator('[data-testid="assembly-rich-table-insert"]').click();
+      await expect.poll(rowCount).toBe(3);
+      await expect.poll(colCount).toBe(3);
+      // Insert parks the caret in the first body cell: edits arm at once.
+      await expect(
+        page.locator('[data-testid="assembly-rich-table-add-row"]'),
+      ).toBeEnabled();
+
+      await page.locator('[data-testid="assembly-rich-table-add-row"]').click();
+      await expect.poll(rowCount).toBe(4);
+
+      await page.locator('[data-testid="assembly-rich-table-delete-col"]').click();
+      await expect.poll(colCount).toBe(2);
+
+      // C5 Live Proof (#9845): capture the passing surface with the inserted
+      // table in the region. Committed copy:
+      // docs/ai-generated/proofs/issue-9845-richtext-table.png
+      await page.screenshot({
+        path: "test-results/live-proof-9845-richtext-table.png",
+        fullPage: true,
+      });
+
+      expect(puts, "table edits without Save must not write").toEqual([]);
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(/saved/i, {
+        timeout: 10_000,
+      });
+      expect(puts.some((bodyText) => bodyText.includes("<table"))).toBeTruthy();
+
+      // Reload keeps the table with the edited row/column counts.
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloaded = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const reloadedBody = reloaded.locator(
+        '[data-testid="assembly-inline-field-description"]',
+      );
+      await expect
+        .poll(async () =>
+          reloadedBody.evaluate((el) => el.querySelectorAll("table tr").length),
+        )
+        .toBe(4);
+      await expect
+        .poll(async () =>
+          reloadedBody.evaluate(
+            (el) => el.querySelector("table tr")?.children.length ?? 0,
+          ),
+        )
+        .toBe(2);
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
 });

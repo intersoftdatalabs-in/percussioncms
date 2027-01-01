@@ -349,4 +349,125 @@ describe("RichTextToolbar", () => {
     // Unlink is disabled (no link), so travel lands on the link button.
     expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-link"));
   });
+
+  it("toggles strikethrough, subscript, and superscript with pressed states (#9845)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const strike = screen.getByTestId("assembly-rich-strikethrough");
+    expect(strike.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(strike);
+    expect(target.querySelector("s")).not.toBeNull();
+    expect(strike.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(strike);
+    expect(target.querySelector("s")).toBeNull();
+    expect(strike.getAttribute("aria-pressed")).toBe("false");
+
+    const sub = screen.getByTestId("assembly-rich-subscript");
+    fireEvent.click(sub);
+    expect(target.querySelector("sub")).not.toBeNull();
+    expect(sub.getAttribute("aria-pressed")).toBe("true");
+
+    const sup = screen.getByTestId("assembly-rich-superscript");
+    fireEvent.click(sup);
+    expect(target.querySelector("sup")).not.toBeNull();
+    expect(sup.getAttribute("aria-pressed")).toBe("true");
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+  });
+
+  it("inserts a horizontal rule and reports the markup (#9845)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const hrule = screen.getByTestId("assembly-rich-hrule");
+    // Action button: no pressed state.
+    expect(hrule.hasAttribute("aria-pressed")).toBe(false);
+    fireEvent.click(hrule);
+    expect(target.querySelector("hr")).not.toBeNull();
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+  });
+
+  it("keeps table-edit controls disabled outside a table (#9845)", () => {
+    const target = makeTarget("<p>plain text</p>");
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    for (const testId of [
+      "assembly-rich-table-add-row",
+      "assembly-rich-table-delete-row",
+      "assembly-rich-table-add-col",
+      "assembly-rich-table-delete-col",
+      "assembly-rich-table-delete",
+    ]) {
+      expect((screen.getByTestId(testId) as HTMLButtonElement).disabled).toBe(true);
+    }
+    // Insert stays available everywhere.
+    expect(
+      (screen.getByTestId("assembly-rich-table-insert") as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("inserts a table, arms the edit controls, and grows it (#9845)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("assembly-rich-table-insert"));
+    expect(target.querySelectorAll("table tr")).toHaveLength(3);
+    expect(target.querySelectorAll("table th")).toHaveLength(3);
+    // The insert parks the caret in the first body cell, so the edit
+    // controls arm without another click into the region.
+    const addRow = screen.getByTestId(
+      "assembly-rich-table-add-row",
+    ) as HTMLButtonElement;
+    expect(addRow.disabled).toBe(false);
+    fireEvent.click(addRow);
+    expect(target.querySelectorAll("table tr")).toHaveLength(4);
+    fireEvent.click(screen.getByTestId("assembly-rich-table-add-col"));
+    expect(target.querySelectorAll("table tr")[0].children).toHaveLength(4);
+    fireEvent.click(screen.getByTestId("assembly-rich-table-delete-row"));
+    expect(target.querySelectorAll("table tr")).toHaveLength(3);
+    fireEvent.click(screen.getByTestId("assembly-rich-table-delete-col"));
+    expect(target.querySelectorAll("table tr")[0].children).toHaveLength(3);
+    fireEvent.click(screen.getByTestId("assembly-rich-table-delete"));
+    expect(target.querySelector("table")).toBeNull();
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+    document.getSelection()?.removeAllRanges();
+  });
+
+  it("skips the disabled table-edit controls in arrow-key travel (#9845)", () => {
+    const target = makeTarget("<p>plain text</p>");
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    const insert = screen.getByTestId("assembly-rich-table-insert");
+    insert.focus();
+    fireEvent.keyDown(insert, { key: "ArrowRight" });
+    // Add/delete row/column and delete-table are disabled outside a table,
+    // so travel lands on the link button.
+    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-link"));
+    // Horizontal rule travels between Numbered list and Insert table.
+    const numbered = screen.getByTestId("assembly-rich-numbered");
+    numbered.focus();
+    fireEvent.keyDown(numbered, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-hrule"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(insert);
+  });
 });
