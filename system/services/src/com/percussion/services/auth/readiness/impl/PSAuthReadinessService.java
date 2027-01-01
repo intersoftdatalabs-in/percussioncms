@@ -1348,6 +1348,10 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
    *       or expired MDS root certificate, or an out-of-range {@code mdsCacheMinutes} is FAIL; an
    *       MDS root expiring within the same 30-day window is WARN; a MDS root path without a
    *       metadata URL is reported as an ignored-setting WARN.
+   *   <li>an unsupported {@code keystoreType} or an out-of-range/non-integer {@code
+   *       mdsCacheMinutes} is FAIL even when the corresponding anchor source is not configured,
+   *       matching {@code PSWebAuthnTrustAnchorResolver.resolveConfig}, which validates both
+   *       scalar settings unconditionally on every registration.
    * </ul>
    *
    * <p>The check is secret-free: the keystore password is only fed to {@link KeyStore#load} and
@@ -1372,6 +1376,13 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
             failures);
     evaluateAaguidConflicts(allowedAaguids, blockedAaguids, failures, warnings);
 
+    // The resolver validates keystoreType and mdsCacheMinutes unconditionally in
+    // resolveConfig(), so readiness must too: an invalid scalar must FAIL here even when no
+    // keystore/MDS URL is configured, instead of reporting PASS while registrations throw.
+    String keystoreType = evaluateKeystoreType(props, failures);
+    evaluateMdsCacheMinutes(
+        props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_CACHE_MINUTES), failures);
+
     String keystorePath =
         StringUtils.trimToEmpty(
             props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_PATH));
@@ -1383,10 +1394,11 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
             props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH));
     boolean keystoreConfigured = !keystorePath.isEmpty();
     boolean mdsConfigured = !mdsUrl.isEmpty();
-    if (keystoreConfigured) {
-      evaluateTrustAnchorKeystore(props, keystorePath, now, failures, warnings, okParts);
+    if (keystoreConfigured && keystoreType != null) {
+      evaluateTrustAnchorKeystore(
+          props, keystorePath, keystoreType, now, failures, warnings, okParts);
     }
-    evaluateMdsTrustAnchor(props, mdsUrl, mdsRootPath, now, failures, warnings, okParts);
+    evaluateMdsTrustAnchor(mdsUrl, mdsRootPath, now, failures, warnings, okParts);
 
     if (!keystoreConfigured && !mdsConfigured) {
       if (PSWebAuthnConfigResolver.ATTESTATION_DIRECT.equals(attestation)) {
@@ -1492,21 +1504,18 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
     }
   }
 
-  private static void evaluateTrustAnchorKeystore(
-      Properties props,
-      String keystorePath,
-      Instant now,
-      List<String> failures,
-      List<String> warnings,
-      List<String> okParts) {
-    int failuresBefore = failures.size();
-    int warningsBefore = warnings.size();
+  /**
+   * Validates {@code keystoreType} exactly as {@code resolveConfig} does (blank defaults to JKS,
+   * otherwise only JKS/PKCS12). Returns the normalized type, or {@code null} after recording a
+   * failure when unsupported.
+   */
+  private static String evaluateKeystoreType(Properties props, List<String> failures) {
     String keystoreType =
         StringUtils.trimToEmpty(
                 props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_TYPE))
             .toUpperCase(Locale.ROOT);
     if (keystoreType.isEmpty()) {
-      keystoreType = PSWebAuthnTrustAnchorResolver.KEYSTORE_TYPE_JKS;
+      return PSWebAuthnTrustAnchorResolver.KEYSTORE_TYPE_JKS;
     }
     if (!PSWebAuthnTrustAnchorResolver.KEYSTORE_TYPE_JKS.equals(keystoreType)
         && !PSWebAuthnTrustAnchorResolver.KEYSTORE_TYPE_PKCS12.equals(keystoreType)) {
@@ -1514,8 +1523,21 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
           PSWebAuthnTrustAnchorResolver.PROP_KEYSTORE_TYPE
               + " must be JKS or PKCS12: "
               + keystoreType);
-      return;
+      return null;
     }
+    return keystoreType;
+  }
+
+  private static void evaluateTrustAnchorKeystore(
+      Properties props,
+      String keystorePath,
+      String keystoreType,
+      Instant now,
+      List<String> failures,
+      List<String> warnings,
+      List<String> okParts) {
+    int failuresBefore = failures.size();
+    int warningsBefore = warnings.size();
     Path keystoreFile = toPathOrNull(keystorePath);
     if (keystoreFile == null) {
       failures.add(
@@ -1597,7 +1619,6 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
   }
 
   private static void evaluateMdsTrustAnchor(
-      Properties props,
       String mdsUrl,
       String mdsRootPath,
       Instant now,
@@ -1631,8 +1652,7 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
       failures.add(
           PSWebAuthnTrustAnchorResolver.PROP_MDS_METADATA_URL + " is not a valid URI: " + mdsUrl);
     }
-    evaluateMdsCacheMinutes(
-        props.getProperty(PSWebAuthnTrustAnchorResolver.PROP_MDS_CACHE_MINUTES), failures);
+    // mdsCacheMinutes is validated unconditionally by the caller (see checkWebAuthnTrustAnchors).
     if (mdsRootPath.isEmpty()) {
       failures.add(
           PSWebAuthnTrustAnchorResolver.PROP_MDS_ROOT_CERTIFICATE_PATH

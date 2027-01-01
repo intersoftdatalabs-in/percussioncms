@@ -986,6 +986,36 @@ class PSAuthReadinessServiceTest {
   }
 
   @Test
+  void webauthnTrustAnchorCheckFailsForInvalidScalarSettingsWithoutConfiguredAnchors() {
+    // PSWebAuthnTrustAnchorResolver.resolveConfig() validates keystoreType and
+    // mdsCacheMinutes unconditionally, so readiness must FAIL on invalid scalars even
+    // when no keystore path / MDS URL is configured (no false PASS).
+    Properties badCacheNoMds = new Properties();
+    badCacheNoMds.setProperty("auth.webauthn.trustAnchors.mdsCacheMinutes", "99999");
+    PSAuthInfraCheck badCacheCheck = trustAnchorCheck(badCacheNoMds);
+    assertEquals(PSAuthCheckStatus.FAIL, badCacheCheck.getStatus());
+    assertTrue(badCacheCheck.getSummary().contains("must be between 1 and 10080"));
+
+    Properties nonIntegerCacheNoMds = new Properties();
+    nonIntegerCacheNoMds.setProperty("auth.webauthn.trustAnchors.mdsCacheMinutes", "not-a-number");
+    PSAuthInfraCheck nonIntegerCacheCheck = trustAnchorCheck(nonIntegerCacheNoMds);
+    assertEquals(PSAuthCheckStatus.FAIL, nonIntegerCacheCheck.getStatus());
+    assertTrue(nonIntegerCacheCheck.getSummary().contains("must be an integer between 1 and 10080"));
+
+    Properties badTypeNoKeystore = new Properties();
+    badTypeNoKeystore.setProperty("auth.webauthn.trustAnchors.keystoreType", "JCEKS");
+    PSAuthInfraCheck badTypeCheck = trustAnchorCheck(badTypeNoKeystore);
+    assertEquals(PSAuthCheckStatus.FAIL, badTypeCheck.getStatus());
+    assertTrue(badTypeCheck.getSummary().contains("must be JKS or PKCS12"));
+
+    Properties validScalarsNoAnchors = new Properties();
+    validScalarsNoAnchors.setProperty("auth.webauthn.trustAnchors.keystoreType", "PKCS12");
+    validScalarsNoAnchors.setProperty("auth.webauthn.trustAnchors.mdsCacheMinutes", "1440");
+    PSAuthInfraCheck validScalarsCheck = trustAnchorCheck(validScalarsNoAnchors);
+    assertEquals(PSAuthCheckStatus.PASS, validScalarsCheck.getStatus());
+  }
+
+  @Test
   void webauthnTrustAnchorCheckFailsForInvalidAttestationAndAaguidLists() {
     Properties invalidAttestation = new Properties();
     invalidAttestation.setProperty("auth.webauthn.attestation", "indirect");
