@@ -131,14 +131,37 @@ describe("configcatalog api", () => {
 
   it("readOnly is coerced from the wire for read-only domain entries (#9122)", () => {
     const entry = asConfigurationCatalogEntry({
-      key: "log4j2.logger.com.percussion.level",
+      key: "log4j2.appender.FILE.fileName",
       category: "Logging",
       sourceFile: "log4j2.xml",
-      currentValue: "info",
+      currentValue: "${logdir}/server.log",
       secret: false,
       readOnly: true,
     });
     expect(entry?.readOnly).toBe(true);
+    // Promoted CMS logger levels (#9836) arrive writable with the level enum vocabulary.
+    const logger = asConfigurationCatalogEntry({
+      key: "log4j2.logger.com.percussion.level",
+      category: "Logging",
+      sourceFile: "log4j2.xml",
+      currentValue: "INFO",
+      secret: false,
+      readOnly: false,
+      allowedValues: ["ALL", "DEBUG", "ERROR", "FATAL", "INFO", "OFF", "TRACE", "WARN"],
+      allowEmpty: false,
+    });
+    expect(logger?.readOnly).toBe(false);
+    expect(logger?.allowedValues).toEqual([
+      "ALL",
+      "DEBUG",
+      "ERROR",
+      "FATAL",
+      "INFO",
+      "OFF",
+      "TRACE",
+      "WARN",
+    ]);
+    expect(logger?.allowEmpty).toBe(false);
     // Writable-domain entries carry readOnly=false (or absent on older payloads).
     expect(asConfigurationCatalogEntry({ key: "bindPort", readOnly: false })?.readOnly).toBe(false);
     expect(asConfigurationCatalogEntry({ key: "bindPort" })?.readOnly).toBeUndefined();

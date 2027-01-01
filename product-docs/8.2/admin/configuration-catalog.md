@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, one-click reset to the shipped default (#9481), bulk reset with multi-select and dry-run preview (#9655), durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399), plus the read-only DTS service-webapp properties (perc-context.properties per service, perc-form-processor.properties, perc-email.properties, perc-membership-services.properties, cacheManage.properties, perc-metadata-services.properties, perc-polls-services.properties) and CMS secure-webapp conf/perc properties (perc-email.properties, perc-encryption.properties, perc-secured-sections.properties), with ENC(...)/password/secret values always masked (#9480), plus the read-only CMS Jetty module descriptors (modules/*.mod for perc, perc-config, perc-ds, perc-logging, perc-mq, jvm, contrast), clientproxy.properties, the config.xml PSXJavaPluginConfig section, and the rxconfig/secure key files (.key/.legacy-key, always masked) (#9761), plus the read-only remaining deployed config files (fop.config, Categories default/tree XML, ContentEditorSystemDef.xml, InstallPackages.xml and InstallPackages.upgrade.xml, sys_DatabaseFunctionDefs.xml, velocity.properties, velocity-precompile.properties, and Velocity tools.xml) (#9780)
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, one-click reset to the shipped default (#9481), bulk reset with multi-select and dry-run preview (#9655), durable change audit history, plus logging (writable CMS log4j2.xml logger levels, #9836; read-only log4j2 appender paths, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399), plus the read-only DTS service-webapp properties (perc-context.properties per service, perc-form-processor.properties, perc-email.properties, perc-membership-services.properties, cacheManage.properties, perc-metadata-services.properties, perc-polls-services.properties) and CMS secure-webapp conf/perc properties (perc-email.properties, perc-encryption.properties, perc-secured-sections.properties), with ENC(...)/password/secret values always masked (#9480), plus the read-only CMS Jetty module descriptors (modules/*.mod for perc, perc-config, perc-ds, perc-logging, perc-mq, jvm, contrast), clientproxy.properties, the config.xml PSXJavaPluginConfig section, and the rxconfig/secure key files (.key/.legacy-key, always masked) (#9761), plus the read-only remaining deployed config files (fop.config, Categories default/tree XML, ContentEditorSystemDef.xml, InstallPackages.xml and InstallPackages.upgrade.xml, sys_DatabaseFunctionDefs.xml, velocity.properties, velocity-precompile.properties, and Velocity tools.xml) (#9780)
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -37,8 +37,9 @@ default?", and "will changing this require a restart?".
 The catalog covers the **Server/JVM domain** — keys sourced from
 `rxconfig/Server/server.properties` and the `config.xml` server
 configuration (`PSXServerConfiguration`, including its `PSXLogger`, `PSXServerCacheSettings`,
-`PSXSearchConfig`, auth, sandbox, ACL, and applet operational sections) — plus **read-only discovered domains**
-(#9122): `log4j2.xml` logger levels and appender file paths, and
+`PSXSearchConfig`, auth, sandbox, ACL, and applet operational sections) — plus **discovered domains**
+(#9122): `log4j2.xml` logger levels (writable typed enum entries since #9836) and appender
+file paths (read-only), and
 `perc-datasources` datasource definitions (driver, credential-free JDBC URL
 host summary, username/password masked, pool size, datasource/JNDI name); and
 the **read-only CMS Jetty domains** (#9236): `jetty/base/etc/perc-ds.properties` /
@@ -447,8 +448,10 @@ Choose **Backup history** in a key's detail panel to inspect every managed backu
   every key whose value actually changes is live-refreshed, pending-restart
   flagged, and audit-logged.
 - History is **Admin only** (HTTP 403 for Designer callers) because snapshots can
-  reveal past non-secret values. Read-only domain entries (`log4j2.xml` /
-  `perc-datasources`) have no managed backups and show an empty history.
+  reveal past non-secret values. Read-only domain entries (`perc-datasources`, the
+  `log4j2.xml` appender paths, and the other read-only domains below) have no managed
+  backups and show an empty history; promoted `log4j2.xml` logger levels (#9836) do
+  have managed backups, history, and rollback like every other writable key.
 - Backups are **retained per source file (20 snapshots)**; each new backup prunes
   the oldest beyond that bound. Pruning only ever removes `<file>.bak.*` snapshots —
   the active `server.properties` / `config.xml` file is never deleted. Backup IDs are
@@ -618,18 +621,37 @@ identical preview/apply pipeline below:
   in this mode; it defaults to `true`; add repeatable `?selectedKeys=<key>` parameters for a
   selective apply, #9703).
 
-## Read-only logging and datasource domains (#9122)
+## Logging and datasource domains (#9122, logger levels writable #9836)
 
-The catalog also discovers entries from two files that are **inspect-only** in this
-screen — shown with a **Read-only** badge, with the editor, **Save**, and **Roll back
-last change** controls disabled and an explanation in the detail panel:
+The catalog also discovers entries from two files:
 
 - **Logging (`log4j2.xml`)** — one entry per configured logger level
   (`log4j2.logger.<name>.level`, plus `log4j2.logger.root.level`) and per
   appender file path / rolled-file pattern (`log4j2.appender.<name>.fileName` /
   `.filePattern`), discovered from the deployed Jetty perc-logging `log4j2.xml`.
-  Loggers without an explicit level (they inherit) produce no entry. To change a
-  level, edit `log4j2.xml` and restart (or reload logging) as you would today.
+  In the CMS file every named/root logger element produces a writable level entry —
+  including loggers without an explicit level (they inherit), whose current value is
+  blank/unset until a level is set. (Level-less loggers in the read-only DTS/Tomcat
+  files still produce no entry.)
+  - **Logger levels are writable typed enum entries (#9836).** Admin callers edit a
+    level from the schema-driven select (`OFF`, `FATAL`, `ERROR`, `WARN`, `INFO`,
+    `DEBUG`, `TRACE`, `ALL`; matching is case-insensitive and the value is saved in
+    canonical upper case). The save runs through the same safeguards as every other
+    writable key: invalid levels return HTTP 400 with the file untouched, a stale
+    concurrency token returns HTTP 409, the prior file is backed up, only the target
+    logger's `level` attribute is rewritten (appenders, sibling loggers, and comments
+    are preserved), the change is audit-logged, and the key is flagged **Pending
+    restart** — restart the server (or reload logging) to apply the new level.
+    Rollback, history, reset-to-default (which removes the explicit level so the
+    logger inherits again — the entry stays in the catalog with a blank current value,
+    so the reset can be rolled back or a new level set without editing the file by
+    hand), and import all work for these keys. Designer callers can
+    browse and inspect logger levels but every write control stays disabled
+    (`canEdit=false`), and the server rejects their writes with HTTP 403.
+  - **Appender paths stay read-only**: shown with a **Read-only** badge, with the
+    editor, **Save**, and **Roll back last change** controls disabled and an
+    explanation in the detail panel. The per-service DTS `*-log4j2.xml` files and
+    `log4j2-tomcat.xml` likewise stay read-only for every logger level.
 - **Datasources (`perc-datasources.properties` / `perc-datasources.xml`)** — the
   JDBC driver class, a **credential-free JDBC URL summary** (subprotocol, host,
   port, and database only — userinfo, credential parameters such as
@@ -1458,7 +1480,7 @@ response showing a raw password as a defect and report it.
 | Diagnostics (#9067) | `enableDebugTools`, `enableEstimateStatistics`, `enablePagination`, `domain` |
 | Server XML (`config.xml`) | Request root, default application, session timeout, full-text search, `PSXLogger` flags, server cache, `PSXSearchConfig` operational settings, auth/sandbox/ACL/applet flags (#9235) |
 | Remaining `config.xml` sections (read-only #9270) | `psxAcl.<type>.<name>.securityProviderType` / `.serverAccessLevel.*`, `jdbcDrivers.<driver>.className`/`.containerTypeMapping`, `securityProvider.<id>.*` (`tableName`, `datasourceName`, `uidColumn`, `passwordColumn`/`passwordFilter` masked), `psxSearchConfig.resultProcessingExits.<setId>.<n>.name` |
-| Logging XML (`log4j2.xml`, read-only #9122) | `log4j2.logger.<name>.level`, root level, appender `fileName`/`filePattern` |
+| Logging XML (`log4j2.xml`; logger levels writable #9836, appender paths read-only #9122) | `log4j2.logger.<name>.level` (typed enum: `OFF\|FATAL\|ERROR\|WARN\|INFO\|DEBUG\|TRACE\|ALL`), root level, appender `fileName`/`filePattern` (read-only) |
 | Logger (`rxlogger.properties`, read-only #9270) | `rxlogger.log4j.rootLogger`, `rxlogger.log4j.appender.<name>.<attr>`, `rxlogger.log4j.logger.<name>` |
 | Audit logging (`audit-log.properties`/`perc-auditlog.conf`, read-only #9270) | `auditLog.<key>` / `percAuditlog.<key>` (`generateLog`, `filePath`, `fileName`, `filePattern`, `extension`, `initiator_type_uri`, `target_type_uri`, `observer_type_uri`, action mappings) |
 | Object store (`objectstore.properties`, read-only #9270) | `objectStore.driverType`, `serverName`, `databaseName`, `objectDirectory`, `loginId`/`loginPw` (masked) |
@@ -1579,7 +1601,9 @@ REST (secrets masked in every response):
   same as an unknown key.
 - `PUT /services/configcatalog/{key}` with `{ "value": "<typed value>" }` —
   **Admin only**. Invalid values return 400 with nothing written; unknown
-  keys return 404; **read-only keys (`log4j2.xml`/`perc-datasources`, #9122;
+  keys return 404; **read-only keys (`log4j2.xml` appender paths/`perc-datasources`, #9122 — CMS
+  `log4j2.logger.<name>.level` keys are writable typed-enum exceptions since #9836, and an
+  invalid level value returns 400 as above;
   `perc-ds.*`/`installation.properties`/`perc-ssl.xml`/`start.d` ini keys,
   #9236; outbound files, #9237; `audit-log.properties`/`perc-auditlog.conf`/`rxlogger.properties`/`objectstore.properties`/`authtypes.properties` and read-only `config.xml` section keys, #9270; DTS `perc-catalina.properties`/`perc-security.properties`/`*-log4j2.xml`/`catalina.properties`/`context.xml`/`server.xml`/`log4j2-tomcat.xml` keys, #9271; `rxrepository.properties`/`startupProcessManager.properties` and `BrowserUISettings` keys, #9314; `jettyModule.*` module-descriptor keys, `clientProxy.*` keys, `secure.*` key-file keys, and `psxJavaPluginConfig.*` keys, #9761; `fop.*`, `categories.*`, `contentEditorSystemDef.*`, `installPackages*`, `sysDatabaseFunction.*`, `velocity.*`, `velocityPrecompile.*`, and `velocityTools.*` keys, #9780) return 405** with nothing written. For secret keys, `""` or `"********"`
   keeps the stored secret. The response entry carries `pendingRestart: true`

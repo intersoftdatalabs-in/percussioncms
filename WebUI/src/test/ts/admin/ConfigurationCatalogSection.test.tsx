@@ -3403,14 +3403,32 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.queryByTestId("config-catalog-table")).toBeNull();
   });
 
-  // Read-only domains (#9122): log4j2 logger levels and perc-datasources metadata.
+  // Logging domain: CMS log4j2 logger levels are promoted writable typed-enum entries
+  // (#9836); perc-datasources metadata below stays read-only (#9122).
   const LOGGER_ENTRY = {
     key: "log4j2.logger.com.percussion.level",
     displayName: "Logger level: com.percussion",
     category: "Logging",
     sourceFile: "log4j2.xml",
     dataType: "string",
-    currentValue: "info",
+    currentValue: "INFO",
+    secret: false,
+    restartRequired: true,
+    visibility: "DEVELOPER",
+    modifiedFromDefault: false,
+    readOnly: false,
+    allowedValues: ["ALL", "DEBUG", "ERROR", "FATAL", "INFO", "OFF", "TRACE", "WARN"],
+    allowEmpty: false,
+  };
+
+  // Appender paths in the same log4j2.xml stay read-only (#9122/#9836).
+  const APPENDER_ENTRY = {
+    key: "log4j2.appender.FILE.fileName",
+    displayName: "Appender fileName: FILE",
+    category: "Logging",
+    sourceFile: "log4j2.xml",
+    dataType: "string",
+    currentValue: "${logdir}/server.log",
     secret: false,
     restartRequired: true,
     visibility: "DEVELOPER",
@@ -3494,12 +3512,14 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
   };
 
   it("renders a Read-only badge on read-only domain rows only (#9122)", async () => {
-    mockedList.mockResolvedValue([PORT, LOGGER_ENTRY, DS_PASSWORD_ENTRY]);
+    mockedList.mockResolvedValue([PORT, LOGGER_ENTRY, APPENDER_ENTRY, DS_PASSWORD_ENTRY]);
     render(<ConfigurationCatalogSection />);
 
     expect(
-      await screen.findByTestId("config-readonly-log4j2.logger.com.percussion.level"),
+      await screen.findByTestId("config-readonly-log4j2.appender.FILE.fileName"),
     ).toBeDefined();
+    // Promoted logger levels (#9836) are writable for Admins: no Read-only badge.
+    expect(screen.queryByTestId("config-readonly-log4j2.logger.com.percussion.level")).toBeNull();
     expect(screen.getByTestId("config-readonly-datasources.password")).toBeDefined();
     expect(screen.queryByTestId("config-readonly-bindPort")).toBeNull();
     // The datasource secret cell still renders only the mask.
@@ -3573,7 +3593,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
   it("offers Logging/Datasources categories and read-only source files in the filters (#9122)", async () => {
     mockedList.mockResolvedValue([LOGGER_ENTRY]);
     render(<ConfigurationCatalogSection />);
-    await screen.findByTestId("config-readonly-log4j2.logger.com.percussion.level");
+    await screen.findByTestId("config-inspect-log4j2.logger.com.percussion.level");
 
     const categoryOptions = Array.from(
       (screen.getByTestId("config-category-filter") as HTMLSelectElement).options,
@@ -3603,11 +3623,11 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
   });
 
   it("disables edit/save/rollback for read-only entries with an explanation (#9122)", async () => {
-    mockedList.mockResolvedValue([LOGGER_ENTRY, DS_PASSWORD_ENTRY]);
-    mockedGet.mockResolvedValue(LOGGER_ENTRY);
+    mockedList.mockResolvedValue([APPENDER_ENTRY, DS_PASSWORD_ENTRY]);
+    mockedGet.mockResolvedValue(APPENDER_ENTRY);
     render(<ConfigurationCatalogSection />);
     fireEvent.click(
-      await screen.findByTestId("config-inspect-log4j2.logger.com.percussion.level"),
+      await screen.findByTestId("config-inspect-log4j2.appender.FILE.fileName"),
     );
     await waitFor(() => expect(screen.getByTestId("config-detail-readonly")).toBeDefined());
     expect(screen.getByTestId("config-detail-readonly").textContent).toMatch(/Yes/);
@@ -3624,6 +3644,70 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(
       (screen.getByTestId("config-history-button") as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+
+  it("renders promoted log4j2 logger levels as an editable enum select for Admins (#9836)", async () => {
+    mockedList.mockResolvedValue([LOGGER_ENTRY]);
+    mockedGet.mockResolvedValue(LOGGER_ENTRY);
+    mockedUpdate.mockResolvedValue({ ...LOGGER_ENTRY, currentValue: "DEBUG" });
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(
+      await screen.findByTestId("config-inspect-log4j2.logger.com.percussion.level"),
+    );
+    await screen.findByTestId("config-detail");
+
+    // Writable typed enum (#9836): full level vocabulary, current value selected, not read-only.
+    expect(screen.queryByTestId("config-readonly-hint")).toBeNull();
+    const editor = screen.getByTestId("config-edit-input") as HTMLSelectElement;
+    expect(editor.tagName).toBe("SELECT");
+    expect(editor.disabled).toBe(false);
+    expect(Array.from(editor.options).map((o) => o.value)).toEqual([
+      "ALL",
+      "DEBUG",
+      "ERROR",
+      "FATAL",
+      "INFO",
+      "OFF",
+      "TRACE",
+      "WARN",
+    ]);
+    expect(editor.value).toBe("INFO");
+
+    fireEvent.change(editor, { target: { value: "DEBUG" } });
+    expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    await waitFor(() =>
+      expect(mockedUpdate).toHaveBeenCalledWith(
+        "log4j2.logger.com.percussion.level",
+        "DEBUG",
+        undefined,
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("DEBUG"),
+    );
+  });
+
+  it("keeps promoted log4j2 logger levels read-only for Designers (facets canEdit=false) (#9836)", async () => {
+    mockedFacets.mockResolvedValue({ ...DEFAULT_FACETS, canEdit: false });
+    mockedList.mockResolvedValue([LOGGER_ENTRY]);
+    mockedGet.mockResolvedValue(LOGGER_ENTRY);
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(
+      await screen.findByTestId("config-inspect-log4j2.logger.com.percussion.level"),
+    );
+    await screen.findByTestId("config-detail");
+
+    // The entry itself is writable server-side, but Designer mode disables every write control.
+    const editor = screen.getByTestId("config-edit-input") as HTMLSelectElement;
+    expect(editor.disabled).toBe(true);
+    expect((screen.getByTestId("config-save-button") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("config-rollback-button") as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    fireEvent.change(editor, { target: { value: "DEBUG" } });
+    fireEvent.click(screen.getByTestId("config-save-button"));
+    expect(mockedUpdate).not.toHaveBeenCalled();
   });
 
   it("renders CMS Jetty read-only domain rows masked and offers their categories/sources (#9236)", async () => {

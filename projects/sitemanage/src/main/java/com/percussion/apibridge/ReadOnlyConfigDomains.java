@@ -54,7 +54,12 @@ import org.w3c.dom.NodeList;
  * CMS Jetty runtime files (#9236: {@code perc-ds.properties}/{@code perc-ds.xml}, {@code
  * installation.properties}, {@code perc-ssl.xml}, {@code start.d/jvm.ini}, {@code start.d/perc.ini}
  * and {@code start.d/shutdown.ini}) into catalog {@link ConfigurationCatalog.Definition} rows
- * flagged {@code readOnly=true}, plus their internal raw values.
+ * flagged {@code readOnly=true}, plus their internal raw values. The one promoted exception is
+ * the CMS {@code log4j2.xml} logger levels (#9836, Slice of #9029): root and named logger levels
+ * are discovered as typed writable enum entries ({@code OFF|FATAL|ERROR|WARN|INFO|DEBUG|TRACE|
+ * ALL}, restart-required) that the adaptor writes back to {@code log4j2.xml} under lock with
+ * backup/audit/rollback; appender paths in the CMS file and every DTS/Tomcat log4j2 entry stay
+ * read-only.
  *
  * <p>The outbound security &amp; publishing domains (#9237, Slice of #9029) extend the same
  * discovery to {@code allowedUrls.properties} / {@code blockedUrls.properties} (SSRF URL glob
@@ -610,7 +615,10 @@ final class ReadOnlyConfigDomains {
     final Map<String, String> rawValues = new LinkedHashMap<>();
 
     void add(ConfigurationCatalog.Definition definition, String rawValue) {
-      if (definitionsByKey.putIfAbsent(definition.key(), definition) == null) {
+      if (definitionsByKey.putIfAbsent(definition.key(), definition) == null && rawValue != null) {
+        // A retained definition may legitimately have no raw value yet (a CMS logger with no
+        // explicit level, #9836): absent-from-the-map reads back as null (= unset) exactly like
+        // every other unset key, and {@link Map#copyOf} in {@link #toDiscovery} rejects nulls.
         rawValues.put(definition.key(), rawValue);
       }
     }
@@ -809,7 +817,7 @@ final class ReadOnlyConfigDomains {
 
   private static void parseLog4j2(Path path, Accumulator acc) {
     parseLog4j2(
-        path, SOURCE_LOG4J2, "log4j2.", acc, ConfigurationCatalog.VISIBILITY_DEVELOPER);
+        path, SOURCE_LOG4J2, "log4j2.", acc, ConfigurationCatalog.VISIBILITY_DEVELOPER, true);
   }
 
   /**
@@ -817,32 +825,39 @@ final class ReadOnlyConfigDomains {
    * log4j2.xml} keeps its #9122 key names ({@code log4j2.*}, DEVELOPER visibility); DTS
    * per-service and Tomcat log4j2 files (#9271) pass a {@code dts.log4j2.<service>.} key prefix
    * and ADMIN visibility.
+   *
+   * <p>{@code writableLoggerLevels} (#9836) is true only for the CMS file: its logger levels are
+   * promoted from read-only discovery to typed writable enum entries (backup/audit/rollback via
+   * the adaptor). Appender paths in every log4j2 file — CMS included — and every level in the
+   * DTS/Tomcat files stay read-only.
    */
   private static void parseLog4j2(
       Path path,
       String sourceFile,
       String keyPrefix,
       Accumulator acc,
-      String visibility) {
+      String visibility,
+      boolean writableLoggerLevels) {
     Document doc = parseXmlQuietly(path, sourceFile);
     if (doc == null) {
       return;
     }
-    addLoggerLevelEntries(doc, acc, keyPrefix, sourceFile, visibility);
+    addLoggerLevelEntries(doc, acc, keyPrefix, sourceFile, visibility, writableLoggerLevels);
     addAppenderEntries(doc, acc, keyPrefix, sourceFile, visibility);
   }
 
   private static void addLoggerLevelEntries(
-      Document doc, Accumulator acc, String keyPrefix, String sourceFile, String visibility) {
+      Document doc,
+      Accumulator acc,
+      String keyPrefix,
+      String sourceFile,
+      String visibility,
+      boolean writableLoggerLevels) {
     for (String tag : LOGGER_TAGS) {
       NodeList loggers = doc.getElementsByTagName(tag);
       for (int i = 0; i < loggers.getLength(); i++) {
         if (!(loggers.item(i) instanceof Element logger)) {
           continue;
-        }
-        String level = StringUtils.trimToNull(logger.getAttribute("level"));
-        if (level == null) {
-          continue; // No explicit level: the logger inherits; nothing to discover.
         }
         String name = StringUtils.trimToNull(logger.getAttribute("name"));
         boolean root = tag.equals("Root") || tag.equals("AsyncRoot");
@@ -850,29 +865,91 @@ final class ReadOnlyConfigDomains {
         if (keyName == null) {
           continue;
         }
+        String level = StringUtils.trimToNull(logger.getAttribute("level"));
+        if (level == null && !writableLoggerLevels) {
+          continue; // Read-only domains: no explicit level — the logger inherits; nothing to show.
+        }
+        // Writable CMS loggers (#9836): retain the definition even with no explicit level, so a
+        // reset-to-default (which removes the attribute) or a never-set inherited logger stays
+        // discoverable — history/rollback/re-set remain reachable instead of a 404 after reset.
+        // The raw value is then null (unset/inherited); read-only/DTS loggers keep the skip above.
         // Preserve the logger name verbatim so distinct names never collide on a lossy
         // sanitization (a/b vs a-b) and existing CMS log4j2 keys keep their identity.
         String key = keyPrefix + "logger." + keyName + ".level";
         String display = root && name == null ? "Root logger level" : "Logger level: " + keyName;
-        acc.add(
-            readOnlyDef(
-                key,
-                display,
-                "Level configured for logger '"
-                    + keyName
-                    + "' in "
-                    + sourceFile
-                    + " (read-only; edit "
-                    + sourceFile
-                    + " and restart to change).",
-                CATEGORY_LOGGING,
-                sourceFile,
-                "string",
-                valueLooksCredentialBearing(level),
-                true,
-                visibility),
-            level);
+        boolean writable =
+            writableLoggerLevels && ConfigurationCatalog.isCmsLog4j2LoggerLevelKey(key);
+        addLoggerLevelEntry(acc, key, display, keyName, sourceFile, level, writable, visibility);
       }
+    }
+  }
+
+  /** Add one logger-level entry: promoted writable CMS levels (#9836) or a read-only row. */
+  private static void addLoggerLevelEntry(
+      Accumulator acc,
+      String key,
+      String display,
+      String keyName,
+      String sourceFile,
+      String level,
+      boolean writable,
+      String visibility) {
+    if (writable) {
+      // Promoted CMS logger level (#9836): typed writable enum (the pattern-based
+      // LOG4J2_LEVEL_VALUES rule in ConfigurationCatalog supplies allowedValues and the
+      // 400 validation), restart-required like the read-only row it replaces. The raw
+      // value is canonicalized to upper case so the shipped mixed-case spellings match
+      // the enum vocabulary; a null shipped default means reset-to-default removes the
+      // explicit level (the logger then inherits) — and a null live level (reset, or never
+      // set) still adds this writable definition with a null raw value, so the logger
+      // stays editable/rollback-able instead of vanishing from the catalog.
+      String description =
+          level == null
+              ? "No explicit level is set for logger '"
+                  + keyName
+                  + "' in "
+                  + sourceFile
+                  + " (it inherits). Setting one backs up "
+                  + sourceFile
+                  + ", rewrites only this logger's level, and requires a restart to apply."
+              : "Level configured for logger '"
+                  + keyName
+                  + "' in "
+                  + sourceFile
+                  + ". Changing it backs up "
+                  + sourceFile
+                  + ", rewrites only this logger's level, and requires a restart to apply.";
+      acc.add(
+          writableDef(
+              key,
+              display,
+              description,
+              CATEGORY_LOGGING,
+              sourceFile,
+              "string",
+              valueLooksCredentialBearing(level),
+              true,
+              visibility),
+          ConfigurationCatalog.normalizeLog4j2Level(level));
+    } else {
+      acc.add(
+          readOnlyDef(
+              key,
+              display,
+              "Level configured for logger '"
+                  + keyName
+                  + "' in "
+                  + sourceFile
+                  + " (read-only; edit "
+                  + sourceFile
+                  + " and restart to change).",
+              CATEGORY_LOGGING,
+              sourceFile,
+              "string",
+              valueLooksCredentialBearing(level),
+              true,
+              visibility),
+          level);
     }
   }
 
@@ -6137,7 +6214,8 @@ final class ReadOnlyConfigDomains {
           fileName,
           "dts.log4j2." + keyToken(service, "service") + ".",
           acc,
-          ConfigurationCatalog.VISIBILITY_ADMIN);
+          ConfigurationCatalog.VISIBILITY_ADMIN,
+          false);
     }
     if (isRegular(files.catalinaProperties())) {
       addDtsTomcatCatalinaProperties(files.catalinaProperties(), acc);
@@ -6154,7 +6232,8 @@ final class ReadOnlyConfigDomains {
           SOURCE_LOG4J2_TOMCAT,
           "dts.log4j2.tomcat.",
           acc,
-          ConfigurationCatalog.VISIBILITY_ADMIN);
+          ConfigurationCatalog.VISIBILITY_ADMIN,
+          false);
     }
     if (isRegular(files.dtsRealmProperties())) {
       addDtsRealmProperties(files.dtsRealmProperties(), acc);
@@ -10071,6 +10150,45 @@ final class ReadOnlyConfigDomains {
         restartRequired,
         visibility,
         true);
+  }
+
+  /**
+   * Writable twin of {@link #readOnlyDef} (#9836): same shape, {@code readOnly=false}. Used only
+   * for the promoted CMS {@code log4j2.xml} logger levels; the shipped default stays null (a
+   * reset removes the explicit level, but discovery retains this definition with a null raw
+   * value — see {@code addLoggerLevelEntries}).
+   */
+  private static ConfigurationCatalog.Definition writableDef(
+      String key,
+      String displayName,
+      String description,
+      String category,
+      String sourceFile,
+      String dataType,
+      boolean secret,
+      boolean restartRequired,
+      String visibility) {
+    return new ConfigurationCatalog.Definition(
+        key,
+        displayName,
+        description,
+        category,
+        sourceFile,
+        dataType,
+        null,
+        secret,
+        restartRequired,
+        visibility,
+        false);
+  }
+
+  /**
+   * Production write target for the promoted CMS logger levels (#9836): the first existing
+   * {@code log4j2.xml} candidate in the discovery layout order, or {@code null} when no deployed
+   * file is discoverable (the adaptor then fails the write cleanly instead of guessing a path).
+   */
+  static Path resolveLog4j2XmlPath() {
+    return firstExistingFile(log4j2Candidates());
   }
 
   private static String firstNonBlank(String... values) {

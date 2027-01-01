@@ -355,14 +355,31 @@ const PORT_ENTRY = {
   modifiedFromDefault: false,
 };
 
-// Read-only domain samples (#9122): discovered log4j2 + perc-datasources entries.
+// Logging domain samples: CMS log4j2 logger levels are promoted writable typed-enum
+// entries (#9836); appender paths in the same file and perc-datasources stay read-only (#9122).
 const LOGGER_ENTRY = {
   key: "log4j2.logger.com.percussion.level",
   displayName: "Logger level: com.percussion",
   category: "Logging",
   sourceFile: "log4j2.xml",
   dataType: "string",
-  currentValue: "info",
+  currentValue: "INFO",
+  secret: false,
+  restartRequired: true,
+  visibility: "DEVELOPER",
+  modifiedFromDefault: false,
+  readOnly: false,
+  allowedValues: ["ALL", "DEBUG", "ERROR", "FATAL", "INFO", "OFF", "TRACE", "WARN"],
+  allowEmpty: false,
+};
+
+const APPENDER_ENTRY = {
+  key: "log4j2.appender.FILE.fileName",
+  displayName: "Appender fileName: FILE",
+  category: "Logging",
+  sourceFile: "log4j2.xml",
+  dataType: "string",
+  currentValue: "${logdir}/server.log",
   secret: false,
   restartRequired: true,
   visibility: "DEVELOPER",
@@ -1856,7 +1873,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     // Deterministic intercept: one writable, one read-only, one writable
     // pending-restart entry on the wire (client-side browse filters #9358).
     const writableProbe = { ...PORT_ENTRY, key: "writableProbe9358" };
-    const readonlyProbe = { ...LOGGER_ENTRY, key: "readonlyProbe9358" };
+    const readonlyProbe = { ...LOGGER_ENTRY, key: "readonlyProbe9358", readOnly: true };
     const pendingProbe = {
       ...CONSOLE_ENTRY,
       key: "pendingProbe9358",
@@ -2795,11 +2812,13 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         return route.continue();
       }
       const url = route.request().url();
-      const payload = url.includes("/configcatalog/log4j2.logger.com.percussion.level")
-        ? LOGGER_ENTRY
-        : url.includes("/configcatalog/bindPort")
-          ? PORT_ENTRY
-          : [PORT_ENTRY, LOGGER_ENTRY, DS_PASSWORD_ENTRY];
+      const payload = url.includes("/configcatalog/log4j2.appender.FILE.fileName")
+        ? APPENDER_ENTRY
+        : url.includes("/configcatalog/log4j2.logger.com.percussion.level")
+          ? LOGGER_ENTRY
+          : url.includes("/configcatalog/bindPort")
+            ? PORT_ENTRY
+            : [PORT_ENTRY, LOGGER_ENTRY, APPENDER_ENTRY, DS_PASSWORD_ENTRY];
       return route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -2811,8 +2830,12 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await openConfigurationCatalog(page);
 
     await expect(
-      page.getByTestId("config-readonly-log4j2.logger.com.percussion.level"),
+      page.getByTestId("config-readonly-log4j2.appender.FILE.fileName"),
     ).toBeVisible({ timeout: 20_000 });
+    // Promoted logger levels (#9836) are writable for Admins: no Read-only badge.
+    await expect(
+      page.getByTestId("config-readonly-log4j2.logger.com.percussion.level"),
+    ).toHaveCount(0);
     await expect(page.getByTestId("config-readonly-datasources.password")).toBeVisible();
     await expect(page.getByTestId("config-readonly-bindPort")).toHaveCount(0);
     await expect(page.getByTestId("config-current-datasources.password")).toContainText(
@@ -2830,7 +2853,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       page.locator('#perc-config-source option[value="perc-datasources.properties"]'),
     ).toHaveCount(1);
 
-    await page.getByTestId("config-inspect-log4j2.logger.com.percussion.level").click();
+    await page.getByTestId("config-inspect-log4j2.appender.FILE.fileName").click();
     await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("config-detail-readonly")).toContainText("Yes");
     await expect(page.getByTestId("config-readonly-hint")).toContainText("log4j2.xml");
@@ -2849,7 +2872,82 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     assertQuietConsole(consoleErrors);
   });
 
-  test("live read-only entries reject PUT and rollback with 405 (#9122)", async ({
+  test("promoted log4j2 logger levels render an editable enum select and save (#9836)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: a promoted CMS logger level (#9836) is a writable typed-enum
+    // entry — the detail panel offers the full level vocabulary in a <select> (no empty
+    // option), and choosing DEBUG saves through the same PUT path as every other enum key.
+    const consoleErrors = watchConsole(page);
+    const putBodies = [];
+    await page.route("**/configcatalog**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (request.method() === "PUT") {
+        const body = request.postDataJSON();
+        putBodies.push(body);
+        const value = body?.ConfigurationValueUpdate?.value || body?.value || "";
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ...LOGGER_ENTRY, currentValue: value }),
+        });
+      }
+      if (request.method() !== "GET") {
+        return route.continue();
+      }
+      const payload = url.includes("/configcatalog/log4j2.logger.com.percussion.level")
+        ? LOGGER_ENTRY
+        : [LOGGER_ENTRY];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await page.getByTestId("config-inspect-log4j2.logger.com.percussion.level").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-readonly-hint")).toHaveCount(0);
+
+    const editor = page.getByTestId("config-edit-input");
+    await expect(editor).toHaveJSProperty("tagName", "SELECT");
+    await expect(editor).toBeEnabled();
+    const options = await editor
+      .locator("option")
+      .evaluateAll((opts) => opts.map((o) => o.value));
+    expect(options).toEqual(["ALL", "DEBUG", "ERROR", "FATAL", "INFO", "OFF", "TRACE", "WARN"]);
+    await expect(editor).toHaveValue("INFO");
+
+    await editor.selectOption("DEBUG");
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-current")).toContainText("DEBUG");
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]?.ConfigurationValueUpdate?.value).toBe("DEBUG");
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9836-config-log4j2-level.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live log4j2 entries: logger levels are writable enum, appenders reject rollback with 405 (#9122, #9836)", async ({
     page,
   }) => {
     await loginAsAdmin(page);
@@ -2875,45 +2973,64 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       const entries = Array.isArray(listBody)
         ? listBody
         : listBody.ConfigurationCatalogEntry || listBody.entries || [];
-      const first = entries[0];
-      if (!first?.key) {
-        return { entries: [] };
+      const loggerEntry = entries.find(
+        (e) => e.key?.startsWith("log4j2.logger.") && e.key?.endsWith(".level"),
+      );
+      const appenderEntry = entries.find((e) => e.key?.startsWith("log4j2.appender."));
+      if (!loggerEntry?.key) {
+        return { entries, hasLogger: false, hasAppender: Boolean(appenderEntry?.key) };
       }
-      const encoded = encodeURIComponent(first.key);
-      const putResponse = await fetch(
-        `${baseUrl}/Rhythmyx/services/configcatalog/${encoded}`,
+      // An invalid level is rejected with 400 and writes nothing — no cell file is mutated.
+      const invalidPutResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent(loggerEntry.key)}`,
         {
           method: "PUT",
           headers,
           body: JSON.stringify({
-            ConfigurationValueUpdate: { value: "DEBUG" },
+            ConfigurationValueUpdate: { value: "VERBOSE" },
           }),
         },
       );
-      const rollbackResponse = await fetch(
-        `${baseUrl}/Rhythmyx/services/configcatalog/${encoded}/rollback`,
-        { method: "POST", headers },
-      );
+      let appenderRollbackStatus = null;
+      if (appenderEntry?.key) {
+        const rollbackResponse = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent(appenderEntry.key)}/rollback`,
+          { method: "POST", headers },
+        );
+        appenderRollbackStatus = rollbackResponse.status;
+      }
       return {
         entries,
-        putStatus: putResponse.status,
-        rollbackStatus: rollbackResponse.status,
+        hasLogger: true,
+        hasAppender: Boolean(appenderEntry?.key),
+        invalidPutStatus: invalidPutResponse.status,
+        appenderRollbackStatus,
       };
     }, BASE_URL);
 
     // Discovery depends on the deployed layout; when no log4j2.xml is discoverable on this
-    // cell the live assertion is skipped (unit tests pin discovery + 405 deterministically).
+    // cell the live assertion is skipped (unit tests pin discovery + 400/405 deterministically).
     test.skip(
       result.entries.length === 0,
       "no log4j2.xml entries discovered on this cell layout",
     );
     expect(result.entries.length).toBeGreaterThan(0);
     for (const entry of result.entries) {
-      expect(entry.readOnly).toBe(true);
       expect(entry.sourceFile).toBe("log4j2.xml");
+      if (entry.key.startsWith("log4j2.logger.") && entry.key.endsWith(".level")) {
+        // Promoted writable enum entries (#9836).
+        expect(entry.readOnly).not.toBe(true);
+        expect(entry.allowedValues).toContain("DEBUG");
+      } else if (entry.key.startsWith("log4j2.appender.")) {
+        expect(entry.readOnly).toBe(true);
+      }
     }
-    expect(result.putStatus).toBe(405);
-    expect(result.rollbackStatus).toBe(405);
+    if (result.hasLogger) {
+      expect(result.invalidPutStatus).toBe(400);
+    }
+    if (result.hasAppender) {
+      expect(result.appenderRollbackStatus).toBe(405);
+    }
   });
 
   test("CMS Jetty read-only domains render masked badges and filters (#9236)", async ({
@@ -6705,7 +6822,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       currentValue: "8080",
       modifiedFromDefault: true,
     };
-    const readonlyModified = { ...LOGGER_ENTRY, modifiedFromDefault: true };
+    const readonlyModified = { ...LOGGER_ENTRY, modifiedFromDefault: true, readOnly: true };
     const entries = [modifiedPort, CONSOLE_ENTRY, readonlyModified];
     let resetPosts = 0;
     await page.route("**/configcatalog**", async (route) => {
@@ -7409,7 +7526,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       currentValue: "25",
       modifiedFromDefault: true,
     };
-    const readonlyModified = { ...LOGGER_ENTRY, modifiedFromDefault: true };
+    const readonlyModified = { ...LOGGER_ENTRY, modifiedFromDefault: true, readOnly: true };
     const entries = [
       modifiedPort,
       modifiedDelay,
