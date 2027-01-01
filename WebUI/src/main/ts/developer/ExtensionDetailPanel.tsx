@@ -30,6 +30,7 @@ import {
   extensionStringListFingerprint,
   formatExtensionInterfaces,
   getExtensionDetail,
+  hasJexlExtensionInterface,
   isExtensionWriteReady,
   isImmutableExtension,
   isJavaScriptExtensionHandler,
@@ -118,6 +119,17 @@ const inputStyle: React.CSSProperties = {
 
 /** Select value for a handler that is neither Java nor JavaScript. */
 const HANDLER_CUSTOM_VALUE = "custom";
+
+/** Read-only JEXL Extension badge (#9806); mirrors the catalog flag chip. */
+const jexlBadgeStyle: React.CSSProperties = {
+  display: "inline-block",
+  padding: "2px 8px",
+  borderRadius: "10px",
+  border: `1px solid ${catalogColors.muted}`,
+  color: catalogColors.muted,
+  fontSize: "0.78rem",
+  fontWeight: 600,
+};
 
 /**
  * True when the stored handler name selects neither built-in editor
@@ -335,6 +347,14 @@ export function ExtensionDetailPanel({
   const immutable = !isNew && isImmutableExtension(detail);
   const readOnly = immutable || busy || (!isNew && !heldLock);
   const interfaces = parseExtensionInterfaces(interfacesText);
+  // #9806: jexlExtension is read-only and derived from supportedInterfaces
+  // (IPSJexlExpression). The loaded value prefers the server flag (falling
+  // back to deriving from the loaded interfaces); the live value previews
+  // the flag from the editor textarea while editing/creating.
+  const liveJexlExtension = hasJexlExtensionInterface(interfaces);
+  const loadedJexlExtension =
+    detail != null &&
+    (Boolean(detail.jexlExtension) || hasJexlExtensionInterface(detail.supportedInterfaces));
   const loadedName = normalizeExtensionName(detail?.extensionName || idOrName || "");
   const categoryValid = isValidExtensionCategory(category);
   const loadedHandler = detail?.handlerName || DEFAULT_EXTENSION_HANDLER;
@@ -684,6 +704,29 @@ export function ExtensionDetailPanel({
       ? detail.designGaps
       : [...EXTENSION_DESIGN_GAPS];
 
+  const jexlMetadataBadge = loadedJexlExtension ? (
+    <span
+      data-testid="developer-ex-jexl-metadata-badge"
+      data-jexl-extension="true"
+      style={jexlBadgeStyle}
+    >
+      {DEV_MSG.EX_JEXL_EXTENSION}
+    </span>
+  ) : null;
+  const jexlLivePreview = liveJexlExtension ? (
+    <span style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+      <span data-testid="developer-ex-jexl-badge" data-jexl-extension="true" style={jexlBadgeStyle}>
+        {DEV_MSG.EX_JEXL_EXTENSION}
+      </span>
+      <span
+        data-testid="developer-ex-jexl-hint"
+        style={{ color: catalogColors.muted, fontSize: "0.85rem" }}
+      >
+        {DEV_MSG.EX_JEXL_HINT}
+      </span>
+    </span>
+  ) : null;
+
   // Create-wizard step bodies (#7530, parent #1690). Edit mode renders the
   // same blocks flat below, so panel testids never change between modes.
   const exHeader = (
@@ -708,6 +751,10 @@ export function ExtensionDetailPanel({
           <dt>{DEV_MSG.EX_COL_VERSION}</dt>
           <dd style={{ margin: 0 }}>
             {detail.version != null ? String(detail.version) : "—"}
+          </dd>
+          <dt>{DEV_MSG.EX_JEXL_EXTENSION}</dt>
+          <dd style={{ margin: 0 }}>
+            {loadedJexlExtension ? DEV_MSG.EX_JEXL_EXTENSION : "—"}
           </dd>
         </dl>
       ) : null}
@@ -833,6 +880,7 @@ export function ExtensionDetailPanel({
         <span style={{ color: catalogColors.muted, fontSize: "0.85rem" }}>
           {DEV_MSG.EX_IFACES_HINT}
         </span>
+        {jexlLivePreview}
       </div>
 
       {showScriptBody ? (
@@ -1401,6 +1449,14 @@ export function ExtensionDetailPanel({
                   <dt>{DEV_MSG.EX_COL_VERSION}</dt>
                   <dd style={{ margin: 0 }}>
                     {detail.version != null ? String(detail.version) : "—"}
+                  </dd>
+                  <dt>{DEV_MSG.EX_JEXL_EXTENSION}</dt>
+                  <dd
+                    style={{ margin: 0 }}
+                    data-testid="developer-ex-jexl-value"
+                    data-jexl-extension={loadedJexlExtension ? "true" : "false"}
+                  >
+                    {jexlMetadataBadge ?? "—"}
                   </dd>
                 </dl>
                 {identityFields}

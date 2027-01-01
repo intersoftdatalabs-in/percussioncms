@@ -3055,6 +3055,8 @@ export const DEV_MSG_KEYS = {
   EX_COL_FQN: "perc.ui.developer@FQN",
   EX_COL_VERSION: "perc.ui.developer@Version",
   EX_FLAG_JEXL: "perc.ui.developer@JEXL",
+  EX_JEXL_EXTENSION: "perc.ui.developer@JEXL Extension",
+  EX_JEXL_HINT: "perc.ui.developer@Derived from the supported interfaces.",
   EX_FLAG_DEPRECATED: "perc.ui.developer@Deprecated",
   EX_FLAG_SYSTEM: "perc.ui.developer@System",
   EX_BACK: "perc.ui.developer@Back to list",

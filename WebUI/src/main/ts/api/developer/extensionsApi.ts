@@ -77,6 +77,26 @@ export const EXTENSION_HANDLER_NAME = "ExtensionHandler";
  */
 export const EXTENSION_DESIGN_GAPS: DesignGap[] = [];
 
+/**
+ * Supported-interface name that makes an extension a JEXL extension (#9806).
+ * The server derives `jexlExtension` from this entry alone
+ * (`PSExtensionDef.isJexlExtension()` exact-matches it), so the flag is
+ * read-only on the wire DTO and deliberately absent from
+ * {@link ExtensionWriteBody} — change `supportedInterfaces` instead.
+ */
+export const JEXL_EXTENSION_INTERFACE = "com.percussion.extension.IPSJexlExpression";
+
+/**
+ * True when {@code interfaces} lists the JEXL extension interface (#9806).
+ * Mirrors the server derivation (exact, case-sensitive match after trim),
+ * so the detail panel can preview the read-only flag live while editing.
+ */
+export function hasJexlExtensionInterface(
+  interfaces: string[] | string | undefined | null,
+): boolean {
+  return normalizeSupportedInterfaces(interfaces).includes(JEXL_EXTENSION_INTERFACE);
+}
+
 export type ExtensionWriteBody = {
   extensionName: string;
   handlerName?: string;
@@ -89,7 +109,6 @@ export type ExtensionWriteBody = {
   deprecated?: boolean;
   restoreRequestParamsOnError?: boolean;
   version?: number;
-  jexlExtension?: boolean;
   /** Resource addresses loaded by the extension (#9408). */
   resourceLocations?: string[];
   /** Resources this extension supplies to other extensions (#9408). */
@@ -385,6 +404,10 @@ export function wrapExtensionForWire(
 ): Record<string, unknown> {
   const { initParameters, methods, runtimeParameters, ...rest } = body;
   const wire: Record<string, unknown> = { ...rest };
+  // #9806: jexlExtension is server-derived and read-only; never send a
+  // caller-supplied copy (ExtensionWriteBody no longer declares it, but
+  // untyped runtime objects may still carry the dead field).
+  delete wire.jexlExtension;
   const mapped = toJacksonStringMapWire(initParameters);
   if (mapped) {
     wire.initParameters = mapped;

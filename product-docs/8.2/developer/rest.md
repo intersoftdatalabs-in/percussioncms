@@ -3950,6 +3950,12 @@ Delete (`DELETE /services/extensions/catalog/item?key=`) returns **204** when a 
 extension is removed; a following `GET` is **404**. Unknown key is **404**. A **system** or
 **handler-owned** extension is **409** (not deleted). Non-Admin is **403**.
 
+`jexlExtension` on the wire is **read-only** (OpenAPI `readOnly: true`): the server derives
+it from `supportedInterfaces` — it is `true` exactly when that list contains
+`com.percussion.extension.IPSJexlExpression` — and register/update ignore the field on write.
+To make an extension a JEXL extension (or stop it being one), add or remove that interface in
+`supportedInterfaces`; the returned `jexlExtension` then reflects the new list.
+
 Operators can also use **Developer → Extensions** for the same user-extension write path.
 Integrators may call REST directly (or Workbench).
 

@@ -77,7 +77,14 @@ public class Extension {
    */
   private transient boolean restoreRequestParamsOnErrorSpecified;
 
-  @Schema(name = "jexlExtension", description = "When true, this extension is a Jexl extension.")
+  @Schema(
+      name = "jexlExtension",
+      description =
+          "Read-only. When true, this extension is a JEXL extension: its supportedInterfaces"
+              + " include com.percussion.extension.IPSJexlExpression. The server derives this"
+              + " flag from supportedInterfaces and ignores it on write; add or remove that"
+              + " interface in supportedInterfaces to change it.",
+      readOnly = true)
   private boolean jexlExtension;
 
   @Schema(
@@ -199,10 +206,16 @@ public class Extension {
     return restoreRequestParamsOnErrorSpecified;
   }
 
+  /** Read-only derived flag (#9806); see the {@code jexlExtension} schema. */
   public boolean isJexlExtension() {
     return jexlExtension;
   }
 
+  /**
+   * Retained for wire compatibility; {@code ExtensionAdaptor} ignores this
+   * field on register/update because the server derives the flag from
+   * {@code supportedInterfaces} ({@code IPSJexlExpression}).
+   */
   public void setJexlExtension(boolean jexlExtension) {
     this.jexlExtension = jexlExtension;
   }

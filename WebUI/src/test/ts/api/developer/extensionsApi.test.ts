@@ -18,12 +18,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PATHS } from "../../../../main/ts/api/paths";
 import {
   EXTENSION_DESIGN_GAPS,
+  JEXL_EXTENSION_INTERFACE,
   createExtension,
   deleteExtension,
   extensionClassName,
   extensionScriptBody,
   formatExtensionInterfaces,
   getExtensionDetail,
+  hasJexlExtensionInterface,
   extensionStringListFingerprint,
   isExtensionWriteReady,
   isImmutableExtension,
@@ -343,6 +345,42 @@ describe("extension resource list helpers (#9408)", () => {
         requiredApplications: [""],
       }),
     );
+  });
+});
+
+describe("JEXL extension derivation (#9806)", () => {
+  it("matches only the exact IPSJexlExpression interface (server derivation)", () => {
+    expect(JEXL_EXTENSION_INTERFACE).toBe("com.percussion.extension.IPSJexlExpression");
+    expect(hasJexlExtensionInterface([JEXL_EXTENSION_INTERFACE])).toBe(true);
+    expect(
+      hasJexlExtensionInterface([
+        "com.percussion.extension.IPSUdfProcessor",
+        JEXL_EXTENSION_INTERFACE,
+      ]),
+    ).toBe(true);
+    // Bare-string wire form and surrounding whitespace normalize like the server list.
+    expect(hasJexlExtensionInterface(JEXL_EXTENSION_INTERFACE)).toBe(true);
+    expect(hasJexlExtensionInterface([`  ${JEXL_EXTENSION_INTERFACE}  `])).toBe(true);
+    // Case, prefix, and suffix variants are not the Java class name.
+    expect(hasJexlExtensionInterface(["com.percussion.extension.ipsjexlexpression"])).toBe(false);
+    expect(hasJexlExtensionInterface(["IPSJexlExpression"])).toBe(false);
+    expect(hasJexlExtensionInterface([`${JEXL_EXTENSION_INTERFACE}Fake`])).toBe(false);
+    expect(hasJexlExtensionInterface([])).toBe(false);
+    expect(hasJexlExtensionInterface(undefined)).toBe(false);
+    expect(hasJexlExtensionInterface(null)).toBe(false);
+  });
+
+  it("never sends the dead read-only jexlExtension write field", () => {
+    const body = {
+      extensionName: "my_user_ext",
+      supportedInterfaces: ["com.percussion.extension.IPSUdfProcessor"],
+      // Legacy untyped callers may still carry the ignored flag; the wire
+      // body must drop it (ExtensionWriteBody no longer declares it).
+      jexlExtension: true,
+    } as unknown as Parameters<typeof wrapExtensionForWire>[0];
+    const wire = wrapExtensionForWire(body).Extension as Record<string, unknown>;
+    expect(wire).not.toHaveProperty("jexlExtension");
+    expect(wire.supportedInterfaces).toEqual(["com.percussion.extension.IPSUdfProcessor"]);
   });
 });
 

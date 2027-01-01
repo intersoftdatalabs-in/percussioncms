@@ -120,6 +120,9 @@ public class ExtensionAdaptor implements IExtensionAdaptor {
       var def = extensionService.getExtensionDef(ref);
 
       ret.setDeprecated(def.isDeprecated());
+      // #9806: read-only and server-derived (PSExtensionDef exact-matches
+      // IPSJexlExpression in the interfaces); register/update never read the
+      // wire flag, so supportedInterfaces is the only write path.
       ret.setJexlExtension(def.isJexlExtension());
       ret.setVersion(def.getVersion());
       ret.setRestoreRequestParamsOnError(def.isRestoreRequestParamsOnError());

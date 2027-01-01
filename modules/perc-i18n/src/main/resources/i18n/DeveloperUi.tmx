@@ -67172,5 +67172,53 @@
       <tuv xml:lang="zh-tw"><seg>建立時可選設定的類別（更新時不可變更）。留空則以未分類註冊。</seg></tuv>
       <tuv xml:lang="lou"><seg>Optional katégori set at create (immutable on update). Blank registers uncategorized.</seg></tuv>
     </tu>
+    <tu tuid="perc.ui.developer@JEXL Extension">
+      <tuv xml:lang="en-us"><seg>JEXL Extension</seg></tuv>
+      <tuv xml:lang="ar"><seg>ملحق JEXL</seg></tuv>
+      <tuv xml:lang="bn"><seg>JEXL এক্সটেনশন</seg></tuv>
+      <tuv xml:lang="de"><seg>JEXL-Erweiterung</seg></tuv>
+      <tuv xml:lang="es"><seg>Extensión JEXL</seg></tuv>
+      <tuv xml:lang="fr"><seg>Extension JEXL</seg></tuv>
+      <tuv xml:lang="he"><seg>הרחבת JEXL</seg></tuv>
+      <tuv xml:lang="hi"><seg>JEXL एक्सटेंशन</seg></tuv>
+      <tuv xml:lang="it"><seg>Estensione JEXL</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>JEXL 拡張機能</seg></tuv>
+      <tuv xml:lang="lou"><seg>Ekstensyon JEXL</seg></tuv>
+      <tuv xml:lang="nb"><seg>JEXL-utvidelse</seg></tuv>
+      <tuv xml:lang="nl"><seg>JEXL-extensie</seg></tuv>
+      <tuv xml:lang="pl"><seg>Rozszerzenie JEXL</seg></tuv>
+      <tuv xml:lang="pt"><seg>Extensão JEXL</seg></tuv>
+      <tuv xml:lang="ru"><seg>Расширение JEXL</seg></tuv>
+      <tuv xml:lang="sv"><seg>JEXL-tillägg</seg></tuv>
+      <tuv xml:lang="te"><seg>JEXL పొడిగింపు</seg></tuv>
+      <tuv xml:lang="tr"><seg>JEXL uzantısı</seg></tuv>
+      <tuv xml:lang="uk"><seg>Розширення JEXL</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>JEXL 扩展</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>JEXL 擴充功能</seg></tuv>
+    </tu>
+    <tu tuid="perc.ui.developer@Derived from the supported interfaces.">
+      <tuv xml:lang="en-us"><seg>Derived from the supported interfaces.</seg></tuv>
+      <tuv xml:lang="ar"><seg>مشتق من الواجهات المدعومة.</seg></tuv>
+      <tuv xml:lang="bn"><seg>সমর্থিত ইন্টারফেস থেকে উদ্ভূত।</seg></tuv>
+      <tuv xml:lang="de"><seg>Abgeleitet von den unterstützten Schnittstellen.</seg></tuv>
+      <tuv xml:lang="es"><seg>Derivado de las interfaces compatibles.</seg></tuv>
+      <tuv xml:lang="fr"><seg>Dérivé des interfaces prises en charge.</seg></tuv>
+      <tuv xml:lang="he"><seg>נגזר מהממשקים הנתמכים.</seg></tuv>
+      <tuv xml:lang="hi"><seg>समर्थित इंटरफ़ेस से व्युत्पन्न।</seg></tuv>
+      <tuv xml:lang="it"><seg>Derivato dalle interfacce supportate.</seg></tuv>
+      <tuv xml:lang="ja-jp"><seg>サポートされているインターフェースから派生しています。</seg></tuv>
+      <tuv xml:lang="lou"><seg>Li soti nan koze yo sipòte yo.</seg></tuv>
+      <tuv xml:lang="nb"><seg>Utledet fra de støttede grensesnittene.</seg></tuv>
+      <tuv xml:lang="nl"><seg>Afgeleid van de ondersteunde interfaces.</seg></tuv>
+      <tuv xml:lang="pl"><seg>Pochodzi z obsługiwanych interfejsów.</seg></tuv>
+      <tuv xml:lang="pt"><seg>Derivado das interfaces suportadas.</seg></tuv>
+      <tuv xml:lang="ru"><seg>Вычисляется на основе поддерживаемых интерфейсов.</seg></tuv>
+      <tuv xml:lang="sv"><seg>Härledd från de gränssnitt som stöds.</seg></tuv>
+      <tuv xml:lang="te"><seg>మద్దతు ఉన్న ఇంటర్‌ఫేస్‌ల నుండి ఉత్పన్నమైంది.</seg></tuv>
+      <tuv xml:lang="tr"><seg>Desteklenen arabirimlerden türetilmiştir.</seg></tuv>
+      <tuv xml:lang="uk"><seg>Похідне від підтримуваних інтерфейсів.</seg></tuv>
+      <tuv xml:lang="zh-cn"><seg>源自支持的接口。</seg></tuv>
+      <tuv xml:lang="zh-tw"><seg>衍生自支援的介面。</seg></tuv>
+    </tu>
   </body>
 </tmx>

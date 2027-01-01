@@ -155,6 +155,30 @@ class ExtensionAdaptorWriteTest {
   }
 
   @Test
+  void jexlExtensionFlagIsDerivedFromInterfacesAndIgnoredOnWrite() {
+    // #9806: the wire flag is read-only. A true write flag without the JEXL
+    // interface does not make the extension a JEXL extension.
+    Extension flagged = userBody("jexl_flag_ext");
+    flagged.setJexlExtension(true);
+    Extension createdFlagged = adaptor.registerExtension(BASE, flagged);
+    assertFalse(createdFlagged.isJexlExtension());
+
+    // The interface alone derives the flag, whatever the write body carried.
+    Extension jexl = userBody("jexl_real_ext");
+    jexl.setJexlExtension(false);
+    jexl.setSupportedInterfaces(List.of("com.percussion.extension.IPSJexlExpression"));
+    Extension createdJexl = adaptor.registerExtension(BASE, jexl);
+    assertTrue(createdJexl.isJexlExtension());
+
+    // Removing the interface on update clears the derived flag again.
+    Extension unflag = userBody("jexl_real_ext");
+    unflag.setJexlExtension(true);
+    Extension updated = adaptor.updateExtension(BASE, "jexl_real_ext", unflag);
+    assertNotNull(updated);
+    assertFalse(updated.isJexlExtension());
+  }
+
+  @Test
   void register_blankOrWhitespaceCategoryStaysUncategorized() {
     Extension omitted = userBody("my_user_ext");
     Extension createdOmitted = adaptor.registerExtension(BASE, omitted);

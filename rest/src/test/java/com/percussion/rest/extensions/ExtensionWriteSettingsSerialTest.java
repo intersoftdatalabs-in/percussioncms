@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.percussion.rest.JacksonContextResolver;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -109,5 +110,20 @@ public class ExtensionWriteSettingsSerialTest {
     assertFalse(ext.isRestoreRequestParamsOnError());
     assertNotNull(ext.getResourceLocations());
     assertEquals(List.of(""), ext.getResourceLocations());
+  }
+
+  @Test
+  public void jexlExtensionSchemaIsReadOnlyAndDocumentsDerivation() throws Exception {
+    // #9806: the OpenAPI schema must say the flag is read-only and derived
+    // from supportedInterfaces, so integrators do not write it expecting an
+    // effect (ExtensionAdaptor ignores it on register/update).
+    Schema schema =
+        Extension.class.getDeclaredField("jexlExtension").getAnnotation(Schema.class);
+    assertNotNull(schema);
+    assertTrue(schema.readOnly(), "jexlExtension must be marked readOnly in the OpenAPI schema");
+    assertTrue(
+        schema.description().contains("com.percussion.extension.IPSJexlExpression"),
+        schema.description());
+    assertTrue(schema.description().contains("supportedInterfaces"), schema.description());
   }
 }

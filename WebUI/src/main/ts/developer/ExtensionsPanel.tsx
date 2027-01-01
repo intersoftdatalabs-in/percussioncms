@@ -16,6 +16,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  hasJexlExtensionInterface,
   isImmutableExtension,
   listExtensions,
 } from "../api/developer/extensionsApi";
@@ -49,7 +50,11 @@ function extensionOpenKey(e: ExtensionDef): string {
 function extensionFlags(e: ExtensionDef): string[] {
   const flags: string[] = [];
   if (isImmutableExtension(e)) flags.push(DEV_MSG.EX_FLAG_SYSTEM);
-  if (e.jexlExtension) flags.push(DEV_MSG.EX_FLAG_JEXL);
+  // #9806: server-derived flag; fall back to deriving from the interfaces
+  // when a catalog row omits the flag so list and detail agree.
+  if (e.jexlExtension || hasJexlExtensionInterface(e.supportedInterfaces)) {
+    flags.push(DEV_MSG.EX_FLAG_JEXL);
+  }
   if (e.deprecated) flags.push(DEV_MSG.EX_FLAG_DEPRECATED);
   return flags;
 }
