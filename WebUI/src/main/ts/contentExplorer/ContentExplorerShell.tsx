@@ -137,6 +137,15 @@ import { ClipboardPanel } from "./clipboard/ClipboardPanel";
 import { EMPTY_CLIPBOARD, applyClipboardAdd } from "./clipboard/model";
 import { toClipboardItem } from "./clipboard/toClipboardItem";
 import { RecentPanel } from "./RecentPanel";
+import { FavoritesPanel } from "./FavoritesPanel";
+import {
+  favoriteContentItemForRow,
+  favoritePathItemForRow,
+  favoriteRowsFromItems,
+  isBookmarkableExplorerRow,
+  type FavoritePageRow,
+} from "./contentExplorerFavorites";
+import { useBookmarks } from "../home/hooks/useBookmarks";
 import {
   browserRecentStorage,
   dropRecentItem,
@@ -887,6 +896,26 @@ function ContentExplorerShellInner({
    * a status notice instead of an error.
    */
   const recentUserName = bootstrap.userName ?? null;
+  /**
+   * Favorites (My Pages bookmarks) in Explorer (#9824, parent #4530).
+   * Reuses the Home bookmark hook over {@code item/mycontent} so stars stay
+   * in sync with Home's My Bookmarks section. Pages only — folders are not
+   * bookmarkable in this slice.
+   */
+  const {
+    bookmarkItems: favoriteItems,
+    loading: favoritesLoading,
+    error: favoritesError,
+    pendingIds: favoritePendingIds,
+    isBookmarked: isFavorite,
+    toggleBookmark: toggleFavorite,
+    removeBookmark: removeFavorite,
+  } = useBookmarks(true);
+  const favoriteRows = useMemo(
+    () => favoriteRowsFromItems(favoriteItems),
+    [favoriteItems],
+  );
+  const [showFavorites, setShowFavorites] = useState(false);
   const [showRecent, setShowRecent] = useState(false);
   const [recentNotice, setRecentNotice] = useState<string | null>(null);
   const [recentItems, setRecentItems] = useState<RecentEntry[]>(() =>
@@ -3289,6 +3318,49 @@ function ContentExplorerShellInner({
     setRecentNotice(null);
   }, []);
 
+  /**
+   * Favorites panel row actions (#9824). Open/Edit land the same React
+   * content editor (edit mode) Explorer rows open — Open mirrors row
+   * activation (and records recents through {@code handlers.onOpen}); Edit
+   * mirrors the classic DCE Edit action ({@link openInEditor}). Preview uses
+   * the Finder-equivalent {@code handlers.onPreview}. Remove unstars through
+   * the shared bookmark hook so Home sees the removal.
+   */
+  const handleFavoriteOpen = useCallback(
+    (row: FavoritePageRow) => {
+      handlers.onOpen(favoritePathItemForRow(row));
+    },
+    [handlers],
+  );
+
+  const handleFavoritePreview = useCallback(
+    (row: FavoritePageRow) => {
+      void handlers.onPreview?.(favoritePathItemForRow(row));
+    },
+    [handlers],
+  );
+
+  const handleFavoriteEdit = useCallback((row: FavoritePageRow) => {
+    openInEditor(favoritePathItemForRow(row));
+  }, []);
+
+  const handleFavoriteRemove = useCallback(
+    (row: FavoritePageRow) => {
+      void removeFavorite(row.id);
+    },
+    [removeFavorite],
+  );
+
+  const handleToggleRowFavorite = useCallback(
+    (item: PSPathItem) => {
+      if (!isBookmarkableExplorerRow(item)) {
+        return;
+      }
+      void toggleFavorite(favoriteContentItemForRow(item));
+    },
+    [toggleFavorite],
+  );
+
   const runSelectedView = useCallback(
     async (
       view: ViewDef,
@@ -3560,6 +3632,7 @@ function ContentExplorerShellInner({
     showItemProperties ||
     showClipboard ||
     showRecent ||
+    showFavorites ||
     showTranslations ||
     showRelationships ||
     showDependencies ||
@@ -4731,6 +4804,9 @@ function ContentExplorerShellInner({
         case "view-recent":
           setShowRecent((v) => !v);
           break;
+        case "view-favorites":
+          setShowFavorites((v) => !v);
+          break;
         case "help-explorer":
           // Product help site — open in a new tab when available.
           if (typeof window !== "undefined") {
@@ -4870,6 +4946,7 @@ function ContentExplorerShellInner({
             hasDependencyItem={hasDependencyItem}
             showClipboard={showClipboard}
             showRecent={showRecent}
+            showFavorites={showFavorites}
             showSiteCreate={showSiteCreate}
             showSiteCopy={showSiteCopy}
             showSiteRename={showSiteRename}
@@ -5114,6 +5191,46 @@ function ContentExplorerShellInner({
                 onInvoke={handleMenuInvoke}
                 slot={slot}
               />
+              {/*
+                * Selected-page Favorites toggle (#9824, parent #4530), in the
+                * item action toolbar beside the server actions. Only
+                * bookmarkable (non-folder, id-bearing) selections render the
+                * star; folders and folder-only selections show nothing.
+                */}
+              {isBookmarkableExplorerRow(selection.item) ? (
+                <button
+                  type="button"
+                  data-testid="explorer-toggle-favorite-selected"
+                  data-bookmarked={isFavorite(selection.item?.id) ? "true" : "false"}
+                  aria-pressed={isFavorite(selection.item?.id)}
+                  aria-label={`${message(
+                    isFavorite(selection.item?.id)
+                      ? EXPLORER_MSG.FAVORITES_REMOVE
+                      : EXPLORER_MSG.FAVORITES_ADD,
+                  )}: ${selection.item?.name ?? ""}`}
+                  title={message(
+                    favoritePendingIds.has(String(selection.item?.id ?? "").trim())
+                      ? EXPLORER_MSG.FAVORITES_UPDATING
+                      : isFavorite(selection.item?.id)
+                        ? EXPLORER_MSG.FAVORITES_REMOVE
+                        : EXPLORER_MSG.FAVORITES_ADD,
+                  )}
+                  disabled={favoritePendingIds.has(
+                    String(selection.item?.id ?? "").trim(),
+                  )}
+                  onClick={() => {
+                    if (selection.item) {
+                      handleToggleRowFavorite(selection.item);
+                    }
+                  }}
+                  style={{ marginLeft: 6 }}
+                >
+                  <span aria-hidden="true">
+                    {isFavorite(selection.item?.id) ? "★" : "☆"}
+                  </span>{" "}
+                  {message(EXPLORER_MSG.FAVORITES_TITLE)}
+                </button>
+              ) : null}
             </div>
           </div>
           <CheckoutOwnerPanel
@@ -5198,7 +5315,30 @@ function ContentExplorerShellInner({
             >
               {message(EXPLORER_MSG.RECENT_TITLE)}
             </button>
+            {/* Favorites (bookmarked pages) toggle (#9824, parent #4530). */}
+            <button
+              type="button"
+              data-testid="explorer-view-tool-favorites"
+              aria-pressed={showFavorites}
+              aria-expanded={showFavorites}
+              aria-controls="explorer-favorites-panel"
+              aria-label={message(EXPLORER_MSG.TOGGLE_FAVORITES_ARIA)}
+              title={message(EXPLORER_MSG.TOGGLE_FAVORITES_ARIA)}
+              onClick={() => handleMenuBarCommand("view-favorites")}
+            >
+              {message(EXPLORER_MSG.FAVORITES_TITLE)}
+            </button>
           </div>
+          {/* Favorites load/action error notice (#9824). */}
+          {favoritesError ? (
+            <div
+              role="alert"
+              data-testid="explorer-favorites-error"
+              style={{ color: "#b00020", fontSize: "0.85rem", padding: "4px 0" }}
+            >
+              {favoritesError}
+            </div>
+          ) : null}
         </div>
       </header>
       {error && (
@@ -5703,6 +5843,12 @@ function ContentExplorerShellInner({
           folderAllowedSites={savedFolderAllowedSites}
           itemWorkflows={savedItemWorkflows}
           onRowCountChange={setFolderRowCount}
+          isRowBookmarked={(item) => isFavorite(item.id)}
+          isRowBookmarkPending={(item) =>
+            item.id != null &&
+            favoritePendingIds.has(String(item.id).trim())
+          }
+          onToggleRowBookmark={handleToggleRowFavorite}
           // Detail-list drag-and-drop move/copy + OS file upload (#8110):
           // subfolder rows and the list background are drop targets.
           onDropItems={handleDropItems}
@@ -5786,6 +5932,25 @@ function ContentExplorerShellInner({
                 handleClearClipboard();
               }
             }}
+          />
+        </section>
+      )}
+      {showFavorites && (
+        <section
+          id="explorer-favorites-panel"
+          style={sidePanelStyle}
+          data-testid="explorer-favorites-panel"
+          aria-label={message(EXPLORER_MSG.FAVORITES_REGION)}
+        >
+          <FavoritesPanel
+            items={favoriteRows}
+            loading={favoritesLoading}
+            error={favoritesError}
+            pendingIds={favoritePendingIds}
+            onOpen={handleFavoriteOpen}
+            onPreview={handleFavoritePreview}
+            onEdit={handleFavoriteEdit}
+            onRemove={handleFavoriteRemove}
           />
         </section>
       )}

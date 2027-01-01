@@ -135,7 +135,8 @@ export type ActionIconId =
   | "grid"
   | "site"
   | "template"
-  | "slot";
+  | "slot"
+  | "favorite";
 
 function Svg({ children }: { children: React.ReactNode }): React.JSX.Element {
   return (
@@ -157,6 +158,11 @@ function Svg({ children }: { children: React.ReactNode }): React.JSX.Element {
 }
 
 const GLYPHS: Record<ActionIconId, React.ReactNode> = {
+  favorite: (
+    <>
+      <path d="M8 2.2 9.8 5.8l4 .6-2.9 2.8.7 4L8 11.4l-3.6 1.8.7-4L2.2 6.4l4-.6z" />
+    </>
+  ),
   open: (
     <>
       <path d="M6 2.5H3.5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1H6" />
@@ -659,6 +665,7 @@ const MENU_COMMAND_ICONS: Record<ExplorerMenuCommandId, ActionIconId> = {
   "view-dependencies": "dependencies",
   "view-clipboard": "clipboard",
   "view-recent": "revisions",
+  "view-favorites": "favorite",
   "help-explorer": "help",
   "help-about": "help",
 };

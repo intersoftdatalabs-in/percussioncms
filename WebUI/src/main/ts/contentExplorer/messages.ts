@@ -2234,4 +2234,23 @@ export const EXPLORER_MSG = {
     "perc.ui.explorer@Delete selected item (Delete)",
   SHORTCUT_REFRESH_HINT:
     "perc.ui.explorer@Refresh (F5)",
+  /**
+   * Favorites (My Pages bookmarks) in Content Explorer (#9824, parent #4530).
+   * Star toggles on bookmarkable page rows + the item toolbar, plus the
+   * Favorites panel listing the current user's bookmarked pages. Pages-only:
+   * folders are not bookmarkable (no folder-pin store in this slice).
+   */
+  FAVORITES_TITLE: "perc.ui.explorer@Favorites",
+  TOGGLE_FAVORITES_ARIA: "perc.ui.explorer@Show or hide favorites",
+  FAVORITES_REGION: "perc.ui.explorer@Favorite pages",
+  FAVORITES_COLUMN: "perc.ui.explorer@Favorite",
+  FAVORITES_ADD: "perc.ui.explorer@Add to Favorites",
+  FAVORITES_REMOVE: "perc.ui.explorer@Remove from Favorites",
+  FAVORITES_UPDATING: "perc.ui.explorer@Updating favorite",
+  FAVORITES_LOADING: "perc.ui.explorer@Loading favorites",
+  FAVORITES_EMPTY:
+    "perc.ui.explorer@No favorite pages yet. Star a page in the list to add it here.",
+  FAVORITES_HINT:
+    "perc.ui.explorer@Favorites lists pages only. Folders cannot be bookmarked.",
+  FAVORITES_ACTION_EDIT: "perc.ui.explorer@Edit",
 } as const;

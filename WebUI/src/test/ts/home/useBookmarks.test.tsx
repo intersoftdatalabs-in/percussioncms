@@ -202,6 +202,54 @@ describe("useBookmarks (#8952)", () => {
     expect(result.current.isBookmarked("1")).toBe(true);
   });
 
+  it("keeps bookmarkItems in sync with load, add, and remove (#9824)", async () => {
+    mockedFetch.mockResolvedValue(
+      rows(
+        { id: "1", name: "One", path: "/Sites/Demo/One" },
+        { id: "2", name: "Two", path: "/Sites/Demo/Two" },
+      ),
+    );
+    const { result } = await renderLoaded();
+    expect(result.current.bookmarkItems.map((r) => r.id)).toEqual(["1", "2"]);
+
+    await act(async () => {
+      await result.current.addBookmark({ id: "3", name: "Three" });
+    });
+    expect(result.current.bookmarkItems.map((r) => r.id)).toEqual([
+      "1",
+      "2",
+      "3",
+    ]);
+    // A duplicate add does not duplicate the row.
+    await act(async () => {
+      await result.current.addBookmark({ id: "3", name: "Three again" });
+    });
+    expect(result.current.bookmarkItems.map((r) => r.id)).toEqual([
+      "1",
+      "2",
+      "3",
+    ]);
+
+    await act(async () => {
+      await result.current.removeBookmark("2");
+    });
+    expect(result.current.bookmarkItems.map((r) => r.id)).toEqual(["1", "3"]);
+
+    // Toggling with a row object keeps the display name in bookmarkItems
+    // (Explorer Favorites rows, #9824).
+    const { result: toggled } = await renderLoaded();
+    await act(async () => {
+      await toggled.current.toggleBookmark({
+        id: "9",
+        name: "Toggled Page",
+        path: "/Sites/Demo/Toggled",
+      });
+    });
+    expect(toggled.current.bookmarkItems).toContainEqual(
+      expect.objectContaining({ id: "9", name: "Toggled Page" }),
+    );
+  });
+
   it("exposes the id as pending while an add is in flight", async () => {
     const { result } = await renderLoaded();
     let release: (() => void) | undefined;

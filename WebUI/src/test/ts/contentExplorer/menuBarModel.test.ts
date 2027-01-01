@@ -62,6 +62,16 @@ describe("buildExplorerMenuBarGroups (#2731 DCE ContentExplorerMenu.xml)", () =>
     expect(clipboard?.testId).toBe("explorer-toggle-clipboard");
   });
 
+  it("puts Favorites under View as an always-enabled toggle (#9824)", () => {
+    const view = buildExplorerMenuBarGroups().find((g) => g.id === "view");
+    const favorites = view?.items.find((i) => i.id === "view-favorites");
+    expect(favorites?.testId).toBe("explorer-toggle-favorites");
+    expect(favorites?.toggle).toBe(true);
+    expect(favorites?.disabledWhen).toBeUndefined();
+    expect(favorites?.labelKey).toBe(EXPLORER_MSG.FAVORITES_TITLE);
+    expect(favorites?.ariaLabelKey).toBe(EXPLORER_MSG.TOGGLE_FAVORITES_ARIA);
+  });
+
   it("puts clipboard-add under Content with stable test id", () => {
     const content = buildExplorerMenuBarGroups().find((g) => g.id === "content");
     const add = content?.items.find((i) => i.id === "content-clipboard-add");

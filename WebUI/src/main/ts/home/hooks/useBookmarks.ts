@@ -30,6 +30,12 @@ import { message, MSG } from "../../i18n/message";
 export interface UseBookmarksResult {
   /** Loaded favorite page ids (string guids). */
   bookmarkIds: ReadonlySet<string>;
+  /**
+   * Loaded favorite rows from {@code item/mycontent} (same order the server
+   * returns), kept in sync with add/remove so hosts (Explorer Favorites,
+   * #9824) can render the favorited pages without a second fetch.
+   */
+  bookmarkItems: ReadonlyArray<ContentListItem>;
   /** True while the initial mycontent fetch is in flight. */
   loading: boolean;
   /** Last action/load error, if any. */
@@ -65,6 +71,7 @@ function resolveId(item: ContentListItem | string | null | undefined): string | 
  */
 export function useBookmarks(enabled = true): UseBookmarksResult {
   const [bookmarkIds, setBookmarkIds] = useState<Set<string>>(() => new Set());
+  const [bookmarkItems, setBookmarkItems] = useState<ContentListItem[]>([]);
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +91,7 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
         }
       }
       setBookmarkIds(next);
+      setBookmarkItems(Array.isArray(list) ? [...list] : []);
       setError(null);
     } catch (err: unknown) {
       if (!isSessionRedirectError(err)) {
@@ -114,6 +122,7 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
           }
         }
         setBookmarkIds(next);
+        setBookmarkItems(Array.isArray(list) ? [...list] : []);
         setError(null);
       })
       .catch((err: unknown) => {
@@ -172,6 +181,14 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
       return withPending(id, async () => {
         await addToMyPages(id);
         setBookmarkIds((prev) => new Set(prev).add(id));
+        setBookmarkItems((prev) => {
+          if (prev.some((row) => contentItemId(row) === id)) {
+            return prev;
+          }
+          const row: ContentListItem =
+            typeof item === "string" ? { id } : item;
+          return [...prev, row];
+        });
       });
     },
     [withPending],
@@ -191,6 +208,9 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
           next.delete(id);
           return next;
         });
+        setBookmarkItems((prev) =>
+          prev.filter((row) => contentItemId(row) !== id),
+        );
       });
     },
     [withPending],
@@ -204,15 +224,18 @@ export function useBookmarks(enabled = true): UseBookmarksResult {
         return false;
       }
       if (bookmarkIds.has(id)) {
-        return removeBookmark(id);
+        return removeBookmark(item);
       }
-      return addBookmark(id);
+      // Pass the original row through so bookmarkItems keeps its display
+      // name/path after an add (Explorer Favorites, #9824).
+      return addBookmark(item);
     },
     [addBookmark, bookmarkIds, removeBookmark],
   );
 
   return {
     bookmarkIds,
+    bookmarkItems,
     loading,
     error,
     clearError,
