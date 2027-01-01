@@ -1755,7 +1755,11 @@ export function PageRegionOverridesPanel({
           </div>
         </>
       )}
-      {orphanPageId ? <UnusedAssetsInspector pageId={orphanPageId} /> : null}
+      {orphanPageId ? (
+        // Keyed by page: switching pages remounts the inspector so no pending
+        // load/clear from the previous page can land in the new page's list (#9843).
+        <UnusedAssetsInspector key={orphanPageId} pageId={orphanPageId} />
+      ) : null}
     </section>
   );
 }

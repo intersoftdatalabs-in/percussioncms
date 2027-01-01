@@ -278,6 +278,63 @@ describe("UnusedAssetsInspector (#9843)", () => {
     expect(screen.getByTestId("assembly-orphan-asset-a1-11")).toBeTruthy();
   });
 
+  it("ignores a clear completion that lands after the page changed (Codex P2)", async () => {
+    let resolveClear: (value: {
+      result: { clearedCount: number; failedCount: number; results: never[] };
+      skipped: never[];
+    }) => void = () => {};
+    const clearPromise = new Promise<{
+      result: { clearedCount: number; failedCount: number; results: never[] };
+      skipped: never[];
+    }>((resolve) => {
+      resolveClear = resolve;
+    });
+    const loadUnusedAssets = vi.fn(async (pageId: string) =>
+      pageId === "page-1" ? [ASSET_A] : [ASSET_B],
+    );
+    const clearOrphanAssets = vi.fn(() => clearPromise);
+    const { rerender } = render(
+      <UnusedAssetsInspector
+        pageId="page-1"
+        loadUnusedAssets={loadUnusedAssets}
+        clearOrphanAssets={clearOrphanAssets}
+      />,
+    );
+    await openAndLoad();
+
+    fireEvent.click(screen.getByLabelText(/Select Hero Image/));
+    fireEvent.click(screen.getByTestId("assembly-orphan-assets-clear"));
+    fireEvent.click(screen.getByTestId("assembly-orphan-assets-confirm-execute"));
+
+    // Author switches pages while the clear is still in flight.
+    rerender(
+      <UnusedAssetsInspector
+        pageId="page-2"
+        loadUnusedAssets={loadUnusedAssets}
+        clearOrphanAssets={clearOrphanAssets}
+      />,
+    );
+    resolveClear({
+      result: { clearedCount: 1, failedCount: 0, results: [] },
+      skipped: [],
+    });
+
+    // The stale completion must not announce or refresh into the new page:
+    // inspector is collapsed again with no notice and no rows from page-1.
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("assembly-orphan-assets-toggle").getAttribute("aria-expanded"),
+      ).toBe("false"),
+    );
+    expect(screen.queryByTestId("assembly-orphan-assets-notice")).toBeNull();
+    expect(screen.queryByTestId("assembly-orphan-asset-a1-11")).toBeNull();
+
+    // Opening the new page's inspector loads page-2 rows only.
+    fireEvent.click(screen.getByTestId("assembly-orphan-assets-toggle"));
+    expect(await screen.findByTestId("assembly-orphan-asset-a2-12")).toBeTruthy();
+    expect(loadUnusedAssets).toHaveBeenLastCalledWith("page-2");
+  });
+
   it("resets when the page changes", async () => {
     const loadUnusedAssets = vi.fn(async () => [ASSET_A]);
     const { rerender } = render(

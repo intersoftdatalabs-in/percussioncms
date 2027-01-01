@@ -875,6 +875,32 @@ public class PSAssetService extends PSAbstractFullDataService<PSAsset, PSAssetSu
   }
 
   /**
+   * {@inheritDoc}
+   *
+   * <p>Relationship-only variant of {@link #clearAssetWidgetRelationship}: validates the
+   * relationship, deletes only the scoped relationship rows via {@code
+   * clearOrphanAssetFromWidget} (never {@code assetDao.remove}), and notifies the page
+   * change exactly like the cascading clear (#9843).</p>
+   */
+  @Override
+  public void clearOrphanAssetWidgetRelationship(PSAssetWidgetRelationship awRel)
+      throws PSAssetServiceException,
+          PSValidationException,
+          IPSWidgetAssetRelationshipService.PSWidgetAssetRelationshipServiceException {
+    rejectIfNull("clearOrphanAssetWidgetRelationship", "awRel", awRel);
+
+    validateAssetWidgetRelationship(awRel);
+
+    widgetAssetRelationshipService.clearOrphanAssetFromWidget(
+        awRel.getOwnerId(), awRel.getAssetId(), String.valueOf(awRel.getWidgetId()));
+    PSPageChangeEvent pageChangeEvent = new PSPageChangeEvent();
+    pageChangeEvent.setPageId(awRel.getOwnerId());
+    pageChangeEvent.setItemId(awRel.getAssetId());
+    pageChangeEvent.setType(PSPageChangeEventType.ITEM_REMOVED);
+    pageService.notifyPageChange(pageChangeEvent);
+  }
+
+  /**
    * Helper to return URL for content Editor.
    *
    * @param itemId asset id, can be <code>null</code>.

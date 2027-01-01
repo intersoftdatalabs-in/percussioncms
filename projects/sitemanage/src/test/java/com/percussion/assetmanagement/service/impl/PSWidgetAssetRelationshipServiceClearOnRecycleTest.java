@@ -208,6 +208,36 @@ class PSWidgetAssetRelationshipServiceClearOnRecycleTest {
     }
   }
 
+  @Test
+  void clearOrphan_deletesScopedLocalAndSharedRelationships_neverAsset() throws Exception {
+    // #9843 (Codex P1): orphan cleanup is relationship-only. Unlike clearAssetFromWidget
+    // (which purges an unowned local asset via deleteAssetRelationship), the orphan path
+    // must delete only the scoped relationship rows and never call assetDao.remove.
+    stubAssetGuid();
+    when(idMapper.getLocator("900-1-101")).thenReturn(new PSLocator(900, 1));
+
+    PSRelationship localRel = mockRelationship(false, PSRelationshipConfig.TYPE_LOCAL_CONTENT);
+    PSRelationship sharedRel =
+        mockRelationship(false, PSRelationshipConfig.TYPE_ACTIVE_ASSEMBLY);
+    // Local filter runs first, shared (inline-filtered) filter second.
+    when(systemWs.loadRelationships(any(PSRelationshipFilter.class)))
+        .thenReturn(List.of(localRel))
+        .thenReturn(List.of(sharedRel));
+
+    int cleared = service.clearOrphanAssetFromWidget("900-1-101", ASSET_ID, "42");
+
+    assertEquals(2, cleared);
+    verify(systemWs, times(2)).deleteRelationships(anyList());
+    verify(assetDao, never()).remove(anyString());
+  }
+
+  @Test
+  void clearOrphan_blankOwner_rejected() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.clearOrphanAssetFromWidget("", ASSET_ID, "42"));
+  }
+
   private void stubAssetGuid() {
     PSLegacyGuid assetGuid = new PSLegacyGuid(ASSET_CONTENT_ID, 1);
     when(idMapper.getGuid(ASSET_ID)).thenReturn(assetGuid);

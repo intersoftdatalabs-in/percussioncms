@@ -102,6 +102,23 @@ public interface IPSAssetService extends IPSDataService<PSAsset, PSAssetSummary,
           PSValidationException,
           IPSWidgetAssetRelationshipService.PSWidgetAssetRelationshipServiceException;
 
+  /**
+   * Clears an orphan asset-widget relationship without deleting the asset (#9843, parent
+   * #8960).
+   *
+   * <p>Unlike {@link #clearAssetWidgetRelationship}, which also deletes the asset when it
+   * has no remaining owners, this removes only the relationship rows and notifies the page
+   * change. The orphan-assets inspector promises authors that clearing removes only the
+   * relationship; the asset remains available in the library.</p>
+   *
+   * @param rel the orphan asset widget relationship, never <code>null</code>.
+   * @throws PSAssetServiceException if the relationship cannot be deleted.
+   */
+  void clearOrphanAssetWidgetRelationship(PSAssetWidgetRelationship rel)
+      throws PSAssetServiceException,
+          PSValidationException,
+          IPSWidgetAssetRelationshipService.PSWidgetAssetRelationshipServiceException;
+
   PSValidationErrors validateAssetWidgetRelationship(PSAssetWidgetRelationship awr)
       throws PSValidationException;
 

@@ -214,13 +214,15 @@ class PSAssetRestServiceTest {
     when(itemWorkflowService.isModifiableByUser("page-2")).thenReturn(true);
     doThrow(new PSAssetServiceException("clear failed"))
         .when(assetService)
-        .clearAssetWidgetRelationship(rel1);
+        .clearOrphanAssetWidgetRelationship(rel1);
 
     PSClearOrphanAssetsResult result = restService.clearOrphanAssetsWidgetRelationships(summary);
 
     // Both items are attempted: a failure on one never silently skips or sinks the others.
-    verify(assetService).clearAssetWidgetRelationship(rel1);
-    verify(assetService).clearAssetWidgetRelationship(rel2);
+    // The relationship-only clear is used so orphan cleanup never deletes the asset (Codex P1).
+    verify(assetService).clearOrphanAssetWidgetRelationship(rel1);
+    verify(assetService).clearOrphanAssetWidgetRelationship(rel2);
+    verify(assetService, never()).clearAssetWidgetRelationship(any());
     assertEquals(1, result.getClearedCount());
     assertEquals(1, result.getFailedCount());
     assertEquals(2, result.getResults().size());
@@ -251,6 +253,7 @@ class PSAssetRestServiceTest {
     assertEquals(false, result.getResults().get(0).isSuccess());
     assertTrue(result.getResults().get(0).getError().contains("not authorized"));
     // Page-editing permission gate: nothing is touched for an unauthorized owner.
+    verify(assetService, never()).clearOrphanAssetWidgetRelationship(any());
     verify(assetService, never()).clearAssetWidgetRelationship(any());
   }
 
@@ -273,8 +276,8 @@ class PSAssetRestServiceTest {
     assertEquals(1, result.getFailedCount());
     assertTrue(result.getResults().get(0).getError().contains("PSLegacyGuid"));
     assertEquals(true, result.getResults().get(1).isSuccess());
-    verify(assetService, never()).clearAssetWidgetRelationship(rel1);
-    verify(assetService).clearAssetWidgetRelationship(rel2);
+    verify(assetService, never()).clearOrphanAssetWidgetRelationship(rel1);
+    verify(assetService).clearOrphanAssetWidgetRelationship(rel2);
   }
 
   @Test

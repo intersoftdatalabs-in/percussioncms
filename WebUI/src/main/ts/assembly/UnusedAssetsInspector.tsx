@@ -90,9 +90,12 @@ export function UnusedAssetsInspector({
   const [failedItems, setFailedItems] = useState<readonly FailedOrphanItem[]>([]);
   /** Monotonic load token: stale responses for a previous page never land. */
   const loadSeqRef = useRef(0);
+  /** Latest page id, for ignoring clear completions that land after a page switch (Codex P2). */
+  const pageIdRef = useRef(pageId);
 
   // Switching pages resets the inspector (the new page's orphans differ).
   useEffect(() => {
+    pageIdRef.current = pageId;
     loadSeqRef.current += 1;
     setOpen(false);
     setLoaded(false);
@@ -166,12 +169,19 @@ export function UnusedAssetsInspector({
       return;
     }
     const targets = selectedAssets;
+    const clearPageId = pageId;
     setClearing(true);
     setConfirming(false);
     setNotice(null);
     setFailedItems([]);
     try {
-      const { result, skipped } = await clearOrphanAssets(pageId, targets);
+      const { result, skipped } = await clearOrphanAssets(clearPageId, targets);
+      // The author switched pages while the clear was in flight: this
+      // completion belongs to the previous page and must not touch the new
+      // page's inspector (its rows would be submitted under the new page id).
+      if (pageIdRef.current !== clearPageId) {
+        return;
+      }
       const failedCount = result.failedCount + skipped.length;
       const parts: string[] = [];
       if (result.clearedCount > 0) {
@@ -206,11 +216,17 @@ export function UnusedAssetsInspector({
       }
       setFailedItems(failures);
     } catch {
+      if (pageIdRef.current !== clearPageId) {
+        return;
+      }
       setNotice(message(ASSEMBLY_MSG.ORPHAN_ASSETS_CLEAR_FAILED));
       setNoticeIsAlert(true);
       setFailedItems(targets.map((asset) => ({ title: unusedAssetTitle(asset) })));
     } finally {
       setClearing(false);
+    }
+    if (pageIdRef.current !== clearPageId) {
+      return;
     }
     // Refresh the list cleanly: cleared rows disappear, failed rows remain
     // listed with their outcome above. A failed refresh keeps the stale list

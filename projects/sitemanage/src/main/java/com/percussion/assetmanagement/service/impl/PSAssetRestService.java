@@ -262,7 +262,9 @@ public class PSAssetRestService {
    * current user must be authorized to modify the owning page ({@code
    * isModifiableByUser(ownerId)}: edit assignee or admin in the page's current state) for the
    * item to be cleared; otherwise the item is reported as a structured failure and no
-   * relationship is touched.</p>
+   * relationship is touched. Clearing is relationship-only: it uses {@code
+   * clearOrphanAssetWidgetRelationship}, never the cascading clear that would delete an
+   * unowned local asset.</p>
    *
    * @param awRelAssets the orphan relationships to clear, must not be {@code null} and its
    *     relationship list must not be {@code null} (an empty list is a successful no-op).
@@ -292,7 +294,7 @@ public class PSAssetRestService {
           throw new PSAssetServiceException(
               "The current user is not authorized to modify the page that owns this asset");
         }
-        assetService.clearAssetWidgetRelationship(awRel);
+        assetService.clearOrphanAssetWidgetRelationship(awRel);
         results.add(new PSClearOrphanAssetResult(awRel, true, null));
       } catch (IPSWidgetAssetRelationshipService.PSWidgetAssetRelationshipServiceException
           | PSAssetServiceException
