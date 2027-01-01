@@ -107,7 +107,12 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
       });
     await expect(page.getByTestId("scim-token-status"))
       .toBeVisible({ timeout: 15_000 })
-      .catch(() => {});
+      .catch((err) => {
+        // Best-effort (#9829): the token section may not render when the
+        // cleanup navigation above failed; log instead of swallowing so a
+        // stale-token cleanup miss stays diagnosable, then keep cleaning up.
+        console.warn(`scim cleanup token-status wait failed: ${err.message}`);
+      });
     // Best-effort: remove the #9660 SCIM test user while the test token is still valid
     // (must run before the token rows are revoked below).
     if (activeScimToken && activeScimUserName) {
