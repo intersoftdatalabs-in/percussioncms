@@ -58,10 +58,12 @@ public interface IScimAdminAdaptor {
   /**
    * Clear (reactivate) one SCIM-deactivated user entry so the user is no longer reported as
    * {@code active: false} by the SCIM provisioning endpoints. Writes a structured audit record.
-   * Requires the Admin role.
+   * Requires the Admin role and, when the acting admin has an enrolled MFA factor, recent MFA
+   * step-up (#9800).
    *
    * @throws jakarta.ws.rs.WebApplicationException 400 for a blank user name, 403 for non-Admins,
-   *     404 when the user has no deactivation record
+   *     404 when the user has no deactivation record; 428 (via {@code PSStepUpRequiredException})
+   *     when step-up MFA is required
    */
   void clearDeactivatedUser(String userName);
 }

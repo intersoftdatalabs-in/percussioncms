@@ -106,6 +106,7 @@ export const ScimProvisioningSection: React.FC = () => {
     | { kind: "setEnabled" }
     | { kind: "createToken" }
     | { kind: "revoke"; tokenId: string }
+    | { kind: "reactivate"; userName: string }
     | null
   >(null);
   // Passkey availability for the acting admin's step-up prompt (#9777, mirroring
@@ -306,6 +307,8 @@ export const ScimProvisioningSection: React.FC = () => {
       await onSaveEnabled();
     } else if (action.kind === "createToken") {
       await onGenerate();
+    } else if (action.kind === "reactivate") {
+      await onReactivate(action.userName);
     } else {
       await onRevoke(action.tokenId);
     }
@@ -320,6 +323,10 @@ export const ScimProvisioningSection: React.FC = () => {
       setPendingReactivateName(null);
       setNotice(message(ADMIN_MSG.SCIM_REACTIVATED));
     } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "reactivate", userName });
+        return;
+      }
       report(err);
     } finally {
       setSaving(false);

@@ -209,6 +209,7 @@ public class ScimAdminResource {
         @ApiResponse(responseCode = "400", description = "User name is required"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "404", description = "Deactivated user not found"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured")
       })
   public Response clearDeactivatedUser(@PathParam("userName") String userName) {

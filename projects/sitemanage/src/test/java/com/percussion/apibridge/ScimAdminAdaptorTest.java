@@ -98,14 +98,21 @@ class ScimAdminAdaptorTest {
         .when(mfaService)
         .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(session));
     ScimAdminAdaptor stepUp = stepUpAdaptor(mfaService, session);
+    // A deactivated entry proves a 428 on clearDeactivatedUser leaves the user deactivated (#9800).
+    ScimDeactivationStore deactivations =
+        new ScimDeactivationStore(() -> tempDir.resolve(ScimDeactivationStore.REGISTRY_FILE_NAME));
+    deactivations.markDeactivated("alice");
 
     assertThrows(PSStepUpRequiredException.class, () -> stepUp.setEnabled(true));
     assertThrows(
         PSStepUpRequiredException.class,
         () -> stepUp.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null)));
     assertThrows(PSStepUpRequiredException.class, () -> stepUp.revokeToken("tok"));
+    assertThrows(
+        PSStepUpRequiredException.class, () -> stepUp.clearDeactivatedUser("alice"));
 
-    // Nothing was mutated: provisioning stays disabled with no tokens.
+    // Nothing was mutated: provisioning stays disabled with no tokens, alice stays deactivated.
+    assertTrue(deactivations.isDeactivated("alice"));
     ScimAdminConfig config = adaptor.getConfig();
     assertFalse(config.isEnabled());
     assertTrue(config.getTokens() == null || config.getTokens().isEmpty());
@@ -121,11 +128,18 @@ class ScimAdminAdaptorTest {
     ScimTokenResult issued =
         stepUp.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));
     stepUp.revokeToken(issued.getTokenId());
+    // Unenrolled / already-stepped-up admins (the mock's requireStepUpIfEnrolled is a no-op)
+    // still reactivate normally (#9800).
+    ScimDeactivationStore deactivations =
+        new ScimDeactivationStore(() -> tempDir.resolve(ScimDeactivationStore.REGISTRY_FILE_NAME));
+    deactivations.markDeactivated("bob");
+    stepUp.clearDeactivatedUser("bob");
+    assertFalse(deactivations.isDeactivated("bob"));
 
     ScimAdminConfig config = adaptor.getConfig();
     assertTrue(config.isEnabled());
     assertTrue(config.getTokens() == null || config.getTokens().isEmpty());
-    Mockito.verify(mfaService, Mockito.times(3))
+    Mockito.verify(mfaService, Mockito.times(4))
         .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(session));
   }
 

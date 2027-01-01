@@ -53,8 +53,8 @@ import org.springframework.context.annotation.Lazy;
 /**
  * Admin SCIM provisioning configuration (#9124, #9366, parent #8977). Every method requires the
  * Admin role, and the high-risk mutations ({@code setEnabled}, {@code createToken}, {@code
- * revokeToken}) additionally require recent MFA step-up when the acting admin has an enrolled
- * factor (#9707). Bearer tokens are named, scoped, and independently revocable (#9366): each has a
+ * revokeToken}, {@code clearDeactivatedUser}) additionally require recent MFA step-up when the
+ * acting admin has an enrolled factor (#9707, #9800). Bearer tokens are named, scoped, and independently revocable (#9366): each has a
  * display name, a subset of {@link ScimScopes}, an optional expiry, and a non-secret id. Token
  * values are 32 random bytes (base64url); only their SHA-256 hash is persisted via {@link
  * ScimConfigStore}, and create returns the plaintext exactly once (token material is never
@@ -284,6 +284,7 @@ public class ScimAdminAdaptor implements IScimAdminAdaptor {
   @Override
   public void clearDeactivatedUser(String userName) {
     requireAdmin();
+    requireStepUpIfEnrolled();
     String normalized = ScimDeactivationStore.normalizeName(userName);
     if (normalized == null) {
       throw new WebApplicationException("userName is required", 400);

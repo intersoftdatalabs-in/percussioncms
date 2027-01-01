@@ -520,6 +520,32 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
     expect((await screen.findByTestId("scim-notice")).textContent).toContain("revoked");
   });
 
+  it("prompts for step-up on HTTP 428 and retries reactivation (#9800)", async () => {
+    vi.mocked(api.fetchScimDeactivatedUsers).mockResolvedValue({
+      users: [{ userName: "alice" }],
+      count: 1,
+    });
+    vi.mocked(api.clearScimDeactivatedUser)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue(undefined);
+    mockStepUpVerified();
+    render(<ScimProvisioningSection />);
+
+    fireEvent.click(await screen.findByTestId("scim-reactivate-alice"));
+    fireEvent.click(await screen.findByTestId("scim-reactivate-confirm-alice"));
+
+    // The 428 pauses the clear behind the inline step-up prompt; the row stays listed.
+    await submitStepUpCode("scim-stepup");
+
+    await waitFor(() => expect(api.clearScimDeactivatedUser).toHaveBeenCalledTimes(2));
+    expect(api.clearScimDeactivatedUser).toHaveBeenLastCalledWith("alice");
+    expect(mfaApi.verifyMfaStepUp).toHaveBeenCalledWith("123456", false);
+    expect((await screen.findByTestId("scim-notice")).textContent).toContain(
+      "Deactivated user cleared.",
+    );
+    expect(screen.queryByTestId("scim-stepup-input")).toBeNull();
+  });
+
   it("offers the passkey step-up option when the admin has a passkey (#9777)", async () => {
     vi.mocked(mfaApi.getMyMfaStatus).mockResolvedValue({ passkeyCount: 1 } as never);
     vi.mocked(api.setScimEnabled)
