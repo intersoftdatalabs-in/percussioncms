@@ -203,11 +203,30 @@ test.describe("Explorer multi-select recycle (#4857 / #9805)", () => {
         await expect(result).toHaveAttribute("data-outcome", "partial");
         await expect(result).toContainText(folderName);
         await expect(result).toContainText(missName);
+        await expect(result).toContainText("Recycled:");
         expect(
-          deleteFolderUrls,
-          "folders must not be posted to path deleteFolder",
-        ).toEqual([]);
+          deleteFolderUrls.length,
+          "checked folders are recycled via path deleteFolder",
+        ).toBe(1);
+        expect(
+          deleteFolderBodies.some(
+            (body) =>
+              body.includes(folderName) &&
+              body.includes('"skipItems":"NO"'),
+          ),
+          "folder recycle sends recursive DeleteFolderCriteria (skipItems NO)",
+        ).toBe(true);
         expect(deleteItemUrls.length).toBeGreaterThanOrEqual(1);
+        const recycledChildren = await listFolderChildren(
+          request,
+          BASE_URL,
+          adminBasicAuthHeaders(),
+          `Recycling/Assets/${sourceName}`,
+        );
+        expect(
+          recycledChildren.map((c) => String(c.name || "")),
+          "recycled folder is in the recycle bin under its original path",
+        ).toContain(folderName);
 
         await expectNoSeriousA11yViolations(page, {
           scope: `[data-testid="${COPY_TEST_IDS.shell}"]`,

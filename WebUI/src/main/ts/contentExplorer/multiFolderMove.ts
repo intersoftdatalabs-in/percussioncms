@@ -58,7 +58,19 @@ function normalizeMovePath(path: string | null | undefined): string {
   if (p.length > 1) {
     p = p.replace(/\/+$/, "");
   }
-  return p.toLowerCase();
+  p = p.toLowerCase();
+  // Folder rows from the listing carry the repository form
+  // (/Folders/$System$/Assets/…) while the destination picker carries the
+  // finder form (/Assets/…). Both name the same CMS folder (#9805).
+  const systemAssets = "/folders/$system$/assets";
+  if (p === systemAssets || p.startsWith(`${systemAssets}/`)) {
+    p = `/assets${p.slice(systemAssets.length)}`;
+  }
+  const systemSites = "/folders/$system$/sites";
+  if (p === systemSites || p.startsWith(`${systemSites}/`)) {
+    p = `/sites${p.slice(systemSites.length)}`;
+  }
+  return p;
 }
 
 /**

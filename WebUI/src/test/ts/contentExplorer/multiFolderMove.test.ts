@@ -120,6 +120,26 @@ describe("multi-select move to one folder (#4856 / #9805)", () => {
     expect(
       isFolderMoveIntoItselfOrDescendant("/Assets/Section", "/Assets/Dest"),
     ).toBe(false);
+    // Listing folder rows use the repository form while the picker uses
+    // the finder path; both resolve to the same folder (#9805).
+    expect(
+      isFolderMoveIntoItselfOrDescendant(
+        "/Folders/$System$/Assets/Section/",
+        "/Assets/Section",
+      ),
+    ).toBe(true);
+    expect(
+      isFolderMoveIntoItselfOrDescendant(
+        "/Folders/$System$/Assets/Section/",
+        "/Assets/Section/Child",
+      ),
+    ).toBe(true);
+    expect(
+      isFolderMoveIntoItselfOrDescendant(
+        "/Folders/$System$/Assets/Section/",
+        "/Assets/Dest",
+      ),
+    ).toBe(false);
 
     const folderCalls: Array<[string, string]> = [];
     const result = await moveCheckedItemsToFolder(
