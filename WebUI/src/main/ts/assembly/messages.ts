@@ -402,4 +402,24 @@ export const ASSEMBLY_MSG = {
     "perc.ui.assembly@No page template is available for this page.",
   PAGE_TEMPLATE_SWITCH_REFRESH_FAILED:
     "perc.ui.assembly@Page template changed, but the preview could not be refreshed. Reload the editor to see the new template.",
+  /**
+   * Create template from page (#9802, parent #8960): the header action and
+   * dialog copy for turning this page's layout/head content into a new
+   * template (the dialog's name label, validation, and submit copy reuse
+   * the cataloged design create-template keys). DONE names the created
+   * template ({0}); DIRTY mirrors the switch session guard. Full
+   * 21-locale segments ship in CmsUi.tmx.
+   */
+  CREATE_FROM_PAGE_ACTION: "perc.ui.assembly@Create template from page",
+  CREATE_FROM_PAGE_HINT:
+    "perc.ui.assembly@Creates a new template from this page's layout and head content, moves this page's head content into the new template, and switches this page to the new template.",
+  CREATE_FROM_PAGE_DIRTY:
+    "perc.ui.assembly@Save or discard your edits before creating a template from this page.",
+  CREATE_FROM_PAGE_NO_SITE:
+    "perc.ui.assembly@The site for this page could not be determined, so a template cannot be created from it here.",
+  CREATE_FROM_PAGE_FAILED:
+    "perc.ui.assembly@Could not create a template from this page.",
+  CREATE_FROM_PAGE_DONE:
+    "perc.ui.assembly@Template {0} created from this page. This page now uses the new template.",
+  CREATE_FROM_PAGE_OPEN_TEMPLATE: "perc.ui.assembly@Open template in Design",
 };

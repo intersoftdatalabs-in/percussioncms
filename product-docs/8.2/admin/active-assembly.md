@@ -69,6 +69,34 @@ reassigns the page to a different page template:
   that refresh fails it says so instead of claiming success — reload the
   editor to see the new template.
 
+### Creating a template from this page
+
+Next to **Change page template**, **Create template from page** turns the
+open page into its own reusable page template:
+
+1. Choose **Create template from page**. Like the persisted template
+   switch, the action is **Save or discard first**: unsaved edits,
+   Preview only, an in-progress write, or a check-out held by someone
+   else refuse with a notice.
+2. Enter the **New template name** (starts with a letter; then letters,
+   digits, `.`, `_`, or `-`; no spaces) and choose **Create template**.
+   A name that already exists for the site — or any other server
+   rejection — keeps the dialog open with the reason.
+3. The server clones the page's current template under the new name,
+   moves this page's page-owned head content into the new template —
+   the additional head content (stored as the template's head/header
+   markup), the after-body-start and before-body-close content, and
+   the description — clears those values from the page, and switches
+   this page to the new template. Page-owned Layout/Style overrides
+   stay on the page.
+4. On success the editor confirms that the new template was created and
+   that this page now uses it, and offers **Open template in Design**,
+   which opens the new template in the Design Page Templates section.
+
+Creating a template from a page uses
+`POST /services/sitemanage/sitetemplates/createFromPage` with the page id,
+the site name, and the new template name.
+
 ## Slots: select, add, arrange
 
 The assembled preview carries the template's slot markers, and the host

@@ -354,6 +354,60 @@ export async function createPageTemplateFromSource(
   return summaries[0];
 }
 
+/** Input for {@link createPageTemplateFromPage} (issue #9802). */
+export interface CreateTemplateFromPageInput {
+  /** Id of the existing page to create the template from. */
+  pageId: string;
+  /**
+   * Site the new template belongs to. The legacy CM1 contract carries the
+   * site NAME in this field (the server resolves the site's Templates
+   * folder from it), not a numeric site id.
+   */
+  siteId: string;
+  /**
+   * Optional operator-supplied name for the new template. Blank/absent
+   * keeps the server-side generated-name behavior; a supplied name is
+   * validated and duplicate-checked server-side before any write, and a
+   * rejection surfaces as the request error (see {@code formatApiError}).
+   */
+  templateName?: string;
+}
+
+/**
+ * Create a CM1 page template from an existing page (issue #9802):
+ * {@code POST /sitemanage/sitetemplates/createFromPage} with a
+ * root-wrapped {@code PageToTemplatePair} body. The server clones the
+ * page's current template, moves the page-owned head content (additional
+ * head content, after-body-start, before-body-close, description) into
+ * the new template, clears it from the page, and switches the page to
+ * the new template; the returned summary is the newly created template.
+ */
+export async function createPageTemplateFromPage(
+  input: CreateTemplateFromPageInput,
+): Promise<PageTemplateSummary> {
+  const pageId = (input?.pageId ?? "").trim();
+  const siteId = (input?.siteId ?? "").trim();
+  const templateName = (input?.templateName ?? "").trim();
+  if (!pageId) {
+    throw new Error("Page id is required");
+  }
+  if (!siteId) {
+    throw new Error("Site is required");
+  }
+  const payload = await post<unknown>(PATHS.SITE_TEMPLATE_CREATE_FROM_PAGE, {
+    PageToTemplatePair: {
+      pageId,
+      siteId,
+      ...(templateName ? { templateName } : {}),
+    },
+  });
+  const summaries = pageTemplateSummariesFromPayload(payload);
+  if (summaries.length === 0) {
+    throw new Error("Create template from page did not return a template summary");
+  }
+  return summaries[0];
+}
+
 /**
  * Delete a CM1 page template (issue #8540):
  * {@code DELETE /pagemanagement/template/{id}}.

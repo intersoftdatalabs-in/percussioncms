@@ -32,6 +32,13 @@ public class PSPageToTemplatePair extends PSAbstractDataObject
   private String siteId;
   private String pageId;
 
+  /**
+   * Optional name for the template created from the page (#9802). {@code null} or blank keeps
+   * the legacy behavior: the server generates a name from {@code TEMPLATE_NAME} that does not
+   * collide with an existing template for the site.
+   */
+  private String templateName;
+
   public String getSiteId() {
     return siteId;
   }
@@ -46,6 +53,14 @@ public class PSPageToTemplatePair extends PSAbstractDataObject
 
   public void setPageId(String pageId) {
     this.pageId = pageId;
+  }
+
+  public String getTemplateName() {
+    return templateName;
+  }
+
+  public void setTemplateName(String templateName) {
+    this.templateName = templateName;
   }
 
   @Override

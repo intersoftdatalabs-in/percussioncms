@@ -592,7 +592,15 @@ public class PSSiteTemplateService implements IPSSiteTemplateService {
     PSTemplateSummary templateSummary = null;
     try {
       templateSummary =
-          buildTemplateFromPage(pageToTemplatePair.getPageId(), pageToTemplatePair.getSiteId());
+          buildTemplateFromPage(
+              pageToTemplatePair.getPageId(),
+              pageToTemplatePair.getSiteId(),
+              pageToTemplatePair.getTemplateName());
+    } catch (PSPageToTemplateException | IllegalArgumentException e) {
+      // Caller-correctable failures (invalid/duplicate template name, missing
+      // page) keep their message so the UI can show it in the create dialog
+      // instead of a generic unexpected-error chrome (#9802).
+      throw new WebApplicationException(e.getMessage());
     } catch (Exception e) {
       throw new WebApplicationException(
           "There was an unexpected error creating the new template from the page.");
@@ -601,32 +609,43 @@ public class PSSiteTemplateService implements IPSSiteTemplateService {
     return templateSummary;
   }
 
-  private PSTemplateSummary buildTemplateFromPage(String pageId, String siteId) throws Exception {
+  private PSTemplateSummary buildTemplateFromPage(String pageId, String siteId, String templateName)
+      throws Exception {
     PSTemplateSummary templateSummary = null;
     try {
+      // Resolve (and validate) the new template name before any reads or
+      // writes: an operator-supplied name must be well-formed and unused
+      // for the site; a blank name keeps the legacy generated-name behavior.
+      String newTemplateName = resolveCreateFromPageTemplateName(templateName, siteId);
+
       // Get the page
       PSPage page = getPageForPageId(pageId);
 
       // Load the Template
       templateSummary =
-          templateService.createTemplate(
-              this.generateNewTemplateName(PSPageManagementUtils.TEMPLATE_NAME, siteId),
-              page.getTemplateId(),
-              siteId);
+          templateService.createTemplate(newTemplateName, page.getTemplateId(), siteId);
       PSTemplate template = templateService.load(templateSummary.getId());
 
-      // Transfer the metadata
-      template.setAdditionalHeadContent(page.getAdditionalHeadContent());
-      page.setAdditionalHeadContent("");
-      template.setAfterBodyStartContent(page.getAfterBodyStartContent());
-      page.setAfterBodyStartContent("");
-      template.setBeforeBodyCloseContent(page.getBeforeBodyCloseContent());
-      page.setBeforeBodyCloseContent("");
-      template.setDescription(page.getDescription());
-      page.setDescription("");
+      // Transfer the metadata. Capture every page-owned value BEFORE
+      // clearing any of them on the page (#9802): the previous order
+      // cleared additionalHeadContent on the page first, so
+      // template.setHtmlHeader(page.getAdditionalHeadContent()) below
+      // always wrote "" and the page's head content was silently lost
+      // (htmlHeader is the persisted template head-content field).
+      String additionalHeadContent = page.getAdditionalHeadContent();
+      String afterBodyStartContent = page.getAfterBodyStartContent();
+      String beforeBodyCloseContent = page.getBeforeBodyCloseContent();
+      String description = page.getDescription();
+      template.setAdditionalHeadContent(additionalHeadContent);
+      template.setHtmlHeader(additionalHeadContent);
+      template.setAfterBodyStartContent(afterBodyStartContent);
+      template.setBeforeBodyCloseContent(beforeBodyCloseContent);
+      template.setDescription(description);
       template.setDocType(page.getDocType());
-      template.setHtmlHeader(page.getAdditionalHeadContent());
       page.setAdditionalHeadContent("");
+      page.setAfterBodyStartContent("");
+      page.setBeforeBodyCloseContent("");
+      page.setDescription("");
 
       template.setType(PSTemplateTypeEnum.NORMAL.getLabel());
       // Save changes to the page and the template
@@ -645,6 +664,40 @@ public class PSSiteTemplateService implements IPSSiteTemplateService {
     }
 
     return templateSummary;
+  }
+
+  /**
+   * Resolve the name for a template created from a page (#9802). A blank requested name keeps
+   * the legacy generated-name behavior; a supplied name must match the same rules as {@code
+   * TemplateAdaptor.validateCreateName} (trimmed, no whitespace, starts with a letter, then
+   * letters/digits/{@code .}/{@code _}/{@code -}) and must not duplicate an existing template
+   * name for the site (case-insensitive).
+   */
+  private String resolveCreateFromPageTemplateName(String templateName, String siteId)
+      throws Exception {
+    if (StringUtils.isBlank(templateName)) {
+      return this.generateNewTemplateName(PSPageManagementUtils.TEMPLATE_NAME, siteId);
+    }
+    String name = validateCreateFromPageTemplateName(templateName);
+    for (var existing : findTemplates(siteId, null, null)) {
+      if (existing.getName() != null && existing.getName().equalsIgnoreCase(name)) {
+        throw new PSPageToTemplateException(
+            "A template named '" + name + "' already exists for this site.");
+      }
+    }
+    return name;
+  }
+
+  private static String validateCreateFromPageTemplateName(String raw) {
+    String name = raw.trim();
+    if (name.chars().anyMatch(Character::isWhitespace)) {
+      throw new IllegalArgumentException("template name cannot contain spaces");
+    }
+    if (!name.matches("[A-Za-z][A-Za-z0-9._-]*")) {
+      throw new IllegalArgumentException(
+          "template name must start with a letter and contain only letters, digits, '.', '_' or '-'");
+    }
+    return name;
   }
 
   private PSPage getPageForPageId(String pageId)

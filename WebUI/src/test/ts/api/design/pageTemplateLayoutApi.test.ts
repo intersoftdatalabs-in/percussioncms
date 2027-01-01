@@ -19,6 +19,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../../../main/ts/api/client";
 import {
   assignPageTemplateToSites,
+  createPageTemplateFromPage,
   createPageTemplateFromSource,
   deletePageTemplate,
   downloadPageTemplateXml,
@@ -439,6 +440,63 @@ describe("page template lifecycle API (#8540)", () => {
       /source/i,
     );
     expect(get).not.toHaveBeenCalled();
+  });
+
+  it("createPageTemplateFromPage POSTs the pair (site NAME + optional templateName) and unwraps the summary (#9802)", async () => {
+    post.mockResolvedValue({
+      TemplateSummary: {
+        id: "16777215-101-201",
+        name: "FromPageTpl",
+        readOnly: false,
+      },
+    });
+    const created = await createPageTemplateFromPage({
+      pageId: "42",
+      siteId: "SiteA",
+      templateName: " FromPageTpl ",
+    });
+    expect(post).toHaveBeenCalledWith(PATHS.SITE_TEMPLATE_CREATE_FROM_PAGE, {
+      PageToTemplatePair: {
+        pageId: "42",
+        siteId: "SiteA",
+        templateName: "FromPageTpl",
+      },
+    });
+    expect(created).toEqual({
+      id: "16777215-101-201",
+      name: "FromPageTpl",
+      label: undefined,
+      description: undefined,
+      readOnly: false,
+    });
+  });
+
+  it("createPageTemplateFromPage omits a blank templateName so the server generates the name (#9802)", async () => {
+    post.mockResolvedValue({
+      TemplateSummary: { id: "9", name: "Template1", readOnly: false },
+    });
+    await createPageTemplateFromPage({
+      pageId: "42",
+      siteId: "SiteA",
+      templateName: "   ",
+    });
+    expect(post).toHaveBeenCalledWith(PATHS.SITE_TEMPLATE_CREATE_FROM_PAGE, {
+      PageToTemplatePair: { pageId: "42", siteId: "SiteA" },
+    });
+  });
+
+  it("createPageTemplateFromPage rejects blank page/site and empty summaries without inventing a result (#9802)", async () => {
+    await expect(
+      createPageTemplateFromPage({ pageId: " ", siteId: "SiteA" }),
+    ).rejects.toThrow(/page id is required/i);
+    await expect(
+      createPageTemplateFromPage({ pageId: "42", siteId: "" }),
+    ).rejects.toThrow(/site is required/i);
+    expect(post).not.toHaveBeenCalled();
+    post.mockResolvedValue({});
+    await expect(
+      createPageTemplateFromPage({ pageId: "42", siteId: "SiteA" }),
+    ).rejects.toThrow(/did not return a template summary/i);
   });
 
   it("deletePageTemplate DELETEs template/{id} and rejects blank id", async () => {

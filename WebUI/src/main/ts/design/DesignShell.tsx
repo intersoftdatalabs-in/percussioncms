@@ -50,6 +50,12 @@ export interface DesignShellProps {
    */
   initialTemplateId?: string | null;
   /**
+   * Pagemanagement template name to focus on mount in the Page Templates
+   * section — the create-template-from-page "open template" landing
+   * ({@code ?templateName=}, issue #9802).
+   */
+  initialPageTemplateName?: string | null;
+  /**
    * Open the blog base provisioning dialog on mount — the BlogsWidget
    * no-templates deep link ({@code ?blogBase=1}, issue #8343).
    */
@@ -79,6 +85,7 @@ const tabStyle = (active: boolean): React.CSSProperties => ({
 export const DesignShell: React.FC<DesignShellProps> = ({
   initialSection = "templates",
   initialTemplateId = null,
+  initialPageTemplateName = null,
   initialBlogBaseOpen = false,
   embedded = false,
 }) => {
@@ -90,7 +97,7 @@ export const DesignShell: React.FC<DesignShellProps> = ({
   // jump tick remounts the panel so repeat jumps to the same name still
   // re-focus the editor after the operator backs out.
   const [pageTemplateFocus, setPageTemplateFocus] = useState<string | null>(
-    null,
+    initialPageTemplateName,
   );
   const [pageTemplateJumpTick, setPageTemplateJumpTick] = useState(0);
 
