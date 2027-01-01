@@ -947,4 +947,24 @@ class AuthReadinessResourceTest {
             .getResponse()
             .getStatus());
   }
+
+  @Test
+  void revokeAllAdminUserSsoSessionsMapsPendingLoginCancellationFailureToRetryable409() {
+    // #9751: the adaptor surfaces a failed pending-login-tx cancellation as
+    // IllegalStateException; the resource must answer a retryable 409, never a 200 success.
+    IAuthReadinessAdaptor adaptor = mock(IAuthReadinessAdaptor.class);
+    doThrow(
+            new IllegalStateException(
+                "Failed to cancel pending login transactions for user alice; the force sign-out"
+                    + " did not fully complete — retry it."))
+        .when(adaptor)
+        .revokeAllAdminUserSsoSessions("alice");
+
+    AuthReadinessResource resource = new AuthReadinessResource(adaptor);
+    WebApplicationException thrown =
+        assertThrows(
+            WebApplicationException.class, () -> resource.revokeAllAdminUserSsoSessions("alice"));
+
+    assertEquals(409, thrown.getResponse().getStatus());
+  }
 }

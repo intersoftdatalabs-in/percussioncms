@@ -53,6 +53,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>Uses explicit {@link TransactionTemplate} instances so programmatic lookups from servlets,
  * filters, or adaptors execute inside predictable transaction boundaries even outside AOP proxies.
+ *
+ * <p>Account-scoped {@code userName} matching is case-insensitive throughout (#9728, #9751):
+ * factor/token/trusted-device rows may be recorded under IdP-supplied casing (for example
+ * {@code Alice}) while callers resolve the canonical CMS account ({@code alice}), so exact-case
+ * JPQL equality misses rows on case-sensitive databases. Stored casing is never rewritten —
+ * only comparisons fold case via {@code LOWER(...)}.
  */
 @PSBaseBean("sys_authSecurityDao")
 public class PSAuthSecurityDao implements IPSAuthSecurityDao {
@@ -229,7 +235,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
             status ->
                 entityManager
                     .createQuery(
-                        "SELECT t FROM PSMfaTotp t WHERE t.userName = :userName"
+                        "SELECT t FROM PSMfaTotp t WHERE LOWER(t.userName) = LOWER(:userName)"
                             + " AND t.status = :status ORDER BY t.createdAt",
                         PSMfaTotp.class)
                     .setParameter("userName", userName.trim())
@@ -249,7 +255,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
             status ->
                 entityManager
                     .createQuery(
-                        "SELECT p FROM PSMfaPasskey p WHERE p.userName = :userName"
+                        "SELECT p FROM PSMfaPasskey p WHERE LOWER(p.userName) = LOWER(:userName)"
                             + " AND p.status = :status ORDER BY p.createdAt",
                         PSMfaPasskey.class)
                     .setParameter("userName", userName.trim())
@@ -269,7 +275,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
             status ->
                 entityManager
                     .createQuery(
-                        "SELECT COUNT(c) FROM PSMfaRecoveryCode c WHERE c.userName = :userName"
+                        "SELECT COUNT(c) FROM PSMfaRecoveryCode c WHERE LOWER(c.userName) = LOWER(:userName)"
                             + " AND c.usedAt IS NULL",
                         Long.class)
                     .setParameter("userName", userName.trim())
@@ -415,7 +421,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
                 entityManager
                     .createQuery(
                         "UPDATE PSAuthToken t SET t.consumedAt = :consumedAt"
-                            + " WHERE t.userName = :userName AND t.tokenType = :tokenType"
+                            + " WHERE LOWER(t.userName) = LOWER(:userName) AND t.tokenType = :tokenType"
                             + " AND t.consumedAt IS NULL")
                     .setParameter("consumedAt", nowDate)
                     .setParameter("userName", userName.trim())
@@ -604,7 +610,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
             tx ->
                 entityManager
                     .createQuery(
-                        "SELECT t FROM PSMfaTotp t WHERE t.userName = :userName"
+                        "SELECT t FROM PSMfaTotp t WHERE LOWER(t.userName) = LOWER(:userName)"
                             + " AND t.status = :status ORDER BY t.createdAt",
                         PSMfaTotp.class)
                     .setParameter("userName", userName.trim())
@@ -647,7 +653,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
                 entityManager
                     .createQuery(
                         "UPDATE PSMfaTotp t SET t.status = :revokedStatus"
-                            + " WHERE t.userName = :userName AND t.status = :currentStatus")
+                            + " WHERE LOWER(t.userName) = LOWER(:userName) AND t.status = :currentStatus")
                     .setParameter("revokedStatus", PSMfaTotp.STATUS_REVOKED)
                     .setParameter("userName", userName.trim())
                     .setParameter("currentStatus", currentStatus.trim())
@@ -681,7 +687,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
             status ->
                 entityManager
                     .createQuery(
-                        "SELECT c FROM PSMfaRecoveryCode c WHERE c.userName = :userName"
+                        "SELECT c FROM PSMfaRecoveryCode c WHERE LOWER(c.userName) = LOWER(:userName)"
                             + " AND c.usedAt IS NULL ORDER BY c.createdAt",
                         PSMfaRecoveryCode.class)
                     .setParameter("userName", userName.trim())
@@ -720,7 +726,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
                 entityManager
                     .createQuery(
                         "UPDATE PSMfaRecoveryCode c SET c.usedAt = :usedAt"
-                            + " WHERE c.userName = :userName AND c.usedAt IS NULL")
+                            + " WHERE LOWER(c.userName) = LOWER(:userName) AND c.usedAt IS NULL")
                     .setParameter("usedAt", usedAt)
                     .setParameter("userName", userName.trim())
                     .executeUpdate());
@@ -847,7 +853,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
                 entityManager
                     .createQuery(
                         "UPDATE PSMfaPasskey p SET p.label = :label"
-                            + " WHERE p.passkeyId = :passkeyId AND p.userName = :userName"
+                            + " WHERE p.passkeyId = :passkeyId AND LOWER(p.userName) = LOWER(:userName)"
                             + " AND p.status = :status")
                     .setParameter("label", newLabel.trim())
                     .setParameter("passkeyId", passkeyId.trim())
@@ -869,7 +875,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
                 entityManager
                     .createQuery(
                         "UPDATE PSMfaPasskey p SET p.status = :revokedStatus"
-                            + " WHERE p.passkeyId = :passkeyId AND p.userName = :userName"
+                            + " WHERE p.passkeyId = :passkeyId AND LOWER(p.userName) = LOWER(:userName)"
                             + " AND p.status = :activeStatus")
                     .setParameter("revokedStatus", PSMfaPasskey.STATUS_REVOKED)
                     .setParameter("passkeyId", passkeyId.trim())
@@ -966,7 +972,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
                 entityManager
                     .createQuery(
                         "UPDATE PSMfaPasskey p SET p.status = :revokedStatus"
-                            + " WHERE p.userName = :userName AND p.status = :activeStatus")
+                            + " WHERE LOWER(p.userName) = LOWER(:userName) AND p.status = :activeStatus")
                     .setParameter("revokedStatus", PSMfaPasskey.STATUS_REVOKED)
                     .setParameter("userName", userName.trim())
                     .setParameter("activeStatus", PSMfaPasskey.STATUS_ACTIVE)
@@ -1055,7 +1061,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
             status ->
                 entityManager
                     .createQuery(
-                        "SELECT d FROM PSMfaTrustedDevice d WHERE d.userName = :userName"
+                        "SELECT d FROM PSMfaTrustedDevice d WHERE LOWER(d.userName) = LOWER(:userName)"
                             + " AND d.status = :status ORDER BY d.createdAt",
                         PSMfaTrustedDevice.class)
                     .setParameter("userName", userName.trim())
@@ -1076,7 +1082,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
                 entityManager
                     .createQuery(
                         "UPDATE PSMfaTrustedDevice d SET d.status = :revokedStatus"
-                            + " WHERE d.deviceId = :deviceId AND d.userName = :userName"
+                            + " WHERE d.deviceId = :deviceId AND LOWER(d.userName) = LOWER(:userName)"
                             + " AND d.status = :activeStatus")
                     .setParameter("revokedStatus", PSMfaTrustedDevice.STATUS_REVOKED)
                     .setParameter("deviceId", deviceId.trim())
@@ -1098,7 +1104,7 @@ public class PSAuthSecurityDao implements IPSAuthSecurityDao {
                 entityManager
                     .createQuery(
                         "UPDATE PSMfaTrustedDevice d SET d.status = :revokedStatus"
-                            + " WHERE d.userName = :userName AND d.status = :activeStatus")
+                            + " WHERE LOWER(d.userName) = LOWER(:userName) AND d.status = :activeStatus")
                     .setParameter("revokedStatus", PSMfaTrustedDevice.STATUS_REVOKED)
                     .setParameter("userName", userName.trim())
                     .setParameter("activeStatus", PSMfaTrustedDevice.STATUS_ACTIVE)

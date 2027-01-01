@@ -711,7 +711,11 @@ public class AuthReadinessResource {
         @ApiResponse(responseCode = "400", description = "Invalid user name or guardrail refusal"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
         @ApiResponse(responseCode = "404", description = "Target user not found"),
-        @ApiResponse(responseCode = "409", description = "SSO session store unavailable"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "SSO session store unavailable, or pending login transaction cancellation failed"
+                    + " (#9751; retryable — no success is reported in either case)"),
         @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Server error")

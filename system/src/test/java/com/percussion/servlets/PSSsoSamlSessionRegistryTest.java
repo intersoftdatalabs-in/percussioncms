@@ -147,12 +147,14 @@ class PSSsoSamlSessionRegistryTest {
     MockHttpSession bob = new MockHttpSession();
     MockHttpSession legacy = new MockHttpSession();
     long now = System.currentTimeMillis();
+    // #9751: IdP-captured casing ("Alice"/"ALICE") must still terminate under canonical
+    // "alice" in the force sign-out below.
     assertTrue(
         PSSsoSamlSessionRegistry.registerUnlessRevoked(
-            alice1, "corp", "alice@idp", "sess-a1", "alice", now - 1_000L));
+            alice1, "corp", "alice@idp", "sess-a1", "Alice", now - 1_000L));
     assertTrue(
         PSSsoSamlSessionRegistry.registerUnlessRevoked(
-            alice2, "corp", "alice@idp", "sess-a2", "alice", now - 1_000L));
+            alice2, "corp", "alice@idp", "sess-a2", "ALICE", now - 1_000L));
     assertTrue(
         PSSsoSamlSessionRegistry.registerUnlessRevoked(
             bob, "corp", "bob@idp", "sess-b", "bob", now - 1_000L));
@@ -180,9 +182,11 @@ class PSSsoSamlSessionRegistryTest {
     assertEquals(0, shared.removeSessionRegistrationsByUser("alice", System.currentTimeMillis()));
 
     MockHttpSession raced = new MockHttpSession();
+    // #9751: in-flight sign-in captured as "Alice" vs tombstone recorded for canonical
+    // "alice" — the lower-cased account key must match.
     assertFalse(
         PSSsoSamlSessionRegistry.registerUnlessRevoked(
-            raced, "corp", "alice@idp", "sess-brand-new", "alice", signInStartedAt),
+            raced, "corp", "alice@idp", "sess-brand-new", "Alice", signInStartedAt),
         "account-scoped tombstone must revoke an in-flight SAML sign-in for the target account");
     assertTrue(
         PSSsoSamlSessionRegistry.findMatching("corp", "alice@idp", "sess-brand-new").isEmpty());

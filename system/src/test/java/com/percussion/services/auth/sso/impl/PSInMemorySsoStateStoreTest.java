@@ -470,5 +470,11 @@ class PSInMemorySsoStateStoreTest {
     assertEquals(1, store.findSessionRegistrationsByUser(" CASEUSER ", NOW + 1_000L).size());
     assertEquals(1, store.removeSessionRegistrationsByUser("CASEUSER", NOW + 2_000L));
     assertTrue(store.findSessionRegistrationsByUser("CaseUser", NOW + 3_000L).isEmpty());
+    // #9751: the account-scoped tombstone recorded by that removal is likewise keyed
+    // case-insensitively — an in-flight sign-in captured as "caseuser" (IdP casing) is revoked
+    // by a tombstone recorded under "CASEUSER", for both protocols, and no other account.
+    assertTrue(store.isAccountSessionRevoked(OIDC, "caseuser", NOW, NOW + 3_000L));
+    assertTrue(store.isAccountSessionRevoked(SAML, "CaseUser", NOW, NOW + 3_000L));
+    assertFalse(store.isAccountSessionRevoked(OIDC, "otheruser", NOW, NOW + 3_000L));
   }
 }

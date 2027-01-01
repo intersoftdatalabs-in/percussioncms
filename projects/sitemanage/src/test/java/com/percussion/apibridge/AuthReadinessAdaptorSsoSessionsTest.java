@@ -291,4 +291,37 @@ class AuthReadinessAdaptorSsoSessionsTest {
     assertFalse(detail.contains("sub-alice"));
     assertFalse(detail.contains("sid-1"));
   }
+
+  @Test
+  void forceSignOutSurfacesPendingLoginCancellationFailureInsteadOfSuccess() throws Exception {
+    // #9751: when pending login-tx cancellation fails, force sign-out must not report success
+    // (a challenge on another node could still complete). The remaining enforcement steps
+    // (SESSION_VERSION bump) still run, and no SSO-2012 success audit is written.
+    seedSessions();
+    when(users.find("alice")).thenReturn(user("alice"));
+    AuthReadinessAdaptor admin = adaptor(List.of("Admin"), "admin1");
+    org.mockito.Mockito.doNothing().when(mfa).requireStepUp("admin1", session);
+    when(dao.cancelPendingLoginTxForUser("alice"))
+        .thenThrow(new RuntimeException("database unavailable"));
+
+    ConcurrentMemoryAuditLogRepository audit = captureAudit();
+    audit.clear();
+    IllegalStateException failure =
+        assertThrows(
+            IllegalStateException.class, () -> admin.revokeAllAdminUserSsoSessions("alice"));
+
+    assertTrue(failure.getMessage().contains("Failed to cancel pending login transactions"));
+    assertTrue(failure.getMessage().contains("retry"));
+    assertEquals("database unavailable", failure.getCause().getMessage());
+    // Enforcement still ran: registrations removed and the version bump committed for alice.
+    assertTrue(store.findSessionRegistrationsByUser("alice", System.currentTimeMillis()).isEmpty());
+    verify(dao).cancelPendingLoginTxForUser("alice");
+    verify(dao).incrementSessionVersion("alice");
+    // No success audit for a sign-out that did not fully complete.
+    assertTrue(
+        audit.findAll().stream()
+            .filter(r -> "SSO-2012".equals(r.code().qualifiedCode()))
+            .toList()
+            .isEmpty());
+  }
 }

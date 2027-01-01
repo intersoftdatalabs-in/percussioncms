@@ -839,9 +839,33 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
     // (see the method note), so no database row lock is held while local session monitors are
     // acquired.
     int removed = store.removeSessionRegistrationsByUser(cleanTarget, System.currentTimeMillis());
-    int pendingCancelled = cancelPendingLoginTx(cleanTarget);
+    // #9751: a pending-login-tx cancellation failure must not be swallowed into a success
+    // result — a challenge on another node could still complete. Capture the failure, still
+    // run the remaining enforcement steps (SESSION_VERSION bump + local termination) so the
+    // target is not left signed in because cancellation hiccuped, then surface a retryable
+    // conflict below instead of reporting sign-out success (no SSO-2012 success audit either).
+    int pendingCancelled = 0;
+    RuntimeException pendingCancelFailure = null;
+    try {
+      pendingCancelled = cancelPendingLoginTx(cleanTarget);
+    } catch (RuntimeException ex) {
+      pendingCancelFailure = ex;
+      log.error(
+          "Pending login transaction cancellation failed for {} ({}); force sign-out will be"
+              + " reported as failed and must be retried",
+          cleanTarget,
+          ex.getMessage(),
+          ex);
+    }
     authSecurityDao.incrementSessionVersion(cleanTarget);
     int localTerminated = terminateLocalSsoSessions(cleanTarget);
+    if (pendingCancelFailure != null) {
+      throw new IllegalStateException(
+          "Failed to cancel pending login transactions for user "
+              + cleanTarget
+              + "; the force sign-out did not fully complete — retry it.",
+          pendingCancelFailure);
+    }
     auditAdminSsoSessionsRevoked(actor, cleanTarget, removed, localTerminated, pendingCancelled);
     String what =
         removed == 1 ? "1 active SSO session" : removed + " active SSO sessions";
@@ -867,20 +891,14 @@ public class AuthReadinessAdaptor implements IAuthReadinessAdaptor {
 
   /**
    * Cancels the target's pending MFA / passkey login transactions cluster-wide (#9657). The
-   * transactions live in the shared database, so this reaches a challenge started on any node;
-   * best effort — the SESSION_VERSION bump and store revocation remain the primary enforcement,
-   * so a failure here is logged, never surfaced.
+   * transactions live in the shared database, so this reaches a challenge started on any node.
+   * Failures propagate ({@code IPSAuthSecurityDao.cancelPendingLoginTxForUser} never reports
+   * {@code 0} for a database failure, #9728): the caller (#9751) surfaces a retryable failure
+   * instead of a false sign-out success, so a pending challenge that could not be cancelled is
+   * never reported as revoked.
    */
   private int cancelPendingLoginTx(String cleanTarget) {
-    try {
-      return authSecurityDao.cancelPendingLoginTxForUser(cleanTarget);
-    } catch (RuntimeException ex) {
-      log.warn(
-          "Pending login transaction cancellation skipped for {}: {}",
-          cleanTarget,
-          ex.getMessage());
-      return 0;
-    }
+    return authSecurityDao.cancelPendingLoginTxForUser(cleanTarget);
   }
 
   private static void auditAdminSsoSessionsRevoked(
