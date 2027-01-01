@@ -426,4 +426,128 @@ test.describe("Explorer URL deep-linking & history sync (#9849 / #4530)", () => 
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
     },
   );
+
+  test(
+    "typing a space within the debounce window replaces, never pushes (#9849 round 2)",
+    { tag: TAGS },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const jsErrors = collectJsErrors(page);
+
+      await gotoExplorer(
+        page,
+        `${explorerSpaUrl(BASE_URL)}&path=%2FSites`,
+      );
+      await page.locator(SEARCH_TOGGLE).click();
+      await expect(page.locator(SEARCH_PANEL)).toBeVisible({
+        timeout: 15_000,
+      });
+      await expectQueryParam(page, "panel", "search");
+
+      const historyBefore = await page.evaluate(() => window.history.length);
+      // pressSequentially at 10ms/char keeps the space after "zzqq" inside
+      // the 250ms debounce burst: serialization trims both drafts to the
+      // same key, which pre-fix compared equal against the already-updated
+      // previous derived key and pushed an entry. Post-fix the burst is
+      // classified against the last synchronized URL and only replaces.
+      await page
+        .locator(SEARCH_INPUT)
+        .pressSequentially("zzqq ww", { delay: 10 });
+      await expectQueryParam(page, "search", "zzqq ww");
+      expect(await page.evaluate(() => window.history.length)).toBe(
+        historyBefore,
+      );
+      expect(queryParam(page, "search")).toBe("zzqq ww");
+
+      expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+    },
+  );
+
+  test(
+    "Reveal in folder writes only the final entry; Back restores the pre-reveal search (#9849 round 2)",
+    { tag: TAGS },
+    async ({ page }) => {
+      test.setTimeout(120_000);
+      const jsErrors = collectJsErrors(page);
+      await page.route(
+        "**/services/searchmanagement/search/get/extendedresults**",
+        async (route) => {
+          if (route.request().method() !== "POST") {
+            await route.continue();
+            return;
+          }
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              PagedItemPropertiesList: {
+                childrenInPage: [
+                  {
+                    id: "91",
+                    name: "Sent page",
+                    title: "Sent page",
+                    folderPath: "/Sites/Corporate_Investments",
+                    type: "page",
+                  },
+                ],
+                childrenCount: 1,
+                startIndex: 1,
+              },
+            }),
+          });
+        },
+      );
+
+      await gotoExplorer(
+        page,
+        `${explorerSpaUrl(BASE_URL)}&path=%2FSites`,
+      );
+      await page.locator(SEARCH_TOGGLE).click();
+      await expect(page.locator(SEARCH_PANEL)).toBeVisible({
+        timeout: 15_000,
+      });
+      await expectQueryParam(page, "panel", "search");
+      await page.locator(SEARCH_INPUT).fill("zzqq");
+      await expectQueryParam(page, "search", "zzqq");
+      await page.locator('[data-testid="search-panel-submit"]').click();
+      const reveal = page.getByTestId("search-panel-reveal-91");
+      await expect(reveal).toBeVisible({ timeout: 20_000 });
+
+      const historyBeforeReveal = await page.evaluate(
+        () => window.history.length,
+      );
+      await reveal.click();
+      await expect(page.locator(SEARCH_PANEL)).toHaveCount(0);
+      await expectQueryParam(page, "path", "/Sites/Corporate_Investments");
+      await expectQueryParam(page, "search", null);
+      await expectQueryParam(page, "panel", null);
+      // Exactly one push for Reveal: pre-fix an intermediate entry
+      // (destination folder + stale ?search=) made it two pushes.
+      expect(await page.evaluate(() => window.history.length)).toBe(
+        historyBeforeReveal + 1,
+      );
+
+      // Back goes straight to the pre-reveal search state in /Sites, not
+      // Search reopened in the destination folder (the intermediate entry).
+      await page.evaluate(() => {
+        window.__explorerUrlSyncMarker = "kept";
+      });
+      await page.goBack();
+      await expectQueryParam(page, "path", "/Sites");
+      await expectQueryParam(page, "search", "zzqq");
+      await expect(page.locator(SEARCH_PANEL)).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(page.locator(SEARCH_INPUT)).toHaveValue("zzqq");
+      await expect(page.locator(SHELL)).toHaveAttribute(
+        "data-selected-folder-path",
+        /\/Sites\/?$/,
+        { timeout: 20_000 },
+      );
+      expect(await page.evaluate(() => window.__explorerUrlSyncMarker)).toBe(
+        "kept",
+      );
+      expect(jsErrors, jsErrors.join("\n")).toEqual([]);
+    },
+  );
 });

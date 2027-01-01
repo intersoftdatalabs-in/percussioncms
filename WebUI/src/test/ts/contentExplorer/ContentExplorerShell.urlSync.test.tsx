@@ -438,6 +438,110 @@ describe("Explorer URL deep-linking & history sync (#9849)", () => {
     );
   });
 
+  it("typing a space within the debounce window still debounced-replaces (#9849 erlang-fix round 2)", async () => {
+    const search = vi.fn(async () => ({
+      children: [],
+      totalCount: 0,
+      startIndex: 0,
+    }));
+    renderShell(["?path=%2FSites&panel=search"], { search });
+    const input = await screen.findByTestId("search-panel-input");
+    expect(historyEntries()).toHaveLength(1);
+
+    // Synchronous back-to-back edits: the trailing-space draft serializes
+    // (trimmed) to the same key as "home", and no timer can fire between
+    // the two fireEvents. Pre-fix this compared the already-updated
+    // previous derived key, classified as not-search-only, and pushed a
+    // history entry; classifying against the last synchronized URL keeps
+    // the whole typing burst a debounced replace.
+    fireEvent.change(input, { target: { value: "home" } });
+    fireEvent.change(input, { target: { value: "home " } });
+    await waitFor(
+      () => {
+        expect(urlParam("search")).toBe("home");
+        expect(urlParam("panel")).toBe("search");
+      },
+      { timeout: 5000 },
+    );
+    expect(historyEntries()).toHaveLength(1);
+    expect(search).not.toHaveBeenCalled();
+
+    // Completing the second word in the same burst also replaces only.
+    fireEvent.change(input, { target: { value: "home page" } });
+    await waitFor(
+      () => {
+        expect(urlParam("search")).toBe("home page");
+      },
+      { timeout: 5000 },
+    );
+    expect(historyEntries()).toHaveLength(1);
+  });
+
+  it("Reveal in folder writes only the final entry and Back does not resurrect Search in the destination (#9849 erlang-fix round 2)", async () => {
+    const search = vi.fn(async () => ({
+      children: [
+        { id: "91", title: "Hit", folderPath: "/Sites/Demo", type: "page" },
+      ],
+      totalCount: 1,
+      startIndex: 0,
+    }));
+    renderShell(["?path=%2FSites&panel=search"], { search });
+    const input = await screen.findByTestId("search-panel-input");
+
+    fireEvent.change(input, { target: { value: "home" } });
+    await waitFor(
+      () => {
+        expect(urlParam("search")).toBe("home");
+      },
+      { timeout: 5000 },
+    );
+    expect(historyEntries()).toHaveLength(1);
+
+    fireEvent.click(screen.getByTestId("search-panel-submit"));
+    const reveal = await screen.findByTestId("search-panel-reveal-91");
+    fireEvent.click(reveal);
+
+    await waitFor(
+      () => {
+        expect(urlParam("path")).toBe("/Sites/Demo");
+        expect(urlParam("search")).toBeNull();
+        expect(urlParam("panel")).toBeNull();
+        expect(screen.queryByTestId("explorer-search-panel")).toBeNull();
+      },
+      { timeout: 5000 },
+    );
+    // Exactly one push for the reveal: pre-fix the stale query produced an
+    // intermediate destination+?search= entry and a second push (3 total).
+    await waitFor(
+      () => {
+        expect(historyEntries()).toHaveLength(2);
+      },
+      { timeout: 5000 },
+    );
+    expect(historyEntries()[1]).not.toContain("search=");
+    expect(screen.getByTestId("content-explorer-shell")).toHaveAttribute(
+      "data-selected-folder-path",
+      "/Sites/Demo",
+    );
+
+    // Back returns to the pre-reveal search state in the ORIGINAL folder —
+    // not Search reopened in the destination folder (the intermediate
+    // entry pre-fix).
+    fireEvent.click(screen.getByTestId("harness-back"));
+    await waitFor(
+      () => {
+        expect(urlParam("path")).toBe("/Sites");
+        expect(urlParam("search")).toBe("home");
+        expect(screen.getByTestId("search-panel-input")).toHaveValue("home");
+      },
+      { timeout: 5000 },
+    );
+    expect(screen.getByTestId("content-explorer-shell")).toHaveAttribute(
+      "data-selected-folder-path",
+      "/Sites",
+    );
+  });
+
   it("restores a search-only deep link by opening the search panel and running it", async () => {
     const search = vi.fn(async () => ({
       children: [],

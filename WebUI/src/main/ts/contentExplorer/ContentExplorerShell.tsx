@@ -3388,6 +3388,11 @@ function ContentExplorerShellInner({
     if (folder) {
       setSelection({ folderPath: folder, item: null });
       setShowSearch(false);
+      // Clear the mirrored query in the same update (not only via the
+      // close-panel clearing effect) so no render can snapshot the stale
+      // search query into the destination folder's URL entry (#9849 r2).
+      setUrlSearchQuery("");
+      setSearchPanelSeed("");
       setViewRun(null);
       setSelectedViewKey(null);
     }
@@ -3420,6 +3425,9 @@ function ContentExplorerShellInner({
     if (folder) {
       setSelection({ folderPath: folder, item: null });
       setShowSearch(false);
+      // Same stale-query clearing as handleSearchReveal (#9849 r2).
+      setUrlSearchQuery("");
+      setSearchPanelSeed("");
       setViewRun(null);
       setSelectedViewKey(null);
     }
@@ -3633,18 +3641,28 @@ function ContentExplorerShellInner({
     showLifecycleAnalysis,
   ]);
 
-  /** Explorer state the shell currently represents, serialized to the URL. */
+  /**
+   * Explorer state the shell currently represents, serialized to the URL.
+   * The search query is gated on the panel actually being open (#9849
+   * erlang-fix round 2): actions such as Reveal in folder close Search in
+   * the same update that changes the folder, so deriving {@code ?search=}
+   * unconditionally wrote an intermediate entry (new folder + stale query,
+   * no panel) before the clearing effect rendered again — Back then
+   * reopened Search in the destination folder. Gating here means only the
+   * final state is ever serialized.
+   */
   const derivedUrlState = useMemo<ExplorerUrlState>(
     () => ({
       path: selection.folderPath ?? undefined,
       view: (pendingUrlView ?? selectedViewKey) ?? undefined,
-      search: urlSearchQuery,
+      search: showSearch ? urlSearchQuery : undefined,
       panels: urlPanels,
     }),
     [
       selection.folderPath,
       pendingUrlView,
       selectedViewKey,
+      showSearch,
       urlSearchQuery,
       urlPanels,
     ],
@@ -3661,8 +3679,6 @@ function ContentExplorerShellInner({
   urlSyncRef.current = urlSync;
   /** Canonical URL key the shell and location last agreed on. */
   const lastSyncedUrlKeyRef = useRef<string>(incomingUrlKey);
-  /** Previous derived key, to detect search-only edits for replace writes. */
-  const prevDerivedUrlKeyRef = useRef<string>(derivedUrlKey);
   /** In-flight write: guards against lag renders before the router catches up. */
   const pendingWriteRef = useRef<{ from: string; to: string } | null>(null);
   /** Next write replaces history even when not search-only (URL normalization). */
@@ -3722,16 +3738,21 @@ function ContentExplorerShellInner({
     const lastSynced = lastSyncedUrlKeyRef.current;
     if (incomingUrlKey !== lastSynced) return;
     if (derivedUrlKey === lastSynced) {
-      prevDerivedUrlKeyRef.current = derivedUrlKey;
       return;
     }
+    // Classify against the last synchronized URL, not the previous derived
+    // key (#9849 erlang-fix round 2): the previous derived key is updated
+    // by this very effect, so typing a trailing space after a word within
+    // the debounce window (serialization trims both drafts to the same key)
+    // compared equal keys, classified as not-search-only, and pushed a
+    // history entry instead of debounced-replacing. Against lastSynced the
+    // whole typing burst is still search-only until the replace lands.
     const searchOnly = isSearchOnlyExplorerUrlChange(
-      prevDerivedUrlKeyRef.current,
+      lastSynced,
       derivedUrlKey,
     );
     const forceReplace = forceReplaceUrlRef.current;
     forceReplaceUrlRef.current = false;
-    prevDerivedUrlKeyRef.current = derivedUrlKey;
     if (searchOnly && !forceReplace) {
       const timer = setTimeout(() => {
         writeUrlState(derivedUrlState, derivedUrlKey, "replace");
