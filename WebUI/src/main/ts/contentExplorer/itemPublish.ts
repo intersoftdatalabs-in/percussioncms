@@ -339,10 +339,19 @@ export async function publishSelectedItem(item: PSPathItem): Promise<boolean> {
  * submitted and are recorded as named failures so no child goes
  * unmentioned. Application-level preflight failures are recorded and
  * do not count as a started job.
+ *
+ * <p>Children checked out to another user are named and skipped before
+ * any publish HTTP fires for them (#9876, parent #4530) — the same
+ * per-row lock preflight as the bulk dialog ({@link publishBulkLockFailure},
+ * #9850): the lookup defaults to the production checkout-owner endpoint
+ * and fails open; tests inject a stub via {@code opts.lookupLock}. The
+ * rest of the folder still publishes.</p>
  */
 export async function publishSelectedFolder(
   folder: PSPathItem,
+  opts?: { lookupLock?: PublishLockLookup },
 ): Promise<PublishBatchResult> {
+  const lookupLock = opts?.lookupLock ?? lookupCheckoutOwner;
   const path = normalizeCmsPath(folder.path ?? "");
   if (!isFolder(folder) || !path) {
     return {
@@ -373,6 +382,14 @@ export async function publishSelectedFolder(
         name: stageItemLabel(child),
         message: message(EXPLORER_MSG.BATCH_MISSING_CONTENT_ID),
       });
+      continue;
+    }
+    // Checked-out / locked preflight per child (#9876, parent #4530):
+    // a child held by another user is named and skipped without
+    // stopping the rest of the folder.
+    const locked = await publishBulkLockFailure(child, lookupLock);
+    if (locked) {
+      failures.push(locked);
       continue;
     }
     try {

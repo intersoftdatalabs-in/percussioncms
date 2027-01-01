@@ -260,11 +260,14 @@ describe("publishSelectedItem", () => {
 
   it("records FORBIDDEN on a folder child and does not count it published", async () => {
     findChildren.mockResolvedValue([item({ id: "42", name: "Home" })]);
-    vi.spyOn(global, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ status: "BADCONFIG" }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
+    // Fresh Response per call: the folder lock preflight (#9876) reads the
+    // checkout-owner fetch before the publish fetch for the same child.
+    vi.spyOn(global, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ status: "BADCONFIG" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
     );
     const result = await publishSelectedFolder(
       item({
@@ -283,6 +286,86 @@ describe("publishSelectedItem", () => {
     const result = await publishSelectedFolder(item());
     expect(findChildren).not.toHaveBeenCalled();
     expect(result.publishedIds).toEqual([]);
+  });
+
+  it("skips a folder child checked out to another user and publishes the rest (#9876)", async () => {
+    findChildren.mockResolvedValue([
+      item({ id: "42", name: "Home" }),
+      item({ id: "43", name: "About" }),
+    ]);
+    vi.spyOn(global, "fetch").mockImplementation(
+      async () =>
+        new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const result = await publishSelectedFolder(
+      item({
+        id: "7",
+        name: "News",
+        path: "/Sites/Demo/News",
+        type: "folder",
+        leaf: false,
+      }),
+      {
+        lookupLock: (id: string) =>
+          Promise.resolve({
+            itemName: id,
+            checkOutUser: id === "42" ? "Editor2" : "",
+            currentUser: "Admin",
+          }),
+      },
+    );
+    expect(result.publishedIds).toEqual(["43"]);
+    expect(result.failures).toEqual([
+      expect.objectContaining({
+        id: "42",
+        name: "Home",
+        message: expect.stringContaining("Checked out to Editor2"),
+      }),
+    ]);
+    const urls = vi.mocked(global.fetch).mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("/publish/page/42"))).toBe(false);
+    expect(urls.some((url) => url.includes("/publish/page/43"))).toBe(true);
+    expect(describePublishBatch(result) ?? "").toContain(
+      "Home (Checked out to Editor2)",
+    );
+  });
+
+  it("publishes a folder child checked out to me and fails open on lookup error (#9876)", async () => {
+    findChildren.mockResolvedValue([
+      item({ id: "42", name: "Home" }),
+      item({ id: "43", name: "About" }),
+    ]);
+    vi.spyOn(global, "fetch").mockImplementation(
+      async () =>
+        new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const result = await publishSelectedFolder(
+      item({
+        id: "7",
+        name: "News",
+        path: "/Sites/Demo/News",
+        type: "folder",
+        leaf: false,
+      }),
+      {
+        lookupLock: (id: string) =>
+          id === "43"
+            ? Promise.reject(new Error("HTTP 403"))
+            : Promise.resolve({
+                itemName: id,
+                checkOutUser: "admin",
+                currentUser: "Admin",
+              }),
+      },
+    );
+    expect(result.publishedIds).toEqual(["42", "43"]);
+    expect(result.failures).toEqual([]);
   });
 
   it("publishes each eligible item and records a 403 without stopping the batch", async () => {

@@ -1887,6 +1887,112 @@ describe("actionDispatch", () => {
     expect(urls.some((url) => url.includes("/publish/page/8"))).toBe(false);
   });
 
+  it("Publish Now is blocked with a clear message when checked out to another user (#9876)", async () => {
+    const onPublish = vi.fn();
+    const confirm = vi.fn();
+    const result = await dispatchAction(action({ name: "Publish_Now" }), {
+      item: item({ name: "Home" }),
+      onPublish,
+      confirm,
+      lookupTakedownLock: () =>
+        Promise.resolve({
+          itemName: "Home",
+          checkOutUser: "Editor2",
+          currentUser: "Admin",
+        }),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.messageKey).toBe(EXPLORER_MSG.PUBLISH_CHECKED_OUT);
+    expect(result.messageText).toContain("Home");
+    expect(result.messageText).toContain("Editor2");
+    expect(result.refresh).toBeUndefined();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onPublish).not.toHaveBeenCalled();
+  });
+
+  it("Publish Now proceeds when checked out to me, incl. case-only difference (#9876)", async () => {
+    for (const checkOutUser of ["Admin", "admin"]) {
+      const onPublish = vi.fn().mockResolvedValue(undefined);
+      const confirm = vi.fn().mockReturnValue(true);
+      const result = await dispatchAction(action({ name: "Publish_Now" }), {
+        item: item(),
+        onPublish,
+        confirm,
+        lookupTakedownLock: () =>
+          Promise.resolve({
+            itemName: "page",
+            checkOutUser,
+            currentUser: "Admin",
+          }),
+      });
+      expect(result.kind).toBe("rest");
+      expect(result.refresh).toBe(true);
+      expect(confirm).toHaveBeenCalled();
+      expect(onPublish).toHaveBeenCalled();
+    }
+  });
+
+  it("Publish Now proceeds when the checkout lock lookup fails (#9876)", async () => {
+    const onPublish = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(action({ name: "Publish_Now" }), {
+      item: item(),
+      onPublish,
+      confirm,
+      lookupTakedownLock: () => Promise.reject(new Error("HTTP 403")),
+    });
+    expect(result.kind).toBe("rest");
+    expect(result.refresh).toBe(true);
+    expect(confirm).toHaveBeenCalled();
+    expect(onPublish).toHaveBeenCalled();
+  });
+
+  it("folder Publish Now names a locked child, skips it, and publishes the rest (#9876)", async () => {
+    findChildren.mockResolvedValue([
+      item({ id: "42", name: "Home" }),
+      item({ id: "43", name: "About" }),
+      item({
+        id: "8",
+        name: "Nested",
+        path: "/Sites/Demo/Nested",
+        type: "folder",
+        leaf: false,
+      }),
+    ]);
+    vi.spyOn(global, "fetch").mockImplementation(
+      async () =>
+        new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const confirm = vi.fn().mockReturnValue(true);
+    const result = await dispatchAction(action({ name: "Publish_Now" }), {
+      item: item({
+        id: "7",
+        name: "News",
+        path: "/Sites/Demo/News",
+        type: "folder",
+        leaf: false,
+      }),
+      confirm,
+      lookupTakedownLock: (id: string) =>
+        Promise.resolve({
+          itemName: id,
+          checkOutUser: id === "42" ? "Editor2" : "",
+          currentUser: "Admin",
+        }),
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(result.refresh).toBe(true);
+    expect(result.messageKey).toBe(EXPLORER_MSG.PUBLISH_BATCH_INCOMPLETE);
+    expect(result.messageText ?? "").toContain("Home (Checked out to Editor2)");
+    expect(result.messageText ?? "").toMatch(/Folders are not published: Nested/);
+    const urls = vi.mocked(global.fetch).mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes("/publish/page/42"))).toBe(false);
+    expect(urls.some((url) => url.includes("/publish/page/43"))).toBe(true);
+  });
+
   it("folder Publish Now cancel lists nothing and publishes nothing", async () => {
     const fetchSpy = vi.spyOn(global, "fetch");
     const result = await dispatchAction(action({ name: "Publish_Now" }), {
@@ -1906,11 +2012,14 @@ describe("actionDispatch", () => {
 
   it("folder Publish Now preflight failure does not refresh", async () => {
     findChildren.mockResolvedValue([item({ id: "42", name: "Home" })]);
-    vi.spyOn(global, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ status: "FORBIDDEN" }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
+    // Fresh Response per call: the folder lock preflight (#9876) reads the
+    // checkout-owner fetch before the publish fetch for the same child.
+    vi.spyOn(global, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ status: "FORBIDDEN" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
     );
     const result = await dispatchAction(action({ name: "Publish_Now" }), {
       item: item({

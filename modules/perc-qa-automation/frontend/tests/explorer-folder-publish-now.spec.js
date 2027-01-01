@@ -75,10 +75,11 @@ const CHILDREN = {
 
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ homeBody?: string }} [opts]
+ * @param {{ homeBody?: string, lockedUserById?: Record<string, string> }} [opts]
  */
 async function installFolderPublishRoutes(page, opts = {}) {
   const homeBody = opts.homeBody ?? "{}";
+  const lockedUserById = opts.lockedUserById ?? {};
   /** @type {string[]} */
   const published = [];
   /** @type {string[]} */
@@ -113,6 +114,25 @@ async function installFolderPublishRoutes(page, opts = {}) {
   };
   await page.route("**/services/sitemanage/publish/page/**", fulfillPublish);
   await page.route("**/services/sitemanage/publish/resource/**", fulfillPublish);
+  // Folder Publish Now preflights the checkout lock per child (#9876):
+  // default to not checked out so the publish flow stays hermetic;
+  // opts.lockedUserById names a holder per child id for the lock test.
+  await page.route("**/rest/editor/items/**/checkout-owner", async (route) => {
+    const match = route.request().url().match(/\/items\/([^/]+)\/checkout-owner/);
+    const id = match ? match[1] : "";
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        EditorItemLockInfo: {
+          itemName: id,
+          checkOutUser: lockedUserById[id] ?? "",
+          currentUser: "Admin",
+          assignmentType: "Reader",
+        },
+      }),
+    });
+  });
   return { published, listed };
 }
 
@@ -174,6 +194,37 @@ test.describe("Explorer folder Publish now", () => {
       );
       await expectNoSeriousA11yViolations(page, {
         scope: '[data-testid="content-explorer-shell"]',
+      });
+      expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
+      expect(nativeDialogs).toEqual([]);
+    },
+  );
+
+  test(
+    "locked child is named and skipped while the rest publish (#9876)",
+    { tag: ["@explorer", "@explorer-publish", "@explorer-folder-publish"] },
+    async ({ page }) => {
+      const pageErrors = [];
+      page.on("pageerror", (err) => pageErrors.push(String(err)));
+      const nativeDialogs = trackNativeDialogs(page);
+      const { published } = await installFolderPublishRoutes(page, {
+        lockedUserById: { "42": "Editor2" },
+      });
+      await openFolder(page);
+      await publishNowButton(page).first().click();
+      const confirm = page.locator('[data-testid="explorer-native-confirm"]');
+      await expect(confirm).toBeVisible({ timeout: 10_000 });
+      await page.locator('[data-testid="explorer-native-confirm-ok"]').click();
+      await expect(confirm).toHaveCount(0);
+      const error = page.locator('[data-testid="explorer-server-actions-error"]');
+      await expect(error).toBeVisible({ timeout: 10_000 });
+      await expect(error).toContainText(/Home \(Checked out to Editor2\)/i);
+      await expect(error).toContainText(/Folders are not published: Nested/i);
+      await expect.poll(() => published.length).toBe(1);
+      expect(published.some((url) => url.includes("/publish/page/42"))).toBe(false);
+      expect(published.some((url) => url.includes("/publish/resource/99"))).toBe(true);
+      await page.screenshot({
+        path: "test-results/live-proof-9876-explorer-folder-publish-lock.png",
       });
       expect(pageErrors, pageErrors.join(" | ")).toEqual([]);
       expect(nativeDialogs).toEqual([]);
