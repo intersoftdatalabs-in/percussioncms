@@ -28,6 +28,7 @@ import com.percussion.services.auth.ratelimit.IPSAuthRateLimiter;
 import com.percussion.services.auth.readiness.IPSAuthReadinessService;
 import com.percussion.services.auth.recovery.IPSAccountRecoveryService;
 import com.percussion.services.auth.sso.IPSSsoAccountLinkService;
+import com.percussion.services.auth.sso.IPSSsoIdpConfigStore;
 import com.percussion.services.auth.sso.IPSSsoLoginPolicyService;
 import com.percussion.services.auth.sso.IPSSsoOidcLoginService;
 import com.percussion.services.auth.sso.IPSSsoSingleLogoutService;
@@ -154,5 +155,16 @@ public final class PSAuthServiceLocator extends PSBaseServiceLocator {
   public static IPSSsoAccountLinkService getSsoAccountLinkStore()
       throws PSMissingBeanConfigurationException {
     return (IPSSsoAccountLinkService) getBean("sys_ssoAccountLinkStore");
+  }
+
+  /**
+   * Shared SSO IdP configuration store (#9798): database-backed provider configurations over
+   * {@code PSX_SSO_IDP_CONFIG} ({@code PSSsoIdpConfigDao}), shared across cluster nodes. The
+   * sitemanage {@code SsoIdpConfigAdaptor} delegates to it when available and keeps the legacy
+   * {@code rxconfig/SsoIdp/idp-configs.json} registry otherwise.
+   */
+  public static IPSSsoIdpConfigStore getSsoIdpConfigStore()
+      throws PSMissingBeanConfigurationException {
+    return (IPSSsoIdpConfigStore) getBean("sys_ssoIdpConfigStore");
   }
 }

@@ -188,6 +188,16 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(
       page.getByTestId("auth-infra-row-SSO_OIDC_SP_CERTIFICATE"),
     ).toBeVisible();
+    // #9706/#9798: HA storage checks for account links, IdP configs, and SCIM state.
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_ACCOUNT_LINKS"),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_IDP_CONFIG_STORAGE"),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SCIM_STORAGE"),
+    ).toBeVisible();
     await expect(page.getByTestId("auth-readiness-sso-health")).toBeVisible();
     await expect(page.getByTestId("auth-readiness-scim-hint")).toBeVisible();
     await expect(page.getByTestId("auth-readiness-error")).toHaveCount(0);
@@ -435,6 +445,80 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(page.getByTestId("perc-scim-section")).toBeVisible({
       timeout: 20_000,
     });
+    await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("HA storage checks for account links, IdP configs, and SCIM render and open SSO tab (#9798)", async ({
+    page,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) => consoleErrors.push(String(err && err.message ? err.message : err)));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    const haStorageReport = {
+      ...MOCK_REPORT,
+      overallStatus: "WARN",
+      infraChecks: [
+        {
+          code: "SSO_ACCOUNT_LINKS",
+          label: "SSO Account Links (HA Storage)",
+          status: "PASS",
+          summary: "SSO account links are stored in the shared database (2 link(s) stored).",
+          remediation: "",
+        },
+        {
+          code: "SSO_IDP_CONFIG_STORAGE",
+          label: "SSO IdP Configurations (HA Storage)",
+          status: "WARN",
+          summary:
+            "SSO identity-provider configurations are stored in the node-local legacy JSON registry (rxconfig/SsoIdp/idp-configs.json), not the shared database.",
+          remediation:
+            "Apply the database schema upgrade (PSX_SSO_IDP_CONFIG) and ensure the database-backed SSO IdP configuration store is available on every cluster node so provider edits do not diverge between nodes.",
+        },
+        {
+          code: "SSO_SCIM_STORAGE",
+          label: "SCIM Provisioning State (HA Storage)",
+          status: "PASS",
+          summary:
+            "SCIM provisioning state is stored in the shared database (1 bearer token(s) configured).",
+          remediation: "",
+        },
+      ],
+    };
+    await page.route("**/auth/admin/readiness", async (route) => {
+      if (route.request().method() === "GET" || route.request().method() === "POST") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(haStorageReport),
+        });
+      }
+      return route.continue();
+    });
+
+    await loginAsAdmin(page);
+    await openAuthReadinessPanel(page);
+
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_ACCOUNT_LINKS"),
+    ).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_IDP_CONFIG_STORAGE"),
+    ).toContainText("idp-configs.json");
+    await expect(
+      page.getByTestId("auth-infra-row-SSO_SCIM_STORAGE"),
+    ).toContainText("shared database");
+    await expect(page.getByTestId("auth-readiness-sso-health")).toBeVisible();
+    await page.getByTestId("auth-readiness-sso-open").click();
+    await expect(page.getByTestId("tab-sso")).toHaveAttribute(
+      "aria-selected",
+      "true",
+      { timeout: 15_000 },
+    );
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
     expect(consoleErrors).toEqual([]);
   });

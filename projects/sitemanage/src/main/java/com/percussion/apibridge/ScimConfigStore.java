@@ -224,6 +224,53 @@ class ScimConfigStore {
         : new ScimConfigStore(ScimConfigStore::defaultRegistryFile);
   }
 
+  /** True when SCIM provisioning state persists in the shared cluster database (#9705/#9798). */
+  boolean isDatabaseBacked() {
+    return dbStore != null;
+  }
+
+  /**
+   * True when the one-time legacy JSON import marker is recorded in the database (#9705).
+   * Fail-soft {@code false} on a store outage (mirroring {@code SsoIdpConfigAdaptor}): readiness
+   * pairs this with the unknown token count (-1) to report WARN instead of dropping the check.
+   */
+  boolean isLegacyImportRecorded() {
+    if (dbStore == null) {
+      return false;
+    }
+    try {
+      return dbStore.isLegacyImportRecorded();
+    } catch (RuntimeException e) {
+      log.debug("SCIM legacy import marker unavailable: {}", e.getMessage());
+      return false;
+    }
+  }
+
+  /**
+   * Secret-free configured bearer-token count for readiness reporting (#9798): {@code -1} when
+   * the count is unknown. This deliberately bypasses {@link #load()}, which fails closed to
+   * {@link #EMPTY} (zero tokens) on any storage error — through that seam a database/file read
+   * failure would report a healthy zero instead of unknown, and readiness would PASS while
+   * provisioning is unavailable (#9825 review). A genuinely absent registry still counts as 0.
+   */
+  int tokenCountForReadiness() {
+    try {
+      if (dbStore != null) {
+        return toConfig(dbStore.loadConfig()).tokens().size();
+      }
+      Path file = registryFile.get();
+      if (file == null || !Files.exists(file)) {
+        return 0;
+      }
+      synchronized (lockFor(file)) {
+        return parseConfigJson(Files.readString(file, StandardCharsets.UTF_8)).tokens().size();
+      }
+    } catch (IOException | RuntimeException e) {
+      log.debug("SCIM token count unavailable for readiness: {}", e.getMessage());
+      return -1;
+    }
+  }
+
   /** Directory of the legacy JSON registries below the Rx dir, or {@code null} if unavailable. */
   static Path defaultRegistryDir() {
     Path base = rxDirFromServer();
@@ -259,6 +306,7 @@ class ScimConfigStore {
 
   Config load() {
     if (dbStore != null) {
+      // database-backed registry shared across cluster nodes (#9705)
       try {
         return toConfig(dbStore.loadConfig());
       } catch (RuntimeException e) {

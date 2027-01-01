@@ -355,7 +355,8 @@ The **Infrastructure prerequisites** table lists one row per check with a status
 summary, and a remediation hint when the check is not passing. The checks are `AUTH_MAIL`,
 `PUBLIC_BASE_URL`, `WEBAUTHN_CONFIG`, `MFA_MODE`, `PASSWORD_POLICY`, `ENCRYPTION_KEY`,
 `AUTH_SCHEMA`, `SSO_SAML_CERTIFICATE`, `SSO_SAML_SP_CERTIFICATE`,
-`SSO_SAML_METADATA_REFRESH`, `SSO_OIDC_CONFIGURATION`, and `SSO_SCIM_TOKEN` (see
+`SSO_SAML_METADATA_REFRESH`, `SSO_OIDC_CONFIGURATION`, `SSO_SCIM_TOKEN`,
+`SSO_ACCOUNT_LINKS`, `SSO_IDP_CONFIG_STORAGE`, and `SSO_SCIM_STORAGE` (see
 **Rollout policy** and **Dedicated synchronous auth mail** above for the underlying
 `server.properties` keys).
 
@@ -404,6 +405,33 @@ section shows the localized SCIM hint and the **Open SSO Providers** action swit
 Providers tab, where **SCIM Provisioning** lets you create a replacement token, revoke tokens that
 are no longer used, or delete the old one. The check is secret-free: summaries carry token counts
 and expiry instants only — never token values, hashes, names, or scopes.
+
+**HA storage checks (#9706, #9798).** Three checks report whether SSO state is shared across
+cluster nodes:
+
+- `SSO_ACCOUNT_LINKS` — **SSO Account Links (HA Storage)**: `PASS` when explicit user-to-IdP
+  links are stored in the shared database (`PSX_SSO_ACCOUNT_LINK`) and the one-time legacy
+  import is recorded; `WARN` while the legacy node-local `rxconfig/SsoIdp/account-links.json`
+  registry is in use, while the legacy import has not run yet, or when the storage status is
+  unavailable. Summaries carry the link count only.
+- `SSO_IDP_CONFIG_STORAGE` — **SSO IdP Configurations (HA Storage)**: `PASS` when identity-provider
+  configurations are stored in the shared database (`PSX_SSO_IDP_CONFIG`) and either the one-time
+  legacy import marker (`PSX_SSO_IDP_CONFIG_IMPORT`) is recorded or no legacy
+  `rxconfig/SsoIdp/idp-configs.json` exists on the node (fresh installation, no migration
+  required); `WARN` while the legacy registry is in use, while an existing legacy registry has
+  not been imported yet (including a failed/unreadable legacy file — provider mutations stay
+  blocked until it imports), or when the storage status is unavailable. Summaries carry the
+  provider count only — never provider ids, endpoints, certificates, or secrets.
+- `SSO_SCIM_STORAGE` — **SCIM Provisioning State (HA Storage)**: `PASS` when SCIM configuration,
+  tokens, deactivations, and resource metadata are stored in the shared database tables
+  (`PSX_SCIM_CONFIG` and siblings) and the legacy import marker (`PSX_SCIM_LEGACY_IMPORT`) is
+  recorded; `WARN` while the legacy `rxconfig/Scim/*.json` registries are in use, while the
+  legacy import has not run yet, or when the storage status is unavailable. Summaries carry the
+  configured bearer-token count only — never token values, hashes, names, scopes, or deactivated
+  user names.
+
+All three checks appear in the **Infrastructure prerequisites** table and keep the **SSO provider
+health** section visible even when no provider/certificate check is present.
 
 ### Send test auth email
 
@@ -509,8 +537,12 @@ Move deployments from optional mode to universal enforcement in controlled stage
 ## SSO identity providers (OIDC & SAML 2.0 configuration)
 
 Administrators configure external identity providers under **Admin → SSO Providers**. Each
-provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored on the server
-(`rxconfig/SsoIdp/idp-configs.json`); the **Admin** role is required for every read and write.
+provider is an OpenID Connect (OIDC) or SAML 2.0 configuration stored in the shared database
+(`PSX_SSO_IDP_CONFIG`) in clustered production — on single-node/test deployments without the
+database store bean, or before the schema upgrade is applied, the legacy node-local registry
+(`rxconfig/SsoIdp/idp-configs.json`) remains the fallback (see
+[HA / clustered SSO state](#ha--clustered-sso-state-saml-replay-records-pending-logins-session-registries-revocations-and-single-logout)).
+The **Admin** role is required for every read and write.
 
 | Field | Applies to | Purpose |
 |---|---|---|
@@ -1233,11 +1265,42 @@ notification, or a SAML single-logout request is processed, the
   remains the fallback — it works on a single node but links diverge between cluster nodes, so
   clustered nodes must run the database-backed store.
 
-All four tables are created by the installer/upgrade schema steps (`allowSchemaChanges`) like the
-other `PSX_AUTH_*`/`PSX_MFA_*` tables, and the Admin Auth & MFA Readiness report's schema check
-covers them (the single-logout records above reuse `PSX_SSO_PENDING_LOGIN` under dedicated kinds,
-so no additional table is required). The account-link tables above are created by the same
-installer/upgrade steps. If the shared store is unavailable, SAML sign-in fails closed
+- **SSO identity-provider configurations** (`PSX_SSO_IDP_CONFIG`): provider configurations —
+  including encrypted client secrets and SP signing/encryption private keys (always stored as
+  ciphertext; plaintext never reaches the database) and their public certificates — are stored
+  one row per provider id in the shared database in clustered production, so a provider edit,
+  delete, bundle import, discovery refresh, or metadata refresh on one node is immediately
+  visible on every other node and survives restarts. A registry write replaces the provider
+  snapshot in a single database transaction (matching the legacy atomic file replace, so a
+  bundle import is all-or-nothing) guarded by a registry version row (`PSX_SSO_IDP_CONFIG_STATE`):
+  if another node modified the registry after this node read it, the stale write is rejected
+  with HTTP `409` (`Conflict`) instead of reverting the concurrent edit, and the administrator
+  reloads and retries. Secure-key rotation re-encrypts the stored database rows exactly as it did
+  the JSON registry.
+  On first use after the schema upgrade, providers from the legacy node-local
+  `rxconfig/SsoIdp/idp-configs.json` registry are imported once when the table is empty (recorded
+  by a marker row in `PSX_SSO_IDP_CONFIG_IMPORT`, so the import is idempotent across restarts and
+  nodes, later database edits win, and deleted providers are never resurrected from the stale
+  file). While an existing legacy registry has not imported successfully, provider mutations
+  refuse with HTTP `500` instead of populating an empty table that would strand the old
+  configurations. The Admin Auth & MFA Readiness report shows an **SSO IdP Configurations (HA
+  Storage)** check (`SSO_IDP_CONFIG_STORAGE`): PASS when providers are database-backed and the
+  legacy import is recorded (or no legacy registry exists on a fresh install), WARN while the
+  legacy JSON registry is in use, an existing legacy registry has not been imported yet, or the
+  storage status is unavailable. Until the schema upgrade is applied (or in isolated
+  single-node/test deployments without the database store bean), the node-local JSON registry
+  remains the fallback — provider edits diverge between cluster nodes, so clustered nodes must run
+  the database-backed store.
+
+All of these SSO/SCIM state tables (`PSX_SSO_*`, `PSX_SCIM_*`) are created by the
+installer/upgrade schema steps (`allowSchemaChanges`) like the other `PSX_AUTH_*`/`PSX_MFA_*`
+tables (the single-logout records above reuse `PSX_SSO_PENDING_LOGIN` under dedicated kinds, so
+no additional table is required).
+The Admin Auth & MFA Readiness report also shows **SSO Account Links (HA Storage)**
+(`SSO_ACCOUNT_LINKS`), **SSO IdP Configurations (HA Storage)** (`SSO_IDP_CONFIG_STORAGE`), and
+**SCIM Provisioning State (HA Storage)** (`SSO_SCIM_STORAGE`) checks (PASS when database-backed
+with the legacy import recorded, or for IdP configs on a fresh install with no legacy file;
+WARN for the legacy file mode, a pending/failed legacy import, or an unavailable snapshot). If the shared store is unavailable, SAML sign-in fails closed
 — the assertion is rejected and no session is issued — and OIDC login start/callback fail closed
 with the standard sign-in error rather than falling back to weaker per-node state. Unit tests and
 single-node deployments without the store bean use an equivalent in-memory store with the same
@@ -1628,7 +1691,11 @@ expiry, deactivation entries, and metadata are preserved, and no plaintext beare
 or logged. Re-running the import never duplicates rows or restores entries that were later revoked
 or reactivated. The JSON files remain only as the migration source (and for isolated unit tests);
 after migration the database is authoritative. Database unavailable fails closed (SCIM requests
-are treated as unconfigured rather than falling back to node-local files).
+are treated as unconfigured rather than falling back to node-local files). The Admin Auth & MFA
+Readiness report shows a **SCIM Provisioning State (HA Storage)** check (`SSO_SCIM_STORAGE`):
+PASS when SCIM state is database-backed with the legacy import recorded, WARN while the legacy
+`rxconfig/Scim/*.json` registries are in use, the legacy import has not run yet, or the storage
+status is unavailable.
 
 **Legacy single-token configs.** Existing `rxconfig/Scim/scim-config.json` files written before
 named tokens (a single `tokenHash`, optional expiry, and the #9239 `previousTokenHash` overlap

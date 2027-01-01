@@ -942,7 +942,10 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
               check.code === "SSO_SAML_METADATA_REFRESH" ||
               check.code === "SSO_OIDC_CONFIGURATION" ||
               check.code === "SSO_OIDC_SP_CERTIFICATE" ||
-              check.code === "SSO_SCIM_TOKEN",
+              check.code === "SSO_SCIM_TOKEN" ||
+              check.code === "SSO_ACCOUNT_LINKS" ||
+              check.code === "SSO_IDP_CONFIG_STORAGE" ||
+              check.code === "SSO_SCIM_STORAGE",
           ) && (
             <section
               data-testid="auth-readiness-sso-health"

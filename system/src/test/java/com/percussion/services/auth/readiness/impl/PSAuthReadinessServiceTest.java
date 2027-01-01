@@ -30,7 +30,9 @@ import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput.TokenExpiry;
+import com.percussion.services.auth.readiness.PSScimStorageReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoAccountLinkReadinessInput;
+import com.percussion.services.auth.readiness.PSSsoIdpConfigReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput.SpCertificate;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput.SpCertificateKind;
@@ -914,9 +916,143 @@ class PSAuthReadinessServiceTest {
                 new PSSsoAccountLinkReadinessInput(true, false, -1), SSO_NOW)
             .get(0);
     assertEquals(PSAuthCheckStatus.WARN, pendingImport.getStatus());
-    assertTrue(pendingImport.getSummary().contains("legacy JSON import has not been recorded"));
+    assertTrue(pendingImport.getSummary().contains("has not been recorded yet"));
 
     PSAuthInfraCheck unavailable = ssoService().evaluateSsoAccountLinkHealth(null, SSO_NOW).get(0);
+    assertEquals(PSAuthCheckStatus.WARN, unavailable.getStatus());
+    assertTrue(unavailable.getSummary().contains("unavailable"));
+  }
+
+  @Test
+  void ssoIdpConfigStorageHealthPassesWhenDatabaseBackedAndImportRecorded() {
+    List<PSAuthInfraCheck> checks =
+        ssoService()
+            .evaluateSsoIdpConfigStorageHealth(
+                new PSSsoIdpConfigReadinessInput(true, true, false, 4), SSO_NOW);
+    assertEquals(1, checks.size());
+    PSAuthInfraCheck check = checks.get(0);
+    assertEquals(PSAuthReadinessService.CHECK_SSO_IDP_CONFIG_STORAGE, check.getCode());
+    assertEquals("SSO_IDP_CONFIG_STORAGE", check.getCode());
+    assertEquals(PSAuthCheckStatus.PASS, check.getStatus());
+    assertTrue(check.getSummary().contains("shared database"));
+    assertTrue(check.getSummary().contains("4 provider(s)"));
+    assertEquals("", check.getRemediation());
+  }
+
+  @Test
+  void ssoIdpConfigStorageHealthWarnsForLegacyFileModePendingImportAndUnavailableSnapshot() {
+    PSAuthInfraCheck legacy =
+        ssoService()
+            .evaluateSsoIdpConfigStorageHealth(
+                new PSSsoIdpConfigReadinessInput(false, false, false, 2), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, legacy.getStatus());
+    assertTrue(legacy.getSummary().contains("node-local legacy JSON registry"));
+    assertTrue(legacy.getSummary().contains("idp-configs.json"));
+    assertTrue(legacy.getRemediation().contains("PSX_SSO_IDP_CONFIG"));
+
+    PSAuthInfraCheck pendingImport =
+        ssoService()
+            .evaluateSsoIdpConfigStorageHealth(
+                new PSSsoIdpConfigReadinessInput(true, false, true, -1), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, pendingImport.getStatus());
+    assertTrue(pendingImport.getSummary().contains("has not been imported yet"));
+
+    PSAuthInfraCheck unavailable =
+        ssoService().evaluateSsoIdpConfigStorageHealth(null, SSO_NOW).get(0);
+    assertEquals(PSAuthCheckStatus.WARN, unavailable.getStatus());
+    assertTrue(unavailable.getSummary().contains("unavailable"));
+  }
+
+  @Test
+  void ssoIdpConfigStorageHealthPassesOnFreshInstallWithNoLegacyMigrationRequired() {
+    PSAuthInfraCheck fresh =
+        ssoService()
+            .evaluateSsoIdpConfigStorageHealth(
+                new PSSsoIdpConfigReadinessInput(true, false, false, 0), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.PASS, fresh.getStatus());
+    assertTrue(fresh.getSummary().contains("shared database"));
+    assertTrue(fresh.getSummary().contains("no legacy registry to migrate"));
+    assertEquals("", fresh.getRemediation());
+  }
+
+  @Test
+  void ssoIdpConfigStorageHealthWarnsWhenProviderCountUnavailableDuringDatabaseOutage() {
+    // (true, false, false, -1): fresh install, no legacy file, but the count is unknown
+    // because every DB snapshot call failed. Must be WARN/unavailable, never the
+    // fresh-install PASS "(no legacy registry to migrate)" (#9825 review).
+    PSAuthInfraCheck freshOutage =
+        ssoService()
+            .evaluateSsoIdpConfigStorageHealth(
+                new PSSsoIdpConfigReadinessInput(true, false, false, -1), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, freshOutage.getStatus());
+    assertTrue(freshOutage.getSummary().contains("unavailable"));
+    assertFalse(freshOutage.getSummary().contains("no legacy registry to migrate"));
+    assertTrue(freshOutage.getRemediation().contains("PSX_SSO_IDP_CONFIG"));
+
+    // (true, true, false, -1): import recorded, but the count still cannot be read.
+    PSAuthInfraCheck importedOutage =
+        ssoService()
+            .evaluateSsoIdpConfigStorageHealth(
+                new PSSsoIdpConfigReadinessInput(true, true, false, -1), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, importedOutage.getStatus());
+    assertTrue(importedOutage.getSummary().contains("unavailable"));
+    assertTrue(importedOutage.getRemediation().contains("PSX_SSO_IDP_CONFIG"));
+  }
+
+  @Test
+  void scimStorageHealthPassesWhenDatabaseBackedAndImportRecorded() {
+    List<PSAuthInfraCheck> checks =
+        ssoService()
+            .evaluateScimStorageHealth(new PSScimStorageReadinessInput(true, true, 2), SSO_NOW);
+    assertEquals(1, checks.size());
+    PSAuthInfraCheck check = checks.get(0);
+    assertEquals(PSAuthReadinessService.CHECK_SSO_SCIM_STORAGE, check.getCode());
+    assertEquals("SSO_SCIM_STORAGE", check.getCode());
+    assertEquals(PSAuthCheckStatus.PASS, check.getStatus());
+    assertTrue(check.getSummary().contains("shared database"));
+    assertTrue(check.getSummary().contains("2 bearer token(s)"));
+    assertEquals("", check.getRemediation());
+  }
+
+  @Test
+  void scimStorageHealthWarnsWhenTokenCountUnavailableDuringDatabaseOutage() {
+    // (true, true, -1): import recorded (marker query succeeded) but the configuration load
+    // failed, so the token count is unknown. Must be WARN/unavailable, never PASS (#9825 review).
+    PSAuthInfraCheck outage =
+        ssoService()
+            .evaluateScimStorageHealth(new PSScimStorageReadinessInput(true, true, -1), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, outage.getStatus());
+    assertTrue(outage.getSummary().contains("unavailable"));
+    assertFalse(outage.getSummary().contains("is stored in the shared database"));
+    assertTrue(outage.getRemediation().contains("PSX_SCIM_CONFIG"));
+  }
+
+  @Test
+  void scimStorageHealthWarnsForLegacyFileModePendingImportAndUnavailableSnapshot() {
+    PSAuthInfraCheck legacy =
+        ssoService()
+            .evaluateScimStorageHealth(new PSScimStorageReadinessInput(false, false, 1), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, legacy.getStatus());
+    assertTrue(legacy.getSummary().contains("node-local legacy JSON registries"));
+    assertTrue(legacy.getSummary().contains("rxconfig/Scim"));
+    assertTrue(legacy.getRemediation().contains("PSX_SCIM_CONFIG"));
+
+    PSAuthInfraCheck pendingImport =
+        ssoService()
+            .evaluateScimStorageHealth(new PSScimStorageReadinessInput(true, false, -1), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, pendingImport.getStatus());
+    assertTrue(pendingImport.getSummary().contains("has not been recorded yet"));
+
+    PSAuthInfraCheck unavailable =
+        ssoService().evaluateScimStorageHealth(null, SSO_NOW).get(0);
     assertEquals(PSAuthCheckStatus.WARN, unavailable.getStatus());
     assertTrue(unavailable.getSummary().contains("unavailable"));
   }

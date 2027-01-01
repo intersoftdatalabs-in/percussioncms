@@ -333,6 +333,53 @@ describe("AuthReadinessPanel", () => {
     );
   });
 
+  it("renders HA storage checks for account links, IdP configs, and SCIM in the SSO health section (#9798)", async () => {
+    const report = sampleReport();
+    report.infraChecks = [
+      {
+        code: "SSO_ACCOUNT_LINKS",
+        label: "SSO Account Links (HA Storage)",
+        status: "PASS",
+        summary: "SSO account links are stored in the shared database (2 link(s) stored).",
+        remediation: "",
+      },
+      {
+        code: "SSO_IDP_CONFIG_STORAGE",
+        label: "SSO IdP Configurations (HA Storage)",
+        status: "WARN",
+        summary:
+          "SSO identity-provider configurations are stored in the node-local legacy JSON registry (rxconfig/SsoIdp/idp-configs.json), not the shared database.",
+        remediation:
+          "Apply the database schema upgrade (PSX_SSO_IDP_CONFIG) and ensure the database-backed SSO IdP configuration store is available on every cluster node so provider edits do not diverge between nodes.",
+      },
+      {
+        code: "SSO_SCIM_STORAGE",
+        label: "SCIM Provisioning State (HA Storage)",
+        status: "PASS",
+        summary:
+          "SCIM provisioning state is stored in the shared database (1 bearer token(s) configured).",
+        remediation: "",
+      },
+    ];
+    vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(report);
+
+    render(<AuthReadinessPanel />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("auth-infra-row-SSO_ACCOUNT_LINKS")).toBeDefined();
+    });
+    expect(screen.getByTestId("auth-infra-row-SSO_ACCOUNT_LINKS").textContent).toContain(
+      "shared database",
+    );
+    expect(screen.getByTestId("auth-infra-row-SSO_IDP_CONFIG_STORAGE").textContent).toContain(
+      "idp-configs.json",
+    );
+    expect(screen.getByTestId("auth-infra-row-SSO_SCIM_STORAGE").textContent).toContain(
+      "shared database",
+    );
+    expect(screen.getByTestId("auth-readiness-sso-health")).toBeDefined();
+  });
+
   it("sends test auth email and displays status feedback", async () => {
     vi.mocked(api.fetchAuthReadinessReport).mockResolvedValue(sampleReport());
     vi.mocked(api.sendAuthMailTest).mockResolvedValue({

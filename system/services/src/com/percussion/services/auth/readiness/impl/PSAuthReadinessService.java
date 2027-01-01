@@ -25,7 +25,9 @@ import com.percussion.services.auth.readiness.PSAuthCheckStatus;
 import com.percussion.services.auth.readiness.PSAuthInfraCheck;
 import com.percussion.services.auth.readiness.PSAuthInfraReport;
 import com.percussion.services.auth.readiness.PSScimProvisioningReadinessInput;
+import com.percussion.services.auth.readiness.PSScimStorageReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoAccountLinkReadinessInput;
+import com.percussion.services.auth.readiness.PSSsoIdpConfigReadinessInput;
 import com.percussion.services.auth.readiness.PSSsoProviderReadinessInput;
 import com.percussion.system.utils.PSBaseBean;
 import java.io.IOException;
@@ -79,6 +81,8 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
   public static final String CHECK_SSO_OIDC_SP_CERTIFICATE = "SSO_OIDC_SP_CERTIFICATE";
   public static final String CHECK_SSO_SCIM_TOKEN = "SSO_SCIM_TOKEN";
   public static final String CHECK_SSO_ACCOUNT_LINKS = "SSO_ACCOUNT_LINKS";
+  public static final String CHECK_SSO_IDP_CONFIG_STORAGE = "SSO_IDP_CONFIG_STORAGE";
+  public static final String CHECK_SSO_SCIM_STORAGE = "SSO_SCIM_STORAGE";
 
   private static final String SCIM_REMEDIATION =
       "Open SSO Providers and use SCIM Provisioning to rotate the expiring or expired SCIM bearer"
@@ -268,6 +272,154 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
       PSAuthCheckStatus status, String summary, String remediation) {
     return new PSAuthInfraCheck(
         CHECK_SSO_ACCOUNT_LINKS, "SSO Account Links (HA Storage)", status, summary, remediation);
+  }
+
+  /**
+   * SSO IdP configuration HA storage health (#9798). Always returns exactly the
+   * SSO_IDP_CONFIG_STORAGE check: database-backed providers with the legacy import recorded is
+   * PASS; database-backed providers whose legacy import is not yet recorded, the legacy
+   * node-local JSON registry, an unavailable snapshot, and an unknown provider count ({@code -1},
+   * e.g. during a database outage — even on a fresh install with no legacy registry) are WARN.
+   * Summaries carry the provider count only — never provider ids, endpoints, certificates, or
+   * secrets.
+   */
+  @Override
+  public List<PSAuthInfraCheck> evaluateSsoIdpConfigStorageHealth(
+      PSSsoIdpConfigReadinessInput input, Instant now) {
+    return List.of(evaluateSsoIdpConfigStorage(input));
+  }
+
+  private PSAuthInfraCheck evaluateSsoIdpConfigStorage(PSSsoIdpConfigReadinessInput input) {
+    if (input == null) {
+      return ssoIdpConfigStorageCheck(
+          PSAuthCheckStatus.WARN,
+          "SSO identity-provider configuration storage status is unavailable.",
+          "Verify the SSO identity-provider storage is available on this node and reports its"
+              + " storage mode; in a cluster, ensure the database-backed store"
+              + " (PSX_SSO_IDP_CONFIG) is reachable from every node.");
+    }
+    if (!input.databaseBacked()) {
+      return ssoIdpConfigStorageCheck(
+          PSAuthCheckStatus.WARN,
+          "SSO identity-provider configurations are stored in the node-local legacy JSON"
+              + " registry (rxconfig/SsoIdp/idp-configs.json), not the shared database.",
+          "Apply the database schema upgrade (PSX_SSO_IDP_CONFIG) and ensure the"
+              + " database-backed SSO IdP configuration store is available on every cluster node"
+              + " so provider edits do not diverge between nodes.");
+    }
+    String count =
+        input.providerCount() >= 0
+            ? " (" + input.providerCount() + " provider(s) stored)"
+            : "";
+    if (!input.legacyImportRecorded() && input.legacyMigrationRequired()) {
+      return ssoIdpConfigStorageCheck(
+          PSAuthCheckStatus.WARN,
+          "SSO identity-provider configurations are database-backed, but an existing legacy"
+              + " idp-configs.json has not been imported yet" + count + ".",
+          "Repair/read the legacy rxconfig/SsoIdp/idp-configs.json on this node and restart so"
+              + " the one-time import records its marker, then re-check this report; provider"
+              + " mutations stay blocked until the import succeeds.");
+    }
+    if (input.providerCount() < 0) {
+      // Unknown count means the shared-database snapshot could not be read (e.g.
+      // providerCountForReadiness() returns -1 during a DB outage). Never report PASS
+      // for a fresh or imported install in that state: reads/mutations are failing
+      // closed, so the storage health is unavailable, not healthy (#9825 review).
+      return ssoIdpConfigStorageCheck(
+          PSAuthCheckStatus.WARN,
+          "SSO identity-provider configuration storage status is unavailable: the stored"
+              + " provider count could not be read from the shared database.",
+          "Verify the database-backed SSO IdP configuration store (PSX_SSO_IDP_CONFIG) is"
+              + " reachable from every node and restart/re-check once the outage clears.");
+    }
+    String freshNote =
+        input.legacyImportRecorded() ? "" : " (no legacy registry to migrate)";
+    return ssoIdpConfigStorageCheck(
+        PSAuthCheckStatus.PASS,
+        "SSO identity-provider configurations are stored in the shared database"
+            + count
+            + freshNote
+            + ".",
+        "");
+  }
+
+  private static PSAuthInfraCheck ssoIdpConfigStorageCheck(
+      PSAuthCheckStatus status, String summary, String remediation) {
+    return new PSAuthInfraCheck(
+        CHECK_SSO_IDP_CONFIG_STORAGE,
+        "SSO IdP Configurations (HA Storage)",
+        status,
+        summary,
+        remediation);
+  }
+
+  /**
+   * SCIM provisioning state HA storage health (#9798). Always returns exactly the
+   * SSO_SCIM_STORAGE check: database-backed SCIM state with the legacy import recorded is PASS;
+   * database-backed state whose legacy import is not yet recorded, the legacy node-local JSON
+   * registries, an unavailable snapshot, and an unknown token count ({@code -1}, e.g. during a
+   * database outage) are WARN. Summaries carry the token count only — never token values, hashes,
+   * names, scopes, or deactivated user names.
+   */
+  @Override
+  public List<PSAuthInfraCheck> evaluateScimStorageHealth(
+      PSScimStorageReadinessInput input, Instant now) {
+    return List.of(evaluateScimStorage(input));
+  }
+
+  private PSAuthInfraCheck evaluateScimStorage(PSScimStorageReadinessInput input) {
+    if (input == null) {
+      return scimStorageCheck(
+          PSAuthCheckStatus.WARN,
+          "SCIM provisioning state storage status is unavailable.",
+          "Verify the SCIM provisioning store is available on this node and reports its storage"
+              + " mode; in a cluster, ensure the database-backed store (PSX_SCIM_CONFIG and"
+              + " sibling tables) is reachable from every node.");
+    }
+    if (!input.databaseBacked()) {
+      return scimStorageCheck(
+          PSAuthCheckStatus.WARN,
+          "SCIM provisioning state is stored in the node-local legacy JSON registries"
+              + " (rxconfig/Scim/*.json), not the shared database.",
+          "Apply the database schema upgrade (PSX_SCIM_CONFIG and sibling tables) and ensure the"
+              + " database-backed SCIM state store is available on every cluster node so"
+              + " provisioning state does not diverge between nodes.");
+    }
+    String count =
+        input.tokenCount() >= 0 ? " (" + input.tokenCount() + " bearer token(s) configured)" : "";
+    if (!input.legacyImportRecorded()) {
+      return scimStorageCheck(
+          PSAuthCheckStatus.WARN,
+          "SCIM provisioning state is database-backed, but the legacy JSON import has not been"
+              + " recorded yet" + count + ".",
+          "Restart the node (or use the SCIM provisioning store once) so the one-time legacy"
+              + " registry import runs, then re-check this report.");
+    }
+    if (input.tokenCount() < 0) {
+      // Unknown count means the SCIM configuration could not be read (e.g. tokenCountForReadiness()
+      // returns -1 during a DB outage). Never report PASS in that state: provisioning reads are
+      // failing closed, so the storage health is unavailable, not healthy (#9825 review).
+      return scimStorageCheck(
+          PSAuthCheckStatus.WARN,
+          "SCIM provisioning state storage status is unavailable: the configured bearer-token"
+              + " count could not be read from the shared database.",
+          "Verify the database-backed SCIM state store (PSX_SCIM_CONFIG and sibling tables) is"
+              + " reachable from every node and restart/re-check once the outage clears.");
+    }
+    return scimStorageCheck(
+        PSAuthCheckStatus.PASS,
+        "SCIM provisioning state is stored in the shared database" + count + ".",
+        "");
+  }
+
+  private static PSAuthInfraCheck scimStorageCheck(
+      PSAuthCheckStatus status, String summary, String remediation) {
+    return new PSAuthInfraCheck(
+        CHECK_SSO_SCIM_STORAGE,
+        "SCIM Provisioning State (HA Storage)",
+        status,
+        summary,
+        remediation);
   }
 
   private PSAuthInfraCheck evaluateScimTokenExpiry(
