@@ -835,3 +835,30 @@ query-filters:
         model-pack barriers exist (pack 0.0.17) but GHA does not load
         local packs, so this path query-filter is the GitHub Advanced
         closure mechanism. Tests: SamlIdpMetadataParserXxeTest.
+  # --- js/xss-through-dom residuals (PR #9892 raw-HTML insert, #2161/#2162) ---
+  # Runtime (this PR): the author-typed fragment (RichHtmlInsertPanel
+  # textarea, the intentional rxinserthtml parity feature) is parsed only
+  # into an inert <template>, stripUnsafeMarkup removes script/style/
+  # frame/form/template and SVG SMIL mutators plus on*/srcdoc handlers
+  # and javascript:/data:/vbscript: URL attributes, and
+  # insertSanitizedRichNodes re-runs sanitizeRichDom on the live region
+  # before any node is moved there; the save-side HTML gate re-checks
+  # before PUT. CodeQL does not model this custom barrier (same verified-FP
+  # family as #2110-2114/#2148-2151 in this file). Tests:
+  # richTextCommands.test.ts, RichTextToolbar.test.tsx. Do not re-edit the
+  # sinks to chase IDs — this query-filter plus the code-scanning
+  # dismissal is the closure mechanism.
+  - exclude:
+      id: js/xss-through-dom
+      paths:
+        - "WebUI/src/main/ts/assembly/richTextCommands.ts"
+      reason: >-
+        Alerts #2161/#2162 (PR #9892): DOM text (raw-HTML textarea) is
+        reinterpreted as HTML at the template.innerHTML sinks in
+        sanitizeRichHtml / sanitizeRichFragment, but only into an inert
+        template; stripUnsafeMarkup + sanitizeRichDom strip unsafe
+        elements, event handlers, and unsafe-scheme URLs before insertion
+        into the author's own HTML field, with a save-side unsafe gate.
+        Same custom-barrier FP family as #2110-2114/#2148-2151; CodeQL
+        does not model the barrier. Tests: richTextCommands.test.ts,
+        RichTextToolbar.test.tsx.
