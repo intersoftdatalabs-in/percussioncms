@@ -140,6 +140,11 @@ function baseProps(
       { id: "quote-def", name: "Quote", type: "system" },
       { id: "image-def", name: "Image", type: "image" },
     ]),
+    // Server drop criteria (#9844): page widgets accept images, so
+    // canvas asset drops place as before.
+    loadAssetWidgetDropCriteria: vi.fn().mockResolvedValue([
+      { widgetId: "w2", supportedCtypes: ["percImageAsset"] },
+    ]),
     ...overrides,
   };
 }

@@ -28,6 +28,7 @@ import {
   addPageRegionWidget,
   addPageRegionWidgetProperty,
   applyPageCssOverrideToHead,
+  assetDropCriteriaVerdict,
   compatibleWidgetOptionForAsset,
   extractPageCssOverride,
   isPageRegionLocked,
@@ -1071,6 +1072,14 @@ describe("pageLayoutOverrides widget asset scope + shared placement (#8969 T019-
     name: "hero.jpg",
     type: "percImageAsset",
   };
+  // Server drop criteria fixtures (#9844): one widget accepting images,
+  // one accepting rich text only.
+  const imageCriteria = [
+    { widgetId: "w2", widgetName: "Hero", supportedCtypes: ["percImageAsset"] },
+  ];
+  const textOnlyCriteria = [
+    { widgetId: "w3", widgetName: "Text", supportedCtypes: ["percRichTextAsset"] },
+  ];
 
   it("derives scope from the server scope field first (case-insensitive)", () => {
     expect(widgetAssetScope({ scope: "shared", asset: {} })).toBe("shared");
@@ -1112,10 +1121,13 @@ describe("pageLayoutOverrides widget asset scope + shared placement (#8969 T019-
 
   it("places a shared asset widget with shared asset wire into an unlocked region", () => {
     const before = regions();
-    const result = placeSharedAssetWidget(before, "Main", imagePayload, [
-      textOption,
-      imageOption,
-    ]);
+    const result = placeSharedAssetWidget(
+      before,
+      "Main",
+      imagePayload,
+      [textOption, imageOption],
+      imageCriteria,
+    );
     expect(result.placed).toBe(true);
     expect(result.regions).not.toBe(before);
     const main = result.regions.find((row) => row.name === "Main");
@@ -1135,22 +1147,82 @@ describe("pageLayoutOverrides widget asset scope + shared placement (#8969 T019-
 
   it("refuses placement into locked regions and for incompatible assets", () => {
     const before = regions();
-    expect(placeSharedAssetWidget(before, "Header", imagePayload, [imageOption])).toEqual({
-      regions: before,
-      placed: false,
+    expect(
+      placeSharedAssetWidget(before, "Header", imagePayload, [imageOption], imageCriteria),
+    ).toEqual({ regions: before, placed: false, reason: "locked-region" });
+    expect(
+      placeSharedAssetWidget(before, "Main", imagePayload, [textOption], imageCriteria),
+    ).toEqual({ regions: before, placed: false, reason: "no-compatible-widget" });
+    expect(
+      placeSharedAssetWidget(before, "Nope", imagePayload, [imageOption], imageCriteria)
+        .placed,
+    ).toBe(false);
+  });
+
+  it("authorizes by server drop criteria: any supporting widget allows, none refuses (#9844)", () => {
+    expect(assetDropCriteriaVerdict(imagePayload, imageCriteria)).toEqual({
+      allowed: true,
     });
-    expect(placeSharedAssetWidget(before, "Main", imagePayload, [textOption])).toEqual({
-      regions: before,
-      placed: false,
+    // Case-insensitive exact content-type match across entries.
+    expect(
+      assetDropCriteriaVerdict(imagePayload, [
+        { widgetId: "w9", supportedCtypes: ["PERCIMAGEASSET"] },
+      ]),
+    ).toEqual({ allowed: true });
+    // Server-supported token for the asset type also authorizes.
+    expect(
+      assetDropCriteriaVerdict(imagePayload, [
+        { widgetId: "w9", supportedCtypes: ["image"] },
+      ]),
+    ).toEqual({ allowed: true });
+    expect(assetDropCriteriaVerdict(imagePayload, textOnlyCriteria)).toEqual({
+      allowed: false,
+      reason: "incompatible",
     });
-    expect(placeSharedAssetWidget(before, "Nope", imagePayload, [imageOption]).placed).toBe(
-      false,
-    );
+    expect(assetDropCriteriaVerdict(imagePayload, [])).toEqual({
+      allowed: false,
+      reason: "incompatible",
+    });
+    expect(assetDropCriteriaVerdict({ ...imagePayload, type: undefined }, imageCriteria)).toEqual({
+      allowed: false,
+      reason: "incompatible",
+    });
+  });
+
+  it("fails closed on a missing drop-criteria lookup (#9844)", () => {
+    expect(assetDropCriteriaVerdict(imagePayload, null)).toEqual({
+      allowed: false,
+      reason: "lookup-failed",
+    });
+    const before = regions();
+    // Heuristic-compatible and unlocked, but the lookup never resolved.
+    expect(
+      placeSharedAssetWidget(before, "Main", imagePayload, [imageOption], null),
+    ).toEqual({ regions: before, placed: false, reason: "lookup-failed" });
+  });
+
+  it("blocks a heuristic match the server criteria refuse (#9844)", () => {
+    const before = regions();
+    // The catalog has an image widget, but no page widget accepts images.
+    expect(
+      placeSharedAssetWidget(before, "Main", imagePayload, [imageOption], textOnlyCriteria),
+    ).toEqual({ regions: before, placed: false, reason: "incompatible" });
+    // Server authorizes the type but the catalog has no compatible
+    // definition to create — still refused, with the catalog reason.
+    expect(
+      placeSharedAssetWidget(before, "Main", imagePayload, [textOption], imageCriteria),
+    ).toEqual({ regions: before, placed: false, reason: "no-compatible-widget" });
   });
 
   it("uniquifies names when placing the same shared asset twice", () => {
-    const once = placeSharedAssetWidget(regions(), "Main", imagePayload, [imageOption]);
-    const twice = placeSharedAssetWidget(once.regions, "Main", imagePayload, [imageOption]);
+    const once = placeSharedAssetWidget(regions(), "Main", imagePayload, [imageOption], imageCriteria);
+    const twice = placeSharedAssetWidget(
+      once.regions,
+      "Main",
+      imagePayload,
+      [imageOption],
+      imageCriteria,
+    );
     const names =
       twice.regions
         .find((row) => row.name === "Main")

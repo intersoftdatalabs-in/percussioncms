@@ -16,6 +16,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import type { AssetDropCriteriaWire } from "../../../main/ts/api/assetDropCriteria";
 import type { LayoutWidgetOption } from "../../../main/ts/api/design/types";
 import type { PageRegionWire } from "../../../main/ts/api/pages/pagesApi";
 import {
@@ -76,11 +77,17 @@ const WIDGET_TARGET: CanvasTarget = {
   widgetId: "w3",
 };
 
+/** Server criteria authorizing every asset type the guess stub produces (#9844). */
+const PERMISSIVE_CRITERIA: AssetDropCriteriaWire[] = [
+  { widgetId: "w2", supportedCtypes: ["percImageAsset", "percFileAsset"] },
+];
+
 function plan(
   target: CanvasTarget,
   item: CanvasDragItem,
   position: CanvasDropPosition | null = null,
   options: readonly LayoutWidgetOption[] = widgetOptions(),
+  dropCriteria: readonly AssetDropCriteriaWire[] | null = PERMISSIVE_CRITERIA,
 ) {
   return planCanvasDrop(
     regions(),
@@ -90,6 +97,7 @@ function plan(
     null,
     options,
     guessAssetType,
+    dropCriteria,
   );
 }
 
@@ -225,6 +233,34 @@ describe("pageCanvasDrop (#9385 slice 3)", () => {
         [],
       ),
     ).toEqual({ action: "refuse", key: ASSEMBLY_MSG.ASSET_PLACE_FAILED });
+  });
+
+  it("refuses canvas asset drops the server criteria reject, and missing lookups (#9844)", () => {
+    const imageAsset: CanvasDragItem = {
+      kind: "asset",
+      path: "Assets/Demo/photo.png",
+      name: "photo.png",
+      type: "percImageAsset",
+    };
+    // Catalog would match, but no page widget accepts images.
+    expect(
+      plan(REGION_TARGET, imageAsset, null, widgetOptions(), [
+        { widgetId: "w3", supportedCtypes: ["percRichTextAsset"] },
+      ]),
+    ).toEqual({
+      action: "refuse",
+      key: ASSEMBLY_MSG.ASSET_DROP_CRITERIA_INCOMPATIBLE,
+    });
+    // Lookup never resolved: fail closed with the lookup explanation.
+    expect(plan(REGION_TARGET, imageAsset, null, widgetOptions(), null)).toEqual({
+      action: "refuse",
+      key: ASSEMBLY_MSG.ASSET_DROP_CRITERIA_LOOKUP_FAILED,
+    });
+    // An empty (but resolved) server list authorizes nothing.
+    expect(plan(REGION_TARGET, imageAsset, null, widgetOptions(), [])).toEqual({
+      action: "refuse",
+      key: ASSEMBLY_MSG.ASSET_DROP_CRITERIA_INCOMPATIBLE,
+    });
   });
 
   it("reorders a widget inside its region for widget-move drops", () => {

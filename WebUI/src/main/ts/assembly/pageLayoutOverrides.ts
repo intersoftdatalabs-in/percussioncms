@@ -46,6 +46,7 @@ import type {
   PageWidgetPropertyWire,
   PageWidgetWire,
 } from "../api/pages/pagesApi";
+import type { AssetDropCriteriaWire } from "../api/assetDropCriteria";
 import type { LayoutWidgetOption } from "../api/design/types";
 import {
   isSharedAssetPath,
@@ -1235,6 +1236,9 @@ function normalizeOptionToken(value: string | undefined): string {
  * type or contains the asset type's catalog token (image / file /
  * richtext / html / text). An asset without a known type never matches
  * — placement fails closed rather than guessing a widget definition.
+ * Since #9844 this heuristic only picks the catalog definition for the
+ * new widget; {@link assetDropCriteriaVerdict} is the authoritative
+ * placement gate and runs first in {@link placeSharedAssetWidget}.
  */
 export function compatibleWidgetOptionForAsset(
   payload: SharedAssetDragPayload,
@@ -1263,10 +1267,55 @@ export function compatibleWidgetOptionForAsset(
   return null;
 }
 
+/** Why a shared-asset placement was refused (#9844); absent when placed. */
+export type AssetPlacementRefusalReason =
+  | "locked-region"
+  | "lookup-failed"
+  | "incompatible"
+  | "no-compatible-widget";
+
+/**
+ * Server-authoritative verdict for one shared asset against the page's
+ * widget drop criteria (#9844, parent #8960): {@code allowed} only when
+ * at least one server criteria entry lists the asset's content type in
+ * its {@code supportedCtypes}. A {@code null} criteria list means the
+ * lookup failed or has not completed — placement fails closed with
+ * {@code lookup-failed} instead of falling back to the client token
+ * heuristic. A blank asset type can never match a server-supported
+ * content type and reads as {@code incompatible}.
+ */
+export function assetDropCriteriaVerdict(
+  payload: SharedAssetDragPayload,
+  criteria: readonly AssetDropCriteriaWire[] | null,
+): { allowed: true } | { allowed: false; reason: AssetPlacementRefusalReason } {
+  if (criteria == null) {
+    return { allowed: false, reason: "lookup-failed" };
+  }
+  const assetType = normalizeOptionToken(payload.type);
+  if (!assetType) {
+    return { allowed: false, reason: "incompatible" };
+  }
+  const tokens = ASSET_TYPE_TOKENS[assetType] ?? [assetType];
+  for (const entry of criteria) {
+    for (const supported of entry.supportedCtypes ?? []) {
+      const normalized = normalizeOptionToken(supported);
+      if (
+        normalized === assetType ||
+        (normalized.length > 0 && tokens.includes(normalized))
+      ) {
+        return { allowed: true };
+      }
+    }
+  }
+  return { allowed: false, reason: "incompatible" };
+}
+
 /** Outcome of placing a shared asset into a region. */
 export interface PageAssetPlacementResult {
   regions: PageRegionWire[];
   placed: boolean;
+  /** Refusal reason when {@code placed} is false (#9844); absent on success. */
+  reason?: AssetPlacementRefusalReason;
 }
 
 /**
@@ -1277,20 +1326,46 @@ export interface PageAssetPlacementResult {
  * relationship (existing {@code PageAdaptor.updateSharedAsset} path).
  * Locked regions and incompatible assets return the input unchanged
  * with {@code placed: false} (fail-closed, mirroring the add gate).
+ *
+ * <p>Placement additionally requires the server-authoritative drop
+ * criteria verdict (#9844): {@code dropCriteria} is the resolved list
+ * for the edited page, or {@code null} when the lookup failed / has not
+ * completed — either way placement refuses instead of trusting the
+ * catalog token heuristic alone. The heuristic still picks <em>which</em>
+ * catalog definition the new widget uses, because the server criteria
+ * carry no definition id; the server list only authorizes (or refuses)
+ * the asset content type.</p>
  */
 export function placeSharedAssetWidget(
   regions: readonly PageRegionWire[],
   regionName: string,
   payload: SharedAssetDragPayload,
   widgetOptions: readonly LayoutWidgetOption[],
+  dropCriteria: readonly AssetDropCriteriaWire[] | null,
 ): PageAssetPlacementResult {
   const region = regions.find((row) => row.name === regionName);
   if (region == null || isPageRegionLocked(region)) {
-    return { regions: regions as PageRegionWire[], placed: false };
+    return {
+      regions: regions as PageRegionWire[],
+      placed: false,
+      reason: "locked-region",
+    };
+  }
+  const verdict = assetDropCriteriaVerdict(payload, dropCriteria);
+  if (!verdict.allowed) {
+    return {
+      regions: regions as PageRegionWire[],
+      placed: false,
+      reason: verdict.reason,
+    };
   }
   const option = compatibleWidgetOptionForAsset(payload, widgetOptions);
   if (option == null) {
-    return { regions: regions as PageRegionWire[], placed: false };
+    return {
+      regions: regions as PageRegionWire[],
+      placed: false,
+      reason: "no-compatible-widget",
+    };
   }
   const asset: Record<string, unknown> = {
     name: payload.name,

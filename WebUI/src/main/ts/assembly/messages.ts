@@ -341,6 +341,10 @@ export const ASSEMBLY_MSG = {
   ASSET_PLACED: "perc.ui.assembly@Shared asset placed in region.",
   ASSET_PLACE_FAILED:
     "perc.ui.assembly@That shared asset cannot be placed in this region.",
+  ASSET_DROP_CRITERIA_INCOMPATIBLE:
+    "perc.ui.assembly@That shared asset is not compatible with any widget on this page, so it cannot be placed in this region.",
+  ASSET_DROP_CRITERIA_LOOKUP_FAILED:
+    "perc.ui.assembly@Could not verify that shared asset against this page's widget drop criteria, so nothing was placed.",
   ASSET_DROP_HINT: "perc.ui.assembly@Drop a shared asset here",
   /**
    * Inline widget-asset binary/image upload (spec 998 FR-010 / #9197).

@@ -323,6 +323,19 @@ overrides** persists it with the other region changes. Locked template
 regions refuse drops, and assets with no compatible widget are refused
 with an explanation.
 
+Placement is checked against the server's widget drop criteria for the
+page (`GET
+/services/assetmanagement/asset/assetWidgetDropCriteria/{pageId}/true`,
+the criteria each widget definition on the page declares for asset drop
+support), not just the editor's local type matching: the shared asset
+is placed only when at least one widget on the page accepts the asset's
+content type. A drop the server criteria do not accept is refused with
+an explanation that no widget on the page is compatible with the asset,
+and if the criteria lookup cannot be completed the drop fails closed —
+nothing is placed and the notice says the asset could not be verified
+against the page's drop criteria. Retrying after the page reloads (or
+once the criteria service is reachable again) re-runs the check.
+
 API clients use the scoped, author-authorized widget asset operations
 under the public Pages REST resource: `POST
 /rest/pages/{id}/widgets/{widgetId}/asset/promote`, `POST

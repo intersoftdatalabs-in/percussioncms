@@ -424,6 +424,14 @@ export const PATHS = {
   get ASSET_CLEAR_ORPHAN_RELATIONSHIPS() {
     return `${SERVICES_ROOT}/assetmanagement/asset/clearOrphanAssetsWidgetRelationship`;
   },
+  /**
+   * Server-authoritative widget drop criteria for one page/template
+   * (GET …/assetmanagement/asset/assetWidgetDropCriteria/{id}/{isPage},
+   * #9844). Append {@code /{ownerId}/{isPage}}.
+   */
+  get ASSET_WIDGET_DROP_CRITERIA() {
+    return `${SERVICES_ROOT}/assetmanagement/asset/assetWidgetDropCriteria`;
+  },
   get WIDGET_BUILDER() {
     return `${SERVICES_ROOT}/widgetmanagement/widgetbuilder`;
   },
