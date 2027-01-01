@@ -501,6 +501,9 @@ public class PSThemeService implements IPSThemeService {
       FileUtils.copyDirectory(
           existingThemeFolder, newThemeFolder, false); // codeql[java/path-injection]
 
+      // A re-created theme must never inherit region CSS cached for a previous
+      // folder of the same name (issue #9822 review).
+      clearThemeSessionStateAndCache(newTheme);
       return find(newTheme);
     } catch (IOException | PSValidationException e) {
       throw new DataServiceSaveException("Could not create theme : " + newTheme, e);
@@ -546,6 +549,9 @@ public class PSThemeService implements IPSThemeService {
       FileUtils.copyDirectory(
           existingThemeFolder, newThemeFolder, false); // codeql[java/path-injection]
 
+      // A re-created theme must never inherit region CSS cached for a previous
+      // folder of the same (possibly suffixed) name (issue #9822 review).
+      clearThemeSessionStateAndCache(newThemeFolder.getName());
       return find(newThemeFolder.getName());
     } catch (IOException | PSValidationException e) {
       throw new DataServiceSaveException("Could not create theme : " + newTheme, e);
@@ -567,6 +573,7 @@ public class PSThemeService implements IPSThemeService {
        * This means that the folder does not exist. So we can silently
        * ignore this exception and return. Issue CM-276
        */
+      clearThemeSessionStateAndCache(theme);
       return;
     }
 
@@ -575,6 +582,34 @@ public class PSThemeService implements IPSThemeService {
       FileUtils.deleteDirectory(themeFolder); // codeql[java/path-injection]
     } catch (IOException e) {
       throw new DataServiceDeleteException("Could not delete theme : " + theme, e);
+    }
+    // Drop the session's cached region CSS copy and any rename/deletion
+    // session state for the deleted theme: a theme later re-created under the
+    // same name must never read or merge the previous folder's cached rules
+    // (issue #9822 review).
+    clearThemeSessionStateAndCache(theme);
+  }
+
+  /**
+   * Drops the current session's region-CSS cache copy and rename/deletion session state for one
+   * theme name. Called when a theme is deleted or created so a theme re-created under the same
+   * name can never load or merge region CSS cached for the previous folder (issue #9822 review).
+   *
+   * @param theme the validated single-segment theme name, not blank
+   */
+  private void clearThemeSessionStateAndCache(String theme) {
+    synchronized (regionCssLock(theme)) {
+      removeSessionState(renameSessionThemeKey(theme));
+      File tempRoot = new File(getThemesTempRootDirectory());
+      if (!tempRoot.exists() || !tempRoot.isDirectory()) {
+        return;
+      }
+      File themeCacheDir =
+          PSPathInjectionGuard.requireUnderBase(
+              tempRoot, Path.of(safeSessionSegment(getCurrentSessionId()), theme).toString());
+      if (themeCacheDir.exists()) { // codeql[java/path-injection]
+        FileUtils.deleteQuietly(themeCacheDir); // codeql[java/path-injection]
+      }
     }
   }
 

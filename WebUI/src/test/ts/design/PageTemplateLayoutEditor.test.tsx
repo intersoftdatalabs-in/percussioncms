@@ -3206,6 +3206,93 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     ).toBeNull();
   });
 
+  it("re-prepares region CSS for a recreated theme after the theme is deleted (#9822 review)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-css-prop-name-0"),
+      ).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(prepareRegionCssForEdit).toHaveBeenCalledTimes(1);
+    });
+    expect(prepareRegionCssForEdit).toHaveBeenCalledWith(
+      "perc-default",
+      "sample.layout",
+    );
+    // Stage a save so the parent tracks a staged cache key for the theme.
+    fireEvent.click(screen.getByTestId("design-layout-region-css-save"));
+    await waitFor(() => {
+      expect(saveRegionCss).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-css-close"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-region-css-panel")).toBeNull();
+    });
+
+    // Delete the layout's theme from the theme management panel.
+    fireEvent.click(screen.getByTestId("design-layout-theme-manage-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-0")).toBeTruthy();
+    });
+    listThemes.mockResolvedValueOnce([{ name: "perc-alt" }]);
+    fireEvent.click(screen.getByTestId("design-theme-delete-0"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-theme-delete-ok")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-theme-delete-ok"));
+    await waitFor(() => {
+      expect(deleteTheme).toHaveBeenCalledWith("perc-default");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+      ).toBe("");
+    });
+
+    // Re-create a theme under the deleted name and select it.
+    listThemes.mockResolvedValueOnce([
+      { name: "perc-alt" },
+      { name: "perc-default", cssFilePath: "perc-default/perc.css" },
+    ]);
+    createTheme.mockResolvedValueOnce({ name: "perc-default" });
+    fireEvent.change(screen.getByTestId("design-theme-create-name"), {
+      target: { value: "perc-default" },
+    });
+    fireEvent.click(screen.getByTestId("design-theme-create-submit"));
+    await waitFor(() => {
+      expect(createTheme).toHaveBeenCalledWith("perc-default", undefined);
+    });
+    await waitFor(() => {
+      expect(
+        Array.from(
+          (screen.getByTestId("design-layout-theme") as HTMLSelectElement)
+            .options,
+        ).map((option) => option.value),
+      ).toContain("perc-default");
+    });
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "perc-default" },
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-theme") as HTMLSelectElement).value,
+      ).toBe("perc-default");
+    });
+
+    // The recreated theme must prepareForEdit again instead of reusing the
+    // deleted theme's prepared/staged session keys.
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(prepareRegionCssForEdit).toHaveBeenCalledTimes(2);
+    });
+    expect(prepareRegionCssForEdit).toHaveBeenLastCalledWith(
+      "perc-default",
+      "sample.layout",
+    );
+  });
+
   it("disables the theme management entry while region CSS is dirty (#9822)", async () => {
     await openEditor();
     fireEvent.click(screen.getByTestId("design-layout-region-css-open"));

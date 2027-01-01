@@ -198,6 +198,59 @@ class PSThemeServiceTest {
   }
 
   @Test
+  void deleteDropsCachedRegionCssSoRecreatedThemeLoadsFreshRules() throws Exception {
+    createTheme(themesRoot, "MyTheme", THEME_CSS);
+    Files.writeString(regionCssPath("MyTheme"), regionCss(cssRegion("outer", "inner", "color", "red")));
+    createTheme(themesRoot, "OtherTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("OtherTheme"), regionCss(cssRegion("outer", "inner", "padding", "4px")));
+
+    // Cache the theme's rules and stage an edit in the session cache.
+    service.prepareForEditRegionCSS("MyTheme", "tpl");
+    var staged = new PSRegionCSS("outer", "inner");
+    staged.setProperties(List.of(new PSRegionCSS.Property("color", "green")));
+    service.saveRegionCSS("MyTheme", "tpl", staged);
+    Path cached =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    assertTrue(Files.exists(cached));
+
+    service.delete("MyTheme");
+    assertFalse(Files.exists(themesTempRoot.resolve("pssession").resolve("MyTheme")));
+
+    // A theme recreated under the same name must serve its own persisted
+    // rules, never the deleted theme's staged cache (#9822 review).
+    service.create("MyTheme", "OtherTheme");
+    PSRegionCSS loaded = service.getRegionCSS("MyTheme", "tpl", "outer", "inner");
+    assertEquals("4px", loaded.getProperties().get(0).getValue());
+  }
+
+  @Test
+  void createDropsStaleSessionRegionCssForSameName() throws Exception {
+    createTheme(themesRoot, "OtherTheme", THEME_CSS);
+    Files.writeString(
+        regionCssPath("OtherTheme"), regionCss(cssRegion("outer", "inner", "padding", "4px")));
+    // Simulate a session cache left behind for a theme name not on disk.
+    Path stale =
+        themesTempRoot
+            .resolve("pssession")
+            .resolve("MyTheme")
+            .resolve("perc")
+            .resolve("perc_region.css");
+    Files.createDirectories(stale.getParent());
+    Files.writeString(stale, regionCss(cssRegion("outer", "inner", "color", "pink")));
+
+    service.create("MyTheme", "OtherTheme");
+
+    assertFalse(Files.exists(stale), "stale cached region CSS must be dropped on create");
+    PSRegionCSS loaded = service.getRegionCSS("MyTheme", "tpl", "outer", "inner");
+    assertEquals("4px", loaded.getProperties().get(0).getValue());
+  }
+
+  @Test
   void themeRootUrlsAndDirectoriesAreDerivedFromConfiguration() throws Exception {
     assertEquals("/web_resources/themes/MyTheme", service.getThemeRootUrl("MyTheme"));
     // Filesystem directory: portable NIO expectation (no hardcoded '/' join, #9412).

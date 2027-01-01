@@ -584,6 +584,13 @@ export function PageTemplateLayoutEditor({
   );
   // Cache keys whose session cache holds saved/reset region CSS not merged.
   const [regionCssStagedKeys, setRegionCssStagedKeys] = useState<string[]>([]);
+  // Latest deleted theme (monotonic token) forwarded to an open region CSS
+  // panel so it purges prepared/staged/pending-deletion state for that theme
+  // (#9822 review).
+  const [themeInvalidation, setThemeInvalidation] = useState<{
+    name: string;
+    token: number;
+  } | null>(null);
   // True while the region CSS panel has a cache mutation/load in flight.
   const [regionCssBusy, setRegionCssBusy] = useState(false);
   // True while Back awaits leave-time region CSS cache cleanup.
@@ -887,7 +894,14 @@ export function PageTemplateLayoutEditor({
   // selection so the editor never keeps a dangling theme name. Theme
   // deletion is not an undoable layout edit: sanitize every history
   // snapshot too so undo/redo cannot bring the deleted theme name back.
+  // Region CSS session entries scoped to the deleted theme are invalidated
+  // here and in the mounted panel: the server drops the theme's session
+  // cache (PSThemeService.delete), so a theme re-created under the same name
+  // must re-prepare and can never merge the deleted theme's cached rules
+  // (#9822 review).
   function handleThemeDeleted(name: string): void {
+    const keyPrefix = `${name}\u0000`;
+    const belongsToDeletedTheme = (key: string) => key.startsWith(keyPrefix);
     if (layout?.theme === name) {
       setLayout((current) =>
         current != null && current.theme === name
@@ -898,10 +912,25 @@ export function PageTemplateLayoutEditor({
       setValidation(null);
       setIssues([]);
       setError(null);
+      if (regionCssOpen) {
+        setRegionCssOpen(false);
+      }
+      setRegionCssPreviewCss("");
+      setRegionCssDirty(false);
     }
     setHistory((prev) =>
       prev ? clearThemeFromLayoutHistory(prev, name) : prev,
     );
+    setRegionCssPreparedKeys((keys) =>
+      keys.filter((key) => !belongsToDeletedTheme(key)),
+    );
+    setRegionCssStagedKeys((keys) =>
+      keys.filter((key) => !belongsToDeletedTheme(key)),
+    );
+    setThemeInvalidation((prev) => ({
+      name,
+      token: (prev?.token ?? 0) + 1,
+    }));
   }
 
   function applyHistory(nextHistory: LayoutHistory): void {
@@ -2341,6 +2370,7 @@ export function PageTemplateLayoutEditor({
                 regionIds={regionCssRegionIds}
                 selectedRegionId={selectedRegionId}
                 preparedKeys={regionCssPreparedKeys}
+                invalidatedTheme={themeInvalidation}
                 onPreparedKeysChange={(keys) =>
                   setRegionCssPreparedKeys([...keys])
                 }

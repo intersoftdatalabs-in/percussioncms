@@ -429,7 +429,9 @@ Choose **Edit layout** to open the editor:
   case-insensitively, and the server also refuses to create over an existing
   theme name instead of merging into its folder). **Delete** asks for confirmation in an
   in-app dialog (never a native browser confirm) and removes the theme
-  folder. The panel also lists the custom rich-text styles returned by the
+  folder, also discarding that theme's cached region CSS edit session so a
+  theme later created under the same name starts from its own persisted
+  rules. The panel also lists the custom rich-text styles returned by the
   theme service (label and CSS class) read-only. Theme changes apply to the
   installation, so the panel stays available on read-only templates while
   layout saves or unsaved region CSS edits are in flight. The **Theme**
