@@ -194,6 +194,38 @@ describe("AdminShell", () => {
     expect(screen.getByTestId("mock-tools-section")).toBeDefined();
   });
 
+  // #9832 review: tab-button entry must canonicalize the pathname to the
+  // Configuration route (AdminRoute derives the initial tab from the path,
+  // so a /admin bookmark would reopen Tasks), and leaving Configuration
+  // must strip catalog params + reset the pathname to the target tab.
+  it("canonicalizes the pathname on Configuration tab entry and resets it on leave (#9832)", () => {
+    window.history.replaceState(null, "", "/cm/app/admin");
+    try {
+      renderShell(<AdminShell />);
+
+      fireEvent.click(screen.getByTestId("tab-configuration"));
+      expect(screen.getByTestId("perc-configuration-section")).toBeDefined();
+      expect(window.location.pathname).toBe("/cm/app/admin/configuration");
+
+      // Simulate the catalog section syncing its owned params into the URL,
+      // then leave for Tasks: params strip, pathname follows the tab shown.
+      window.history.replaceState(
+        null,
+        "",
+        "/cm/app/admin/configuration?q=bind&key=bindPort&tool=tasks",
+      );
+      fireEvent.click(screen.getByTestId("tab-tasks"));
+      expect(screen.getByTestId("mock-tasks-section")).toBeDefined();
+      expect(window.location.pathname).toBe("/cm/app/admin/tasks");
+      const params = new URLSearchParams(window.location.search);
+      expect(params.has("q")).toBe(false);
+      expect(params.has("key")).toBe(false);
+      expect(params.get("tool")).toBe("tasks");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it("isolates a throwing Admin tab without RouteErrorBoundary (#3202 / #3195)", () => {
     const Boom: React.FC = () => {
       throw new Error("section boom");

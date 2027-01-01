@@ -32,6 +32,7 @@ import { CategoriesSection } from "../workflowAdmin/category/CategoriesSection";
 import { SsoIdpSection } from "./sso/SsoIdpSection";
 import { ScimProvisioningSection } from "./sso/ScimProvisioningSection";
 import { ConfigurationCatalogSection } from "./configuration/ConfigurationCatalogSection";
+import { replaceAdminTabUrl } from "./configuration/configurationCatalogUrl";
 import styles from "./AdminChrome.module.css";
 
 export { AdminSectionErrorBoundary };
@@ -147,6 +148,24 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const tabClass = (tab: AdminTab): string =>
     activeTab === tab ? `${styles.tab} ${styles.tabActive}` : styles.tab;
 
+  /**
+   * Tab switch with catalog URL reset (#9795/#9832 review): {@code AdminRoute}
+   * derives the initial tab from the pathname, so entering Configuration must
+   * canonicalize the pathname to {@code …/admin/configuration} (tab-button
+   * entry otherwise leaves it at {@code /admin} or another tab's path and
+   * shared links reopen the wrong tab), and leaving Configuration must strip
+   * the catalog params + reset the pathname to the target tab so a reload
+   * restores the tab actually shown. Other switches keep local-state-only
+   * behavior. The URL reset runs before the state flip so the unmounting
+   * catalog section cannot overwrite it with a stale sync.
+   */
+  const selectTab = (tab: AdminTab): void => {
+    if (tab === "configuration" || activeTab === "configuration") {
+      replaceAdminTabUrl(tab);
+    }
+    setActiveTab(tab);
+  };
+
   return (
     <div
       className={`perc-admin-shell ${styles.shell}`}
@@ -173,7 +192,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
             id={`tab-${tab}`}
             aria-selected={activeTab === tab}
             aria-controls={`panel-${tab}`}
-            onClick={() => setActiveTab(tab)}
+            onClick={() => selectTab(tab)}
             className={tabClass(tab)}
             data-testid={`tab-${tab}`}
           >

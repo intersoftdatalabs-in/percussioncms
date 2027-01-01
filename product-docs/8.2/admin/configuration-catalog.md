@@ -171,6 +171,25 @@ detail panel repeats it, so you can see at a glance who can see a key.
   the search text, category, source file, visibility, modified, access, and
   pending-restart filters and reloads the full catalog — it is also offered
   from the empty-results message when no rows match the current filters.
+- **Bookmark and share a filtered view (#9795).** The active search text,
+  category, source file, visibility, **Show** access pill, **Modified from
+  default only**, and **Pending restart only** settings — plus the inspected
+  key — are mirrored into the address bar as query parameters (`q`,
+  `category`, `sourceFile`, `visibility`, `access`, `modifiedOnly=1`,
+  `pendingRestart=1`, `key`). Reloading or sharing that URL (in either the
+  path form `/cm/app/admin/configuration?…` or the entry form
+  `/cm/app/spa.jsp?entry=admin&tab=configuration&…`) restores the exact
+  filtered view with the key's detail panel open; defaults are omitted from
+  the URL, and unknown or invalid parameter values fall back to the plain
+  browse view. A Designer opening an Admin-only `key` bookmark degrades
+  gracefully: the server answers the lookup as *not found* (Admin entries
+  are never disclosed to Designer-only callers), the catalog simply stays
+  browsable with no detail panel or error, and the `key` parameter is
+  removed from the address bar. From an open detail panel, **View audit
+  history** jumps straight to the audit panel pre-filtered to that key
+  (Admins only, like the toolbar **Audit history** action). The expanded
+  pending-restart cluster table also carries an accessible name
+  (*Pending-restart cluster details*) for assistive technology.
 - **Sort and page through the results (#9654).** Click a column heading —
   **Key**, **Category**, **Source**, **Type**, **Visibility**, **Restart**, or
   **Modified** — to sort the filtered list ascending, then descending (the

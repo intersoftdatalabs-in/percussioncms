@@ -99,6 +99,9 @@ async function openDetail() {
 
 describe("ConfigurationCatalogSection panel Escape/focus handling (#9562)", () => {
   beforeEach(() => {
+    // #9795: the section mirrors browse state into the address bar; reset the
+    // jsdom URL so a previous test's ?key= cannot auto-open a detail panel.
+    window.history.replaceState(null, "", "/");
     vi.resetAllMocks();
     mockedFacets.mockResolvedValue(FACETS);
   });

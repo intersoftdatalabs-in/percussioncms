@@ -579,6 +579,81 @@ describe("parse entry refactor parity (#6113)", () => {
     expect(parseClientPath("/explorer").clientPath).toBe("/explorer");
     expect(parseEntryQuery("?entry=explorer").clientPath).toBe("/explorer");
   });
+
+  it("forwards validated Configuration Catalog filters and key on the admin handoff (#9795)", () => {
+    const p = parseEntryQuery(
+      "?entry=admin&tab=configuration&q=bind&category=Server&visibility=ADMIN" +
+        "&access=readonly&modifiedOnly=1&key=bindPort&bogus=dropped",
+    );
+    expect(p.clientPath).toBe(
+      "/admin/configuration?q=bind&category=Server&visibility=ADMIN" +
+        "&access=readonly&modifiedOnly=1&key=bindPort",
+    );
+    // Invalid enum/flag values fall back to defaults (omitted), never echoed.
+    expect(
+      parseEntryQuery(
+        "?entry=admin&tab=configuration&visibility=ROOT&modifiedOnly=yes",
+      ).clientPath,
+    ).toBe("/admin/configuration");
+    // Config params do not leak onto other admin tabs.
+    expect(
+      parseEntryQuery("?entry=admin&tab=tasks&q=bind&key=bindPort").clientPath,
+    ).toBe("/admin/tasks");
+  });
+
+  // #9832 review: the catalog params live only in clientPath, so the
+  // session-expiry login return (resolveSpaReturnFromLocation ->
+  // toSpaEntryUrl) must re-serialize the validated set or the return lands
+  // on a plain, unfiltered catalog.
+  it("preserves validated catalog params through the login-return round trip (#9832)", () => {
+    const parsed = parseEntryQuery(
+      "?entry=admin&tab=configuration&q=bind&category=Server&visibility=ADMIN" +
+        "&access=readonly&modifiedOnly=1&key=bindPort&bogus=dropped",
+    );
+    const returnUrl = toSpaEntryUrl(parsed);
+    expect(returnUrl).toBe(
+      "/cm/app/spa.jsp?entry=admin&tab=configuration&q=bind&category=Server" +
+        "&visibility=ADMIN&access=readonly&modifiedOnly=1&key=bindPort",
+    );
+    // Full round trip: the return URL parses back to the same client path.
+    expect(parseEntryQuery(new URL(returnUrl, "http://localhost").search).clientPath).toBe(
+      parsed.clientPath,
+    );
+  });
+
+  it("resolveSpaReturnFromLocation preserves catalog params on path-based catalog URLs (#9832)", () => {
+    expect(
+      resolveSpaReturnFromLocation(
+        "/cm/app/admin/configuration",
+        "?q=bind&key=bindPort",
+      ),
+    ).toBe("/cm/app/spa.jsp?entry=admin&tab=configuration&q=bind&key=bindPort");
+    // Invalid/unknown values fall back to defaults (omitted), never echoed.
+    expect(
+      resolveSpaReturnFromLocation(
+        "/Rhythmyx/cm/app/admin/configuration",
+        "?q=bind&visibility=ROOT&modifiedOnly=yes&bogus=1&key=bindPort",
+      ),
+    ).toBe("/cm/app/spa.jsp?entry=admin&tab=configuration&q=bind&key=bindPort");
+  });
+
+  it("toSpaEntryUrl carries catalog params from a hand-built configuration entry only (#9832)", () => {
+    expect(
+      toSpaEntryUrl({
+        entry: "admin",
+        tab: "configuration",
+        clientPath: "/admin/configuration?q=bind&key=bindPort",
+      }),
+    ).toBe("/cm/app/spa.jsp?entry=admin&tab=configuration&q=bind&key=bindPort");
+    // No leak onto other tabs, mirroring buildAdminEntry gating.
+    expect(
+      toSpaEntryUrl({
+        entry: "admin",
+        tab: "tasks",
+        clientPath: "/admin/tasks?q=bind&key=bindPort",
+      }),
+    ).toBe("/cm/app/spa.jsp?entry=admin&tab=tasks");
+  });
 });
 
 

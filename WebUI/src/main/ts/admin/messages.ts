@@ -1172,6 +1172,12 @@ export const ADMIN_MSG = {
     "perc.ui.admin.configcatalog@Hide cluster details",
   CONFIG_PENDING_RESTART_CLUSTER_LOADING:
     "perc.ui.admin.configcatalog@Loading cluster details...",
+  // Per-key audit shortcut + cluster table accessible name (#9795). TMX entries are serialized
+  // from these keys by the owning i18n pass (residual #9818); until then message() falls back
+  // to the English segment, same precedent as the #9704 cluster keys above.
+  CONFIG_VIEW_AUDIT_HISTORY: "perc.ui.admin.configcatalog@View audit history",
+  CONFIG_PENDING_RESTART_CLUSTER_TABLE_LABEL:
+    "perc.ui.admin.configcatalog@Pending-restart cluster details",
   CONFIG_PENDING_RESTART_CLUSTER_ERROR:
     "perc.ui.admin.configcatalog@Failed to load pending-restart cluster details.",
   CONFIG_PENDING_RESTART_CLUSTER_EMPTY:

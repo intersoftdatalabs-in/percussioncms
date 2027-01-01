@@ -82,6 +82,12 @@ export interface CatalogDetailPanelProps {
   onResetEdit: () => void;
   onToggleHistory: () => void;
   onRollbackToBackup: (entry: ConfigurationCatalogHistoryEntry) => void;
+  /**
+   * Per-key audit shortcut (#9795): opens the audit panel pre-filtered to the selected key.
+   * Omitted for read-only (Designer) callers — audit history is Admin-only server-side and
+   * its toolbar control is hidden in that mode (#9653), so this shortcut stays hidden too.
+   */
+  onViewAuditHistory?: () => void;
 }
 
 /**
@@ -121,6 +127,7 @@ export function CatalogDetailPanel({
   onResetEdit,
   onToggleHistory,
   onRollbackToBackup,
+  onViewAuditHistory,
 }: CatalogDetailPanelProps): React.ReactElement {
   // Chips shown by the list editor (#9483): derived from the pending comma-separated value so
   // adds/removes (state updates through editValue) re-render the chip row immediately.
@@ -352,6 +359,17 @@ export function CatalogDetailPanel({
             ? message(ADMIN_MSG.CONFIG_HISTORY_LOADING)
             : message(ADMIN_MSG.CONFIG_HISTORY)}
         </button>
+        {onViewAuditHistory && (
+          <button
+            type="button"
+            data-testid="config-detail-audit-button"
+            style={buttonStyle}
+            disabled={detailLoading}
+            onClick={onViewAuditHistory}
+          >
+            {message(ADMIN_MSG.CONFIG_VIEW_AUDIT_HISTORY)}
+          </button>
+        )}
       </form>
       {editConflict && (
         <div
