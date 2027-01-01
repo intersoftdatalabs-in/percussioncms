@@ -627,10 +627,22 @@ public class RoleAdaptor implements IRoleAdaptor {
     return 409;
   }
 
+  /**
+   * Finds roles by wild-card pattern (#9867). The pattern is matched against defined role names
+   * before any role is loaded, so a narrowed pattern does not pay a lookup per non-matching role.
+   *
+   * @param pattern SQL-LIKE pattern ({@code %} any sequence, {@code _} a single character,
+   *     case-insensitive; {@code *} is an alias for {@code %}); {@code null}, blank, {@code *},
+   *     and {@code %} match every defined role
+   */
   @Override
   public List<Role> findRoles(URI baseURI, String pattern) throws BackendException {
     var roleList = roleService.getRoleMgr().getDefinedRoles();
+    if (roleList == null) {
+      return List.of();
+    }
     return roleList.stream()
+        .filter(name -> roleNameMatchesPattern(name, pattern))
         .map(
             s -> {
               try {
@@ -640,6 +652,55 @@ public class RoleAdaptor implements IRoleAdaptor {
               }
             })
         .collect(Collectors.toList());
+  }
+
+  /**
+   * SQL-LIKE match of a role name against a find pattern. {@code *} is treated as {@code %} (the
+   * all-match segment clients send because Jetty rejects {@code %25} path segments, #9848).
+   * Package-visible for tests.
+   */
+  static boolean roleNameMatchesPattern(String roleName, String pattern) {
+    if (roleName == null) {
+      return false;
+    }
+    if (pattern == null
+        || pattern.isBlank()
+        || "*".equals(pattern)
+        || "%".equals(pattern)) {
+      return true;
+    }
+    var like = pattern.replace('*', '%').toLowerCase(Locale.ROOT);
+    var name = roleName.toLowerCase(Locale.ROOT);
+    return likeMatches(name, like);
+  }
+
+  /** Iterative SQL-LIKE match: {@code %} any sequence, {@code _} exactly one character. */
+  private static boolean likeMatches(String value, String like) {
+    int v = 0;
+    int p = 0;
+    int starIndex = -1;
+    int starMatch = 0;
+    while (v < value.length()) {
+      if (p < like.length()
+          && (like.charAt(p) == '_' || like.charAt(p) == value.charAt(v))) {
+        v++;
+        p++;
+      } else if (p < like.length() && like.charAt(p) == '%') {
+        starIndex = p;
+        starMatch = v;
+        p++;
+      } else if (starIndex != -1) {
+        p = starIndex + 1;
+        starMatch++;
+        v = starMatch;
+      } else {
+        return false;
+      }
+    }
+    while (p < like.length() && like.charAt(p) == '%') {
+      p++;
+    }
+    return p == like.length();
   }
 
   @Override

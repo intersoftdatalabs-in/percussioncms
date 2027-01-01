@@ -100,7 +100,14 @@ public interface IRoleAdaptor {
    */
   void deleteRole(URI baseUri, String roleName) throws BackendException;
 
-  /** Finds roles by pattern. */
+  /**
+   * Finds roles whose names match {@code pattern} (SQL-LIKE: {@code %} any sequence, {@code _} a
+   * single character, case-insensitive; {@code *} is an alias for {@code %}). A {@code null},
+   * blank, {@code *}, or {@code %} pattern matches every defined role.
+   *
+   * @param pattern decoded wild-card pattern, or {@code null}/blank for all roles
+   * @return matching roles, never {@code null} in the production implementation
+   */
   List<Role> findRoles(URI baseUri, String pattern) throws BackendException;
 
   /**
