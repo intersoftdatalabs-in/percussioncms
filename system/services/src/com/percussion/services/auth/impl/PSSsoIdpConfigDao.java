@@ -250,11 +250,13 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
               });
       return Boolean.TRUE.equals(replaced);
     } catch (RuntimeException e) {
-      if (!isConstraintViolation(e) && !isOptimisticLockFailure(e)) {
+      if (!isLostVersionRace(e)) {
         throw e;
       }
       // Another node created the initial state row first (or committed a competing
-      // version bump); the version check lost and the caller surfaces HTTP 409.
+      // version bump), or this writer could not acquire the state-row lock because a
+      // competing writer holds it (lock wait timeout / deadlock victim); the version
+      // check lost either way and the caller surfaces HTTP 409.
       log.debug("SSO IdP config registry write lost a version race: {}", e.getMessage());
       return false;
     }
@@ -412,6 +414,33 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
       throw new IllegalArgumentException("Invalid identity provider id");
     }
     return value;
+  }
+
+  /** True when a version-guarded replace lost its race: constraint, optimistic-lock, or lock-acquisition failure. */
+  private static boolean isLostVersionRace(Throwable failure) {
+    return isConstraintViolation(failure)
+        || isOptimisticLockFailure(failure)
+        || isLockAcquisitionFailure(failure);
+  }
+
+  /**
+   * True when the failure chain is a lock-acquisition failure on the state row (lock wait
+   * timeout or deadlock victim while another writer holds the pessimistic lock). Only
+   * contention produces this; a database outage surfaces as a connection/transaction failure
+   * instead and still propagates fail-closed.
+   */
+  private static boolean isLockAcquisitionFailure(Throwable failure) {
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      if (cause instanceof jakarta.persistence.PessimisticLockException
+          || cause instanceof org.springframework.dao.CannotAcquireLockException
+          || cause.getClass().getSimpleName().contains("LockAcquisitionException")) {
+        return true;
+      }
+      if (cause == cause.getCause()) {
+        break;
+      }
+    }
+    return false;
   }
 
   /** True when the failure chain is a JPA optimistic-lock failure (lost version race). */

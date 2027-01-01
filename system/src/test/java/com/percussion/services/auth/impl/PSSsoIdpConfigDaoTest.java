@@ -17,12 +17,14 @@
 package com.percussion.services.auth.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.PessimisticLockException;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -72,6 +74,22 @@ class PSSsoIdpConfigDaoTest {
     assertThrows(
         IllegalStateException.class,
         () -> dao.importLegacyIfNeeded(Map.of("okta", "{\"type\":\"OIDC\"}")));
+  }
+
+  @Test
+  void lockAcquisitionFailureOnReplaceIsAVersionConflictNotAStoreOutage() {
+    // Overlapping cluster writer: this node's pessimistic state-row lock could not be
+    // acquired (lock wait timeout / deadlock victim) because another writer holds it.
+    // That is contention on a snapshot that is now stale, so the version-guarded replace
+    // must report the conflict (callers surface HTTP 409) instead of propagating a 500.
+    PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
+    when(tm.getTransaction(any(TransactionDefinition.class)))
+        .thenThrow(new PessimisticLockException("lock wait timeout acquiring SSO IdP state row"));
+    PSSsoIdpConfigDao dao = new PSSsoIdpConfigDao();
+    dao.setEntityManager(mock(EntityManager.class));
+    dao.setTransactionManager(tm);
+
+    assertFalse(dao.replaceProvidersIfVersion(3L, Map.of("okta", "{}")));
   }
 
   @Test
