@@ -7580,7 +7580,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await expect(page.getByTestId("config-detail")).toHaveCount(0);
     await expect(page.getByTestId("config-detail-error")).toHaveCount(0);
     await expect(page.getByTestId("config-catalog-forbidden")).toHaveCount(0);
-    expect(page.getByTestId("config-detail-audit-button")).toHaveCount(0);
+    await expect(page.getByTestId("config-detail-audit-button")).toHaveCount(0);
     await expect
       .poll(() => new URL(page.url()).searchParams.get("key"), {
         timeout: 10_000,
