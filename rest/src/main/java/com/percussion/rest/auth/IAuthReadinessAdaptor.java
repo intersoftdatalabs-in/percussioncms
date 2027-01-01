@@ -82,6 +82,11 @@ public interface IAuthReadinessAdaptor {
    * terminates this node's local SSO sessions. Requires recent verified Admin step-up MFA, never
    * targets the acting administrator or a system service account, and emits a structured SSO
    * audit event.
+   *
+   * <p>If cancelling the target's pending login transactions fails (#9751), this throws
+   * {@link IllegalStateException} (mapped to a retryable {@code 409}) after the registration
+   * removal, {@code SESSION_VERSION} bump, and local termination have still run — never a false
+   * success result, so a pending challenge that could not be cancelled is not reported revoked.
    */
   MfaActionResult revokeAllAdminUserSsoSessions(String userName);
 }

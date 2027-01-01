@@ -241,8 +241,10 @@ class PSSsoOidcSessionRegistryTest {
     MockHttpSession alice1 = new MockHttpSession();
     MockHttpSession alice2 = new MockHttpSession();
     MockHttpSession bob = new MockHttpSession();
-    PSSsoOidcSessionRegistry.register(alice1, "corp", "sub-a1", "sid-a1", "alice");
-    PSSsoOidcSessionRegistry.register(alice2, "corp", "sub-a2", "sid-a2", "alice");
+    // #9751: sessions captured under IdP-supplied casing ("Alice"/"ALICE") must still be
+    // terminated by a force sign-out under the canonical CMS name ("alice" below).
+    PSSsoOidcSessionRegistry.register(alice1, "corp", "sub-a1", "sid-a1", "Alice");
+    PSSsoOidcSessionRegistry.register(alice2, "corp", "sub-a2", "sid-a2", "ALICE");
     PSSsoOidcSessionRegistry.register(bob, "corp", "sub-b", "sid-b", "bob");
     assertEquals(3, shared.sessionRegistrationCount());
 
@@ -269,9 +271,11 @@ class PSSsoOidcSessionRegistryTest {
     assertEquals(0, shared.removeSessionRegistrationsByUser("alice", System.currentTimeMillis()));
 
     MockHttpSession raced = new MockHttpSession();
+    // #9751: the in-flight sign-in captured the account as "Alice" (IdP casing) while the
+    // tombstone was recorded for canonical "alice" — the lower-cased account key must match.
     assertFalse(
         PSSsoOidcSessionRegistry.registerUnlessRevoked(
-            raced, "corp", "sub-brand-new", "sid-brand-new", "alice", signInStartedAt),
+            raced, "corp", "sub-brand-new", "sid-brand-new", "Alice", signInStartedAt),
         "account-scoped tombstone must revoke an in-flight first handshake");
     assertTrue(
         PSSsoOidcSessionRegistry.findMatching("corp", "sub-brand-new", "sid-brand-new").isEmpty());

@@ -525,5 +525,19 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
     assertEquals(1, nodeA.findSessionRegistrationsByUser(" CASEUSER9657 ", NOW + 1_000L).size());
     assertEquals(1, nodeA.removeSessionRegistrationsByUser("CASEUSER9657", NOW + 2_000L));
     assertTrue(newNode().findSessionRegistrationsByUser("CaseUser9657", NOW + 3_000L).isEmpty());
+    // #9751: the account-scoped tombstone recorded by that removal is keyed case-insensitively
+    // in the shared DAO store too — visible from another node under any casing of the account.
+    assertTrue(
+        newNode()
+            .isAccountSessionRevoked(
+                IPSSsoStateStore.SessionProtocol.OIDC, "caseuser9657", NOW, NOW + 3_000L));
+    assertTrue(
+        newNode()
+            .isAccountSessionRevoked(
+                IPSSsoStateStore.SessionProtocol.SAML, "CASEUSER9657", NOW, NOW + 3_000L));
+    assertFalse(
+        newNode()
+            .isAccountSessionRevoked(
+                IPSSsoStateStore.SessionProtocol.OIDC, "other9657", NOW, NOW + 3_000L));
   }
 }

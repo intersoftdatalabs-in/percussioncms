@@ -1861,6 +1861,18 @@ Safety properties:
   audit event (`SSO-2012`, `SESSIONS_REVOKED`) with the acting administrator as `actor`, the
   target user as `target`, and counts only in the detail
   (`registrationsRemoved=<n> localSessionsTerminated=<n> pendingLoginTxCancelled=<n>`).
+- **No false success when pending-login cancellation fails (#9751):** if cancelling the
+  target's pending MFA/passkey login transactions fails (for example a transient database
+  error), the endpoint answers HTTP `409` with a retry instruction instead of reporting the
+  sign-out as complete — a pending challenge that could not be cancelled may still be live on
+  another node, so it is never reported as revoked, and no `SSO-2012` success audit is written
+  for the failed attempt. The registration removal, `SESSION_VERSION` bump, and local session
+  termination have already run by then, and every step is safe to repeat: retry the force
+  sign-out (step-up may need to be re-verified inline) until it returns success. Account-scoped
+  matching for these operations — SSO registrations and tombstones, pending login transactions,
+  and MFA factor, recovery-code, auth-token, and trusted-device rows — is case-insensitive, so
+  a session or factor recorded under identity-provider casing (for example `Alice`) is matched
+  by the canonical CMS account name (`alice`).
 
 ## Related
 

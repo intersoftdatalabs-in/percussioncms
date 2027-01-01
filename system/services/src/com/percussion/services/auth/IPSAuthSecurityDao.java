@@ -28,7 +28,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/** Persistence contract for authentication, MFA factors, recovery codes, and tokens. */
+/**
+ * Persistence contract for authentication, MFA factors, recovery codes, and tokens.
+ *
+ * <p>Every account-scoped {@code userName} lookup/mutation matches case-insensitively (#9728,
+ * #9751): rows recorded under IdP-supplied casing must resolve for the canonical CMS account
+ * name on case-sensitive databases.
+ */
 public interface IPSAuthSecurityDao {
 
   Optional<PSAccountSecurity> findAccountSecurity(String userName);
