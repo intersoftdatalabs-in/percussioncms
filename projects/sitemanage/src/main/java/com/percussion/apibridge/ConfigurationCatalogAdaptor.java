@@ -646,6 +646,10 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getPendingRestart())).count());
     facets.setReadOnlyCount(readOnlyCount);
     facets.setWritableCount(entries.size() - readOnlyCount);
+    // Live-vs-on-disk drift count (#9838) for the Drifted only toggle; entries without drift
+    // detection (config.xml / read-only domains / unreadable file) are never counted.
+    facets.setInMemoryDriftCount(
+        (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getInMemoryDrift())).count());
     // Caller write capability (#9653): same fail-closed Admin check as requireWriteAccess, so the
     // UI renders the read-only state for Designer callers before any write is attempted.
     facets.setCanEdit(admin);
@@ -658,10 +662,15 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       Map<String, String> xmlValues,
       ReadOnlyConfigDomains.Discovery discovery) {
     List<ConfigurationCatalogEntry> entries = new ArrayList<>(definitions.size());
+    // One on-disk server.properties snapshot for the whole list (#9838): live in-memory values
+    // are compared against the file as it is right now, never re-read per row. Null when the
+    // file cannot be resolved/read — entries then omit drift fields (no false positives).
+    Map<String, String> onDiskServerProperties = loadServerPropertiesOnDisk();
     for (ConfigurationCatalog.Definition definition : definitions) {
-      entries.add(
-          ConfigurationCatalog.toEntry(
-              definition, rawValue(definition, xmlValues, discovery.rawValues())));
+      String rawLive = rawValue(definition, xmlValues, discovery.rawValues());
+      ConfigurationCatalogEntry entry = ConfigurationCatalog.toEntry(definition, rawLive);
+      stampDrift(entry, definition, rawLive, onDiskServerProperties);
+      entries.add(entry);
     }
     // One pending-restart snapshot for the whole list (#9189): a single sidecar load (with
     // boot-stale auto-clear) instead of a load per row.
@@ -1487,9 +1496,8 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     if (!isVisibleToCaller(definition, canSeeAdminEntries())) {
       return null;
     }
-    return enrich(
-        ConfigurationCatalog.toEntry(
-            definition, rawValue(definition, configXmlLookup.get(), discovery.rawValues())));
+    return entryForLiveValue(
+        definition, rawValue(definition, configXmlLookup.get(), discovery.rawValues()));
   }
 
   /** Fail-closed Admin check for visibility: any checker failure hides ADMIN entries. */
@@ -1570,7 +1578,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
         && (newValue == null
             || newValue.isBlank()
             || ConfigurationCatalogEntry.MASKED_VALUE.equals(newValue.trim()))) {
-      return enrich(ConfigurationCatalog.toEntry(definition, oldRaw));
+      return entryForLiveValue(definition, oldRaw);
     }
 
     // Validation is pure and runs before any file is touched (400 at the resource).
@@ -1604,7 +1612,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
             Instant.now(clock).toString(),
             definition.restartRequired(),
             backup != null ? backup.getFileName().toString() : null));
-    return enrich(ConfigurationCatalog.toEntry(definition, normalized));
+    return entryForLiveValue(definition, normalized);
   }
 
   @Override
@@ -1994,7 +2002,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
                 changed.restartRequired(),
                 backupFileName));
       }
-      return enrich(ConfigurationCatalog.toEntry(definition, restoredRequestedRaw));
+      return entryForLiveValue(definition, restoredRequestedRaw);
     } catch (WebApplicationException e) {
       throw e;
     } catch (IOException e) {
@@ -2356,7 +2364,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
             Instant.now(clock).toString(),
             definition.restartRequired(),
             backup != null ? backup.getFileName().toString() : null));
-    return enrich(ConfigurationCatalog.toEntry(definition, resetValue));
+    return entryForLiveValue(definition, resetValue);
   }
 
   /**
@@ -2412,7 +2420,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     String oldRaw = rawValueLocked(definition, xmlValues, discovery.rawValues());
     if (StringUtils.isBlank(oldRaw)) {
       // Nothing configured: idempotent no-op (no write, backup, or audit row to explain).
-      return enrich(ConfigurationCatalog.toEntry(definition, oldRaw));
+      return entryForLiveValue(definition, oldRaw);
     }
     // Cross-key pair guards run against the cleared (unset) value exactly as on a typed write.
     ConfigurationCatalog.validateCacheStoragePair(key, null, xmlValues);
@@ -2446,7 +2454,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
             Instant.now(clock).toString(),
             definition.restartRequired(),
             backup != null ? backup.getFileName().toString() : null));
-    return enrich(ConfigurationCatalog.toEntry(definition, null));
+    return entryForLiveValue(definition, null);
   }
 
   /**
@@ -3233,6 +3241,76 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       entry.setLastModifiedAt(StringUtils.trimToNull(lastChange.getTimestamp()));
       entry.setLastModifiedBy(StringUtils.trimToNull(lastChange.getActor()));
     }
+    return entry;
+  }
+
+  /**
+   * Parse the current on-disk {@code server.properties} for live-vs-disk drift detection (#9838).
+   * Returns a key-to-raw-value map built through the same {@link PSProperties} loader the write
+   * path re-reads its files with (portable {@link Path} resolution via the injected seam), or
+   * {@code null} when the file cannot be resolved, is absent, or fails to parse — drift
+   * detection is then skipped for the request (entries omit the drift fields) instead of
+   * reporting phantom drift. Never throws.
+   */
+  private Map<String, String> loadServerPropertiesOnDisk() {
+    Path path;
+    try {
+      path = serverPropertiesPath.get();
+    } catch (RuntimeException e) {
+      log.debug("Unable to resolve server.properties for drift detection: {}", e.getMessage());
+      return null;
+    }
+    if (path == null || !Files.isRegularFile(path)) {
+      return null;
+    }
+    try {
+      PSProperties onDisk = new PSProperties(path.toString());
+      Map<String, String> values = new HashMap<>();
+      for (String name : onDisk.stringPropertyNames()) {
+        values.put(name, onDisk.getProperty(name));
+      }
+      return values;
+    } catch (IOException | RuntimeException e) {
+      log.debug("Unable to parse server.properties for drift detection: {}", e.getMessage());
+      return null;
+    }
+  }
+
+  /**
+   * Stamp live-in-memory versus on-disk drift fields (#9838) on one entry. Applies only to
+   * writable {@code server.properties} definitions when the on-disk snapshot was read: the raw
+   * live and on-disk values are compared internally (the boolean cannot leak a secret) and the
+   * on-disk value is transported only in its masked form ({@link
+   * ConfigurationCatalog#maskValue(String, boolean)} — {@code ********} for configured secrets).
+   * Non-{@code server.properties} surfaces (config.xml, discovered read-only domains) and
+   * requests where the file could not be read leave both fields absent.
+   */
+  private static void stampDrift(
+      ConfigurationCatalogEntry entry,
+      ConfigurationCatalog.Definition definition,
+      String rawLive,
+      Map<String, String> onDiskValues) {
+    if (entry == null || onDiskValues == null || definition == null || definition.readOnly()) {
+      return;
+    }
+    if (!ConfigurationCatalog.SOURCE_SERVER_PROPERTIES.equals(definition.sourceFile())) {
+      return;
+    }
+    String rawOnDisk = onDiskValues.get(definition.key());
+    boolean secret = ConfigurationCatalog.isSecret(definition);
+    entry.setInMemoryDrift(!Objects.equals(rawLive, rawOnDisk));
+    entry.setOnDiskValue(ConfigurationCatalog.maskValue(rawOnDisk, secret));
+  }
+
+  /**
+   * Build the enriched response entry for one definition from its raw live value, including the
+   * live-vs-disk drift fields (#9838) so single-key reads and write responses carry the same
+   * comparison as the list endpoint.
+   */
+  private ConfigurationCatalogEntry entryForLiveValue(
+      ConfigurationCatalog.Definition definition, String rawLive) {
+    ConfigurationCatalogEntry entry = enrich(ConfigurationCatalog.toEntry(definition, rawLive));
+    stampDrift(entry, definition, rawLive, loadServerPropertiesOnDisk());
     return entry;
   }
 

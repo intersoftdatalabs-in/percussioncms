@@ -34,6 +34,7 @@ const FULL_STATE: ConfigurationCatalogUrlState = {
   accessFilter: "readonly",
   modifiedOnly: true,
   pendingRestartOnly: true,
+  driftedOnly: true,
   key: "bindPort",
 };
 

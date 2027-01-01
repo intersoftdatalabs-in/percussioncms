@@ -1018,6 +1018,19 @@ export const ADMIN_MSG = {
     "perc.ui.admin.configcatalog@Secret cleared. The key is now not configured.",
   CONFIG_CLEAR_SECRET_CONFIRM:
     "perc.ui.admin.configcatalog@Clear the stored secret for '{0}'? The key will be removed (not configured). The current file is backed up first, so this clear can be rolled back.",
+  // Live in-memory vs on-disk drift detection (#9838). TMX serialization for these keys follows
+  // the owning pass (cf. #9794/#9797 precedent).
+  CONFIG_DRIFTED_ONLY: "perc.ui.admin.configcatalog@Drifted from disk only",
+  CONFIG_DRIFT_BADGE: "perc.ui.admin.configcatalog@Drifted",
+  CONFIG_DRIFT_BADGE_HINT:
+    "perc.ui.admin.configcatalog@The running in-memory value differs from the value on disk",
+  CONFIG_FIELD_ON_DISK: "perc.ui.admin.configcatalog@On-disk value",
+  CONFIG_FIELD_DRIFT: "perc.ui.admin.configcatalog@In-memory vs disk",
+  CONFIG_DRIFT_DETECTED:
+    "perc.ui.admin.configcatalog@Drifted — the running value differs from the value on disk",
+  CONFIG_DRIFT_IN_SYNC:
+    "perc.ui.admin.configcatalog@In sync — the running value matches the value on disk",
+  CONFIG_DRIFT_EMPTY: "perc.ui.admin.configcatalog@(not set)",
   // Bulk reset-to-default with dry-run preview and explicit apply (#9655).
   CONFIG_BULK_RESET_SELECTED: "perc.ui.admin.configcatalog@Reset selected ({0})",
   CONFIG_BULK_SELECT_ALL: "perc.ui.admin.configcatalog@Select all modified writable entries",

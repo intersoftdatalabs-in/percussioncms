@@ -67,6 +67,7 @@ const FACETS: ConfigurationCatalogFacets = {
   pendingRestartCount: 0,
   readOnlyCount: 0,
   writableCount: 1,
+  inMemoryDriftCount: 0,
   canEdit: true,
 };
 

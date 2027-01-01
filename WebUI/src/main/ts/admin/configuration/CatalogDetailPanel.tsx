@@ -248,6 +248,43 @@ export function CatalogDetailPanel({
         <dd data-testid="config-detail-current" style={{ margin: 0 }}>
           {displayValue(selected, selected.currentValue)}
         </dd>
+        {/* Live in-memory vs on-disk comparison (#9838): rendered for server.properties
+            entries when the file was readable (inMemoryDrift defined). Both values go
+            through displayValue, so a secret entry only ever shows the mask. */}
+        {selected.inMemoryDrift !== undefined && (
+          <>
+            <dt>{message(ADMIN_MSG.CONFIG_FIELD_ON_DISK)}</dt>
+            <dd data-testid="config-detail-on-disk" style={{ margin: 0 }}>
+              {displayValue(selected, selected.onDiskValue)}
+            </dd>
+            <dt>{message(ADMIN_MSG.CONFIG_FIELD_DRIFT)}</dt>
+            <dd
+              data-testid="config-detail-drift"
+              style={{
+                margin: 0,
+                color: selected.inMemoryDrift ? "#b91c1c" : "#15803d",
+                fontWeight: selected.inMemoryDrift ? 600 : 400,
+              }}
+            >
+              {selected.inMemoryDrift
+                ? message(ADMIN_MSG.CONFIG_DRIFT_DETECTED)
+                : message(ADMIN_MSG.CONFIG_DRIFT_IN_SYNC)}
+              {selected.inMemoryDrift && (
+                <span
+                  data-testid="config-detail-drift-compare"
+                  style={{
+                    display: "block",
+                    color: "#334155",
+                    fontWeight: 400,
+                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                  }}
+                >
+                  {`${displayValue(selected, selected.currentValue)} → ${displayValue(selected, selected.onDiskValue)}`}
+                </span>
+              )}
+            </dd>
+          </>
+        )}
         <dt>{message(ADMIN_MSG.CONFIG_FIELD_DEFAULT)}</dt>
         <dd style={{ margin: 0 }}>{displayValue(selected, selected.defaultValue)}</dd>
         <dt>{message(ADMIN_MSG.CONFIG_FIELD_DATATYPE)}</dt>

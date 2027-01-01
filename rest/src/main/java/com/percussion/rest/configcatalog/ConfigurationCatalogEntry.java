@@ -63,6 +63,8 @@ public class ConfigurationCatalogEntry {
   private String restartRequiredSince;
   private Boolean readOnly;
   private String concurrencyToken;
+  private Boolean inMemoryDrift;
+  private String onDiskValue;
 
   public ConfigurationCatalogEntry() {}
 
@@ -381,5 +383,46 @@ public class ConfigurationCatalogEntry {
 
   public void setConcurrencyToken(String concurrencyToken) {
     this.concurrencyToken = concurrencyToken;
+  }
+
+  /**
+   * True when this {@code server.properties} entry's live in-memory value (the value the running
+   * server is using) differs from the value currently written in {@code server.properties} on
+   * disk (#9838) — a hand-edit of the file or a write by another cluster node that has not been
+   * loaded into this JVM yet. Absent/{@code null} for surfaces where drift detection does not
+   * apply ({@code config.xml} and discovered read-only domains) and when the file cannot be read
+   * (no false positives). The comparison never leaves the server: only this boolean and the
+   * masked {@link #getOnDiskValue() on-disk value} are exposed.
+   */
+  @Schema(
+      description =
+          "True when the live in-memory server.properties value differs from the value on disk"
+              + " (#9838); absent for non-server.properties surfaces or when the file is"
+              + " unreadable")
+  public Boolean getInMemoryDrift() {
+    return inMemoryDrift;
+  }
+
+  public void setInMemoryDrift(Boolean inMemoryDrift) {
+    this.inMemoryDrift = inMemoryDrift;
+  }
+
+  /**
+   * The value currently stored in {@code server.properties} on disk (#9838), masked exactly like
+   * {@link #getCurrentValue()} — secret entries always carry {@code ********} (never the raw
+   * secret), and {@code null} when the key is absent from the file or the file is unreadable.
+   * Present only for {@code server.properties} entries; use it with {@link #getCurrentValue()} to
+   * show the live-versus-disk comparison.
+   */
+  @Schema(
+      description =
+          "Current on-disk server.properties value (#9838), masked (********) for secrets; null"
+              + " when absent from disk or unreadable. Absent for non-server.properties surfaces")
+  public String getOnDiskValue() {
+    return onDiskValue;
+  }
+
+  public void setOnDiskValue(String onDiskValue) {
+    this.onDiskValue = onDiskValue;
   }
 }
