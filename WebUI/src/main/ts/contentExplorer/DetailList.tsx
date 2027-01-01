@@ -465,6 +465,16 @@ const DETAIL_ROW_FOCUS_CSS = `
 }
 `;
 
+/** Favorites star toggle in the detail-list row (#9824). */
+const favoriteButtonStyle: React.CSSProperties = {
+  border: "none",
+  background: "transparent",
+  cursor: "pointer",
+  fontSize: "1rem",
+  lineHeight: 1,
+  padding: "2px 4px",
+};
+
 /**
  * Per-operator hidden-column storage key for the detail-list column
  * visibility menu (#5881). Client-side only ({@code localStorage}) —
@@ -831,6 +841,7 @@ import {
 import { isPreviewableItem } from "./previewItem";
 import { explorerDetailRowIdKey } from "../api/contentExplorer/pathItemId";
 import { canRead, isFolder, sameExplorerItemId } from "./selection";
+import { isBookmarkableExplorerRow } from "./contentExplorerFavorites";
 import {
   detailColumnsMenuStyle,
   detailColumnsToggleButtonStyle,
@@ -1023,6 +1034,17 @@ export interface DetailListProps {
     targetPath: string,
     targetAccessLevel?: string | null,
   ) => void;
+  /**
+   * Favorites star column (#9824, parent #4530). The star cell renders only
+   * when {@code onToggleRowBookmark} is supplied, and only bookmarkable
+   * (non-folder, id-bearing) rows get the toggle — folders and id-less rows
+   * render an empty cell instead of a broken affordance.
+   */
+  isRowBookmarked?: (item: PSPathItem) => boolean;
+  /** True while that row's add/remove bookmark call is in flight. */
+  isRowBookmarkPending?: (item: PSPathItem) => boolean;
+  /** Toggle the row's favorite membership (host owns the bookmark hook). */
+  onToggleRowBookmark?: (item: PSPathItem) => void;
 }
 
 export function DetailList({
@@ -1048,6 +1070,9 @@ export function DetailList({
   onRowCountChange,
   onDropItems,
   onDropFiles,
+  isRowBookmarked,
+  isRowBookmarkPending,
+  onToggleRowBookmark,
 }: DetailListProps): React.ReactElement {
   const [page, setPage] = useState(0);
   const [data, setData] = useState<PSPagedResult | null>(null);
@@ -2019,6 +2044,16 @@ export function DetailList({
                 ariaLabel: message(EXPLORER_MSG.ICON_COLUMN_LABEL),
                 style: detailIconThCellStyle(compact),
               },
+              ...(onToggleRowBookmark
+                ? [
+                    {
+                      label: "",
+                      testId: "detail-col-header-favorite",
+                      ariaLabel: message(EXPLORER_MSG.FAVORITES_COLUMN),
+                      style: detailIconThCellStyle(compact),
+                    },
+                  ]
+                : []),
               ...columnsToRender.map((c) => {
               const active = sort?.column === c;
               const ariaSortValue: "none" | "ascending" | "descending" =
@@ -2404,6 +2439,69 @@ export function DetailList({
                   testId: `detail-cell-icon-${idKey}`,
                   style: detailIconTdCellStyle(compact),
                 },
+                /*
+                 * Favorites star cell (#9824, parent #4530). Only bookmarkable
+                 * (non-folder, id-bearing, readable) rows render the toggle;
+                 * folders, id-less rows, and unreadable rows (visible ===
+                 * false, aria-disabled) keep an empty cell (#9834). The
+                 * button stops click and keyboard activation from bubbling
+                 * into the row handlers so roving-tabindex selection/open
+                 * behavior is unchanged.
+                 */
+                ...(onToggleRowBookmark
+                  ? [
+                      {
+                        content: (() => {
+                          if (!visible || !isBookmarkableExplorerRow(item)) {
+                            return null;
+                          }
+                          const bookmarked = isRowBookmarked?.(item) === true;
+                          const pending = isRowBookmarkPending?.(item) === true;
+                          const label = message(
+                            bookmarked
+                              ? EXPLORER_MSG.FAVORITES_REMOVE
+                              : EXPLORER_MSG.FAVORITES_ADD,
+                          );
+                          return (
+                            <button
+                              type="button"
+                              data-testid={`detail-favorite-${idKey}`}
+                              data-bookmarked={bookmarked ? "true" : "false"}
+                              data-bookmark-pending={pending ? "true" : undefined}
+                              aria-pressed={bookmarked}
+                              aria-label={`${label}: ${itemName}`}
+                              title={
+                                pending
+                                  ? message(EXPLORER_MSG.FAVORITES_UPDATING)
+                                  : `${label}: ${itemName}`
+                              }
+                              aria-busy={pending ? true : undefined}
+                              disabled={pending}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!visible) {
+                                  return;
+                                }
+                                onToggleRowBookmark(item);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.stopPropagation();
+                                }
+                              }}
+                              style={favoriteButtonStyle}
+                            >
+                              <span aria-hidden="true">
+                                {bookmarked ? "★" : "☆"}
+                              </span>
+                            </button>
+                          );
+                        })(),
+                        testId: `detail-cell-favorite-${idKey}`,
+                        style: detailIconTdCellStyle(compact),
+                      },
+                    ]
+                  : []),
                 ...columnsToRender.map((c) => ({
                   content: (
                     <>

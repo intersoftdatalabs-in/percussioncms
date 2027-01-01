@@ -159,6 +159,32 @@ export function sameExplorerItemId(
   return left.length > 0 && left === right;
 }
 
+/**
+ * Equivalence key for bookmark membership (#9834): a bare numeric content
+ * id ({@code 551}) and its GUID form ({@code 16777215-101-551}) denote the
+ * same CMS item, so membership must compare on the parsed content id, not
+ * the raw string. Ids with no parseable content id fall back to their
+ * trimmed raw text. Empty when the id carries no usable value.
+ */
+export function contentIdEquivalenceKey(id: unknown): string {
+  const unwrapped = unwrapExplorerWireId(id);
+  if (unwrapped == null) {
+    return "";
+  }
+  const text = String(unwrapped).trim();
+  if (!text) {
+    return "";
+  }
+  const parsed = parseExplorerContentId(unwrapped);
+  return parsed != null ? `cms:${parsed}` : `raw:${text}`;
+}
+
+/** True when two id representations denote the same CMS content item (#9834). */
+export function sameContentId(a: unknown, b: unknown): boolean {
+  const left = contentIdEquivalenceKey(a);
+  return left.length > 0 && left === contentIdEquivalenceKey(b);
+}
+
 function collectTypePropertyMap(
   typeProperties: unknown,
 ): Record<string, unknown> | null {

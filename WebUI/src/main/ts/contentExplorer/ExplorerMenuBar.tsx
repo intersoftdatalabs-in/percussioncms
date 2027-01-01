@@ -54,6 +54,8 @@ export interface ExplorerMenuBarProps {
   showClipboard: boolean;
   /** Recent quick-access panel open (#6256). */
   showRecent?: boolean;
+  /** Favorites (bookmarked pages) panel open (#9824). */
+  showFavorites?: boolean;
   /** Content → Create Site panel open (#3002). */
   showSiteCreate?: boolean;
   /** Content → Site Copy panel open (#2767). */
@@ -153,6 +155,7 @@ function isToggleChecked(
     | "hasDependencyItem"
     | "showClipboard"
     | "showRecent"
+    | "showFavorites"
     | "showSiteCreate"
     | "showSiteCopy"
     | "showSiteRename"
@@ -177,6 +180,8 @@ function isToggleChecked(
       return props.showClipboard;
     case "view-recent":
       return props.showRecent === true;
+    case "view-favorites":
+      return props.showFavorites === true;
     case "content-create-site":
       return props.showSiteCreate === true;
     case "content-site-copy":
@@ -231,6 +236,7 @@ export function ExplorerMenuBar(props: ExplorerMenuBarProps): React.JSX.Element 
     hasDependencyItem = false,
     showClipboard,
     showRecent = false,
+    showFavorites = false,
     showSiteCreate = false,
     showSiteCopy = false,
     showSiteRename = false,

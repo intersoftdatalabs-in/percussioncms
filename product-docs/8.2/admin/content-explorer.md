@@ -2254,6 +2254,44 @@ operators and it never calls the server to load.
   activate it. The panel says the item is no longer available — it does not
   show an error.
 
+## Favorites (My Pages bookmarks)
+
+**View → Favorites** (or the **Favorites** button in the view tools) opens the
+**Favorites** panel. Content Explorer uses the same server-side bookmark set as
+**Home → My Bookmarks** — the current user's `Page.bookmarkedUsers` /
+`User.bookmarkedPages` via `GET /Rhythmyx/services/itemmanagement/item/mycontent`
+— so starring a page in Explorer and refreshing Home shows the same page, and
+unstarring in either place removes it from both.
+
+- **Star a page in the list.** Every bookmarkable row (a page or other
+  non-folder item with a content id) has a star toggle in the list's favorite
+  column: `☆` when the page is not a favorite, `★` when it is. Clicking the star
+  adds (`PUT …/itemmanagement/item/addtomypages/{id}`) or removes
+  (`DELETE …/itemmanagement/item/removefrommypages/{id}`) the bookmark without
+  selecting or opening the row. While the save is in flight the star is
+  disabled and announced as busy.
+- **Star the selected page from the item toolbar.** Selecting a bookmarkable
+  page puts a **Favorites** star toggle next to the server actions in the item
+  action toolbar; it reflects the same bookmark state and calls the same
+  add/remove endpoints.
+- **Pages only — folders are not bookmarkable.** Classic My Pages (and the
+  proven Home bookmark helper) only stores pages. Folder and site rows render
+  **no** star control (an empty cell rather than a broken affordance), and
+  folder-only selections show no toolbar star. This release does not add a
+  separate per-user folder-pin store; the panel says so in its empty state.
+- **Favorites panel rows** list exactly the user's bookmarked pages with the
+  full existing Explorer row actions: **Open** (opens the page in the content
+  editor and records it in recent items, like activating an Explorer row),
+  **Preview** (Finder-equivalent page preview), **Edit** (opens the page in the
+  content editor in edit mode), and **Remove from Favorites** (unstars through
+  the same `removefrommypages` call, removing the row immediately). Every row
+  control is a native button, so Tab reaches it and Enter (or Space) activates
+  it; grid row keyboard navigation is unchanged.
+- **Empty state.** When the user has no bookmarked pages the panel shows a
+  localized empty-state message with a hint that favorites list pages only.
+- **Errors.** A failed load or save stays in the panel/header as an error
+  alert; the star never flips to the wrong state on a failed save.
+
 ## Translations
 
 Open **View → Translations** after selecting a **page or asset** in the list (or use

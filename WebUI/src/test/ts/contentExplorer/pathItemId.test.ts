@@ -18,10 +18,12 @@
 import { describe, expect, it } from "vitest";
 import {
   bindExplorerPathItemId,
+  contentIdEquivalenceKey,
   explorerDetailRowIdKey,
   isExplorerGuidShapedId,
   normalizeListedPathItem,
   parseExplorerContentId,
+  sameContentId,
   unwrapExplorerWireId,
 } from "../../../main/ts/api/contentExplorer/pathItemId";
 import type { PSPathItem } from "../../../main/ts/api/contentExplorer/types";
@@ -54,6 +56,32 @@ describe("parseExplorerContentId", () => {
       parseExplorerContentId({ hostId: 1, type: 101, uuid: 708 }),
     ).toBe(708);
     expect(parseExplorerContentId({ id: 42 })).toBe(42);
+  });
+});
+
+describe("contentIdEquivalenceKey / sameContentId (#9834)", () => {
+  it("equates a bare numeric id with its GUID forms", () => {
+    expect(contentIdEquivalenceKey("551")).toBe("cms:551");
+    expect(contentIdEquivalenceKey(551)).toBe("cms:551");
+    expect(contentIdEquivalenceKey("16777215-101-551")).toBe("cms:551");
+    expect(contentIdEquivalenceKey(" 16777215-101-551 ")).toBe("cms:551");
+    expect(contentIdEquivalenceKey({ hostId: 16777215, type: 101, uuid: 551 })).toBe(
+      "cms:551",
+    );
+    expect(sameContentId("551", "16777215-101-551")).toBe(true);
+    expect(sameContentId(551, "16777215-101-551")).toBe(true);
+    expect(sameContentId("551", "16777215-101-552")).toBe(false);
+  });
+
+  it("falls back to trimmed raw text and rejects blanks", () => {
+    expect(contentIdEquivalenceKey("ci-home")).toBe("raw:ci-home");
+    expect(sameContentId("ci-home", "ci-home")).toBe(true);
+    expect(sameContentId("ci-home", "other")).toBe(false);
+    expect(contentIdEquivalenceKey("")).toBe("");
+    expect(contentIdEquivalenceKey(null)).toBe("");
+    expect(contentIdEquivalenceKey(undefined)).toBe("");
+    expect(sameContentId("", "")).toBe(false);
+    expect(sameContentId(null, "551")).toBe(false);
   });
 });
 

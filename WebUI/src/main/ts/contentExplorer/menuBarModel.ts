@@ -58,6 +58,7 @@ export type ExplorerMenuCommandId =
   | "view-dependencies"
   | "view-clipboard"
   | "view-recent"
+  | "view-favorites"
   | "help-explorer"
   | "help-about";
 
@@ -316,6 +317,13 @@ export function buildExplorerMenuBarGroups(): ReadonlyArray<ExplorerMenuBarGroup
           labelKey: EXPLORER_MSG.RECENT_TITLE,
           ariaLabelKey: EXPLORER_MSG.TOGGLE_RECENT_ARIA,
           testId: "explorer-toggle-recent",
+          toggle: true,
+        },
+        {
+          id: "view-favorites",
+          labelKey: EXPLORER_MSG.FAVORITES_TITLE,
+          ariaLabelKey: EXPLORER_MSG.TOGGLE_FAVORITES_ARIA,
+          testId: "explorer-toggle-favorites",
           toggle: true,
         },
       ],
