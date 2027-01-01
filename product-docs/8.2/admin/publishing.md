@@ -220,6 +220,19 @@ default of `true` is not an implicit write). HTTP **400**, **403**, and **409** 
 the form with an error and do not show a saved notice. Canonical distribution, protocol,
 default document, description, base URL, rename, copy, and delete are separate actions.
 
+### Toggle canonical tag rendering (Developer → Sites)
+
+Canonical tag rendering is controlled by the site-level boolean flag loaded from
+`GET /services/sites/{nameOrId}` (the wire field is `canonical`, the REST name for the
+legacy `isCanonical` property) and saved with `PUT /services/sites/{nameOrId}`. On
+**Developer → Sites**, open a site, click **Edit** on the **General** tab, toggle
+**Canonical**, and **Save**. The saved state appears in the site catalog **Flags**
+column as **Canonical** (plus **Page-based** when the site is page-based) and survives a
+reload. **Cancel** restores the previously loaded value without writing. Omitting
+`canonical` on update preserves the stored flag, so unrelated partial site saves never
+reset it; a create request that omits the flag uses the wire default `true`. Canonical
+distribution and canonical URL replace remain separate settings.
+
 ### Set the open site page-based flag (Publishing shell)
 
 From **Publish** (`spa.jsp?entry=publish`), open a site card. The workspace shows

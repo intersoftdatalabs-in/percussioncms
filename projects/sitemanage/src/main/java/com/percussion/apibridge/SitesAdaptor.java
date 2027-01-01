@@ -1349,7 +1349,10 @@ public class SitesAdaptor implements ISiteAdaptor {
    * apply on update only when the client actually sent them ({@code *Specified} markers, #9407);
    * on create an omitted property keeps the DTO default ({@code https} / {@code index.html}),
    * matching the pre-#9407 create semantics. An explicit blank {@code defaultFileExtention}
-   * clears it. Markup is stored as text and is not executed here.
+   * clears it. The canonical rendering flag applies on update only when the client sent
+   * {@code canonical} ({@code canonicalSpecified}, #9851); on create an omitted property keeps
+   * the DTO default ({@code true}), matching the other boolean site flags. Markup is stored as
+   * text and is not executed here.
    */
   static void applyWritableFields(IPSSite target, Site request, boolean create) {
     if (request.getDescription() != null) {
@@ -1365,6 +1368,9 @@ public class SitesAdaptor implements ISiteAdaptor {
     applyProtocolAndDocumentFields(target, request, create);
     if (request.getFolderRoot() != null) {
       target.setFolderRoot(normalizeFolderRoot(request.getFolderRoot()));
+    }
+    if (request.isCanonicalSpecified() || create) {
+      target.setCanonical(request.isCanonical());
     }
     if (request.isCanonicalDistSpecified()) {
       target.setCanonicalDist(normalizeCanonicalDist(request.getCanonicalDist()));

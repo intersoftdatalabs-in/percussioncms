@@ -237,6 +237,84 @@ class SitesAdaptorCreateUpdateDeleteTest {
   }
 
   @Test
+  void create_isCanonical_persistsExplicitFalseAndDefaultsTrue() {
+    when(siteManager.findSite("NightlySite")).thenReturn(null);
+    PSSite created = new PSSite();
+    when(siteManager.createSite()).thenReturn(created);
+
+    Site explicit = body("NightlySite", null, null);
+    explicit.setCanonical(false);
+    Site out = adaptor.createSiteFromRequest(explicit);
+
+    assertFalse(created.isCanonical());
+    assertFalse(out.isCanonical());
+    assertTrue(explicit.isCanonicalSpecified());
+    verify(siteManager).saveSite(created);
+
+    PSSite defaulted = new PSSite();
+    when(siteManager.findSite("DefaultSite")).thenReturn(null);
+    when(siteManager.createSite()).thenReturn(defaulted);
+
+    Site omitted = body("DefaultSite", null, null);
+    Site defaultedOut = adaptor.createSiteFromRequest(omitted);
+
+    assertTrue(defaulted.isCanonical());
+    assertTrue(defaultedOut.isCanonical());
+    assertFalse(omitted.isCanonicalSpecified());
+  }
+
+  @Test
+  void update_isCanonical_persistsBoolean() throws PSNotFoundException {
+    PSSite existing = new PSSite();
+    existing.setName("NightlySite");
+    existing.setGUID(new PSGuid(PSTypeEnum.SITE, 42));
+    existing.setCanonical(true);
+    when(siteManager.findSite("NightlySite")).thenReturn(existing);
+    when(siteManager.loadSiteModifiable(existing.getGUID())).thenReturn(existing);
+
+    Site disable = body("NightlySite", null, null);
+    disable.setCanonical(false);
+    Site out = adaptor.updateSite("NightlySite", disable);
+
+    assertFalse(existing.isCanonical());
+    assertFalse(out.isCanonical());
+    assertTrue(disable.isCanonicalSpecified());
+    verify(siteManager).saveSite(existing);
+
+    Site enable = body("NightlySite", null, null);
+    enable.setCanonical(true);
+    Site reEnabled = adaptor.updateSite("NightlySite", enable);
+
+    assertTrue(existing.isCanonical());
+    assertTrue(reEnabled.isCanonical());
+  }
+
+  @Test
+  void update_omittedIsCanonical_leavesStoredValue() throws PSNotFoundException {
+    PSSite existing = new PSSite();
+    existing.setName("NightlySite");
+    existing.setGUID(new PSGuid(PSTypeEnum.SITE, 42));
+    existing.setCanonical(true);
+    when(siteManager.findSite("NightlySite")).thenReturn(existing);
+    when(siteManager.loadSiteModifiable(existing.getGUID())).thenReturn(existing);
+
+    Site req = body("NightlySite", "new desc", null);
+    Site out = adaptor.updateSite("NightlySite", req);
+
+    assertTrue(existing.isCanonical());
+    assertTrue(out.isCanonical());
+    assertFalse(req.isCanonicalSpecified());
+
+    existing.setCanonical(false);
+    Site req2 = body("NightlySite", "another desc", null);
+    Site out2 = adaptor.updateSite("NightlySite", req2);
+
+    assertFalse(existing.isCanonical());
+    assertFalse(out2.isCanonical());
+    assertFalse(req2.isCanonicalSpecified());
+  }
+
+  @Test
   void update_omittedCanonicalReplace_leavesStoredValue() throws PSNotFoundException {
     PSSite existing = new PSSite();
     existing.setName("NightlySite");

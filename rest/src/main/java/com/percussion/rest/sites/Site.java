@@ -17,6 +17,7 @@
 
 package com.percussion.rest.sites;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -56,6 +57,14 @@ public class Site {
   private String baseUrl;
   private String defaultFileExtention;
   private boolean isCanonical = true;
+
+  /**
+   * True only when {@link #setCanonical(boolean)} ran. The field initializer is {@code true},
+   * so an omitted JSON property must not be treated as an explicit write (partial site PUT
+   * would otherwise reset the stored flag, #9851).
+   */
+  private transient boolean canonicalSpecified;
+
   private boolean overrideSystemJQuery = false;
 
   /**
@@ -230,8 +239,18 @@ public class Site {
     return isCanonical;
   }
 
+  /** Wire property is {@code canonical}; {@code isCanonical} is accepted as an alias (#9851). */
+  @JsonAlias("isCanonical")
   public void setCanonical(boolean canonical) {
     isCanonical = canonical;
+    this.canonicalSpecified = true;
+  }
+
+  /** Whether the client included {@code canonical} (setter), not the Java default. */
+  @JsonIgnore
+  @XmlTransient
+  public boolean isCanonicalSpecified() {
+    return canonicalSpecified;
   }
 
   public boolean isOverrideSystemJQuery() {
