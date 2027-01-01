@@ -212,6 +212,37 @@ import org.w3c.dom.NodeList;
  * arguments, {@code [ini]} properties, and Java-plugin values mask through the same heuristics as
  * every other domain.
  *
+ * <p>The remaining deployed configuration files (#9780, Slice of #9029) extend the same discovery
+ * after auditing each file's deployed layout and runtime consumer: {@code rxconfig/Server/fop.config}
+ * (Apache FOP PDF rendering settings read by the toolkit FOP assembler; category {@code
+ * Publishing}: version, base URL, source/target resolution, default page settings, and per-renderer
+ * settings/filter lists/fonts); {@code rxconfig/Categories/default.xml} (category tree URL read by
+ * the page category configuration DAO via {@code PSPageCategoryService}) and {@code
+ * web_resources/categories/tree.xml} (the legacy category tree the category unmarshaller
+ * transforms once into {@code rx_resources/category/category.xml}; shipped empty with only the
+ * root label and node count surfaced, bounded node detail); {@code
+ * rxconfig/Server/ContentEditors/ContentEditorSystemDef.xml} (loaded by the object store content
+ * editor system definition; cache timeout, system fieldset name/count/fields, system-locator
+ * backend alias/datasource fields, table references, command-handler stylesheet lists,
+ * application-flow handlers, section-link requests, command-handler exits, init params, and
+ * display-mapper summary — backend credential password/userId children mask through the shared
+ * heuristics); the active {@code rxconfig/Installer/InstallPackages.xml} startup package list plus
+ * the deployed {@code InstallPackages.upgrade.xml} template when present (the source {@code
+ * system/config/PackageInstaller/InstallPackages.{dev,new,upgrade}.xml} files are installer-time
+ * seeds copied to the active list, not live runtime configuration, and are not surfaced); {@code
+ * rxconfig/Server/sys_DatabaseFunctionDefs.xml} (loaded by the database function manager: per
+ * standard function its driver list and per-driver SQL body/param names, {@code *} driver keyed
+ * {@code any}); and the live Velocity files actually read at runtime — {@code
+ * rxconfig/Server/velocity.properties} (Velocity assembler), {@code
+ * rxconfig/Server/velocity-precompile.properties} (precompile autocorrect rules), and {@code
+ * webapps/Rhythmyx/WEB-INF/config/velocity/tools.xml} (JEXL/Velocity tools configuration). The
+ * staged {@code rxconfig/velocity/<version>/config/} templates copied there by the installer and
+ * version switcher are not separately live configuration, and the legacy {@code system/config/macros.xml}
+ * is not loaded by the runtime (the macros loader reads {@code rxconfig/Server/sys_macros.xml},
+ * already covered by #9559, and {@code rxconfig/Server/rx_macros.xml}), so neither is surfaced.
+ * Every entry is read-only Admin, restart-required, parsed XXE-safely, and masked through the
+ * existing secret heuristics; absent optional files contribute nothing.
+ *
  * <p>Missing files yield an empty discovery (the static Server/JVM catalog is unaffected), so
  * unit/embedded contexts without a deployed logging/datasource layout simply show no read-only
  * domain entries. All path resolution uses {@link Path} joins (Windows/Linux/macOS safe).
@@ -312,6 +343,16 @@ final class ReadOnlyConfigDomains {
   static final String SOURCE_CLIENTPROXY_PROPERTIES = "clientproxy.properties";
   static final String SOURCE_SECURE_KEY = ".key";
   static final String SOURCE_SECURE_LEGACY_KEY = ".legacy-key";
+  static final String SOURCE_FOP_CONFIG = "fop.config";
+  static final String SOURCE_CATEGORIES_DEFAULT_XML = "default.xml";
+  static final String SOURCE_CATEGORIES_TREE_XML = "tree.xml";
+  static final String SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML = "ContentEditorSystemDef.xml";
+  static final String SOURCE_INSTALL_PACKAGES_XML = "InstallPackages.xml";
+  static final String SOURCE_INSTALL_PACKAGES_UPGRADE_XML = "InstallPackages.upgrade.xml";
+  static final String SOURCE_SYS_DATABASE_FUNCTION_DEFS_XML = "sys_DatabaseFunctionDefs.xml";
+  static final String SOURCE_VELOCITY_PROPERTIES = "velocity.properties";
+  static final String SOURCE_VELOCITY_PRECOMPILE_PROPERTIES = "velocity-precompile.properties";
+  static final String SOURCE_VELOCITY_TOOLS_XML = "tools.xml";
 
   /** Per-handler {@code requestHandlers/*.xml} files shipped under {@code system/config} (#9399). */
   static final List<String> REQUEST_HANDLER_FILES =
@@ -2087,7 +2128,9 @@ final class ReadOnlyConfigDomains {
    * files #9399, plus the DTS service-webapp and CMS {@code secure}-webapp properties #9480, plus
    * the Jetty webapp defaults/descriptors, Tomcat 11 web.xml, IIS connector properties, and
    * sys_macros.xml definitions #9559, plus the CMS Jetty module descriptors, clientproxy, and
-   * secure key files #9761). Missing files contribute no entries.
+   * secure key files #9761, plus the remaining deployed FOP, Categories, content editor system
+   * definition, installer package, database function, and Velocity files #9780). Missing files
+   * contribute no entries.
    */
   static Discovery discoverAll() {
     Accumulator acc = new Accumulator();
@@ -2102,6 +2145,7 @@ final class ReadOnlyConfigDomains {
     discoverJettyWebapp(jettyWebappConfigFiles(), acc);
     discoverDtsWebContainer(dtsWebContainerConfigFiles(), acc);
     discoverSysMacros(firstExistingFile(systemConfigCandidates(SOURCE_SYS_MACROS_XML)), acc);
+    discoverRemainingDeployed(remainingDeployedConfigFiles(), acc);
     return acc.toDiscovery();
   }
 
@@ -8648,6 +8692,1034 @@ final class ReadOnlyConfigDomains {
           SOURCE_SYS_MACROS_XML,
           collapseWhitespace(webappChildText(definition, "Description")));
       index++;
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Remaining deployed config files: FOP, Categories, content editors, installer packages,
+  // database functions, and Velocity (#9780)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Resolved remaining deployed configuration files (#9780; any component may be {@code
+   * null}/absent). Tests supply fixture paths through {@link #of}.
+   */
+  record RemainingDeployedConfigFiles(
+      Path fopConfig,
+      Path categoriesDefaultXml,
+      Path categoriesTreeXml,
+      Path contentEditorSystemDefXml,
+      Path installPackagesXml,
+      Path installPackagesUpgradeXml,
+      Path sysDatabaseFunctionDefsXml,
+      Path velocityProperties,
+      Path velocityPrecompileProperties,
+      Path velocityToolsXml) {
+
+    static RemainingDeployedConfigFiles of(
+        Path fopConfig,
+        Path categoriesDefaultXml,
+        Path categoriesTreeXml,
+        Path contentEditorSystemDefXml,
+        Path installPackagesXml,
+        Path installPackagesUpgradeXml,
+        Path sysDatabaseFunctionDefsXml,
+        Path velocityProperties,
+        Path velocityPrecompileProperties,
+        Path velocityToolsXml) {
+      return new RemainingDeployedConfigFiles(
+          fopConfig,
+          categoriesDefaultXml,
+          categoriesTreeXml,
+          contentEditorSystemDefXml,
+          installPackagesXml,
+          installPackagesUpgradeXml,
+          sysDatabaseFunctionDefsXml,
+          velocityProperties,
+          velocityPrecompileProperties,
+          velocityToolsXml);
+    }
+
+    static RemainingDeployedConfigFiles none() {
+      return of(null, null, null, null, null, null, null, null, null, null);
+    }
+
+    /** Resolve the deployed layouts under one CMS install root (portable Path joins). */
+    static RemainingDeployedConfigFiles under(Path installRoot) {
+      Path rxConfig = installRoot.resolve("rxconfig");
+      Path serverConfig = rxConfig.resolve("Server");
+      return of(
+          serverConfig.resolve(SOURCE_FOP_CONFIG),
+          rxConfig.resolve("Categories").resolve(SOURCE_CATEGORIES_DEFAULT_XML),
+          installRoot
+              .resolve("web_resources")
+              .resolve("categories")
+              .resolve(SOURCE_CATEGORIES_TREE_XML),
+          serverConfig
+              .resolve("ContentEditors")
+              .resolve(SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML),
+          rxConfig.resolve("Installer").resolve(SOURCE_INSTALL_PACKAGES_XML),
+          rxConfig.resolve("Installer").resolve(SOURCE_INSTALL_PACKAGES_UPGRADE_XML),
+          serverConfig.resolve(SOURCE_SYS_DATABASE_FUNCTION_DEFS_XML),
+          serverConfig.resolve(SOURCE_VELOCITY_PROPERTIES),
+          serverConfig.resolve(SOURCE_VELOCITY_PRECOMPILE_PROPERTIES),
+          installRoot
+              .resolve("jetty")
+              .resolve("base")
+              .resolve("webapps")
+              .resolve("Rhythmyx")
+              .resolve("WEB-INF")
+              .resolve("config")
+              .resolve("velocity")
+              .resolve(SOURCE_VELOCITY_TOOLS_XML));
+    }
+  }
+
+  /**
+   * Parse the given remaining deployed configuration files (#9780; any may be {@code
+   * null}/absent). Absent or unreadable files contribute no entries; malformed or entity-bearing
+   * XML contributes none for that file.
+   */
+  static Discovery discoverRemainingDeployed(RemainingDeployedConfigFiles files) {
+    Accumulator acc = new Accumulator();
+    discoverRemainingDeployed(files, acc);
+    return acc.toDiscovery();
+  }
+
+  private static void discoverRemainingDeployed(
+      RemainingDeployedConfigFiles files, Accumulator acc) {
+    if (files == null) {
+      return;
+    }
+    if (isRegular(files.fopConfig())) {
+      parseFopConfig(files.fopConfig(), acc);
+    }
+    if (isRegular(files.categoriesDefaultXml())) {
+      parseCategoriesDefault(files.categoriesDefaultXml(), acc);
+    }
+    if (isRegular(files.categoriesTreeXml())) {
+      parseCategoriesTree(files.categoriesTreeXml(), acc);
+    }
+    if (isRegular(files.contentEditorSystemDefXml())) {
+      parseContentEditorSystemDef(files.contentEditorSystemDefXml(), acc);
+    }
+    if (isRegular(files.installPackagesXml())) {
+      parseInstallPackages(
+          files.installPackagesXml(),
+          "installPackages",
+          SOURCE_INSTALL_PACKAGES_XML,
+          acc);
+    }
+    if (isRegular(files.installPackagesUpgradeXml())) {
+      parseInstallPackages(
+          files.installPackagesUpgradeXml(),
+          "installPackagesUpgrade",
+          SOURCE_INSTALL_PACKAGES_UPGRADE_XML,
+          acc);
+    }
+    if (isRegular(files.sysDatabaseFunctionDefsXml())) {
+      parseSysDatabaseFunctionDefs(files.sysDatabaseFunctionDefsXml(), acc);
+    }
+    if (isRegular(files.velocityProperties())) {
+      addSystemPropertiesFile(
+          files.velocityProperties(),
+          SOURCE_VELOCITY_PROPERTIES,
+          CATEGORY_SERVER,
+          "velocity",
+          "Velocity",
+          null,
+          acc);
+    }
+    if (isRegular(files.velocityPrecompileProperties())) {
+      addSystemPropertiesFile(
+          files.velocityPrecompileProperties(),
+          SOURCE_VELOCITY_PRECOMPILE_PROPERTIES,
+          CATEGORY_SERVER,
+          "velocityPrecompile",
+          "Velocity precompile",
+          null,
+          acc);
+    }
+    if (isRegular(files.velocityToolsXml())) {
+      parseVelocityTools(files.velocityToolsXml(), acc);
+    }
+  }
+
+  /**
+   * Production remaining-deployed resolution (#9780): the deployed layouts under the CMS install
+   * roots plus source-tree fallbacks where a checkout layout exists.
+   */
+  static RemainingDeployedConfigFiles remainingDeployedConfigFiles() {
+    List<Path> velocityToolsCandidates = new ArrayList<>();
+    for (Path base : jettyBaseCandidates()) {
+      velocityToolsCandidates.add(
+          base.resolve("webapps")
+              .resolve("Rhythmyx")
+              .resolve("WEB-INF")
+              .resolve("config")
+              .resolve("velocity")
+              .resolve(SOURCE_VELOCITY_TOOLS_XML));
+    }
+    velocityToolsCandidates.addAll(
+        rootPathCandidates(
+            List.of(
+                List.of(
+                    "jetty",
+                    "base",
+                    "webapps",
+                    "Rhythmyx",
+                    "WEB-INF",
+                    "config",
+                    "velocity",
+                    SOURCE_VELOCITY_TOOLS_XML),
+                List.of(
+                    "WebUI",
+                    "src",
+                    "main",
+                    "webapp",
+                    "WEB-INF",
+                    "config",
+                    "velocity",
+                    SOURCE_VELOCITY_TOOLS_XML))));
+    return new RemainingDeployedConfigFiles(
+        firstExistingFile(
+            rootPathCandidates(
+                List.of(
+                    List.of("rxconfig", "Server", SOURCE_FOP_CONFIG),
+                    List.of(
+                        "modules",
+                        "perc-toolkit",
+                        "src",
+                        "main",
+                        "resources",
+                        "InstallDir",
+                        "rxconfig",
+                        "Server",
+                        SOURCE_FOP_CONFIG)))),
+        firstExistingFile(
+            rootPathCandidates(
+                List.of(
+                    List.of("rxconfig", "Categories", SOURCE_CATEGORIES_DEFAULT_XML),
+                    List.of("system", "config", "Categories", SOURCE_CATEGORIES_DEFAULT_XML)))),
+        firstExistingFile(
+            rootPathCandidates(
+                List.of(
+                    List.of("web_resources", "categories", SOURCE_CATEGORIES_TREE_XML),
+                    List.of("rxconfig", "Categories", SOURCE_CATEGORIES_TREE_XML),
+                    List.of("system", "config", "Categories", SOURCE_CATEGORIES_TREE_XML)))),
+        firstExistingFile(
+            systemConfigSubdirCandidates(
+                List.of("ContentEditors"), SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML)),
+        firstExistingFile(
+            rootPathCandidates(
+                List.of(List.of("rxconfig", "Installer", SOURCE_INSTALL_PACKAGES_XML)))),
+        firstExistingFile(
+            rootPathCandidates(
+                List.of(
+                    List.of(
+                        "rxconfig", "Installer", SOURCE_INSTALL_PACKAGES_UPGRADE_XML)))),
+        firstExistingFile(systemConfigCandidates(SOURCE_SYS_DATABASE_FUNCTION_DEFS_XML)),
+        firstExistingFile(systemConfigCandidates(SOURCE_VELOCITY_PROPERTIES)),
+        firstExistingFile(systemConfigCandidates(SOURCE_VELOCITY_PRECOMPILE_PROPERTIES)),
+        firstExistingFile(velocityToolsCandidates));
+  }
+
+  /** Candidates for a list of relative layouts under each install root (portable Path joins). */
+  private static List<Path> rootPathCandidates(List<List<String>> layouts) {
+    List<Path> candidates = new ArrayList<>();
+    for (Path root : installRoots()) {
+      for (List<String> segments : layouts) {
+        Path candidate = root;
+        for (String segment : segments) {
+          candidate = candidate.resolve(segment);
+        }
+        candidates.add(candidate);
+      }
+    }
+    return candidates;
+  }
+
+  /** Trimmed read-only Admin value from a #9780 XML domain (blank values emit no entry). */
+  private static void addLegacySetting(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String category,
+      String sourceFile,
+      String rawValue) {
+    String value = StringUtils.trimToNull(rawValue);
+    if (value == null) {
+      return;
+    }
+    addOperationalXmlValue(acc, key, displayName, category, sourceFile, value);
+  }
+
+  /** Comma-joined {@code list} read-only Admin entry from a #9780 XML domain. */
+  private static void addLegacyListSetting(
+      Accumulator acc,
+      String key,
+      String displayName,
+      String category,
+      String sourceFile,
+      List<String> items) {
+    List<String> cleaned = new ArrayList<>();
+    for (String item : items) {
+      String value = StringUtils.trimToNull(item);
+      if (value != null) {
+        cleaned.add(value);
+      }
+    }
+    if (cleaned.isEmpty()) {
+      return;
+    }
+    String joined = String.join(",", cleaned);
+    acc.add(
+        readOnlyDef(
+            key,
+            displayName,
+            "Read-only list discovered from "
+                + sourceFile
+                + " (edit "
+                + sourceFile
+                + " and restart to change).",
+            category,
+            sourceFile,
+            "list",
+            looksSecretKey(key) || valueLooksCredentialBearing(joined),
+            true,
+            ConfigurationCatalog.VISIBILITY_ADMIN),
+        joined);
+  }
+
+  /** Descendant elements with the given local tag in document order. */
+  private static List<Element> descendantsNamed(Element parent, String tag) {
+    List<Element> out = new ArrayList<>();
+    collectDescendantsNamed(parent, tag, out);
+    return out;
+  }
+
+  /**
+   * Parse {@code rxconfig/Server/fop.config} (#9780, category {@code Publishing}): the FOP
+   * version, base URL, source/target resolution, default page settings, and per-renderer settings
+   * (MIME identity token, filter list, active configured fonts, and simple child settings such as
+   * {@code format}/{@code link}/{@code strokeText}/{@code pageSize}). Commented examples never
+   * surface as enabled. Malformed or entity-bearing files contribute no entries.
+   */
+  private static void parseFopConfig(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_FOP_CONFIG);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null || !"fop".equals(localTag(root))) {
+      return;
+    }
+    addLegacySetting(
+        acc,
+        "fop.version",
+        "FOP configuration version",
+        CATEGORY_PUBLISHING,
+        SOURCE_FOP_CONFIG,
+        root.getAttribute("version"));
+    addLegacySetting(
+        acc,
+        "fop.base",
+        "FOP base URL for relative references",
+        CATEGORY_PUBLISHING,
+        SOURCE_FOP_CONFIG,
+        webappChildText(root, "base"));
+    addLegacySetting(
+        acc,
+        "fop.sourceResolution",
+        "FOP source resolution (dpi)",
+        CATEGORY_PUBLISHING,
+        SOURCE_FOP_CONFIG,
+        webappChildText(root, "source-resolution"));
+    addLegacySetting(
+        acc,
+        "fop.targetResolution",
+        "FOP target resolution (dpi)",
+        CATEGORY_PUBLISHING,
+        SOURCE_FOP_CONFIG,
+        webappChildText(root, "target-resolution"));
+    addFopDefaultPageSettings(root, acc);
+    addFopRenderers(root, acc);
+  }
+
+  private static void addFopDefaultPageSettings(Element root, Accumulator acc) {
+    for (Element settings : childElementsNamed(root, "default-page-settings")) {
+      for (String attribute : sortedAttributeNames(settings)) {
+        addLegacySetting(
+            acc,
+            "fop.defaultPageSettings." + camelToken(attribute, attribute),
+            "FOP default page " + attribute,
+            CATEGORY_PUBLISHING,
+            SOURCE_FOP_CONFIG,
+            settings.getAttribute(attribute));
+      }
+    }
+  }
+
+  private static void addFopRenderers(Element root, Accumulator acc) {
+    Set<String> usedRenderers = new LinkedHashSet<>();
+    int rendererIndex = 0;
+    for (Element renderers : childElementsNamed(root, "renderers")) {
+      for (Element renderer : childElementsNamed(renderers, "renderer")) {
+        String mime = StringUtils.trimToNull(renderer.getAttribute("mime"));
+        String identity =
+            uniqueIdentity(
+                keyToken(mime, "renderer-" + rendererIndex), rendererIndex, usedRenderers);
+        String label = "FOP renderer " + (mime != null ? mime : identity);
+        String base = "fop.renderer." + identity;
+        addFopRendererChildren(renderer, base, label, acc);
+        rendererIndex++;
+      }
+    }
+  }
+
+  private static void addFopRendererChildren(
+      Element renderer, String base, String label, Accumulator acc) {
+    int fontIndex = 0;
+    for (Element child : childElements(renderer)) {
+      String tag = localTag(child);
+      if ("filterList".equals(tag)) {
+        List<String> filters = new ArrayList<>();
+        for (Element value : childElementsNamed(child, "value")) {
+          filters.add(value.getTextContent());
+        }
+        addLegacyListSetting(
+            acc,
+            base + ".filterList",
+            label + " filter list",
+            CATEGORY_PUBLISHING,
+            SOURCE_FOP_CONFIG,
+            filters);
+      } else if ("fonts".equals(tag)) {
+        fontIndex = addFopFonts(child, base, label, fontIndex, acc);
+      } else {
+        addFopRendererLeaf(child, tag, base, label, acc);
+      }
+    }
+  }
+
+  private static int addFopFonts(
+      Element fonts, String base, String label, int startIndex, Accumulator acc) {
+    int fontIndex = startIndex;
+    for (Element font : childElementsNamed(fonts, "font")) {
+      if (fontIndex >= MAX_FOP_FONTS) {
+        break;
+      }
+      String fontBase = base + ".font." + fontIndex;
+      for (String attribute : sortedAttributeNames(font)) {
+        addLegacySetting(
+            acc,
+            fontBase + "." + camelToken(attribute, attribute),
+            label + " font " + fontIndex + " " + attribute,
+            CATEGORY_PUBLISHING,
+            SOURCE_FOP_CONFIG,
+            font.getAttribute(attribute));
+      }
+      List<String> triplets = new ArrayList<>();
+      for (Element triplet : childElementsNamed(font, "font-triplet")) {
+        triplets.add(
+            StringUtils.defaultString(triplet.getAttribute("name"))
+                + ":"
+                + StringUtils.defaultString(triplet.getAttribute("style"))
+                + ":"
+                + StringUtils.defaultString(triplet.getAttribute("weight")));
+      }
+      addLegacyListSetting(
+          acc,
+          fontBase + ".triplets",
+          label + " font " + fontIndex + " triplets",
+          CATEGORY_PUBLISHING,
+          SOURCE_FOP_CONFIG,
+          triplets);
+      fontIndex++;
+    }
+    return fontIndex;
+  }
+
+  private static void addFopRendererLeaf(
+      Element child, String tag, String base, String label, Accumulator acc) {
+    String tagToken = camelToken(tag, tag);
+    List<String> attributes = sortedAttributeNames(child);
+    if (attributes.isEmpty()) {
+      addLegacySetting(
+          acc,
+          base + "." + tagToken,
+          label + " " + tag,
+          CATEGORY_PUBLISHING,
+          SOURCE_FOP_CONFIG,
+          child.getTextContent());
+      return;
+    }
+    for (String attribute : attributes) {
+      addLegacySetting(
+          acc,
+          base + "." + tagToken + "." + camelToken(attribute, attribute),
+          label + " " + tag + " " + attribute,
+          CATEGORY_PUBLISHING,
+          SOURCE_FOP_CONFIG,
+          child.getAttribute(attribute));
+    }
+  }
+
+  /** Upper bound for active FOP font definitions surfaced per renderer. */
+  private static final int MAX_FOP_FONTS = 50;
+
+  /**
+   * Parse {@code rxconfig/Categories/default.xml} (#9780): the category tree configuration URL
+   * ({@code CategoryConfig/tree/@url}) read by the page category configuration DAO. Malformed or
+   * entity-bearing files contribute no entries.
+   */
+  private static void parseCategoriesDefault(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_CATEGORIES_DEFAULT_XML);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null || !"CategoryConfig".equals(localTag(root))) {
+      return;
+    }
+    for (Element tree : childElementsNamed(root, "tree")) {
+      addLegacySetting(
+          acc,
+          "categories.default.treeUrl",
+          "Category tree configuration URL",
+          CATEGORY_SERVER,
+          SOURCE_CATEGORIES_DEFAULT_XML,
+          tree.getAttribute("url"));
+    }
+  }
+
+  /** Upper bound for per-node detail entries surfaced from a legacy category tree. */
+  private static final int MAX_CATEGORY_TREE_NODES = 100;
+
+  /**
+   * Parse the legacy {@code web_resources/categories/tree.xml} (#9780): the root label, total node
+   * count, and bounded per-node id/label/selectable detail in document order. The shipped file is
+   * an empty tree, so only the label and a zero node count surface. Malformed or entity-bearing
+   * files contribute no entries.
+   */
+  private static void parseCategoriesTree(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_CATEGORIES_TREE_XML);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null || !"Tree".equals(localTag(root))) {
+      return;
+    }
+    addLegacySetting(
+        acc,
+        "categories.tree.label",
+        "Category tree root label",
+        CATEGORY_SERVER,
+        SOURCE_CATEGORIES_TREE_XML,
+        root.getAttribute("label"));
+    List<Element> nodes = descendantsNamed(root, "Node");
+    addLegacySetting(
+        acc,
+        "categories.tree.nodeCount",
+        "Category tree node count",
+        CATEGORY_SERVER,
+        SOURCE_CATEGORIES_TREE_XML,
+        String.valueOf(nodes.size()));
+    int limit = Math.min(nodes.size(), MAX_CATEGORY_TREE_NODES);
+    for (int i = 0; i < limit; i++) {
+      Element node = nodes.get(i);
+      String base = "categories.tree.node." + i;
+      addLegacySetting(
+          acc,
+          base + ".id",
+          "Category tree node " + i + " id",
+          CATEGORY_SERVER,
+          SOURCE_CATEGORIES_TREE_XML,
+          node.getAttribute("id"));
+      addLegacySetting(
+          acc,
+          base + ".label",
+          "Category tree node " + i + " label",
+          CATEGORY_SERVER,
+          SOURCE_CATEGORIES_TREE_XML,
+          node.getAttribute("label"));
+      addLegacySetting(
+          acc,
+          base + ".selectable",
+          "Category tree node " + i + " selectable",
+          CATEGORY_SERVER,
+          SOURCE_CATEGORIES_TREE_XML,
+          node.getAttribute("selectable"));
+    }
+  }
+
+  /**
+   * Parse {@code rxconfig/Server/ContentEditors/ContentEditorSystemDef.xml} (#9780, category
+   * {@code Server}): bounded semantic discovery of the cache timeout, system fieldset, system
+   * locator backend credentials/table references, command-handler stylesheet lists, application
+   * flow handlers, section-link requests, command-handler exits, init params, and display-mapper
+   * summary. Backend credential child values such as {@code password}/{@code userId} mask through
+   * the shared secret heuristics. Malformed or entity-bearing files contribute no entries.
+   */
+  private static void parseContentEditorSystemDef(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null || !"ContentEditorSystemDef".equals(localTag(root))) {
+      return;
+    }
+    addLegacySetting(
+        acc,
+        "contentEditorSystemDef.cacheTimeout",
+        "Content editor system definition cache timeout",
+        CATEGORY_SERVER,
+        SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+        root.getAttribute("cacheTimeout"));
+    addContentEditorFieldSet(root, acc);
+    addContentEditorSystemLocator(root, acc);
+    addContentEditorCommandHandlers(root, acc);
+    addContentEditorSectionLinks(root, acc);
+    addContentEditorExits(root, acc);
+    addContentEditorInitParams(root, acc);
+    addContentEditorDisplayMapper(root, acc);
+  }
+
+  private static void addContentEditorFieldSet(Element root, Accumulator acc) {
+    List<Element> fieldSets = childElementsNamed(root, "PSXFieldSet");
+    if (fieldSets.isEmpty()) {
+      return;
+    }
+    Element fieldSet = fieldSets.get(0);
+    addLegacySetting(
+        acc,
+        "contentEditorSystemDef.fieldSet.name",
+        "Content editor system fieldset name",
+        CATEGORY_SERVER,
+        SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+        fieldSet.getAttribute("name"));
+    List<String> fields = new ArrayList<>();
+    for (Element field : childElementsNamed(fieldSet, "PSXField")) {
+      fields.add(field.getAttribute("name"));
+    }
+    addLegacySetting(
+        acc,
+        "contentEditorSystemDef.fieldSet.fieldCount",
+        "Content editor system fieldset field count",
+        CATEGORY_SERVER,
+        SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+        String.valueOf(fields.size()));
+    addLegacyListSetting(
+        acc,
+        "contentEditorSystemDef.fieldSet.fields",
+        "Content editor system fieldset fields",
+        CATEGORY_SERVER,
+        SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+        fields);
+  }
+
+  private static void addContentEditorSystemLocator(Element root, Accumulator acc) {
+    Set<String> usedBackends = new LinkedHashSet<>();
+    int index = 0;
+    for (Element backend : descendantsNamed(root, "PSXBackEndCredential")) {
+      String id = StringUtils.trimToNull(backend.getAttribute("id"));
+      String identity =
+          uniqueIdentity(keyToken(id, "backend-" + index), index, usedBackends);
+      String label = "Content editor backend " + (id != null ? id : identity);
+      for (Element child : childElements(backend)) {
+        String tag = localTag(child);
+        addLegacySetting(
+            acc,
+            "contentEditorSystemDef.systemLocator.backend."
+                + identity
+                + "."
+                + camelToken(tag, tag),
+            label + " " + tag,
+            CATEGORY_SERVER,
+            SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+            child.getTextContent());
+      }
+      index++;
+    }
+    Set<String> usedTables = new LinkedHashSet<>();
+    index = 0;
+    for (Element tableRef : descendantsNamed(root, "PSXTableRef")) {
+      String alias = StringUtils.trimToNull(tableRef.getAttribute("alias"));
+      String identity =
+          uniqueIdentity(keyToken(alias, "table-" + index), index, usedTables);
+      addLegacySetting(
+          acc,
+          "contentEditorSystemDef.systemLocator.tableRef." + identity + ".name",
+          "Content editor table reference "
+              + (alias != null ? alias : identity)
+              + " name",
+          CATEGORY_SERVER,
+          SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+          tableRef.getAttribute("name"));
+      index++;
+    }
+  }
+
+  private static void addContentEditorCommandHandlers(Element root, Accumulator acc) {
+    Set<String> usedHandlers = new LinkedHashSet<>();
+    int index = 0;
+    for (Element block : childElementsNamed(root, "PSXCommandHandlerStylesheets")) {
+      for (Element handler : childElementsNamed(block, "CommandHandler")) {
+        String name = StringUtils.trimToNull(handler.getAttribute("name"));
+        String identity =
+            uniqueIdentity(keyToken(name, "handler-" + index), index, usedHandlers);
+        List<String> hrefs = new ArrayList<>();
+        for (Element href : descendantsNamed(handler, "Href")) {
+          hrefs.add(href.getTextContent());
+        }
+        addLegacyListSetting(
+            acc,
+            "contentEditorSystemDef.commandHandler." + identity + ".stylesheets",
+            "Content editor command handler "
+                + (name != null ? name : identity)
+                + " stylesheets",
+            CATEGORY_SERVER,
+            SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+            hrefs);
+        index++;
+      }
+    }
+    for (Element flow : childElementsNamed(root, "PSXApplicationFlow")) {
+      List<String> handlers = new ArrayList<>();
+      for (Element handler : childElementsNamed(flow, "CommandHandler")) {
+        handlers.add(handler.getAttribute("name"));
+      }
+      addLegacyListSetting(
+          acc,
+          "contentEditorSystemDef.applicationFlow.handlers",
+          "Content editor application flow handlers",
+          CATEGORY_SERVER,
+          SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+          handlers);
+    }
+  }
+
+  private static void addContentEditorSectionLinks(Element root, Accumulator acc) {
+    for (Element section : childElementsNamed(root, "SectionLinkList")) {
+      Set<String> usedLinks = new LinkedHashSet<>();
+      int index = 0;
+      for (Element request : childElementsNamed(section, "PSXUrlRequest")) {
+        String name = StringUtils.trimToNull(request.getAttribute("name"));
+        String identity =
+            uniqueIdentity(keyToken(name, "link-" + index), index, usedLinks);
+        String label = "Content editor section link " + (name != null ? name : identity);
+        List<Element> calls = descendantsNamed(request, "PSXExtensionCall");
+        if (!calls.isEmpty()) {
+          addLegacySetting(
+              acc,
+              "contentEditorSystemDef.sectionLink." + identity + ".extension",
+              label + " extension",
+              CATEGORY_SERVER,
+              SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+              webappChildText(calls.get(0), "name"));
+        }
+        List<String> texts = descendantTextList(request, "text");
+        if (!texts.isEmpty()) {
+          addLegacySetting(
+              acc,
+              "contentEditorSystemDef.sectionLink." + identity + ".target",
+              label + " target",
+              CATEGORY_SERVER,
+              SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+              texts.get(0));
+        }
+        index++;
+      }
+    }
+  }
+
+  private static void addContentEditorExits(Element root, Accumulator acc) {
+    Set<String> usedCommands = new LinkedHashSet<>();
+    int index = 0;
+    for (Element exits : childElementsNamed(root, "CommandHandlerExits")) {
+      String command = StringUtils.trimToNull(exits.getAttribute("commandName"));
+      String identity =
+          uniqueIdentity(keyToken(command, "command-" + index), index, usedCommands);
+      String label = "Content editor command exits " + (command != null ? command : identity);
+      for (Element part : childElements(exits)) {
+        String tag = localTag(part);
+        String suffix;
+        if ("InputDataExits".equals(tag)) {
+          suffix = "input";
+        } else if ("ResultDataExits".equals(tag)) {
+          suffix = "result";
+        } else {
+          continue;
+        }
+        addLegacyListSetting(
+            acc,
+            "contentEditorSystemDef.exits." + identity + "." + suffix,
+            label + " " + suffix + " extensions",
+            CATEGORY_SERVER,
+            SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+            extensionCallNames(part));
+      }
+      index++;
+    }
+  }
+
+  private static List<String> extensionCallNames(Element parent) {
+    List<String> names = new ArrayList<>();
+    for (Element call : descendantsNamed(parent, "PSXExtensionCall")) {
+      String name = webappChildText(call, "name");
+      if (name != null) {
+        names.add(name);
+      }
+    }
+    return names;
+  }
+
+  private static void addContentEditorInitParams(Element root, Accumulator acc) {
+    Set<String> usedCommands = new LinkedHashSet<>();
+    int index = 0;
+    for (Element params : childElementsNamed(root, "InitParams")) {
+      String command = directChildText(params, "CommandName");
+      String identity =
+          uniqueIdentity(keyToken(command, "params-" + index), index, usedCommands);
+      String label =
+          "Content editor init param (" + (command != null ? command : identity) + ")";
+      for (Element param : childElementsNamed(params, "PSXParam")) {
+        String name = StringUtils.trimToNull(param.getAttribute("name"));
+        if (name == null) {
+          continue;
+        }
+        List<String> values = descendantTextList(param, "text");
+        addLegacySetting(
+            acc,
+            "contentEditorSystemDef.initParams."
+                + identity
+                + "."
+                + keyToken(name, name),
+            label + " " + name,
+            CATEGORY_SERVER,
+            SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+            values.isEmpty() ? null : values.get(0));
+      }
+      index++;
+    }
+  }
+
+  private static void addContentEditorDisplayMapper(Element root, Accumulator acc) {
+    for (Element uiDefinition : childElementsNamed(root, "PSXUIDefinition")) {
+      for (Element mapper : childElementsNamed(uiDefinition, "PSXDisplayMapper")) {
+        addLegacySetting(
+            acc,
+            "contentEditorSystemDef.displayMapper.fieldSetRef",
+            "Content editor display mapper fieldset reference",
+            CATEGORY_SERVER,
+            SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+            mapper.getAttribute("fieldSetRef"));
+        List<Element> mappings = childElementsNamed(mapper, "PSXDisplayMapping");
+        addLegacySetting(
+            acc,
+            "contentEditorSystemDef.displayMapper.mappingCount",
+            "Content editor display mapping count",
+            CATEGORY_SERVER,
+            SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+            String.valueOf(mappings.size()));
+        List<String> fields = new ArrayList<>();
+        for (Element mapping : mappings) {
+          fields.add(directChildText(mapping, "FieldRef"));
+        }
+        addLegacyListSetting(
+            acc,
+            "contentEditorSystemDef.displayMapper.fields",
+            "Content editor display mapping fields",
+            CATEGORY_SERVER,
+            SOURCE_CONTENT_EDITOR_SYSTEM_DEF_XML,
+            fields);
+      }
+    }
+  }
+
+  /**
+   * Parse one installer package list ({@code InstallPackages.xml} or the deployed {@code
+   * InstallPackages.upgrade.xml} template, #9780): one {@code status} entry per {@code
+   * PackageFileEntry} keyed by the package-name token (duplicates disambiguated by index), plus a
+   * summary {@code entryCount}. Statuses drive the startup package installer (PENDING installs,
+   * UNINSTALL/REVERT handled at startup). Malformed or entity-bearing files contribute no entries.
+   */
+  private static void parseInstallPackages(
+      Path path, String keyPrefix, String sourceFile, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, sourceFile);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null || !"PackageFileList".equals(localTag(root))) {
+      return;
+    }
+    List<Element> entries = childElementsNamed(root, "PackageFileEntry");
+    addLegacySetting(
+        acc,
+        keyPrefix + ".entryCount",
+        "Package installer entry count",
+        CATEGORY_SERVER,
+        sourceFile,
+        String.valueOf(entries.size()));
+    Set<String> usedPackages = new LinkedHashSet<>();
+    int index = 0;
+    for (Element entry : entries) {
+      String packageName = StringUtils.trimToNull(directChildText(entry, "packageName"));
+      String identity =
+          uniqueIdentity(keyToken(packageName, "entry-" + index), index, usedPackages);
+      addLegacySetting(
+          acc,
+          keyPrefix + ".entry." + identity + ".status",
+          "Package installer entry "
+              + index
+              + " ("
+              + (packageName != null ? packageName : identity)
+              + ") status",
+          CATEGORY_SERVER,
+          sourceFile,
+          directChildText(entry, "status"));
+      index++;
+    }
+  }
+
+  /**
+   * Parse {@code rxconfig/Server/sys_DatabaseFunctionDefs.xml} (#9780, category {@code
+   * Datasources}): per standard database function its driver list and, per driver, the SQL body
+   * template and parameter names. The wildcard {@code *} driver is keyed {@code any}. Malformed
+   * or entity-bearing files contribute no entries.
+   */
+  private static void parseSysDatabaseFunctionDefs(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_SYS_DATABASE_FUNCTION_DEFS_XML);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null || !"PSXDatabaseFunctionsColl".equals(localTag(root))) {
+      return;
+    }
+    Set<String> usedFunctions = new LinkedHashSet<>();
+    int functionIndex = 0;
+    for (Element function : childElementsNamed(root, "PSXDatabaseFunction")) {
+      String functionName = StringUtils.trimToNull(function.getAttribute("standardFunctionName"));
+      String functionToken =
+          uniqueIdentity(
+              keyToken(functionName, "function-" + functionIndex),
+              functionIndex,
+              usedFunctions);
+      String functionLabel = functionName != null ? functionName : functionToken;
+      List<Element> defs = childElementsNamed(function, "PSXDatabaseFunctionDef");
+      List<String> drivers = new ArrayList<>();
+      for (Element def : defs) {
+        drivers.add(def.getAttribute("driver"));
+      }
+      addLegacyListSetting(
+          acc,
+          "sysDatabaseFunction." + functionToken + ".drivers",
+          "Database function " + functionLabel + " drivers",
+          CATEGORY_DATASOURCES,
+          SOURCE_SYS_DATABASE_FUNCTION_DEFS_XML,
+          drivers);
+      Set<String> usedDrivers = new LinkedHashSet<>();
+      int defIndex = 0;
+      for (Element def : defs) {
+        String driver = StringUtils.trimToNull(def.getAttribute("driver"));
+        String driverToken =
+            "*".equals(driver)
+                ? "any"
+                : keyToken(driver, "driver-" + defIndex);
+        String identity =
+            uniqueIdentity(driverToken, defIndex, usedDrivers);
+        String label =
+            "Database function "
+                + functionLabel
+                + " ("
+                + (driver != null ? driver : identity)
+                + ")";
+        String base = "sysDatabaseFunction." + functionToken + "." + identity;
+        addLegacySetting(
+            acc,
+            base + ".body",
+            label + " SQL body",
+            CATEGORY_DATASOURCES,
+            SOURCE_SYS_DATABASE_FUNCTION_DEFS_XML,
+            directChildText(def, "Body"));
+        List<String> params = new ArrayList<>();
+        for (Element param : childElementsNamed(def, "Param")) {
+          params.add(param.getAttribute("name"));
+        }
+        addLegacyListSetting(
+            acc,
+            base + ".params",
+            label + " parameters",
+            CATEGORY_DATASOURCES,
+            SOURCE_SYS_DATABASE_FUNCTION_DEFS_XML,
+            params);
+        defIndex++;
+      }
+      functionIndex++;
+    }
+  }
+
+  /**
+   * Parse the deployed {@code WEB-INF/config/velocity/tools.xml} (#9780, category {@code
+   * Server}): the {@code <data>} configuration values and each toolbox scope's tools keyed by
+   * tool {@code key} with the tool class value. Malformed or entity-bearing files contribute no
+   * entries.
+   */
+  private static void parseVelocityTools(Path path, Accumulator acc) {
+    Document doc = parseXmlQuietly(path, SOURCE_VELOCITY_TOOLS_XML);
+    if (doc == null) {
+      return;
+    }
+    Element root = doc.getDocumentElement();
+    if (root == null || !"tools".equals(localTag(root))) {
+      return;
+    }
+    Set<String> usedData = new LinkedHashSet<>();
+    int dataIndex = 0;
+    for (Element data : childElementsNamed(root, "data")) {
+      String key = StringUtils.trimToNull(data.getAttribute("key"));
+      String identity =
+          uniqueIdentity(keyToken(key, "data-" + dataIndex), dataIndex, usedData);
+      addLegacySetting(
+          acc,
+          "velocityTools.data." + identity,
+          "Velocity tools data " + (key != null ? key : identity),
+          CATEGORY_SERVER,
+          SOURCE_VELOCITY_TOOLS_XML,
+          data.getAttribute("value"));
+      dataIndex++;
+    }
+    Set<String> usedScopes = new LinkedHashSet<>();
+    int toolboxIndex = 0;
+    for (Element toolbox : childElementsNamed(root, "toolbox")) {
+      String scope = StringUtils.trimToNull(toolbox.getAttribute("scope"));
+      String scopeToken =
+          uniqueIdentity(
+              keyToken(scope, "toolbox-" + toolboxIndex), toolboxIndex, usedScopes);
+      Set<String> usedTools = new LinkedHashSet<>();
+      int toolIndex = 0;
+      for (Element tool : childElementsNamed(toolbox, "tool")) {
+        String toolKey = StringUtils.trimToNull(tool.getAttribute("key"));
+        String identity =
+            uniqueIdentity(keyToken(toolKey, "tool-" + toolIndex), toolIndex, usedTools);
+        addLegacySetting(
+            acc,
+            "velocityTools." + scopeToken + "." + identity + ".class",
+            "Velocity tool "
+                + (scope != null ? scope : scopeToken)
+                + "."
+                + (toolKey != null ? toolKey : identity)
+                + " class",
+            CATEGORY_SERVER,
+            SOURCE_VELOCITY_TOOLS_XML,
+            tool.getAttribute("class"));
+        toolIndex++;
+      }
+      toolboxIndex++;
     }
   }
 

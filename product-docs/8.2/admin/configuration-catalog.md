@@ -1,7 +1,7 @@
 ---
 id: admin-configuration-catalog
 title: Configuration Catalog
-description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, one-click reset to the shipped default (#9481), bulk reset with multi-select and dry-run preview (#9655), durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399), plus the read-only DTS service-webapp properties (perc-context.properties per service, perc-form-processor.properties, perc-email.properties, perc-membership-services.properties, cacheManage.properties, perc-metadata-services.properties, perc-polls-services.properties) and CMS secure-webapp conf/perc properties (perc-email.properties, perc-encryption.properties, perc-secured-sections.properties), with ENC(...)/password/secret values always masked (#9480), plus the read-only CMS Jetty module descriptors (modules/*.mod for perc, perc-config, perc-ds, perc-logging, perc-mq, jvm, contrast), clientproxy.properties, the config.xml PSXJavaPluginConfig section, and the rxconfig/secure key files (.key/.legacy-key, always masked) (#9761)
+description: Search, inspect, safely edit, export, and redacted-import (dry-run diff then apply) Server and JVM configuration (server.properties and config.xml) in one catalog with masked secrets, validation, audit, backup history with key-level diffs and targeted rollback, one-click reset to the shipped default (#9481), bulk reset with multi-select and dry-run preview (#9655), durable change audit history, plus read-only logging (log4j2.xml, per-service DTS *-log4j2.xml, log4j2-tomcat.xml and rxlogger.properties), datasource (perc-datasources and CMS Jetty perc-ds), TLS/HTTP (installation.properties, perc-ssl.xml, DTS perc-catalina and Tomcat 11 catalina.properties/server.xml/context.xml), JVM/shutdown (start.d ini), outbound security/publishing (allowedUrls, blockedUrls, proxy-config, delivery-servers), audit logging (audit-log.properties and perc-auditlog.conf), object store (objectstore.properties), auth types (authtypes.properties), and remaining config.xml section domains, repository (rxrepository.properties), startup processes (startupProcessManager.properties), BrowserUISettings (#9314), and the remaining operational system/config files (tika-config.xml, featureset.xml, stylesheetCleanupFilter.xml, sys_createTranslations.properties, contentconnector.xml) (#9357), plus the read-only CMS Jetty runtime files (Artemis broker.xml and perc-mq.xml, jetty-rewrite.xml, login.conf, perc-logging.ini) (#9398), plus the read-only DTS realm / Tomcat users files (dts-realm.properties, dts-realm.xml, tomcat-users.xml, credentials always masked) and the remaining system/config routing and operational files (addThumbnailURL.properties, RequestHandlers.xml, requestHandlers/*.xml, mimemap.properties, sys_PackageConfiguration.xml, sys_DependencyMap.xml, sys_library_loader.xml, csmaps.xml, rw_processes.xml, sys_processes.xml) (#9399), plus the read-only DTS service-webapp properties (perc-context.properties per service, perc-form-processor.properties, perc-email.properties, perc-membership-services.properties, cacheManage.properties, perc-metadata-services.properties, perc-polls-services.properties) and CMS secure-webapp conf/perc properties (perc-email.properties, perc-encryption.properties, perc-secured-sections.properties), with ENC(...)/password/secret values always masked (#9480), plus the read-only CMS Jetty module descriptors (modules/*.mod for perc, perc-config, perc-ds, perc-logging, perc-mq, jvm, contrast), clientproxy.properties, the config.xml PSXJavaPluginConfig section, and the rxconfig/secure key files (.key/.legacy-key, always masked) (#9761), plus the read-only remaining deployed config files (fop.config, Categories default/tree XML, ContentEditorSystemDef.xml, InstallPackages.xml and InstallPackages.upgrade.xml, sys_DatabaseFunctionDefs.xml, velocity.properties, velocity-precompile.properties, and Velocity tools.xml) (#9780)
 version: "8.2"
 order: 55
 tags: [admin, configuration, operations]
@@ -81,7 +81,15 @@ Security files** (#9761): the CMS Jetty module descriptors
 `jetty/defaults/modules/{perc,perc-config,perc-ds,perc-logging,perc-mq,jvm,contrast}.mod`
 (base `jetty/base/modules/` overrides win), `rxconfig/Server/clientproxy.properties`,
 the `PSXJavaPluginConfig` section of `config.xml`, and the `rxconfig/secure/.key` /
-`.legacy-key` encryption key files (always masked).
+`.legacy-key` encryption key files (always masked); and the **read-only remaining
+deployed config files** (#9780): `rxconfig/Server/fop.config`, the Categories
+`rxconfig/Categories/default.xml` and legacy `web_resources/categories/tree.xml`,
+`rxconfig/Server/ContentEditors/ContentEditorSystemDef.xml`, the active
+`rxconfig/Installer/InstallPackages.xml` (plus the deployed
+`InstallPackages.upgrade.xml` template), `rxconfig/Server/sys_DatabaseFunctionDefs.xml`,
+and the live Velocity files (`rxconfig/Server/velocity.properties`,
+`rxconfig/Server/velocity-precompile.properties`, and the deployed
+`WEB-INF/config/velocity/tools.xml`).
 Each entry carries typed metadata: key, display name, description, category
 (for example Server, Threading, Logging, Security, Datasources, HTTP/TLS, JVM,
 Shutdown, Outbound, Publishing, Audit, ObjectStore, Auth, Tomcat, Diagnostics, Messaging), source
@@ -1163,6 +1171,71 @@ credential-bearing `[exec]` argument, or the key material itself) is masked and 
 returned raw by the API, UI, or redacted export. To change any of these values, edit the
 originating file and restart the CMS; the catalog never writes them.
 
+## Remaining deployed config files (#9780)
+
+The catalog also discovers the remaining deployed configuration files below. Every entry is
+**read-only**, **Admin-only**, and restart-required (Designer-only callers never receive them;
+direct key lookups return 404 like an unknown key), writes and rollbacks return HTTP 405,
+redacted export stays masked, and absent optional files are omitted with no error:
+
+- **Apache FOP rendering config (`fop.config`, category `Publishing`)** — the deployed
+  `rxconfig/Server/fop.config` read by the toolkit FOP PDF assembler. Surfaced as
+  `fop.version`, `fop.base`, `fop.sourceResolution`, `fop.targetResolution`,
+  `fop.defaultPageSettings.height`/`width`, and per-renderer settings under
+  `fop.renderer.<mime>.*` (identity token from the renderer MIME type, for example
+  `fop.renderer.application-pdf.filterList`; active filter lists, configured fonts with their
+  `embedUrl`/`metricsUrl`/`triplets`, and simple settings such as `format.type` or
+  `link.value`). Commented examples in the shipped file are not reported as enabled.
+- **Categories configuration (`default.xml` and `tree.xml`, category `Server`)** — the
+  `rxconfig/Categories/default.xml` tree URL read by the page category configuration service
+  (`categories.default.treeUrl`, shipped value `../rx_resources/category/category.xml`) and
+  the legacy `web_resources/categories/tree.xml` (root label `categories.tree.label`, total
+  node count `categories.tree.nodeCount`, and bounded node id/label/selectable detail
+  `categories.tree.node.<n>.*` — the shipped tree is empty and only the label and zero node
+  count surface).
+- **Content editor system definition (`ContentEditorSystemDef.xml`, category `Server`)** —
+  the deployed `rxconfig/Server/ContentEditors/ContentEditorSystemDef.xml` loaded by the
+  object store content editor system definition. Bounded semantic discovery covers the cache
+  timeout (`contentEditorSystemDef.cacheTimeout`), the system fieldset name/count/fields, each
+  system-locator backend's child values (alias, datasource, and any configured
+  password/userId — credentials mask as `********`), table references, command-handler
+  stylesheet lists, application-flow handlers, section-link extension/target pairs,
+  command-handler exits, init params, and the display-mapper summary. The large legacy display
+  mapper/field blocks are summarized rather than flattened row-by-row.
+- **Installer package lists (`InstallPackages.xml` / `InstallPackages.upgrade.xml`, category
+  `Server`)** — the active `rxconfig/Installer/InstallPackages.xml` startup package list read
+  by the startup package installer (`installPackages.entryCount` plus one
+  `installPackages.entry.<package>.status` entry per package, e.g. `PENDING`, `UNINSTALL`,
+  `REVERT`; duplicate package names are disambiguated rather than colliding). The deployed
+  `rxconfig/Installer/InstallPackages.upgrade.xml` upgrade template is discovered under
+  `installPackagesUpgrade.*` when present. The source
+  `system/config/PackageInstaller/InstallPackages.{dev,new,upgrade}.xml` files are
+  installer-time seeds copied to the active list and are not live runtime configuration, so
+  they are not surfaced.
+- **Database function definitions (`sys_DatabaseFunctionDefs.xml`, category `Datasources`)** —
+  the deployed `rxconfig/Server/sys_DatabaseFunctionDefs.xml` read by the database function
+  manager. Each standard function surfaces its driver list
+  (`sysDatabaseFunction.<FUNCTION>.drivers`) and each driver its SQL body template and
+  parameter names (`sysDatabaseFunction.<FUNCTION>.<driver>.body` / `.params`). The wildcard
+  `*` driver is keyed `any` (for example `sysDatabaseFunction.LEFT.any.body`).
+- **Live Velocity configuration (`velocity.properties`, `velocity-precompile.properties`,
+  `tools.xml`, category `Server`)** — the files actually loaded at runtime:
+  `rxconfig/Server/velocity.properties` (`velocity.<key>` entries such as
+  `velocity.parser.space_gobbling` and `velocity.directive.foreach.max_loops`),
+  `rxconfig/Server/velocity-precompile.properties` (`velocityPrecompile.<key>` autocorrect
+  rules), and the deployed `WEB-INF/config/velocity/tools.xml` (`velocityTools.data.<key>`
+  and `velocityTools.<scope>.<tool>.class` entries). The staged
+  `rxconfig/velocity/<version>/config/` copies for the version switcher are source templates
+  copied into those live locations, not separately live configuration, and the legacy
+  `system/config/macros.xml` is not loaded by the runtime (the macros loader reads
+  `rxconfig/Server/sys_macros.xml`, already covered by #9559, and
+  `rxconfig/Server/rx_macros.xml`); neither is surfaced.
+
+Any credential-bearing value in these domains (for example a backend credential password or
+userId in the content editor system definition) is masked and never returned raw by the API,
+UI, or redacted export. To change any of these values, edit the originating file and restart
+the CMS; the catalog never writes them.
+
 ## Authentication, mail, and security-header keys (#9119)
 
 The catalog now also maps the remaining high-value authentication and HTTP
@@ -1360,7 +1433,7 @@ hand-editing the files: writes are validated, backed up, and audited.
 
 REST (secrets masked in every response):
 
-- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml>|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml|perc.mod|perc-config.mod|perc-ds.mod|perc-logging.mod|perc-mq.mod|jvm.mod|contrast.mod|clientproxy.properties|.key|.legacy-key>`
+- `GET /services/configcatalog?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml>|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml|perc.mod|perc-config.mod|perc-ds.mod|perc-logging.mod|perc-mq.mod|jvm.mod|contrast.mod|clientproxy.properties|.key|.legacy-key|fop.config|default.xml|tree.xml|ContentEditorSystemDef.xml|InstallPackages.xml|InstallPackages.upgrade.xml|sys_DatabaseFunctionDefs.xml|velocity.properties|velocity-precompile.properties|tools.xml>`
   — Admin or Designer role required. Designer-only callers receive only
   `DEVELOPER`-visibility entries; Admins receive both visibilities. Discovered
   read-only domain entries (#9122, categories `Logging`/`Datasources`), the
@@ -1427,7 +1500,7 @@ REST (secrets masked in every response):
   timestamp — metadata only, masked value fields `null`; no configuration file or value is
   changed). The response carries `clearedKeys`, `clearedEntries`, `clearedCount`, and
   `remainingCount`.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml|perc.mod|perc-config.mod|perc-ds.mod|perc-logging.mod|perc-mq.mod|jvm.mod|contrast.mod|clientproxy.properties|.key|.legacy-key>`&modifiedOnly=<true|false>&pendingRestart=<true|false>&readOnly=<true|false>&visibility=<ADMIN|DEVELOPER>&format=<json|csv|properties>`
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml|perc.mod|perc-config.mod|perc-ds.mod|perc-logging.mod|perc-mq.mod|jvm.mod|contrast.mod|clientproxy.properties|.key|.legacy-key|fop.config|default.xml|tree.xml|ContentEditorSystemDef.xml|InstallPackages.xml|InstallPackages.upgrade.xml|sys_DatabaseFunctionDefs.xml|velocity.properties|velocity-precompile.properties|tools.xml>`&modifiedOnly=<true|false>&pendingRestart=<true|false>&readOnly=<true|false>&visibility=<ADMIN|DEVELOPER>&format=<json|csv|properties>`
   — **redacted download** of the filtered catalog for auditing/environment diffing (#9068;
   browse-filter parity and CSV/`.properties` formats #9558). `format=json` (the default) returns
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`;
@@ -1448,7 +1521,7 @@ REST (secrets masked in every response):
   **Admin only**. Invalid values return 400 with nothing written; unknown
   keys return 404; **read-only keys (`log4j2.xml`/`perc-datasources`, #9122;
   `perc-ds.*`/`installation.properties`/`perc-ssl.xml`/`start.d` ini keys,
-  #9236; outbound files, #9237; `audit-log.properties`/`perc-auditlog.conf`/`rxlogger.properties`/`objectstore.properties`/`authtypes.properties` and read-only `config.xml` section keys, #9270; DTS `perc-catalina.properties`/`perc-security.properties`/`*-log4j2.xml`/`catalina.properties`/`context.xml`/`server.xml`/`log4j2-tomcat.xml` keys, #9271; `rxrepository.properties`/`startupProcessManager.properties` and `BrowserUISettings` keys, #9314; `jettyModule.*` module-descriptor keys, `clientProxy.*` keys, `secure.*` key-file keys, and `psxJavaPluginConfig.*` keys, #9761) return 405** with nothing written. For secret keys, `""` or `"********"`
+  #9236; outbound files, #9237; `audit-log.properties`/`perc-auditlog.conf`/`rxlogger.properties`/`objectstore.properties`/`authtypes.properties` and read-only `config.xml` section keys, #9270; DTS `perc-catalina.properties`/`perc-security.properties`/`*-log4j2.xml`/`catalina.properties`/`context.xml`/`server.xml`/`log4j2-tomcat.xml` keys, #9271; `rxrepository.properties`/`startupProcessManager.properties` and `BrowserUISettings` keys, #9314; `jettyModule.*` module-descriptor keys, `clientProxy.*` keys, `secure.*` key-file keys, and `psxJavaPluginConfig.*` keys, #9761; `fop.*`, `categories.*`, `contentEditorSystemDef.*`, `installPackages*`, `sysDatabaseFunction.*`, `velocity.*`, `velocityPrecompile.*`, and `velocityTools.*` keys, #9780) return 405** with nothing written. For secret keys, `""` or `"********"`
   keeps the stored secret. The response entry carries `pendingRestart: true`
   for restart-required keys, plus durable `changedBy`, `changedAt`, and
   `restartRequiredSince` metadata (#9189) that survives restarts until the edited node
