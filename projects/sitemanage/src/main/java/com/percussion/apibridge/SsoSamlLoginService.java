@@ -73,6 +73,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -220,9 +221,18 @@ public class SsoSamlLoginService implements IPSSsoSamlLoginService {
     }
   }
 
-  /** Linking store (#8981), injected by Spring; {@code null} disables linking/reresolution. */
+  /**
+   * Linking store (#8981), injected by Spring; {@code null} disables linking/reresolution.
+   * Qualified by bean name (#9785): the database-backed store ({@code sys_ssoAccountLinkStore},
+   * #9706) implements the same interface in the same webapp context, so an unqualified by-type
+   * injection fails context refresh with {@code NoUniqueBeanDefinitionException}. The named
+   * delegating service ({@code sys_ssoAccountLinkService}) is the canonical {@link
+   * IPSSsoAccountLinkService} bean — it delegates to that store when available and owns the
+   * legacy-import/audit behavior — mirroring {@code PSAuthServiceLocator.getSsoAccountLinkService()}.
+   */
   @Autowired(required = false)
-  public void setAccountLinkService(IPSSsoAccountLinkService accountLinkService) {
+  public void setAccountLinkService(
+      @Qualifier("sys_ssoAccountLinkService") IPSSsoAccountLinkService accountLinkService) {
     this.accountLinkService = accountLinkService;
   }
 
