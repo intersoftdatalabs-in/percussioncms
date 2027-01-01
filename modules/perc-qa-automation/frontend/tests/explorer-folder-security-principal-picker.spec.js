@@ -256,6 +256,20 @@ test.describe("Explorer folder security principal picker (#9848 / #4530)", () =>
       expect(await adminRowTypes()).toEqual(initialAdminTypes);
       expect(saveStatuses[saveStatuses.length - 1]).toBe(200);
 
+      // USER directory path (live ArrayList envelope): browse a match
+      // on the Read list, pick it, then cancel — no ACL mutation.
+      const READ = "folder-security-list-readPrincipals";
+      await page.locator(`[data-testid="${READ}-add"]`).click();
+      await expect(page.locator(`[data-testid="${READ}-type"]`)).toHaveValue("USER");
+      await page.locator(`[data-testid="${READ}-input"]`).fill("Contrib");
+      const userSuggestion = page.locator(`[data-testid="${READ}-suggestion-Contributor"]`);
+      await expect(userSuggestion, "Contributor user suggestion from /users/list").toBeVisible({
+        timeout: 20_000,
+      });
+      await userSuggestion.click();
+      await expect(page.locator(`[data-testid="${READ}-input"]`)).toHaveValue("Contributor");
+      await page.locator(`[data-testid="${READ}-add-cancel"]`).click();
+
       await page.screenshot({
         path: `test-results/proof-explorer-folder-security-principal-picker.png`,
       });

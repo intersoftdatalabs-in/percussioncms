@@ -53,6 +53,9 @@ export type PrincipalLookup = (
 ) => Promise<string[]>;
 
 const WRAPPER_KEYS = [
+  // UsersResource.findUsers returns a bare ArrayList; with Jackson
+  // WRAP_ROOT_VALUE the live wire shape is {"ArrayList": [...]} (#9848).
+  "ArrayList",
   "RoleList",
   "roleList",
   "roles",

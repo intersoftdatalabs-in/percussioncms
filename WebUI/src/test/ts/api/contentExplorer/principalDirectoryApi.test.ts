@@ -38,6 +38,23 @@ describe("principalDirectoryApi", () => {
     expect(principalDirectoryUrl("ROLE")).toContain("/roles/list/*");
   });
 
+  it("unwraps the live ArrayList-wrapped users payload (#9848 codex r7)", () => {
+    expect(unwrapPrincipalNames({ ArrayList: ["Admin", "Contributor"] })).toEqual([
+      "Admin",
+      "Contributor",
+    ]);
+  });
+
+  it("unwraps the live RoleList array payload with member users", () => {
+    const payload = {
+      RoleList: [
+        { name: "Admin", users: ["Admin", "admin1"] },
+        { name: "QA", users: ["qa1"] },
+      ],
+    };
+    expect(unwrapPrincipalNames(payload)).toEqual(["Admin", "QA"]);
+  });
+
   it("unwraps a bare user-name array", () => {
     expect(unwrapPrincipalNames(["Admin", " editor ", "Admin"])).toEqual([
       "Admin",
