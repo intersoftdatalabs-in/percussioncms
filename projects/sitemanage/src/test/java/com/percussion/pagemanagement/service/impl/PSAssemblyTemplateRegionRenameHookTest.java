@@ -32,6 +32,7 @@ import static org.mockito.Mockito.when;
 import com.percussion.itemmanagement.service.IPSWorkflowHelper;
 import com.percussion.pagemanagement.dao.IPSPageDao;
 import com.percussion.pagemanagement.dao.IPSPageDaoHelper;
+import com.percussion.pagemanagement.dao.IPSTemplateDao;
 import com.percussion.pagemanagement.data.PSPage;
 import com.percussion.pagemanagement.data.PSRegion;
 import com.percussion.pagemanagement.data.PSRegionBranches;
@@ -39,10 +40,12 @@ import com.percussion.pagemanagement.data.PSRegionCode;
 import com.percussion.pagemanagement.data.PSRegionRenameUtils;
 import com.percussion.pagemanagement.data.PSRegionWidgets;
 import com.percussion.pagemanagement.data.PSWidgetItem;
+import com.percussion.services.assembly.IPSAssemblyService;
 import com.percussion.services.assembly.PSAssemblyException;
 import com.percussion.services.catalog.PSTypeEnum;
 import com.percussion.services.guidmgr.data.PSGuid;
 import com.percussion.share.service.IPSIdMapper;
+import com.percussion.theme.service.IPSThemeService;
 import com.percussion.utils.guid.IPSGuid;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -66,6 +69,8 @@ class PSAssemblyTemplateRegionRenameHookTest {
   private IPSPageDao pageDao;
   private IPSPageDaoHelper pageDaoHelper;
   private IPSWorkflowHelper workflowHelper;
+  private IPSThemeService themeService;
+  private IPSTemplateDao templateDao;
   private PSAssemblyTemplateRegionRenameHook hook;
   private IPSGuid templateGuid;
   private String templateId;
@@ -75,6 +80,8 @@ class PSAssemblyTemplateRegionRenameHookTest {
     pageDao = mock(IPSPageDao.class);
     pageDaoHelper = mock(IPSPageDaoHelper.class);
     workflowHelper = mock(IPSWorkflowHelper.class);
+    themeService = mock(IPSThemeService.class);
+    templateDao = mock(IPSTemplateDao.class);
     var idMapper = mock(IPSIdMapper.class);
     templateGuid = new PSGuid(PSTypeEnum.TEMPLATE, 101L);
     templateId = templateGuid.toString();
@@ -83,7 +90,14 @@ class PSAssemblyTemplateRegionRenameHookTest {
     stubPageIds(idMapper, 42, "page-42");
     stubPageIds(idMapper, 43, "page-43");
     hook =
-        new PSAssemblyTemplateRegionRenameHook(pageDao, pageDaoHelper, workflowHelper, idMapper);
+        new PSAssemblyTemplateRegionRenameHook(
+            pageDao,
+            pageDaoHelper,
+            workflowHelper,
+            idMapper,
+            themeService,
+            templateDao,
+            mock(IPSAssemblyService.class));
   }
 
   private static void stubPageIds(IPSIdMapper idMapper, int contentId, String pageId) {
