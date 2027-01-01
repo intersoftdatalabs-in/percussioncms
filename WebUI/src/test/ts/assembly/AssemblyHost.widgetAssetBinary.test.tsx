@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -43,6 +43,20 @@ const pageFields: ItemEditorFields = {
 const pageSchema: ContentTypeFieldSummary[] = [
   { name: "displaytitle", label: "Title", control: "sys_EditBox" },
 ];
+
+/**
+ * Drain pending React work/effects before editing a field-bar input (#9820):
+ * the host snapshots the field baseline in a passive paint effect, which under
+ * full-suite load can land after the first change and capture the edit as
+ * baseline (session reads clean). Mirrors the pageOverrides flushAsync idiom.
+ */
+async function flushAsync(): Promise<void> {
+  await act(async () => {
+    for (let round = 0; round < 3; round += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  });
+}
 
 const imageSchema: ContentTypeFieldSummary[] = [
   { name: "img", label: "Hero image", control: "sys_Image" },
@@ -221,6 +235,7 @@ describe("AssemblyHost widget-asset binary upload (#9197)", () => {
     await waitFor(() => {
       expect(screen.getByTestId("assembly-overlay-field-displaytitle")).toBeTruthy();
     });
+    await flushAsync();
     fireEvent.change(screen.getByTestId("assembly-overlay-field-displaytitle"), {
       target: { value: "Unsaved title" },
     });

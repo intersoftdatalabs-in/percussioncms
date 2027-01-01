@@ -904,16 +904,19 @@ describe("AssemblyHost Layout/Style page overrides (#8967 T014–T015)", () => {
       "?contentId=42&templateId=7",
       baseProps({ savePageOverrides }),
     );
-    const title = (await waitFor(() =>
+    await waitFor(() =>
       screen.getByTestId("assembly-overlay-field-displaytitle"),
-    )) as HTMLInputElement;
+    );
+    // Let the first paint snapshot the baseline before the edit (#9820).
+    await flushAsync();
+    const title = screen.getByTestId(
+      "assembly-overlay-field-displaytitle",
+    ) as HTMLInputElement;
     fireEvent.change(title, { target: { value: "Edited title" } });
     // The guard reads measured dirty state (painted baseline vs visible
     // edits); wait until the session bar proves it is measurable and
-    // dirty. On a cold isolated run the first-paint baseline snapshot
-    // can race the first change and capture it as the baseline — a
-    // second, distinct value is then dirty against that snapshot
-    // deterministically.
+    // dirty. Keep the distinct-value retry as belt-and-braces in case a
+    // cold isolated run still snapshots the first change as baseline.
     try {
       await waitFor(() => {
         expect(screen.getByTestId("assembly-session-dirty")).toBeTruthy();

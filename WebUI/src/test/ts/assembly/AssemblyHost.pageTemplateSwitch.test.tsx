@@ -1121,6 +1121,8 @@ describe("AssemblyHost persisted page-template switching (#9661)", () => {
 
     // A later Content save submits the payload as patched locally:
     // its templateid must be the persisted target, never the stale 7.
+    // Let any pending first-paint baseline snapshot settle before the edit (#9820).
+    await flushAsync();
     fireEvent.change(screen.getByTestId("assembly-overlay-field-displaytitle"), {
       target: { value: "Changed title" },
     });
