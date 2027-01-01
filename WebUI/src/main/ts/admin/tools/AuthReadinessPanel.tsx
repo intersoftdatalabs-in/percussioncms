@@ -1835,7 +1835,7 @@ export const AuthReadinessPanel: React.FC<AuthReadinessPanelProps> = ({
                   <div data-testid="auth-factor-sso-sessions-list">
                     {ssoSessions.map((session, idx) => (
                       <p
-                        key={`${session.providerId} ${session.protocol} ${session.registrationIdHashPrefix ?? ""} ${idx}`}
+                        key={`${session.providerId}|${session.protocol}|${session.registrationIdHashPrefix ?? ""}|${idx}`}
                         data-testid={`auth-factor-sso-session-row-${idx}`}
                         style={{ margin: "0 0 6px", fontSize: 13 }}
                       >
