@@ -1474,6 +1474,7 @@ response showing a raw password as a defect and report it.
 | Auth | `auth.publicBaseUrl`, auth mail host/port/password |
 | Auth mail / MFA / tokens / rate limits / WebAuthn (#9119) | `auth.mail.*`, `auth.directory.*`, `auth.email.*`, `auth.mfa.*`, `auth.token.*`, `auth.rateLimit.*`, `auth.webauthn.*`, `auth.sso.breakGlassLocalAdminEnabled` |
 | SCIM rate limits (#9708) | `auth.scim.rateLimit.failedAuthPerIpPerMinute`, `auth.scim.rateLimit.requestsPerTokenPerMinute`, `auth.scim.rateLimit.bulkPerTokenPerMinute` |
+| SSO endpoint rate limits (#9841) | `auth.sso.rateLimit.requestsPerIpPerMinute`, `auth.sso.rateLimit.loginPerProviderPerMinute`, `auth.sso.rateLimit.trustedProxies` |
 | HTTP security headers (#9119) | `allowedHeaders`, `contentSecurityPolicy` (+ toggles), `stricttransportsecuritymaxage`, `xContentTypeOptions`, `xFrameOptions`, `xXSSProtection`, `sendErrorStackToClient` |
 | Folder & workflow security (#9067) | `disableFolderItemSecurity`, `folderSecurityOverridesWorkflowSecurity`, `allowItemValidationOnPublicItems`, `loginAutoComplete` |
 | Search (#9067) | `maxIndexWriterRamBeforeFlush`, full-text search settings |

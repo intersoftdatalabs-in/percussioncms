@@ -50,6 +50,8 @@ import com.percussion.services.auth.sso.PSSsoLoginState;
 import com.percussion.services.auth.sso.PSSsoOidcLogoutToken;
 import com.percussion.services.auth.sso.PSSsoProviderSummary;
 import com.percussion.services.auth.sso.PSSsoSessionIdentity;
+import com.percussion.services.auth.ratelimit.IPSAuthRateLimiter;
+import com.percussion.services.auth.ratelimit.impl.PSAuthRateLimiter;
 import com.percussion.services.auth.sso.impl.PSInMemorySsoStateStore;
 import com.percussion.services.security.PSJaasUtils;
 import com.percussion.services.security.PSServletRequestWrapper;
@@ -62,6 +64,7 @@ import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -129,6 +132,8 @@ class PSSsoAuthServletTest {
     stateStore = new PSInMemorySsoStateStore();
     servlet = new PSSsoAuthServlet(service, finalizer, evaluator, mfaStarter);
     servlet.setStateStore(stateStore);
+    servlet.setRequestRateLimiter(
+        new PSSsoRequestRateLimiter(PSAuthRateLimiter::new, Properties::new));
   }
 
   private static PSSsoLoginState state(long createdAt) {
@@ -166,6 +171,10 @@ class PSSsoAuthServletTest {
     String name = header.substring(0, equals);
     String value = end < 0 ? header.substring(equals + 1) : header.substring(equals + 1, end);
     return new Cookie(name, value);
+  }
+
+  private void useRateLimit(IPSAuthRateLimiter buckets, Properties props) {
+    servlet.setRequestRateLimiter(new PSSsoRequestRateLimiter(() -> buckets, () -> props));
   }
 
   private void rememberStateCookie(MockHttpServletResponse res) {
@@ -1843,5 +1852,157 @@ class PSSsoAuthServletTest {
         PSSsoOidcSessionRegistry.findMatching("corp", "sub-123", "idp-session-1");
     assertEquals(1, matches.size());
     assertEquals("oidc-user", matches.get(0).userName());
+  }
+
+  // ------------------------------------------------------ rate limiting (#9841)
+
+  @Test
+  void loginStartIsPerIpThrottledWith429AndRetryAfterBeforeStateOrIdpCall() throws Exception {
+    Properties props = new Properties();
+    props.setProperty(PSSsoRequestRateLimiter.PROP_REQUESTS_PER_IP_PER_MINUTE, "2");
+    props.setProperty(PSSsoRequestRateLimiter.PROP_LOGIN_PER_PROVIDER_PER_MINUTE, "100");
+    useRateLimit(new PSAuthRateLimiter(), props);
+    when(service.startLogin(anyString(), anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginStart(AUTH_URL, state(System.currentTimeMillis())));
+
+    for (int i = 0; i < 2; i++) {
+      MockHttpServletRequest req = request("/corp/login");
+      req.setParameter("sys_redirect", "/cm/app/");
+      MockHttpServletResponse res = new MockHttpServletResponse();
+      servlet.doGet(req, res);
+      assertEquals(302, res.getStatus(), "request " + i);
+      rememberStateCookie(res);
+    }
+    int pendingBeforeThrottle = servlet.pendingLoginCount();
+
+    MockHttpServletRequest throttled = request("/corp/login");
+    throttled.setParameter("sys_redirect", "/cm/app/");
+    MockHttpServletResponse throttledRes = new MockHttpServletResponse();
+    servlet.doGet(throttled, throttledRes);
+
+    assertEquals(429, throttledRes.getStatus());
+    String retryAfter = throttledRes.getHeader("Retry-After");
+    assertNotNull(retryAfter, "429 must carry Retry-After");
+    assertEquals(60L, Long.parseLong(retryAfter));
+    assertTrue(throttledRes.getContentType().startsWith("application/json"));
+    assertTrue(throttledRes.getContentAsString().contains("\"rate_limited\""));
+    assertNull(throttled.getSession(false), "throttled login start must not create a session");
+    assertEquals(
+        pendingBeforeThrottle,
+        servlet.pendingLoginCount(),
+        "throttled login start must not allocate a pending state row");
+    verify(service, times(2)).startLogin(anyString(), anyString(), anyString(), any());
+  }
+
+  @Test
+  void loginStartIsPerProviderThrottledAcrossIpsAndOtherProviderStaysAllowed() throws Exception {
+    Properties props = new Properties();
+    props.setProperty(PSSsoRequestRateLimiter.PROP_REQUESTS_PER_IP_PER_MINUTE, "100");
+    props.setProperty(PSSsoRequestRateLimiter.PROP_LOGIN_PER_PROVIDER_PER_MINUTE, "2");
+    useRateLimit(new PSAuthRateLimiter(), props);
+    when(service.startLogin(anyString(), anyString(), anyString(), any()))
+        .thenReturn(new PSSsoLoginStart(AUTH_URL, state(System.currentTimeMillis())));
+
+    for (String ip : List.of("203.0.113.7", "198.51.100.4")) {
+      MockHttpServletRequest req = request("/corp/login");
+      req.setRemoteAddr(ip);
+      MockHttpServletResponse res = new MockHttpServletResponse();
+      servlet.doGet(req, res);
+      assertEquals(302, res.getStatus(), "login start from " + ip);
+      rememberStateCookie(res);
+    }
+
+    // Third handshake for the same provider from another IP exhausts the provider budget.
+    MockHttpServletRequest throttled = request("/corp/login");
+    throttled.setRemoteAddr("192.0.2.9");
+    MockHttpServletResponse throttledRes = new MockHttpServletResponse();
+    servlet.doGet(throttled, throttledRes);
+    assertEquals(429, throttledRes.getStatus());
+    assertEquals("60", throttledRes.getHeader("Retry-After"));
+    assertNull(throttled.getSession(false));
+    verify(service, times(2)).startLogin(anyString(), anyString(), anyString(), any());
+
+    // A different provider keeps its own handshake budget for the same source IP.
+    when(service.startLogin(eq("other"), anyString(), anyString(), any()))
+        .thenReturn(
+            new PSSsoLoginStart(
+                "http://127.0.0.1:18080/other/authorize",
+                new PSSsoLoginState(
+                    "other", STATE, "nonceValue0123456789ABCDEFGHIJKL", "verifier",
+                    "http://localhost/auth/sso/other/callback", "/cm/app/", "en-us",
+                    System.currentTimeMillis())));
+    MockHttpServletRequest other = request("/other/login");
+    other.setRemoteAddr("192.0.2.9");
+    MockHttpServletResponse otherRes = new MockHttpServletResponse();
+    servlet.doGet(other, otherRes);
+    assertEquals(302, otherRes.getStatus());
+    verify(service).startLogin(eq("other"), anyString(), anyString(), any());
+  }
+
+  @Test
+  void callbackIsThrottledWith429WithoutConsumingStateOrCompletingLogin() throws Exception {
+    Properties props = new Properties();
+    props.setProperty(PSSsoRequestRateLimiter.PROP_REQUESTS_PER_IP_PER_MINUTE, "100");
+    props.setProperty(PSSsoRequestRateLimiter.PROP_LOGIN_PER_PROVIDER_PER_MINUTE, "1");
+    useRateLimit(new PSAuthRateLimiter(), props);
+    startRequest();
+    int pending = servlet.pendingLoginCount();
+    assertEquals(1, pending);
+
+    MockHttpServletRequest callback = request("/corp/callback");
+    callback.setParameter("state", STATE);
+    callback.setParameter("code", "code-1");
+    MockHttpServletResponse res = new MockHttpServletResponse();
+    servlet.doGet(callback, res);
+
+    assertEquals(429, res.getStatus());
+    assertEquals("60", res.getHeader("Retry-After"));
+    assertNull(callback.getSession(false), "throttled callback must not create an HTTP session");
+    assertEquals(pending, servlet.pendingLoginCount(), "throttled callback must not consume state");
+    verify(service, never()).completeLogin(anyString(), anyString(), any());
+  }
+
+  @Test
+  void nonHandshakeRoutesArePerIpThrottledBeforeHandlersRun() throws Exception {
+    Properties props = new Properties();
+    props.setProperty(PSSsoRequestRateLimiter.PROP_REQUESTS_PER_IP_PER_MINUTE, "1");
+    props.setProperty(PSSsoRequestRateLimiter.PROP_LOGIN_PER_PROVIDER_PER_MINUTE, "100");
+    useRateLimit(new PSAuthRateLimiter(), props);
+    when(service.listEnabledProviders()).thenReturn(List.of());
+
+    MockHttpServletRequest first = request("/providers");
+    MockHttpServletResponse firstRes = new MockHttpServletResponse();
+    servlet.doGet(first, firstRes);
+    assertEquals(200, firstRes.getStatus());
+
+    // The 429 preempts the handler: without throttling this would be 400 (missing iss/sid).
+    MockHttpServletRequest throttled = request("/corp/frontchannel-logout");
+    MockHttpServletResponse throttledRes = new MockHttpServletResponse();
+    servlet.doGet(throttled, throttledRes);
+    assertEquals(429, throttledRes.getStatus());
+    assertEquals("60", throttledRes.getHeader("Retry-After"));
+    assertNull(throttled.getSession(false));
+  }
+
+  @Test
+  void backChannelPostIsPerIpThrottledWith429BeforeTokenValidation() throws Exception {
+    Properties props = new Properties();
+    props.setProperty(PSSsoRequestRateLimiter.PROP_REQUESTS_PER_IP_PER_MINUTE, "1");
+    props.setProperty(PSSsoRequestRateLimiter.PROP_LOGIN_PER_PROVIDER_PER_MINUTE, "100");
+    useRateLimit(new PSAuthRateLimiter(), props);
+
+    MockHttpServletRequest first = request("/providers");
+    MockHttpServletResponse firstRes = new MockHttpServletResponse();
+    servlet.doGet(first, firstRes);
+    assertEquals(200, firstRes.getStatus());
+
+    MockHttpServletRequest post = new MockHttpServletRequest("POST", "/auth/sso/corp/backchannel-logout");
+    post.setPathInfo("/corp/backchannel-logout");
+    post.setParameter("logout_token", "token-value");
+    MockHttpServletResponse postRes = new MockHttpServletResponse();
+    servlet.doPost(post, postRes);
+    assertEquals(429, postRes.getStatus());
+    assertEquals("60", postRes.getHeader("Retry-After"));
+    assertNull(post.getSession(false));
   }
 }

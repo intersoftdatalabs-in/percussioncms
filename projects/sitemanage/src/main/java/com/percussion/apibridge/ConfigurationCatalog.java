@@ -20,6 +20,8 @@ package com.percussion.apibridge;
 import com.percussion.rest.configcatalog.ConfigurationCatalogEntry;
 import com.percussion.services.auth.mfa.impl.PSWebAuthnConfigResolver;
 import java.io.ByteArrayOutputStream;
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -458,6 +460,24 @@ final class ConfigurationCatalog {
               "Newest pruned audit records kept in the bounded rotated archive (configuration-catalog-audit-rotated.jsonl); 0 disables rotation (pruned records are counted, not archived). Must be between 0 and "
                   + ConfigurationCatalogAuditStore.MAX_ENTRIES_CEILING + ".",
               "Logging", SOURCE_SERVER_PROPERTIES, "integer", "2000", false, false, VISIBILITY_ADMIN),
+          // --- server.properties: SSO endpoint rate limits (#9841) ---
+          def("auth.sso.rateLimit.requestsPerIpPerMinute",
+              "SSO request limit per IP per minute",
+              "Maximum OIDC and SAML SSO servlet requests per source IP per minute"
+                  + " (HTTP 429 + Retry-After above threshold); must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "60", false, false, VISIBILITY_ADMIN),
+          def("auth.sso.rateLimit.loginPerProviderPerMinute",
+              "SSO handshake limit per provider per minute",
+              "Maximum OIDC login/callback and SAML login/ACS handshake requests per provider per"
+                  + " minute (HTTP 429 + Retry-After above threshold); must be at least 1.",
+              "Security", SOURCE_SERVER_PROPERTIES, "integer", "120", false, false,
+              VISIBILITY_ADMIN),
+          def("auth.sso.rateLimit.trustedProxies",
+              "SSO rate-limit trusted proxies",
+              "Comma-separated IP addresses or CIDR blocks of trusted reverse proxies used to"
+                  + " resolve the SSO client address right-to-left from X-Forwarded-For; empty"
+                  + " uses the right-most X-Forwarded-For hop when requestBehindProxy=true.",
+              "Security", SOURCE_SERVER_PROPERTIES, "list", "", false, false, VISIBILITY_ADMIN),
           // --- server.properties: auth WebAuthn + SSO break-glass override (#9119) ---
           def("auth.webauthn.rpId", "WebAuthn relying party ID",
               "Explicit WebAuthn RP ID; empty derives it from the public base URL or the request host.",
@@ -1126,9 +1146,120 @@ final class ConfigurationCatalog {
         if (isAaguidListKey(key) && !PSWebAuthnConfigResolver.isValidAaguid(token)) {
           throw invalid(key, "list entries must be authenticator AAGUID UUIDs");
         }
+        if (TRUSTED_PROXIES_KEY.equals(key) && !isValidTrustedProxyEntry(token)) {
+          throw invalid(key, "list entries must be IP addresses or CIDR blocks");
+        }
       }
     }
     return value;
+  }
+
+  /** Trusted reverse-proxy list for SSO client-IP resolution (#9841). */
+  static final String TRUSTED_PROXIES_KEY = "auth.sso.rateLimit.trustedProxies";
+
+  private static boolean isValidTrustedProxyEntry(String token) {
+    String entry = token == null ? "" : token.trim();
+    if (entry.isEmpty() || entry.length() > 50) {
+      return false;
+    }
+    int slash = entry.indexOf('/');
+    String ipPart = slash < 0 ? entry : entry.substring(0, slash);
+    String prefixPart = slash < 0 ? null : entry.substring(slash + 1);
+    if (prefixPart != null && !isValidPrefixLength(prefixPart)) {
+      return false;
+    }
+    String literal = normalizeIpShape(ipPart);
+    if (literal == null) {
+      return false;
+    }
+    if (prefixPart != null) {
+      int maxBits = ipLiteralBitLength(literal);
+      return maxBits > 0 && Integer.parseInt(prefixPart) <= maxBits;
+    }
+    return true;
+  }
+
+  private static int ipLiteralBitLength(String literal) {
+    try {
+      // Literal is already shape-validated as numeric, so this is a pure parse (no DNS lookup).
+      // IPv4-mapped IPv6 literals parse to a 4-byte Inet4Address, matching the runtime parser.
+      return InetAddress.getByName(literal).getAddress().length * 8;
+    } catch (UnknownHostException e) {
+      return -1;
+    }
+  }
+
+  private static boolean isValidPrefixLength(String prefixPart) {
+    if (prefixPart.isEmpty() || prefixPart.length() > 3 || !isAllDigits(prefixPart)) {
+      return false;
+    }
+    return true;
+  }
+
+  private static String normalizeIpShape(String value) {
+    String candidate = value == null ? "" : value.trim();
+    if (candidate.isEmpty() || candidate.length() > 45) {
+      return null;
+    }
+    if (candidate.indexOf(':') >= 0) {
+      if (!isIpv6Shape(candidate)) {
+        return null;
+      }
+    } else if (!isIpv4Shape(candidate)) {
+      return null;
+    }
+    // Candidate is already restricted to numeric literal characters, so this is a pure literal
+    // parse (no hostname lookup) that rejects malformed forms such as 2001:db8:::1.
+    try {
+      InetAddress.getByName(candidate);
+      return candidate;
+    } catch (UnknownHostException e) {
+      return null;
+    }
+  }
+
+  private static boolean isIpv6Shape(String candidate) {
+    int colons = 0;
+    for (int i = 0; i < candidate.length(); i++) {
+      char c = candidate.charAt(i);
+      boolean hex = (c >= '0' && c <= '9')
+          || (c >= 'a' && c <= 'f')
+          || (c >= 'A' && c <= 'F')
+          || c == ':'
+          || c == '.';
+      if (!hex) {
+        return false;
+      }
+      if (c == ':') {
+        colons++;
+      }
+    }
+    return colons >= 2;
+  }
+
+  private static boolean isIpv4Shape(String candidate) {
+    String[] parts = candidate.split("\\.", -1);
+    if (parts.length != 4) {
+      return false;
+    }
+    for (String part : parts) {
+      if (part.isEmpty()
+          || part.length() > 3
+          || !isAllDigits(part)
+          || Integer.parseInt(part) > 255) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static boolean isAllDigits(String value) {
+    for (int i = 0; i < value.length(); i++) {
+      if (!Character.isDigit(value.charAt(i))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -1235,6 +1366,11 @@ final class ConfigurationCatalog {
               NumericRule.min(1, AT_LEAST_ONE_RULE)),
           Map.entry(
               "auth.scim.rateLimit.bulkPerTokenPerMinute", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.sso.rateLimit.requestsPerIpPerMinute", NumericRule.min(1, AT_LEAST_ONE_RULE)),
+          Map.entry(
+              "auth.sso.rateLimit.loginPerProviderPerMinute",
+              NumericRule.min(1, AT_LEAST_ONE_RULE)),
           // 1..128 (password minimum length)
           Map.entry(
               "auth.password.minLength",
