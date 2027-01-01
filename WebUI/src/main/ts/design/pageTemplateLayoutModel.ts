@@ -116,6 +116,25 @@ export function layoutsEqual(
 }
 
 /** Flatten descendants of the root region in document depth-first order. */
+/**
+ * Region ids whose theme region CSS rules can be persisted by the server:
+ * the outermost region (the first top-level region) and its descendants.
+ * The backend merge keys every rule by the first top-level region id
+ * (`PSRegionCSSFileService.matchRegionNames`), so regions under a second
+ * top-level region would produce ineffective selectors (#9801).
+ */
+export function regionCssSupportedRegionIds(
+  rows: readonly FlatRegionRow[],
+): string[] {
+  if (rows.length === 0) return [];
+  const outerPath = rows[0].path;
+  return rows
+    .filter((row) =>
+      outerPath.every((segment, index) => row.path[index] === segment),
+    )
+    .map((row) => row.region.regionId);
+}
+
 export function flattenRegions(root: LayoutRegion): FlatRegionRow[] {
   const rows: FlatRegionRow[] = [];
   const walk = (

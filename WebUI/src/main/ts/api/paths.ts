@@ -528,6 +528,27 @@ export const PATHS = {
   get THEME_SUMMARY_ALL() {
     return `${SERVICES_ROOT}/pagemanagement/theme/summary/all`;
   },
+  /**
+   * Per-region theme CSS ({@code PSThemeRestService} {@code /theme/regioncss},
+   * issue #9801): GET/DELETE
+   * {@code .../{theme}/{templatename}/{outerregion}/{region}} and POST
+   * {@code .../{theme}/{templatename}}; lifecycle actions below.
+   */
+  get THEME_REGION_CSS() {
+    return `${SERVICES_ROOT}/pagemanagement/theme/regioncss`;
+  },
+  /** POST {@code /theme/regioncss/merge/{theme}/{templateId}}. */
+  get THEME_REGION_CSS_MERGE() {
+    return `${SERVICES_ROOT}/pagemanagement/theme/regioncss/merge`;
+  },
+  /** POST {@code /theme/regioncss/prepareForEdit/{theme}/{templatename}}. */
+  get THEME_REGION_CSS_PREPARE_FOR_EDIT() {
+    return `${SERVICES_ROOT}/pagemanagement/theme/regioncss/prepareForEdit`;
+  },
+  /** DELETE {@code /theme/regioncss/clearCache/{theme}/{templatename}}. */
+  get THEME_REGION_CSS_CLEAR_CACHE() {
+    return `${SERVICES_ROOT}/pagemanagement/theme/regioncss/clearCache`;
+  },
   get PATH_ADD_NEW_FOLDER() {
     return `${SERVICES_ROOT}/pathmanagement/path/addNewFolder`;
   },

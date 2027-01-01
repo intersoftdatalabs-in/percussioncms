@@ -25,6 +25,7 @@ import {
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as layoutApi from "../../../main/ts/api/design/pageTemplateLayoutApi";
+import * as regionCssApi from "../../../main/ts/api/design/themeRegionCssApi";
 import {
   decodeLayoutDrag,
   NEW_REGION_DRAG_MIME,
@@ -40,6 +41,20 @@ import {
   normalizeOrigin,
 } from "../../../main/ts/visualCanvas";
 import { SAMPLE_TEMPLATE_XML } from "./pageTemplateLayoutFixture";
+
+vi.mock("../../../main/ts/api/design/themeRegionCssApi", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../main/ts/api/design/themeRegionCssApi")>();
+  return {
+    ...actual,
+    prepareRegionCssForEdit: vi.fn(),
+    getRegionCss: vi.fn(),
+    saveRegionCss: vi.fn(),
+    deleteRegionCss: vi.fn(),
+    mergeRegionCss: vi.fn(),
+    clearRegionCssCache: vi.fn(),
+  };
+});
 
 vi.mock("../../../main/ts/api/design/pageTemplateLayoutApi", async (importOriginal) => {
   const actual =
@@ -84,6 +99,14 @@ const loadPageTemplateHtmlMetadata =
   layoutApi.loadPageTemplateHtmlMetadata as ReturnType<typeof vi.fn>;
 const savePageTemplateHtmlMetadata =
   layoutApi.savePageTemplateHtmlMetadata as ReturnType<typeof vi.fn>;
+const prepareRegionCssForEdit =
+  regionCssApi.prepareRegionCssForEdit as ReturnType<typeof vi.fn>;
+const getRegionCss = regionCssApi.getRegionCss as ReturnType<typeof vi.fn>;
+const saveRegionCss = regionCssApi.saveRegionCss as ReturnType<typeof vi.fn>;
+const deleteRegionCss = regionCssApi.deleteRegionCss as ReturnType<typeof vi.fn>;
+const mergeRegionCss = regionCssApi.mergeRegionCss as ReturnType<typeof vi.fn>;
+const clearRegionCssCache =
+  regionCssApi.clearRegionCssCache as ReturnType<typeof vi.fn>;
 
 function freshLayout() {
   return layoutApi.parsePageTemplateXml(SAMPLE_TEMPLATE_XML);
@@ -138,6 +161,16 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       sourceXml: layout.sourceXml,
     }));
     downloadPageTemplateXml.mockReset().mockReturnValue("sample.layout.xml");
+    prepareRegionCssForEdit.mockReset().mockResolvedValue(undefined);
+    getRegionCss.mockReset().mockResolvedValue({
+      outerRegionName: "percRoot",
+      regionName: "container",
+      properties: [{ name: "color", value: "red" }],
+    });
+    saveRegionCss.mockReset().mockResolvedValue(undefined);
+    deleteRegionCss.mockReset().mockResolvedValue(undefined);
+    mergeRegionCss.mockReset().mockResolvedValue(undefined);
+    clearRegionCssCache.mockReset().mockResolvedValue(undefined);
     listPageTemplateSites.mockReset().mockResolvedValue([
       { id: "Demo", name: "Demo" },
       { id: "Other", name: "Other" },
@@ -1551,7 +1584,7 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
       target: { value: "container-updated" },
     });
     expect(previewDoc()).toContain(
-      'class="perc-preview-region container-updated"',
+      'class="perc-preview-region perc-region container-updated"',
     );
 
     // Viewport switcher: desktop -> mobile -> custom width.
@@ -1585,6 +1618,275 @@ describe("PageTemplateLayoutPanel + Editor (#8395)", () => {
     expect(
       (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
     ).toBe(false);
+  });
+
+  it("edits per-region theme CSS with live sanitized preview and cache lifecycle (#9801)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-css-panel")).toBeTruthy();
+      expect(
+        screen.getByTestId("design-layout-region-css-prop-name-0"),
+      ).toBeTruthy();
+    });
+    expect(prepareRegionCssForEdit).toHaveBeenCalledWith(
+      "perc-default",
+      "sample.layout",
+    );
+    expect(getRegionCss).toHaveBeenCalledWith(
+      "perc-default",
+      "sample.layout",
+      "container",
+      "container",
+    );
+    const previewDoc = (): string =>
+      screen
+        .getByTestId("design-layout-style-preview-iframe")
+        .getAttribute("srcdoc") ?? "";
+    await waitFor(() => {
+      expect(previewDoc()).toContain("#container.perc-region");
+    });
+    expect(previewDoc()).toContain("color: red;");
+    // Region CSS precedes the template CSS override, matching production
+    // cascade order (#9801 Codex P2).
+    expect(previewDoc().indexOf("#container.perc-region")).toBeLessThan(
+      previewDoc().indexOf(".sample { color: red; }"),
+    );
+
+    fireEvent.click(screen.getByTestId("design-layout-region-css-prop-add"));
+    fireEvent.change(screen.getByTestId("design-layout-region-css-prop-name-1"), {
+      target: { value: "background-color" },
+    });
+    fireEvent.change(screen.getByTestId("design-layout-region-css-prop-value-1"), {
+      target: { value: "blue" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-css-dirty")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(previewDoc()).toContain("background-color: blue;");
+    });
+
+    fireEvent.click(screen.getByTestId("design-layout-region-css-save"));
+    await waitFor(() => {
+      expect(saveRegionCss).toHaveBeenCalledWith(
+        "perc-default",
+        "sample.layout",
+        {
+          outerRegionName: "container",
+          regionName: "container",
+          properties: [
+            { name: "color", value: "red" },
+            { name: "background-color", value: "blue" },
+          ],
+        },
+      );
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-css-merge"));
+    await waitFor(() => {
+      expect(mergeRegionCss).toHaveBeenCalledWith(
+        "perc-default",
+        "1-101-7",
+        [],
+      );
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-css-clear-cache"));
+    await waitFor(() => {
+      expect(clearRegionCssCache).toHaveBeenCalledWith(
+        "perc-default",
+        "sample.layout",
+      );
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-css-close"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-region-css-panel")).toBeNull();
+    });
+  });
+
+  it("reopening the region CSS panel keeps the prepared cache session (#9801 Codex P2)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-css-prop-name-0"),
+      ).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-region-css-prop-value-0"), {
+      target: { value: "green" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-css-save"));
+    await waitFor(() => {
+      expect(saveRegionCss).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-css-close"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-region-css-panel")).toBeNull();
+    });
+    getRegionCss.mockResolvedValue({
+      outerRegionName: "container",
+      regionName: "container",
+      properties: [{ name: "color", value: "green" }],
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-css-prop-value-0"),
+      ).toHaveValue("green");
+    });
+    expect(prepareRegionCssForEdit).toHaveBeenCalledTimes(1);
+    expect(getRegionCss).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads region CSS after a successful layout save (#9801 Codex P2)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-css-prop-name-0"),
+      ).toBeTruthy();
+    });
+    expect(getRegionCss).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByTestId("design-layout-region-cssclass-0"), {
+      target: { value: "renamed-class" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-save"));
+    await waitFor(() => {
+      expect(savePageTemplateLayout).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(getRegionCss).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("guards leaving the editor with unmerged staged region CSS (#9801 Codex P2)", async () => {
+    let resolveClear: () => void = () => {};
+    clearRegionCssCache.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveClear = resolve;
+        }),
+    );
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-css-prop-name-0"),
+      ).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-region-css-prop-value-0"), {
+      target: { value: "green" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-css-save"));
+    await waitFor(() => {
+      expect(saveRegionCss).toHaveBeenCalledTimes(1);
+    });
+    // The panel is clean after save; closing it keeps the staged cache change.
+    fireEvent.click(screen.getByTestId("design-layout-region-css-close"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-region-css-panel")).toBeNull();
+    });
+    // Clearing the theme must not lose the staged key's cleanup target.
+    fireEvent.change(screen.getByTestId("design-layout-theme"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    const dialog = await screen.findByTestId("design-layout-confirm");
+    expect(dialog).toBeTruthy();
+    // Cancel keeps the editor and its staged cache.
+    fireEvent.click(screen.getByTestId("design-layout-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("design-layout-confirm")).toBeNull();
+    });
+    expect(clearRegionCssCache).not.toHaveBeenCalled();
+    expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    // Confirming discards the staged session cache and leaves.
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    await screen.findByTestId("design-layout-confirm");
+    fireEvent.click(screen.getByTestId("design-layout-confirm-ok"));
+    await waitFor(() => {
+      expect(clearRegionCssCache).toHaveBeenCalledWith(
+        "perc-default",
+        "sample.layout",
+      );
+    });
+    // Navigation waits until the session cache cleanup settles.
+    expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    expect(screen.queryByTestId("design-layout-panel")).toBeNull();
+    resolveClear();
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-panel")).toBeTruthy();
+    });
+  });
+
+  it("blocks Back while a region CSS cache mutation is in flight (#9801 Codex P2)", async () => {
+    let resolveDelete: () => void = () => {};
+    deleteRegionCss.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-css-prop-name-0"),
+      ).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-region-cssclass-0"), {
+      target: { value: "busy-class" },
+    });
+    fireEvent.click(screen.getByTestId("design-layout-region-css-reset"));
+    await waitFor(() => {
+      expect(deleteRegionCss).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-back") as HTMLButtonElement).disabled,
+      ).toBe(true);
+    });
+    expect(
+      (screen.getByTestId("design-layout-save") as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    expect(screen.queryByTestId("design-layout-confirm")).toBeNull();
+    expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    resolveDelete();
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("design-layout-back") as HTMLButtonElement).disabled,
+      ).toBe(false);
+    });
+    // The completed reset is now staged and Back asks for confirmation.
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    await screen.findByTestId("design-layout-confirm");
+  });
+
+  it("guards leaving the editor while region CSS edits are unsaved (#9801)", async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId("design-layout-region-css-open"));
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("design-layout-region-css-prop-name-0"),
+      ).toBeTruthy();
+    });
+    fireEvent.change(screen.getByTestId("design-layout-region-css-prop-value-0"), {
+      target: { value: "green" },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-region-css-dirty")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("design-layout-back"));
+    await screen.findByTestId("design-layout-confirm");
+    // Cancel keeps the editor and its unsaved region CSS edit.
+    fireEvent.click(screen.getByTestId("design-layout-confirm-cancel"));
+    await waitFor(() => {
+      expect(screen.getByTestId("design-layout-editor")).toBeTruthy();
+    });
+    expect(
+      (screen.getByTestId("design-layout-region-css-prop-value-0") as HTMLInputElement)
+        .value,
+    ).toBe("green");
   });
 
   it("returns to the list from the editor", async () => {

@@ -21,6 +21,7 @@ import {
   isApiError,
   isSessionRedirectError,
 } from "../api/client";
+import { clearRegionCssCache } from "../api/design/themeRegionCssApi";
 import {
   downloadPageTemplateXml,
   listLayoutThemes,
@@ -43,6 +44,7 @@ import { catalogColors } from "../developer/catalogStyles";
 import { message } from "../i18n/message";
 import { LayoutCanvas } from "./LayoutCanvas";
 import { DESIGN_MSG } from "./messages";
+import { PageTemplateRegionCssPanel } from "./PageTemplateRegionCssPanel";
 import { PageTemplateUsagePanel } from "./PageTemplateUsagePanel";
 import { PageTemplateStylePreviewPanel } from "./PageTemplateStylePreviewPanel";
 import type { TemplatePreviewViewportId } from "./pageTemplateStylePreview";
@@ -72,6 +74,7 @@ import {
   redoLayoutHistory,
   regionCanvasSelection,
   regionColumnSpan,
+  regionCssSupportedRegionIds,
   regionRenameIssueCode,
   renameRegion,
   renameRegionInSelection,
@@ -558,6 +561,27 @@ export function PageTemplateLayoutEditor({
   const [paletteDefinitionId, setPaletteDefinitionId] = useState("");
   // Pages-using-this-template drawer (#9709); opened from the header.
   const [usageOpen, setUsageOpen] = useState(false);
+  // Per-region theme CSS editor (#9801): panel open state, its live-preview
+  // rule CSS, and unsaved-edit flag feeding the editor's dirty guards.
+  const [regionCssOpen, setRegionCssOpen] = useState(false);
+  const [regionCssPreviewCss, setRegionCssPreviewCss] = useState("");
+  const [regionCssDirty, setRegionCssDirty] = useState(false);
+  // Cache-preparation keys for the region CSS session
+  // (`theme\0templateName`): kept in the editor so closing/reopening the
+  // panel or switching themes back and forth does not re-run prepareForEdit
+  // over staged cache saves/resets.
+  const [regionCssPreparedKeys, setRegionCssPreparedKeys] = useState<string[]>(
+    [],
+  );
+  // Cache keys whose session cache holds saved/reset region CSS not merged.
+  const [regionCssStagedKeys, setRegionCssStagedKeys] = useState<string[]>([]);
+  // True while the region CSS panel has a cache mutation/load in flight.
+  const [regionCssBusy, setRegionCssBusy] = useState(false);
+  // True while Back awaits leave-time region CSS cache cleanup.
+  const [regionCssLeaving, setRegionCssLeaving] = useState(false);
+  // Bumped after a successful layout save so the region CSS panel reloads
+  // (the server migrates region CSS when a region is renamed).
+  const [regionCssReloadToken, setRegionCssReloadToken] = useState(0);
   // In-app dirty-back confirmation (#9126, parent #4530); replaces the last
   // native browser confirm in production WebUI sources.
   const dialogs = useExplorerConfirmDialog("design-layout-confirm");
@@ -588,6 +612,14 @@ export function PageTemplateLayoutEditor({
     setWidgetClipboard(null);
     setPaletteQuery("");
     setPaletteDefinitionId("");
+    setRegionCssOpen(false);
+    setRegionCssPreviewCss("");
+    setRegionCssDirty(false);
+    setRegionCssPreparedKeys([]);
+    setRegionCssStagedKeys([]);
+    setRegionCssBusy(false);
+    setRegionCssLeaving(false);
+    setRegionCssReloadToken(0);
 
     const themesPromise = listLayoutThemes().catch(() => [] as LayoutThemeOption[]);
     const widgetsPromise = listLayoutWidgets().catch(() => [] as LayoutWidgetOption[]);
@@ -691,18 +723,29 @@ export function PageTemplateLayoutEditor({
   const metadataRefreshPending = metadataRefreshState === "pending";
   const metadataRefreshFailed = metadataRefreshState === "failed";
   const persistenceBlocked =
-    metadataRefreshPending || metadataRefreshFailed || metadataSavePending;
+    metadataRefreshPending ||
+    metadataRefreshFailed ||
+    metadataSavePending ||
+    regionCssBusy;
 
   const readOnly = layout?.readOnly === true;
-  const disabled = busy || readOnly;
+  const disabled = busy || readOnly || regionCssLeaving;
   // While the discard confirmation is open, the focus-trapped modal owns
   // the keyboard: background shortcuts must not mutate the layout behind
   // it (see the shortcut effect below).
   const confirmDialogOpen = dialogs.isOpen;
   const dirty = isLayoutDirty(layout, baseline);
+  // Unsaved or unmerged staged region CSS also guards leaving the editor /
+  // closing the tab, but only layout edits drive the layout Save button.
+  const regionCssStaged = regionCssStagedKeys.length > 0;
+  const anyDirty = dirty || regionCssDirty || regionCssStaged;
   const flatRegions = useMemo(
     () => (layout ? flattenRegions(layout.rootRegion) : []),
     [layout],
+  );
+  const regionCssRegionIds = useMemo(
+    () => regionCssSupportedRegionIds(flatRegions),
+    [flatRegions],
   );
   const flatIndexByRegionId = useMemo(() => {
     const byId = new Map<string, number>();
@@ -943,11 +986,50 @@ export function PageTemplateLayoutEditor({
    * Escape, a displaced request, and unmount resolve false (fail-closed).
    */
   async function handleBack(): Promise<void> {
+    if (regionCssBusy || regionCssLeaving) return;
     if (
-      dirty &&
-      !(await dialogs.confirm(message(DESIGN_MSG.LAYOUT_DIRTY_CONFIRM)))
+      anyDirty &&
+      !(
+        await dialogs.confirm(
+          message(
+            dirty
+              ? DESIGN_MSG.LAYOUT_DIRTY_CONFIRM
+              : regionCssDirty
+                ? DESIGN_MSG.REGION_CSS_DIRTY_CONFIRM
+                : DESIGN_MSG.REGION_CSS_STAGED_CONFIRM,
+          ),
+        )
+      )
     ) {
       return;
+    }
+    if (regionCssDirty) {
+      setRegionCssOpen(false);
+      setRegionCssPreviewCss("");
+      setRegionCssDirty(false);
+    }
+    if (regionCssStaged) {
+      // Leaving without merging discards the session cache (legacy cancel
+      // semantics). Single-flight lock covers cleanup settlement so Back is
+      // not clickable again and no editor mutation can race the session-wide
+      // deletion while navigation proceeds after settlement.
+      setRegionCssLeaving(true);
+      const [stagedTheme, stagedTemplate] = (
+        regionCssStagedKeys[0] ?? ""
+      ).split("\u0000");
+      const clearTheme = stagedTheme || layout?.theme || "";
+      const clearTemplate = stagedTemplate || layout?.name || "";
+      if (clearTheme && clearTemplate) {
+        // mkd-code-review[patterns.hard_gate]: adjudicated intentional best-effort cache clear on leave (issue #9801) — navigation proceeds after settlement; stale cache entries expire by session TTL.
+        await clearRegionCssCache(clearTheme, clearTemplate).catch(
+          () => undefined,
+        );
+      }
+      setRegionCssStagedKeys([]);
+      setRegionCssLeaving(false);
+    }
+    if (regionCssOpen) {
+      setRegionCssPreparedKeys([]);
     }
     onBack();
   }
@@ -1006,14 +1088,14 @@ export function PageTemplateLayoutEditor({
 
   // Browser-level dirty guard: warn on tab close/reload with unsaved edits.
   useEffect(() => {
-    if (!dirty) return;
+    if (!anyDirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  }, [anyDirty]);
 
   // Keyboard undo/redo and widget duplicate/copy/paste outside editable
   // fields (native text undo/copy/paste wins inside). Classification and the
@@ -1686,6 +1768,9 @@ export function PageTemplateLayoutEditor({
       // Persisted state starts a fresh undo history epoch.
       setHistory(createLayoutHistory(saved));
       setNotice(DESIGN_MSG.LAYOUT_SAVED);
+      // Region CSS may have migrated on save (region rename): ask an open
+      // region CSS panel to reload without dropping an unsaved draft.
+      setRegionCssReloadToken((token) => token + 1);
       if (reconcileSeqAtStart !== metadataReconcileSeqRef.current) {
         void reconcileSavedMetadata();
       }
@@ -1849,6 +1934,7 @@ export function PageTemplateLayoutEditor({
           type="button"
           data-testid="design-layout-back"
           aria-label={DESIGN_MSG.LAYOUT_BACK_ARIA}
+          disabled={regionCssBusy || regionCssLeaving}
           onClick={() => void handleBack()}
           style={headerActionStyle}
         >
@@ -2052,7 +2138,7 @@ export function PageTemplateLayoutEditor({
                 data-testid="design-layout-theme"
                 style={inputStyle}
                 value={layout.theme}
-                disabled={disabled}
+                disabled={disabled || regionCssDirty}
                 onChange={(e) =>
                   patchLayout((current) => ({
                     ...current,
@@ -2104,13 +2190,109 @@ export function PageTemplateLayoutEditor({
                 }))
               }
             />
+            <div style={{ marginTop: "10px", marginBottom: "4px" }}>
+              <button
+                type="button"
+                data-testid="design-layout-region-css-open"
+                aria-label={message(
+                  DESIGN_MSG.REGION_CSS_OPEN_ARIA,
+                ).replace("{0}", selectedRegionId || "")}
+                disabled={
+                  disabled ||
+                  !layout.theme ||
+                  !selectedRegionId ||
+                  !regionCssRegionIds.includes(selectedRegionId)
+                }
+                onClick={() => setRegionCssOpen(true)}
+                style={{
+                  background: "transparent",
+                  border: `1px solid ${catalogColors.softBorder}`,
+                  borderRadius: "4px",
+                  padding: "5px 10px",
+                  cursor:
+                    disabled ||
+                    !layout.theme ||
+                    !selectedRegionId ||
+                    !regionCssRegionIds.includes(selectedRegionId)
+                      ? "not-allowed"
+                      : "pointer",
+                  font: "inherit",
+                }}
+              >
+                {message(DESIGN_MSG.REGION_CSS_OPEN)}
+              </button>
+              {!layout.theme ? (
+                <p
+                  data-testid="design-layout-region-css-no-theme"
+                  style={{
+                    color: catalogColors.muted,
+                    fontSize: "0.85rem",
+                    margin: "4px 0 0",
+                  }}
+                >
+                  {message(DESIGN_MSG.REGION_CSS_NO_THEME)}
+                </p>
+              ) : selectedRegionId &&
+                !regionCssRegionIds.includes(selectedRegionId) ? (
+                <p
+                  data-testid="design-layout-region-css-unsupported"
+                  style={{
+                    color: catalogColors.muted,
+                    fontSize: "0.85rem",
+                    margin: "4px 0 0",
+                  }}
+                >
+                  {message(DESIGN_MSG.REGION_CSS_UNSUPPORTED_REGION)}
+                </p>
+              ) : null}
+            </div>
+            {regionCssOpen ? (
+              <PageTemplateRegionCssPanel
+                theme={layout.theme}
+                templateName={layout.name}
+                templateId={layout.id || idOrName}
+                outerRegionId={
+                  flatRegions[0]?.region.regionId ??
+                  layout.rootRegion.regionId
+                }
+                regionIds={regionCssRegionIds}
+                selectedRegionId={selectedRegionId}
+                preparedKeys={regionCssPreparedKeys}
+                onPreparedKeysChange={(keys) =>
+                  setRegionCssPreparedKeys([...keys])
+                }
+                reloadToken={regionCssReloadToken}
+                layoutDirty={dirty}
+                disabled={disabled}
+                onPreviewCssChange={(css) =>
+                  setRegionCssPreviewCss(css ?? "")
+                }
+                onDirtyChange={setRegionCssDirty}
+                stagedKeys={regionCssStagedKeys}
+                onStagedKeysChange={(keys) =>
+                  setRegionCssStagedKeys([...keys])
+                }
+                onBusyChange={setRegionCssBusy}
+                onClose={() => {
+                  setRegionCssOpen(false);
+                  setRegionCssPreviewCss("");
+                  setRegionCssDirty(false);
+                }}
+              />
+            ) : null}
             <PageTemplateStylePreviewPanel
               theme={layout.theme}
               themeCssFilePath={
                 themes.find((option) => option.name === layout.theme)
                   ?.cssFilePath
               }
-              cssOverride={layout.cssOverride}
+              cssOverride={
+                regionCssPreviewCss
+                  ? // Production loads region CSS before the template CSS
+                    // override; keep that cascade order in the preview.
+                    `${regionCssPreviewCss}\n${layout.cssOverride}`.trim()
+                  : layout.cssOverride
+              }
               regions={flatRegions.map((row) => ({
                 regionId: row.region.regionId,
                 cssClass: row.region.cssClass,
