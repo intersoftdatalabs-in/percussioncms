@@ -433,6 +433,125 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     expect(await enabled.isChecked()).toBe(wasChecked);
   });
 
+  test("reactivate prompts for step-up on HTTP 428 and retries (#9800)", async ({
+    page,
+    request,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) =>
+      consoleErrors.push(String(err && err.message ? err.message : err)),
+    );
+    page.on("console", (msg) => {
+      // The deliberately intercepted first reactivate answers HTTP 428; Chromium logs that
+      // as a resource-load console error, which is the expected step-up signal here (#9800).
+      if (msg.type() === "error" && !msg.text().includes("status of 428")) {
+        consoleErrors.push(msg.text());
+      }
+    });
+    const suffix = String(Date.now()).slice(-9);
+    const tokenName = `${DEACTIVATED_PREFIX}tok-${suffix}`;
+    const scimUserName = `${TEST_USER_PREFIX}${suffix}`;
+    await openSsoTab(page);
+    await expect(page.getByTestId("scim-token-status")).toBeVisible({ timeout: 15_000 });
+
+    // Provision a throwaway SCIM user and deactivate it so the registry row exists (#9660 flow).
+    await page.getByTestId("scim-token-name").fill(tokenName);
+    await page.getByTestId("scim-scope-users-read").check();
+    await page.getByTestId("scim-scope-users-write").check();
+    await page.getByTestId("scim-generate-token").click();
+    const freshValue = page.getByTestId("scim-fresh-token-value");
+    await expect(freshValue).toBeVisible({ timeout: 15_000 });
+    const token = await freshValue.inputValue();
+    activeScimToken = token;
+    activeScimUserName = scimUserName;
+
+    const enabled = page.getByTestId("scim-enabled");
+    if (!(await enabled.isChecked())) {
+      await enabled.check();
+      await page.getByTestId("scim-save-enabled").click();
+      await expect(page.getByTestId("scim-notice")).toBeVisible({ timeout: 15_000 });
+    }
+
+    const origin = BASE_URL.replace(/\/+$/, "");
+    const usersUrl = `${origin}/Rhythmyx/services/scim/v2/Users`;
+    const auth = { Authorization: `Bearer ${token}` };
+    const created = await request.post(usersUrl, {
+      headers: auth,
+      data: {
+        userName: scimUserName,
+        active: true,
+        emails: [{ value: `${scimUserName}@example.invalid`, type: "work", primary: true }],
+      },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const deactivated = await request.patch(
+      `${usersUrl}/${encodeURIComponent(scimUserName)}`,
+      {
+        headers: auth,
+        data: {
+          schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+          Operations: [{ op: "replace", value: { active: false } }],
+        },
+      },
+    );
+    expect(deactivated.status()).toBe(200);
+
+    await openSsoTab(page);
+    await expect(page.getByTestId(`scim-deactivated-row-${scimUserName}`)).toBeVisible({
+      timeout: 15_000,
+    });
+
+    // Simulate the enrolled-admin server response (#9800): the first reactivate DELETE answers
+    // HTTP 428 STEP_UP_REQUIRED, step-up verify succeeds, and the UI retry goes to the real
+    // server. The QA admin itself is not MFA-enrolled (same pattern as the #9707 test above).
+    let stepUpAnswered = false;
+    await page.route("**/services/scim/admin/deactivated-users/*", async (route) => {
+      if (route.request().method() === "DELETE" && !stepUpAnswered) {
+        stepUpAnswered = true;
+        return route.fulfill({
+          status: 428,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: "STEP_UP_REQUIRED",
+            message: "Recent MFA verification is required",
+          }),
+        });
+      }
+      return route.continue();
+    });
+    await page.route("**/services/auth/mfa/step-up", async (route) => {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          verified: true,
+          expiresAtEpochMs: Date.now() + 300_000,
+          message: "Step-up verification succeeded.",
+        }),
+      });
+    });
+
+    await page.getByTestId(`scim-reactivate-${scimUserName}`).click();
+    await page.getByTestId(`scim-reactivate-confirm-${scimUserName}`).click();
+
+    await expect(page.getByTestId("scim-stepup-input")).toBeVisible({ timeout: 15_000 });
+    // The user remains deactivated while the step-up prompt is open.
+    await expect(page.getByTestId(`scim-deactivated-row-${scimUserName}`)).toBeVisible();
+    await page.getByTestId("scim-stepup-input").fill("123456");
+    await page.getByTestId("scim-stepup-submit").click();
+
+    // After verification the clear is retried against the real server and lands.
+    await expect(page.getByTestId("scim-notice")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("scim-stepup-input")).toHaveCount(0);
+    await expect(page.getByTestId(`scim-deactivated-row-${scimUserName}`)).toHaveCount(0, {
+      timeout: 15_000,
+    });
+    await page.screenshot({
+      path: "test-results/live-proof-9800-scim-reactivate-stepup.png",
+    });
+    expect(consoleErrors).toEqual([]);
+  });
+
   test("enable toggle saves and reports the saved notice", async ({ page }) => {
     await openSsoTab(page);
 

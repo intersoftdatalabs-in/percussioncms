@@ -180,7 +180,7 @@ Organizations can let users skip the two-step challenge on a device they trust, 
 
 When a signed-in user already has an enrolled MFA factor, sensitive actions (changing a verified email address, disabling TOTP, registering or deleting a passkey, regenerating recovery codes, or revoking trusted devices) require a recent MFA verification within `auth.mfa.stepUpWindowMinutes`. Renaming a passkey label only does not require step-up. If step-up assurance has expired, REST returns HTTP `428` (`STEP_UP_REQUIRED`), prompting the user inline to verify with a passkey, TOTP code, or recovery code before automatically retrying the action.
 
-The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), applying an SSO configuration bundle import (`POST /services/sso/idp-configs/import` with `dryRun=false` — the read-only dry-run preview is not blocked), refreshing OIDC discovery for a stored provider (`POST /services/sso/idp-configs/{id}/discovery/refresh`), manually refreshing SAML metadata from its URL (`POST /services/sso/idp-configs/{id}/metadata/refresh`; the scheduled background refresh is server-initiated and is not gated), and enabling or disabling SCIM provisioning or creating/revoking a SCIM bearer token (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline — with the passkey option when the administrator has a passkey enrolled — then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked.
+The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), applying an SSO configuration bundle import (`POST /services/sso/idp-configs/import` with `dryRun=false` — the read-only dry-run preview is not blocked), refreshing OIDC discovery for a stored provider (`POST /services/sso/idp-configs/{id}/discovery/refresh`), manually refreshing SAML metadata from its URL (`POST /services/sso/idp-configs/{id}/metadata/refresh`; the scheduled background refresh is server-initiated and is not gated), enabling or disabling SCIM provisioning, creating/revoking a SCIM bearer token, or clearing (reactivating) a SCIM-deactivated user (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`, `DELETE /services/scim/admin/deactivated-users/{userName}`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline — with the passkey option when the administrator has a passkey enrolled — then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked.
 
 ## Profile MFA REST API (`/services/auth/mfa/*`)
 
@@ -1659,9 +1659,12 @@ expiresInDays?}`; plaintext returned once), `DELETE /services/scim/admin/tokens/
 user name SCIM has marked `active=false`; body `{users: [{userName}], count}`), and
 `DELETE /services/scim/admin/deactivated-users/{userName}` (clear/reactivate one entry, case
 insensitive; returns `204`, `404` when the user has no deactivation record, `403` for
-non-Admins). Enabling/disabling provisioning and creating/revoking tokens additionally require
-recent step-up MFA when the acting administrator has an enrolled factor (HTTP `428`; the
-SCIM Provisioning panel prompts inline and retries). Clearing only removes the deactivation record — the CMS user account is not
+non-Admins). Enabling/disabling provisioning, creating/revoking tokens, and clearing a
+deactivated user additionally require recent step-up MFA when the acting administrator has an
+enrolled factor (HTTP `428` `STEP_UP_REQUIRED`; the SCIM Provisioning panel prompts inline and
+retries the paused mutation once verification succeeds — an enrolled administrator without recent
+verification gets `428` and the user remains deactivated; administrators without an enrolled
+factor are not blocked). Clearing only removes the deactivation record — the CMS user account is not
 modified — so an administrator can reactivate a user whose account was restored locally (for
 example after an IdP migration) and the user will be reported `active: true` again by SCIM. Each
 cleared entry writes a `SCIM-3104` audit event (`USER_UPDATE`) naming the acting administrator.
@@ -1670,7 +1673,9 @@ cleared entry writes a `SCIM-3104` audit event (`USER_UPDATE`) naming the acting
 separate **Deactivated users** table listing every user name in the shared SCIM deactivation
 registry (`PSX_SCIM_DEACTIVATED_USER`). Each row has a **Reactivate** action gated by an
 in-app confirmation; clearing removes the row, writes the `SCIM-3104` audit event, and makes the
-user report `active: true` over SCIM again. Only Administrators can view or clear entries.
+user report `active: true` over SCIM again. Only Administrators can view or clear entries, and
+an administrator with an enrolled MFA factor must complete recent step-up verification first
+(HTTP `428`; the panel prompts inline and retries reactivation automatically).
 
 ## Admin passkey & MFA factor inspector (#9240)
 

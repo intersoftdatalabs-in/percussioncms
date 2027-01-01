@@ -109,6 +109,18 @@ public class ScimAdminResourceTest {
   }
 
   @Test
+  public void clearDeactivatedUserStepUpRequiredIs428() {
+    Mockito.doThrow(new PSStepUpRequiredException("Recent MFA verification is required"))
+        .when(adaptor)
+        .clearDeactivatedUser("alice");
+
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.clearDeactivatedUser("alice"));
+    assertEquals(428, thrown.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) thrown.getResponse().getEntity()).get("error"));
+  }
+
+  @Test
   public void createTokenRejectsMissingBodyWith400() {
     WebApplicationException thrown =
         assertThrows(WebApplicationException.class, () -> resource.createToken(null));
