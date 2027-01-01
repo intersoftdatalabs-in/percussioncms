@@ -181,34 +181,9 @@ final class ConfigurationCatalogAuditStore {
     entries.add(entry);
     Instant ageCutoff =
         policy.maxAgeDays() > 0 ? clock.get().minus(policy.maxAgeDays(), ChronoUnit.DAYS) : null;
-    // Mark pruned indices first so the rotated archive preserves original append order when a
-    // single append triggers both age and count pruning (#9839 review): age-expired entries
-    // anywhere in the list, plus the oldest not-age-pruned entries beyond maxEntries.
-    boolean[] prune = new boolean[entries.size()];
-    int retainedCount = 0;
-    for (int i = 0; i < entries.size(); i++) {
-      if (ageCutoff != null && isBeforeCutoff(entries.get(i).getTimestamp(), ageCutoff)) {
-        prune[i] = true;
-      } else {
-        retainedCount++;
-      }
-    }
-    int excess = retainedCount - policy.maxEntries();
-    for (int i = 0; i < entries.size() && excess > 0; i++) {
-      if (!prune[i]) {
-        prune[i] = true;
-        excess--;
-      }
-    }
-    List<ConfigurationCatalogAuditEntry> retained = new ArrayList<>(entries.size());
-    List<ConfigurationCatalogAuditEntry> pruned = new ArrayList<>();
-    for (int i = 0; i < entries.size(); i++) {
-      if (prune[i]) {
-        pruned.add(entries.get(i));
-      } else {
-        retained.add(entries.get(i));
-      }
-    }
+    PruneResult partition = partitionRetained(entries, policy, ageCutoff);
+    List<ConfigurationCatalogAuditEntry> retained = partition.retained();
+    List<ConfigurationCatalogAuditEntry> pruned = partition.pruned();
     StringBuilder text = new StringBuilder();
     for (ConfigurationCatalogAuditEntry item : retained) {
       text.append(MAPPER.writeValueAsString(toNode(item))).append('\n');
@@ -277,6 +252,46 @@ final class ConfigurationCatalogAuditStore {
       }
     }
     return null;
+  }
+
+  /** Retained/pruned split of one append candidate list, both in original append order. */
+  private record PruneResult(
+      List<ConfigurationCatalogAuditEntry> retained, List<ConfigurationCatalogAuditEntry> pruned) {}
+
+  /**
+   * Split append candidates into retained vs pruned (#9839): age-expired entries anywhere in the
+   * list, plus the oldest not-age-pruned entries beyond {@code maxEntries}. Indices are marked
+   * first so both lists preserve original append order when a single append triggers both bounds
+   * (the rotated archive then trims its oldest records first).
+   */
+  private static PruneResult partitionRetained(
+      List<ConfigurationCatalogAuditEntry> entries, RetentionPolicy policy, Instant ageCutoff) {
+    boolean[] prune = new boolean[entries.size()];
+    int retainedCount = 0;
+    for (int i = 0; i < entries.size(); i++) {
+      if (ageCutoff != null && isBeforeCutoff(entries.get(i).getTimestamp(), ageCutoff)) {
+        prune[i] = true;
+      } else {
+        retainedCount++;
+      }
+    }
+    int excess = retainedCount - policy.maxEntries();
+    for (int i = 0; i < entries.size() && excess > 0; i++) {
+      if (!prune[i]) {
+        prune[i] = true;
+        excess--;
+      }
+    }
+    List<ConfigurationCatalogAuditEntry> retained = new ArrayList<>(entries.size());
+    List<ConfigurationCatalogAuditEntry> pruned = new ArrayList<>();
+    for (int i = 0; i < entries.size(); i++) {
+      if (prune[i]) {
+        pruned.add(entries.get(i));
+      } else {
+        retained.add(entries.get(i));
+      }
+    }
+    return new PruneResult(retained, pruned);
   }
 
   private static boolean isBeforeCutoff(String timestamp, Instant cutoff) {
