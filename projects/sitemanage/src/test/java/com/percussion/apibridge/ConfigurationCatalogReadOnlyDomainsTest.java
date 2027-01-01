@@ -456,7 +456,7 @@ class ConfigurationCatalogReadOnlyDomainsTest {
     WebApplicationException updateEx =
         assertThrows(
             WebApplicationException.class,
-            () -> adaptor.updateValue("log4j2.appender.FILE.fileName", "/var/log/other.log"));
+            () -> adaptor.updateValue("log4j2.appender.FILE.fileName", "other-server.log"));
     assertEquals(405, updateEx.getResponse().getStatus());
 
     WebApplicationException dsEx =

@@ -872,52 +872,65 @@ final class ReadOnlyConfigDomains {
         String display = root && name == null ? "Root logger level" : "Logger level: " + keyName;
         boolean writable =
             writableLoggerLevels && ConfigurationCatalog.isCmsLog4j2LoggerLevelKey(key);
-        if (writable) {
-          // Promoted CMS logger level (#9836): typed writable enum (the pattern-based
-          // LOG4J2_LEVEL_VALUES rule in ConfigurationCatalog supplies allowedValues and the
-          // 400 validation), restart-required like the read-only row it replaces. The raw
-          // value is canonicalized to upper case so the shipped mixed-case spellings match
-          // the enum vocabulary; a null shipped default means reset-to-default removes the
-          // explicit level (the logger then inherits).
-          acc.add(
-              writableDef(
-                  key,
-                  display,
-                  "Level configured for logger '"
-                      + keyName
-                      + "' in "
-                      + sourceFile
-                      + ". Changing it backs up "
-                      + sourceFile
-                      + ", rewrites only this logger's level, and requires a restart to apply.",
-                  CATEGORY_LOGGING,
-                  sourceFile,
-                  "string",
-                  valueLooksCredentialBearing(level),
-                  true,
-                  visibility),
-              ConfigurationCatalog.normalizeLog4j2Level(level));
-        } else {
-          acc.add(
-              readOnlyDef(
-                  key,
-                  display,
-                  "Level configured for logger '"
-                      + keyName
-                      + "' in "
-                      + sourceFile
-                      + " (read-only; edit "
-                      + sourceFile
-                      + " and restart to change).",
-                  CATEGORY_LOGGING,
-                  sourceFile,
-                  "string",
-                  valueLooksCredentialBearing(level),
-                  true,
-                  visibility),
-              level);
-        }
+        addLoggerLevelEntry(acc, key, display, keyName, sourceFile, level, writable, visibility);
       }
+    }
+  }
+
+  /** Add one logger-level entry: promoted writable CMS levels (#9836) or a read-only row. */
+  private static void addLoggerLevelEntry(
+      Accumulator acc,
+      String key,
+      String display,
+      String keyName,
+      String sourceFile,
+      String level,
+      boolean writable,
+      String visibility) {
+    if (writable) {
+      // Promoted CMS logger level (#9836): typed writable enum (the pattern-based
+      // LOG4J2_LEVEL_VALUES rule in ConfigurationCatalog supplies allowedValues and the
+      // 400 validation), restart-required like the read-only row it replaces. The raw
+      // value is canonicalized to upper case so the shipped mixed-case spellings match
+      // the enum vocabulary; a null shipped default means reset-to-default removes the
+      // explicit level (the logger then inherits).
+      acc.add(
+          writableDef(
+              key,
+              display,
+              "Level configured for logger '"
+                  + keyName
+                  + "' in "
+                  + sourceFile
+                  + ". Changing it backs up "
+                  + sourceFile
+                  + ", rewrites only this logger's level, and requires a restart to apply.",
+              CATEGORY_LOGGING,
+              sourceFile,
+              "string",
+              valueLooksCredentialBearing(level),
+              true,
+              visibility),
+          ConfigurationCatalog.normalizeLog4j2Level(level));
+    } else {
+      acc.add(
+          readOnlyDef(
+              key,
+              display,
+              "Level configured for logger '"
+                  + keyName
+                  + "' in "
+                  + sourceFile
+                  + " (read-only; edit "
+                  + sourceFile
+                  + " and restart to change).",
+              CATEGORY_LOGGING,
+              sourceFile,
+              "string",
+              valueLooksCredentialBearing(level),
+              true,
+              visibility),
+          level);
     }
   }
 
