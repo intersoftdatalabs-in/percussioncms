@@ -278,8 +278,10 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
    * SSO IdP configuration HA storage health (#9798). Always returns exactly the
    * SSO_IDP_CONFIG_STORAGE check: database-backed providers with the legacy import recorded is
    * PASS; database-backed providers whose legacy import is not yet recorded, the legacy
-   * node-local JSON registry, and an unavailable snapshot are WARN. Summaries carry the provider
-   * count only — never provider ids, endpoints, certificates, or secrets.
+   * node-local JSON registry, an unavailable snapshot, and an unknown provider count ({@code -1},
+   * e.g. during a database outage — even on a fresh install with no legacy registry) are WARN.
+   * Summaries carry the provider count only — never provider ids, endpoints, certificates, or
+   * secrets.
    */
   @Override
   public List<PSAuthInfraCheck> evaluateSsoIdpConfigStorageHealth(
@@ -317,6 +319,18 @@ public class PSAuthReadinessService implements IPSAuthReadinessService {
           "Repair/read the legacy rxconfig/SsoIdp/idp-configs.json on this node and restart so"
               + " the one-time import records its marker, then re-check this report; provider"
               + " mutations stay blocked until the import succeeds.");
+    }
+    if (input.providerCount() < 0) {
+      // Unknown count means the shared-database snapshot could not be read (e.g.
+      // providerCountForReadiness() returns -1 during a DB outage). Never report PASS
+      // for a fresh or imported install in that state: reads/mutations are failing
+      // closed, so the storage health is unavailable, not healthy (#9825 review).
+      return ssoIdpConfigStorageCheck(
+          PSAuthCheckStatus.WARN,
+          "SSO identity-provider configuration storage status is unavailable: the stored"
+              + " provider count could not be read from the shared database.",
+          "Verify the database-backed SSO IdP configuration store (PSX_SSO_IDP_CONFIG) is"
+              + " reachable from every node and restart/re-check once the outage clears.");
     }
     String freshNote =
         input.legacyImportRecorded() ? "" : " (no legacy registry to migrate)";

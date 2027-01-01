@@ -31,6 +31,11 @@ import java.sql.Connection;
 import java.sql.Statement;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -197,6 +202,47 @@ public class PSSsoIdpConfigDaoHermeticTest extends PSHermeticH2SpringTestSupport
     assertEquals(2, stored.size());
     assertEquals(providerJson("okta", "Okta", "ENC:a"), stored.get("okta"));
     assertEquals(providerJson("adfs", "ADFS", "ENC:b"), stored.get("adfs"));
+  }
+
+  @Test
+  public void overlappingReplaceProvidersWithSameVersionOnlyOneWriterWins() throws Exception {
+    // Two cluster nodes snapshot the same version and replace concurrently. The
+    // state-row pessimistic lock must serialize the check-and-set so exactly one
+    // writer succeeds and the loser's snapshot never overwrites the winner's
+    // providers (lost update instead of HTTP 409 was the pre-fix bug, #9825).
+    PSSsoIdpConfigDao nodeA = newNode();
+    nodeA.saveProvider("okta", providerJson("okta", "Okta", "ENC:a"));
+    long version = nodeA.loadSnapshot().version();
+
+    Map<String, String> fromA = new LinkedHashMap<>();
+    fromA.put("okta", providerJson("okta", "Okta from A", "ENC:a2"));
+    fromA.put("adfs", providerJson("adfs", "ADFS from A", "ENC:a3"));
+    Map<String, String> fromB = Map.of("okta", providerJson("okta", "Okta from B", "ENC:b2"));
+
+    CyclicBarrier startTogether = new CyclicBarrier(2);
+    ExecutorService writers = Executors.newFixedThreadPool(2);
+    try {
+      Future<Boolean> writeA =
+          writers.submit(
+              () -> {
+                startTogether.await(10, TimeUnit.SECONDS);
+                return newNode().replaceProvidersIfVersion(version, fromA);
+              });
+      Future<Boolean> writeB =
+          writers.submit(
+              () -> {
+                startTogether.await(10, TimeUnit.SECONDS);
+                return newNode().replaceProvidersIfVersion(version, fromB);
+              });
+
+      boolean aWon = writeA.get(30, TimeUnit.SECONDS);
+      boolean bWon = writeB.get(30, TimeUnit.SECONDS);
+      assertTrue(aWon ^ bWon, "exactly one overlapping writer must win the version check");
+
+      assertEquals(aWon ? fromA : fromB, providers(newNode()));
+    } finally {
+      writers.shutdownNow();
+    }
   }
 
   @Test

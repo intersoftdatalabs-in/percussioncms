@@ -26,7 +26,9 @@ import java.io.Serializable;
  * JPA entity for {@code PSX_SSO_IDP_CONFIG_STATE} (#9798): the single-row version counter for the
  * SSO IdP configuration registry. Every provider mutation bumps the version; registry writes
  * compare the version captured when the snapshot was read so a stale cluster-node write fails
- * instead of reverting another node's change.
+ * instead of reverting another node's change. Writers serialize on this row with a pessimistic
+ * lock ({@code PSSsoIdpConfigDao}), which makes that check-and-set atomic across nodes; the
+ * version column itself is a plain application counter, not a JPA {@code @Version}.
  */
 @Entity
 @Table(name = "PSX_SSO_IDP_CONFIG_STATE")

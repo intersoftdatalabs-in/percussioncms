@@ -24,6 +24,8 @@ import com.percussion.services.auth.sso.IPSSsoIdpConfigStore;
 import com.percussion.services.auth.sso.PSSsoIdpConfigSnapshot;
 import com.percussion.system.utils.PSBaseBean;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.OptimisticLockException;
 import jakarta.persistence.PersistenceContext;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -49,6 +51,15 @@ import org.springframework.transaction.support.TransactionTemplate;
  * material. Failures propagate as {@link RuntimeException} so callers fail closed instead of
  * silently falling back to per-node state. Single-node/test deployments without the database bean
  * keep the legacy JSON registry in {@code SsoIdpConfigAdaptor}.
+ *
+ * <p>Every write transaction first takes a {@link LockModeType#PESSIMISTIC_WRITE} lock on the
+ * singleton {@link PSSsoIdpConfigState} row (in that order everywhere, so writers serialize on
+ * the state row before touching provider rows). {@code replaceProvidersIfVersion} therefore
+ * makes its version check-and-set atomic across cluster nodes: a concurrent writer blocks on
+ * the lock until the holder commits, then re-reads the bumped version and is rejected instead
+ * of silently overwriting the winner's snapshot (callers surface that as HTTP 409). When the
+ * state row does not exist yet there is nothing to lock; the primary-key constraint on its
+ * first creation decides the race and the loser is mapped to the same rejection.
  */
 @PSBaseBean("sys_ssoIdpConfigStore")
 public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
@@ -129,6 +140,7 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
     try {
       writeTransactionTemplate.executeWithoutResult(
           status -> {
+            PSSsoIdpConfigState state = lockStateForUpdate();
             PSSsoIdpConfig existing = entityManager.find(PSSsoIdpConfig.class, id);
             if (existing != null) {
               existing.setConfigJson(providerJson);
@@ -141,7 +153,7 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
               row.setUpdatedAt(new Date());
               entityManager.persist(row);
             }
-            bumpVersion();
+            bumpVersion(state);
             entityManager.flush();
           });
     } catch (RuntimeException e) {
@@ -152,6 +164,7 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
       log.debug("SSO IdP config insert lost a uniqueness race: {}", e.getMessage());
       writeTransactionTemplate.executeWithoutResult(
           status -> {
+            PSSsoIdpConfigState state = lockStateForUpdate();
             PSSsoIdpConfig existing = entityManager.find(PSSsoIdpConfig.class, id);
             if (existing == null) {
               throw e;
@@ -159,7 +172,7 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
             existing.setConfigJson(providerJson);
             existing.setUpdatedAt(new Date());
             entityManager.merge(existing);
-            bumpVersion();
+            bumpVersion(state);
             entityManager.flush();
           });
     }
@@ -175,12 +188,13 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
     Boolean removed =
         writeTransactionTemplate.execute(
             status -> {
+              PSSsoIdpConfigState state = lockStateForUpdate();
               PSSsoIdpConfig existing = entityManager.find(PSSsoIdpConfig.class, id);
               if (existing == null) {
                 return false;
               }
               entityManager.remove(existing);
-              bumpVersion();
+              bumpVersion(state);
               entityManager.flush();
               return true;
             });
@@ -196,9 +210,11 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
       Boolean replaced =
           writeTransactionTemplate.execute(
               status -> {
-                PSSsoIdpConfigState state =
-                    entityManager.find(
-                        PSSsoIdpConfigState.class, PSSsoIdpConfigState.SINGLETON_ID);
+                // Atomic check-and-set: the pessimistic state-row lock serializes
+                // overlapping cluster writers, so a writer that blocked here re-reads
+                // the winner's bumped version after the winner commits and fails the
+                // version check below instead of lost-updating the registry (#9825).
+                PSSsoIdpConfigState state = lockStateForUpdate();
                 long current = state == null ? 0L : state.getVersion();
                 if (current != expectedVersion) {
                   return false;
@@ -228,16 +244,17 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
                     entityManager.merge(row);
                   }
                 }
-                bumpVersion();
+                bumpVersion(state);
                 entityManager.flush();
                 return true;
               });
       return Boolean.TRUE.equals(replaced);
     } catch (RuntimeException e) {
-      if (!isConstraintViolation(e)) {
+      if (!isConstraintViolation(e) && !isOptimisticLockFailure(e)) {
         throw e;
       }
-      // Another node created the initial state row first; the version check lost.
+      // Another node created the initial state row first (or committed a competing
+      // version bump); the version check lost and the caller surfaces HTTP 409.
       log.debug("SSO IdP config registry write lost a version race: {}", e.getMessage());
       return false;
     }
@@ -273,6 +290,7 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
       Boolean imported =
           writeTransactionTemplate.execute(
               status -> {
+                PSSsoIdpConfigState state = lockStateForUpdate();
                 if (entityManager.find(PSSsoIdpConfigImport.class, LEGACY_IMPORT_KEY) != null) {
                   return false;
                 }
@@ -284,7 +302,7 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
                   // Providers already exist (created in the database before any node imported):
                   // record the marker so the stale file is never resurrected over database edits.
                   recordMarker();
-                  bumpVersion();
+                  bumpVersion(state);
                   entityManager.flush();
                   return true;
                 }
@@ -293,7 +311,7 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
                   // calling) but contained no usable provider: record the marker so the
                   // migration is complete and readiness/mutations are unblocked.
                   recordMarker();
-                  bumpVersion();
+                  bumpVersion(state);
                   entityManager.flush();
                   return true;
                 }
@@ -309,7 +327,7 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
                   entityManager.persist(row);
                 }
                 recordMarker();
-                bumpVersion();
+                bumpVersion(state);
                 entityManager.flush();
                 return true;
               });
@@ -333,15 +351,30 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
     entityManager.persist(marker);
   }
 
-  /** Bumps the single-row registry version inside the caller's write transaction (#9798). */
-  private void bumpVersion() {
-    PSSsoIdpConfigState state =
-        entityManager.find(PSSsoIdpConfigState.class, PSSsoIdpConfigState.SINGLETON_ID);
+  /**
+   * Locks the singleton state row for this write transaction, or returns {@code null} when the
+   * row has not been created yet (the first writer creates it; the primary key decides that
+   * race). Callers must invoke this before touching provider rows so every writer acquires
+   * locks in the same state-row → provider-row order.
+   */
+  private PSSsoIdpConfigState lockStateForUpdate() {
+    return entityManager.find(
+        PSSsoIdpConfigState.class,
+        PSSsoIdpConfigState.SINGLETON_ID,
+        LockModeType.PESSIMISTIC_WRITE);
+  }
+
+  /**
+   * Bumps the single-row registry version inside the caller's write transaction (#9798). {@code
+   * state} is the row already locked by {@link #lockStateForUpdate()} (managed by this
+   * transaction), or {@code null} when this transaction creates the row at version 1.
+   */
+  private void bumpVersion(PSSsoIdpConfigState state) {
     if (state == null) {
-      state = new PSSsoIdpConfigState();
-      state.setStateId(PSSsoIdpConfigState.SINGLETON_ID);
-      state.setVersion(1L);
-      entityManager.persist(state);
+      PSSsoIdpConfigState created = new PSSsoIdpConfigState();
+      created.setStateId(PSSsoIdpConfigState.SINGLETON_ID);
+      created.setVersion(1L);
+      entityManager.persist(created);
     } else {
       state.setVersion(state.getVersion() + 1L);
       entityManager.merge(state);
@@ -379,6 +412,20 @@ public class PSSsoIdpConfigDao implements IPSSsoIdpConfigStore {
       throw new IllegalArgumentException("Invalid identity provider id");
     }
     return value;
+  }
+
+  /** True when the failure chain is a JPA optimistic-lock failure (lost version race). */
+  private static boolean isOptimisticLockFailure(Throwable failure) {
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      if (cause instanceof OptimisticLockException
+          || cause instanceof org.springframework.dao.OptimisticLockingFailureException) {
+        return true;
+      }
+      if (cause == cause.getCause()) {
+        break;
+      }
+    }
+    return false;
   }
 
   /** True when the failure chain is a unique/primary-key constraint violation (lost insert race). */

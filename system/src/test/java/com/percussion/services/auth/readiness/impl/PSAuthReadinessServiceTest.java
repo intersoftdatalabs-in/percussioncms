@@ -979,6 +979,32 @@ class PSAuthReadinessServiceTest {
   }
 
   @Test
+  void ssoIdpConfigStorageHealthWarnsWhenProviderCountUnavailableDuringDatabaseOutage() {
+    // (true, false, false, -1): fresh install, no legacy file, but the count is unknown
+    // because every DB snapshot call failed. Must be WARN/unavailable, never the
+    // fresh-install PASS "(no legacy registry to migrate)" (#9825 review).
+    PSAuthInfraCheck freshOutage =
+        ssoService()
+            .evaluateSsoIdpConfigStorageHealth(
+                new PSSsoIdpConfigReadinessInput(true, false, false, -1), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, freshOutage.getStatus());
+    assertTrue(freshOutage.getSummary().contains("unavailable"));
+    assertFalse(freshOutage.getSummary().contains("no legacy registry to migrate"));
+    assertTrue(freshOutage.getRemediation().contains("PSX_SSO_IDP_CONFIG"));
+
+    // (true, true, false, -1): import recorded, but the count still cannot be read.
+    PSAuthInfraCheck importedOutage =
+        ssoService()
+            .evaluateSsoIdpConfigStorageHealth(
+                new PSSsoIdpConfigReadinessInput(true, true, false, -1), SSO_NOW)
+            .get(0);
+    assertEquals(PSAuthCheckStatus.WARN, importedOutage.getStatus());
+    assertTrue(importedOutage.getSummary().contains("unavailable"));
+    assertTrue(importedOutage.getRemediation().contains("PSX_SSO_IDP_CONFIG"));
+  }
+
+  @Test
   void scimStorageHealthPassesWhenDatabaseBackedAndImportRecorded() {
     List<PSAuthInfraCheck> checks =
         ssoService()
