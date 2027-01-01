@@ -29,6 +29,7 @@ const { loginAsAdmin, BASE_URL, adminBasicAuthHeaders } = require("./helpers/aut
 const {
   ACL_TEST_IDS,
   explorerProductAclUrl,
+  saveFolderPropertiesUrl,
   isSaveFolderPropertiesUrl,
   isKnownExplorerSitesConsoleNoise,
 } = require("./helpers/explorer-folder-acl-save");
@@ -64,7 +65,7 @@ test.describe("Explorer folder security principal picker (#9848 / #4530)", () =>
   test(
     "UI: ROLE principal via type selector + autocomplete suggestion saves and cleans up",
     { tag: TAGS },
-    async ({ page }) => {
+    async ({ page, request }) => {
       test.setTimeout(180_000);
       const jsErrors = [];
       page.on("pageerror", (err) => jsErrors.push(String(err)));
@@ -80,6 +81,19 @@ test.describe("Explorer folder security principal picker (#9848 / #4530)", () =>
       page.on("response", (res) => {
         if (isSaveFolderPropertiesUrl(res.url()) && res.request().method() !== "OPTIONS") {
           saveStatuses.push(res.status());
+        }
+      });
+      // Capture the last save body so `finally` can restore the exact
+      // original ACL through the API, independent of picker UI state
+      // (codex r5, #9848).
+      let capturedSaveBody = null;
+      page.on("request", (req) => {
+        if (isSaveFolderPropertiesUrl(req.url()) && req.method() === "POST") {
+          try {
+            capturedSaveBody = req.postDataJSON();
+          } catch {
+            // Non-JSON body: no restore template; finally falls back to DOM check.
+          }
         }
       });
 
@@ -175,7 +189,22 @@ test.describe("Explorer folder security principal picker (#9848 / #4530)", () =>
         await expect(removeAdmin).toBeVisible({ timeout: 10_000 });
       }
 
+      // Full original Write rows (name+type) captured from the panel
+      // before any mutation; the finally block restores exactly these
+      // through the API (codex r5: UI-driven restore breaks when the
+      // picker editor is left open by an earlier failure).
+      async function writeRows() {
+        const rows = [];
+        for (const li of await writeList.locator("li").all()) {
+          const txt = ((await li.textContent()) || "").trim();
+          const m = txt.match(/^(\S+) \((USER|ROLE)\)/);
+          if (m) rows.push({ name: m[1], type: m[2] });
+        }
+        return rows.sort((a, b) => `${a.type}:${a.name}`.localeCompare(`${b.type}:${b.name}`));
+      }
+      const initialWriteRows = await writeRows();
       const initialAdminTypes = await adminRowTypes();
+
       try {
         // Clean slate regardless of what a previous run left behind.
         await removeAllAdminRows();
@@ -189,16 +218,36 @@ test.describe("Explorer folder security principal picker (#9848 / #4530)", () =>
         await expect(page.locator(`[data-testid="${ACL_TEST_IDS.securityError}"]`)).toHaveCount(0);
         expect(saveStatuses[saveStatuses.length - 1]).toBe(200);
       } finally {
-        // Restore the original Write ACL for Admin exactly (best-effort
-        // if the panel itself failed to load above).
-        await removeAllAdminRows().catch(() => {});
-        for (const type of initialAdminTypes) {
-          await addAdminPrincipal(type, false).catch(() => {});
+        // Reset any open add-principal editor, then restore the exact
+        // original Write ACL via the API using the captured save body
+        // as the template (independent of picker UI state).
+        const cancel = page.locator(`[data-testid="${WRITE}-add-cancel"]`);
+        if (await cancel.count()) {
+          await cancel.first().click().catch(() => {});
         }
-        if (initialAdminTypes.length > 0) {
-          await saveWithLockoutConfirm().catch(() => {});
+        if (capturedSaveBody?.FolderProperties?.id) {
+          const body = JSON.parse(JSON.stringify(capturedSaveBody));
+          body.FolderProperties.permission = {
+            ...(body.FolderProperties.permission ?? {}),
+            writePrincipals: initialWriteRows,
+          };
+          const res = await request.post(saveFolderPropertiesUrl(BASE_URL), {
+            headers: { ...adminBasicAuthHeaders(), "Content-Type": "application/json" },
+            data: body,
+          });
+          expect(res.status(), "ACL restore save must be 200").toBe(200);
+          saveStatuses.push(res.status());
         }
       }
+      // Verify the persisted ACL: reopen the panel (fresh server load,
+      // so DOM rows reflect the API-restored state, not stale UI) and
+      // compare the full Write row set to the captured original.
+      const toggle = page.locator(`[data-testid="${ACL_TEST_IDS.toggleSecurity}"]`);
+      await toggle.click();
+      await expect(panel).toBeHidden({ timeout: 10_000 }).catch(() => {});
+      await toggle.click();
+      await expect(panel).toBeVisible({ timeout: 25_000 });
+      expect(await writeRows()).toEqual(initialWriteRows);
       expect(await adminRowTypes()).toEqual(initialAdminTypes);
       expect(saveStatuses[saveStatuses.length - 1]).toBe(200);
 
