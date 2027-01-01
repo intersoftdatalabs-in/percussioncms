@@ -28,6 +28,7 @@ const TEST_TIMEOUT = 30_000;
 const PAGE_ID = "16777215-101-551";
 const OTHER_ID = "16777215-101-552";
 const FOLDER_ID = "16777215-101-703";
+const SECRET_ID = "16777215-101-554";
 
 const CHILDREN: PSPathItem[] = [
   {
@@ -57,6 +58,14 @@ const CHILDREN: PSPathItem[] = [
     path: "/Sites/Demo/Orphan",
     type: "percPage",
     accessLevel: "WRITE",
+  },
+  {
+    id: SECRET_ID,
+    name: "Secret",
+    path: "/Sites/Demo/Secret",
+    type: "percPage",
+    // Wire token outside the typed union; canRead rejects it (#9834).
+    accessLevel: "NONE" as PSPathItem["accessLevel"],
   },
 ];
 
@@ -156,6 +165,17 @@ describe("DetailList favorites star column (#9824)", () => {
     expect(star).toBeDisabled();
     expect(star).toHaveAttribute("data-bookmark-pending", "true");
     expect(star).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("shows no star on an unreadable row and never invokes the toggle (#9834)", { timeout: TEST_TIMEOUT }, async () => {
+    const { onToggleRowBookmark } = await renderList();
+    const row = screen.getByTestId(`detail-row-${SECRET_ID}`);
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByTestId(`detail-favorite-${SECRET_ID}`)).toBeNull();
+    // Even a synthetic click on the row cell cannot star the secret row:
+    // no star button exists to receive it, and the row stays unselectable.
+    fireEvent.click(row);
+    expect(onToggleRowBookmark).not.toHaveBeenCalled();
   });
 
   it("omits the star column entirely when the host passes no toggle", { timeout: TEST_TIMEOUT }, async () => {

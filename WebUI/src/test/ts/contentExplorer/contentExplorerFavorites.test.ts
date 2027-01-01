@@ -52,6 +52,21 @@ describe("contentExplorerFavorites helpers (#9824)", () => {
     expect(isBookmarkableExplorerRow(null)).toBe(false);
   });
 
+  it("never marks unreadable rows as bookmarkable (#9834)", () => {
+    // Wire token outside the typed union; canRead rejects anything that is
+    // not ADMIN/WRITE/READ/VIEW (blank stays readable).
+    const unreadable = "NONE" as PSPathItem["accessLevel"];
+    expect(
+      isBookmarkableExplorerRow(row({ id: "16777215-101-551", accessLevel: unreadable })),
+    ).toBe(false);
+    expect(
+      isBookmarkableExplorerRow(row({ id: "551", accessLevel: unreadable })),
+    ).toBe(false);
+    expect(
+      isBookmarkableExplorerRow(row({ id: "16777215-101-551", accessLevel: "READ" })),
+    ).toBe(true);
+  });
+
   it("never marks folders or sites as bookmarkable", () => {
     expect(
       isBookmarkableExplorerRow(
@@ -91,6 +106,17 @@ describe("contentExplorerFavorites helpers (#9824)", () => {
         type: undefined,
       },
     ]);
+  });
+
+  it("dedupes numeric and GUID forms of one favorite (#9834)", () => {
+    const rows = favoriteRowsFromItems([
+      { id: "16777215-101-551", name: "Home", path: "/Sites/Demo/Home" },
+      { id: "551", name: "Home (numeric)", path: "/Sites/Demo/Home" },
+      { id: "552", name: "About", path: "/Sites/Demo/About" },
+      { id: "16777215-101-552", name: "About (GUID)", path: "/Sites/Demo/About" },
+    ]);
+    expect(rows.map((r) => r.id)).toEqual(["16777215-101-551", "552"]);
+    expect(rows.map((r) => r.name)).toEqual(["Home", "About"]);
   });
 
   it("handles null/undefined item lists", () => {

@@ -34,9 +34,13 @@
  * live CMS.</p>
  */
 
+import {
+  contentIdEquivalenceKey,
+  unwrapExplorerWireId,
+} from "../api/contentExplorer/pathItemId";
 import type { PSPathItem } from "../api/contentExplorer/types";
 import type { ContentListItem } from "../api/home/types";
-import { isFolder } from "./selection";
+import { canRead, isFolder } from "./selection";
 
 /** One favorited page row rendered in the Explorer Favorites panel. */
 export interface FavoritePageRow {
@@ -59,8 +63,13 @@ export function favoriteIdOf(
     return item.trim();
   }
   const raw = item as { id?: unknown; contentId?: unknown };
-  if (raw.id != null && String(raw.id).trim()) {
-    return String(raw.id).trim();
+  if (raw.id != null) {
+    // Unwrap Jackson GUID objects / numeric ids before stringifying so an
+    // object id never degrades to "[object Object]" (#9834).
+    const unwrapped = unwrapExplorerWireId(raw.id);
+    if (unwrapped != null && String(unwrapped).trim()) {
+      return String(unwrapped).trim();
+    }
   }
   if (raw.contentId != null && String(raw.contentId).trim()) {
     return String(raw.contentId).trim();
@@ -69,9 +78,12 @@ export function favoriteIdOf(
 }
 
 /**
- * True when an Explorer list row can be starred: a non-folder row with an id
- * (mirrors {@code isBookmarkableItem} in {@code api/home/homeApi.ts}).
- * Folders, sites, and id-less rows show no star affordance.
+ * True when an Explorer list row can be starred: a non-folder, readable
+ * row with an id (mirrors {@code isBookmarkableItem} in
+ * {@code api/home/homeApi.ts}). Folders, sites, id-less rows, and rows the
+ * user cannot read ({@code canRead} false — the row is aria-disabled and
+ * excluded from selection/drag) show no star affordance, so an
+ * inaccessible item can never be bookmarked from the list (#9834).
  */
 export function isBookmarkableExplorerRow(
   item: PSPathItem | null | undefined,
@@ -80,6 +92,9 @@ export function isBookmarkableExplorerRow(
     return false;
   }
   if (isFolder(item)) {
+    return false;
+  }
+  if (!canRead(item)) {
     return false;
   }
   return favoriteIdOf(item).length > 0;
@@ -127,14 +142,17 @@ export function favoriteRowsFromItems(
       continue;
     }
     const id = favoriteIdOf(item);
-    if (!id || seen.has(id)) {
+    // Dedupe on the canonical content id: a bare numeric id and its GUID
+    // form are one favorite, not two panel rows (#9834).
+    const seenKey = contentIdEquivalenceKey(id);
+    if (!id || !seenKey || seen.has(seenKey)) {
       continue;
     }
     const type = item.type != null ? String(item.type).toLowerCase() : "";
     if (item.folder === true || type === "folder" || type === "site") {
       continue;
     }
-    seen.add(id);
+    seen.add(seenKey);
     const name = String(item.name ?? item.title ?? item.path ?? id);
     rows.push({
       id,

@@ -84,10 +84,62 @@ function hasFavoriteId(value) {
   return String(value || "").trim().length > 0;
 }
 
+/**
+ * Trim, drop blanks, and de-duplicate favorite ids (order preserved). Used
+ * to snapshot the account's pre-existing favorites before a spec clears
+ * them and to restore exactly that set afterwards (#9834).
+ *
+ * @param {unknown} values
+ * @returns {string[]}
+ */
+function uniqueFavoriteIds(values) {
+  const seen = new Set();
+  const out = [];
+  for (const value of Array.isArray(values) ? values : []) {
+    const id = String(value == null ? "" : value).trim();
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+/**
+ * Services root for the current page, mirroring the WebUI
+ * {@code detectServicesRoot} contract: a {@code /Rhythmyx} context path
+ * keeps its prefix, every other context serves {@code /services}.
+ *
+ * @param {string} pathname
+ * @returns {string}
+ */
+function bookmarkServicesRoot(pathname) {
+  const path = String(pathname || "");
+  if (path === "/Rhythmyx" || path.startsWith("/Rhythmyx/")) {
+    return "/Rhythmyx/services";
+  }
+  return "/services";
+}
+
+/**
+ * PUT add-to-favorites URL for one id under a services root.
+ *
+ * @param {string} servicesRoot
+ * @param {string} id
+ * @returns {string}
+ */
+function addToMyPagesUrl(servicesRoot, id) {
+  const root = String(servicesRoot || "").replace(/\/$/, "");
+  return `${root}/${BOOKMARK_URL_SEGMENTS.addToMyPages}/${encodeURIComponent(String(id || ""))}`;
+}
+
 module.exports = {
   TEST_IDS,
   BOOKMARK_URL_SEGMENTS,
   explorerFavoritesUrl,
   isKnownExplorerFavoritesConsoleNoise,
   hasFavoriteId,
+  uniqueFavoriteIds,
+  bookmarkServicesRoot,
+  addToMyPagesUrl,
 };

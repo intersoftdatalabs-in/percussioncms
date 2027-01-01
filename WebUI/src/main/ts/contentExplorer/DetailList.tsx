@@ -2441,16 +2441,18 @@ export function DetailList({
                 },
                 /*
                  * Favorites star cell (#9824, parent #4530). Only bookmarkable
-                 * (non-folder, id-bearing) rows render the toggle; folders and
-                 * id-less rows keep an empty cell. The button stops click and
-                 * keyboard activation from bubbling into the row handlers so
-                 * roving-tabindex selection/open behavior is unchanged.
+                 * (non-folder, id-bearing, readable) rows render the toggle;
+                 * folders, id-less rows, and unreadable rows (visible ===
+                 * false, aria-disabled) keep an empty cell (#9834). The
+                 * button stops click and keyboard activation from bubbling
+                 * into the row handlers so roving-tabindex selection/open
+                 * behavior is unchanged.
                  */
                 ...(onToggleRowBookmark
                   ? [
                       {
                         content: (() => {
-                          if (!isBookmarkableExplorerRow(item)) {
+                          if (!visible || !isBookmarkableExplorerRow(item)) {
                             return null;
                           }
                           const bookmarked = isRowBookmarked?.(item) === true;
@@ -2477,6 +2479,9 @@ export function DetailList({
                               disabled={pending}
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (!visible) {
+                                  return;
+                                }
                                 onToggleRowBookmark(item);
                               }}
                               onKeyDown={(e) => {

@@ -40,6 +40,10 @@ const adminBootstrap: SpaBootstrap = {
 const HOME_ID = "16777215-101-551";
 const ABOUT_ID = "16777215-101-552";
 const FOLDER_ID = "16777215-101-703";
+// Explorer rows may carry only the bare numeric content id (#9834).
+const NUMERIC_ID = "553";
+const NUMERIC_GUID = "16777215-101-553";
+const SECRET_ID = "16777215-101-554";
 
 const ROWS = [
   {
@@ -62,6 +66,21 @@ const ROWS = [
     path: "/Sites/Demo/Subfolders",
     type: "Folder",
     category: "folder",
+  },
+  {
+    id: NUMERIC_ID,
+    name: "Numeric",
+    path: "/Sites/Demo/Numeric",
+    type: "percPage",
+    leaf: true,
+  },
+  {
+    id: SECRET_ID,
+    name: "Secret",
+    path: "/Sites/Demo/Secret",
+    type: "percPage",
+    leaf: true,
+    accessLevel: "NONE",
   },
 ];
 
@@ -301,6 +320,56 @@ describe("Explorer Favorites star + panel (#9824)", () => {
       () => expect(toggle).toHaveAttribute("aria-pressed", "false"),
       { timeout: ROUND_TRIP_TIMEOUT },
     );
+  });
+
+  it("stars a bare-numeric-id row favorited by GUID and unstarring removes by GUID (#9834)", { timeout: TEST_TIMEOUT }, async () => {
+    const { calls, favorites } = await renderExplorer({
+      favorites: [
+        {
+          id: NUMERIC_GUID,
+          name: "Numeric",
+          path: "/Sites/Demo/Numeric",
+          type: "percPage",
+        },
+      ],
+    });
+    const numericStar = screen.getByTestId(`detail-favorite-${NUMERIC_ID}`);
+    await waitFor(
+      () => expect(numericStar).toHaveAttribute("aria-pressed", "true"),
+      { timeout: ROUND_TRIP_TIMEOUT },
+    );
+    fireEvent.click(numericStar);
+    await waitFor(
+      () =>
+        expect(
+          calls.some(
+            (c) =>
+              c.method === "DELETE" &&
+              c.url.includes("removefrommypages") &&
+              c.url.includes(NUMERIC_GUID),
+          ),
+        ).toBe(true),
+      { timeout: ROUND_TRIP_TIMEOUT },
+    );
+    expect(calls.some((c) => c.url.includes("addtomypages"))).toBe(false);
+    await waitFor(
+      () => expect(numericStar).toHaveAttribute("aria-pressed", "false"),
+      { timeout: ROUND_TRIP_TIMEOUT },
+    );
+    expect(favorites).toEqual([]);
+  });
+
+  it("shows no star and no selected-item toggle for an unreadable row (#9834)", { timeout: TEST_TIMEOUT }, async () => {
+    await renderExplorer();
+    expect(screen.queryByTestId(`detail-favorite-${SECRET_ID}`)).toBeNull();
+    expect(screen.getByTestId(`detail-row-${SECRET_ID}`)).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    fireEvent.click(screen.getByTestId(`detail-row-${SECRET_ID}`));
+    expect(
+      screen.queryByTestId("explorer-toggle-favorite-selected"),
+    ).toBeNull();
   });
 
   it("Favorites panel rows open the page through the shell open handler", { timeout: TEST_TIMEOUT }, async () => {

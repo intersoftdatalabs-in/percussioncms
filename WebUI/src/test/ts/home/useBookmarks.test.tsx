@@ -17,7 +17,10 @@
 
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useBookmarks } from "@/home/hooks/useBookmarks";
+import {
+  hasPendingBookmark,
+  useBookmarks,
+} from "@/home/hooks/useBookmarks";
 import {
   addToMyPages,
   fetchMyContent,
@@ -178,6 +181,80 @@ describe("useBookmarks (#8952)", () => {
     expect(toggled).toBe(false);
     expect(mockedAdd).not.toHaveBeenCalled();
     expect(mockedRemove).not.toHaveBeenCalled();
+  });
+
+  it("matches a GUID bookmark from a bare numeric id, and toggles it off by the stored GUID (#9834)", async () => {
+    const GUID = "16777215-101-551";
+    mockedFetch.mockResolvedValue(
+      rows({ id: GUID, name: "Home", path: "/Sites/Demo/Home" }),
+    );
+    const { result } = await renderLoaded();
+
+    // Numeric representations see the GUID bookmark as favorited.
+    expect(result.current.isBookmarked("551")).toBe(true);
+    expect(result.current.isBookmarked(551)).toBe(true);
+    expect(result.current.isBookmarked({ id: "551" })).toBe(true);
+    expect(result.current.isBookmarked("552")).toBe(false);
+
+    // Toggling from the numeric id removes (not re-adds) using the stored GUID.
+    await act(async () => {
+      expect(await result.current.toggleBookmark("551")).toBe(true);
+    });
+    expect(mockedRemove).toHaveBeenCalledWith(GUID);
+    expect(mockedAdd).not.toHaveBeenCalled();
+    expect(result.current.isBookmarked(GUID)).toBe(false);
+    expect(result.current.bookmarkItems).toEqual([]);
+
+    // Re-adding via the numeric id then matches the GUID form, with no
+    // duplicate bookmark row.
+    await act(async () => {
+      expect(
+        await result.current.toggleBookmark({
+          id: "551",
+          name: "Home",
+          path: "/Sites/Demo/Home",
+        }),
+      ).toBe(true);
+    });
+    expect(mockedAdd).toHaveBeenCalledWith("551");
+    expect(result.current.isBookmarked(GUID)).toBe(true);
+    expect(result.current.bookmarkItems).toHaveLength(1);
+
+    // Removing by GUID drops the numeric representation too.
+    await act(async () => {
+      expect(await result.current.removeBookmark(GUID)).toBe(true);
+    });
+    expect(result.current.isBookmarked("551")).toBe(false);
+    expect(result.current.bookmarkItems).toEqual([]);
+  });
+
+  it("answers pending across numeric/GUID representations (#9834)", async () => {
+    const { result } = await renderLoaded();
+    let release: (() => void) | undefined;
+    mockedAdd.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    let addPromise: Promise<boolean> | undefined;
+    act(() => {
+      addPromise = result.current.addBookmark("551");
+    });
+    expect(
+      hasPendingBookmark(result.current.pendingIds, "16777215-101-551"),
+    ).toBe(true);
+    expect(hasPendingBookmark(result.current.pendingIds, "551")).toBe(true);
+    expect(
+      hasPendingBookmark(result.current.pendingIds, "16777215-101-552"),
+    ).toBe(false);
+    await act(async () => {
+      release?.();
+      await addPromise;
+    });
+    expect(
+      hasPendingBookmark(result.current.pendingIds, "16777215-101-551"),
+    ).toBe(false);
   });
 
   it("keeps membership unchanged and reports the error when the API fails", async () => {

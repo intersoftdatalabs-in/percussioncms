@@ -26,9 +26,12 @@ const assert = require("node:assert/strict");
 const {
   TEST_IDS,
   BOOKMARK_URL_SEGMENTS,
+  addToMyPagesUrl,
+  bookmarkServicesRoot,
   explorerFavoritesUrl,
   isKnownExplorerFavoritesConsoleNoise,
   hasFavoriteId,
+  uniqueFavoriteIds,
 } = require("../helpers/explorer-favorites");
 
 describe("explorer-favorites helpers (#9824)", () => {
@@ -83,5 +86,39 @@ describe("explorer-favorites helpers (#9824)", () => {
     assert.equal(hasFavoriteId("  "), false);
     assert.equal(hasFavoriteId(""), false);
     assert.equal(hasFavoriteId(null), false);
+  });
+
+  it("snapshots unique trimmed favorite ids, preserving order (#9834)", () => {
+    assert.deepEqual(
+      uniqueFavoriteIds([
+        " 16777215-101-551 ",
+        "16777215-101-551",
+        "",
+        "16777215-101-552",
+        null,
+        "16777215-101-552",
+      ]),
+      ["16777215-101-551", "16777215-101-552"],
+    );
+    assert.deepEqual(uniqueFavoriteIds([]), []);
+    assert.deepEqual(uniqueFavoriteIds(undefined), []);
+  });
+
+  it("mirrors the WebUI services-root contract for restores (#9834)", () => {
+    assert.equal(bookmarkServicesRoot("/Rhythmyx/cm/app/spa.jsp"), "/Rhythmyx/services");
+    assert.equal(bookmarkServicesRoot("/Rhythmyx"), "/Rhythmyx/services");
+    assert.equal(bookmarkServicesRoot("/cm/app/spa.jsp"), "/services");
+    assert.equal(bookmarkServicesRoot(""), "/services");
+  });
+
+  it("builds encoded add-to-favorites restore URLs (#9834)", () => {
+    assert.equal(
+      addToMyPagesUrl("/services", "16777215-101-551"),
+      "/services/itemmanagement/item/addtomypages/16777215-101-551",
+    );
+    assert.equal(
+      addToMyPagesUrl("/Rhythmyx/services/", "a b"),
+      "/Rhythmyx/services/itemmanagement/item/addtomypages/a%20b",
+    );
   });
 });

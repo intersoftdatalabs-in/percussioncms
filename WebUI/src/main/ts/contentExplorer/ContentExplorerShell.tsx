@@ -145,7 +145,10 @@ import {
   isBookmarkableExplorerRow,
   type FavoritePageRow,
 } from "./contentExplorerFavorites";
-import { useBookmarks } from "../home/hooks/useBookmarks";
+import {
+  hasPendingBookmark,
+  useBookmarks,
+} from "../home/hooks/useBookmarks";
 import {
   browserRecentStorage,
   dropRecentItem,
@@ -5209,14 +5212,18 @@ function ContentExplorerShellInner({
                       : EXPLORER_MSG.FAVORITES_ADD,
                   )}: ${selection.item?.name ?? ""}`}
                   title={message(
-                    favoritePendingIds.has(String(selection.item?.id ?? "").trim())
+                    hasPendingBookmark(
+                      favoritePendingIds,
+                      selection.item?.id,
+                    )
                       ? EXPLORER_MSG.FAVORITES_UPDATING
                       : isFavorite(selection.item?.id)
                         ? EXPLORER_MSG.FAVORITES_REMOVE
                         : EXPLORER_MSG.FAVORITES_ADD,
                   )}
-                  disabled={favoritePendingIds.has(
-                    String(selection.item?.id ?? "").trim(),
+                  disabled={hasPendingBookmark(
+                    favoritePendingIds,
+                    selection.item?.id,
                   )}
                   onClick={() => {
                     if (selection.item) {
@@ -5845,8 +5852,7 @@ function ContentExplorerShellInner({
           onRowCountChange={setFolderRowCount}
           isRowBookmarked={(item) => isFavorite(item.id)}
           isRowBookmarkPending={(item) =>
-            item.id != null &&
-            favoritePendingIds.has(String(item.id).trim())
+            hasPendingBookmark(favoritePendingIds, item.id)
           }
           onToggleRowBookmark={handleToggleRowFavorite}
           // Detail-list drag-and-drop move/copy + OS file upload (#8110):
