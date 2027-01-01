@@ -178,6 +178,11 @@ test.describe("Explorer URL deep-linking & history sync (#9849 / #4530)", () => 
 
       expect(jsErrors, jsErrors.join("\n")).toEqual([]);
       await expectNoSeriousA11yViolations(page, SHELL);
+      // Live Proof (#6305): pass-run capture of the restored folder + panel;
+      // committed copy under docs/ai-generated/proofs/.
+      await page.screenshot({
+        path: "test-results/live-proof-9849-explorer-url-deep-linking.png",
+      });
     },
   );
 
