@@ -279,6 +279,16 @@ const FACETS_PAYLOAD = {
   "clientproxy.properties",
   ".key",
   ".legacy-key",
+  "fop.config",
+  "default.xml",
+  "tree.xml",
+  "ContentEditorSystemDef.xml",
+  "InstallPackages.xml",
+  "InstallPackages.upgrade.xml",
+  "sys_DatabaseFunctionDefs.xml",
+  "velocity.properties",
+  "velocity-precompile.properties",
+  "tools.xml",
   ],
   total: 3,
   modifiedCount: 1,
@@ -1136,6 +1146,134 @@ const JAVA_PLUGIN_ENTRY = {
   sourceFile: "config.xml",
   dataType: "string",
   currentValue: "http://java.sun.com/update/1.5.0/jinstall-1_5_0-windows-i386.cab",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+// Read-only remaining deployed config file samples (#9780). Synthetic masked value only.
+const FOP_VERSION_ENTRY = {
+  key: "fop.version",
+  displayName: "FOP configuration version",
+  category: "Publishing",
+  sourceFile: "fop.config",
+  dataType: "string",
+  currentValue: "1.0",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const FOP_RENDERER_FILTER_ENTRY = {
+  key: "fop.renderer.application-pdf.filterList",
+  displayName: "FOP renderer application/pdf filter list",
+  category: "Publishing",
+  sourceFile: "fop.config",
+  dataType: "list",
+  currentValue: "flate",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const CATEGORIES_DEFAULT_ENTRY = {
+  key: "categories.default.treeUrl",
+  displayName: "Category tree configuration URL",
+  category: "Server",
+  sourceFile: "default.xml",
+  dataType: "string",
+  currentValue: "../rx_resources/category/category.xml",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const CONTENT_EDITOR_CACHE_ENTRY = {
+  key: "contentEditorSystemDef.cacheTimeout",
+  displayName: "Content editor system definition cache timeout",
+  category: "Server",
+  sourceFile: "ContentEditorSystemDef.xml",
+  dataType: "integer",
+  currentValue: "15",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const CONTENT_EDITOR_BACKEND_PASSWORD_ENTRY = {
+  key: "contentEditorSystemDef.systemLocator.backend.0.password",
+  displayName: "Content editor backend 0 password",
+  category: "Server",
+  sourceFile: "ContentEditorSystemDef.xml",
+  dataType: "string",
+  currentValue: "********",
+  secret: true,
+  secretConfigured: true,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const INSTALL_PACKAGES_ENTRY = {
+  key: "installPackages.entry.perc.workflow.status",
+  displayName: "Package installer entry 0 (perc.workflow) status",
+  category: "Server",
+  sourceFile: "InstallPackages.xml",
+  dataType: "string",
+  currentValue: "PENDING",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const SYS_DATABASE_FUNCTION_ENTRY = {
+  key: "sysDatabaseFunction.LEFT.any.body",
+  displayName: "Database function LEFT (*) SQL body",
+  category: "Datasources",
+  sourceFile: "sys_DatabaseFunctionDefs.xml",
+  dataType: "string",
+  currentValue: "LEFT({0}, {1})",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const VELOCITY_SETTING_ENTRY = {
+  key: "velocity.parser.space_gobbling",
+  displayName: "Velocity parser.space_gobbling",
+  category: "Server",
+  sourceFile: "velocity.properties",
+  dataType: "string",
+  currentValue: "structured",
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: false,
+  readOnly: true,
+};
+
+const VELOCITY_TOOLS_ENTRY = {
+  key: "velocityTools.application.list.class",
+  displayName: "Velocity tool application.list class",
+  category: "Server",
+  sourceFile: "tools.xml",
+  dataType: "string",
+  currentValue: "com.percussion.extension.PSVelocityListTool",
   secret: false,
   restartRequired: true,
   visibility: "ADMIN",
@@ -6230,6 +6368,170 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     if (instanceKey) {
       expect(instanceKey.category).toBe("Security");
       expect(instanceKey.secret).toBe(true);
+    }
+  });
+
+  test("remaining deployed config files render read-only with filters (#9780)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: FOP, Categories, ContentEditorSystemDef, installer package,
+    // database function, and Velocity entries show Read-only + Admin visibility, mask backend
+    // credentials, and expose the new source filters.
+    const consoleErrors = watchConsole(page);
+    const entries = [
+      FOP_VERSION_ENTRY,
+      FOP_RENDERER_FILTER_ENTRY,
+      CATEGORIES_DEFAULT_ENTRY,
+      CONTENT_EDITOR_CACHE_ENTRY,
+      CONTENT_EDITOR_BACKEND_PASSWORD_ENTRY,
+      INSTALL_PACKAGES_ENTRY,
+      SYS_DATABASE_FUNCTION_ENTRY,
+      VELOCITY_SETTING_ENTRY,
+      VELOCITY_TOOLS_ENTRY,
+    ];
+    await page.route("**/configcatalog**", async (route) => {
+      if (route.request().url().includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (route.request().method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    for (const entry of entries) {
+      await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText("Admin");
+    }
+    await expect(
+      page.getByTestId("config-current-contentEditorSystemDef.cacheTimeout"),
+    ).toContainText("15");
+    await expect(
+      page.getByTestId("config-current-contentEditorSystemDef.systemLocator.backend.0.password"),
+    ).toContainText("********");
+
+    for (const source of [
+      "fop.config",
+      "default.xml",
+      "tree.xml",
+      "ContentEditorSystemDef.xml",
+      "InstallPackages.xml",
+      "InstallPackages.upgrade.xml",
+      "sys_DatabaseFunctionDefs.xml",
+      "velocity.properties",
+      "velocity-precompile.properties",
+      "tools.xml",
+    ]) {
+      await expect(
+        page.locator(`#perc-config-source option[value="${source}"]`),
+      ).toHaveCount(1);
+    }
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9780-config-legacy-deployed.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live remaining deployed config files are discovered read-only (#9780)", async ({
+    page,
+  }) => {
+    await loginAsAdmin(page);
+    await gotoConfigurationCatalogShell(page);
+
+    const summary = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const sources = [
+        "fop.config",
+        "default.xml",
+        "tree.xml",
+        "ContentEditorSystemDef.xml",
+        "InstallPackages.xml",
+        "InstallPackages.upgrade.xml",
+        "sys_DatabaseFunctionDefs.xml",
+        "velocity.properties",
+        "velocity-precompile.properties",
+        "tools.xml",
+      ];
+      const bySource = {};
+      for (const sourceFile of sources) {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        if (!response.ok) {
+          throw new Error(
+            `configcatalog fetch failed for ${sourceFile}: HTTP ${response.status}`,
+          );
+        }
+        const data = await response.json();
+        const rows = Array.isArray(data)
+          ? data
+          : data.ConfigurationCatalogEntry || data.entries;
+        if (!Array.isArray(rows)) {
+          throw new Error(
+            `Unexpected configcatalog shape for ${sourceFile}: ${Object.keys(data).join(",")}`,
+          );
+        }
+        bySource[sourceFile] = rows;
+      }
+      return bySource;
+    }, BASE_URL);
+
+    const allEntries = Object.values(summary).flat();
+    test.skip(
+      allEntries.length === 0,
+      "no remaining deployed config files discovered on this cell layout",
+    );
+    for (const [sourceFile, entries] of Object.entries(summary)) {
+      for (const entry of entries) {
+        expect(entry.readOnly, `${sourceFile}:${entry.key}`).toBe(true);
+        expect(entry.visibility, `${sourceFile}:${entry.key}`).toBe("ADMIN");
+        if (entry.secret && entry.secretConfigured) {
+          expect(entry.currentValue, `${sourceFile}:${entry.key}`).toBe("********");
+        }
+      }
+    }
+    const cacheTimeout = (summary["ContentEditorSystemDef.xml"] || []).find(
+      (e) => e.key === "contentEditorSystemDef.cacheTimeout",
+    );
+    if (cacheTimeout) {
+      expect(cacheTimeout.category).toBe("Server");
+      expect(String(cacheTimeout.currentValue)).toBe("15");
+    }
+    const velocitySetting = (summary["velocity.properties"] || []).find(
+      (e) => e.key === "velocity.parser.space_gobbling",
+    );
+    if (velocitySetting) {
+      expect(velocitySetting.category).toBe("Server");
     }
   });
 
