@@ -172,6 +172,13 @@ async function openLayoutTab(page) {
   });
 }
 
+async function openGeneralTab(page) {
+  await page.locator('[data-testid="developer-slot-tab-general"]').click();
+  await expect(page.locator('[data-testid="developer-slot-label"]')).toBeVisible({
+    timeout: 20_000,
+  });
+}
+
 async function lockEdit(page) {
   await page.locator('[data-testid="developer-slot-lock-edit"]').click();
   await expect(orientation(page)).toBeEnabled({ timeout: 20_000 });
@@ -268,12 +275,16 @@ test.describe("Developer slot layout & styles (#9922)", () => {
     });
 
     // Leaving the tab untouched omits layout/styles on a properties-only save.
+    // The slot label lives on the General tab; switching there leaves the
+    // Layout & Styles drafts untouched, so the save must omit both maps.
+    await openGeneralTab(page);
     await lockEdit(page);
     await page.locator('[data-testid="developer-slot-label"]').fill(`${name} renamed label`);
     const labelSave = await savePut(page);
     const labelBody = detailBody(labelSave.request().postDataJSON());
     expect(labelBody).not.toHaveProperty("slotLayout");
     expect(labelBody).not.toHaveProperty("slotStyles");
+    await openLayoutTab(page);
     await expect(rootclass(page)).toHaveValue("qa9922root");
 
     await reopenSlotLayout(page, name);
