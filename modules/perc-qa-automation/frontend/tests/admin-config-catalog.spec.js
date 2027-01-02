@@ -9376,4 +9376,177 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await settleConfigurationCatalogNetwork(page);
     assertQuietConsole(consoleErrors);
   });
+
+  test("facet filters secret/restartRequired/type with counts, deep-link reload, and API parity (#9908)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Facets API proof: secretCount / restartRequiredCount / sorted distinct types (#9908).
+    const facets = await page.evaluate(async (baseUrl) => {
+      const response = await fetch(`${baseUrl}/Rhythmyx/services/configcatalog/facets`, {
+        headers: { Accept: "application/json" },
+      });
+      const body = JSON.parse(await response.text());
+      const facetsBody =
+        body.ConfigurationCatalogFacets || body.configurationCatalogFacets || body;
+      return {
+        status: response.status,
+        secretCount: facetsBody.secretCount,
+        restartRequiredCount: facetsBody.restartRequiredCount,
+        types: facetsBody.types || [],
+      };
+    }, BASE_URL);
+    expect(facets.status).toBe(200);
+    expect(facets.secretCount).toBeGreaterThan(0);
+    expect(facets.restartRequiredCount).toBeGreaterThan(0);
+    expect(facets.types).toContain("integer");
+    expect(facets.types).toContain("string");
+    const sortedTypes = [...facets.types].sort((a, b) =>
+      a.toLowerCase().localeCompare(b.toLowerCase()),
+    );
+    expect(facets.types).toEqual(sortedTypes);
+
+    // Secret only: server-side filter, short deep-link param, count shown next to the toggle.
+    const secretToggleText =
+      (await page.getByTestId("config-secret-only").textContent()) ?? "";
+    expect(secretToggleText).toContain(`(${facets.secretCount})`);
+    await page.getByTestId("config-secret-only").check();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("secret"), { timeout: 10_000 })
+      .toBe("1");
+    await settleConfigurationCatalogNetwork(page);
+    await expect(page.getByTestId("config-row-bindPort")).toHaveCount(0);
+    await expect(page.getByTestId("config-row-auth.mail.password")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // API list + export parity for secret=true: every returned entry is a secret entry.
+    const secretApi = await page.evaluate(async (baseUrl) => {
+      const listResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog?secret=true`,
+        { headers: { Accept: "application/json" } },
+      );
+      const listBody = JSON.parse(await listResponse.text());
+      const listEntries = Array.isArray(listBody)
+        ? listBody
+        : listBody.ConfigurationCatalogEntry || listBody.entries || [];
+      const exportResponse = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/export?secret=true&format=json`,
+        { headers: { Accept: "application/json" } },
+      );
+      const exportBody = JSON.parse(await exportResponse.text());
+      const exportEnvelope =
+        exportBody.ConfigurationCatalogExport || exportBody.configurationCatalogExport || exportBody;
+      const exportEntries = exportEnvelope.entries || [];
+      return {
+        listStatus: listResponse.status,
+        listCount: listEntries.length,
+        listAllSecret: listEntries.every((entry) => entry.secret === true),
+        exportStatus: exportResponse.status,
+        exportCount: exportEntries.length,
+        exportAllSecret: exportEntries.every((entry) => entry.secret === true),
+      };
+    }, BASE_URL);
+    expect(secretApi.listStatus).toBe(200);
+    expect(secretApi.listCount).toBeGreaterThan(0);
+    expect(secretApi.listAllSecret).toBe(true);
+    expect(secretApi.exportStatus).toBe(200);
+    expect(secretApi.exportCount).toBe(secretApi.listCount);
+    expect(secretApi.exportAllSecret).toBe(true);
+
+    // Restart required only: distinct from pending-restart; bindPort requires a restart.
+    await page.getByTestId("config-secret-only").uncheck();
+    await page.getByTestId("config-restart-required-only").check();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("restartRequired"), {
+        timeout: 10_000,
+      })
+      .toBe("1");
+    await settleConfigurationCatalogNetwork(page);
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({ timeout: 20_000 });
+    const restartApi = await page.evaluate(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog?restartRequired=true`,
+        { headers: { Accept: "application/json" } },
+      );
+      const body = JSON.parse(await response.text());
+      const entries = Array.isArray(body)
+        ? body
+        : body.ConfigurationCatalogEntry || body.entries || [];
+      return {
+        status: response.status,
+        count: entries.length,
+        allRestartRequired: entries.every((entry) => entry.restartRequired === true),
+      };
+    }, BASE_URL);
+    expect(restartApi.status).toBe(200);
+    expect(restartApi.count).toBeGreaterThan(0);
+    expect(restartApi.allRestartRequired).toBe(true);
+
+    // Data type dropdown: integer narrows to integer entries (bindPort stays, the string
+    // mail password row leaves the filtered set).
+    await page.getByTestId("config-type-filter").selectOption("integer");
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("type"), { timeout: 10_000 })
+      .toBe("integer");
+    await settleConfigurationCatalogNetwork(page);
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-row-auth.mail.password")).toHaveCount(0);
+    const typeApi = await page.evaluate(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog?type=integer`,
+        { headers: { Accept: "application/json" } },
+      );
+      const body = JSON.parse(await response.text());
+      const entries = Array.isArray(body)
+        ? body
+        : body.ConfigurationCatalogEntry || body.entries || [];
+      return {
+        status: response.status,
+        count: entries.length,
+        allInteger: entries.every(
+          (entry) => String(entry.dataType).toLowerCase() === "integer",
+        ),
+      };
+    }, BASE_URL);
+    expect(typeApi.status).toBe(200);
+    expect(typeApi.count).toBeGreaterThan(0);
+    expect(typeApi.allInteger).toBe(true);
+
+    // Deep-link reload: switch to string + secret, reload, and the facet state is restored.
+    await page.getByTestId("config-type-filter").selectOption("string");
+    await page.getByTestId("config-secret-only").check();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("type"), { timeout: 10_000 })
+      .toBe("string");
+    await page.waitForTimeout(500);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await settleConfigurationCatalogNetwork(page);
+    await expect(page.getByTestId("config-secret-only")).toBeChecked({ timeout: 20_000 });
+    await expect(page.getByTestId("config-type-filter")).toHaveValue("string");
+    await expect(page.getByTestId("config-row-auth.mail.password")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-row-bindPort")).toHaveCount(0);
+    await page.screenshot({
+      path: path.join(__dirname, "..", "test-results", "live-proof-9908-facet-filters.png"),
+    });
+
+    // Clear filters resets all three facet controls and their URL params.
+    await page.getByTestId("config-clear-filters").click();
+    await settleConfigurationCatalogNetwork(page);
+    await expect(page.getByTestId("config-secret-only")).not.toBeChecked();
+    await expect(page.getByTestId("config-restart-required-only")).not.toBeChecked();
+    await expect(page.getByTestId("config-type-filter")).toHaveValue("");
+    const clearedParams = new URL(page.url()).searchParams;
+    expect(clearedParams.get("secret")).toBeNull();
+    expect(clearedParams.get("restartRequired")).toBeNull();
+    expect(clearedParams.get("type")).toBeNull();
+
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
 });

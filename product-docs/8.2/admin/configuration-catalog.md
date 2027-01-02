@@ -162,26 +162,36 @@ detail panel repeats it, so you can see at a glance who can see a key.
   a restart and have not taken effect yet; and **Drifted from disk only**
   shows only `server.properties` keys whose live in-memory value differs from
   the value currently written on disk (#9838, see *Live in-memory vs on-disk
-  drift* below). All five browse filters are applied
+  drift* below). **Secret only** shows only secret/credential keys (useful for
+  rotation and audit reviews alongside each secret's last-rotated age),
+  **Restart required only** shows only keys that require a restart to take
+  effect (whether or not an edit is currently pending), and the **Data type**
+  dropdown narrows the list to one exact data type (`boolean`, `integer`,
+  `long`, `enum`, `list`, `path`, or `string`; options are server-driven from
+  the facets `types` list) (#9908). All eight browse filters are applied
   **server-side** (`modifiedOnly`, `pendingRestart`, `readOnly`, `visibility`,
-  and `driftedOnly` query parameters on `GET /services/configcatalog`) and combine
+  `driftedOnly`, `secret`, `restartRequired`, and `type` query parameters on
+  `GET /services/configcatalog`) and combine
   with the search text, category, and source-file filters while preserving the
   role visibility rules — a Designer-only caller never receives Admin rows
   even when requesting `visibility=ADMIN`. The facets response's summary counts
   (`total`, `modifiedCount`, `pendingRestartCount`, `readOnlyCount`,
-  `writableCount`, `inMemoryDriftCount`) are shown next to the **All** /
+  `writableCount`, `inMemoryDriftCount`, `secretCount`, `restartRequiredCount`)
+  are shown next to the **All** /
   **Writable** / **Read-only** pills and the **Modified from default only** /
-  **Pending restart only** / **Drifted from disk only** toggles for the full
+  **Pending restart only** / **Drifted from disk only** / **Secret only** /
+  **Restart required only** toggles for the full
   catalog visible to your role. **Clear filters** resets the search text,
-  category, source file, visibility, modified, access, pending-restart, and
-  drifted-only filters and reloads the full catalog — it is also offered
+  category, source file, visibility, modified, access, pending-restart,
+  drifted-only, secret, restart-required, and data-type filters and reloads the full catalog — it is also offered
   from the empty-results message when no rows match the current filters.
 - **Bookmark and share a filtered view (#9795).** The active search text,
   category, source file, visibility, **Show** access pill, **Modified from
   default only**, **Pending restart only**, and **Drifted from disk only**
   settings — plus the inspected key — are mirrored into the address bar as
   query parameters (`q`, `category`, `sourceFile`, `visibility`, `access`,
-  `modifiedOnly=1`, `pendingRestart=1`, `driftedOnly=1`, `key`). Reloading or sharing that URL (in either the
+  `modifiedOnly=1`, `pendingRestart=1`, `driftedOnly=1`, `secret=1`,
+  `restartRequired=1`, `type=<data-type>`, `key`). Reloading or sharing that URL (in either the
   path form `/cm/app/admin/configuration?…` or the entry form
   `/cm/app/spa.jsp?entry=admin&tab=configuration&…`) restores the exact
   filtered view with the key's detail panel open; defaults are omitted from
@@ -639,8 +649,9 @@ leaving the screen:
   line.
 - **The export matches the browsed view exactly (#9558).** It honors the current **search text**,
   **category**, and **source file** filters *and* every server-side browse filter — *Modified
-  from default only*, *Pending restart only*, *Show* (All / Writable / Read-only), and
-  *Visibility* — identically to the catalog list. Invalid filter values or an unknown `format`
+  from default only*, *Pending restart only*, *Show* (All / Writable / Read-only),
+  *Visibility*, *Drifted from disk only*, *Secret only*, *Restart required only*, and
+  *Data type* — identically to the catalog list. Invalid filter values or an unknown `format`
   are rejected with HTTP 400.
 - The same server-side rules as browsing apply: Admin or Designer role is required, and
   Designer-only callers receive only Developer-visible entries (asking for `visibility=ADMIN`
@@ -1726,7 +1737,10 @@ REST (secrets masked in every response):
   entries), `visibility=ADMIN|DEVELOPER` (case-insensitive primary
   visibility; any other value is 400), and `driftedOnly=true` (only
   `server.properties` entries whose live in-memory value differs from the
-  on-disk value, #9838). Invalid booleans are 400. The filters
+  on-disk value, #9838), `secret=true|false` (only secret / only non-secret entries),
+  `restartRequired=true|false` (only restart-required entries / only entries that do not
+  require a restart — distinct from `pendingRestart`, which reflects a dirty edit), and
+  `type=<data-type>` (exact data-type match, case-insensitive, #9908). Invalid booleans are 400. The filters
   never bypass RBAC: Designer-only callers still receive only `DEVELOPER`
   entries (an explicit `visibility=ADMIN` returns an empty list rather than
   Admin rows).
@@ -1737,7 +1751,9 @@ REST (secrets masked in every response):
   case-insensitively), summary counts `total`, `modifiedCount`,
   `pendingRestartCount`, `readOnlyCount`, `writableCount`, and
   `inMemoryDriftCount` (#9838, visible server.properties entries whose live
-  in-memory value differs from disk) over the full
+  in-memory value differs from disk), `secretCount` and `restartRequiredCount` (#9908 —
+  visible secret entries and visible restart-required entries), and `types` (#9908 —
+  distinct visible data types sorted case-insensitively) over the full
   visible catalog (not narrowed by browse filters), and `canEdit` (#9653 —
   `true` when the caller is Admin and may write, `false` for read-only
   Designer callers, derived from the same fail-closed Admin check used for
@@ -1760,7 +1776,7 @@ REST (secrets masked in every response):
   timestamp — metadata only, masked value fields `null`; no configuration file or value is
   changed). The response carries `clearedKeys`, `clearedEntries`, `clearedCount`, and
   `remainingCount`.
-- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml|perc.mod|perc-config.mod|perc-ds.mod|perc-logging.mod|perc-mq.mod|jvm.mod|contrast.mod|clientproxy.properties|.key|.legacy-key|fop.config|default.xml|tree.xml|ContentEditorSystemDef.xml|InstallPackages.xml|InstallPackages.upgrade.xml|sys_DatabaseFunctionDefs.xml|velocity.properties|velocity-precompile.properties|tools.xml>`&modifiedOnly=<true|false>&pendingRestart=<true|false>&readOnly=<true|false>&visibility=<ADMIN|DEVELOPER>&driftedOnly=<true|false>&format=<json|csv|properties>`
+- `GET /services/configcatalog/export?q=<text>&category=<category>&sourceFile=<server.properties|config.xml|log4j2.xml|perc-datasources.properties|perc-datasources.xml|perc-ds.properties|perc-ds.xml|installation.properties|perc-ssl.xml|jvm.ini|perc.ini|shutdown.ini|allowedUrls.properties|blockedUrls.properties|proxy-config.xml|delivery-servers.xml|audit-log.properties|perc-auditlog.conf|rxlogger.properties|objectstore.properties|authtypes.properties|perc-catalina.properties|perc-security.properties|caching-log4j2.xml|comments-log4j2.xml|feeds-log4j2.xml|forms-log4j2.xml|membership-log4j2.xml|metadata-log4j2.xml|polls-log4j2.xml|catalina.properties|context.xml|server.xml|log4j2-tomcat.xml|rxrepository.properties|startupProcessManager.properties|perc-webdefault.xml|CI_Home.xml|EI_Home.xml|Rhythmyx.xml|web.xml|rewrite.properties|uriworkermap.properties|workers.properties|sys_macros.xml|perc.mod|perc-config.mod|perc-ds.mod|perc-logging.mod|perc-mq.mod|jvm.mod|contrast.mod|clientproxy.properties|.key|.legacy-key|fop.config|default.xml|tree.xml|ContentEditorSystemDef.xml|InstallPackages.xml|InstallPackages.upgrade.xml|sys_DatabaseFunctionDefs.xml|velocity.properties|velocity-precompile.properties|tools.xml>`&modifiedOnly=<true|false>&pendingRestart=<true|false>&readOnly=<true|false>&visibility=<ADMIN|DEVELOPER>&driftedOnly=<true|false>&secret=<true|false>&restartRequired=<true|false>&type=<data-type>&format=<json|csv|properties>`
   — **redacted download** of the filtered catalog for auditing/environment diffing (#9068;
   browse-filter parity and CSV/`.properties` formats #9558). `format=json` (the default) returns
   `{ "schemaVersion": "1", "exportedAt": "<ISO-8601 instant>", "entries": [...] }`;

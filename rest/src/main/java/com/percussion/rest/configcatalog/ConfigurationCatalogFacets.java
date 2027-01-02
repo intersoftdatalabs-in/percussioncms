@@ -49,6 +49,9 @@ public class ConfigurationCatalogFacets {
   private int writableCount;
   private Boolean canEdit;
   private int inMemoryDriftCount;
+  private int secretCount;
+  private int restartRequiredCount;
+  private List<String> types;
 
   public ConfigurationCatalogFacets() {}
 
@@ -154,5 +157,38 @@ public class ConfigurationCatalogFacets {
 
   public void setInMemoryDriftCount(int inMemoryDriftCount) {
     this.inMemoryDriftCount = inMemoryDriftCount;
+  }
+
+  /** Visible secret/credential entries (#9908). Drives the count next to the Secret only toggle. */
+  @Schema(description = "Visible secret entries (#9908)")
+  public int getSecretCount() {
+    return secretCount;
+  }
+
+  public void setSecretCount(int secretCount) {
+    this.secretCount = secretCount;
+  }
+
+  /**
+   * Visible entries that require a restart to take effect (#9908) — distinct from entries
+   * currently pending restart after an edit. Drives the Restart required only toggle count.
+   */
+  @Schema(description = "Visible restart-required entries (#9908)")
+  public int getRestartRequiredCount() {
+    return restartRequiredCount;
+  }
+
+  public void setRestartRequiredCount(int restartRequiredCount) {
+    this.restartRequiredCount = restartRequiredCount;
+  }
+
+  /** Distinct data types present in the visible catalog, sorted case-insensitively (#9908). */
+  @Schema(description = "Distinct data types in the visible catalog, sorted case-insensitively (#9908)")
+  public List<String> getTypes() {
+    return types;
+  }
+
+  public void setTypes(List<String> types) {
+    this.types = types;
   }
 }

@@ -472,6 +472,18 @@ export type ConfigurationCatalogFilters = {
    * in-memory value differs from the value on disk; undefined/false adds no restriction.
    */
   driftedOnly?: boolean;
+  /**
+   * Facet filters (#9908): tri-state secret filter — true = only secret entries, false = only
+   * non-secret entries, undefined = all.
+   */
+  secret?: boolean;
+  /**
+   * Facet filter (#9908): tri-state restart-required filter — true = only entries requiring a
+   * restart, false = only entries that do not, undefined = all.
+   */
+  restartRequired?: boolean;
+  /** Facet filter (#9908): exact data type (case-insensitive); blank/undefined = all. */
+  type?: string;
 };
 
 /** Server-driven browse facets returned by {@code GET /configcatalog/facets} (#9482). */
@@ -488,6 +500,12 @@ export type ConfigurationCatalogFacets = {
    * (#9838); shown next to the Drifted only toggle.
    */
   inMemoryDriftCount: number;
+  /** Visible secret entries (#9908); shown next to the Secret only toggle. */
+  secretCount: number;
+  /** Visible restart-required entries (#9908); shown next to the Restart required only toggle. */
+  restartRequiredCount: number;
+  /** Distinct data types in the visible catalog, sorted (#9908); options for the type filter. */
+  types: string[];
   /**
    * True when the calling role may edit catalog values (Admin); false for read-only Designer
    * callers (#9653). Absent on legacy payloads — callers treat absent as editable.
@@ -694,6 +712,19 @@ function filterSuffix(filters: ConfigurationCatalogFilters): string {
   if (filters.driftedOnly === true) {
     params.set("driftedOnly", "true");
   }
+  // Facet filters (#9908): secret/restartRequired are tri-state booleans (sent whenever
+  // explicitly set, each value is at most 5 chars so the query string stays short); type is a
+  // short data-type token sent verbatim when non-blank.
+  if (filters.secret !== undefined) {
+    params.set("secret", String(filters.secret));
+  }
+  if (filters.restartRequired !== undefined) {
+    params.set("restartRequired", String(filters.restartRequired));
+  }
+  const type = filters.type?.trim();
+  if (type) {
+    params.set("type", type);
+  }
   return params.toString();
 }
 
@@ -732,6 +763,9 @@ export function asConfigurationCatalogFacets(value: unknown): ConfigurationCatal
       readOnlyCount: 0,
       writableCount: 0,
       inMemoryDriftCount: 0,
+      secretCount: 0,
+      restartRequiredCount: 0,
+      types: [],
     };
   }
   const inner =
@@ -748,6 +782,10 @@ export function asConfigurationCatalogFacets(value: unknown): ConfigurationCatal
     readOnlyCount: countField(body.readOnlyCount),
     writableCount: countField(body.writableCount),
     inMemoryDriftCount: countField(body.inMemoryDriftCount),
+    secretCount: countField(body.secretCount),
+    restartRequiredCount: countField(body.restartRequiredCount),
+    // Distinct visible data types (#9908); junk/non-string entries degrade away.
+    types: stringList(body.types).filter((t) => t.trim() !== ""),
     canEdit: boolField(body.canEdit),
   };
 }

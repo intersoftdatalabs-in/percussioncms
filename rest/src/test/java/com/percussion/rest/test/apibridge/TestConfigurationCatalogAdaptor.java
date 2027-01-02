@@ -141,6 +141,20 @@ public class TestConfigurationCatalogAdaptor implements IConfigurationCatalogAda
         (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getPendingRestart())).count());
     facets.setReadOnlyCount(readOnlyCount);
     facets.setWritableCount(entries.size() - readOnlyCount);
+    // Facet filters (#9908): counts/types over the sample entries, same derivation as production.
+    facets.setSecretCount(
+        (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getSecret())).count());
+    facets.setRestartRequiredCount(
+        (int) entries.stream().filter(e -> Boolean.TRUE.equals(e.getRestartRequired())).count());
+    facets.setTypes(
+        entries.stream()
+            .map(ConfigurationCatalogEntry::getDataType)
+            .filter(t -> t != null && !t.isBlank())
+            .collect(
+                java.util.stream.Collectors.toCollection(
+                    () -> new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER)))
+            .stream()
+            .toList());
     return facets;
   }
 
