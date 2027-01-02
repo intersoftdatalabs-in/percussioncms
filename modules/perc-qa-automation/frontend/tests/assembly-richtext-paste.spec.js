@@ -26,10 +26,9 @@
  * from {@code modules/perc-qa-automation/frontend}.</p>
  */
 
-const fs = require("fs");
-const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
+const { proofScreenshot } = require("./helpers/proof-shot");
 
 const OLD_HTML = "<p>About the site</p>";
 
@@ -306,19 +305,7 @@ test.describe("assembly inline rich-text paste (#9913)", () => {
       expect(pasted).not.toContain("Quarterly results (plain rendition)");
 
       // C5 proof capture: the cleaned paste sitting in the inline region.
-      const proofPath = path.join(
-        __dirname,
-        "..",
-        "..",
-        "..",
-        "..",
-        "docs",
-        "ai-generated",
-        "proofs",
-        "issue-9913-assembly-paste.png",
-      );
-      fs.mkdirSync(path.dirname(proofPath), { recursive: true });
-      await page.screenshot({ path: proofPath });
+      await proofScreenshot(page, "issue-9913-assembly-paste.png");
 
       await page.locator('[data-testid="assembly-field-save"]').click();
       await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(
