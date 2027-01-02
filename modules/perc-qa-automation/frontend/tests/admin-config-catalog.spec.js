@@ -8955,4 +8955,198 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await settleConfigurationCatalogNetwork(page);
     assertQuietConsole(consoleErrors);
   });
+
+  test("pre-save confirmation masks high-impact diffs, Revert draft clears edits, and low-impact saves stay one click (#9821)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    const putBodies = [];
+    const portEntry = {
+      ...PORT_ENTRY,
+      currentValue: "9992",
+      defaultValue: "9992",
+      modifiedFromDefault: false,
+      concurrencyToken: "v1.port-token",
+    };
+    const liveEntry = {
+      ...CONSOLE_ENTRY,
+      currentValue: "110",
+      defaultValue: "110",
+    };
+    const secretEntry = {
+      ...SECRET_ENTRY,
+      restartRequired: false,
+    };
+    const originsEntry = {
+      ...ORIGINS_ENTRY,
+      restartRequired: false,
+      currentValue: "*",
+      defaultValue: "*",
+    };
+    const credentialsEntry = {
+      key: "allowCredentials",
+      displayName: "Allow CORS credentials",
+      category: "Security",
+      sourceFile: "server.properties",
+      dataType: "boolean",
+      allowedValues: ["true", "false"],
+      defaultValue: "false",
+      currentValue: "false",
+      secret: false,
+      restartRequired: false,
+      visibility: "ADMIN",
+      modifiedFromDefault: false,
+    };
+    const entries = [portEntry, liveEntry, secretEntry, originsEntry, credentialsEntry];
+    await page.route("**/configcatalog**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (url.includes("/catalog/pending-restarts") || url.includes("/pending-restarts")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([]),
+        });
+      }
+      if (request.method() === "PUT") {
+        const body = request.postDataJSON();
+        putBodies.push(body);
+        const key = decodeURIComponent(url.split("/configcatalog/")[1].split("?")[0]);
+        const existing = entries.find((entry) => entry.key === key) || liveEntry;
+        const value = body?.ConfigurationValueUpdate?.value ?? "";
+        const updated = existing.secret
+          ? { ...existing, secretConfigured: true }
+          : { ...existing, currentValue: value, modifiedFromDefault: true };
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(updated),
+        });
+      }
+      if (request.method() !== "GET") {
+        return route.continue();
+      }
+      const detailMatch = url.match(/\/configcatalog\/([^/?#]+)(\?|$)/);
+      if (detailMatch) {
+        const key = decodeURIComponent(detailMatch[1]);
+        const entry = entries.find((candidate) => candidate.key === key);
+        if (entry) {
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify(entry),
+          });
+        }
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(entries),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    // Low-impact live-reload edit: one click, no confirmation dialog.
+    await page.getByTestId("config-inspect-consoleColumns").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    const liveInput = page.getByTestId("config-edit-input");
+    await liveInput.fill("120");
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-save-confirm")).toHaveCount(0);
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]?.ConfigurationValueUpdate?.value).toBe("120");
+    await page.getByTestId("config-detail-close").click();
+
+    // Restart-required edit: masked diff in the dialog; Cancel keeps the draft, confirm saves.
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    const portInput = page.getByTestId("config-edit-input");
+    await portInput.fill("9090");
+
+    // Revert draft restores the saved value and clears dirty state in place (no request).
+    await expect(page.getByTestId("config-revert-draft-button")).toBeVisible();
+    await page.getByTestId("config-revert-draft-button").click();
+    await expect(portInput).toHaveValue("9992");
+    await expect(page.getByTestId("config-revert-draft-button")).toHaveCount(0);
+    expect(putBodies).toHaveLength(1);
+
+    await portInput.fill("9090");
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-save-confirm")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("config-save-confirm-impact-restart")).toBeVisible();
+    await expect(page.getByTestId("config-save-confirm-diff-before")).toHaveText("9992");
+    await expect(page.getByTestId("config-save-confirm-diff-after")).toHaveText("9090");
+    expect(putBodies).toHaveLength(1);
+    await page.getByTestId("config-save-confirm-cancel").click();
+    await expect(page.getByTestId("config-save-confirm")).toHaveCount(0);
+    await expect(portInput).toHaveValue("9090");
+    expect(putBodies).toHaveLength(1);
+
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-save-confirm")).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("config-save-confirm-ok").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-current")).toContainText("9090");
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1]?.ConfigurationValueUpdate?.value).toBe("9090");
+    await page.getByTestId("config-detail-close").click();
+
+    // Secret rotation: the dialog masks the new secret — the raw draft never reaches the DOM.
+    await page.getByTestId("config-inspect-auth.mail.password").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    const rawSecret = "qa-probe-9821-rotated";
+    await page.getByTestId("config-edit-input").fill(rawSecret);
+    await page.getByTestId("config-save-button").click();
+    const secretDialog = page.getByTestId("config-save-confirm");
+    await expect(secretDialog).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("config-save-confirm-impact-secret")).toBeVisible();
+    await expect(page.getByTestId("config-save-confirm-diff-before")).toHaveText("********");
+    await expect(page.getByTestId("config-save-confirm-diff-after")).toHaveText(
+      "******** (rotated)",
+    );
+    expect(await secretDialog.textContent()).not.toContain(rawSecret);
+    expect(await secretDialog.innerHTML()).not.toContain(rawSecret);
+    await page.getByTestId("config-save-confirm-cancel").click();
+    await expect(page.getByTestId("config-save-confirm")).toHaveCount(0);
+    await expect(page.getByTestId("config-edit-input")).toHaveValue(rawSecret);
+    expect(putBodies).toHaveLength(2);
+    await page.getByTestId("config-revert-draft-button").click();
+    await expect(page.getByTestId("config-edit-input")).toHaveValue("");
+    await page.getByTestId("config-detail-close").click();
+
+    // Paired-constraint change: wildcard allowedOrigins + allowCredentials=true is confirmed.
+    await page.getByTestId("config-inspect-allowCredentials").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("config-edit-input").selectOption("true");
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-save-confirm")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("config-save-confirm-impact-paired")).toContainText(
+      "cannot be paired",
+    );
+    expect(putBodies).toHaveLength(2);
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9821-config-save-confirm.png",
+      ),
+    });
+    await page.getByTestId("config-save-confirm-cancel").click();
+    await expect(page.getByTestId("config-save-confirm")).toHaveCount(0);
+    await expect(page.getByTestId("config-edit-input")).toHaveValue("true");
+
+    await settleConfigurationCatalogNetwork(page);
+    assertQuietConsole(consoleErrors);
+  });
 });

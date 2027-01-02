@@ -1279,6 +1279,25 @@ export const ADMIN_MSG = {
     "perc.ui.admin.configcatalog@Pending-restart entry for {0} cleared.",
   CONFIG_PENDING_RESTART_CLEAR_ERROR:
     "perc.ui.admin.configcatalog@Failed to clear the pending-restart entry.",
+  // Pre-save confirmation with a masked diff for high-impact edits + Revert draft (#9821).
+  // TMX serialization for these keys follows the owning pass (cf. #9794/#9797 precedent);
+  // until then message() falls back to the English segment after the '@'.
+  CONFIG_REVERT_DRAFT: "perc.ui.admin.configcatalog@Revert draft",
+  CONFIG_SAVE_CONFIRM_TITLE:
+    "perc.ui.admin.configcatalog@Confirm high-impact configuration change",
+  CONFIG_SAVE_CONFIRM_BODY:
+    "perc.ui.admin.configcatalog@Review the masked changes to '{0}' before saving. Nothing is written until you confirm.",
+  CONFIG_SAVE_CONFIRM_RESTART:
+    "perc.ui.admin.configcatalog@This key is restart-required: the new value only takes effect after a CMS restart.",
+  CONFIG_SAVE_CONFIRM_SECRET:
+    "perc.ui.admin.configcatalog@The stored secret will be rotated. The new secret value is never displayed.",
+  CONFIG_SAVE_CONFIRM_SECRET_AFTER:
+    "perc.ui.admin.configcatalog@******** (rotated)",
+  CONFIG_SAVE_CONFIRM_PAIRED_CORS:
+    "perc.ui.admin.configcatalog@Allowed origins '*' cannot be paired with allowCredentials enabled; the server rejects this pair.",
+  CONFIG_SAVE_CONFIRM_PAIRED_CACHE:
+    "perc.ui.admin.configcatalog@maxMemory and maxDiskSpace cannot both be 0; the server rejects this pair.",
+  CONFIG_SAVE_CONFIRM_OK: "perc.ui.admin.configcatalog@Confirm & save",
   /**
    * Panel Escape dirty-state guard (#9562): reuses the existing cross-namespace TMX TU (no new
    * translation unit / no configcatalog parity count change).
