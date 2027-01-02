@@ -44,6 +44,7 @@ import com.percussion.recycle.service.IPSRecycleService;
 import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.server.cache.IPSFolderRelationshipCache;
 import com.percussion.server.cache.PSFolderRelationshipCache;
+import com.percussion.pathmanagement.service.impl.PSPathUtils;
 import com.percussion.services.content.data.PSItemStatus;
 import com.percussion.services.guidmgr.IPSGuidManager;
 import com.percussion.services.guidmgr.PSGuidManagerLocator;
@@ -658,11 +659,13 @@ public class PSRecycleService implements IPSRecycleService {
    * rejection leaves the recycled item untouched in the bin.
    */
   private IPSGuid resolveRestoreTargetFolder(String target, int itemId) {
-    IPSGuid targetGuid = contentWs.getIdByPath(target, FOLDER_TYPE);
+    // Finder paths ("/Assets/...") must convert to repository form before getIdByPath (#9919).
+    String repositoryTarget = PSPathUtils.getFolderPath(target);
+    IPSGuid targetGuid = contentWs.getIdByPath(repositoryTarget, FOLDER_TYPE);
     if (targetGuid == null) {
       throw new IllegalArgumentException("Target folder not found: " + target);
     }
-    List<IPSGuid> pathIds = contentWs.findPathIds(target);
+    List<IPSGuid> pathIds = contentWs.findPathIds(repositoryTarget);
     if (pathIds != null) {
       for (IPSGuid pathId : pathIds) {
         if (pathId != null && pathId.getUUID() == itemId) {
@@ -698,7 +701,8 @@ public class PSRecycleService implements IPSRecycleService {
       // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9919,
       // same as #6359/#6367) — slash joins the item name to the CMS repository path, not an OS path.
       String destination = target + "/" + sysTitleOrFallback(renameTarget.item());
-      IPSGuid existing = contentWs.getIdByPath(destination, FOLDER_TYPE);
+      IPSGuid existing =
+          contentWs.getIdByPath(PSPathUtils.getFolderPath(destination), FOLDER_TYPE);
       if (existing != null && existing.getUUID() != itemId) {
         throw new IllegalStateException(
             "Destination already contains an item with that name: " + destination);
@@ -726,7 +730,8 @@ public class PSRecycleService implements IPSRecycleService {
     // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9919,
     // same as #6359/#6367) — slash joins the item name to the CMS repository path, not an OS path.
     StringBuilder destination =
-        new StringBuilder(target + "/" + sysTitleOrFallback(renameTarget.item()));
+        new StringBuilder(
+            PSPathUtils.getFolderPath(target) + "/" + sysTitleOrFallback(renameTarget.item()));
     ensureUniqueDestination(destination, true, renameTarget.item().getContentId());
     persistRenameIfChanged(guid, renameTarget.item(), destination, RECYCLED_TYPE, folder);
   }

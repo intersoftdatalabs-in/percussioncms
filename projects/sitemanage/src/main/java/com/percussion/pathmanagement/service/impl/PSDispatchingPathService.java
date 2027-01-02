@@ -557,7 +557,8 @@ public class PSDispatchingPathService implements IPSPathService, IPSPathRecycleS
 
   private com.percussion.share.data.IPSItemSummary findFolderSummary(String path) {
     try {
-      return folderHelper.findFolder(path);
+      // Finder paths ("/Assets/...") must convert to repository form before findFolder (#9919).
+      return folderHelper.findFolder(PSPathUtils.toRepositoryPath(path));
     } catch (Exception e) {
       log.debug(
           "Restore target folder lookup failed for {}: {}",

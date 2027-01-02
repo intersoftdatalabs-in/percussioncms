@@ -50,6 +50,8 @@ class PSDispatchingPathServiceRestoreTest {
 
   private static final String GUID = "1-101-8";
   private static final String TARGET = "/Assets/archive";
+  // findFolderSummary converts the finder target to repository form before lookup (#9919).
+  private static final String REPO_TARGET = "//Folders/$System$/Assets/archive";
 
   private IPSFolderHelper folderHelper;
   private IPSRecycleService recycleService;
@@ -90,8 +92,8 @@ class PSDispatchingPathServiceRestoreTest {
     IPSItemSummary targetSummary = summary("1-301-1");
     when(folderHelper.findItemById(GUID, PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
         .thenReturn(recycledFolder());
-    when(folderHelper.findFolder(TARGET)).thenReturn(targetSummary);
-    when(folderHelper.findFolder(TARGET + "/qa9919fld")).thenReturn(null);
+    when(folderHelper.findFolder(REPO_TARGET)).thenReturn(targetSummary);
+    when(folderHelper.findFolder(REPO_TARGET + "/qa9919fld")).thenReturn(null);
 
     PSNoContent result =
         assertDoesNotThrow(() -> service.restoreFolder(GUID, TARGET + "/"));
@@ -105,7 +107,7 @@ class PSDispatchingPathServiceRestoreTest {
   void restoreFolderToMissingTargetRejectsWithoutCallingRecycleService() throws Exception {
     when(folderHelper.findItemById(GUID, PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
         .thenReturn(recycledFolder());
-    when(folderHelper.findFolder(TARGET)).thenReturn(null);
+    when(folderHelper.findFolder(REPO_TARGET)).thenReturn(null);
 
     IPSPathService.PSPathServiceException thrown =
         assertThrows(
@@ -122,8 +124,8 @@ class PSDispatchingPathServiceRestoreTest {
     IPSItemSummary collidingSummary = summary("1-999-1");
     when(folderHelper.findItemById(GUID, PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
         .thenReturn(recycledFolder());
-    when(folderHelper.findFolder(TARGET)).thenReturn(targetSummary);
-    when(folderHelper.findFolder(TARGET + "/qa9919fld")).thenReturn(collidingSummary);
+    when(folderHelper.findFolder(REPO_TARGET)).thenReturn(targetSummary);
+    when(folderHelper.findFolder(REPO_TARGET + "/qa9919fld")).thenReturn(collidingSummary);
 
     IPSPathService.PSPathServiceException thrown =
         assertThrows(

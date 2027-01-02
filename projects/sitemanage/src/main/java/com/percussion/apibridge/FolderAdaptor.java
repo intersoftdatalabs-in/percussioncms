@@ -2140,7 +2140,12 @@ public class FolderAdaptor implements IFolderAdaptor {
 
   private com.percussion.share.data.IPSItemSummary findRestoreFolder(String target) {
     try {
-      return folderHelper.findFolder(target);
+      // Finder paths ("/Assets/...") must convert to repository form before findFolder,
+      // the same pair copyFolderItem uses for its target (#9919 live proof).
+      String correctedTargetPath =
+          PSPathUtils.fixSiteFolderPath(
+              siteDataService, PSPathUtils.toRepositoryPath(target));
+      return folderHelper.findFolder(correctedTargetPath);
     } catch (Exception e) {
       log.debug(
           "Restore target folder lookup failed for {}: {}",

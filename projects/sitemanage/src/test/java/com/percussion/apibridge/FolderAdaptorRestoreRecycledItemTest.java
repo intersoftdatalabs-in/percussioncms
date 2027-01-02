@@ -154,7 +154,8 @@ class FolderAdaptorRestoreRecycledItemTest {
     when(folderHelper.findItemById("1-101-9", PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
         .thenReturn(item);
     when(recycleService.isInRecycler("1-101-9")).thenReturn(true);
-    when(folderHelper.findFolder("/Assets/archive")).thenReturn(mock(IPSItemSummary.class));
+    when(folderHelper.findFolder("//Folders/$System$/Assets/archive"))
+        .thenReturn(mock(IPSItemSummary.class));
 
     assertDoesNotThrow(
         () -> adaptor.restoreRecycledItem(base, "1-101-9", "/Assets/archive/"));
@@ -170,7 +171,7 @@ class FolderAdaptorRestoreRecycledItemTest {
     when(folderHelper.findItemById("1-101-8", PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
         .thenReturn(item);
     when(recycleService.isInRecycler("1-101-8")).thenReturn(true);
-    when(folderHelper.findFolder("/Sites/home/archive"))
+    when(folderHelper.findFolder("//Sites/home/archive"))
         .thenReturn(mock(IPSItemSummary.class));
 
     assertDoesNotThrow(
@@ -187,7 +188,7 @@ class FolderAdaptorRestoreRecycledItemTest {
     when(folderHelper.findItemById("1-101-9", PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
         .thenReturn(item);
     when(recycleService.isInRecycler("1-101-9")).thenReturn(true);
-    when(folderHelper.findFolder("/Assets/gone")).thenReturn(null);
+    when(folderHelper.findFolder("//Folders/$System$/Assets/gone")).thenReturn(null);
 
     assertThrows(
         FolderNotFoundException.class,
@@ -217,7 +218,8 @@ class FolderAdaptorRestoreRecycledItemTest {
     when(folderHelper.findItemById("1-101-9", PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
         .thenReturn(item);
     when(recycleService.isInRecycler("1-101-9")).thenReturn(true);
-    when(folderHelper.findFolder("/Assets/archive")).thenReturn(mock(IPSItemSummary.class));
+    when(folderHelper.findFolder("//Folders/$System$/Assets/archive"))
+        .thenReturn(mock(IPSItemSummary.class));
     doThrow(new IllegalStateException("Destination already contains an item with that name"))
         .when(recycleService)
         .restoreItem("1-101-9", "/Assets/archive");
