@@ -1658,10 +1658,12 @@ When the panel is open you can:
    as a title match, content type, workflow state, and author as exact field
    rows, and each date range as an inclusive `between` (`from,to`) or one-sided
    `greaterThanEqual` / `lessThanEqual` row on `sys_contentcreateddate` /
-   `sys_contentlastmodifieddate`, so a re-run from the Saved searches list
-   reproduces the filters and **Edit criteria** reloads the ranges into the
-   From / To inputs (folder scope is not stored — a re-run from this panel
-   inherits the current folder). Success names the new row and reloads the
+   `sys_contentlastmodifieddate` (upper bounds are stored at end-of-day,
+   `23:59:59`, so the selected end day is included), so a re-run from the Saved
+   searches list reproduces the filters and **Edit criteria** reloads the
+   ranges into the From / To inputs as date-only values (folder scope is not
+   stored — a re-run from this panel inherits the current folder). Success
+   names the new row and reloads the
    picker so it runs from the list; HTTP **400**, **403**, or **409** stays on
    the dialog and nothing is lost.
 
