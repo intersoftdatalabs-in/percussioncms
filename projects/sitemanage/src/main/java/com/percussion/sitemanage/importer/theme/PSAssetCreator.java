@@ -28,12 +28,15 @@ import com.percussion.assetmanagement.service.IPSAssetService;
 import com.percussion.content.PSContentFactory;
 import com.percussion.itemmanagement.service.IPSItemWorkflowService;
 import com.percussion.pathmanagement.service.impl.PSPathUtils;
+import com.percussion.share.dao.IPSFolderHelper;
+import com.percussion.share.data.IPSItemSummary;
 import com.percussion.share.service.exception.PSExtractHTMLException;
 import com.percussion.share.service.exception.PSValidationException;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -43,8 +46,44 @@ import org.apache.logging.log4j.Logger;
 /** Utility for creating assets during theme import. */
 public class PSAssetCreator {
 
+  /**
+   * Duplicate-name conflict handling for an upload into a folder that already
+   * has an item with the uploaded file name (#9918, parent #4530).
+   */
+  public enum UploadConflictMode {
+    /** Keep both: the server renames the new asset (legacy behavior). */
+    UNIQUIFY,
+    /** Leave the existing item untouched and report the upload skipped. */
+    SKIP,
+    /** Replace the existing binary asset's file contents. */
+    OVERWRITE,
+    /** Report the name clash as a conflict without creating anything. */
+    ERROR;
+
+    /**
+     * Parse the optional {@code conflictMode} upload form parameter.
+     *
+     * @param raw parameter value, may be {@code null} or blank for the legacy
+     *     {@link #UNIQUIFY} default.
+     * @return the parsed mode, or {@code null} when the value is not supported.
+     */
+    public static UploadConflictMode fromParam(String raw) {
+      if (StringUtils.isBlank(raw)) {
+        return UNIQUIFY;
+      }
+      String value = raw.trim().toLowerCase(Locale.ROOT);
+      for (UploadConflictMode mode : values()) {
+        if (mode.name().toLowerCase(Locale.ROOT).equals(value)) {
+          return mode;
+        }
+      }
+      return null;
+    }
+  }
+
   private IPSAssetService assetService;
   private IPSItemWorkflowService itemWorkflowService;
+  private IPSFolderHelper folderHelper;
   private static final Logger logger = LogManager.getLogger("PSAssetCreator");
 
   /** Mapping of asset type string name to the AssetType. */
@@ -63,6 +102,110 @@ public class PSAssetCreator {
           (IPSItemWorkflowService) getWebApplicationContext().getBean("workflowRestService");
     }
     return itemWorkflowService;
+  }
+
+  public IPSFolderHelper getFolderHelper() {
+    if (folderHelper == null) {
+      folderHelper = (IPSFolderHelper) getWebApplicationContext().getBean("folderHelper");
+    }
+    return folderHelper;
+  }
+
+  void setAssetService(IPSAssetService assetService) {
+    this.assetService = assetService;
+  }
+
+  void setItemWorkflowService(IPSItemWorkflowService itemWorkflowService) {
+    this.itemWorkflowService = itemWorkflowService;
+  }
+
+  void setFolderHelper(IPSFolderHelper folderHelper) {
+    this.folderHelper = folderHelper;
+  }
+
+  /**
+   * Finds an item already present in the target upload folder under the
+   * supplied file name, or {@code null} when the folder has no such item.
+   *
+   * <p>The finder-style upload folder ({@code /Assets/...}) is converted to
+   * the CMS repository path the folder helper expects; the trailing slash is
+   * normalized so the last folder segment is never empty.</p>
+   *
+   * @param folderpath target upload folder as submitted by the upload form.
+   * @param fileName sanitized item name (the uploaded file name).
+   * @return the existing asset summary, or {@code null} if none exists.
+   * @throws IPSAssetService.PSAssetServiceException when the lookup fails.
+   */
+  public PSAsset findExistingAsset(String folderpath, String fileName)
+      throws IPSAssetService.PSAssetServiceException {
+    if (StringUtils.isBlank(fileName)) {
+      return null;
+    }
+    String internalFolderPath = PSPathUtils.getFolderPath(StringUtils.defaultString(folderpath));
+    String normalizedFolder = internalFolderPath.replaceAll("/+$", "");
+    if (normalizedFolder.isEmpty()) {
+      normalizedFolder = "/";
+    }
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional — joins the CMS
+    // content-repository logical folder path probed by IPSFolderHelper.findItem, never an OS
+    // filesystem path (same as PSAssetService.getUniqueName).
+    String itemPath = normalizedFolder + "/" + fileName;
+    try {
+      IPSItemSummary summary = getFolderHelper().findItem(itemPath);
+      if (summary == null) {
+        return null;
+      }
+      return getAssetService().load(summary.getId(), true);
+    } catch (Exception e) {
+      throw new IPSAssetService.PSAssetServiceException(
+          "Could not check for an existing item at " + itemPath, e);
+    }
+  }
+
+  /**
+   * Replaces the binary contents of an existing file or image asset in place
+   * ({@code conflictMode=overwrite}, #9918). The caller has already verified
+   * the existing item is a binary asset and owns the uploaded stream.
+   *
+   * @param folderpath target folder used to create the binary request.
+   * @param existingId existing asset id to update.
+   * @param type uploaded asset type (file or image).
+   * @param fileInput uploaded contents; closed by this method.
+   * @param fileName uploaded file name.
+   * @param approveOnUpload true to attempt the approve transition after update.
+   * @return the updated asset, never {@code null}.
+   */
+  public PSAsset overwriteAsset(
+      String folderpath,
+      String existingId,
+      AssetType type,
+      InputStream fileInput,
+      String fileName,
+      boolean approveOnUpload)
+      throws IOException,
+          IPSItemWorkflowService.PSItemWorkflowServiceException,
+          IPSAssetService.PSAssetServiceException,
+          PSValidationException {
+    try {
+      PSBinaryAssetRequest request =
+          new PSBinaryAssetRequest(folderpath, type, fileName, determineMIMEType(fileName), fileInput);
+      PSAsset updated = getAssetService().updateAsset(existingId, request, true);
+      String id = updated.getId();
+      if (!StringUtils.isBlank(id)) {
+        if (approveOnUpload) {
+          try {
+            getItemWorkflowService()
+                .transition(id, IPSItemWorkflowService.TRANSITION_TRIGGER_APPROVE);
+          } catch (Exception e) {
+            logger.warn("Failed to approve the asset: {}", updated.getName(), e);
+          }
+        }
+        getItemWorkflowService().checkIn(id);
+      }
+      return updated;
+    } finally {
+      IOUtils.closeQuietly(fileInput);
+    }
   }
 
   /**
