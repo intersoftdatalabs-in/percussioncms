@@ -88,7 +88,6 @@ import {
   toggleRichInline,
   toggleRichInlineCode,
   toggleRichList,
-  type RichAttributeState,
 } from "./richTextCommands";
 import styles from "./AssemblyHost.module.css";
 
@@ -714,10 +713,16 @@ export function RichTextToolbar({
    */
   const attrSelectionRef = useRef<Range | null>(null);
   const inspectorRef = useRef<HTMLSpanElement | null>(null);
-  // Inspector snapshot for this render (needed by the dialog fields and by
-  // the validation path of Apply before the region selection is replayed).
-  const attributeState: RichAttributeState =
-    target == null ? { kind: "none" } : richAttributeState(target);
+  /**
+   * Element kind the open inspector edits (#9823), snapshotted when the
+   * dialog opens. The dialog fields and the Apply validation follow this
+   * snapshot, not the live selection, so clicking elsewhere in the region
+   * while the dialog is open cannot switch the form to another kind while
+   * Apply still targets the opener element (Codex round-3 P2).
+   */
+  const [inspectorKind, setInspectorKind] = useState<"link" | "image">(
+    "link",
+  );
 
   // Direct typing in the contenteditable region does not re-render React, so
   // pressed states would stay stale until the next toolbar interaction.
@@ -936,6 +941,7 @@ export function RichTextToolbar({
       selectLoneRichAttributeElement(region);
     }
     attrSelectionRef.current = captureRichSelection(region);
+    setInspectorKind(current.kind);
     if (current.kind === "link") {
       setAttrTarget(current.link.target);
       setAttrTitle(current.link.title);
@@ -963,7 +969,7 @@ export function RichTextToolbar({
     (region: HTMLElement): void => {
       const widthText = attrWidth.trim();
       const heightText = attrHeight.trim();
-      const imageMode = attributeState.kind === "image";
+      const imageMode = inspectorKind === "image";
       const widthInvalid =
         imageMode &&
         widthText.length > 0 &&
@@ -992,11 +998,13 @@ export function RichTextToolbar({
       // edited region (the preview canvas must not auto-commit before Save).
       restoreRichSelection(region, attrSelectionRef.current);
       const current = richAttributeState(region);
-      if (current.kind === "none") {
+      if (current.kind === "none" || current.kind !== inspectorKind) {
+        // The opener element is gone or changed kind: close without edits.
+        setAttrError(null);
         setInspectorOpen(false);
         return;
       }
-      if (current.kind === "link") {
+      if (inspectorKind === "link") {
         let changed = setRichLinkTarget(region, attrTarget);
         if (setRichLinkTitle(region, attrTitle)) {
           changed = true;
@@ -1031,7 +1039,7 @@ export function RichTextToolbar({
       attrTarget,
       attrTitle,
       attrWidth,
-      attributeState.kind,
+      inspectorKind,
     ],
   );
 
@@ -1355,7 +1363,7 @@ export function RichTextToolbar({
             }
           }}
         >
-          {attributeState.kind === "link" ? (
+          {inspectorKind === "link" ? (
             <>
               <select
                 className={styles.richBlockSelect}
@@ -1402,7 +1410,7 @@ export function RichTextToolbar({
               />
             </>
           ) : null}
-          {attributeState.kind === "image" ? (
+          {inspectorKind === "image" ? (
             <>
               <input
                 className={styles.richLinkInput}
@@ -1470,14 +1478,6 @@ export function RichTextToolbar({
               />
             </>
           ) : null}
-          {attributeState.kind === "none" ? (
-            <span
-              className={styles.richError}
-              data-testid="assembly-rich-attr-dialog-hint"
-            >
-              {message(ASSEMBLY_MSG.RICH_ATTR_DISABLED_HINT)}
-            </span>
-          ) : null}
           {attrError ? (
             <span
               className={styles.richError}
@@ -1487,16 +1487,14 @@ export function RichTextToolbar({
               {attrError}
             </span>
           ) : null}
-          {attributeState.kind !== "none" ? (
-            <button
-              type="button"
-              className={styles.richButton}
-              data-testid="assembly-rich-attr-apply"
-              onClick={() => applyInspector(region)}
-            >
-              {message(ASSEMBLY_MSG.RICH_ATTR_APPLY)}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            className={styles.richButton}
+            data-testid="assembly-rich-attr-apply"
+            onClick={() => applyInspector(region)}
+          >
+            {message(ASSEMBLY_MSG.RICH_ATTR_APPLY)}
+          </button>
           <button
             type="button"
             className={styles.richButton}

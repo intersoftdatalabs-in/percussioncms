@@ -1242,4 +1242,53 @@ describe("RichTextToolbar", () => {
     expect(img.getAttribute("alt")).toBe("");
     selection?.removeAllRanges();
   });
+
+  it("keeps the inspector kind and target stable when the selection moves (#9823)", () => {
+    const target = makeTarget(
+      '<p><img src="/logo.png" alt="Logo"> <a href="/x">link</a></p>',
+    );
+    const img = target.querySelector("img") as HTMLElement;
+    const anchor = target.querySelector("a") as HTMLElement;
+    const range = document.createRange();
+    range.selectNode(img);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    fireEvent(document, new Event("selectionchange"));
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-inspector"));
+    expect(screen.getByTestId("assembly-rich-attr-width")).toBeTruthy();
+
+    // Move the live selection onto the link while the dialog is open.
+    const linkText = anchor.firstChild as Text;
+    const linkRange = document.createRange();
+    linkRange.setStart(linkText, 1);
+    linkRange.collapse(true);
+    selection?.removeAllRanges();
+    selection?.addRange(linkRange);
+    fireEvent(document, new Event("selectionchange"));
+
+    // The dialog stays on the opened image: image fields, no link fields.
+    expect(screen.getByTestId("assembly-rich-attr-width")).toBeTruthy();
+    expect(screen.queryByTestId("assembly-rich-attr-target")).toBeNull();
+    // Image validation still applies and leaves both elements untouched.
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-width"), {
+      target: { value: "abc" },
+    });
+    const before = target.innerHTML;
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(screen.getByTestId("assembly-rich-attr-error").textContent).toBe(
+      "Width and height must be whole numbers.",
+    );
+    expect(target.innerHTML).toBe(before);
+    // A valid Apply edits the opened image, never the link.
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-width"), {
+      target: { value: "64" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(img.getAttribute("width")).toBe("64");
+    expect(anchor.hasAttribute("title")).toBe(false);
+    expect(anchor.hasAttribute("width")).toBe(false);
+    selection?.removeAllRanges();
+  });
 });
