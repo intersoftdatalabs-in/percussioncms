@@ -1257,16 +1257,7 @@ final class ConfigurationCatalog {
         // SIMPLE names, matched by the consumers against Class.getSimpleName() — a dotted
         // fully-qualified name would silently select no fix, so it is rejected here.
         if (startupList) {
-          String trimmed = token.trim();
-          if (!STARTUP_PROCESS_NAME.matcher(trimmed).matches()) {
-            throw invalid(
-                key,
-                "list entries must be simple startup process class names (letters, digits, '_', '$')");
-          }
-          // Persist normalized tokens (#9906 Codex r2): the startup consumer splits on commas
-          // and compares simple names exactly, so "PSFixAcls , PSFixFormUrl" must be stored as
-          // "PSFixAcls,PSFixFormUrl" rather than with whitespace the consumer cannot match.
-          normalizedStartupTokens.add(trimmed);
+          normalizedStartupTokens.add(validateStartupListToken(key, token));
         }
       }
     }
@@ -1274,6 +1265,21 @@ final class ConfigurationCatalog {
   }
 
   /** Simple startup-process class-name token for the promoted DISABLED/RXFIX lists (#9906). */
+  /**
+   * Validate one promoted startup-list token (#9906) and return its trimmed persisted form: the
+   * startup consumer splits on commas and compares simple names exactly, so spaced lists must
+   * be stored normalized rather than with whitespace the consumer cannot match.
+   */
+  private static String validateStartupListToken(String key, String token) {
+    String trimmed = token.trim();
+    if (!STARTUP_PROCESS_NAME.matcher(trimmed).matches()) {
+      throw invalid(
+          key,
+          "list entries must be simple startup process class names (letters, digits, '_', '$')");
+    }
+    return trimmed;
+  }
+
   private static final Pattern STARTUP_PROCESS_NAME =
       Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*");
 
