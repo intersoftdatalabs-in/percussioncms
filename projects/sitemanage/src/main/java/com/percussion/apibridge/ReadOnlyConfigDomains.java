@@ -59,10 +59,10 @@ import org.w3c.dom.NodeList;
  * are discovered as typed writable enum entries ({@code OFF|FATAL|ERROR|WARN|INFO|DEBUG|TRACE|
  * ALL}, restart-required) that the adaptor writes back to {@code log4j2.xml} under lock with
  * backup/audit/rollback; appender paths in the CMS file and every DTS/Tomcat log4j2 entry stay
- * read-only. The same promotion applies (#9906) to the allowlisted operator knobs of {@code
- * audit-log.properties} and {@code startupProcessManager.properties}: those keys are discovered
- * typed writable (restart-required, shipped defaults retained on reset), while every other key
- * in those two files stays read-only (see {@link ConfigurationCatalog#AUDIT_LOG_PROMOTED_RAW_KEYS}).
+ * read-only. The same promotion applies (#9906) to the allowlisted flags of {@code
+ * startupProcessManager.properties}: those keys are discovered typed writable
+ * (restart-required, shipped defaults retained on reset), while every other key in that file —
+ * and every {@code audit-log.properties} key, which has no runtime consumer — stays read-only.
  *
  * <p>The outbound security &amp; publishing domains (#9237, Slice of #9029) extend the same
  * discovery to {@code allowedUrls.properties} / {@code blockedUrls.properties} (SSRF URL glob
@@ -2251,14 +2251,16 @@ final class ReadOnlyConfigDomains {
       return;
     }
     if (isRegular(files.auditLogProperties())) {
-      // Promoted operator knobs (#9906) are typed writable; action/URI mappings stay read-only.
-      addPromotedSystemPropertiesFile(
+      // audit-log.properties stays fully read-only (#9906 reverted at Codex review): no current
+      // runtime consumer reads it (legacy CADF file audit removed), so its knobs must not be
+      // presented as editable pending-restart settings.
+      addSystemPropertiesFile(
           files.auditLogProperties(),
           SOURCE_AUDIT_LOG_PROPERTIES,
           CATEGORY_AUDIT,
           "auditLog",
           "Audit log",
-          ConfigurationCatalog.AUDIT_LOG_PROMOTED_RAW_KEYS,
+          null,
           acc);
     }
     if (isRegular(files.percAuditlogConf())) {
@@ -3303,17 +3305,12 @@ final class ReadOnlyConfigDomains {
   /** Typed data type for a promoted audit-log/startup key (#9906); falls back to value inference. */
   private static String promotedDataType(String catalogKey, String value) {
     return switch (catalogKey) {
-      case "auditLog.generateLog",
-          "startupProcessManager.PSTouchFiles",
+      case "startupProcessManager.PSTouchFiles",
           "startupProcessManager.PSRemovePostEditionTasks",
           "startupProcessManager.PSImportCustCertificates",
           "startupProcessManager.PSRotateSecureKey" -> "boolean";
-      case "auditLog.filePath" -> "path";
       case "startupProcessManager.DISABLED",
           "startupProcessManager.RXFIX" -> "list";
-      // Audit-log text knobs stay string-typed even when a value happens to look numeric
-      // (for example fileName=12345 must not become an integer editor).
-      case "auditLog.fileName", "auditLog.filePattern", "auditLog.extension" -> "string";
       default -> dataTypeFor(value);
     };
   }
@@ -10323,17 +10320,9 @@ final class ReadOnlyConfigDomains {
   }
 
   /**
-   * Production write target for the promoted {@code audit-log.properties} keys (#9906): the first
-   * existing candidate in the {@code system/config} discovery layout order, or {@code null} when
-   * no deployed file is discoverable (the adaptor then fails the write cleanly).
-   */
-  static Path resolveAuditLogPropertiesPath() {
-    return firstExistingFile(systemConfigCandidates(SOURCE_AUDIT_LOG_PROPERTIES));
-  }
-
-  /**
    * Production write target for the promoted {@code startupProcessManager.properties} keys
-   * (#9906): same resolution contract as {@link #resolveAuditLogPropertiesPath()}.
+   * (#9906): the first existing candidate in the {@code system/config} discovery layout order,
+   * or {@code null} when no deployed file is discoverable (the adaptor fails the write cleanly).
    */
   static Path resolveStartupProcessManagerPropertiesPath() {
     return firstExistingFile(systemConfigCandidates(SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES));

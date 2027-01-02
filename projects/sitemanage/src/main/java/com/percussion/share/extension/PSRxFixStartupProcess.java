@@ -34,7 +34,9 @@ import org.apache.logging.log4j.Logger;
 
 /**
  * Startup process to run RxFix data updates at server startup. Only runs fixes specified in the
- * RXFIX property.
+ * RXFIX property, and never runs a fix also listed in DISABLED (#9906: DISABLED wins when a fix
+ * appears in both lists, so an operator can suppress a shipped RXFIX entry through the
+ * Configuration Catalog without editing the RXFIX list).
  */
 public class PSRxFixStartupProcess implements IPSStartupProcess {
   private static final Logger log = LogManager.getLogger(IPSConstants.SERVER_LOG);
@@ -50,8 +52,13 @@ public class PSRxFixStartupProcess implements IPSStartupProcess {
       return;
     }
     var fixes = Arrays.asList(propValue.split(",\\s*"));
+    var disabledProp = startupProps.getProperty(getDisabledPropName());
+    var disabled =
+        StringUtils.isEmpty(disabledProp)
+            ? List.<String>of()
+            : Arrays.asList(disabledProp.split(",\\s*"));
     try {
-      var fixer = getFixer(fixes);
+      var fixer = getFixer(fixes, disabled);
       fixer.doFix(false, startupProcessManager);
 
       var entries = fixer.getEntries();
@@ -77,12 +84,12 @@ public class PSRxFixStartupProcess implements IPSStartupProcess {
     log.info("Finished running data updates.");
   }
 
-  private PSRxFix getFixer(List<String> fixes) throws Exception {
+  private PSRxFix getFixer(List<String> fixes, List<String> disabled) throws Exception {
     var fixer = new PSRxFix();
     var iter = fixer.getEntries().iterator();
     while (iter.hasNext()) {
       var entry = iter.next();
-      if (fixes.contains(entry.getFix().getSimpleName())) {
+      if (isStartupFixEnabled(entry.getFix().getSimpleName(), fixes, disabled)) {
         continue;
       }
       iter.remove();
@@ -90,8 +97,26 @@ public class PSRxFixStartupProcess implements IPSStartupProcess {
     return fixer;
   }
 
+  /**
+   * Selection rule (#9906): a fix runs only when its simple class name is listed in RXFIX and
+   * not listed in DISABLED — DISABLED wins when a name appears in both lists. Matching is by
+   * simple name on both sides, exactly how {@link #getFixer} compares entry fix classes, so
+   * catalog validation restricts both lists to simple class names.
+   */
+  static boolean isStartupFixEnabled(
+      String simpleName, List<String> fixes, List<String> disabled) {
+    return simpleName != null
+        && fixes != null
+        && fixes.contains(simpleName)
+        && (disabled == null || !disabled.contains(simpleName));
+  }
+
   static String getPropName() {
     return "RXFIX";
+  }
+
+  static String getDisabledPropName() {
+    return "DISABLED";
   }
 
   @Override

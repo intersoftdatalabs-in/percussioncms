@@ -52,8 +52,8 @@ import org.junit.jupiter.api.io.TempDir;
  * {@code authtypes.properties} and the remaining {@code config.xml} sections ({@code PSXAcl},
  * {@code JdbcDriverConfigs}, {@code SecurityProviders}, {@code PSXSearchConfig/ResultProcessingExits})
  * surface as {@code readOnly=true}, Admin-only catalog entries — except the promoted
- * {@code audit-log.properties} / {@code startupProcessManager.properties} operator knobs, which
- * are typed writable since #9906 (covered in {@link ConfigurationCatalogAuditStartupWritableTest}).
+ * {@code startupProcessManager.properties} flags, which are typed writable since #9906
+ * (covered in {@link ConfigurationCatalogStartupProcessWritableTest}).
  * Credential-looking keys/values
  * (object store login id/password, password-named keys, URL userinfo) are masked, missing optional
  * files degrade gracefully, XML is parsed XXE-safely, and writes/rollbacks/imports are rejected
@@ -379,8 +379,8 @@ class ConfigurationCatalogSystemConfigReadOnlyDomainsTest {
     assertEquals("boolean", generateLog.getDataType());
     assertEquals("Audit", generateLog.getCategory());
     assertEquals("audit-log.properties", generateLog.getSourceFile());
-    assertFalse(generateLog.getReadOnly(), "auditLog.generateLog is a promoted writable knob (#9906)");
-    assertTrue(adaptor.findEntryByKey("auditLog.login").getReadOnly(), "audit action mappings stay read-only (#9906)");
+    assertTrue(generateLog.getReadOnly(), "audit-log stays read-only: no runtime consumer (#9906)");
+    assertTrue(adaptor.findEntryByKey("auditLog.login").getReadOnly(), "audit action mappings stay read-only");
     assertEquals("ADMIN", generateLog.getVisibility());
     assertEquals(
         "Schedule/Publish/Page",

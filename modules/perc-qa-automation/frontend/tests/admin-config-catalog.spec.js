@@ -515,14 +515,11 @@ const AUDIT_LOG_ENTRY = {
   sourceFile: "audit-log.properties",
   dataType: "boolean",
   currentValue: "true",
-  defaultValue: "true",
-  allowedValues: ["true", "false"],
-  allowEmpty: false,
   secret: false,
   restartRequired: true,
   visibility: "ADMIN",
   modifiedFromDefault: false,
-  readOnly: false,
+  readOnly: true,
 };
 
 const STARTUP_DISABLED_ENTRY = {
@@ -3706,6 +3703,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await openConfigurationCatalog(page);
 
     for (const entry of [
+      AUDIT_LOG_ENTRY,
       OBJECTSTORE_SECRET_ENTRY,
       RXLOGGER_ENTRY,
       AUTHTYPES_ENTRY,
@@ -3718,8 +3716,6 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         "Admin",
       );
     }
-    // Promoted since #9906: the audit-log knob carries no Read-only badge.
-    await expect(page.getByTestId("config-readonly-auditLog.generateLog")).toHaveCount(0);
     await expect(page.getByTestId("config-current-objectStore.loginPw")).toContainText(
       "********",
     );
@@ -3817,8 +3813,8 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     const auditGenerate = summary.auditLog.find((e) => e.key === "auditLog.generateLog");
     if (auditGenerate) {
       expect(auditGenerate.category).toBe("Audit");
-      // Promoted writable since #9906 (siblings in the same file stay read-only).
-      expect(auditGenerate.readOnly).toBe(false);
+      // Read-only: audit-log.properties has no runtime consumer (#9906 Codex P2-1).
+      expect(auditGenerate.readOnly).toBe(true);
       expect(auditGenerate.visibility).toBe("ADMIN");
       expect(["true", "false"]).toContain(String(auditGenerate.currentValue));
     }
@@ -4323,11 +4319,11 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
   });
 
-  test("promoted audit-log and startup knobs render editable typed editors and save (#9906)", async ({
+  test("promoted startup knobs render editable typed editors and save (#9906)", async ({
     page,
   }) => {
-    // Deterministic intercept: auditLog.generateLog is a writable true/false select and
-    // startupProcessManager.DISABLED is a writable chip list; both save through the PUT path.
+    // Deterministic intercept: startupProcessManager.PSTouchFiles is a writable true/false
+    // select and startupProcessManager.DISABLED is a writable chip list; both save via PUT.
     const consoleErrors = watchConsole(page);
     const putBodies = [];
     await page.route("**/configcatalog**", async (route) => {
@@ -4346,7 +4342,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         const value = body?.ConfigurationValueUpdate?.value || body?.value || "";
         const base = url.includes("startupProcessManager.DISABLED")
           ? STARTUP_DISABLED_ENTRY
-          : AUDIT_LOG_ENTRY;
+          : STARTUP_PROCESS_ENTRY;
         return route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -4358,9 +4354,9 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       }
       const payload = url.includes("/configcatalog/startupProcessManager.DISABLED")
         ? STARTUP_DISABLED_ENTRY
-        : url.includes("/configcatalog/auditLog.generateLog")
-          ? AUDIT_LOG_ENTRY
-          : [AUDIT_LOG_ENTRY, STARTUP_DISABLED_ENTRY, STARTUP_PROCESS_ENTRY];
+        : url.includes("/configcatalog/startupProcessManager.PSTouchFiles")
+          ? STARTUP_PROCESS_ENTRY
+          : [STARTUP_PROCESS_ENTRY, STARTUP_DISABLED_ENTRY];
       return route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -4371,19 +4367,22 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     await loginAsAdmin(page);
     await openConfigurationCatalog(page);
 
-    await page.getByTestId("config-inspect-auditLog.generateLog").click();
+    await page.getByTestId("config-inspect-startupProcessManager.PSTouchFiles").click();
     await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("config-readonly-hint")).toHaveCount(0);
+    await expect(
+      page.getByTestId("config-readonly-startupProcessManager.PSTouchFiles"),
+    ).toHaveCount(0);
     const boolEditor = page.getByTestId("config-edit-input");
     await expect(boolEditor).toHaveJSProperty("tagName", "SELECT");
     await expect(boolEditor).toBeEnabled();
-    await expect(boolEditor).toHaveValue("true");
-    await boolEditor.selectOption("false");
+    await expect(boolEditor).toHaveValue("false");
+    await boolEditor.selectOption("true");
     await page.getByTestId("config-save-button").click();
     await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId("config-detail-current")).toContainText("false");
+    await expect(page.getByTestId("config-detail-current")).toContainText("true");
     expect(putBodies).toHaveLength(1);
-    expect(putBodies[0]?.body?.ConfigurationValueUpdate?.value).toBe("false");
+    expect(putBodies[0]?.body?.ConfigurationValueUpdate?.value).toBe("true");
 
     await page.getByTestId("config-inspect-startupProcessManager.DISABLED").click();
     await expect(page.getByTestId("config-list-editor")).toBeVisible({ timeout: 20_000 });
@@ -4407,13 +4406,13 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         __dirname,
         "..",
         "test-results",
-        "live-proof-9906-promoted-audit-startup-knobs.png",
+        "live-proof-9906-promoted-startup-knobs.png",
       ),
     });
     assertQuietConsole(consoleErrors);
   });
 
-  test("live audit-log and startup knobs are writable typed, siblings stay read-only, traversal rejected (#9906)", async ({
+  test("live startup knobs are writable typed, audit siblings stay read-only, invalid boolean rejected (#9906)", async ({
     page,
   }) => {
     const consoleErrors = watchConsole(page);
@@ -4442,54 +4441,60 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
           ? body
           : body.ConfigurationCatalogEntry || body.entries || [];
       };
-      const auditLog = await fetchEntries("audit-log.properties");
       const startup = await fetchEntries("startupProcessManager.properties");
-      const traversal = await fetch(
-        `${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent("auditLog.filePath")}`,
+      const auditLog = await fetchEntries("audit-log.properties");
+      const invalidBoolean = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent("startupProcessManager.PSTouchFiles")}`,
         {
           method: "PUT",
           headers,
           body: JSON.stringify({
-            ConfigurationValueUpdate: { value: "../evil" },
+            ConfigurationValueUpdate: { value: "yes" },
           }),
         },
       );
-      return { auditLog, startup, traversalStatus: traversal.status };
+      return { startup, auditLog, invalidStatus: invalidBoolean.status };
     }, BASE_URL);
 
     test.skip(
-      summary.auditLog.length === 0 && summary.startup.length === 0,
-      "no audit-log/startup files discovered on this cell layout",
+      summary.startup.length === 0,
+      "no startupProcessManager file discovered on this cell layout",
     );
-    const generate = summary.auditLog.find((e) => e.key === "auditLog.generateLog");
-    if (generate) {
-      expect(generate.readOnly).toBe(false);
-      expect(generate.dataType).toBe("boolean");
-      expect(generate.restartRequired).toBe(true);
-      expect(generate.visibility).toBe("ADMIN");
-      expect(["true", "false"]).toContain(String(generate.currentValue));
-    }
-    const login = summary.auditLog.find((e) => e.key === "auditLog.login");
-    if (login) {
-      expect(login.readOnly).toBe(true);
+    const touch = summary.startup.find((e) => e.key === "startupProcessManager.PSTouchFiles");
+    if (touch) {
+      expect(touch.readOnly).toBe(false);
+      expect(touch.dataType).toBe("boolean");
+      expect(touch.restartRequired).toBe(true);
+      expect(touch.visibility).toBe("ADMIN");
+      expect(["true", "false"]).toContain(String(touch.currentValue));
     }
     const disabled = summary.startup.find((e) => e.key === "startupProcessManager.DISABLED");
     if (disabled) {
       expect(disabled.readOnly).toBe(false);
       expect(disabled.dataType).toBe("list");
     }
-    // Path traversal in filePath is rejected before write, live (#9906).
-    expect(summary.traversalStatus).toBe(400);
+    const rxfix = summary.startup.find((e) => e.key === "startupProcessManager.RXFIX");
+    if (rxfix) {
+      expect(rxfix.readOnly).toBe(false);
+      expect(rxfix.dataType).toBe("list");
+    }
+    const auditGenerate = summary.auditLog.find((e) => e.key === "auditLog.generateLog");
+    if (auditGenerate) {
+      // audit-log.properties has no runtime consumer: its knobs stay read-only (#9906).
+      expect(auditGenerate.readOnly).toBe(true);
+    }
+    // Bad boolean for a promoted startup flag is rejected before write, live (#9906).
+    expect(summary.invalidStatus).toBe(400);
 
     // UI save round-trip on the active detail panel, restored in finally.
-    const original = String(generate?.currentValue || "true");
+    const original = String(touch?.currentValue || "false");
     const flipped = original === "true" ? "false" : "true";
     try {
       await loginAsAdmin(page);
       await openConfigurationCatalog(page);
-      await page.getByTestId("config-search-input").fill("auditLog.generateLog");
+      await page.getByTestId("config-search-input").fill("startupProcessManager.PSTouchFiles");
       await page.getByTestId("config-refresh").click();
-      await page.getByTestId("config-inspect-auditLog.generateLog").click();
+      await page.getByTestId("config-inspect-startupProcessManager.PSTouchFiles").click();
       await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId("config-readonly-hint")).toHaveCount(0);
       const editor = page.getByTestId("config-edit-input");
@@ -4504,7 +4509,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
           __dirname,
           "..",
           "test-results",
-          "live-proof-9906-config-audit-startup-writable.png",
+          "live-proof-9906-config-startup-writable.png",
         ),
       });
     } finally {
@@ -4530,7 +4535,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
             },
           );
         },
-        { baseUrl: BASE_URL, key: "auditLog.generateLog", value: original },
+        { baseUrl: BASE_URL, key: "startupProcessManager.PSTouchFiles", value: original },
       );
     }
     assertQuietConsole(consoleErrors);
