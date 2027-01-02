@@ -32,6 +32,10 @@ public interface ISsoAccountLinkAdaptor {
   /**
    * Remove one of the signed-in user's own links.
    *
+   * <p>When the signed-in user has an enrolled MFA factor without a recent verification, throws
+   * {@code PSStepUpRequiredException}; the REST resource maps it to HTTP 428 ({@code
+   * STEP_UP_REQUIRED}) so the UI can prompt inline and retry. Unenrolled users unlink immediately.
+   *
    * @param providerId provider id of the link
    * @param subject IdP subject of the link
    * @return {@code true} when a link was removed

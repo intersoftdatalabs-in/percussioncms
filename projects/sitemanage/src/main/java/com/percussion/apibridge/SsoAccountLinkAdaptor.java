@@ -19,10 +19,12 @@ package com.percussion.apibridge;
 import com.percussion.rest.sso.ISsoAccountLinkAdaptor;
 import com.percussion.rest.sso.SsoLinkedIdentity;
 import com.percussion.rest.sso.SsoProviderType;
+import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.sso.PSSsoLinkedIdentity;
 import com.percussion.system.utils.PSSiteManageBean;
 import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
+import jakarta.servlet.http.HttpSession;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
@@ -40,6 +42,11 @@ import org.springframework.context.annotation.Lazy;
  * Current user comes from {@link IPSUserService#getCurrentUser()} (peer: {@code
  * SsoIdpConfigAdaptor}); there is deliberately no way to list/unlink another user's links or
  * to create a link through REST.
+ *
+ * <p>Unlinking is a sensitive self-service action (#9912, parent #8977): when the signed-in user
+ * has an enrolled MFA factor, {@link IPSMfaService#requireStepUpIfEnrolled} throws {@code
+ * PSStepUpRequiredException} (mapped to HTTP 428 by {@code SsoAccountLinksResource}) until the
+ * user re-verifies in this session; unenrolled users unlink without friction.
  */
 @PSSiteManageBean
 @Lazy
@@ -49,6 +56,9 @@ public class SsoAccountLinkAdaptor implements ISsoAccountLinkAdaptor {
 
   private final SsoAccountLinkService linkService;
   private final Supplier<String> currentUserName;
+  private IPSMfaService mfaService;
+
+  Supplier<HttpSession> sessionSupplier = AuthMfaAdaptor::resolveCurrentSession;
 
   @Autowired
   public SsoAccountLinkAdaptor(SsoAccountLinkService linkService, IPSUserService userService) {
@@ -62,6 +72,17 @@ public class SsoAccountLinkAdaptor implements ISsoAccountLinkAdaptor {
     }
     this.linkService = linkService;
     this.currentUserName = currentUserName != null ? currentUserName : () -> null;
+  }
+
+  @Autowired(required = false)
+  public void setMfaService(IPSMfaService mfaService) {
+    this.mfaService = mfaService;
+  }
+
+  /** Package-visible test seam for the current HTTP session used by step-up enforcement. */
+  void setSessionSupplier(Supplier<HttpSession> sessionSupplier) {
+    this.sessionSupplier =
+        sessionSupplier != null ? sessionSupplier : AuthMfaAdaptor::resolveCurrentSession;
   }
 
   @Override
@@ -80,6 +101,11 @@ public class SsoAccountLinkAdaptor implements ISsoAccountLinkAdaptor {
   @Override
   public boolean unlinkMyLink(String providerId, String subject) {
     String userName = requireCurrentUserName();
+    // Recent-MFA step-up (#9912): enrolled users must verify recently; unenrolled users pass
+    // through. Checked before mutating so a 428 always precedes any 404 for a missing link.
+    if (mfaService != null) {
+      mfaService.requireStepUpIfEnrolled(userName, sessionSupplier.get());
+    }
     return linkService.unlink(userName, providerId, subject);
   }
 

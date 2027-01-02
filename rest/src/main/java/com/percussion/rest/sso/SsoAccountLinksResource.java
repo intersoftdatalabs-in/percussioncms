@@ -16,6 +16,7 @@
 
 package com.percussion.rest.sso;
 
+import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import com.percussion.system.utils.PSSiteManageBean;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
@@ -34,6 +35,8 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.List;
+import java.util.Map;
+import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -97,11 +100,17 @@ public class SsoAccountLinksResource {
   @Path("/{providerId}")
   @Operation(
       summary = "Unlink one identity from the signed-in user",
+      description =
+          "Requires recent MFA step-up when the signed-in user has an enrolled MFA factor"
+              + " (HTTP 428, STEP_UP_REQUIRED); unenrolled users unlink immediately.",
       responses = {
         @ApiResponse(responseCode = "204", description = "Unlinked"),
         @ApiResponse(responseCode = "400", description = "Provider id or subject required"),
         @ApiResponse(responseCode = "403", description = "Signed-in user required"),
         @ApiResponse(responseCode = "404", description = "No such link for the signed-in user"),
+        @ApiResponse(
+            responseCode = "428",
+            description = "Recent MFA step-up required (STEP_UP_REQUIRED)"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Error")
       })
@@ -116,6 +125,8 @@ public class SsoAccountLinksResource {
         throw new WebApplicationException("No such linked identity for this user", 404);
       }
       return Response.noContent().build();
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {
@@ -123,6 +134,25 @@ public class SsoAccountLinksResource {
     } catch (Exception e) {
       throw new WebApplicationException(e, 500);
     }
+  }
+
+  /**
+   * HTTP 428 payload for recent-MFA step-up (#9912, parent #8977), matching {@code
+   * SsoIdpConfigsResource} / {@code AuthProfileResource}: the WebUI reacts to {@code
+   * STEP_UP_REQUIRED} by prompting inline and retrying the unlink.
+   */
+  private static WebApplicationException stepUpRequired(PSStepUpRequiredException e) {
+    Response resp =
+        Response.status(428)
+            .type(MediaType.APPLICATION_JSON)
+            .entity(
+                Map.of(
+                    "error",
+                    "STEP_UP_REQUIRED",
+                    "message",
+                    StringUtils.defaultString(e.getMessage())))
+            .build();
+    return new WebApplicationException(e, resp);
   }
 
   private ISsoAccountLinkAdaptor requireAdaptor() {

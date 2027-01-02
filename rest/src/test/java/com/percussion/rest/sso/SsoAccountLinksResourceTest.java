@@ -18,13 +18,16 @@ package com.percussion.rest.sso;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -86,6 +89,20 @@ public class SsoAccountLinksResourceTest {
     WebApplicationException ex =
         assertThrows(WebApplicationException.class, () -> resource.unlinkMyLink("corp", "missing"));
     assertEquals(404, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void unlinkStepUpRequiredIs428() {
+    doThrow(new PSStepUpRequiredException("Recent MFA verification is required"))
+        .when(adaptor)
+        .unlinkMyLink("corp", "sub-1");
+
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.unlinkMyLink("corp", "sub-1"));
+    assertEquals(428, ex.getResponse().getStatus());
+    Map<?, ?> entity = (Map<?, ?>) ex.getResponse().getEntity();
+    assertEquals("STEP_UP_REQUIRED", entity.get("error"));
+    assertEquals("Recent MFA verification is required", entity.get("message"));
   }
 
   @Test
