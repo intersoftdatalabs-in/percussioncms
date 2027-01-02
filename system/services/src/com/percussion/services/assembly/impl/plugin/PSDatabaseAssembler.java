@@ -21,6 +21,8 @@ import com.percussion.data.PSInternalRequestURIResolver;
 import com.percussion.data.PSTransformErrorListener;
 import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.security.xml.PSCatalogResolver;
+import com.percussion.security.xml.PSSecureXMLUtils;
+import com.percussion.security.xml.PSXmlSecurityOptions;
 import com.percussion.server.PSServer;
 import com.percussion.services.assembly.IPSAssemblyItem;
 import com.percussion.services.assembly.IPSAssemblyResult;
@@ -45,10 +47,11 @@ import javax.xml.stream.XMLOutputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamWriter;
 import javax.xml.transform.Result;
-import javax.xml.transform.Source;
 import javax.xml.transform.Transformer;
+import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
-import javax.xml.transform.stream.StreamSource;
+import org.w3c.dom.Document;
+import org.xml.sax.InputSource;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -237,11 +240,10 @@ public class PSDatabaseAssembler extends PSAssemblerBase
             cr.setInternalRequestURIResolver(new PSInternalRequestURIResolver());
             nt.setURIResolver(cr);
 
-            Source src = new StreamSource(new StringReader(dbdoc));
             ByteArrayOutputStream bout = new ByteArrayOutputStream();
             Result res = new StreamResult(bout);
 
-            nt.transform(src, res);
+            transformPreviewDocument(dbdoc, nt, res);
             String errors = errorWriter.toString();
             if (errors.length() > 0)
             {
@@ -269,6 +271,26 @@ public class PSDatabaseAssembler extends PSAssemblerBase
       }
 
       return (IPSAssemblyResult) item;
+   }
+
+   /**
+    * Transforms the generated datapublisher preview document with the preview stylesheet.
+    *
+    * <p>The source is parsed to DOM and transformed from a {@code DOMSource} rather than a {@code
+    * StreamSource}: on the webapp classpath the JAXP SAXParserFactory default is the Xerces-backed
+    * {@code com.percussion.xml.PSSaxParserFactoryImpl}, and JDK XSLTC dies with a {@code
+    * ClassCastException} (JDK {@code XMLSecurityManager} vs Xerces {@code SecurityManager}) when it
+    * creates a SAX parser for a stream source. DOMSource needs no SAX parser. Peer transform sites
+    * (PSActionSet, PSXdTransformDom) already transform from DOM (#9973).
+    */
+   static void transformPreviewDocument(String dbdoc, Transformer transformer, Result result)
+         throws Exception
+   {
+      var dbf =
+         PSSecureXMLUtils.getSecuredDocumentBuilderFactory(
+            new PSXmlSecurityOptions(false, false, false, true, false, false));
+      Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(dbdoc)));
+      transformer.transform(new DOMSource(doc), result);
    }
 
    /**

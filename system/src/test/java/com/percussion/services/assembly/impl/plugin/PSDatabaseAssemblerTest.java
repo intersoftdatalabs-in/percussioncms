@@ -16,6 +16,11 @@
  */
 package com.percussion.services.assembly.impl.plugin;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
+
 import com.percussion.security.xml.PSSecureXMLUtils;
 import com.percussion.security.xml.PSXmlSecurityOptions;
 import com.percussion.services.assembly.IPSAssemblyResult;
@@ -25,10 +30,16 @@ import com.percussion.services.assembly.data.PSAssemblyTemplate;
 import com.percussion.services.assembly.data.PSAssemblyWorkItem;
 import com.percussion.utils.jexl.PSJexlEvaluator;
 import com.percussion.utils.tools.PSBaseXmlConfigTest;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileWriter;
+import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.transform.stream.StreamResult;
+import javax.xml.transform.stream.StreamSource;
+import org.junit.jupiter.api.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -46,7 +57,8 @@ public class PSDatabaseAssemblerTest extends PSBaseXmlConfigTest {
   private static File ms_test_out =
       new File("UnitTestResources/com/percussion/tablefactory/multichild_out.xml");
 
-  static IPSAssemblyService asm = PSAssemblyServiceLocator.getAssemblyService();
+  // (Removed unused static assembly-service lookup: it required a live Spring context at class
+  // init and prevented JUnit Platform discovery of this class entirely, #9973.)
 
   /**
    * @throws Exception
@@ -161,6 +173,57 @@ public class PSDatabaseAssemblerTest extends PSBaseXmlConfigTest {
     compareXmlDocs(ms_test_out, temp);
 
     deleteTmpFiles();
+  }
+
+  /**
+   * Preview transform must not create a SAX parser for a stream source (#9973): on the webapp
+   * classpath the JAXP SAXParserFactory default is the Xerces-backed {@code
+   * com.percussion.xml.PSSaxParserFactoryImpl} (jetty defaults jvm.ini), and JDK XSLTC then dies
+   * with a ClassCastException on the JAXP security-manager property. The production code parses
+   * to DOM and transforms a DOMSource instead (peer sites PSActionSet/PSXdTransformDom do the
+   * same). The stylesheet is compiled before the production SAX factory property is installed so
+   * the test isolates the source-transform stage the fix changes.
+   */
+  @Test
+  public void testTransformPreviewDocumentFromDomSource() throws Exception {
+    String xsl =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            + "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">"
+            + "<xsl:output method=\"text\"/>"
+            + "<xsl:template match=\"/datapublisher/tabledataset\">"
+            + "<xsl:value-of select=\".\"/>"
+            + "</xsl:template></xsl:stylesheet>";
+    var templates =
+        PSSecureXMLUtils.getSecuredStylesheetTransformerFactory()
+            .newTemplates(new StreamSource(new StringReader(xsl)));
+
+    String previous = System.getProperty("javax.xml.parsers.SAXParserFactory");
+    try {
+      System.setProperty(
+          "javax.xml.parsers.SAXParserFactory", "com.percussion.xml.PSSaxParserFactoryImpl");
+      var out = new ByteArrayOutputStream();
+      // PSAssemblerBase static init resolves the assembly service through the locator; stub it
+      // (peer pattern: PSNavonLandingPageUrlTest) so loading PSDatabaseAssembler needs no Spring
+      // context in this plain unit fork.
+      try (var locator = mockStatic(PSAssemblyServiceLocator.class)) {
+        when(PSAssemblyServiceLocator.getAssemblyService())
+            .thenReturn(mock(IPSAssemblyService.class));
+        PSDatabaseAssembler.transformPreviewDocument(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+                + "<datapublisher><tabledataset>hello-preview</tabledataset></datapublisher>",
+            templates.newTransformer(),
+            new StreamResult(out));
+      }
+      assertTrue(
+          out.toString(StandardCharsets.UTF_8).contains("hello-preview"),
+          out.toString(StandardCharsets.UTF_8));
+    } finally {
+      if (previous == null) {
+        System.clearProperty("javax.xml.parsers.SAXParserFactory");
+      } else {
+        System.setProperty("javax.xml.parsers.SAXParserFactory", previous);
+      }
+    }
   }
 
   private PSJexlEvaluator setupBindings(Document doc) {

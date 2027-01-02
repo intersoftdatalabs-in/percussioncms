@@ -382,7 +382,20 @@ public class PSPageCatalogService implements IPSPageCatalogService {
       var rootNavNode = navService.findNavigationIdFromFolder(rootFolder);
       var homePageId = navService.getLandingPageFromNavnode(rootNavNode);
       var homePage = pageDao.find(homePageId.toString());
-      var homeTemplateSummary = templateService.find(homePage.getTemplateId());
+      var homeTemplateId = homePage.getTemplateId();
+      if (StringUtils.isBlank(homeTemplateId)) {
+        // FastForward (RXFF) home pages legitimately carry no persisted templateid; there is
+        // no theme to copy. Skip instead of an ERROR + failure here, which aborted
+        // unassigned-template creation before the site template id was cached and surfaced as
+        // import-queue catalog errors on the create-from-page path (#9973).
+        log.debug(
+            "Site '{}' home page {} has no template id; skipping theme copy to template {}",
+            siteSummary.getName(),
+            homePageId,
+            templateId);
+        return;
+      }
+      var homeTemplateSummary = templateService.find(homeTemplateId);
       var homeTemplate = templateService.load(homeTemplateSummary.getId());
       var theme = homeTemplate.getTheme();
       var targetTemplate = templateService.load(templateId);

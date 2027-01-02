@@ -51,6 +51,12 @@ export function siteNameFromFolderPath(folderPath: string | undefined | null): s
  * underscores ("Corporate_Investments"). Exact name/id matches win;
  * otherwise a name matching with spaces/underscores folded wins.
  * Unmatched candidates return unchanged.
+ *
+ * The folded pass also compares the squished form (separators removed,
+ * case-folded): seeded site folders use the squished form
+ * ("//Sites/CorporateInvestments", #9973), so a spaced/underscored-only
+ * fold left the candidate unmatched and the create-from-page write
+ * carried the squished segment to a DAO site lookup that missed.
  */
 export function matchSiteDbName(
   candidate: string,
@@ -61,7 +67,10 @@ export function matchSiteDbName(
     return wanted;
   }
   const underscored = wanted.replace(/\s+/g, "_");
-  // Pass 1: exact DB name or site id. Pass 2: spaces/underscores folded.
+  const squished = (value: string): string =>
+    value.toLowerCase().replace(/[\s_]+/g, "");
+  // Pass 1: exact DB name or site id. Pass 2: spaces/underscores folded
+  // (including the squished no-separator form).
   for (const pass of ["exact", "folded"] as const) {
     for (const site of sites ?? []) {
       const name = site.name?.trim() ?? "";
@@ -71,7 +80,9 @@ export function matchSiteDbName(
       const hit =
         pass === "exact"
           ? name === wanted || site.id?.trim() === wanted
-          : name === underscored || name.replace(/_/g, " ") === wanted;
+          : name === underscored ||
+            name.replace(/_/g, " ") === wanted ||
+            squished(name) === squished(wanted);
       if (hit) {
         return name;
       }

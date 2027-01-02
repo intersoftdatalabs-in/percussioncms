@@ -65,6 +65,13 @@ describe("pageTemplates", () => {
     expect(matchSiteDbName("Corporate_Investments", sites)).toBe(
       "Corporate_Investments",
     );
+    // Squished seeded-folder form folds to the DB name (#9973).
+    expect(matchSiteDbName("CorporateInvestments", sites)).toBe(
+      "Corporate_Investments",
+    );
+    expect(matchSiteDbName("corporateinvestments", sites)).toBe(
+      "Corporate_Investments",
+    );
     expect(matchSiteDbName("0-9-301", sites)).toBe("Enterprise_Investments");
     // Exact matches beat folded matches regardless of catalog order.
     expect(

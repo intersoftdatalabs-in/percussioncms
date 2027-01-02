@@ -18,15 +18,22 @@
  * Playwright: #9802 (parent #8960) — Create template from page in
  * Active Assembly.
  *
- * Creates a throwaway {@code percPage} in the Corporate Investments
- * site (the seeded sample page is an RXFF {@code rffHome}, which has
- * no persisted page template), opens it in the visual editor, creates
- * a template from it through the header action + name dialog, and
- * verifies the success notice, the Design landing link, and that the
- * page's persisted templateid now points at the new template.
- * Cleanup is best-effort: the page template is switched back to the
- * captured original and the created template is deleted (the QA page
- * itself is left in the disposable QA cell).
+ * Creates a throwaway {@code percPage} under the source template's own
+ * site folder (derived live from the template's assigned sites, falling
+ * back to the live site list — never a hardcoded site path: #9973 found
+ * {@code //Sites/Corporate Investments} mis-resolving on cells whose
+ * site folder uses the squished/underscored form, which breaks the
+ * assembly preview's site-by-path lookup with server.log ERRORs; the
+ * seeded sample page is an RXFF {@code rffHome}, which has no persisted
+ * page template), opens it in the visual editor, creates a template
+ * from it through the header action + name dialog, and verifies the
+ * success notice, the Design landing link, and that the page's
+ * persisted templateid now points at the new template. Cleanup is
+ * best-effort: the page template is switched back to the captured
+ * original (the REST changeTemplate endpoint takes/releases the
+ * checkout itself when the page is checked in, #9973) and the created
+ * template is deleted (the QA page itself is left in the disposable
+ * QA cell).
  *
  * Surface-filtered only:
  *   npm run test:surface -- --path tests/assembly-create-template-from-page.spec.js
@@ -118,6 +125,72 @@ function findSummaryId(node, name) {
   return null;
 }
 
+/**
+ * Unwrap a legacy list envelope ({@code {TemplateSummary:[...]}} and
+ * peers), tolerating the CXF single-item collapse to a bare object.
+ */
+function rowsOf(payload, keys) {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== "object") return [];
+  for (const key of keys) {
+    const value = payload[key];
+    if (Array.isArray(value)) return value;
+    if (value && typeof value === "object") return [value];
+  }
+  return [];
+}
+
+/** Lowercase squished form for site-name matching (space/underscore-proof). */
+function squished(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[\s_]+/g, "");
+}
+
+/**
+ * Site folder for the throwaway page (#9973, ported from the orphan-assets
+ * spec fixed in #9946/#9872): the source template's own assigned site wins;
+ * otherwise the live site list (Corporate site preferred, else the first
+ * site carrying a folderPath). The returned folderPath is the site's real
+ * repository folder, so the assembly preview's find-by-path site lookup
+ * matches by construction on any cell seed form (spaced, underscored, or
+ * squished).
+ */
+async function resolvePageFolderPath(page, sourceTemplateId) {
+  const templateSites = await apiCall(
+    page,
+    "GET",
+    `/Rhythmyx/services/sitemanage/sitetemplates/sites/${encodeURIComponent(sourceTemplateId)}`,
+  );
+  if (templateSites.status === 200) {
+    const assigned = rowsOf(templateSites.body, [
+      "SiteSummary",
+      "SiteSummaryList",
+    ]);
+    const row = assigned.find(
+      (r) => r && String(r.folderPath || r.FolderPath || "").trim(),
+    );
+    if (row) {
+      return String(row.folderPath || row.FolderPath).trim();
+    }
+  }
+
+  const sites = await apiCall(page, "GET", "/Rhythmyx/services/sitemanage/site");
+  expect(sites.status, JSON.stringify(sites.body)).toBe(200);
+  const siteRows = rowsOf(sites.body, ["SiteSummary", "SiteSummaryList"]);
+  const withFolder = siteRows.filter(
+    (r) => r && String(r.folderPath || r.FolderPath || "").trim(),
+  );
+  const corporate = withFolder.find(
+    (r) =>
+      squished(r.name).includes("corporate") ||
+      squished(r.folderPath || r.FolderPath).includes("corporate"),
+  );
+  const selected = corporate || withFolder[0];
+  expect(selected, JSON.stringify(sites.body)).toBeTruthy();
+  return String(selected.folderPath || selected.FolderPath).trim();
+}
+
 test.describe("Active Assembly create template from page (#9802)", () => {
   test.beforeEach(async ({ page }) => {
     test.setTimeout(300_000);
@@ -163,10 +236,25 @@ test.describe("Active Assembly create template from page (#9802)", () => {
       "/Rhythmyx/services/pagemanagement/template/summary/all",
     );
     expect(summaries.status, JSON.stringify(summaries.body)).toBe(200);
-    const templateList =
-      (summaries.body && summaries.body.TemplateSummary) || [];
+    const templateList = rowsOf(summaries.body, [
+      "TemplateSummary",
+      "TemplateSummaryList",
+    ]);
     expect(templateList.length).toBeGreaterThan(0);
-    const sourceTemplateId = templateList[0].id;
+    const sourceTemplateId =
+      templateList[0].id || templateList[0].templateId;
+    expect(
+      sourceTemplateId,
+      JSON.stringify(templateList[0]),
+    ).toBeTruthy();
+
+    // File the page under the source template's own site folder, derived
+    // live (#9973) — a hardcoded spaced site path mis-resolves the
+    // assembly preview's site lookup on cells seeded with the
+    // underscored/squished folder form (14 server.log ERRORs).
+    const pageFolderPath = (
+      await resolvePageFolderPath(page, sourceTemplateId)
+    ).replace(/\/+$/, "");
 
     const created = await apiCall(
       page,
@@ -175,7 +263,7 @@ test.describe("Active Assembly create template from page (#9802)", () => {
       {
         ItemCreateRequest: {
           contentType: "percPage",
-          folderPath: "//Sites/Corporate Investments",
+          folderPath: pageFolderPath,
           name: pageName,
           templateId: sourceTemplateId,
         },
