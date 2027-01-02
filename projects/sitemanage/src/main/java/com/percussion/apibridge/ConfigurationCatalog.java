@@ -1245,6 +1245,14 @@ final class ConfigurationCatalog {
     if (!value.isEmpty()) {
       for (String token : value.split(",", -1)) {
         if (token.isBlank()) {
+          // Startup lists tolerate runtime-generated empty segments (#9906 Codex r3):
+          // PSStartupProcessManager.removeStartupProcess blanks executed fix names in place,
+          // leaving values like ",PSFixFormUrl" that the catalog itself then exports.
+          // Skipping blanks here (as the consumer parser does) keeps export/import round
+          // trips working; every other list key still rejects blank entries.
+          if (startupList) {
+            continue;
+          }
           throw invalid(key, "list entries must not be blank");
         }
         if (isAaguidListKey(key) && !PSWebAuthnConfigResolver.isValidAaguid(token)) {
@@ -1264,7 +1272,6 @@ final class ConfigurationCatalog {
     return normalizedStartupTokens != null ? String.join(",", normalizedStartupTokens) : value;
   }
 
-  /** Simple startup-process class-name token for the promoted DISABLED/RXFIX lists (#9906). */
   /**
    * Validate one promoted startup-list token (#9906) and return its trimmed persisted form: the
    * startup consumer splits on commas and compares simple names exactly, so spaced lists must
@@ -1280,6 +1287,7 @@ final class ConfigurationCatalog {
     return trimmed;
   }
 
+  /** Simple startup-process class-name token for the promoted startup lists (#9906). */
   private static final Pattern STARTUP_PROCESS_NAME =
       Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*");
 

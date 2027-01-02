@@ -450,6 +450,27 @@ class ConfigurationCatalogStartupProcessWritableTest {
   }
 
   @Test
+  void runtimeGeneratedEmptySegmentsRoundTripThroughImport() throws Exception {
+    // After startup fixes execute, PSStartupProcessManager.removeStartupProcess blanks their
+    // names in place, leaving RXFIX values like ",PSFixFormUrl" in the file the catalog
+    // exports (#9906 Codex r3). Re-importing that export must normalize, not reject.
+    ConfigurationCatalogAdaptor adaptor = adaptor(true);
+    adaptor.updateValue(RXFIX_KEY, ",PSFixFormUrl,");
+    assertEquals("PSFixFormUrl", discoveredValue(RXFIX_KEY));
+
+    ConfigurationCatalogEntry row = new ConfigurationCatalogEntry();
+    row.setKey(RXFIX_KEY);
+    row.setCurrentValue(",PSFixNextNumberTable,,");
+    ConfigurationCatalogImportRequest dryRun = new ConfigurationCatalogImportRequest();
+    dryRun.setSchemaVersion("1");
+    dryRun.setDryRun(true);
+    dryRun.setEntries(List.of(row));
+    ConfigurationCatalogImportResult result = adaptor.importEntries(dryRun);
+    assertEquals(
+        ConfigurationCatalogImportRow.STATUS_CHANGED, result.getRows().get(0).getStatus());
+  }
+
+  @Test
   void startupListWritesAreNormalizedForTheConsumer() throws Exception {
     // Whitespace around commas is accepted at the API but must persist normalized: the
     // startup consumer splits on commas and compares simple names exactly (#9906 Codex r2).
