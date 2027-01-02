@@ -759,6 +759,98 @@ public class PSDeveloperMessagesTmxParityTest {
   }
 
   /**
+   * #9947: the {@code Replace rendered location with canonical URL} segments added complete by
+   * #9921 (copied from the {@code perc.ui.publish.modern@} bundle) dropped the embedded {@code
+   * URL} literal in {@code he} (rendered as the generic website-address wording) and {@code hi}
+   * (transliterated), failing {@code batchRsDeveloperTranslations_preserveEmbeddedLiterals}.
+   * Both locales now keep the {@code URL} token byte-identical, in the DeveloperUi TU and in its
+   * CmsUi publish.modern companion (same en-us source, so the shared translate-cache key is the
+   * same), and the checked-in cache agrees so a re-translate cannot resurrect the dropped
+   * literal. Mirrors {@link #slotsFrTranslation_matchesTemplateSenseAndCache()}.
+   */
+  @Test
+  public void replaceRenderedLocation_heHiPreserveUrlLiteralAndCache() throws Exception {
+    String en = "Replace rendered location with canonical URL";
+    Map<String, String> expected = new LinkedHashMap<>();
+    expected.put("he", "החלף את המיקום המעובד בכתובת URL קנונית");
+    expected.put("hi", "रेंडर किए गए स्थान को कैनोनिकल URL से बदलें");
+    Map<String, String> droppedByLang = new LinkedHashMap<>();
+    droppedByLang.put("he", "החלף את המיקום המעובד בכתובת אתר קנונית");
+    droppedByLang.put("hi", "रेंडर किए गए स्थान को कैनोनिकल यूआरएल से बदलें");
+
+    Path developerTmx = resolveDeveloperUiTmx();
+    assertNotNull(developerTmx, "DeveloperUi.tmx not found");
+    Map<String, Map<String, String>> segments = loadDeveloperSegmentsByTuid(parse(developerTmx));
+    Map<String, String> tu = segments.get(PREFIX + en);
+    assertNotNull(tu, "DeveloperUi.tmx missing " + PREFIX + en);
+    assertEquals(en, tu.get("en-us"));
+
+    Path cmsTmx = resolveCmsUiTmx();
+    assertNotNull(cmsTmx, "CmsUi.tmx not found");
+    Map<String, String> cmsTu = new LinkedHashMap<>();
+    NodeList cmsTus = parse(cmsTmx).getElementsByTagName("tu");
+    for (int i = 0; i < cmsTus.getLength(); i++) {
+      Element element = (Element) cmsTus.item(i);
+      if (!("perc.ui.publish.modern@" + en).equals(element.getAttribute("tuid"))) {
+        continue;
+      }
+      NodeList tuvs = element.getElementsByTagName("tuv");
+      for (int j = 0; j < tuvs.getLength(); j++) {
+        Element tuv = (Element) tuvs.item(j);
+        NodeList segs = tuv.getElementsByTagName("seg");
+        if (segs.getLength() > 0) {
+          cmsTu.put(tuv.getAttribute("xml:lang"), segs.item(0).getTextContent());
+        }
+      }
+    }
+    assertEquals(en, cmsTu.get("en-us"), "CmsUi.tmx missing perc.ui.publish.modern@" + en);
+
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      assertEquals(
+          entry.getValue(),
+          tu.get(entry.getKey()),
+          "DeveloperUi.tmx " + entry.getKey() + " segment for " + PREFIX + en);
+      assertTrue(
+          containsAsToken(tu.get(entry.getKey()), "URL"),
+          "DeveloperUi.tmx "
+              + entry.getKey()
+              + " segment dropped URL literal for "
+              + PREFIX
+              + en);
+      assertEquals(
+          entry.getValue(),
+          cmsTu.get(entry.getKey()),
+          "CmsUi.tmx "
+              + entry.getKey()
+              + " segment for perc.ui.publish.modern@"
+              + en);
+      assertTrue(
+          containsAsToken(cmsTu.get(entry.getKey()), "URL"),
+          "CmsUi.tmx "
+              + entry.getKey()
+              + " segment dropped URL literal for perc.ui.publish.modern@"
+              + en);
+    }
+
+    Path cacheFile = resolveTranslateCache();
+    assertNotNull(cacheFile, "i18n_translate.json not found");
+    Map<String, String> cached = parseFlatJsonStringMap(cacheFile);
+    for (Map.Entry<String, String> entry : expected.entrySet()) {
+      String key = translateCacheKey(en, entry.getKey());
+      assertEquals(
+          entry.getValue(),
+          cached.get(key),
+          "i18n_translate.json " + entry.getKey() + " cache entry must keep the URL literal");
+      assertFalse(
+          droppedByLang.get(entry.getKey()).equals(cached.get(key)),
+          "i18n_translate.json "
+              + entry.getKey()
+              + " cache entry resurrected dropped-URL segment for en="
+              + en);
+    }
+  }
+
+  /**
    * #9053 (residual of #8943): every Hebrew {@code perc.ui.developer@*} segment that shipped the
    * real-estate/asset stem {@code נכס} for an English attribute {@code propert*} source now ships
    * the attribute stem {@code מאפיין}, matching the sibling stems already in {@code
@@ -2533,8 +2625,11 @@ public class PSDeveloperMessagesTmxParityTest {
    * Issue #8932 (Batch 4, parent #1690): all C Developer keys have non-blank segments in all 21
    * ship-matrix locales (570 missing-all-21 keys back-filled; all 666 C keys complete after
    * backfill, including the two lowercase-initial {@code cms}/{@code content types} keys).
-   * Issue #9128 added one further complete C key ({@code Catalog...}), so the backfilled scope
-   * is 571 and the C scope is 667.
+   * Issue #9128 added one further complete C key ({@code Catalog...}), #9409 added two ({@code
+   * Custom properties hint} and {@code Could not save display format properties}), #9588 added
+   * one ({@code Category validation hint}), and #9921 added two ({@code Canonical distribution}
+   * and {@code Choose pages or sections. Any other value is not saved}), so the backfilled scope
+   * is 576 and the C scope is 672 (#9947).
    */
   @Test
   public void batch4DeveloperTranslations_haveAll21ShipLocales() throws Exception {
@@ -2545,16 +2640,18 @@ public class PSDeveloperMessagesTmxParityTest {
 
     List<String> scope = resolveBatch4Scope8932(segsByTuid.keySet());
     assertTrue(
-        scope.size() >= 667,
-        "Expected at least 667 C Developer keys (573 missing-all + 96 already complete), got "
+        scope.size() >= 672,
+        "Expected at least 672 C Developer keys (576 backfilled + 96 already complete), got "
             + scope.size());
     assertEquals(
-        574,
+        576,
         resolveBatch4BackfilledScope8932(segsByTuid.keySet()).size(),
-        "Expected exactly 574 Batch 4 C backfilled keys (669 C scope minus 96 pre-existing;"
+        "Expected exactly 576 Batch 4 C backfilled keys (672 C scope minus 96 pre-existing;"
             + " 570 from #8932 plus Catalog... added complete by #9128 plus Custom properties"
             + " hint and Could not save display format properties added complete by #9409 plus"
-            + " Category validation hint added complete by #9588)");
+            + " Category validation hint added complete by #9588 plus Canonical distribution"
+            + " and Choose pages or sections. Any other value is not saved added complete by"
+            + " #9921)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {
@@ -2748,7 +2845,9 @@ public class PSDeveloperMessagesTmxParityTest {
    * (96 keys: status labels, validation messages, and C-scope strings already translated by
    * earlier feature slices). Excluded from the Batch 4 backfill guards (which cover exactly the
    * 570 missing-all-21 keys this batch translated, plus {@code Catalog...} added complete by
-   * #9128); the coverage guard still verifies all 667 C keys.
+   * #9128 and the later complete additions pinned in {@code
+   * batch4DeveloperTranslations_haveAll21ShipLocales}); the coverage guard still verifies all
+   * 672 C keys.
    */
   private static final Set<String> BATCH4_PREEXISTING_COMPLETE_C_KEYS =
       Set.of(
@@ -2850,8 +2949,9 @@ public class PSDeveloperMessagesTmxParityTest {
       PREFIX + "Custom");
 
   /**
-   * The C keys back-filled by issue #8932 (Batch 4) plus {@code Catalog...} (#9128): C scope
-   * minus pre-existing keys (571 keys).
+   * The C keys back-filled by issue #8932 (Batch 4) plus the later complete additions ({@code
+   * Catalog...} #9128, two keys #9409, one key #9588, two keys #9921): C scope minus
+   * pre-existing keys (576 keys).
    */
   private static List<String> resolveBatch4BackfilledScope8932(Set<String> developerTuids) {
     return resolveBatch4Scope8932(developerTuids).stream()
@@ -3756,7 +3856,9 @@ public class PSDeveloperMessagesTmxParityTest {
 
   /**
    * Issue #8934 (Batch 5 R-S, parent #1690): all R-S Developer keys have non-blank segments in all
-   * 21 ship-matrix locales; exactly 522 were back-filled and 72 were already complete.
+   * 21 ship-matrix locales; exactly 522 were back-filled and 72 were already complete. Later
+   * complete additions (#9407 one key, #9408 seven keys, #9409 one key, #9921 one key) bring the
+   * backfilled scope to 532 and the R-S scope to 604 (#9947).
    */
   @Test
   public void batchRsDeveloperTranslations_haveAll21ShipLocales() throws Exception {
@@ -3767,15 +3869,16 @@ public class PSDeveloperMessagesTmxParityTest {
 
     List<String> scope = resolveBatchRsScope8934(segsByTuid.keySet());
     assertTrue(
-        scope.size() >= 594,
-        "Expected at least 594 R-S Developer keys (522 missing-all + 72 already complete), got "
+        scope.size() >= 604,
+        "Expected at least 604 R-S Developer keys (532 backfilled + 72 already complete), got "
             + scope.size());
     assertEquals(
-        531,
+        532,
         resolveBatchRsBackfilledScope8934(segsByTuid.keySet()).size(),
-        "Expected exactly 531 Batch 5 R-S backfilled keys (522 from #8934 plus Stored-as-text"
+        "Expected exactly 532 Batch 5 R-S backfilled keys (522 from #8934 plus Stored-as-text"
             + " injection hint added complete by #9407 plus seven extension resource/restore"
-            + " keys added complete by #9408 plus Save properties added complete by #9409)");
+            + " keys added complete by #9408 plus Save properties added complete by #9409 plus"
+            + " Replace rendered location with canonical URL added complete by #9921)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {
