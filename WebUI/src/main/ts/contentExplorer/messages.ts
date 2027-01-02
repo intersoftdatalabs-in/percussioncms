@@ -418,6 +418,8 @@ export const EXPLORER_MSG = {
   EMPTY_RECYCLE_AND_MORE: "perc.ui.explorer@…and {count} more",
   CONFIRM_RESTORE_SINGLE:
     "perc.ui.explorer@Restore this recycled item to its original folder?",
+  RESTORE_ORIGINAL_MISSING:
+    "perc.ui.explorer@Original folder is no longer available — restore to another folder",
   ACTION_PURGE: "perc.ui.explorer@Purge",
   ACTION_PURGE_NOT_FOUND:
     "perc.ui.explorer@The recycled item was not found",

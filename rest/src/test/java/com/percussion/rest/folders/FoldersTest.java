@@ -584,20 +584,28 @@ public class FoldersTest {
 
   @Test
   void restoreRecycledItem_successReturnsOk() throws Exception {
-    Status result = resource.restoreRecycledItem("1-101-9");
+    Status result = resource.restoreRecycledItem("1-101-9", null);
     assertEquals(200, result.getStatusCode());
     assertEquals("Ok", result.getMessage());
-    verify(adaptor).restoreRecycledItem(uriInfo.getBaseUri(), "1-101-9");
+    verify(adaptor).restoreRecycledItem(uriInfo.getBaseUri(), "1-101-9", null);
+  }
+
+  @Test
+  void restoreRecycledItem_forwardsTargetFolderPath() throws Exception {
+    Status result = resource.restoreRecycledItem("1-101-9", "/Sites/home/archive");
+    assertEquals(200, result.getStatusCode());
+    verify(adaptor)
+        .restoreRecycledItem(uriInfo.getBaseUri(), "1-101-9", "/Sites/home/archive");
   }
 
   @Test
   void restoreRecycledItem_mapsNotAuthorizedToForbidden() throws Exception {
     doThrow(new NotAuthorizedException())
         .when(adaptor)
-        .restoreRecycledItem(any(), anyString());
+        .restoreRecycledItem(any(), anyString(), any());
     NotAuthorizedException thrown =
         assertThrows(
-            NotAuthorizedException.class, () -> resource.restoreRecycledItem("1-101-9"));
+            NotAuthorizedException.class, () -> resource.restoreRecycledItem("1-101-9", null));
     assertEquals(jakarta.ws.rs.core.Response.Status.FORBIDDEN, thrown.getStatus());
   }
 
@@ -605,19 +613,19 @@ public class FoldersTest {
   void restoreRecycledItem_mapsFolderNotFound() throws Exception {
     doThrow(new FolderNotFoundException())
         .when(adaptor)
-        .restoreRecycledItem(any(), anyString());
+        .restoreRecycledItem(any(), anyString(), any());
     assertThrows(
-        FolderNotFoundException.class, () -> resource.restoreRecycledItem("missing"));
+        FolderNotFoundException.class, () -> resource.restoreRecycledItem("missing", null));
   }
 
   @Test
   void restoreRecycledItem_mapsConflict() throws Exception {
     doThrow(new WebApplicationException(jakarta.ws.rs.core.Response.Status.CONFLICT))
         .when(adaptor)
-        .restoreRecycledItem(any(), anyString());
+        .restoreRecycledItem(any(), anyString(), any());
     WebApplicationException thrown =
         assertThrows(
-            WebApplicationException.class, () -> resource.restoreRecycledItem("1-101-9"));
+            WebApplicationException.class, () -> resource.restoreRecycledItem("1-101-9", "/Sites/x"));
     assertEquals(409, thrown.getResponse().getStatus());
   }
 

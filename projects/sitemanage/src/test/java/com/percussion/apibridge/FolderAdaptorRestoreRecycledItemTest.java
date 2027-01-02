@@ -20,8 +20,11 @@ package com.percussion.apibridge;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,6 +35,7 @@ import com.percussion.pathmanagement.service.IPSPathService;
 import com.percussion.recycle.service.IPSRecycleService;
 import com.percussion.rest.errors.FolderNotFoundException;
 import com.percussion.rest.errors.NotAuthorizedException;
+import com.percussion.share.data.IPSItemSummary;
 import com.percussion.share.dao.IPSFolderHelper;
 import com.percussion.sitemanage.service.IPSSiteDataService;
 import com.percussion.user.data.PSCurrentUser;
@@ -142,6 +146,89 @@ class FolderAdaptorRestoreRecycledItemTest {
 
     verify(recycleService).restoreFolder("1-101-8");
     verify(recycleService, never()).restoreItem(anyString());
+  }
+
+  @Test
+  void restoreRecycledItemToTargetRestoresLeafViaAlternateOverload() throws Exception {
+    PSPathItem item = recycledLeaf();
+    when(folderHelper.findItemById("1-101-9", PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
+        .thenReturn(item);
+    when(recycleService.isInRecycler("1-101-9")).thenReturn(true);
+    when(folderHelper.findFolder("//Folders/$System$/Assets/archive"))
+        .thenReturn(mock(IPSItemSummary.class));
+
+    assertDoesNotThrow(
+        () -> adaptor.restoreRecycledItem(base, "1-101-9", "/Assets/archive/"));
+
+    verify(recycleService).restoreItem("1-101-9", "/Assets/archive");
+    verify(recycleService, never()).restoreItem(anyString());
+    verify(recycleService, never()).restoreFolder(anyString(), anyString());
+  }
+
+  @Test
+  void restoreRecycledItemToTargetRestoresFolderViaAlternateOverload() throws Exception {
+    PSPathItem item = recycledFolder();
+    when(folderHelper.findItemById("1-101-8", PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
+        .thenReturn(item);
+    when(recycleService.isInRecycler("1-101-8")).thenReturn(true);
+    when(folderHelper.findFolder("//Sites/home/archive"))
+        .thenReturn(mock(IPSItemSummary.class));
+
+    assertDoesNotThrow(
+        () -> adaptor.restoreRecycledItem(base, "1-101-8", "/Sites/home/archive"));
+
+    verify(recycleService).restoreFolder("1-101-8", "/Sites/home/archive");
+    verify(recycleService, never()).restoreFolder(anyString());
+    verify(recycleService, never()).restoreItem(anyString(), any());
+  }
+
+  @Test
+  void restoreRecycledItemToMissingTargetMapsNotFoundAndSkipsRecycle() throws Exception {
+    PSPathItem item = recycledLeaf();
+    when(folderHelper.findItemById("1-101-9", PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
+        .thenReturn(item);
+    when(recycleService.isInRecycler("1-101-9")).thenReturn(true);
+    when(folderHelper.findFolder("//Folders/$System$/Assets/gone")).thenReturn(null);
+
+    assertThrows(
+        FolderNotFoundException.class,
+        () -> adaptor.restoreRecycledItem(base, "1-101-9", "/Assets/gone"));
+    verify(recycleService, never()).restoreItem(anyString(), any());
+    verify(recycleService, never()).restoreItem(anyString());
+  }
+
+  @Test
+  void restoreRecycledItemToTargetInsideBinConflictsAndSkipsRecycle() throws Exception {
+    PSPathItem item = recycledLeaf();
+    when(folderHelper.findItemById("1-101-9", PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
+        .thenReturn(item);
+    when(recycleService.isInRecycler("1-101-9")).thenReturn(true);
+
+    WebApplicationException thrown =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.restoreRecycledItem(base, "1-101-9", "/Recycling/Assets"));
+    assertEquals(409, thrown.getResponse().getStatus());
+    verify(recycleService, never()).restoreItem(anyString(), any());
+  }
+
+  @Test
+  void restoreRecycledItemToTargetMapsCollisionToConflict() throws Exception {
+    PSPathItem item = recycledLeaf();
+    when(folderHelper.findItemById("1-101-9", PSRelationshipConfig.TYPE_RECYCLED_CONTENT))
+        .thenReturn(item);
+    when(recycleService.isInRecycler("1-101-9")).thenReturn(true);
+    when(folderHelper.findFolder("//Folders/$System$/Assets/archive"))
+        .thenReturn(mock(IPSItemSummary.class));
+    doThrow(new IllegalStateException("Destination already contains an item with that name"))
+        .when(recycleService)
+        .restoreItem("1-101-9", "/Assets/archive");
+
+    WebApplicationException thrown =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.restoreRecycledItem(base, "1-101-9", "/Assets/archive"));
+    assertEquals(409, thrown.getResponse().getStatus());
   }
 
   @Test

@@ -30,4 +30,22 @@ public interface IPSPathRecycleService {
    * @throws IPSPathService.PSPathServiceException if the folder cannot be restored
    */
   PSNoContent restoreFolder(String guid) throws IPSPathService.PSPathServiceException;
+
+  /**
+   * Restores a folder by its GUID to an alternate destination folder (#9919).
+   *
+   * <p>A {@code null}/blank {@code targetFolderPath} restores to the original parent folder, exactly
+   * like {@link #restoreFolder(String)}. A non-blank target must be an existing live folder; a
+   * missing target or a destination name-in-use is rejected with {@link
+   * IPSPathService.PSPathServiceException} and the folder stays in the recycle bin.
+   *
+   * @param guid the GUID of the folder to restore, not {@code null}
+   * @param targetFolderPath live destination folder path, or {@code null}/blank for the original parent
+   * @return a {@link PSNoContent} response
+   * @throws IPSPathService.PSPathServiceException if the folder cannot be restored
+   */
+  default PSNoContent restoreFolder(String guid, String targetFolderPath)
+      throws IPSPathService.PSPathServiceException {
+    return restoreFolder(guid);
+  }
 }

@@ -224,9 +224,16 @@ export async function deleteFolderItem(itemPath: string): Promise<void> {
   await pathDeleteFolderItem(itemPath);
 }
 
-/** Restore a recycled item/folder by GUID via public REST. */
-export async function restoreRecycledItem(guid: string): Promise<void> {
-  await pathRestoreRecycledItem(guid);
+/**
+ * Restore a recycled item/folder by GUID via public REST, optionally to an
+ * alternate live folder (#9919). A blank target restores to the original
+ * parent folder.
+ */
+export async function restoreRecycledItem(
+  guid: string,
+  targetFolderPath?: string,
+): Promise<void> {
+  await pathRestoreRecycledItem(guid, targetFolderPath);
 }
 
 /** Permanently empty the recycle bin via public REST. */

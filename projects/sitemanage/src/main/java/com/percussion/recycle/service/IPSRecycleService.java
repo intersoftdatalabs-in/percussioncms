@@ -55,6 +55,39 @@ public interface IPSRecycleService {
   void restoreFolder(String guid);
 
   /**
+   * Restores an item by its GUID to an alternate destination folder (#9919).
+   *
+   * <p>A {@code null}/blank {@code targetFolderPath} restores to the original parent folder, exactly
+   * like {@link #restoreItem(String)}. A non-blank target is a live (non-recycled) folder path: the
+   * recycled relationship is re-owned by the target folder before it is converted back to a folder
+   * relationship. Implementations reject a missing target, a target that is the item itself or (for
+   * folders) inside the item, and a name already in use at the target, without mutating the recycled
+   * item, so it stays in the bin for a later restore.
+   *
+   * @param guid the item GUID
+   * @param targetFolderPath live destination folder path, or {@code null}/blank for the original parent
+   * @throws IllegalArgumentException if the target folder does not exist or is not a valid destination
+   * @throws IllegalStateException if the destination already contains an item with the same name
+   */
+  default void restoreItem(String guid, String targetFolderPath) {
+    restoreItem(guid);
+  }
+
+  /**
+   * Restores a folder by its GUID to an alternate destination folder (#9919). Child items keep
+   * restoring under the folder itself; only the folder's own parent relationship is re-owned by the
+   * target. See {@link #restoreItem(String, String)} for the validation contract.
+   *
+   * @param guid the folder GUID
+   * @param targetFolderPath live destination folder path, or {@code null}/blank for the original parent
+   * @throws IllegalArgumentException if the target folder does not exist or is not a valid destination
+   * @throws IllegalStateException if the destination already contains an item with the same name
+   */
+  default void restoreFolder(String guid, String targetFolderPath) {
+    restoreFolder(guid);
+  }
+
+  /**
    * Finds children under the given path in the recycling bin.
    *
    * @param path the path to search

@@ -44,6 +44,7 @@ import com.percussion.recycle.service.IPSRecycleService;
 import com.percussion.security.error.PSExceptionUtils;
 import com.percussion.server.cache.IPSFolderRelationshipCache;
 import com.percussion.server.cache.PSFolderRelationshipCache;
+import com.percussion.pathmanagement.service.impl.PSPathUtils;
 import com.percussion.services.content.data.PSItemStatus;
 import com.percussion.services.guidmgr.IPSGuidManager;
 import com.percussion.services.guidmgr.PSGuidManagerLocator;
@@ -608,6 +609,131 @@ public class PSRecycleService implements IPSRecycleService {
     }
   }
 
+  @Override
+  public void restoreItem(String guid, String targetFolderPath) {
+    if (targetFolderPath == null || targetFolderPath.trim().isEmpty()) {
+      restoreItem(guid);
+      return;
+    }
+    String target = normalizeRestoreTargetPath(targetFolderPath);
+    int iGuid = idMapper.getContentId(guid);
+    IPSGuid targetGuid = resolveRestoreTargetFolder(target, iGuid);
+    PSLocator targetLocator = new PSLocator(targetGuid.getUUID(), -1);
+    PSRelationship recycledRel = loadRecycledRelationship(iGuid, guid);
+    rejectIfTargetNameInUse(recycledRel.getDependent(), target, iGuid);
+    try {
+      IPSGuid itemGuid = idMapper.getGuid(recycledRel.getDependent());
+      IPSFolderRelationshipCache cache = PSFolderRelationshipCache.getInstance();
+      // Re-owner first: the converted folder relationship must hang under the
+      // selected destination, not the original (possibly purged) parent (#9919).
+      recycledRel.setOwner(targetLocator);
+      renameIfRequiredForTarget(itemGuid, target, false);
+      updateRelationshipConfigId(FOLDER_TYPE, recycledRel);
+      updateParentFolders(cache.getParentLocators(targetLocator), RECYCLED_TYPE, FOLDER_TYPE, cache);
+    } catch (PSErrorsException | PSErrorException | PSErrorResultsException | PSCmsException e) {
+      log.error(
+          "Error restoring item with guid: {} to target folder: {} Error: {}",
+          guid,
+          target,
+          PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+    }
+  }
+
+  /**
+   * Normalizes a restore destination path supplied by a caller: trims surrounding whitespace and
+   * trailing separators so it can be joined with the item name. CMS logical paths always use {@code
+   * /} regardless of OS.
+   */
+  static String normalizeRestoreTargetPath(String targetFolderPath) {
+    String target = targetFolderPath.trim();
+    while (target.endsWith("/")) {
+      target = target.substring(0, target.length() - 1);
+    }
+    return target;
+  }
+
+  /**
+   * Resolves a restore destination to its folder GUID, rejecting a missing target and a target
+   * that is the item itself or inside the item (#9919). Runs before any relationship mutation so a
+   * rejection leaves the recycled item untouched in the bin.
+   */
+  private IPSGuid resolveRestoreTargetFolder(String target, int itemId) {
+    // Finder paths ("/Assets/...") must convert to repository form before getIdByPath (#9919).
+    String repositoryTarget = PSPathUtils.getFolderPath(target);
+    IPSGuid targetGuid = contentWs.getIdByPath(repositoryTarget, FOLDER_TYPE);
+    if (targetGuid == null) {
+      throw new IllegalArgumentException("Target folder not found: " + target);
+    }
+    List<IPSGuid> pathIds = contentWs.findPathIds(repositoryTarget);
+    if (pathIds != null) {
+      for (IPSGuid pathId : pathIds) {
+        if (pathId != null && pathId.getUUID() == itemId) {
+          throw new IllegalArgumentException(
+              "Target folder is the item itself or inside it: " + target);
+        }
+      }
+    }
+    return targetGuid;
+  }
+
+  /** Loads the single recycled relationship for an item being restored to an alternate folder. */
+  private PSRelationship loadRecycledRelationship(int contentId, String guid) {
+    PSRelationshipFilter filter = generateDependentFilter(contentId, RECYCLED_TYPE);
+    List<PSRelationship> rels = systemWs.loadRelationships(filter);
+    if (rels == null || rels.isEmpty()) {
+      throw new IllegalArgumentException("Recycled item not found: " + guid);
+    }
+    return rels.get(0);
+  }
+
+  /**
+   * Rejects an alternate restore whose destination folder already holds a different item with the
+   * restored item's name (#9919), before any mutation. The recycled item stays in the bin.
+   */
+  private void rejectIfTargetNameInUse(PSLocator dependent, String target, int itemId) {
+    try {
+      RenameTarget renameTarget =
+          loadRenameTarget(idMapper.getGuid(dependent), RECYCLED_TYPE);
+      if (renameTarget == null) {
+        return;
+      }
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9919,
+      // same as #6359/#6367) — slash joins the item name to the CMS repository path, not an OS path.
+      String destination = target + "/" + sysTitleOrFallback(renameTarget.item());
+      IPSGuid existing =
+          contentWs.getIdByPath(PSPathUtils.getFolderPath(destination), FOLDER_TYPE);
+      if (existing != null && existing.getUUID() != itemId) {
+        throw new IllegalStateException(
+            "Destination already contains an item with that name: " + destination);
+      }
+    } catch (PSCmsException | PSErrorResultsException e) {
+      log.debug(
+          "Could not check restored item name at target {}: {}",
+          target,
+          PSExceptionUtils.getMessageForLog(e));
+    }
+  }
+
+  /**
+   * Alternate-target counterpart of {@link #renameIfRequired}: suffixes the item name when the
+   * destination path under the selected target is taken, mirroring the original-parent rename.
+   * The REST layers pre-reject collisions with HTTP 409, so this is a safety net for direct
+   * service callers.
+   */
+  private void renameIfRequiredForTarget(IPSGuid guid, String target, boolean folder)
+      throws PSErrorResultsException, PSCmsException {
+    RenameTarget renameTarget = loadRenameTarget(guid, RECYCLED_TYPE);
+    if (renameTarget == null) {
+      return;
+    }
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9919,
+    // same as #6359/#6367) — slash joins the item name to the CMS repository path, not an OS path.
+    StringBuilder destination = new StringBuilder(PSPathUtils.getFolderPath(target) + "/" + sysTitleOrFallback(renameTarget.item()));
+    ensureUniqueDestination(destination, true, renameTarget.item().getContentId());
+    persistRenameIfChanged(guid, renameTarget.item(), destination, RECYCLED_TYPE, folder);
+  }
+
   private void updateParentFolders(
       List<PSLocator> parentLocators,
       String originalType,
@@ -678,6 +804,47 @@ public class PSRecycleService implements IPSRecycleService {
       log.error(
           "Error restoring folder with guid: {} Error: {}",
           guid,
+          PSExceptionUtils.getMessageForLog(e));
+      log.debug(PSExceptionUtils.getDebugMessageForLog(e));
+    }
+  }
+
+  @Override
+  public void restoreFolder(String guid, String targetFolderPath) {
+    if (targetFolderPath == null || targetFolderPath.trim().isEmpty()) {
+      restoreFolder(guid);
+      return;
+    }
+    String target = normalizeRestoreTargetPath(targetFolderPath);
+    int iGuid = idMapper.getContentId(guid);
+    IPSGuid targetGuid = resolveRestoreTargetFolder(target, iGuid);
+    PSLocator targetLocator = new PSLocator(targetGuid.getUUID(), -1);
+
+    IPSFolderRelationshipCache cache = PSFolderRelationshipCache.getInstance();
+    PSRelationshipFilter filter = generateDependentFilter(iGuid, RECYCLED_TYPE);
+    List<PSRelationship> folderRels = systemWs.loadRelationships(filter);
+    FoundTypeAndFolderIndex obj =
+        checkForExistingRelType(folderRels, FOLDER_TYPE, RECYCLED_TYPE);
+    if (obj.index < 0) {
+      throw new IllegalArgumentException("Recycled folder not found: " + guid);
+    }
+    PSRelationship folderRel = folderRels.get(obj.index);
+    rejectIfTargetNameInUse(folderRel.getDependent(), target, iGuid);
+    try {
+      IPSGuid itemGuid = idMapper.getGuid(folderRel.getDependent());
+      PSRelationshipFilter childFilter = generateOwnerFilter(iGuid, RECYCLED_TYPE);
+      List<PSRelationship> childRels = systemWs.loadRelationships(childFilter);
+      // Re-owner first: children restore under this folder wherever it now lives (#9919).
+      folderRel.setOwner(targetLocator);
+      renameIfRequiredForTarget(itemGuid, target, true);
+      updateRelationshipConfigId(FOLDER_TYPE, folderRel);
+      updateParentFolders(cache.getParentLocators(targetLocator), RECYCLED_TYPE, FOLDER_TYPE, cache);
+      restoreChildItems(childRels, cache);
+    } catch (PSErrorsException | PSErrorException | PSErrorResultsException | PSCmsException e) {
+      log.error(
+          "Error restoring folder with guid: {} to target folder: {} Error: {}",
+          guid,
+          target,
           PSExceptionUtils.getMessageForLog(e));
       log.debug(PSExceptionUtils.getDebugMessageForLog(e));
     }

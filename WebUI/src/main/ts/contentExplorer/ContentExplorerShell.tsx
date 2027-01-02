@@ -2014,9 +2014,9 @@ function ContentExplorerShellInner({
       }
       handleRefreshListAndTree();
     },
-    onRestore: async (item) => {
+    onRestore: async (item, targetFolderPath) => {
       const impl = actionHandlers?.onRestore ?? stockReducedHandlers.onRestore;
-      await impl(item);
+      await impl(item, targetFolderPath);
       setSelection((prev) => ({
         folderPath: prev.folderPath,
         item: null,

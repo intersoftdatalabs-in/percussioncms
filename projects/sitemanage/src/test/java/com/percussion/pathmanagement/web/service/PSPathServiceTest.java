@@ -121,6 +121,27 @@ class PSPathServiceTest {
   }
 
   @Test
+  void restoreFolderRejectsXssTargetFolderPath() throws Exception {
+    IPSPathService.PSPathServiceException thrown =
+        assertThrows(
+            IPSPathService.PSPathServiceException.class,
+            () -> service.restoreFolder("1-101-8", INVALID_PATH));
+    assertEquals("Invalid target folder path.", thrown.getMessage());
+  }
+
+  @Test
+  void restoreFolderWithBlankTargetDelegatesToOriginalParentRestore() throws Exception {
+    // The mocked folder helper cannot load the recycled folder, so the dispatcher
+    // reports its generic restore error — proving a blank target reaches the
+    // original-parent path instead of target validation.
+    IPSPathService.PSPathServiceException thrown =
+        assertThrows(
+            IPSPathService.PSPathServiceException.class,
+            () -> service.restoreFolder("1-101-8", "  "));
+    assertEquals("Error restoring folder. See log for details.", thrown.getMessage());
+  }
+
+  @Test
   void findByIdDelegatesToFolderHelperForValidGuid() throws Exception {
     PSPathItem item = new PSPathItem();
     when(folderHelper.findItemById("1-1-1")).thenReturn(item);

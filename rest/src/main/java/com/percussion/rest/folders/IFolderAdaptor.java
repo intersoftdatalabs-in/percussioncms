@@ -113,6 +113,26 @@ public interface IFolderAdaptor {
   void restoreRecycledItem(URI baseURI, String guid) throws BackendException;
 
   /**
+   * Restores a recycled folder or item by GUID, optionally to an alternate destination folder
+   * (#9919).
+   *
+   * <p>A {@code null}/blank {@code targetFolderPath} restores to the original parent folder, exactly
+   * like {@link #restoreRecycledItem(URI, String)}. A non-blank target must be an existing live
+   * folder: a missing target maps to {@link
+   * com.percussion.rest.errors.FolderNotFoundException} (HTTP 404), a destination name-in-use to
+   * HTTP 409, and the recycled item stays in the bin when either rejection fires.
+   *
+   * @param baseURI the REST base URI
+   * @param guid the GUID of the recycled item
+   * @param targetFolderPath live destination folder path, or {@code null}/blank for the original parent
+   * @throws BackendException on backend failure
+   */
+  default void restoreRecycledItem(URI baseURI, String guid, String targetFolderPath)
+      throws BackendException {
+    restoreRecycledItem(baseURI, guid);
+  }
+
+  /**
    * Permanently empties the Recycling bin (#4762).
    *
    * <p>Implementations map a missing Recycling root to {@link

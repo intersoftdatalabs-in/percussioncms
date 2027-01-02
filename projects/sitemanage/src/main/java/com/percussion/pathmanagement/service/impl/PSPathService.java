@@ -837,10 +837,28 @@ public class PSPathService extends PSDispatchingPathService
   @Path("/restoreFolder/{id}")
   @Override
   @Produces({MediaType.APPLICATION_JSON, MediaType.APPLICATION_XML})
-  public PSNoContent restoreFolder(@PathParam("id") String id) throws PSPathServiceException {
+  public PSNoContent restoreFolder(
+      @PathParam("id") String id, @QueryParam("targetFolderPath") String targetFolderPath)
+      throws PSPathServiceException {
 
     if (!SecureStringUtils.isValidGuidId(id)) throw new PSPathServiceException("Invalid id.");
 
+    if (targetFolderPath != null
+        && !targetFolderPath.trim().isEmpty()
+        && !SecureStringUtils.isValidCMSPathString(
+            targetFolderPath.trim(), PSOperationContext.READ)) {
+      throw new PSPathServiceException("Invalid target folder path.");
+    }
+
+    return super.restoreFolder(id, targetFolderPath);
+  }
+
+  @Override
+  public PSNoContent restoreFolder(String id) throws PSPathServiceException {
+    if (!SecureStringUtils.isValidGuidId(id)) throw new PSPathServiceException("Invalid id.");
+
+    // Super (dispatching) single-arg restore; routing through the two-arg REST
+    // overload here would recurse via the dispatcher's blank-target delegation.
     return super.restoreFolder(id);
   }
 
