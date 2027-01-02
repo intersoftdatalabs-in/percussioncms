@@ -212,7 +212,7 @@ Organizations can let users skip the two-step challenge on a device they trust, 
 
 When a signed-in user already has an enrolled MFA factor, sensitive actions (changing a verified email address, disabling TOTP, registering or deleting a passkey, regenerating recovery codes, revoking trusted devices, or signing out everywhere) require a recent MFA verification within `auth.mfa.stepUpWindowMinutes`. Renaming a passkey label only does not require step-up. If step-up assurance has expired, REST returns HTTP `428` (`STEP_UP_REQUIRED`), prompting the user inline to verify with a passkey, TOTP code, or recovery code before automatically retrying the action.
 
-The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), applying an SSO configuration bundle import (`POST /services/sso/idp-configs/import` with `dryRun=false` — the read-only dry-run preview is not blocked), refreshing OIDC discovery for a stored provider (`POST /services/sso/idp-configs/{id}/discovery/refresh`), manually refreshing SAML metadata from its URL (`POST /services/sso/idp-configs/{id}/metadata/refresh`; the scheduled background refresh is server-initiated and is not gated), enabling or disabling SCIM provisioning, creating/revoking a SCIM bearer token, or clearing (reactivating) a SCIM-deactivated user (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`, `DELETE /services/scim/admin/deactivated-users/{userName}`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline — with the passkey option when the administrator has a passkey enrolled — then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked.
+The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), applying an SSO configuration bundle import (`POST /services/sso/idp-configs/import` with `dryRun=false` — the read-only dry-run preview is not blocked), refreshing OIDC discovery for a stored provider (`POST /services/sso/idp-configs/{id}/discovery/refresh`), manually refreshing SAML metadata from its URL (`POST /services/sso/idp-configs/{id}/metadata/refresh`; the scheduled background refresh is server-initiated and is not gated), enabling or disabling SCIM provisioning, creating, editing, rotating, or revoking a SCIM bearer token, or clearing (reactivating) a SCIM-deactivated user (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`, `PUT /services/scim/admin/tokens/{tokenId}`, `POST /services/scim/admin/tokens/{tokenId}/rotate`, `DELETE /services/scim/admin/deactivated-users/{userName}`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline — with the passkey option when the administrator has a passkey enrolled — then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked.
 
 ## Profile MFA REST API (`/services/auth/mfa/*`)
 
@@ -246,7 +246,7 @@ Authentication and MFA security events record structured entries under `Authenti
 SSO configuration, account linking, just-in-time provisioning, and SCIM provisioning mutations also write structured audit entries, under the dedicated **`SSO`** and **`SCIM`** audit modules. Review them in **Admin → System Tools → Security Audit Log** using the **SSO events** and **SCIM events** quick-filter presets, or by filtering on the module code directly.
 
 - **SSO (`SSO-2001`–`SSO-2012`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded; admin-initiated force-unlinks record the acting administrator as `actor` and `admin=true` in the detail), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail. Administrator-forced SSO sign-outs are recorded as **sessions revoked** (`SSO-2012`, counts only — never subjects or session identifiers). Self-service **sign out everywhere** is recorded under the same `SSO-2012` code with the signed-in user as both `actor` and `target` and `selfService=true` in the detail (counts only).
-- **SCIM admin (`SCIM-3001`–`SCIM-3006`):** provisioning **enabled / disabled**, named bearer token **created / revoked**, and **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
+- **SCIM admin (`SCIM-3001`–`SCIM-3008`):** provisioning **enabled / disabled**, named bearer token **created / revoked / updated (metadata edit) / rotated** (`SCIM-3007` / `SCIM-3008`, recording the token id, name, scopes, expiry, and rotation overlap minutes), and **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
 - **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted**, **deactivated-user reactivation** (`SCIM-3104`, recorded with the acting administrator as `actor` when an Administrator clears a stale deactivation entry — see **Deactivated users** below), and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
 
 Raw secrets, bearer tokens, token hashes, private keys, certificates, SAML assertions, ID tokens, claim values, and user passwords never appear in audit records. The audit redactor additionally scrubs credential-like patterns from every field before an entry is written to `server.log` or the durable audit store.
@@ -1766,9 +1766,19 @@ expired or revoked token gets `401`. The token plaintext is shown exactly once o
 its SHA-256 hash is stored in the shared `PSX_SCIM_CONFIG` / `PSX_SCIM_TOKEN` database tables
 (previously `rxconfig/Scim/scim-config.json`) and verification is constant-time.
 The panel lists each token's name, scopes, created time, expiry, and last-used time (never token
-values), and **Revoke token** removes one token immediately without affecting the others. Copy
-the displayed SCIM base URL (`https://<cms-host>/Rhythmyx/services/scim/v2`) and discovery
-endpoint URLs into the IdP, and enable provisioning.
+values), and **Revoke token** removes one token immediately without affecting the others. Each
+row also offers **Edit** and **Rotate token**. **Edit** updates the token's display name, scopes,
+and expiry (set a new lifetime in days or choose **Never expires (clear expiry)**) in place
+without rotating its secret, so existing IdP connections keep working. **Rotate token** mints a
+new secret — shown exactly once in the same one-time reveal card as creation — while preserving
+the token's id, name, scopes, and expiry; an optional **Overlap grace (minutes, 0 = immediate)**
+keeps the previous secret authenticating until that deadline as a temporary
+`<name> (previous)` token row (which appears in the table with its expiry and can be revoked
+early). With `0` (or blank) the old secret stops authenticating immediately. Both actions require
+recent step-up MFA when the administrator has an enrolled factor, prompt inline on HTTP `428`,
+and write `SCIM-3007` (metadata updated) or `SCIM-3008` (rotated) audit events. Copy the displayed
+SCIM base URL (`https://<cms-host>/Rhythmyx/services/scim/v2`) and discovery endpoint URLs into
+the IdP, and enable provisioning.
 
 **Clustered persistence and legacy JSON migration.** SCIM configuration and named bearer-token
 hashes, deactivated users, and resource metadata (including `externalId`, `meta.lastModified`, and
@@ -1828,14 +1838,21 @@ cannot be deleted via SCIM. Admin configuration REST (`/services/scim/admin/*`, 
 session authenticated): `GET`/`PUT /services/scim/admin/config` (enable/disable and list
 non-secret token summaries: id, name, scopes, created, expires, last-used timestamps),
 `POST /services/scim/admin/tokens` (create a named scoped token; body `{name, scopes,
-expiresInDays?}`; plaintext returned once), `DELETE /services/scim/admin/tokens/{id}`
+expiresInDays?}`; plaintext returned once), `PUT /services/scim/admin/tokens/{id}` (edit one
+named token's non-secret metadata — body `{name, scopes, expiresInDays?}` or `clearExpiry: true`;
+omitting both expiry fields keeps the current expiry; the secret is not rotated; returns the
+updated token summary), `POST /services/scim/admin/tokens/{id}/rotate` (mint a new secret for one
+named token, returned once; optional body `{overlapMinutes?, expiresInDays?}` where
+`overlapMinutes` 0–10080 keeps the old secret valid until the grace deadline as a temporary
+expiring `<name> (previous)` token and 0/omitted revokes it immediately; omitted `expiresInDays`
+keeps the current expiry), `DELETE /services/scim/admin/tokens/{id}`
 (revoke one named token immediately), `GET /services/scim/admin/deactivated-users` (list every
 user name SCIM has marked `active=false`; body `{users: [{userName}], count}`), and
 `DELETE /services/scim/admin/deactivated-users/{userName}` (clear/reactivate one entry, case
 insensitive; returns `204`, `404` when the user has no deactivation record, `403` for
-non-Admins). Enabling/disabling provisioning, creating/revoking tokens, and clearing a
-deactivated user additionally require recent step-up MFA when the acting administrator has an
-enrolled factor (HTTP `428` `STEP_UP_REQUIRED`; the SCIM Provisioning panel prompts inline and
+non-Admins). Enabling/disabling provisioning, creating/editing/rotating/revoking tokens, and
+clearing a deactivated user additionally require recent step-up MFA when the acting administrator
+has an enrolled factor (HTTP `428` `STEP_UP_REQUIRED`; the SCIM Provisioning panel prompts inline and
 retries the paused mutation once verification succeeds — an enrolled administrator without recent
 verification gets `428` and the user remains deactivated; administrators without an enrolled
 factor are not blocked). Clearing only removes the deactivation record — the CMS user account is not

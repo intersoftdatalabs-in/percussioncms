@@ -138,15 +138,17 @@ public class PSAdminMessagesTmxParityTest {
    * ({@code perc.ui.admin.authreadiness@*} policy-editor placeholder/busy/current/
    * system-readonly strings, full 21-locale parity), plus 6 added by #9657
    * ({@code perc.ui.admin.authreadiness@*} admin active SSO session inspection / force
-   * sign-out strings, full 21-locale parity).
+   * sign-out strings, full 21-locale parity), plus 4 added by #9910
+   * ({@code perc.ui.admin.scim@*} SCIM token metadata edit / rotation strings, full 21-locale
+   * parity).
    */
-  private static final int EXPECTED_TOTAL_COUNT = 587;
+  private static final int EXPECTED_TOTAL_COUNT = 591;
 
   /** Namespace pinned by issue #9142: SCIM provisioning Admin surface in CmsUi.tmx. */
   private static final String SCIM_PREFIX = "perc.ui.admin.scim@";
 
-  /** Total {@code perc.ui.admin.scim@*} translation units in {@code CmsUi.tmx} (#9142, #9194, #9239, #9366, #9660, #9569). */
-  private static final int EXPECTED_SCIM_COUNT = 40;
+  /** Total {@code perc.ui.admin.scim@*} translation units in {@code CmsUi.tmx} (#9142, #9194, #9239, #9366, #9660, #9569, #9910). */
+  private static final int EXPECTED_SCIM_COUNT = 44;
 
   /**
    * TUs backfilled by #8892 (incomplete on {@code main} at the slice start; 289), plus the 17
@@ -163,9 +165,10 @@ public class PSAdminMessagesTmxParityTest {
    * plus the 6 #9660 {@code perc.ui.admin.scim@*} deactivated-user registry TUs (366), plus the
    * 1 #9569 {@code perc.ui.admin.scim@SCIM bearer tokens} token-table accessible-name TU (367),
    * plus the 4 #9400/PR #9758 policy-editor TUs (371), plus the 6 #9657
-   * {@code perc.ui.admin.authreadiness@*} admin SSO session TUs (377).
+   * {@code perc.ui.admin.authreadiness@*} admin SSO session TUs (377), plus the 4 #9910
+   * {@code perc.ui.admin.scim@*} token metadata edit / rotation TUs (381).
    */
-  private static final int EXPECTED_BACKFILLED_COUNT = 377;
+  private static final int EXPECTED_BACKFILLED_COUNT = 381;
 
   /** Sources that must stay byte-identical to en-us for every locale. */
   private static final Set<String> IDENTITY_SOURCES = Set.of("AUTH", "1.0.0", "Doctor");
@@ -475,6 +478,10 @@ public class PSAdminMessagesTmxParityTest {
           "perc.ui.admin.scim@Clear the SCIM deactivation for {0}? The user can sign in again after their account is restored.",
           "perc.ui.admin.scim@Deactivated user cleared.",
           "perc.ui.admin.scim@SCIM bearer tokens",
+          "perc.ui.admin.scim@Rotate token {0}? The new secret is shown only once.",
+          "perc.ui.admin.scim@Bearer token updated.",
+          "perc.ui.admin.scim@Never expires (clear expiry)",
+          "perc.ui.admin.scim@New expiry (days, blank = keep current)",
           "perc.ui.admin.serverconsole@Append command output",
           "perc.ui.admin.serverconsole@Clear",
           "perc.ui.admin.serverconsole@Command",

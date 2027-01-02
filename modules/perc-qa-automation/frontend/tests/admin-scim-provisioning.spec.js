@@ -34,6 +34,7 @@ const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
 const TOKEN_PREFIX = "playwright-9366-";
 const DEACTIVATED_PREFIX = "playwright-9660-";
+const ROTATE_PREFIX = "playwright-9910-";
 // SCIM user names created by #9660 must satisfy the CMS user-name rule
 // (4-20 characters, letters/digits with single ._- separators), so they use a short prefix.
 const TEST_USER_PREFIX = "pw9660u";
@@ -130,6 +131,9 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
       console.warn(`scim cleanup revoke failed: ${err.message}`),
     );
     await revokeTokenRows(page, DEACTIVATED_PREFIX).catch((err) =>
+      console.warn(`scim cleanup revoke failed: ${err.message}`),
+    );
+    await revokeTokenRows(page, ROTATE_PREFIX).catch((err) =>
       console.warn(`scim cleanup revoke failed: ${err.message}`),
     );
     // Best-effort: clear any leftover #9660 deactivated-user registry entries via the admin
@@ -553,6 +557,97 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     });
     await page.screenshot({
       path: "test-results/live-proof-9800-scim-reactivate-stepup.png",
+    });
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("edits token metadata in place and rotates its secret from the token table (#9910)", async ({
+    page,
+    request,
+  }) => {
+    const consoleErrors = [];
+    page.on("pageerror", (err) =>
+      consoleErrors.push(String(err && err.message ? err.message : err)),
+    );
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    const tokenName = `${ROTATE_PREFIX}${Date.now()}`;
+    const editedName = `${tokenName}-edited`;
+    await openSsoTab(page);
+    await expect(page.getByTestId("scim-token-status")).toBeVisible({ timeout: 15_000 });
+
+    // Create a read-only token, then enable provisioning so it authenticates live.
+    await page.getByTestId("scim-token-name").fill(tokenName);
+    await page.getByTestId("scim-scope-users-read").check();
+    await page.getByTestId("scim-expires-in-days").fill("30");
+    await page.getByTestId("scim-generate-token").click();
+    const freshValue = page.getByTestId("scim-fresh-token-value");
+    await expect(freshValue).toBeVisible({ timeout: 15_000 });
+    const originalToken = await freshValue.inputValue();
+    expect(originalToken.length).toBeGreaterThan(20);
+
+    const enabled = page.getByTestId("scim-enabled");
+    if (!(await enabled.isChecked())) {
+      await enabled.check();
+      await page.getByTestId("scim-save-enabled").click();
+      await expect(page.getByTestId("scim-notice")).toBeVisible({ timeout: 15_000 });
+    }
+
+    const origin = BASE_URL.replace(/\/+$/, "");
+    const usersUrl = `${origin}/Rhythmyx/services/scim/v2/Users`;
+    const originalAuth = { Authorization: `Bearer ${originalToken}` };
+    expect((await request.get(usersUrl, { headers: originalAuth })).status()).toBe(200);
+
+    // Edit metadata in place: rename and add a scope without rotating the secret.
+    const row = page.locator("tbody tr", { hasText: tokenName });
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    await row.locator('[data-testid^="scim-edit-token-"]').click();
+    const editForm = page.getByTestId("scim-edit-form");
+    await expect(editForm).toBeVisible({ timeout: 15_000 });
+    await expect(editForm).toContainText(`Edit: ${tokenName}`);
+    await page.getByTestId("scim-edit-name").fill(editedName);
+    await page.getByTestId("scim-edit-scope-groups-read").check();
+    await page.getByTestId("scim-edit-save").click();
+    await expect(page.getByTestId("scim-notice")).toContainText("Bearer token updated.", {
+      timeout: 15_000,
+    });
+    const editedRow = page.locator("tbody tr", { hasText: editedName });
+    await expect(editedRow).toBeVisible({ timeout: 15_000 });
+    await expect(editedRow).toContainText("users:read, groups:read");
+    // The secret did not rotate: the original plaintext still authenticates.
+    expect((await request.get(usersUrl, { headers: originalAuth })).status()).toBe(200);
+
+    // Rotate the secret in one click (overlap 0 = immediate cutover).
+    await editedRow.locator('[data-testid^="scim-rotate-token-"]').click();
+    const rotatePrompt = editedRow.locator('[data-testid^="scim-rotate-prompt-"]');
+    await expect(rotatePrompt).toContainText(
+      `Rotate token ${editedName}? The new secret is shown only once.`,
+    );
+    await editedRow.locator('[data-testid^="scim-rotate-overlap-"]').fill("0");
+    await editedRow.locator('[data-testid^="scim-rotate-confirm-"]').click();
+    await expect(freshValue).not.toHaveValue(originalToken, { timeout: 15_000 });
+    const rotatedToken = await freshValue.inputValue();
+    expect(rotatedToken.length).toBeGreaterThan(20);
+    expect(rotatedToken).not.toBe(originalToken);
+    await expect(page.getByTestId("scim-notice")).toContainText("New bearer token generated.", {
+      timeout: 15_000,
+    });
+
+    // Metadata survives rotation; the old secret fails immediately and the new one works.
+    const rotatedRow = page.locator("tbody tr", { hasText: editedName });
+    await expect(rotatedRow).toBeVisible({ timeout: 15_000 });
+    await expect(rotatedRow).toContainText("users:read, groups:read");
+    const oldAfterRotate = await request.get(usersUrl, { headers: originalAuth });
+    expect(oldAfterRotate.status()).toBe(401);
+    const rotatedAuth = { Authorization: `Bearer ${rotatedToken}` };
+    expect((await request.get(usersUrl, { headers: rotatedAuth })).status()).toBe(200);
+    await rotatedRow.scrollIntoViewIfNeeded();
+    // Mask the shown-once plaintext so the committed proof screenshot never carries a token
+    // value (the ephemeral QA token is revoked by afterEach cleanup; masking is still required).
+    await page.screenshot({
+      path: "test-results/live-proof-9910-scim-rotate-edit.png",
+      mask: [freshValue],
     });
     expect(consoleErrors).toEqual([]);
   });

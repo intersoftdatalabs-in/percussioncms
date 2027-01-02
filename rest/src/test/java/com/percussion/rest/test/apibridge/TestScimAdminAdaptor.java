@@ -22,6 +22,9 @@ import com.percussion.rest.scim.ScimDeactivatedUsers;
 import com.percussion.rest.scim.ScimScopes;
 import com.percussion.rest.scim.ScimTokenCreateRequest;
 import com.percussion.rest.scim.ScimTokenResult;
+import com.percussion.rest.scim.ScimTokenRotateRequest;
+import com.percussion.rest.scim.ScimTokenSummary;
+import com.percussion.rest.scim.ScimTokenUpdateRequest;
 import java.util.List;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
@@ -58,6 +61,32 @@ public class TestScimAdminAdaptor implements IScimAdminAdaptor {
         "test-token-id",
         request == null || request.getName() == null ? "test" : request.getName(),
         scopes,
+        "2026-01-01T00:00:00Z",
+        null);
+  }
+
+  @Override
+  public ScimTokenSummary updateToken(String tokenId, ScimTokenUpdateRequest request) {
+    List<String> scopes =
+        request == null || request.getScopes() == null || request.getScopes().isEmpty()
+            ? List.of(ScimScopes.USERS_READ)
+            : request.getScopes();
+    return new ScimTokenSummary(
+        tokenId,
+        request == null || request.getName() == null ? "test" : request.getName(),
+        scopes,
+        "2026-01-01T00:00:00Z",
+        null,
+        null);
+  }
+
+  @Override
+  public ScimTokenResult rotateToken(String tokenId, ScimTokenRotateRequest request) {
+    return new ScimTokenResult(
+        "test-rotated-token",
+        tokenId,
+        "test",
+        List.of(ScimScopes.USERS_READ),
         "2026-01-01T00:00:00Z",
         null);
   }

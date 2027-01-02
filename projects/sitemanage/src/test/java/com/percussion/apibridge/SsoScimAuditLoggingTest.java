@@ -31,6 +31,8 @@ import com.percussion.rest.scim.ScimScopes;
 import com.percussion.rest.scim.ScimTokenCreateRequest;
 import com.percussion.rest.scim.ScimTokenPrincipal;
 import com.percussion.rest.scim.ScimTokenResult;
+import com.percussion.rest.scim.ScimTokenRotateRequest;
+import com.percussion.rest.scim.ScimTokenUpdateRequest;
 import com.percussion.rest.sso.ClaimRoleMapping;
 import com.percussion.rest.sso.SsoIdpConfig;
 import com.percussion.rest.sso.SsoLoginPolicy;
@@ -291,6 +293,50 @@ class SsoScimAuditLoggingTest {
     for (AuditRecord record : auditRepo.findAll()) {
       assertEquals(AuditModule.SCIM, record.code().module());
     }
+  }
+
+  @Test
+  void scimTokenUpdateAndRotateEmitRedactedEvents() {
+    AtomicReference<Path> scimRegistry = new AtomicReference<>(tempDir.resolve("scim-rotate.json"));
+    AtomicBoolean admin = new AtomicBoolean(true);
+    ScimAdminAdaptor scimAdmin = new ScimAdminAdaptor(scimRegistry::get, admin::get);
+
+    ScimTokenResult issued =
+        scimAdmin.createToken(
+            new ScimTokenCreateRequest("Okta connector", List.of(ScimScopes.USERS_READ), 30));
+
+    scimAdmin.updateToken(
+        issued.getTokenId(),
+        new ScimTokenUpdateRequest(
+            "Okta connector renamed",
+            List.of(ScimScopes.USERS_READ, ScimScopes.GROUPS_READ),
+            10,
+            null));
+    List<AuditRecord> updated = recordsWithCode("SCIM-3007");
+    assertEquals(1, updated.size());
+    assertEquals(AuditModule.SCIM, updated.get(0).code().module());
+    assertEquals("scim/token/" + issued.getTokenId(), updated.get(0).target().orElseThrow());
+    String updateDetail = updated.get(0).attributes().get("detail");
+    assertTrue(updateDetail.contains("tokenId=" + issued.getTokenId()));
+    assertTrue(updateDetail.contains("name=Okta connector renamed"));
+    assertTrue(updateDetail.contains("scopes=[users:read, groups:read]"));
+    assertTrue(updateDetail.contains("expiresAt="));
+
+    ScimTokenResult rotated =
+        scimAdmin.rotateToken(issued.getTokenId(), new ScimTokenRotateRequest(15, null));
+    List<AuditRecord> rotation = recordsWithCode("SCIM-3008");
+    assertEquals(1, rotation.size());
+    assertEquals(AuditModule.SCIM, rotation.get(0).code().module());
+    assertEquals("scim/token/" + issued.getTokenId(), rotation.get(0).target().orElseThrow());
+    String rotateDetail = rotation.get(0).attributes().get("detail");
+    assertTrue(rotateDetail.contains("tokenId=" + issued.getTokenId()));
+    assertTrue(rotateDetail.contains("name=Okta connector renamed"));
+    assertTrue(rotateDetail.contains("overlapMinutes=15"));
+
+    assertNoRecordContains(issued.getToken());
+    assertNoRecordContains(rotated.getToken());
+    assertNoRecordContains(ScimConfigStore.sha256Hex(issued.getToken()));
+    assertNoRecordContains(ScimConfigStore.sha256Hex(rotated.getToken()));
   }
 
   @Test

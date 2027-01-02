@@ -24,12 +24,19 @@ import {
   fetchScimDeactivatedUsers,
   isScimForbiddenError,
   revokeScimToken,
+  rotateScimToken,
   scimBaseUrl,
   scimDiscoveryUrls,
   setScimEnabled,
+  updateScimToken,
 } from "../../api/scim/scimApi";
 import { SCIM_SCOPES } from "../../api/scim/types";
-import type { ScimAdminConfig, ScimDeactivatedUser } from "../../api/scim/types";
+import type {
+  ScimAdminConfig,
+  ScimDeactivatedUser,
+  ScimTokenSummary,
+  ScimUpdateTokenOptions,
+} from "../../api/scim/types";
 import { SimpleCatalogTable, type SimpleCatalogRow } from "../../components/CatalogTable";
 import { message } from "../../i18n/message";
 import { InlineStepUpPrompt } from "../../profile/InlineStepUpPrompt";
@@ -41,9 +48,11 @@ import { ADMIN_MSG } from "../messages";
  * <p>Enables/disables SCIM provisioning, displays the copyable SCIM base URL plus the RFC 7644
  * discovery endpoint URLs (ServiceProviderConfig, ResourceTypes, Schemas, #9194), and manages
  * named, scoped SCIM bearer tokens: create a token with a name, selected scopes, and optional
- * expiry; view the token table (name, scopes, created, expires, last used); revoke any token
- * independently. The plaintext is shown exactly once on creation and never rendered again; the
- * server stores only its SHA-256 hash.
+ * expiry; view the token table (name, scopes, created, expires, last used); edit a token's
+ * metadata in place (name, scopes, expiry) without rotating its secret; rotate a token's secret
+ * once with an optional overlap grace for the old secret; revoke any token independently
+ * (#9910). The plaintext is shown exactly once on creation or rotation and never rendered again;
+ * the server stores only its SHA-256 hash.
  *
  * <p>Also lists the users SCIM has deactivated ({@code active=false}, #9660) in a separate
  * Deactivated Users table so an Administrator can clear a stale entry after a user is restored
@@ -52,6 +61,9 @@ import { ADMIN_MSG } from "../messages";
 
 /** Milliseconds in one day — the near-expiry warning window for a token (#9239, #9366). */
 const EXPIRING_SOON_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Longest rotation overlap grace the server accepts: seven days (#9910). */
+const MAX_OVERLAP_MINUTES = 7 * 24 * 60;
 
 function parseOptionalInt(value: string): number | undefined {
   const trimmed = value.trim();
@@ -84,6 +96,17 @@ export const ScimProvisioningSection: React.FC = () => {
   const [enabledDraft, setEnabledDraft] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [pendingRevokeId, setPendingRevokeId] = useState<string | null>(null);
+  const [pendingRotateId, setPendingRotateId] = useState<string | null>(null);
+  const [rotateOverlapDraft, setRotateOverlapDraft] = useState<string>("");
+  const rotateOverlapRef = useRef<HTMLInputElement | null>(null);
+  // In-place metadata editor (#9910): opens from the per-row Edit action and saves via
+  // PUT /scim/admin/tokens/{id} without touching the token secret.
+  const [editingTokenId, setEditingTokenId] = useState<string | null>(null);
+  const [editNameDraft, setEditNameDraft] = useState<string>("");
+  const [editScopes, setEditScopes] = useState<string[]>([]);
+  const [editExpiresDraft, setEditExpiresDraft] = useState<string>("");
+  const [editClearExpiry, setEditClearExpiry] = useState<boolean>(false);
+  const editExpiresRef = useRef<HTMLInputElement | null>(null);
   const [freshToken, setFreshToken] = useState<string | null>(null);
   // Id of the token whose plaintext is in freshToken, so revoking that same token clears the
   // shown-once field; revoking any other token leaves a still-valid fresh token untouched.
@@ -107,6 +130,8 @@ export const ScimProvisioningSection: React.FC = () => {
     | { kind: "createToken" }
     | { kind: "revoke"; tokenId: string }
     | { kind: "reactivate"; userName: string }
+    | { kind: "rotate"; tokenId: string; overlapMinutes: number }
+    | { kind: "update"; tokenId: string; options: ScimUpdateTokenOptions }
     | null
   >(null);
   // Passkey availability for the acting admin's step-up prompt (#9777, mirroring
@@ -252,6 +277,7 @@ export const ScimProvisioningSection: React.FC = () => {
     setError(null);
     setNotice(null);
     setPendingRevokeId(null);
+    setPendingRotateId(null);
     try {
       const issued = await createScimToken({ name, scopes, expiresInDays });
       setFreshToken(issued.token);
@@ -282,6 +308,9 @@ export const ScimProvisioningSection: React.FC = () => {
         setFreshToken(null);
         setFreshTokenId(null);
       }
+      if (editingTokenId === tokenId) {
+        setEditingTokenId(null);
+      }
       setPendingRevokeId(null);
       setNotice(message(ADMIN_MSG.SCIM_TOKEN_REVOKED));
       await load();
@@ -294,6 +323,138 @@ export const ScimProvisioningSection: React.FC = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Open the inline metadata editor for one token (#9910). */
+  const onStartEdit = (token: ScimTokenSummary): void => {
+    setPendingRevokeId(null);
+    setPendingRotateId(null);
+    setEditingTokenId(token.id);
+    setEditNameDraft(token.name);
+    setEditScopes(
+      token.scopes.filter((scope) => (SCIM_SCOPES as readonly string[]).includes(scope)),
+    );
+    setEditExpiresDraft("");
+    setEditClearExpiry(false);
+    setError(null);
+    setNotice(null);
+  };
+
+  const toggleEditScope = (scope: string): void => {
+    setEditScopes((current) =>
+      current.includes(scope)
+        ? current.filter((entry) => entry !== scope)
+        : [...current, scope],
+    );
+  };
+
+  /** Persist an in-place metadata edit (never rotates the token secret) (#9910). */
+  const onUpdate = async (tokenId: string, options: ScimUpdateTokenOptions): Promise<void> => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await updateScimToken(tokenId, options);
+      setEditingTokenId(null);
+      setNotice(message(ADMIN_MSG.SCIM_TOKEN_UPDATED));
+      await load();
+    } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "update", tokenId, options });
+        return;
+      }
+      report(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onSaveEdit = async (): Promise<void> => {
+    const editingToken = (config?.tokens ?? []).find((token) => token.id === editingTokenId);
+    if (!editingToken) {
+      return;
+    }
+    // Validate drafts client-side before calling the server; mirrors server bounds
+    // (name required, at least one scope, expiry 1..3650 days).
+    const name = editNameDraft.trim();
+    if (!name) {
+      setError(message(ADMIN_MSG.SCIM_NAME_REQUIRED));
+      return;
+    }
+    const scopes = SCIM_SCOPES.filter((scope) => editScopes.includes(scope));
+    if (scopes.length === 0) {
+      setError(message(ADMIN_MSG.SCIM_SCOPE_REQUIRED));
+      return;
+    }
+    const expiresInDays = parseOptionalInt(editExpiresDraft);
+    const expiryInvalid =
+      !editClearExpiry &&
+      (editExpiresRef.current?.validity.badInput === true ||
+        (editExpiresDraft.trim() !== "" &&
+          (expiresInDays === undefined || expiresInDays < 1 || expiresInDays > 3650)));
+    if (expiryInvalid) {
+      setError(message(ADMIN_MSG.ERROR_GENERIC));
+      return;
+    }
+    const options: ScimUpdateTokenOptions = { name, scopes };
+    if (editClearExpiry) {
+      options.clearExpiry = true;
+    } else if (expiresInDays !== undefined) {
+      options.expiresInDays = expiresInDays;
+    }
+    await onUpdate(editingToken.id, options);
+  };
+
+  /** Open the inline rotate prompt for one token (#9910). */
+  const onOpenRotate = (tokenId: string): void => {
+    setPendingRevokeId(null);
+    setEditingTokenId(null);
+    setPendingRotateId(tokenId);
+    setRotateOverlapDraft("");
+    setError(null);
+    setNotice(null);
+  };
+
+  /** Rotate one token's secret; the new plaintext is shown once via the existing reveal card. */
+  const onRotate = async (tokenId: string, overlapMinutes: number): Promise<void> => {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const issued = await rotateScimToken(
+        tokenId,
+        overlapMinutes > 0 ? { overlapMinutes } : {},
+      );
+      setFreshToken(issued.token);
+      setFreshTokenId(issued.tokenId ?? tokenId);
+      setPendingRotateId(null);
+      setRotateOverlapDraft("");
+      setNotice(message(ADMIN_MSG.SCIM_TOKEN_GENERATED));
+      await load();
+    } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "rotate", tokenId, overlapMinutes });
+        return;
+      }
+      report(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onRotateConfirm = (tokenId: string): void => {
+    const overlapMinutes = parseOptionalInt(rotateOverlapDraft);
+    const overlapInvalid =
+      rotateOverlapRef.current?.validity.badInput === true ||
+      (rotateOverlapDraft.trim() !== "" &&
+        (overlapMinutes === undefined ||
+          overlapMinutes < 0 ||
+          overlapMinutes > MAX_OVERLAP_MINUTES));
+    if (overlapInvalid) {
+      setError(message(ADMIN_MSG.ERROR_GENERIC));
+      return;
+    }
+    void onRotate(tokenId, overlapMinutes ?? 0);
   };
 
   /** Retry the paused mutation once recent-MFA step-up has been verified (#9707). */
@@ -309,6 +470,10 @@ export const ScimProvisioningSection: React.FC = () => {
       await onGenerate();
     } else if (action.kind === "reactivate") {
       await onReactivate(action.userName);
+    } else if (action.kind === "rotate") {
+      await onRotate(action.tokenId, action.overlapMinutes);
+    } else if (action.kind === "update") {
+      await onUpdate(action.tokenId, action.options);
     } else {
       await onRevoke(action.tokenId);
     }
@@ -346,6 +511,7 @@ export const ScimProvisioningSection: React.FC = () => {
 
   const nowMs = nowTick;
   const tokens = config?.tokens ?? [];
+  const editingToken = tokens.find((token) => token.id === editingTokenId) ?? null;
 
   return (
     <section data-testid="perc-scim-section" aria-label={message(ADMIN_MSG.SCIM_TITLE)}>
@@ -482,110 +648,244 @@ export const ScimProvisioningSection: React.FC = () => {
           </p>
 
           {tokens.length > 0 && (
-            <SimpleCatalogTable
-              tableTestId="scim-token-table"
-              tableAriaLabel={message(ADMIN_MSG.SCIM_TOKEN_TABLE)}
-              rowTestId="scim-token-row"
-              columns={[
-                { label: message(ADMIN_MSG.SSO_COL_NAME), scope: "col" },
-                { label: message(ADMIN_MSG.SCIM_SCOPES), scope: "col" },
-                { label: message(ADMIN_MSG.AUTH_FACTOR_COL_CREATED), scope: "col" },
-                { label: message(ADMIN_MSG.SCIM_EXPIRES_COL), scope: "col" },
-                { label: message(ADMIN_MSG.AUTH_FACTOR_COL_LAST_USED), scope: "col" },
-                {
-                  label: "",
-                  ariaLabel: message(ADMIN_MSG.SCIM_REVOKE_TOKEN),
-                  scope: "col",
-                },
-              ]}
-              rows={tokens.map((token): SimpleCatalogRow => {
-                const expiryMs = token.expiresAt ? Date.parse(token.expiresAt) : Number.NaN;
-                const tokenExpired = !Number.isNaN(expiryMs) && expiryMs <= nowMs;
-                const tokenExpiringSoon =
-                  !Number.isNaN(expiryMs) &&
-                  !tokenExpired &&
-                  expiryMs - nowMs <= EXPIRING_SOON_MS;
-                return {
-                  key: token.id,
-                  testId: `scim-token-row-${token.id}`,
-                  cells: [
-                    { content: token.name, testId: `scim-token-name-${token.id}` },
-                    {
-                      content: token.scopes.join(", "),
-                      testId: `scim-token-scopes-${token.id}`,
-                    },
-                    {
-                      content: token.createdAt ?? "—",
-                      testId: `scim-token-created-${token.id}`,
-                    },
-                    {
-                      testId: `scim-token-expires-${token.id}`,
-                      content: (
-                        <>
-                          {token.expiresAt ?? message(ADMIN_MSG.SCIM_NEVER)}
-                          {tokenExpired && (
-                            <>
-                              {" "}
-                              <span role="alert" data-testid={`scim-token-expired-${token.id}`}>
-                                {message(ADMIN_MSG.SCIM_TOKEN_EXPIRED)}
-                              </span>
-                            </>
-                          )}
-                          {tokenExpiringSoon && (
-                            <>
-                              {" "}
-                              <span role="alert" data-testid={`scim-token-expiring-${token.id}`}>
-                                {message(ADMIN_MSG.SCIM_TOKEN_EXPIRING_SOON)}
-                              </span>
-                            </>
-                          )}
-                        </>
-                      ),
-                    },
-                    {
-                      content: token.lastUsedAt ?? message(ADMIN_MSG.SCIM_NEVER),
-                      testId: `scim-token-last-used-${token.id}`,
-                    },
-                    {
-                      content:
-                        pendingRevokeId === token.id ? (
+            <>
+              {editingToken && (
+                <div data-testid="scim-edit-form">
+                  <h3>
+                    {message(ADMIN_MSG.SSO_EDIT)}: {editingToken.name}
+                  </h3>
+                  <p data-testid="scim-edit-current-expiry">
+                    {fillPlaceholders(message(ADMIN_MSG.SCIM_TOKEN_EXPIRES_AT), [
+                      editingToken.expiresAt ?? message(ADMIN_MSG.SCIM_NEVER),
+                    ])}
+                  </p>
+                  <p>
+                    <label>
+                      {message(ADMIN_MSG.SSO_COL_NAME)}{" "}
+                      <input
+                        type="text"
+                        data-testid="scim-edit-name"
+                        maxLength={100}
+                        value={editNameDraft}
+                        onChange={(e) => setEditNameDraft(e.target.value)}
+                      />
+                    </label>{" "}
+                    <label>
+                      {message(ADMIN_MSG.SCIM_EDIT_EXPIRES_IN_DAYS)}{" "}
+                      <input
+                        ref={editExpiresRef}
+                        type="number"
+                        min="1"
+                        data-testid="scim-edit-expires-in-days"
+                        disabled={editClearExpiry}
+                        value={editExpiresDraft}
+                        onChange={(e) => setEditExpiresDraft(e.target.value)}
+                      />
+                    </label>{" "}
+                    <label>
+                      <input
+                        type="checkbox"
+                        data-testid="scim-edit-clear-expiry"
+                        checked={editClearExpiry}
+                        onChange={(e) => setEditClearExpiry(e.target.checked)}
+                      />{" "}
+                      {message(ADMIN_MSG.SCIM_CLEAR_EXPIRY)}
+                    </label>
+                  </p>
+                  <fieldset data-testid="scim-edit-scopes">
+                    <legend>{message(ADMIN_MSG.SCIM_SCOPES)}</legend>
+                    {SCIM_SCOPES.map((scope) => (
+                      <label key={scope} data-testid={`scim-edit-scope-label-${scope}`}>
+                        <input
+                          type="checkbox"
+                          data-testid={`scim-edit-scope-${scope.replace(":", "-")}`}
+                          checked={editScopes.includes(scope)}
+                          onChange={() => toggleEditScope(scope)}
+                        />{" "}
+                        <code>{scope}</code>
+                      </label>
+                    ))}
+                  </fieldset>
+                  <p>
+                    <button
+                      type="button"
+                      data-testid="scim-edit-save"
+                      disabled={saving}
+                      onClick={() => void onSaveEdit()}
+                    >
+                      {message(ADMIN_MSG.SAVE)}
+                    </button>{" "}
+                    <button
+                      type="button"
+                      data-testid="scim-edit-cancel"
+                      onClick={() => setEditingTokenId(null)}
+                    >
+                      {message(ADMIN_MSG.CANCEL)}
+                    </button>
+                  </p>
+                </div>
+              )}
+              <SimpleCatalogTable
+                tableTestId="scim-token-table"
+                tableAriaLabel={message(ADMIN_MSG.SCIM_TOKEN_TABLE)}
+                rowTestId="scim-token-row"
+                columns={[
+                  { label: message(ADMIN_MSG.SSO_COL_NAME), scope: "col" },
+                  { label: message(ADMIN_MSG.SCIM_SCOPES), scope: "col" },
+                  { label: message(ADMIN_MSG.AUTH_FACTOR_COL_CREATED), scope: "col" },
+                  { label: message(ADMIN_MSG.SCIM_EXPIRES_COL), scope: "col" },
+                  { label: message(ADMIN_MSG.AUTH_FACTOR_COL_LAST_USED), scope: "col" },
+                  {
+                    label: "",
+                    ariaLabel: message(ADMIN_MSG.AUTH_READINESS_COL_ACTIONS),
+                    scope: "col",
+                  },
+                ]}
+                rows={tokens.map((token): SimpleCatalogRow => {
+                  const expiryMs = token.expiresAt ? Date.parse(token.expiresAt) : Number.NaN;
+                  const tokenExpired = !Number.isNaN(expiryMs) && expiryMs <= nowMs;
+                  const tokenExpiringSoon =
+                    !Number.isNaN(expiryMs) &&
+                    !tokenExpired &&
+                    expiryMs - nowMs <= EXPIRING_SOON_MS;
+                  return {
+                    key: token.id,
+                    testId: `scim-token-row-${token.id}`,
+                    cells: [
+                      { content: token.name, testId: `scim-token-name-${token.id}` },
+                      {
+                        content: token.scopes.join(", "),
+                        testId: `scim-token-scopes-${token.id}`,
+                      },
+                      {
+                        content: token.createdAt ?? "—",
+                        testId: `scim-token-created-${token.id}`,
+                      },
+                      {
+                        testId: `scim-token-expires-${token.id}`,
+                        content: (
                           <>
-                            <span data-testid={`scim-revoke-prompt-${token.id}`}>
-                              {fillPlaceholders(message(ADMIN_MSG.SCIM_REVOKE_NAMED_PROMPT), [
-                                token.name,
-                              ])}
-                            </span>{" "}
-                            <button
-                              type="button"
-                              data-testid={`scim-revoke-confirm-${token.id}`}
-                              disabled={saving}
-                              onClick={() => void onRevoke(token.id)}
-                            >
-                              {message(ADMIN_MSG.SCIM_REVOKE_TOKEN)}
-                            </button>{" "}
-                            <button
-                              type="button"
-                              data-testid={`scim-revoke-cancel-${token.id}`}
-                              onClick={() => setPendingRevokeId(null)}
-                            >
-                              {message(ADMIN_MSG.CANCEL)}
-                            </button>
+                            {token.expiresAt ?? message(ADMIN_MSG.SCIM_NEVER)}
+                            {tokenExpired && (
+                              <>
+                                {" "}
+                                <span role="alert" data-testid={`scim-token-expired-${token.id}`}>
+                                  {message(ADMIN_MSG.SCIM_TOKEN_EXPIRED)}
+                                </span>
+                              </>
+                            )}
+                            {tokenExpiringSoon && (
+                              <>
+                                {" "}
+                                <span role="alert" data-testid={`scim-token-expiring-${token.id}`}>
+                                  {message(ADMIN_MSG.SCIM_TOKEN_EXPIRING_SOON)}
+                                </span>
+                              </>
+                            )}
                           </>
-                        ) : (
-                          <button
-                            type="button"
-                            data-testid={`scim-revoke-token-${token.id}`}
-                            disabled={saving}
-                            onClick={() => setPendingRevokeId(token.id)}
-                          >
-                            {message(ADMIN_MSG.SCIM_REVOKE_TOKEN)}
-                          </button>
                         ),
-                    },
-                  ],
-                };
-              })}
-            />
+                      },
+                      {
+                        content: token.lastUsedAt ?? message(ADMIN_MSG.SCIM_NEVER),
+                        testId: `scim-token-last-used-${token.id}`,
+                      },
+                      {
+                        content:
+                          pendingRotateId === token.id ? (
+                            <>
+                              <span data-testid={`scim-rotate-prompt-${token.id}`}>
+                                {fillPlaceholders(message(ADMIN_MSG.SCIM_ROTATE_PROMPT), [
+                                  token.name,
+                                ])}
+                              </span>{" "}
+                              <label>
+                                {message(ADMIN_MSG.SCIM_OVERLAP_MINUTES)}{" "}
+                                <input
+                                  ref={rotateOverlapRef}
+                                  type="number"
+                                  min="0"
+                                  max={MAX_OVERLAP_MINUTES}
+                                  data-testid={`scim-rotate-overlap-${token.id}`}
+                                  value={rotateOverlapDraft}
+                                  onChange={(e) => setRotateOverlapDraft(e.target.value)}
+                                />
+                              </label>{" "}
+                              <button
+                                type="button"
+                                data-testid={`scim-rotate-confirm-${token.id}`}
+                                disabled={saving}
+                                onClick={() => onRotateConfirm(token.id)}
+                              >
+                                {message(ADMIN_MSG.SCIM_ROTATE_TOKEN)}
+                              </button>{" "}
+                              <button
+                                type="button"
+                                data-testid={`scim-rotate-cancel-${token.id}`}
+                                onClick={() => {
+                                  setPendingRotateId(null);
+                                  setRotateOverlapDraft("");
+                                }}
+                              >
+                                {message(ADMIN_MSG.CANCEL)}
+                              </button>
+                            </>
+                          ) : pendingRevokeId === token.id ? (
+                            <>
+                              <span data-testid={`scim-revoke-prompt-${token.id}`}>
+                                {fillPlaceholders(message(ADMIN_MSG.SCIM_REVOKE_NAMED_PROMPT), [
+                                  token.name,
+                                ])}
+                              </span>{" "}
+                              <button
+                                type="button"
+                                data-testid={`scim-revoke-confirm-${token.id}`}
+                                disabled={saving}
+                                onClick={() => void onRevoke(token.id)}
+                              >
+                                {message(ADMIN_MSG.SCIM_REVOKE_TOKEN)}
+                              </button>{" "}
+                              <button
+                                type="button"
+                                data-testid={`scim-revoke-cancel-${token.id}`}
+                                onClick={() => setPendingRevokeId(null)}
+                              >
+                                {message(ADMIN_MSG.CANCEL)}
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                data-testid={`scim-edit-token-${token.id}`}
+                                disabled={saving}
+                                onClick={() => onStartEdit(token)}
+                              >
+                                {message(ADMIN_MSG.SSO_EDIT)}
+                              </button>{" "}
+                              <button
+                                type="button"
+                                data-testid={`scim-rotate-token-${token.id}`}
+                                disabled={saving}
+                                onClick={() => onOpenRotate(token.id)}
+                              >
+                                {message(ADMIN_MSG.SCIM_ROTATE_TOKEN)}
+                              </button>{" "}
+                              <button
+                                type="button"
+                                data-testid={`scim-revoke-token-${token.id}`}
+                                disabled={saving}
+                                onClick={() => setPendingRevokeId(token.id)}
+                              >
+                                {message(ADMIN_MSG.SCIM_REVOKE_TOKEN)}
+                              </button>
+                            </>
+                          ),
+                      },
+                    ],
+                  };
+                })}
+              />
+            </>
           )}
         </>
       )}

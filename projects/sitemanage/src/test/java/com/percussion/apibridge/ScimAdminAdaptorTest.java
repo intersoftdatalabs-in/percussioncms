@@ -28,7 +28,9 @@ import com.percussion.rest.scim.ScimAdminConfig;
 import com.percussion.rest.scim.ScimScopes;
 import com.percussion.rest.scim.ScimTokenCreateRequest;
 import com.percussion.rest.scim.ScimTokenResult;
+import com.percussion.rest.scim.ScimTokenRotateRequest;
 import com.percussion.rest.scim.ScimTokenSummary;
+import com.percussion.rest.scim.ScimTokenUpdateRequest;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.PSStepUpRequiredException;
 import jakarta.servlet.http.HttpSession;
@@ -109,6 +111,16 @@ class ScimAdminAdaptorTest {
         () -> stepUp.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null)));
     assertThrows(PSStepUpRequiredException.class, () -> stepUp.revokeToken("tok"));
     assertThrows(
+        PSStepUpRequiredException.class,
+        () ->
+            stepUp.updateToken(
+                "tok",
+                new ScimTokenUpdateRequest(
+                    "Okta", List.of(ScimScopes.USERS_READ), null, null)));
+    assertThrows(
+        PSStepUpRequiredException.class,
+        () -> stepUp.rotateToken("tok", new ScimTokenRotateRequest(0, null)));
+    assertThrows(
         PSStepUpRequiredException.class, () -> stepUp.clearDeactivatedUser("alice"));
 
     // Nothing was mutated: provisioning stays disabled with no tokens, alice stays deactivated.
@@ -127,6 +139,10 @@ class ScimAdminAdaptorTest {
     assertTrue(stepUp.setEnabled(true).isEnabled());
     ScimTokenResult issued =
         stepUp.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));
+    stepUp.updateToken(
+        issued.getTokenId(),
+        new ScimTokenUpdateRequest("Okta renamed", List.of(ScimScopes.USERS_READ), null, null));
+    stepUp.rotateToken(issued.getTokenId(), new ScimTokenRotateRequest(0, null));
     stepUp.revokeToken(issued.getTokenId());
     // Unenrolled / already-stepped-up admins (the mock's requireStepUpIfEnrolled is a no-op)
     // still reactivate normally (#9800).
@@ -139,7 +155,7 @@ class ScimAdminAdaptorTest {
     ScimAdminConfig config = adaptor.getConfig();
     assertTrue(config.isEnabled());
     assertTrue(config.getTokens() == null || config.getTokens().isEmpty());
-    Mockito.verify(mfaService, Mockito.times(4))
+    Mockito.verify(mfaService, Mockito.times(6))
         .requireStepUpIfEnrolled(Mockito.anyString(), Mockito.eq(session));
   }
 
@@ -164,6 +180,24 @@ class ScimAdminAdaptorTest {
     assertEquals(
         403,
         assertThrows(WebApplicationException.class, () -> adaptor.revokeToken("tok"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.updateToken(
+                        "tok",
+                        new ScimTokenUpdateRequest(
+                            "Okta", List.of(ScimScopes.USERS_READ), null, null)))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class,
+                () -> adaptor.rotateToken("tok", new ScimTokenRotateRequest(0, null)))
             .getResponse()
             .getStatus());
     assertEquals(
@@ -587,5 +621,365 @@ class ScimAdminAdaptorTest {
     assertTrue(fileText.contains(ScimConfigStore.sha256Hex(second.getToken())));
     assertTrue(fileText.contains("\"tokens\""));
     assertTrue(fileText.contains("expiresAt"));
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // In-place metadata edit and secret rotation (#9910)
+  // -------------------------------------------------------------------------------------------
+
+  @Test
+  void updateTokenChangesMetadataWithoutRotatingSecretAndKeepsOrChangesExpiry() {
+    AtomicReference<Instant> clock = new AtomicReference<>(T0);
+    ScimAdminAdaptor timed = clockedAdaptor(clock);
+    ScimTokenResult issued =
+        timed.createToken(
+            request("Okta", List.of(ScimScopes.USERS_READ, ScimScopes.USERS_WRITE), 30));
+    ScimConfigStore.Token before = store.load().tokens().get(0);
+
+    ScimTokenSummary renamed =
+        timed.updateToken(
+            issued.getTokenId(),
+            new ScimTokenUpdateRequest(
+                "  Okta renamed  ", List.of("GROUPS:read", "users:read"), null, null));
+
+    assertEquals(issued.getTokenId(), renamed.getId());
+    assertEquals("Okta renamed", renamed.getName());
+    assertEquals(List.of(ScimScopes.USERS_READ, ScimScopes.GROUPS_READ), renamed.getScopes());
+    assertEquals(issued.getCreatedAt(), renamed.getCreatedAt());
+    assertEquals(issued.getExpiresAt(), renamed.getExpiresAt(), "omitting expiry keeps it");
+    assertNull(renamed.getLastUsedAt());
+    ScimConfigStore.Token after = store.load().tokens().get(0);
+    assertEquals(before.hashHex(), after.hashHex(), "secret must not rotate on metadata edit");
+    assertNotNull(store.authenticate(issued.getToken(), T0.plus(Duration.ofDays(1))));
+    assertEquals("Okta renamed", timed.getConfig().getTokens().get(0).getName());
+
+    // expiresInDays resets the expiry from now; clearExpiry removes it.
+    ScimTokenSummary renewed =
+        timed.updateToken(
+            issued.getTokenId(),
+            new ScimTokenUpdateRequest(
+                "Okta renamed", List.of(ScimScopes.USERS_READ), 10, null));
+    assertEquals(T0.plus(Duration.ofDays(10)).toString(), renewed.getExpiresAt());
+    assertTrue(store.tokenMatches(issued.getToken(), T0.plus(Duration.ofDays(9))));
+    assertFalse(store.tokenMatches(issued.getToken(), T0.plus(Duration.ofDays(10))));
+
+    ScimTokenSummary cleared =
+        timed.updateToken(
+            issued.getTokenId(),
+            new ScimTokenUpdateRequest(
+                "Okta renamed", List.of(ScimScopes.USERS_READ), null, true));
+    assertNull(cleared.getExpiresAt());
+    assertNotNull(store.authenticate(issued.getToken(), T0.plus(Duration.ofDays(3650))));
+  }
+
+  @Test
+  void updateTokenRejectsInvalidInputsAndUnknownTokensWithoutMutating() {
+    ScimTokenResult okta =
+        adaptor.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));
+    adaptor.createToken(request("Entra", List.of(ScimScopes.GROUPS_READ), null));
+
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.updateToken(
+                        "missing",
+                        new ScimTokenUpdateRequest(
+                            "X", List.of(ScimScopes.USERS_READ), null, null)))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.updateToken(
+                        " ",
+                        new ScimTokenUpdateRequest(
+                            "X", List.of(ScimScopes.USERS_READ), null, null)))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class, () -> adaptor.updateToken(okta.getTokenId(), null))
+            .getResponse()
+            .getStatus());
+
+    List<ScimTokenUpdateRequest> invalid =
+        List.of(
+            new ScimTokenUpdateRequest("Entra", List.of(ScimScopes.USERS_READ), null, null),
+            new ScimTokenUpdateRequest("  ", List.of(ScimScopes.USERS_READ), null, null),
+            new ScimTokenUpdateRequest(
+                "x".repeat(ScimAdminAdaptor.MAX_NAME_LENGTH + 1),
+                List.of(ScimScopes.USERS_READ),
+                null,
+                null),
+            new ScimTokenUpdateRequest("Okta", List.of(), null, null),
+            new ScimTokenUpdateRequest("Okta", null, null, null),
+            new ScimTokenUpdateRequest("Okta", List.of("users:admin"), null, null),
+            new ScimTokenUpdateRequest("Okta", List.of(ScimScopes.USERS_READ), 30, true),
+            new ScimTokenUpdateRequest("Okta", List.of(ScimScopes.USERS_READ), 0, null),
+            new ScimTokenUpdateRequest("Okta", List.of(ScimScopes.USERS_READ), 3651, null));
+    for (ScimTokenUpdateRequest bad : invalid) {
+      assertEquals(
+          400,
+          assertThrows(
+                  WebApplicationException.class,
+                  () -> adaptor.updateToken(okta.getTokenId(), bad))
+              .getResponse()
+              .getStatus(),
+          "expected 400 for update name=" + bad.getName() + " scopes=" + bad.getScopes());
+    }
+
+    ScimAdminConfig config = adaptor.getConfig();
+    assertEquals(2, config.getTokens().size(), "rejected updates must not persist");
+    ScimTokenSummary oktaSummary =
+        config.getTokens().stream()
+            .filter(t -> okta.getTokenId().equals(t.getId()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("Okta", oktaSummary.getName());
+    assertEquals(List.of(ScimScopes.USERS_READ), oktaSummary.getScopes());
+    assertTrue(store.tokenMatches(okta.getToken()));
+  }
+
+  @Test
+  void rotateTokenMintsNewSecretPreservingMetadataAndRevokesOldImmediately() throws Exception {
+    AtomicReference<Instant> clock = new AtomicReference<>(T0);
+    ScimAdminAdaptor timed = clockedAdaptor(clock);
+    ScimTokenResult issued =
+        timed.createToken(
+            request("Okta", List.of(ScimScopes.USERS_READ, ScimScopes.GROUPS_READ), 30));
+    String oldSecret = issued.getToken();
+    clock.set(T0.plus(Duration.ofHours(1)));
+
+    ScimTokenResult rotated = timed.rotateToken(issued.getTokenId(), null);
+
+    assertNotNull(rotated.getToken());
+    assertNotEquals(oldSecret, rotated.getToken(), "rotation must mint a new secret");
+    assertEquals(issued.getTokenId(), rotated.getTokenId(), "the token id is preserved");
+    assertEquals("Okta", rotated.getName());
+    assertEquals(List.of(ScimScopes.USERS_READ, ScimScopes.GROUPS_READ), rotated.getScopes());
+    assertEquals(T0.plus(Duration.ofHours(1)).toString(), rotated.getCreatedAt());
+    assertEquals(issued.getExpiresAt(), rotated.getExpiresAt(), "omitted expiry keeps it");
+    assertNull(
+        store.authenticate(oldSecret, T0.plus(Duration.ofHours(2))),
+        "without overlap the old secret stops authenticating immediately");
+    assertNotNull(store.authenticate(rotated.getToken(), T0.plus(Duration.ofHours(2))));
+    assertEquals(1, timed.getConfig().getTokens().size());
+    assertEquals(issued.getTokenId(), timed.getConfig().getTokens().get(0).getId());
+
+    String fileText = Files.readString(registryFile.get(), StandardCharsets.UTF_8);
+    assertFalse(fileText.contains(oldSecret));
+    assertFalse(fileText.contains(rotated.getToken()));
+    assertFalse(fileText.contains(ScimConfigStore.sha256Hex(oldSecret)));
+    assertTrue(fileText.contains(ScimConfigStore.sha256Hex(rotated.getToken())));
+
+    // expiresInDays on rotation resets the rotated token lifetime from now.
+    ScimTokenResult shortLived =
+        timed.rotateToken(issued.getTokenId(), new ScimTokenRotateRequest(0, 5));
+    assertEquals(
+        T0.plus(Duration.ofHours(1)).plus(Duration.ofDays(5)).toString(),
+        shortLived.getExpiresAt());
+    assertNull(store.authenticate(rotated.getToken(), T0.plus(Duration.ofHours(2))));
+    assertNotNull(store.authenticate(shortLived.getToken(), T0.plus(Duration.ofHours(2))));
+  }
+
+  @Test
+  void rotateTokenWithOverlapKeepsOldSecretUntilGraceAndListsPreviousEntry() {
+    AtomicReference<Instant> clock = new AtomicReference<>(T0);
+    ScimAdminAdaptor timed = clockedAdaptor(clock);
+    ScimTokenResult issued =
+        timed.createToken(request("Okta", List.of(ScimScopes.USERS_READ), 30));
+    String oldSecret = issued.getToken();
+    clock.set(T0.plus(Duration.ofMinutes(10)));
+
+    ScimTokenResult rotated =
+        timed.rotateToken(issued.getTokenId(), new ScimTokenRotateRequest(15, null));
+    Instant grace = T0.plus(Duration.ofMinutes(25));
+
+    ScimAdminConfig config = timed.getConfig();
+    assertEquals(2, config.getTokens().size());
+    ScimTokenSummary rotatedSummary =
+        config.getTokens().stream()
+            .filter(t -> issued.getTokenId().equals(t.getId()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("Okta", rotatedSummary.getName());
+    assertEquals(issued.getExpiresAt(), rotatedSummary.getExpiresAt());
+    ScimTokenSummary previous =
+        config.getTokens().stream()
+            .filter(t -> !issued.getTokenId().equals(t.getId()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("Okta" + ScimAdminAdaptor.PREVIOUS_TOKEN_SUFFIX, previous.getName());
+    assertEquals(List.of(ScimScopes.USERS_READ), previous.getScopes());
+    assertEquals(grace.toString(), previous.getExpiresAt());
+
+    assertNotNull(
+        store.authenticate(oldSecret, T0.plus(Duration.ofMinutes(24))),
+        "old secret stays valid inside the overlap grace");
+    assertNull(
+        store.authenticate(oldSecret, grace), "old secret is rejected at the grace deadline");
+    assertNotNull(store.authenticate(rotated.getToken(), grace));
+    assertNotNull(store.authenticate(rotated.getToken(), T0.plus(Duration.ofDays(19))));
+  }
+
+  @Test
+  void overlapPreviousEntryHonoursOriginalExpiryAndNameLengthBound() {
+    AtomicReference<Instant> clock = new AtomicReference<>(T0);
+    ScimAdminAdaptor timed = clockedAdaptor(clock);
+    String longName = "x".repeat(ScimAdminAdaptor.MAX_NAME_LENGTH);
+    ScimTokenResult longNamed =
+        timed.createToken(request(longName, List.of(ScimScopes.USERS_READ), null));
+    ScimTokenResult rotatedLong =
+        timed.rotateToken(longNamed.getTokenId(), new ScimTokenRotateRequest(60, null));
+    assertEquals(longNamed.getTokenId(), rotatedLong.getTokenId());
+    ScimTokenSummary previousForLong =
+        timed.getConfig().getTokens().stream()
+            .filter(t -> !longNamed.getTokenId().equals(t.getId()))
+            .findFirst()
+            .orElseThrow();
+    assertTrue(previousForLong.getName().length() <= ScimAdminAdaptor.MAX_NAME_LENGTH);
+    assertTrue(previousForLong.getName().endsWith(ScimAdminAdaptor.PREVIOUS_TOKEN_SUFFIX));
+
+    ScimTokenResult shortLived =
+        timed.createToken(request("Short", List.of(ScimScopes.GROUPS_READ), 1));
+    String shortOldSecret = shortLived.getToken();
+    // A 3-day grace exceeds the token's own 1-day expiry: the previous entry must expire at the
+    // earlier original expiry instead of extending the old secret past its lifetime.
+    ScimTokenResult rotatedShort =
+        timed.rotateToken(
+            shortLived.getTokenId(), new ScimTokenRotateRequest(3 * 24 * 60, null));
+    ScimTokenSummary shortPrevious =
+        timed.getConfig().getTokens().stream()
+            .filter(
+                t ->
+                    t.getName().startsWith("Short")
+                        && !shortLived.getTokenId().equals(t.getId()))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(T0.plus(Duration.ofDays(1)).toString(), shortPrevious.getExpiresAt());
+    assertNotNull(store.authenticate(shortOldSecret, T0.plus(Duration.ofHours(23))));
+    assertNull(store.authenticate(shortOldSecret, T0.plus(Duration.ofDays(1))));
+    assertNotNull(store.authenticate(rotatedShort.getToken(), T0.plus(Duration.ofHours(23))));
+  }
+
+  @Test
+  void repeatedOverlapRotationsAllocateUniqueEditablePreviousNames() {
+    AtomicReference<Instant> clock = new AtomicReference<>(T0);
+    ScimAdminAdaptor timed = clockedAdaptor(clock);
+    ScimTokenResult okta =
+        timed.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));
+    // A pre-existing token already owns the default previous-entry name (case-insensitive).
+    timed.createToken(request("okta (previous)", List.of(ScimScopes.GROUPS_READ), null));
+
+    ScimTokenResult first =
+        timed.rotateToken(okta.getTokenId(), new ScimTokenRotateRequest(60, null));
+    clock.set(T0.plus(Duration.ofMinutes(5)));
+    ScimTokenResult second =
+        timed.rotateToken(okta.getTokenId(), new ScimTokenRotateRequest(60, null));
+
+    List<ScimTokenSummary> previousEntries =
+        timed.getConfig().getTokens().stream()
+            .filter(t -> !okta.getTokenId().equals(t.getId()))
+            .toList();
+    assertEquals(3, previousEntries.size());
+    assertEquals(
+        3,
+        previousEntries.stream()
+            .map(t -> t.getName().toLowerCase(java.util.Locale.ROOT))
+            .distinct()
+            .count(),
+        "each previous-secret entry must have a unique name");
+    assertEquals(
+        "okta (previous)",
+        previousEntries.stream()
+            .filter(t -> t.getName().equalsIgnoreCase("okta (previous)"))
+            .findFirst()
+            .orElseThrow()
+            .getName());
+    for (ScimTokenSummary entry : previousEntries) {
+      assertTrue(
+          entry.getName().length() <= ScimAdminAdaptor.MAX_NAME_LENGTH,
+          "previous-entry name must stay within the name length bound: " + entry.getName());
+    }
+
+    // Metadata-only edits of every previous entry succeed (no duplicate-name collision).
+    for (ScimTokenSummary entry : previousEntries) {
+      ScimTokenSummary edited =
+          timed.updateToken(
+              entry.getId(),
+              new ScimTokenUpdateRequest(
+                  entry.getName(), List.of(ScimScopes.USERS_READ), null, true));
+      assertEquals(entry.getName(), edited.getName());
+      assertNull(edited.getExpiresAt());
+    }
+    assertNotNull(first.getToken());
+    assertNotNull(second.getToken());
+    assertNotNull(
+        store.authenticate(first.getToken(), T0.plus(Duration.ofMinutes(6))),
+        "first rotated secret still authenticates before its replacement is rotated again");
+  }
+
+  @Test
+  void rotateTokenRejectsInvalidGraceExpiryAndUnknownTokensWithoutMutating() {
+    ScimTokenResult issued =
+        adaptor.createToken(request("Okta", List.of(ScimScopes.USERS_READ), null));
+
+    assertEquals(
+        404,
+        assertThrows(WebApplicationException.class, () -> adaptor.rotateToken("missing", null))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> adaptor.rotateToken(" ", null))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.rotateToken(
+                        issued.getTokenId(), new ScimTokenRotateRequest(-1, null)))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.rotateToken(
+                        issued.getTokenId(),
+                        new ScimTokenRotateRequest(
+                            ScimAdminAdaptor.MAX_OVERLAP_MINUTES + 1, null)))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.rotateToken(
+                        issued.getTokenId(), new ScimTokenRotateRequest(0, 0)))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        400,
+        assertThrows(
+                WebApplicationException.class,
+                () ->
+                    adaptor.rotateToken(
+                        issued.getTokenId(), new ScimTokenRotateRequest(0, 3651)))
+            .getResponse()
+            .getStatus());
+
+    assertTrue(
+        store.tokenMatches(issued.getToken()), "rejected rotations must not revoke the secret");
+    assertEquals(1, adaptor.getConfig().getTokens().size());
   }
 }
