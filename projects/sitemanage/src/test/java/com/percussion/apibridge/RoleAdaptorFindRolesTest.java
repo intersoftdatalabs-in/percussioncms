@@ -18,6 +18,7 @@
 package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -112,6 +113,60 @@ class RoleAdaptorFindRolesTest {
     assertEquals(List.of("Editor"), names(adaptor.findRoles(null, "Editor")));
     assertEquals(List.of("Editor"), names(adaptor.findRoles(null, "editor%")));
     assertTrue(adaptor.findRoles(null, "Missing").isEmpty());
+  }
+
+  /**
+   * #9894 round-2 (codex P2): a defined role name may itself contain {@code %} (DB-loaded names
+   * are not validated on the find path). The pattern's {@code %} is a wildcard and must be handled
+   * before literal equality, or {@code %Team} wrongly fails to match {@code %SubTeam}.
+   */
+  @Test
+  void percentInRoleNameDoesNotShortCircuitWildcard() {
+    // Reported case (roleName, pattern) and its neighbours.
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("%SubTeam", "%Team"));
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("%SubTeam", "%TEAM"));
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("%SubTeam", "*Team"));
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("%SubTeam", "%%Team"));
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("%SubTeam", "%Team%"));
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("%SubTeam", "%Sub%"));
+    // '%' in the pattern still matches the empty sequence and any prefix.
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("Team", "%Team"));
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("%Team", "%Team"));
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("X%Team", "%Team"));
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("%%SubTeam", "%Team"));
+    // Suffix must still be anchored at the end; no other wildcards are introduced.
+    assertFalse(RoleAdaptor.roleNameMatchesPattern("%SubTeamX", "%Team"));
+    assertFalse(RoleAdaptor.roleNameMatchesPattern("%SubTea", "%Team"));
+    assertFalse(RoleAdaptor.roleNameMatchesPattern("%SubTeam", "A%"));
+    assertFalse(RoleAdaptor.roleNameMatchesPattern("", "%Team"));
+    // '_' still matches exactly one character, including a literal '%' in the name.
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("%SubTeam", "_SubTeam"));
+    assertTrue(RoleAdaptor.roleNameMatchesPattern("%", "_"));
+    assertFalse(RoleAdaptor.roleNameMatchesPattern("%SubTeam", "_Team"));
+  }
+
+  @Test
+  void findRolesFiltersPercentContainingDefinedRoles() throws Exception {
+    PSRoleService percentService = mock(PSRoleService.class);
+    IPSRoleMgr percentMgr = mock(IPSRoleMgr.class);
+    when(percentMgr.getDefinedRoles()).thenReturn(List.of("%SubTeam", "Team", "%Other"));
+    when(percentService.getRoleMgr()).thenReturn(percentMgr);
+    when(percentService.find(any(PSStringWrapper.class)))
+        .thenAnswer(
+            invocation -> {
+              PSStringWrapper wrapper = invocation.getArgument(0);
+              PSRole stored = new PSRole();
+              stored.setName(wrapper.getValue());
+              return stored;
+            });
+    RoleAdaptor percentAdaptor =
+        new RoleAdaptor(
+            percentService,
+            mock(IPSSecurityDesignWs.class),
+            mock(IPSWorkflowService.class),
+            () -> true);
+
+    assertEquals(List.of("%SubTeam", "Team"), names(percentAdaptor.findRoles(null, "%Team")));
   }
 
   @Test

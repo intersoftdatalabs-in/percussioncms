@@ -674,20 +674,26 @@ public class RoleAdaptor implements IRoleAdaptor {
     return likeMatches(name, like);
   }
 
-  /** Iterative SQL-LIKE match: {@code %} any sequence, {@code _} exactly one character. */
+  /**
+   * Iterative SQL-LIKE match: {@code %} any sequence, {@code _} exactly one character. The {@code
+   * %} branch must be tested before literal equality: a defined role name may itself contain
+   * {@code %} (DB-loaded names are not validated on this path), and consuming the pattern's
+   * {@code %} as a literal would lose the wildcard backtrack point, so {@code %Team} would
+   * wrongly fail to match {@code %SubTeam} (#9894 round-2).
+   */
   private static boolean likeMatches(String value, String like) {
     int v = 0;
     int p = 0;
     int starIndex = -1;
     int starMatch = 0;
     while (v < value.length()) {
-      if (p < like.length()
-          && (like.charAt(p) == '_' || like.charAt(p) == value.charAt(v))) {
-        v++;
-        p++;
-      } else if (p < like.length() && like.charAt(p) == '%') {
+      if (p < like.length() && like.charAt(p) == '%') {
         starIndex = p;
         starMatch = v;
+        p++;
+      } else if (p < like.length()
+          && (like.charAt(p) == '_' || like.charAt(p) == value.charAt(v))) {
+        v++;
         p++;
       } else if (starIndex != -1) {
         p = starIndex + 1;
