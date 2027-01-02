@@ -170,6 +170,16 @@ export const ASSEMBLY_MSG = {
   RICH_TABLE_ADD_COL: "perc.ui.assembly@Add column",
   RICH_TABLE_DELETE_COL: "perc.ui.assembly@Delete column",
   RICH_TABLE_DELETE: "perc.ui.assembly@Delete table",
+  /**
+   * Alignment, indent/outdent, and code parity (#9914): the align and code
+   * buttons reuse the cataloged editor keys ({@code perc.ui.editor@Align *},
+   * {@code Inline code}, {@code Code block}); only the generic block
+   * indent/outdent labels are new here (the editor's "... list item" labels
+   * would misdescribe the plain-block padding step). Full 21-locale
+   * segments ship in CmsUi.tmx.
+   */
+  RICH_INDENT: "perc.ui.assembly@Indent",
+  RICH_OUTDENT: "perc.ui.assembly@Outdent",
   COMPARE_TITLE: "perc.ui.assembly@Compare revisions",
   COMPARE_TAB_FIELDS: "perc.ui.assembly@Fields",
   COMPARE_TAB_SLOTS: "perc.ui.assembly@Slots",
