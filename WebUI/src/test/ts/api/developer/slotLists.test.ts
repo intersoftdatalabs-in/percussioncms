@@ -25,6 +25,7 @@ import {
   slotAssociationWriteRequested,
   slotAssociationsEqual,
   slotFinderWriteRequested,
+  slotLayoutStylesWriteRequested,
 } from "../../../../main/ts/api/developer/slotLists";
 import type {
   SlotAssociationSummary,
@@ -426,6 +427,80 @@ describe("buildSlotUpdateBody", () => {
     expect(added.finderArguments).toEqual({ max: "10", extra: "x" });
   });
 
+  it("omits unchanged slotLayout/slotStyles drafts (#9922)", () => {
+    const initial: SlotDetail = {
+      ...baseInitial,
+      slotLayout: { schemaVersion: 1, orientation: "vertical", columns: 2 },
+      slotStyles: { schemaVersion: 1, rootclass: "hero" },
+    };
+    const body = bodyFor({
+      initial,
+      slotLayoutDraft: {
+        orientation: "vertical",
+        columns: "2",
+        maxItems: "",
+        emptyState: "",
+        wrapperClassPolicy: "",
+      },
+      slotStylesDraft: { rootclass: "hero", itemclass: "" },
+    });
+    expect(body.slotLayout).toBeUndefined();
+    expect(body.slotStyles).toBeUndefined();
+    expect(slotLayoutStylesWriteRequested(body)).toBe(false);
+  });
+
+  it("sends changed slotLayout/slotStyles drafts as schemaVersion maps (#9922)", () => {
+    const initial: SlotDetail = {
+      ...baseInitial,
+      slotLayout: { schemaVersion: 1, orientation: "vertical" },
+      slotStyles: { schemaVersion: 1, rootclass: "hero", itemclass: "card" },
+    };
+    const body = bodyFor({
+      initial,
+      slotLayoutDraft: {
+        orientation: "horizontal",
+        columns: "3",
+        maxItems: "",
+        emptyState: "",
+        wrapperClassPolicy: "",
+      },
+      slotStylesDraft: { rootclass: "hero wide", itemclass: "card" },
+    });
+    expect(body.slotLayout).toEqual({
+      schemaVersion: 1,
+      orientation: "horizontal",
+      columns: "3",
+    });
+    expect(body.slotStyles).toEqual({
+      schemaVersion: 1,
+      rootclass: "hero wide",
+      itemclass: "card",
+    });
+    expect(slotLayoutStylesWriteRequested(body)).toBe(true);
+  });
+
+  it("sends schema-only maps when drafts are cleared to defaults (#9922)", () => {
+    const initial: SlotDetail = {
+      ...baseInitial,
+      slotLayout: { schemaVersion: 1, orientation: "vertical" },
+      slotStyles: { schemaVersion: 1, rootclass: "hero" },
+    };
+    const body = bodyFor({
+      initial,
+      slotLayoutDraft: {
+        orientation: "",
+        columns: "",
+        maxItems: "",
+        emptyState: "",
+        wrapperClassPolicy: "",
+      },
+      slotStylesDraft: { rootclass: "", itemclass: "" },
+    });
+    expect(body.slotLayout).toEqual({ schemaVersion: 1 });
+    expect(body.slotStyles).toEqual({ schemaVersion: 1 });
+    expect(slotLayoutStylesWriteRequested(body)).toBe(true);
+  });
+
   it("normalizes initial finderArguments envelopes before comparing", () => {
     const initial: SlotDetail = {
       ...baseInitial,
@@ -446,5 +521,11 @@ describe("write-request predicates", () => {
     expect(slotAssociationWriteRequested({})).toBe(false);
     expect(slotAssociationWriteRequested({ label: "x" })).toBe(false);
     expect(slotAssociationWriteRequested({ associations: [] })).toBe(true);
+  });
+
+  it("reports layout/styles writes per field (#9922)", () => {
+    expect(slotLayoutStylesWriteRequested({})).toBe(false);
+    expect(slotLayoutStylesWriteRequested({ slotLayout: { schemaVersion: 1 } })).toBe(true);
+    expect(slotLayoutStylesWriteRequested({ slotStyles: { schemaVersion: 1 } })).toBe(true);
   });
 });

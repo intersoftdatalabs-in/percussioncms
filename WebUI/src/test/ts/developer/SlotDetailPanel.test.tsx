@@ -681,6 +681,147 @@ describe("SlotDetailPanel", () => {
     expect(body).not.toHaveProperty("finderArguments");
     expect(body).not.toHaveProperty("associations");
   });
+  const sampleDetailWithLayoutStyles = {
+    ...sampleDetail,
+    slotLayout: { schemaVersion: 1, orientation: "vertical", columns: "3" },
+    slotStyles: { schemaVersion: 1, rootclass: "hero", itemclass: "card" },
+  };
+
+  async function renderLoadedSlotWithLayoutStyles() {
+    getSlotDetail.mockResolvedValue(sampleDetailWithLayoutStyles);
+    render(<SlotDetailPanel idOrName="rffList" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-slot-layout-orientation")).toBeTruthy();
+    });
+  }
+
+  it("loads slotLayout/slotStyles into the Layout & Styles tab, read-only until lock (#9922)", async () => {
+    await renderLoadedSlotWithLayoutStyles();
+    expect(
+      (screen.getByTestId("developer-slot-layout-orientation") as HTMLSelectElement).value,
+    ).toBe("vertical");
+    expect(
+      (screen.getByTestId("developer-slot-layout-columns") as HTMLInputElement).value,
+    ).toBe("3");
+    expect(
+      (screen.getByTestId("developer-slot-styles-rootclass") as HTMLInputElement).value,
+    ).toBe("hero");
+    expect(
+      (screen.getByTestId("developer-slot-styles-itemclass") as HTMLInputElement).value,
+    ).toBe("card");
+    expect(
+      (screen.getByTestId("developer-slot-layout-orientation") as HTMLSelectElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId("developer-slot-styles-rootclass") as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(screen.getByTestId("developer-slot-tab-layoutStyles")).toBeTruthy();
+  });
+
+  it("sends edited slotLayout/slotStyles on save after lock (#9922)", async () => {
+    await renderLoadedSlotWithLayoutStyles();
+    updateSlotDetail.mockResolvedValue({
+      ...sampleDetailWithLayoutStyles,
+      slotLayout: { schemaVersion: 1, orientation: "horizontal", columns: "3" },
+      slotStyles: { schemaVersion: 1, rootclass: "hero wide", itemclass: "card" },
+    });
+    await lockSlotPanel();
+    fireEvent.change(screen.getByTestId("developer-slot-layout-orientation"), {
+      target: { value: "horizontal" },
+    });
+    fireEvent.change(screen.getByTestId("developer-slot-styles-rootclass"), {
+      target: { value: "hero wide" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
+    await waitFor(() => {
+      expect(updateSlotDetail).toHaveBeenCalled();
+    });
+    const body = updateSlotDetail.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    expect(body.slotLayout).toEqual({
+      schemaVersion: 1,
+      orientation: "horizontal",
+      columns: "3",
+    });
+    expect(body.slotStyles).toEqual({
+      schemaVersion: 1,
+      rootclass: "hero wide",
+      itemclass: "card",
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-slot-layout-orientation") as HTMLSelectElement).disabled,
+      ).toBe(true);
+    });
+  });
+
+  it("omits slotLayout/slotStyles when the Layout & Styles tab is untouched (#9922)", async () => {
+    await renderLoadedSlotWithLayoutStyles();
+    updateSlotDetail.mockResolvedValue({
+      ...sampleDetailWithLayoutStyles,
+      label: "List edited",
+    });
+    fireEvent.change(screen.getByTestId("developer-slot-label"), {
+      target: { value: "List edited" },
+    });
+    await lockSlotPanel();
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
+    await waitFor(() => {
+      expect(updateSlotDetail).toHaveBeenCalled();
+    });
+    const body = updateSlotDetail.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    expect(body.label).toBe("List edited");
+    expect(body).not.toHaveProperty("slotLayout");
+    expect(body).not.toHaveProperty("slotStyles");
+  });
+
+  it("reset-to-defaults clears drafts and sends schema-only maps (#9922)", async () => {
+    await renderLoadedSlotWithLayoutStyles();
+    updateSlotDetail.mockResolvedValue({
+      ...sampleDetail,
+      slotLayout: { schemaVersion: 1 },
+      slotStyles: { schemaVersion: 1 },
+    });
+    await lockSlotPanel();
+    fireEvent.click(screen.getByTestId("developer-slot-layoutstyles-reset"));
+    expect(
+      (screen.getByTestId("developer-slot-layout-orientation") as HTMLSelectElement).value,
+    ).toBe("");
+    expect(
+      (screen.getByTestId("developer-slot-styles-rootclass") as HTMLInputElement).value,
+    ).toBe("");
+    fireEvent.click(screen.getByTestId("developer-slot-lock-save"));
+    await waitFor(() => {
+      expect(updateSlotDetail).toHaveBeenCalled();
+    });
+    const body = updateSlotDetail.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    expect(body.slotLayout).toEqual({ schemaVersion: 1 });
+    expect(body.slotStyles).toEqual({ schemaVersion: 1 });
+  });
+
+  it("cancel discards Layout & Styles edits (#9922)", async () => {
+    await renderLoadedSlotWithLayoutStyles();
+    await lockSlotPanel();
+    fireEvent.change(screen.getByTestId("developer-slot-layout-orientation"), {
+      target: { value: "horizontal" },
+    });
+    fireEvent.change(screen.getByTestId("developer-slot-styles-rootclass"), {
+      target: { value: "changed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-slot-lock-cancel"));
+    await waitFor(() => {
+      expect(unlockSlot).toHaveBeenCalledWith("rffList");
+    });
+    await waitFor(() => {
+      expect(
+        (screen.getByTestId("developer-slot-layout-orientation") as HTMLSelectElement).value,
+      ).toBe("vertical");
+    });
+    expect(
+      (screen.getByTestId("developer-slot-styles-rootclass") as HTMLInputElement).value,
+    ).toBe("hero");
+    expect(updateSlotDetail).not.toHaveBeenCalled();
+  });
+
   it("sends empty relationshipName to clear after lock", async () => {
     await renderLoadedSlot();
     await lockSlotPanel();

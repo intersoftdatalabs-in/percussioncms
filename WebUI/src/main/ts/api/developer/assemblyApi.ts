@@ -200,6 +200,10 @@ function normalizeSlotDetail(detail: SlotDetail): SlotDetail {
     associations: normalizeSlotAssociations(detail.associations),
     designGaps: normalizeSlotDesignGaps(detail.designGaps),
     finderArguments: normalizeSlotStringMap(detail.finderArguments),
+    // GET returns JAXB entry envelopes ({entry:{key,value:{@xsi.type,$}}});
+    // flatten to plain maps so every slot editor reads the same shape (#9922).
+    slotLayout: normalizeSlotStringMap(detail.slotLayout),
+    slotStyles: normalizeSlotStringMap(detail.slotStyles),
   };
 }
 
@@ -234,6 +238,20 @@ export function finderArgumentsForWire(
 }
 
 /**
+ * Same entry envelope for ADR-003 {@code slotLayout} / {@code slotStyles} (#9922).
+ * A flat JSON object binds only {@code schemaVersion} on the JAXB Map provider —
+ * proven live against the H2 cell (string fields dropped) — while the enveloped
+ * form persists every entry.
+ */
+export function slotMapForWire(
+  map: Record<string, unknown>,
+): { entry: { key: string; value: unknown }[] } {
+  return {
+    entry: Object.entries(map).map(([key, value]) => ({ key, value })),
+  };
+}
+
+/**
  * Wire JSON body for SlotsResource POST/PUT under {@link SLOT_DETAIL_ROOT}.
  */
 export function wrapSlotDetailForWire(
@@ -258,6 +276,12 @@ export function wrapSlotDetailForWire(
     wire.finderArguments = finderArgumentsForWire(
       normalizeSlotStringMap(body.finderArguments),
     );
+  }
+  if (body.slotLayout != null) {
+    wire.slotLayout = slotMapForWire(body.slotLayout);
+  }
+  if (body.slotStyles != null) {
+    wire.slotStyles = slotMapForWire(body.slotStyles);
   }
   return { [SLOT_DETAIL_ROOT]: wire };
 }

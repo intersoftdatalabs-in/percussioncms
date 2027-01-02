@@ -1,7 +1,7 @@
 ---
 id: admin-developer-slots
 title: Developer Slots
-description: Create, copy, rename, delete, set a label, set a description, change slot type, and edit assembly slot finder, relationship, arguments, and named content-type/template associations from Developer Slots chrome
+description: Create, copy, rename, delete, set a label, set a description, change slot type, edit assembly slot finder, relationship, arguments, named content-type/template associations, and ADR-003 slot layout and styles from Developer Slots chrome
 version: "8.2"
 order: 44
 tags: [admin, developer, slots]
@@ -33,6 +33,7 @@ shell's right context rail):
 - **General** — name, label/description (with inline **Set label** / **Set description**), slot type, finder, relationship, and design gaps.
 - **Finder arguments** — slot finder argument pairs.
 - **Allowed types & templates** — content-type and template associations.
+- **Layout & Styles** — ADR-003 `slotLayout` (orientation, columns, max items, empty state, wrapper class policy) and `slotStyles` (root class, item class).
 - **Security** — Object ACL permissions for the slot.
 
 **Set slot label** on an existing slot saves the label only. The update does
@@ -173,6 +174,25 @@ current filter"; clearing the box restores the full list.
    the lock.
 5. Click **Cancel** to discard instead of saving (lock released, drafts revert).
 
+## Product path — layout and styles
+
+1. Open an existing slot and select the **Layout & Styles** tab. Layout
+   (orientation, columns, max items, empty state, wrapper class policy) and
+   styles (root class, item class) load from the slot's ADR-003
+   `slotLayout` / `slotStyles` maps. Fields are read-only until you click
+   **Edit** to hold the design lock.
+2. Edit the fields, then click **Save**. The PUT sends `slotLayout` and/or
+   `slotStyles` (each stamped with `schemaVersion: 1`) only when that draft
+   changed. Leaving the tab unchanged sends nothing for layout or styles, so
+   existing values — including map keys this editor does not know — are
+   preserved. Save persists and releases the lock; reload shows the saved
+   values.
+3. **Reset to defaults** clears every layout and style field in the draft.
+   Saving then sends the schema-only maps, which reset layout and styles to
+   server defaults. Blank individual fields likewise fall back to defaults.
+4. Click **Cancel** to discard layout/styles edits instead of saving (lock
+   released, drafts revert to the loaded values).
+
 ## Product path — copy and rename
 
 1. Open an existing slot. **Copy slot** and **Rename slot** (on the General tab)
@@ -199,8 +219,9 @@ current filter"; clearing the box restores the full list.
 - A blank slot label does not clear the slot name. The name is what the
   catalog shows when the stored label is blank.
 - Create does not write finder, relationship, finder arguments, or associations.
-- Finder, association, and slot-type writes require a lock you already hold. The save
-  request does not acquire or steal the lock.
+- Finder, association, slot-type, and layout/styles writes require a lock you already hold. The save
+  request does not acquire or steal the lock. Unchanged layout/styles drafts are omitted on
+  save, so their existing values are preserved.
 - Copy and rename sections are unavailable while a design lock is held; save or
   cancel the pending edit first.
 
@@ -215,7 +236,7 @@ The chrome calls:
 | Create | `POST /services/slots` (`name` required; optional `label`, `description`, `slotType`) |
 | Lock | `POST /services/slots/{idOrName}/lock` |
 | Unlock | `POST /services/slots/{idOrName}/unlock` |
-| Save | `PUT /services/slots/{idOrName}` (label, description; optional `associations` / `finderName` / `relationshipName` / `finderArguments` / `slotType` when those fields changed) |
+| Save | `PUT /services/slots/{idOrName}` (label, description; optional `associations` / `finderName` / `relationshipName` / `finderArguments` / `slotType` / `slotLayout` / `slotStyles` when those fields changed; a schema-only layout/styles map resets that map to defaults) |
 | Copy | `POST /services/slots/{idOrName}/copy` (`SlotCopy` body with the new `name`) |
 | Set label | `PUT /services/slots/{idOrName}` (`label` only; a blank value does not clear the name; name, description, type, and finder are omitted and stay) |
 | Set description | `PUT /services/slots/{idOrName}` (`description` only; a blank value clears; name, label, type, and finder are omitted and stay) |

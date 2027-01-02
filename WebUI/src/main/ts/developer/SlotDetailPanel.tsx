@@ -46,6 +46,17 @@ import {
   slotFinderWriteRequested,
 } from "../api/developer/slotLists";
 import {
+  emptyLayoutDraft,
+  emptyStylesDraft,
+  layoutDraftFromMap,
+  layoutDraftsEqual,
+  stylesDraftFromMap,
+  stylesDraftsEqual,
+  type SlotLayoutDraft,
+  type SlotStylesDraft,
+} from "../design/slotLayoutStyles";
+import { DESIGN_MSG } from "../design/messages";
+import {
   designGapCode,
   designGapKey,
   formatDesignGap,
@@ -146,6 +157,21 @@ function mapFromArgRows(rows: FinderArgRow[]): Record<string, string> {
     out[k] = row.value;
   }
   return out;
+}
+
+/**
+ * ADR-003 layout/styles drafts for a loaded slot (#9922). Maps are normalized
+ * first so JAXB {@code entry} envelopes and numeric values read the same way
+ * the Design template slot editor reads them.
+ */
+function layoutStylesDraftsFromDetail(detail: SlotDetail | null | undefined): {
+  layout: SlotLayoutDraft;
+  styles: SlotStylesDraft;
+} {
+  return {
+    layout: layoutDraftFromMap(normalizeSlotStringMap(detail?.slotLayout)),
+    styles: stylesDraftFromMap(normalizeSlotStringMap(detail?.slotStyles)),
+  };
 }
 
 function revertFinderFromDetail(detail: SlotDetail | null): {
@@ -251,6 +277,12 @@ export function SlotDetailPanel({
   const [associations, setAssociations] = useState<SlotAssociationSummary[]>([]);
   const [newCtGuid, setNewCtGuid] = useState("");
   const [newTplGuid, setNewTplGuid] = useState("");
+  const [slotLayoutDraft, setSlotLayoutDraft] = useState<SlotLayoutDraft>(() =>
+    emptyLayoutDraft(),
+  );
+  const [slotStylesDraft, setSlotStylesDraft] = useState<SlotStylesDraft>(() =>
+    emptyStylesDraft(),
+  );
   const [finderName, setFinderName] = useState("");
   const [relationshipName, setRelationshipName] = useState("");
   const [argRows, setArgRows] = useState<FinderArgRow[]>([]);
@@ -323,6 +355,9 @@ export function SlotDetailPanel({
         setDescriptionNotice(null);
         setSlotType((d.slotType || "REGULAR").toUpperCase());
         setAssociations(associations);
+        const loadedLayoutStyles = layoutStylesDraftsFromDetail(d);
+        setSlotLayoutDraft(loadedLayoutStyles.layout);
+        setSlotStylesDraft(loadedLayoutStyles.styles);
         setFinderName(d.finderName || "");
         setRelationshipName(d.relationshipName || "");
         setArgRows(argsFromMap(finderArguments));
@@ -408,12 +443,19 @@ export function SlotDetailPanel({
           finderName,
           relationshipName,
           finderArguments: finderArgs,
+          slotLayoutDraft,
+          slotStylesDraft,
           initial: detail,
         })
       : null;
   const finderDirty = putPreview != null && slotFinderWriteRequested(putPreview);
   const slotTypeDirty = putPreview != null && putPreview.slotType != null;
   const assocDirty = putPreview != null && slotAssociationWriteRequested(putPreview);
+  const initialLayoutStyles = layoutStylesDraftsFromDetail(detail);
+  const layoutStylesDirty =
+    detail != null &&
+    (!layoutDraftsEqual(slotLayoutDraft, initialLayoutStyles.layout) ||
+      !stylesDraftsEqual(slotStylesDraft, initialLayoutStyles.styles));
   const loadedName = detail?.name || "";
   const nameDirty = detail != null && name.trim() !== loadedName.trim();
   const nameInvalid =
@@ -426,6 +468,7 @@ export function SlotDetailPanel({
       description !== (detail.description || "") ||
       !slotAssociationsEqual(associations, initialAssocs) ||
       finderDirty ||
+      layoutStylesDirty ||
       slotTypeDirty);
   const canSave = isNew
     ? !busy && isSlotCreateReady({ name, slotType })
@@ -601,6 +644,9 @@ export function SlotDetailPanel({
     clearDescriptionEditor();
     setSlotType((next.slotType || "REGULAR").toUpperCase());
     setAssociations(cloneAssociations(next.associations));
+    const discardedLayoutStyles = layoutStylesDraftsFromDetail(next);
+    setSlotLayoutDraft(discardedLayoutStyles.layout);
+    setSlotStylesDraft(discardedLayoutStyles.styles);
     applyFinderFromDetail(next);
     setNewCtGuid("");
     setNewTplGuid("");
@@ -944,6 +990,9 @@ export function SlotDetailPanel({
     clearDescriptionEditor();
     setSlotType((saved.slotType || slotType || "REGULAR").toUpperCase());
     setAssociations(savedAssocs);
+    const savedLayoutStyles = layoutStylesDraftsFromDetail(nextDetail);
+    setSlotLayoutDraft(savedLayoutStyles.layout);
+    setSlotStylesDraft(savedLayoutStyles.styles);
     applyFinderFromDetail(nextDetail);
     setNotice(DEV_MSG.SLOT_SAVED);
     onSaved?.(saved);
@@ -1130,6 +1179,19 @@ export function SlotDetailPanel({
   const gaps = slotDesignGaps(detail?.designGaps);
   const finderEditable = !isNew && heldLock && !busy;
   const assocEditable = finderEditable;
+  // Layout & Styles edits ride the same lock toolbar as finder/associations (#9922).
+  const layoutEditable = finderEditable;
+  const layoutResetReady =
+    layoutEditable &&
+    (!layoutDraftsEqual(slotLayoutDraft, emptyLayoutDraft()) ||
+      !stylesDraftsEqual(slotStylesDraft, emptyStylesDraft()));
+
+  function resetLayoutStylesToDefaults() {
+    if (!layoutEditable) return;
+    setSlotLayoutDraft(emptyLayoutDraft());
+    setSlotStylesDraft(emptyStylesDraft());
+    setNotice(null);
+  }
 
   const slotDeleteExtra = !isNew && !loading && detail != null && writeKey ? (
     <button
@@ -2130,6 +2192,235 @@ export function SlotDetailPanel({
                   </button>
                 </div>
               </section>
+              </div>
+            </div>
+          ),
+        },
+        {
+          id: "layoutStyles",
+          // Reuse the Design editor keys (#9922): same ADR-003 fields, already
+          // cataloged in every ship locale. New perc.ui.developer@ keys would
+          // need a 21-locale TMX back-fill (Batch 3/5 parity guards in
+          // PSDeveloperMessagesTmxParityTest), serialized to a separate seat.
+          label: DESIGN_MSG.EDITOR_SLOTS,
+          content: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <div style={{ ...detailSectionGroup, padding: "16px" }}>
+                <section data-testid="developer-slot-layoutstyles">
+                  <h3 style={{ fontSize: "1rem", marginBottom: "8px" }}>
+                    {DESIGN_MSG.EDITOR_SLOTS}
+                  </h3>
+                  <p style={{ color: catalogColors.muted, fontSize: "0.9rem", marginTop: 0 }}>
+                    {DESIGN_MSG.EDITOR_SLOTS_HINT}
+                  </p>
+                  <div style={{ marginTop: "12px" }}>
+                    <div style={{ fontSize: "0.9rem", color: catalogColors.muted }}>
+                      {DESIGN_MSG.EDITOR_SLOT_LAYOUT}
+                    </div>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
+                        gap: "10px",
+                        marginTop: "8px",
+                      }}
+                    >
+                      <div>
+                        <label
+                          htmlFor="slot-layout-orientation"
+                          style={{ display: "block", marginBottom: 4 }}
+                        >
+                          {DESIGN_MSG.EDITOR_SLOT_ORIENTATION}
+                        </label>
+                        <select
+                          id="slot-layout-orientation"
+                          data-testid="developer-slot-layout-orientation"
+                          style={inputStyle}
+                          value={slotLayoutDraft.orientation}
+                          disabled={!layoutEditable}
+                          onChange={(e) =>
+                            setSlotLayoutDraft((prev) => ({
+                              ...prev,
+                              orientation: e.target.value,
+                            }))
+                          }
+                        >
+                          <option value="">{DESIGN_MSG.EDITOR_SLOT_ORIENTATION_NONE}</option>
+                          <option value="horizontal">{DESIGN_MSG.EDITOR_SLOT_ORIENTATION_H}</option>
+                          <option value="vertical">{DESIGN_MSG.EDITOR_SLOT_ORIENTATION_V}</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="slot-layout-columns"
+                          style={{ display: "block", marginBottom: 4 }}
+                        >
+                          {DESIGN_MSG.EDITOR_SLOT_COLUMNS}
+                        </label>
+                        <input
+                          id="slot-layout-columns"
+                          data-testid="developer-slot-layout-columns"
+                          style={inputStyle}
+                          value={slotLayoutDraft.columns}
+                          disabled={!layoutEditable}
+                          autoComplete="off"
+                          onChange={(e) =>
+                            setSlotLayoutDraft((prev) => ({
+                              ...prev,
+                              columns: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="slot-layout-maxitems"
+                          style={{ display: "block", marginBottom: 4 }}
+                        >
+                          {DESIGN_MSG.EDITOR_SLOT_MAX_ITEMS}
+                        </label>
+                        <input
+                          id="slot-layout-maxitems"
+                          data-testid="developer-slot-layout-maxitems"
+                          style={inputStyle}
+                          value={slotLayoutDraft.maxItems}
+                          disabled={!layoutEditable}
+                          autoComplete="off"
+                          onChange={(e) =>
+                            setSlotLayoutDraft((prev) => ({
+                              ...prev,
+                              maxItems: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="slot-layout-emptystate"
+                          style={{ display: "block", marginBottom: 4 }}
+                        >
+                          {DESIGN_MSG.EDITOR_SLOT_EMPTY_STATE}
+                        </label>
+                        <input
+                          id="slot-layout-emptystate"
+                          data-testid="developer-slot-layout-emptystate"
+                          style={inputStyle}
+                          value={slotLayoutDraft.emptyState}
+                          disabled={!layoutEditable}
+                          autoComplete="off"
+                          onChange={(e) =>
+                            setSlotLayoutDraft((prev) => ({
+                              ...prev,
+                              emptyState: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="slot-layout-wrapper"
+                          style={{ display: "block", marginBottom: 4 }}
+                        >
+                          {DESIGN_MSG.EDITOR_SLOT_WRAPPER}
+                        </label>
+                        <input
+                          id="slot-layout-wrapper"
+                          data-testid="developer-slot-layout-wrapper"
+                          style={inputStyle}
+                          value={slotLayoutDraft.wrapperClassPolicy}
+                          disabled={!layoutEditable}
+                          autoComplete="off"
+                          onChange={(e) =>
+                            setSlotLayoutDraft((prev) => ({
+                              ...prev,
+                              wrapperClassPolicy: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ marginTop: "16px" }}>
+                    <div style={{ fontSize: "0.9rem", color: catalogColors.muted }}>
+                      {DESIGN_MSG.EDITOR_SLOT_STYLES}
+                    </div>
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
+                        gap: "10px",
+                        marginTop: "8px",
+                      }}
+                    >
+                      <div>
+                        <label
+                          htmlFor="slot-styles-rootclass"
+                          style={{ display: "block", marginBottom: 4 }}
+                        >
+                          {DESIGN_MSG.EDITOR_SLOT_ROOTCLASS}
+                        </label>
+                        <input
+                          id="slot-styles-rootclass"
+                          data-testid="developer-slot-styles-rootclass"
+                          style={{ ...inputStyle, fontFamily: "monospace" }}
+                          value={slotStylesDraft.rootclass}
+                          disabled={!layoutEditable}
+                          autoComplete="off"
+                          onChange={(e) =>
+                            setSlotStylesDraft((prev) => ({
+                              ...prev,
+                              rootclass: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="slot-styles-itemclass"
+                          style={{ display: "block", marginBottom: 4 }}
+                        >
+                          {DESIGN_MSG.EDITOR_SLOT_ITEMCLASS}
+                        </label>
+                        <input
+                          id="slot-styles-itemclass"
+                          data-testid="developer-slot-styles-itemclass"
+                          style={{ ...inputStyle, fontFamily: "monospace" }}
+                          value={slotStylesDraft.itemclass}
+                          disabled={!layoutEditable}
+                          autoComplete="off"
+                          onChange={(e) =>
+                            setSlotStylesDraft((prev) => ({
+                              ...prev,
+                              itemclass: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ marginTop: "16px" }}>
+                    <button
+                      type="button"
+                      data-testid="developer-slot-layoutstyles-reset"
+                      aria-label={DEV_MSG.PREF_ACL_RESET}
+                      disabled={!layoutResetReady}
+                      onClick={resetLayoutStylesToDefaults}
+                      style={{
+                        padding: "8px 12px",
+                        background: layoutResetReady
+                          ? catalogColors.accent
+                          : catalogColors.disabled,
+                        color: "#fff",
+                        border: "none",
+                        borderRadius: "4px",
+                        cursor: layoutResetReady ? "pointer" : "not-allowed",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {DEV_MSG.PREF_ACL_RESET}
+                    </button>
+                  </div>
+                </section>
               </div>
             </div>
           ),

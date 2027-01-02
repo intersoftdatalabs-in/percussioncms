@@ -24,8 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import jakarta.xml.bind.JAXBElement;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import javax.xml.namespace.QName;
 import org.junit.jupiter.api.Test;
 
 /** Unit tests for versioned slot_layout / slot_styles schema (ADR-003 / #2629). */
@@ -104,6 +106,53 @@ class PSSlotLayoutStylesTest {
     assertEquals(2, PSSlotLayoutStyles.schemaVersionOf(Map.of(PSSlotLayoutStyles.KEY_SCHEMA_VERSION, 2)));
     assertEquals(
         3, PSSlotLayoutStyles.schemaVersionOf(Map.of(PSSlotLayoutStyles.KEY_SCHEMA_VERSION, "3")));
+  }
+
+  @Test
+  void encodeUnwrapsJaxbElementValuesFromRestWire() {
+    // #9922: CXF/JAXB binds JSON string values of Object-typed map entries as
+    // JAXBElement("value"); encoding must store the plain string, not <value> tags.
+    Map<String, Object> layout = new LinkedHashMap<>();
+    layout.put(
+        PSSlotLayoutStyles.KEY_ORIENTATION,
+        new JAXBElement<>(new QName("value"), String.class, "vertical"));
+    layout.put(PSSlotLayoutStyles.KEY_COLUMNS, "4");
+
+    String json = PSSlotLayoutStyles.encodeLayout(layout);
+
+    assertNotNull(json);
+    assertTrue(json.contains("\"vertical\""), json);
+    assertTrue(!json.contains("<value>"), json);
+    Map<String, Object> parsed = PSSlotLayoutStyles.parseLayout(json);
+    assertEquals("vertical", parsed.get(PSSlotLayoutStyles.KEY_ORIENTATION));
+    assertEquals("4", parsed.get(PSSlotLayoutStyles.KEY_COLUMNS));
+  }
+
+  @Test
+  void parseHealsValueWrappedStoredStrings() {
+    // Rows stored before the #9922 unwrap held "<value>…</value>" strings.
+    Map<String, Object> styles =
+        PSSlotLayoutStyles.parseStyles("{\"rootclass\":\"<value>hero</value>\"}");
+    assertEquals("hero", styles.get(PSSlotLayoutStyles.KEY_ROOTCLASS));
+  }
+
+  @Test
+  void mergeUnwrapsJaxbElementValues() {
+    Map<String, Object> overrides = new LinkedHashMap<>();
+    overrides.put(
+        PSSlotLayoutStyles.KEY_ROOTCLASS,
+        new JAXBElement<>(new QName("value"), String.class, "wide"));
+    Map<String, Object> merged = PSSlotLayoutStyles.merge(Map.of(), overrides, false);
+    assertEquals("wide", merged.get(PSSlotLayoutStyles.KEY_ROOTCLASS));
+  }
+
+  @Test
+  void schemaVersionOfHandlesJaxbElementNumber() {
+    Map<String, Object> map = new LinkedHashMap<>();
+    map.put(
+        PSSlotLayoutStyles.KEY_SCHEMA_VERSION,
+        new JAXBElement<>(new QName("value"), Integer.class, 2));
+    assertEquals(2, PSSlotLayoutStyles.schemaVersionOf(map));
   }
 
   @Test
