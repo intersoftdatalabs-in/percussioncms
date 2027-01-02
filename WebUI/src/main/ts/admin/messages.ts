@@ -907,6 +907,13 @@ export const ADMIN_MSG = {
   SCIM_SCOPE_REQUIRED: "perc.ui.admin.scim@Select at least one scope.",
   SCIM_REVOKE_NAMED_PROMPT:
     "perc.ui.admin.scim@Revoke token {0}? Identity providers still using it will fail with 401.",
+  /** SCIM token metadata edit and rotation (#9910, parent #8977) */
+  SCIM_ROTATE_PROMPT:
+    "perc.ui.admin.scim@Rotate token {0}? The new secret is shown only once.",
+  SCIM_TOKEN_UPDATED: "perc.ui.admin.scim@Bearer token updated.",
+  SCIM_CLEAR_EXPIRY: "perc.ui.admin.scim@Never expires (clear expiry)",
+  SCIM_EDIT_EXPIRES_IN_DAYS:
+    "perc.ui.admin.scim@New expiry (days, blank = keep current)",
   /** SCIM deactivated-user registry visibility and reactivation (#9660, parent #8977) */
   SCIM_DEACTIVATED_TITLE: "perc.ui.admin.scim@Deactivated users",
   SCIM_DEACTIVATED_DESCRIPTION:

@@ -66,6 +66,27 @@ export interface ScimCreateTokenOptions {
   expiresInDays?: number;
 }
 
+/**
+ * Parameters for updating one named SCIM bearer token's metadata without rotating its secret
+ * (#9910). Omitting both expiry fields keeps the token's current expiry.
+ */
+export interface ScimUpdateTokenOptions {
+  name: string;
+  scopes: string[];
+  /** New lifetime in days (1..3650) from now; mutually exclusive with {@code clearExpiry}. */
+  expiresInDays?: number;
+  /** When true, clears the token expiry (never expires). */
+  clearExpiry?: boolean;
+}
+
+/** Parameters for rotating one named SCIM bearer token's secret (#9910). */
+export interface ScimRotateTokenOptions {
+  /** Minutes the old secret stays valid (0..10080); 0 or omitted revokes it immediately. */
+  overlapMinutes?: number;
+  /** Optional new lifetime in days (1..3650) from now; omitted keeps the current expiry. */
+  expiresInDays?: number;
+}
+
 /** One user name SCIM marked deactivated (active=false) awaiting reactivation (#9660). */
 export interface ScimDeactivatedUser {
   /** Normalized (lowercased) CMS user name stored in the SCIM deactivation registry. */

@@ -40,6 +40,33 @@ public interface IScimAdminAdaptor {
   ScimTokenResult createToken(ScimTokenCreateRequest request);
 
   /**
+   * Update the non-secret metadata (name, scopes, expiry) of one named token without rotating its
+   * secret (#9910). The token plaintext keeps authenticating unchanged. Writes a structured audit
+   * record. Requires the Admin role and recent MFA step-up when the acting admin has an enrolled
+   * factor.
+   *
+   * @throws jakarta.ws.rs.WebApplicationException 400 on a missing/invalid name or scopes, a
+   *     duplicate name, mutually exclusive expiry fields, or out-of-range expiry; 403 for
+   *     non-Admins; 404 when no token has this id; 428 (via {@code PSStepUpRequiredException})
+   *     when step-up MFA is required
+   */
+  ScimTokenSummary updateToken(String tokenId, ScimTokenUpdateRequest request);
+
+  /**
+   * Rotate one named token's secret (#9910): mints a new plaintext secret (returned once)
+   * preserving the token's id, name, and scopes. With {@code overlapMinutes > 0} the old secret
+   * keeps authenticating as a temporary expiring "previous" token entry until the grace deadline;
+   * with 0/omitted the old secret stops authenticating immediately. Writes a structured audit
+   * record. Requires the Admin role and recent MFA step-up when the acting admin has an enrolled
+   * factor.
+   *
+   * @throws jakarta.ws.rs.WebApplicationException 400 on a blank id or out-of-range overlap/expiry;
+   *     403 for non-Admins; 404 when no token has this id; 428 (via {@code
+   *     PSStepUpRequiredException}) when step-up MFA is required
+   */
+  ScimTokenResult rotateToken(String tokenId, ScimTokenRotateRequest request);
+
+  /**
    * Revoke (remove) one named token immediately. Tokens using the revoked bearer value fail
    * authentication with 401 from the next request onward.
    *

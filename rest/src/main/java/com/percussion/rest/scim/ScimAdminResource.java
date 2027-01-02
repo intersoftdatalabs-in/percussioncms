@@ -38,10 +38,12 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * Admin SCIM provisioning configuration (#9124, #9366, parent #8977): enable/disable plus named,
- * scoped, independently revocable bearer-token management. Session-authenticated and Admin-only
- * (unlike the bearer-authenticated {@code /scim/v2/*} provisioning resources); each token's
- * plaintext is returned exactly once on creation.
+ * Admin SCIM provisioning configuration (#9124, #9366, #9910, parent #8977): enable/disable plus
+ * named, scoped, independently revocable bearer-token management, including in-place metadata
+ * edits (name/scopes/expiry without rotating the secret) and one-click secret rotation with an
+ * optional overlap grace for the old secret. Session-authenticated and Admin-only (unlike the
+ * bearer-authenticated {@code /scim/v2/*} provisioning resources); each token's plaintext is
+ * returned exactly once on creation or rotation.
  */
 @PSSiteManageBean(value = "restScimAdminResource")
 @Path("/scim/admin")
@@ -135,6 +137,81 @@ public class ScimAdminResource {
         throw new IllegalArgumentException("body is required");
       }
       return requireAdaptor().createToken(body);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @PUT
+  @Path("/tokens/{tokenId}")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Update metadata of one named SCIM bearer token (secret unchanged)",
+      description =
+          "Updates the display name, scopes, and optional expiry of an existing named token"
+              + " without rotating its secret (#9910). Required fields: name and scopes;"
+              + " expiresInDays (1..3650) resets the expiry from now, clearExpiry=true removes"
+              + " the expiry, and omitting both keeps the current expiry.",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "Updated token summary"),
+        @ApiResponse(responseCode = "400", description = "Invalid name, scopes, or expiry"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Token not found"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured")
+      })
+  public ScimTokenSummary updateToken(
+      @PathParam("tokenId") String tokenId, ScimTokenUpdateRequest body) {
+    try {
+      if (body == null) {
+        throw new IllegalArgumentException("body is required");
+      }
+      return requireAdaptor().updateToken(tokenId, body);
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (PSStepUpRequiredException e) {
+      throw stepUpRequired(e);
+    } catch (RuntimeException e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  @POST
+  @Path("/tokens/{tokenId}/rotate")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary = "Rotate one named SCIM bearer token secret (new plaintext returned once)",
+      description =
+          "Mints a new secret for an existing named token, preserving its id, name, and scopes"
+              + " (#9910). Optional body: overlapMinutes keeps the old secret valid until the"
+              + " grace deadline (0..10080, omitted = revoke old immediately) and expiresInDays"
+              + " resets the rotated token's expiry (omitted = keep the current expiry). The new"
+              + " plaintext is returned once; only its hash is stored.",
+      responses = {
+        @ApiResponse(responseCode = "200", description = "Rotated token (shown once)"),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Invalid overlap grace or expiry"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(responseCode = "404", description = "Token not found"),
+        @ApiResponse(responseCode = "428", description = "Recent Admin step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured")
+      })
+  public ScimTokenResult rotateToken(
+      @PathParam("tokenId") String tokenId, ScimTokenRotateRequest body) {
+    try {
+      return requireAdaptor()
+          .rotateToken(tokenId, body == null ? new ScimTokenRotateRequest() : body);
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {

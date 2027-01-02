@@ -17,7 +17,10 @@
 package com.percussion.rest.scim;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -152,6 +155,150 @@ public class ScimAdminResourceTest {
   }
 
   @Test
+  public void updateTokenPassesRequestThroughAndReturnsSummary() {
+    ScimTokenUpdateRequest request =
+        new ScimTokenUpdateRequest(
+            "Okta renamed", List.of("users:read", "groups:read"), 10, null);
+    ScimTokenSummary expected =
+        new ScimTokenSummary(
+            "tok-id",
+            "Okta renamed",
+            List.of("users:read", "groups:read"),
+            "2026-01-01T00:00:00Z",
+            "2026-01-11T00:00:00Z",
+            null);
+    when(adaptor.updateToken("tok-id", request)).thenReturn(expected);
+
+    ScimTokenSummary actual = resource.updateToken("tok-id", request);
+
+    assertEquals(expected, actual);
+    verify(adaptor).updateToken("tok-id", request);
+  }
+
+  @Test
+  public void updateTokenRejectsMissingBodyWith400() {
+    WebApplicationException thrown =
+        assertThrows(WebApplicationException.class, () -> resource.updateToken("tok-id", null));
+    assertEquals(400, thrown.getResponse().getStatus());
+  }
+
+  @Test
+  public void updateTokenStepUpRequiredIs428() {
+    ScimTokenUpdateRequest request =
+        new ScimTokenUpdateRequest("Okta", List.of("users:read"), null, null);
+    when(adaptor.updateToken("tok-id", request))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+
+    WebApplicationException thrown =
+        assertThrows(
+            WebApplicationException.class, () -> resource.updateToken("tok-id", request));
+    assertEquals(428, thrown.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) thrown.getResponse().getEntity()).get("error"));
+  }
+
+  @Test
+  public void updateTokenPropagatesAdaptorErrors() {
+    ScimTokenUpdateRequest request =
+        new ScimTokenUpdateRequest("Okta", List.of("users:read"), null, null);
+    when(adaptor.updateToken("missing", request))
+        .thenThrow(new WebApplicationException("Token not found", 404));
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class, () -> resource.updateToken("missing", request))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.updateToken("denied", request))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> resource.updateToken("denied", request))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.updateToken("bad", request))
+        .thenThrow(new WebApplicationException("bad", 400));
+    assertEquals(
+        400,
+        assertThrows(WebApplicationException.class, () -> resource.updateToken("bad", request))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  public void rotateTokenPassesRequestThroughAndReturnsResult() {
+    ScimTokenRotateRequest request = new ScimTokenRotateRequest(15, null);
+    ScimTokenResult expected =
+        new ScimTokenResult(
+            "rotated",
+            "tok-id",
+            "Okta",
+            List.of("users:read"),
+            "2026-01-02T00:00:00Z",
+            null);
+    when(adaptor.rotateToken("tok-id", request)).thenReturn(expected);
+
+    ScimTokenResult actual = resource.rotateToken("tok-id", request);
+
+    assertEquals(expected, actual);
+    verify(adaptor).rotateToken("tok-id", request);
+  }
+
+  @Test
+  public void rotateTokenAllowsMissingBodyAndUsesDefaultRequest() {
+    ScimTokenResult expected =
+        new ScimTokenResult(
+            "rotated", "tok-id", "Okta", List.of("users:read"), "2026-01-02T00:00:00Z", null);
+    when(adaptor.rotateToken(eq("tok-id"), any(ScimTokenRotateRequest.class)))
+        .thenReturn(expected);
+
+    ScimTokenResult actual = resource.rotateToken("tok-id", null);
+
+    assertEquals(expected, actual);
+    org.mockito.ArgumentCaptor<ScimTokenRotateRequest> captor =
+        org.mockito.ArgumentCaptor.forClass(ScimTokenRotateRequest.class);
+    verify(adaptor).rotateToken(eq("tok-id"), captor.capture());
+    assertNotNull(captor.getValue());
+  }
+
+  @Test
+  public void rotateTokenStepUpRequiredIs428() {
+    ScimTokenRotateRequest request = new ScimTokenRotateRequest(0, null);
+    when(adaptor.rotateToken("tok-id", request))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+
+    WebApplicationException thrown =
+        assertThrows(
+            WebApplicationException.class, () -> resource.rotateToken("tok-id", request));
+    assertEquals(428, thrown.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) thrown.getResponse().getEntity()).get("error"));
+  }
+
+  @Test
+  public void rotateTokenPropagatesAdaptorErrors() {
+    ScimTokenRotateRequest request = new ScimTokenRotateRequest();
+    when(adaptor.rotateToken("missing", request))
+        .thenThrow(new WebApplicationException("Token not found", 404));
+    assertEquals(
+        404,
+        assertThrows(
+                WebApplicationException.class, () -> resource.rotateToken("missing", request))
+            .getResponse()
+            .getStatus());
+
+    when(adaptor.rotateToken("denied", request))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    assertEquals(
+        403,
+        assertThrows(
+                WebApplicationException.class, () -> resource.rotateToken("denied", request))
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
   public void missingAdaptorIs503() {
     ScimAdminResource bare = new ScimAdminResource();
 
@@ -166,6 +313,24 @@ public class ScimAdminResourceTest {
     assertEquals(
         503,
         assertThrows(WebApplicationException.class, () -> bare.clearDeactivatedUser("jdoe"))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () ->
+                    bare.updateToken(
+                        "tok-id",
+                        new ScimTokenUpdateRequest(
+                            "Okta", List.of("users:read"), null, null)))
+            .getResponse()
+            .getStatus());
+    assertEquals(
+        503,
+        assertThrows(
+                WebApplicationException.class,
+                () -> bare.rotateToken("tok-id", new ScimTokenRotateRequest()))
             .getResponse()
             .getStatus());
   }

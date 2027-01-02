@@ -47,8 +47,10 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * JSON-registry store for SCIM provisioning configuration (#9124, #9366): the enabled flag plus
- * named, scoped bearer tokens. Only SHA-256 hashes (hex) of token values are persisted under
+ * JSON-registry store for SCIM provisioning configuration (#9124, #9366, #9910): the enabled flag
+ * plus named, scoped bearer tokens, including in-place metadata edits and secret rotation via the
+ * atomic {@link #update} seam and the {@link Token#withMetadata} / {@link Token#withRotatedSecret}
+ * mutators. Only SHA-256 hashes (hex) of token values are persisted under
  * {@code rxconfig/Scim/scim-config.json} below the Rx dir (same portable-NIO/atomic-write pattern
  * as {@link SsoIdpConfigAdaptor}); plaintext tokens are never stored or logged. Corrupt or missing
  * registries read as disabled/unconfigured (fail-closed).
@@ -121,6 +123,26 @@ class ScimConfigStore {
 
     Token withLastUsedAt(String newLastUsedAt) {
       return new Token(id, name, scopes, hashHex, createdAt, expiresAt, newLastUsedAt);
+    }
+
+    /**
+     * Copy with updated non-secret metadata (#9910): display name, scopes, and expiry. The token
+     * id, secret hash, creation time, and last-used timestamp are preserved so an in-place
+     * metadata edit never rotates the secret.
+     */
+    Token withMetadata(String newName, List<String> newScopes, String newExpiresAt) {
+      return new Token(id, newName, newScopes, hashHex, createdAt, newExpiresAt, lastUsedAt);
+    }
+
+    /**
+     * Copy carrying a freshly minted secret hash (#9910): the creation timestamp moves to the
+     * rotation instant and {@code lastUsedAt} is cleared because the new secret has never
+     * authenticated a request. Callers supply the preserved or overridden expiry; the id, name,
+     * and scopes are kept for the rotated entry unless the caller builds a separate previous-secret
+     * entry.
+     */
+    Token withRotatedSecret(String newHashHex, String newCreatedAt, String newExpiresAt) {
+      return new Token(id, name, scopes, newHashHex, newCreatedAt, newExpiresAt, null);
     }
   }
 

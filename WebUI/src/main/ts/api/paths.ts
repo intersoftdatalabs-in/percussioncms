@@ -1459,9 +1459,16 @@ export const PATHS = {
   get SCIM_ADMIN_TOKENS() {
     return `${SERVICES_ROOT}/scim/admin/tokens`;
   },
-  /** Admin SCIM named bearer-token revoke: DELETE /scim/admin/tokens/{id} (#9366). */
+  /**
+   * Admin SCIM named bearer-token resource: DELETE revokes and PUT updates metadata without
+   * rotating the secret (#9366, #9910).
+   */
   scimAdminToken(tokenId: string) {
     return `${SERVICES_ROOT}/scim/admin/tokens/${encodeURIComponent(tokenId)}`;
+  },
+  /** Admin SCIM named bearer-token rotate: POST /scim/admin/tokens/{id}/rotate (#9910). */
+  scimAdminTokenRotate(tokenId: string) {
+    return `${SERVICES_ROOT}/scim/admin/tokens/${encodeURIComponent(tokenId)}/rotate`;
   },
   /** Admin SCIM deactivated-user registry list (#9660, parent #8977). */
   get SCIM_ADMIN_DEACTIVATED_USERS() {

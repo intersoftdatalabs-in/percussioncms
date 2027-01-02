@@ -22,9 +22,11 @@ import {
   fetchScimAdminConfig,
   fetchScimDeactivatedUsers,
   revokeScimToken,
+  rotateScimToken,
   ScimForbiddenError,
   scimDiscoveryUrls,
   setScimEnabled,
+  updateScimToken,
 } from "../../../../main/ts/api/scim/scimApi";
 
 vi.mock("../../../../main/ts/api/client", () => ({
@@ -173,6 +175,141 @@ describe("scimApi (#9124, #9366)", () => {
     expect(client.del).toHaveBeenCalledWith(
       expect.stringContaining("/scim/admin/tokens/tok%2F1"),
     );
+  });
+
+  it("updates token metadata via PUT /scim/admin/tokens/{encoded id} without rotating (#9910)", async () => {
+    vi.mocked(client.put).mockResolvedValue({
+      ScimTokenSummary: {
+        id: "tok/1",
+        name: "Okta renamed",
+        scopes: ["users:read", "groups:read"],
+        createdAt: "2026-01-01T00:00:00Z",
+        expiresAt: "2026-02-01T00:00:00Z",
+      },
+    });
+
+    const updated = await updateScimToken("tok/1", {
+      name: "Okta renamed",
+      scopes: ["users:read", "groups:read"],
+      expiresInDays: 30,
+    });
+
+    expect(updated).toEqual({
+      id: "tok/1",
+      name: "Okta renamed",
+      scopes: ["users:read", "groups:read"],
+      createdAt: "2026-01-01T00:00:00Z",
+      expiresAt: "2026-02-01T00:00:00Z",
+      lastUsedAt: undefined,
+    });
+    const [url, body] = vi.mocked(client.put).mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(url).toContain("/scim/admin/tokens/tok%2F1");
+    expect(body).toEqual({
+      name: "Okta renamed",
+      scopes: ["users:read", "groups:read"],
+      expiresInDays: 30,
+    });
+  });
+
+  it("sends clearExpiry and omits expiresInDays when clearing token expiry (#9910)", async () => {
+    vi.mocked(client.put).mockResolvedValue({
+      id: "tok1",
+      name: "Okta",
+      scopes: ["users:read"],
+      createdAt: "2026-01-01T00:00:00Z",
+    });
+
+    const updated = await updateScimToken("tok1", {
+      name: "Okta",
+      scopes: ["users:read"],
+      clearExpiry: true,
+    });
+
+    expect(updated.expiresAt).toBeUndefined();
+    const [, body] = vi.mocked(client.put).mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(body).toEqual({ name: "Okta", scopes: ["users:read"], clearExpiry: true });
+    expect(body).not.toHaveProperty("expiresInDays");
+  });
+
+  it("omits expiry fields when keeping current expiry and falls back on a stripped summary (#9910)", async () => {
+    vi.mocked(client.put).mockResolvedValue({});
+
+    const updated = await updateScimToken("tok1", {
+      name: "Okta renamed",
+      scopes: ["users:read"],
+    });
+
+    expect(updated).toEqual({ id: "tok1", name: "Okta renamed", scopes: ["users:read"] });
+    const [, body] = vi.mocked(client.put).mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(body).toEqual({ name: "Okta renamed", scopes: ["users:read"] });
+    expect(body).not.toHaveProperty("clearExpiry");
+    expect(body).not.toHaveProperty("expiresInDays");
+  });
+
+  it("rotates a named token via POST /scim/admin/tokens/{encoded id}/rotate (#9910)", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      ScimTokenResult: {
+        token: "rotated-plaintext-value",
+        tokenId: "tok/1",
+        name: "Okta connector",
+        scopes: ["users:read"],
+        createdAt: "2026-01-02T00:00:00Z",
+        expiresAt: "2026-02-01T00:00:00Z",
+      },
+    });
+
+    const rotated = await rotateScimToken("tok/1", { overlapMinutes: 15 });
+
+    expect(rotated).toEqual({
+      token: "rotated-plaintext-value",
+      tokenId: "tok/1",
+      name: "Okta connector",
+      scopes: ["users:read"],
+      createdAt: "2026-01-02T00:00:00Z",
+      expiresAt: "2026-02-01T00:00:00Z",
+    });
+    const [url, body] = vi.mocked(client.post).mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(url).toContain("/scim/admin/tokens/tok%2F1/rotate");
+    expect(body).toEqual({ overlapMinutes: 15 });
+  });
+
+  it("sends an empty rotate body by default and maps 403 to ScimForbiddenError (#9910)", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      token: "rotated-plaintext-value",
+      tokenId: "tok1",
+      name: "Okta",
+      scopes: ["users:read"],
+      createdAt: "2026-01-02T00:00:00Z",
+    });
+
+    const rotated = await rotateScimToken("tok1");
+
+    expect(rotated.token).toBe("rotated-plaintext-value");
+    const [, body] = vi.mocked(client.post).mock.calls[0] as unknown as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(body).toEqual({});
+
+    vi.mocked(client.post).mockRejectedValue({ status: 403 });
+    await expect(rotateScimToken("tok1")).rejects.toBeInstanceOf(ScimForbiddenError);
+
+    vi.mocked(client.put).mockRejectedValue({ status: 403 });
+    await expect(
+      updateScimToken("tok1", { name: "Okta", scopes: ["users:read"] }),
+    ).rejects.toBeInstanceOf(ScimForbiddenError);
   });
 
   it("lists SCIM-deactivated users from flat or wrapped payloads (#9660)", async () => {

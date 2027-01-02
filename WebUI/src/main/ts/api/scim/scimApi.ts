@@ -21,8 +21,10 @@ import type {
   ScimCreateTokenOptions,
   ScimDeactivatedUser,
   ScimDeactivatedUsers,
+  ScimRotateTokenOptions,
   ScimTokenResult,
   ScimTokenSummary,
+  ScimUpdateTokenOptions,
 } from "./types";
 
 export class ScimForbiddenError extends Error {
@@ -56,7 +58,12 @@ function unwrapOne(raw: unknown): Record<string, unknown> | null {
   if (!rec) {
     return null;
   }
-  for (const key of ["ScimAdminConfig", "ScimTokenResult", "ScimDeactivatedUsers"]) {
+  for (const key of [
+    "ScimAdminConfig",
+    "ScimTokenResult",
+    "ScimTokenSummary",
+    "ScimDeactivatedUsers",
+  ]) {
     const inner = asRecord(rec[key]);
     if (inner) {
       return inner;
@@ -166,6 +173,66 @@ export async function createScimToken(
       body.expiresInDays = options.expiresInDays;
     }
     const raw = await post<unknown>(PATHS.SCIM_ADMIN_TOKENS, body);
+    return mapTokenResult(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * PUT /scim/admin/tokens/{id} — update one named token's metadata (name, scopes, optional
+ * expiry) without rotating its secret (#9910). When neither expiry field is sent the token's
+ * current expiry is kept.
+ */
+export async function updateScimToken(
+  tokenId: string,
+  options: ScimUpdateTokenOptions,
+): Promise<ScimTokenSummary> {
+  try {
+    const body: Record<string, unknown> = {
+      name: options.name,
+      scopes: options.scopes,
+    };
+    if (options.clearExpiry) {
+      body.clearExpiry = true;
+    } else if (options.expiresInDays != null) {
+      body.expiresInDays = options.expiresInDays;
+    }
+    const raw = await put<unknown>(PATHS.scimAdminToken(tokenId), body);
+    const summary = mapTokenSummary(unwrapOne(raw));
+    if (summary) {
+      return summary;
+    }
+    // Tolerate a stripped response body: the request fields describe the saved metadata.
+    return {
+      id: tokenId,
+      name: options.name,
+      scopes: [...options.scopes],
+    };
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * POST /scim/admin/tokens/{id}/rotate — mint a new secret for one named token, preserving its
+ * id, name, and scopes (#9910). With {@code overlapMinutes > 0} the old secret stays valid as a
+ * temporary expiring "previous" token until the grace deadline; otherwise the old secret stops
+ * working immediately. The new plaintext is returned exactly once.
+ */
+export async function rotateScimToken(
+  tokenId: string,
+  options: ScimRotateTokenOptions = {},
+): Promise<ScimTokenResult> {
+  try {
+    const body: Record<string, unknown> = {};
+    if (options.overlapMinutes != null) {
+      body.overlapMinutes = options.overlapMinutes;
+    }
+    if (options.expiresInDays != null) {
+      body.expiresInDays = options.expiresInDays;
+    }
+    const raw = await post<unknown>(PATHS.scimAdminTokenRotate(tokenId), body);
     return mapTokenResult(raw);
   } catch (err) {
     rethrowIfForbidden(err);

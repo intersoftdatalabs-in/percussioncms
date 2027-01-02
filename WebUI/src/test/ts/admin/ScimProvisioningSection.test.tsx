@@ -32,6 +32,8 @@ vi.mock("../../../main/ts/api/scim/scimApi", async () => {
     fetchScimAdminConfig: vi.fn(),
     setScimEnabled: vi.fn(),
     createScimToken: vi.fn(),
+    updateScimToken: vi.fn(),
+    rotateScimToken: vi.fn(),
     revokeScimToken: vi.fn(),
     fetchScimDeactivatedUsers: vi.fn(),
     clearScimDeactivatedUser: vi.fn(),
@@ -125,6 +127,19 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
       createdAt: "2026-01-02T00:00:00Z",
     });
     vi.mocked(api.revokeScimToken).mockResolvedValue(undefined);
+    vi.mocked(api.updateScimToken).mockResolvedValue({
+      id: "tok1",
+      name: "Okta connector renamed",
+      scopes: ["users:read", "users:write"],
+      createdAt: "2026-01-01T00:00:00Z",
+    });
+    vi.mocked(api.rotateScimToken).mockResolvedValue({
+      token: "rotated-plaintext-token",
+      tokenId: "tok1",
+      name: "Okta connector",
+      scopes: ["users:read", "users:write"],
+      createdAt: "2026-01-03T00:00:00Z",
+    });
     vi.mocked(api.fetchScimDeactivatedUsers).mockResolvedValue({ users: [], count: 0 });
     vi.mocked(api.clearScimDeactivatedUser).mockResolvedValue(undefined);
   });
@@ -148,6 +163,9 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
     expect(screen.getByTestId("scim-token-expires-tok1").textContent).toContain("Never");
     expect(screen.getByTestId("scim-token-last-used-tok1").textContent).toContain("Never");
     expect(screen.getByTestId("scim-revoke-token-tok1")).toBeDefined();
+    // Per-row metadata edit and rotation actions (#9910) sit alongside revoke.
+    expect(screen.getByTestId("scim-edit-token-tok1")).toBeDefined();
+    expect(screen.getByTestId("scim-rotate-token-tok1")).toBeDefined();
     expect(document.body.textContent).not.toContain("fresh-plaintext-token");
   });
 
@@ -170,9 +188,9 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
     for (const header of headers) {
       expect(header.getAttribute("scope")).toBe("col");
     }
-    // The revoke-action header carries an accessible name instead of aria-hidden.
+    // The actions header carries an accessible name instead of aria-hidden.
     expect(headers[5].getAttribute("aria-hidden")).toBeNull();
-    expect(headers[5].getAttribute("aria-label")).toBe("Revoke token");
+    expect(headers[5].getAttribute("aria-label")).toBe("Actions");
   });
 
   it("shows the forbidden message for non-Admin callers", async () => {
@@ -585,5 +603,232 @@ describe("ScimProvisioningSection (#9124, #9366)", () => {
     expect((await screen.findByTestId("scim-error")).textContent).toContain("boom");
     // The list reloads after the failed clear; the entry is still present server-side.
     expect(await screen.findByTestId("scim-deactivated-row-alice")).toBeDefined();
+  });
+
+  it("edits token metadata in place without rotating the secret (#9910)", async () => {
+    render(<ScimProvisioningSection />);
+    fireEvent.click(await screen.findByTestId("scim-edit-token-tok1"));
+    const form = await screen.findByTestId("scim-edit-form");
+    expect(form.textContent).toContain("Edit: Okta connector");
+    expect(screen.getByTestId("scim-edit-current-expiry").textContent).toContain("Never");
+    expect((screen.getByTestId("scim-edit-name") as HTMLInputElement).value).toBe(
+      "Okta connector",
+    );
+    expect((screen.getByTestId("scim-edit-scope-users-read") as HTMLInputElement).checked).toBe(
+      true,
+    );
+    expect((screen.getByTestId("scim-edit-scope-users-write") as HTMLInputElement).checked).toBe(
+      true,
+    );
+    expect((screen.getByTestId("scim-edit-scope-groups-read") as HTMLInputElement).checked).toBe(
+      false,
+    );
+
+    fireEvent.change(screen.getByTestId("scim-edit-name"), {
+      target: { value: "Okta connector renamed" },
+    });
+    fireEvent.click(screen.getByTestId("scim-edit-scope-groups-read"));
+    fireEvent.click(screen.getByTestId("scim-edit-save"));
+
+    await waitFor(() =>
+      expect(api.updateScimToken).toHaveBeenCalledWith("tok1", {
+        name: "Okta connector renamed",
+        scopes: ["users:read", "users:write", "groups:read"],
+      }),
+    );
+    expect(api.rotateScimToken).not.toHaveBeenCalled();
+    expect((await screen.findByTestId("scim-notice")).textContent).toContain(
+      "Bearer token updated.",
+    );
+    await waitFor(() => expect(screen.queryByTestId("scim-edit-form")).toBeNull());
+    expect(api.fetchScimAdminConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears or sets token expiry from the edit form (#9910)", async () => {
+    vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(
+      sampleConfig({
+        tokens: [token({ expiresAt: "2026-01-31T00:00:00Z" })],
+      }),
+    );
+    render(<ScimProvisioningSection />);
+    fireEvent.click(await screen.findByTestId("scim-edit-token-tok1"));
+    expect(screen.getByTestId("scim-edit-current-expiry").textContent).toContain(
+      "2026-01-31T00:00:00Z",
+    );
+
+    fireEvent.click(screen.getByTestId("scim-edit-clear-expiry"));
+    expect(
+      (screen.getByTestId("scim-edit-expires-in-days") as HTMLInputElement).disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByTestId("scim-edit-save"));
+    await waitFor(() =>
+      expect(api.updateScimToken).toHaveBeenCalledWith("tok1", {
+        name: "Okta connector",
+        scopes: ["users:read", "users:write"],
+        clearExpiry: true,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByTestId("scim-edit-form")).toBeNull());
+
+    // Reopen and set a new lifetime in days instead.
+    vi.mocked(api.updateScimToken).mockClear();
+    fireEvent.click(await screen.findByTestId("scim-edit-token-tok1"));
+    fireEvent.change(await screen.findByTestId("scim-edit-expires-in-days"), {
+      target: { value: "30" },
+    });
+    fireEvent.click(screen.getByTestId("scim-edit-save"));
+    await waitFor(() =>
+      expect(api.updateScimToken).toHaveBeenCalledWith("tok1", {
+        name: "Okta connector",
+        scopes: ["users:read", "users:write"],
+        expiresInDays: 30,
+      }),
+    );
+  });
+
+  it("rejects invalid metadata edits without calling the API (#9910)", async () => {
+    vi.mocked(api.fetchScimAdminConfig).mockResolvedValue(
+      sampleConfig({ tokens: [token({ scopes: ["users:read"] })] }),
+    );
+    render(<ScimProvisioningSection />);
+    fireEvent.click(await screen.findByTestId("scim-edit-token-tok1"));
+
+    fireEvent.change(screen.getByTestId("scim-edit-name"), { target: { value: "   " } });
+    fireEvent.click(screen.getByTestId("scim-edit-save"));
+    expect((await screen.findByTestId("scim-error")).textContent).toContain(
+      "Token name is required.",
+    );
+    expect(api.updateScimToken).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByTestId("scim-edit-name"), { target: { value: "Okta" } });
+    fireEvent.click(screen.getByTestId("scim-edit-scope-users-read"));
+    fireEvent.click(screen.getByTestId("scim-edit-save"));
+    expect((await screen.findByTestId("scim-error")).textContent).toContain(
+      "Select at least one scope.",
+    );
+    expect(api.updateScimToken).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("scim-edit-scope-users-read"));
+    fireEvent.change(screen.getByTestId("scim-edit-expires-in-days"), {
+      target: { value: "1.5" },
+    });
+    fireEvent.click(screen.getByTestId("scim-edit-save"));
+    expect(api.updateScimToken).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId("scim-edit-expires-in-days"), {
+      target: { value: "3651" },
+    });
+    fireEvent.click(screen.getByTestId("scim-edit-save"));
+    expect(api.updateScimToken).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("scim-edit-cancel"));
+    expect(screen.queryByTestId("scim-edit-form")).toBeNull();
+  });
+
+  it("rotates a token once with the shown-once card and clears the prompt on cancel (#9910)", async () => {
+    render(<ScimProvisioningSection />);
+    fireEvent.click(await screen.findByTestId("scim-rotate-token-tok1"));
+    expect(api.rotateScimToken).not.toHaveBeenCalled();
+    expect((await screen.findByTestId("scim-rotate-prompt-tok1")).textContent).toBe(
+      "Rotate token Okta connector? The new secret is shown only once.",
+    );
+    fireEvent.click(screen.getByTestId("scim-rotate-cancel-tok1"));
+    expect(screen.queryByTestId("scim-rotate-prompt-tok1")).toBeNull();
+    expect(api.rotateScimToken).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("scim-rotate-token-tok1"));
+    fireEvent.click(await screen.findByTestId("scim-rotate-confirm-tok1"));
+    await waitFor(() => expect(api.rotateScimToken).toHaveBeenCalledWith("tok1", {}));
+    const value = await screen.findByTestId("scim-fresh-token-value");
+    expect((value as HTMLInputElement).value).toBe("rotated-plaintext-token");
+    expect((await screen.findByTestId("scim-notice")).textContent).toContain(
+      "New bearer token generated.",
+    );
+    expect(screen.queryByTestId("scim-rotate-prompt-tok1")).toBeNull();
+  });
+
+  it("sends the overlap grace when rotating a token (#9910)", async () => {
+    render(<ScimProvisioningSection />);
+    fireEvent.click(await screen.findByTestId("scim-rotate-token-tok1"));
+    fireEvent.change(await screen.findByTestId("scim-rotate-overlap-tok1"), {
+      target: { value: "15" },
+    });
+    fireEvent.click(screen.getByTestId("scim-rotate-confirm-tok1"));
+    await waitFor(() =>
+      expect(api.rotateScimToken).toHaveBeenCalledWith("tok1", { overlapMinutes: 15 }),
+    );
+  });
+
+  it("rejects invalid overlap grace drafts before rotating (#9910)", async () => {
+    render(<ScimProvisioningSection />);
+    fireEvent.click(await screen.findByTestId("scim-rotate-token-tok1"));
+    const overlap = await screen.findByTestId("scim-rotate-overlap-tok1");
+    fireEvent.change(overlap, { target: { value: "1.5" } });
+    fireEvent.click(screen.getByTestId("scim-rotate-confirm-tok1"));
+    expect(await screen.findByTestId("scim-error")).toBeDefined();
+    expect(api.rotateScimToken).not.toHaveBeenCalled();
+
+    fireEvent.change(overlap, { target: { value: `${7 * 24 * 60 + 1}` } });
+    fireEvent.click(screen.getByTestId("scim-rotate-confirm-tok1"));
+    expect(api.rotateScimToken).not.toHaveBeenCalled();
+
+    fireEvent.change(overlap, { target: { value: "0" } });
+    fireEvent.click(screen.getByTestId("scim-rotate-confirm-tok1"));
+    await waitFor(() => expect(api.rotateScimToken).toHaveBeenCalledWith("tok1", {}));
+  });
+
+  it("prompts for step-up on HTTP 428 and retries token rotation (#9910)", async () => {
+    vi.mocked(api.rotateScimToken)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue({
+        token: "rotated-plaintext-token",
+        tokenId: "tok1",
+        name: "Okta connector",
+        scopes: ["users:read", "users:write"],
+        createdAt: "2026-01-03T00:00:00Z",
+      });
+    mockStepUpVerified();
+    render(<ScimProvisioningSection />);
+
+    fireEvent.click(await screen.findByTestId("scim-rotate-token-tok1"));
+    fireEvent.change(await screen.findByTestId("scim-rotate-overlap-tok1"), {
+      target: { value: "10" },
+    });
+    fireEvent.click(screen.getByTestId("scim-rotate-confirm-tok1"));
+
+    await submitStepUpCode("scim-stepup");
+
+    await waitFor(() => expect(api.rotateScimToken).toHaveBeenCalledTimes(2));
+    expect(api.rotateScimToken).toHaveBeenLastCalledWith("tok1", { overlapMinutes: 10 });
+    const value = await screen.findByTestId("scim-fresh-token-value");
+    expect((value as HTMLInputElement).value).toBe("rotated-plaintext-token");
+    expect(screen.queryByTestId("scim-stepup-input")).toBeNull();
+  });
+
+  it("prompts for step-up on HTTP 428 and retries metadata edit with the same options (#9910)", async () => {
+    vi.mocked(api.updateScimToken)
+      .mockRejectedValueOnce(stepUpRequiredBody())
+      .mockResolvedValue({
+        id: "tok1",
+        name: "Okta renamed",
+        scopes: ["users:read", "users:write"],
+        createdAt: "2026-01-01T00:00:00Z",
+      });
+    mockStepUpVerified();
+    render(<ScimProvisioningSection />);
+
+    fireEvent.click(await screen.findByTestId("scim-edit-token-tok1"));
+    fireEvent.change(screen.getByTestId("scim-edit-name"), {
+      target: { value: "Okta renamed" },
+    });
+    fireEvent.click(screen.getByTestId("scim-edit-save"));
+
+    await submitStepUpCode("scim-stepup");
+
+    await waitFor(() => expect(api.updateScimToken).toHaveBeenCalledTimes(2));
+    expect(api.updateScimToken).toHaveBeenLastCalledWith("tok1", {
+      name: "Okta renamed",
+      scopes: ["users:read", "users:write"],
+    });
+    expect(screen.queryByTestId("scim-stepup-input")).toBeNull();
   });
 });
