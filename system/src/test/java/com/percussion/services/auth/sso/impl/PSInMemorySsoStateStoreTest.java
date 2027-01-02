@@ -477,4 +477,80 @@ class PSInMemorySsoStateStoreTest {
     assertTrue(store.isAccountSessionRevoked(SAML, "CaseUser", NOW, NOW + 3_000L));
     assertFalse(store.isAccountSessionRevoked(OIDC, "otheruser", NOW, NOW + 3_000L));
   }
+
+  @Test
+  void findSessionRegistrationsByProviderReturnsLiveMetadataOldestFirstAndExcludesOtherProviders() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    store.recordSessionRegistration("reg-a", OIDC, "corp", "sub-1", "sid-1", "alice", NOW + 2_000L, expiry);
+    store.recordSessionRegistration("reg-b", SAML, "corp", "carol@idp", "sess-9", "carol", NOW, expiry);
+    store.recordSessionRegistration("reg-other", OIDC, "other", "sub-bob", "sid-9", "bob", NOW, expiry);
+    store.recordSessionRegistration(
+        "reg-old", OIDC, "corp", "sub-expired", "sid-old", "dave", NOW, NOW + 1_000L);
+
+    var out = store.findSessionRegistrationsByProvider("corp", NOW + 2_000L);
+
+    assertEquals(2, out.size());
+    // Oldest first; the expired corp row and the other provider's row are excluded.
+    assertEquals(SAML, out.get(0).protocol());
+    assertEquals("corp", out.get(0).providerId());
+    assertEquals("carol", out.get(0).userName());
+    assertEquals(NOW, out.get(0).createdAtEpochMs());
+    assertEquals(expiry, out.get(0).expiresAtEpochMs());
+    assertEquals(OIDC, out.get(1).protocol());
+    assertEquals("alice", out.get(1).userName());
+    assertEquals(NOW + 2_000L, out.get(1).createdAtEpochMs());
+    // Only the opaque hash prefix crosses: 12 hex chars of sha256(reg id), never the full hash
+    // and never a raw subject/session key (the summary type exposes no such field).
+    assertEquals(
+        IPSSsoStateStore.sha256Hex("reg-b").substring(0, 12), out.get(0).registrationIdHashPrefix());
+    assertEquals(12, out.get(0).registrationIdHashPrefix().length());
+    assertEquals(1, store.findSessionRegistrationsByProvider("  other  ", NOW).size());
+    assertTrue(store.findSessionRegistrationsByProvider("missing", NOW).isEmpty());
+    assertTrue(store.findSessionRegistrationsByProvider("  ", NOW).isEmpty());
+    assertTrue(store.findSessionRegistrationsByProvider(null, NOW).isEmpty());
+  }
+
+  @Test
+  void removeSessionRegistrationsByProviderClearsOnlyTargetProviderAndTombstonesSubjects() {
+    IPSSsoStateStore store = new PSInMemorySsoStateStore();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    long forcedAt = NOW + 60_000L;
+    store.recordSessionRegistration("reg-a", OIDC, "corp", "sub-1", "sid-1", "alice", NOW, expiry);
+    store.recordSessionRegistration("reg-b", OIDC, "corp", "sub-bob", "sid-2", "bob", NOW, expiry);
+    // SAML row without a subject: no subject tombstone must be recorded for it.
+    store.recordSessionRegistration("reg-c", SAML, "corp", null, "sess-9", "carol", NOW, expiry);
+    store.recordSessionRegistration(
+        "reg-dead", OIDC, "corp", "sub-dead", "sid-dead", "dead", NOW, NOW + 1_000L);
+    store.recordSessionRegistration("reg-other", OIDC, "other", "sub-dave", "sid-9", "dave", NOW, expiry);
+
+    int removed = store.removeSessionRegistrationsByProvider("corp", forcedAt);
+
+    // The expired row was pruned, not counted as a live removal; the other provider survives.
+    assertEquals(3, removed);
+    assertTrue(store.findSessionRegistrationsByProvider("corp", forcedAt).isEmpty());
+    assertEquals(1, store.findSessionRegistrationsByProvider("other", forcedAt).size());
+    // Subject-only tombstones (2): an in-flight sign-in for a removed subject started before
+    // the kill switch is revoked (even with a new sid) on this node, a sign-in started after is
+    // a fresh login, and other providers are untouched. The subject-less SAML row recorded no
+    // tombstone, and no wildcard was added by the store itself.
+    assertTrue(store.isSessionRevoked(OIDC, "corp", "sub-1", "sid-new", NOW, forcedAt + 1));
+    assertTrue(store.isSessionRevoked(OIDC, "corp", "sub-bob", "sid-new", NOW, forcedAt + 1));
+    assertFalse(store.isSessionRevoked(OIDC, "corp", "sub-1", "sid-new", forcedAt + 1, forcedAt + 2));
+    assertFalse(store.isSessionRevoked(SAML, "corp", "carol@idp", "sess-new", NOW, forcedAt + 1));
+    assertFalse(store.isSessionRevoked(OIDC, "other", "sub-dave", "sid-9", NOW, forcedAt + 1));
+    assertEquals(2, store.sessionRevocationCount());
+    assertTrue(store.findSessionRegistrationsByUser("alice", forcedAt).isEmpty());
+
+    // A provider-wide wildcard tombstone (null criteria) blocks any in-flight sign-in for the
+    // target provider across subjects, and leaves other providers alone.
+    store.recordSessionRevocation(
+        OIDC, "corp", null, null, forcedAt, forcedAt + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS);
+    assertTrue(store.isSessionRevoked(OIDC, "corp", "brand-new-subject", "sid-x", NOW, forcedAt + 1));
+    assertFalse(store.isSessionRevoked(OIDC, "other", "brand-new-subject", "sid-x", NOW, forcedAt + 1));
+    assertFalse(store.isSessionRevoked(SAML, "corp", "brand-new-subject", "sid-y", NOW, forcedAt + 1));
+
+    assertEquals(0, store.removeSessionRegistrationsByProvider("corp", forcedAt + 1));
+    assertEquals(0, store.removeSessionRegistrationsByProvider("  ", forcedAt));
+  }
 }

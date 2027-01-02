@@ -28,6 +28,9 @@ import com.percussion.rest.sso.SsoIdpConfigImportRequest;
 import com.percussion.rest.sso.SsoIdpConfigImportResult;
 import com.percussion.rest.sso.SsoIdpConfigImportRow;
 import com.percussion.rest.sso.SsoIdpConfigTestResult;
+import com.percussion.rest.sso.SsoIdpActiveSessions;
+import com.percussion.rest.sso.SsoIdpSessionRevocationResult;
+import com.percussion.rest.sso.SsoIdpSessionSummary;
 import com.percussion.rest.sso.SsoJwksDiagnostics;
 import com.percussion.rest.sso.SsoLoginPolicy;
 import com.percussion.rest.sso.SsoOidcDiscoveryChange;
@@ -36,8 +39,11 @@ import com.percussion.rest.sso.SsoRoleSyncMode;
 import com.percussion.rest.sso.SsoProviderType;
 import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
 import com.percussion.services.audit.PSSystemAuditLogger;
+import com.percussion.services.auth.IPSAuthSecurityDao;
+import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.sso.IPSSsoIdpConfigStore;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.services.auth.sso.PSSsoIdpConfigSnapshot;
 import com.percussion.services.auth.sso.PSSsoLoginException;
 import com.percussion.security.PSEncryptor;
@@ -72,6 +78,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.concurrent.ScheduledExecutorService;
@@ -123,6 +130,17 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
       "Admin role required to preview SSO claim mappings";
   static final String ADMIN_REQUIRED_DISCOVERY =
       "Admin role required to refresh OIDC discovery for SSO identity providers";
+  static final String ADMIN_REQUIRED_SESSIONS =
+      "Admin role required to inspect active SSO sessions";
+  static final String ADMIN_REQUIRED_REVOKE_SESSIONS =
+      "Admin role required to revoke active SSO sessions for an identity provider";
+
+  /**
+   * Upper bound on shared-registration removal passes for one provider kill switch (#9911): a
+   * sign-in that completes while the switch is running is caught and its account included on
+   * the next pass, while a broken store cannot loop indefinitely.
+   */
+  private static final int MAX_PROVIDER_REVOKE_PASSES = 3;
   static final String INVALID_ID = "Invalid identity provider id";
   static final String ID_MISMATCH = "Body id must match the path identity provider id";
   static final String PROVIDER_NOT_FOUND = "Identity provider not found";
@@ -278,6 +296,41 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
   void setSessionSupplier(Supplier<HttpSession> sessionSupplier) {
     this.sessionSupplier =
         sessionSupplier != null ? sessionSupplier : AuthMfaAdaptor::resolveCurrentSession;
+  }
+
+  /**
+   * Shared SSO state store for provider-scoped active session inspection and the emergency kill
+   * switch (#9911). Optional injection mirroring {@code AuthReadinessAdaptor}/{@code
+   * AuthMfaAdaptor} so isolated unit contexts without the SSO state bean still load; {@link
+   * #resolveSsoStateStore()} falls back to the {@code sys_ssoStateStore} service-locator bean.
+   */
+  private IPSSsoStateStore ssoStateStore;
+
+  @Autowired(required = false)
+  public void setSsoStateStore(IPSSsoStateStore ssoStateStore) {
+    this.ssoStateStore = ssoStateStore;
+  }
+
+  /** Package-visible seam for isolated unit tests. */
+  void setSsoStateStoreForTest(IPSSsoStateStore ssoStateStore) {
+    this.ssoStateStore = ssoStateStore;
+  }
+
+  /**
+   * Authentication security DAO for the provider kill switch (#9911): cancels pending MFA/passkey
+   * login transactions and bumps {@code SESSION_VERSION} for affected accounts. Optional
+   * injection with the same lazy {@code sys_authSecurityDao} fallback as above.
+   */
+  private IPSAuthSecurityDao authSecurityDao;
+
+  @Autowired(required = false)
+  public void setAuthSecurityDao(IPSAuthSecurityDao authSecurityDao) {
+    this.authSecurityDao = authSecurityDao;
+  }
+
+  /** Package-visible seam for isolated unit tests. */
+  void setAuthSecurityDaoForTest(IPSAuthSecurityDao authSecurityDao) {
+    this.authSecurityDao = authSecurityDao;
   }
 
   private static final AtomicBoolean ROTATION_LISTENER_REGISTERED = new AtomicBoolean(false);
@@ -2177,6 +2230,227 @@ public class SsoIdpConfigAdaptor implements ISsoIdpConfigAdaptor {
     String key = normalizeId(id);
     synchronized (registryLock) {
       return promoteKeypairLocked(key, false);
+    }
+  }
+
+  /**
+   * Active SSO session inspection for one configured provider (#9911, parent #8977): live
+   * registrations for the provider from the shared SSO state store, metadata-only (protocol, CMS
+   * user name, opaque registration-hash prefix, timestamps). Admin only; read-only, no step-up
+   * requirement. Returns {@code null} when the provider is not configured so the REST resource
+   * answers 404. When no shared state store is resolvable the count is zero and the summary list
+   * is empty (mirroring the #9657 admin user-session inspector).
+   */
+  @Override
+  public SsoIdpActiveSessions getActiveSessions(String id) {
+    requireAdmin(ADMIN_REQUIRED_SESSIONS);
+    String key = normalizeId(id);
+    Map<String, StoredIdp> registry = readRegistry();
+    if (registry.get(key) == null) {
+      return null;
+    }
+    String providerKey = canonicalProviderKey(registry, key);
+    List<SsoIdpSessionSummary> sessions = new ArrayList<>();
+    IPSSsoStateStore store = resolveSsoStateStore();
+    if (store != null) {
+      for (IPSSsoStateStore.ProviderSessionSummary row :
+          store.findSessionRegistrationsByProvider(providerKey, System.currentTimeMillis())) {
+        sessions.add(
+            new SsoIdpSessionSummary(
+                row.protocol() == null ? null : row.protocol().name(),
+                row.userName(),
+                row.registrationIdHashPrefix(),
+                row.createdAtEpochMs(),
+                row.expiresAtEpochMs()));
+      }
+    }
+    return new SsoIdpActiveSessions(providerKey, sessions.size(), sessions);
+  }
+
+  /**
+   * Emergency provider-scoped kill switch (#9911, parent #8977, Admin + recent step-up MFA when
+   * enrolled). Revokes every live SSO session for one configured provider and ends the affected
+   * accounts' remaining sessions:
+   *
+   * <ol>
+   *   <li>records a provider-wide wildcard revocation tombstone so an in-flight sign-in for this
+   *       provider that started before the switch (including one with no registration row yet)
+   *       cannot complete on any node;
+   *   <li>removes only this provider's shared session registrations (and per-row subject
+   *       tombstones), in bounded passes so a sign-in completing concurrently is caught, while
+   *       other providers' registrations are untouched;
+   *   <li>for each affected account, in the #9657/#9751 order after the registration deletion has
+   *       committed (no database row lock is held while local session monitors are acquired):
+   *       cancels pending MFA/passkey login transactions across the cluster, bumps {@code
+   *       SESSION_VERSION} (ending any remaining session at its next request on every node), and
+   *       terminates this node's local SSO sessions through {@link
+   *       SsoSessionRevocationSequence#terminateLocalSsoSessions(String)};
+   *   <li>emits a structured {@code SSO-2014} audit event with counts only.
+   * </ol>
+   *
+   * <p>A pending login-transaction cancellation failure is never swallowed: the remaining
+   * enforcement steps still run so the account is not left signed in, then a retryable {@link
+   * IllegalStateException} surfaces a conflict (HTTP 409) and no success audit is emitted.
+   */
+  @Override
+  public SsoIdpSessionRevocationResult revokeAllActiveSessions(String id) {
+    requireAdmin(ADMIN_REQUIRED_REVOKE_SESSIONS);
+    requireStepUpIfEnrolled();
+    String key = normalizeId(id);
+    Map<String, StoredIdp> registry = readRegistry();
+    StoredIdp stored = registry.get(key);
+    if (stored == null) {
+      throw new WebApplicationException(PROVIDER_NOT_FOUND, Response.Status.NOT_FOUND);
+    }
+    String providerKey = canonicalProviderKey(registry, key);
+    IPSSsoStateStore store = resolveSsoStateStore();
+    if (store == null) {
+      throw new IllegalStateException("SSO session store is unavailable");
+    }
+    IPSAuthSecurityDao securityDao = resolveAuthSecurityDao();
+    if (securityDao == null) {
+      throw new IllegalStateException("Authentication security store is unavailable");
+    }
+    // Provider-wide wildcard tombstone first (#9911): blocks in-flight sign-ins for this
+    // provider that started before the kill switch on every node, even for accounts with no
+    // registration row yet; other providers are unaffected (the tombstone is keyed to this
+    // provider id and protocol only).
+    long startedAt = System.currentTimeMillis();
+    store.recordSessionRevocation(
+        sessionProtocolFor(stored.type()),
+        providerKey,
+        null,
+        null,
+        startedAt,
+        startedAt + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS);
+    // Shared registrations for the target provider only. Each store call commits on its own
+    // before local session monitors are acquired (#9657 lock-order separation): holding
+    // registration-deletion row locks across local termination would invert lock order against
+    // a concurrent OIDC/SAML callback that holds its session monitor while writing a
+    // registration row. Bounded passes close the register-after-snapshot race: a sign-in that
+    // completes while the switch runs is removed and its account included on the next pass.
+    Set<String> affectedUsers = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    int registrationsRemoved = 0;
+    for (int pass = 0; pass < MAX_PROVIDER_REVOKE_PASSES; pass++) {
+      long now = System.currentTimeMillis();
+      for (IPSSsoStateStore.ProviderSessionSummary row :
+          store.findSessionRegistrationsByProvider(providerKey, now)) {
+        String user = row.userName() == null ? null : row.userName().trim();
+        if (user != null && !user.isEmpty()) {
+          affectedUsers.add(user);
+        }
+      }
+      int cleared = store.removeSessionRegistrationsByProvider(providerKey, now);
+      registrationsRemoved += cleared;
+      if (cleared == 0) {
+        break;
+      }
+    }
+    // Per-affected-account enforcement in the #9657/#9751 order (pending-login-tx cancel,
+    // SESSION_VERSION bump, local SSO termination). A pending-cancel failure is never swallowed:
+    // the remaining steps still run so the account is not left signed in, then a retryable
+    // IllegalStateException surfaces a 409 without a success audit.
+    int localSessionsTerminated = 0;
+    int pendingLoginTxCancelled = 0;
+    RuntimeException pendingCancelFailure = null;
+    for (String user : affectedUsers) {
+      try {
+        pendingLoginTxCancelled += securityDao.cancelPendingLoginTxForUser(user);
+      } catch (RuntimeException ex) {
+        if (pendingCancelFailure == null) {
+          pendingCancelFailure = ex;
+        }
+        log.error(
+            "Pending login transaction cancellation failed for an account during the provider"
+                + " kill switch ({}): {}",
+            providerKey,
+            ex.getMessage(),
+            ex);
+      }
+      securityDao.incrementSessionVersion(user);
+      localSessionsTerminated +=
+          SsoSessionRevocationSequence.terminateLocalSsoSessions(user);
+    }
+    if (pendingCancelFailure != null) {
+      throw new IllegalStateException(
+          "Failed to cancel pending login transactions for an affected account during the"
+              + " provider kill switch; the revocation did not fully complete — retry it.",
+          pendingCancelFailure);
+    }
+    auditSso(
+        SsoAuditErrorCodes.PROVIDER_SESSIONS_REVOKED,
+        providerKey,
+        "registrationsRemoved="
+            + registrationsRemoved
+            + " affectedUsers="
+            + affectedUsers.size()
+            + " localSessionsTerminated="
+            + localSessionsTerminated
+            + " pendingLoginTxCancelled="
+            + pendingLoginTxCancelled);
+    String what =
+        registrationsRemoved == 1
+            ? "1 active SSO session"
+            : registrationsRemoved + " active SSO sessions";
+    return new SsoIdpSessionRevocationResult(
+        true,
+        providerKey,
+        registrationsRemoved,
+        affectedUsers.size(),
+        localSessionsTerminated,
+        pendingLoginTxCancelled,
+        "Signed out " + what + " for identity provider " + providerKey + ".");
+  }
+
+  private static IPSSsoStateStore.SessionProtocol sessionProtocolFor(SsoProviderType type) {
+    return type == SsoProviderType.SAML
+        ? IPSSsoStateStore.SessionProtocol.SAML
+        : IPSSsoStateStore.SessionProtocol.OIDC;
+  }
+
+  /**
+   * Canonical registry key for a normalized provider id (#9911): the provider registry is a
+   * case-insensitive map, so an admin-supplied id with different casing resolves to the stored
+   * provider id that the session registrations recorded.
+   */
+  private static String canonicalProviderKey(Map<String, StoredIdp> registry, String key) {
+    for (String candidate : registry.keySet()) {
+      if (candidate.equalsIgnoreCase(key)) {
+        return candidate;
+      }
+    }
+    return key;
+  }
+
+  private IPSSsoStateStore resolveSsoStateStore() {
+    if (ssoStateStore != null) {
+      return ssoStateStore;
+    }
+    try {
+      IPSSsoStateStore bean = PSAuthServiceLocator.getSsoStateStore();
+      if (bean != null) {
+        ssoStateStore = bean;
+      }
+      return bean;
+    } catch (RuntimeException ex) {
+      log.debug("SSO state store bean unavailable: {}", ex.getMessage());
+      return null;
+    }
+  }
+
+  private IPSAuthSecurityDao resolveAuthSecurityDao() {
+    if (authSecurityDao != null) {
+      return authSecurityDao;
+    }
+    try {
+      IPSAuthSecurityDao bean = PSAuthServiceLocator.getAuthSecurityDao();
+      if (bean != null) {
+        authSecurityDao = bean;
+      }
+      return bean;
+    } catch (RuntimeException ex) {
+      log.debug("Auth security DAO bean unavailable: {}", ex.getMessage());
+      return null;
     }
   }
 

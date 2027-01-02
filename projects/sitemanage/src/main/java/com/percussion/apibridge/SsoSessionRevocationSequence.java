@@ -114,8 +114,12 @@ final class SsoSessionRevocationSequence {
    * servlet-side bridge (the registries themselves are package-private). Best effort: the
    * {@code SESSION_VERSION} bump already guarantees these sessions end at their next request,
    * so a local termination failure is logged, never surfaced.
+   *
+   * <p>Package-visible so the provider-scoped emergency kill switch (#9911, {@code
+   * SsoIdpConfigAdaptor.revokeAllActiveSessions}) reuses the identical local-termination bridge
+   * after its shared registration deletion has committed.
    */
-  private static int terminateLocalSsoSessions(String cleanTarget) {
+  static int terminateLocalSsoSessions(String cleanTarget) {
     try {
       return PSSsoSessionTerminator.terminateSessionsForUser(cleanTarget);
     } catch (RuntimeException ex) {

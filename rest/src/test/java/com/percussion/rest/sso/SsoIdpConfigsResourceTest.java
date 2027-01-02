@@ -1059,4 +1059,133 @@ public class SsoIdpConfigsResourceTest {
     assertEquals(Boolean.TRUE, out.getDryRun(), "dryRun defaults to true when absent");
     assertEquals(Boolean.FALSE, out.getApplied());
   }
+
+  @Test
+  public void getActiveSessionsDelegatesAndMapsFailures() {
+    SsoIdpSessionSummary one =
+        new SsoIdpSessionSummary("OIDC", "alice", "abcdef012345", 100L, 200L);
+    when(adaptor.getActiveSessions("okta"))
+        .thenReturn(new SsoIdpActiveSessions("okta", 1, List.of(one)));
+
+    SsoIdpActiveSessions out = resource.getActiveSessions("okta");
+
+    assertEquals("okta", out.getId());
+    assertEquals(1, out.getCount());
+    assertEquals("alice", out.getSessions().get(0).getUserName());
+    verify(adaptor).getActiveSessions("okta");
+
+    when(adaptor.getActiveSessions("ghost")).thenReturn(null);
+    WebApplicationException missing =
+        assertThrows(WebApplicationException.class, () -> resource.getActiveSessions("ghost"));
+    assertEquals(404, missing.getResponse().getStatus());
+
+    when(adaptor.getActiveSessions("1bad"))
+        .thenThrow(new IllegalArgumentException("Invalid identity provider id"));
+    WebApplicationException invalid =
+        assertThrows(WebApplicationException.class, () -> resource.getActiveSessions("1bad"));
+    assertEquals(400, invalid.getResponse().getStatus());
+
+    when(adaptor.getActiveSessions("sso"))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+    WebApplicationException stepUp =
+        assertThrows(WebApplicationException.class, () -> resource.getActiveSessions("sso"));
+    assertEquals(428, stepUp.getResponse().getStatus());
+
+    when(adaptor.getActiveSessions("forbidden"))
+        .thenThrow(new WebApplicationException("Admin role required", 403));
+    WebApplicationException forbidden =
+        assertThrows(WebApplicationException.class, () -> resource.getActiveSessions("forbidden"));
+    assertEquals(403, forbidden.getResponse().getStatus());
+
+    WebApplicationException bare503 =
+        assertThrows(
+            WebApplicationException.class,
+            () -> new SsoIdpConfigsResource().getActiveSessions("okta"));
+    assertEquals(503, bare503.getResponse().getStatus());
+  }
+
+  @Test
+  public void revokeAllSessionsDelegatesAndMapsFailures() {
+    when(adaptor.revokeAllActiveSessions("okta"))
+        .thenReturn(
+            new SsoIdpSessionRevocationResult(
+                true,
+                "okta",
+                3,
+                2,
+                1,
+                1,
+                "Signed out 3 active SSO sessions for identity provider okta."));
+
+    SsoIdpSessionRevocationResult out = resource.revokeAllSessions("okta");
+
+    assertTrue(out.isSuccess());
+    assertEquals(3, out.getRegistrationsRemoved());
+    assertEquals(2, out.getAffectedUsers());
+    verify(adaptor).revokeAllActiveSessions("okta");
+
+    when(adaptor.revokeAllActiveSessions("stepup"))
+        .thenThrow(new PSStepUpRequiredException("Recent MFA verification is required"));
+    WebApplicationException stepUp =
+        assertThrows(WebApplicationException.class, () -> resource.revokeAllSessions("stepup"));
+    assertEquals(428, stepUp.getResponse().getStatus());
+    assertEquals("STEP_UP_REQUIRED", ((Map<?, ?>) stepUp.getResponse().getEntity()).get("error"));
+
+    when(adaptor.revokeAllActiveSessions("ghost"))
+        .thenThrow(new WebApplicationException("Identity provider not found", 404));
+    WebApplicationException missing =
+        assertThrows(WebApplicationException.class, () -> resource.revokeAllSessions("ghost"));
+    assertEquals(404, missing.getResponse().getStatus());
+
+    when(adaptor.revokeAllActiveSessions("1bad"))
+        .thenThrow(new IllegalArgumentException("Invalid identity provider id"));
+    WebApplicationException invalid =
+        assertThrows(WebApplicationException.class, () -> resource.revokeAllSessions("1bad"));
+    assertEquals(400, invalid.getResponse().getStatus());
+
+    when(adaptor.revokeAllActiveSessions("outage"))
+        .thenThrow(new IllegalStateException("SSO session store is unavailable"));
+    WebApplicationException conflict =
+        assertThrows(WebApplicationException.class, () -> resource.revokeAllSessions("outage"));
+    assertEquals(409, conflict.getResponse().getStatus());
+    assertEquals("SSO session store is unavailable", conflict.getMessage());
+
+    when(adaptor.revokeAllActiveSessions("nullresult")).thenReturn(null);
+    WebApplicationException nullResult =
+        assertThrows(WebApplicationException.class, () -> resource.revokeAllSessions("nullresult"));
+    assertEquals(500, nullResult.getResponse().getStatus());
+
+    WebApplicationException bare503 =
+        assertThrows(
+            WebApplicationException.class,
+            () -> new SsoIdpConfigsResource().revokeAllSessions("okta"));
+    assertEquals(503, bare503.getResponse().getStatus());
+  }
+
+  @Test
+  public void providerSessionWireContractCarriesOnlyMetadataSummaries() throws Exception {
+    ObjectMapper mapper = new JacksonContextResolver().getContext(SsoIdpActiveSessions.class);
+    SsoIdpSessionSummary summary =
+        new SsoIdpSessionSummary("OIDC", "alice", "abcdef012345", 1000L, 2000L);
+    String json =
+        mapper.writeValueAsString(new SsoIdpActiveSessions("okta", 1, List.of(summary)));
+    assertTrue(json.contains("SsoIdpActiveSessions"), json);
+    assertTrue(json.contains("\"userName\":\"alice\""), json);
+    assertTrue(json.contains("\"registrationIdHashPrefix\":\"abcdef012345\""), json);
+    assertFalse(json.contains("subject"), json);
+    assertFalse(json.contains("sessionKey"), json);
+    assertFalse(json.contains("clientSecret"), json);
+    assertFalse(json.contains("sid"), json);
+
+    ObjectMapper revokeMapper =
+        new JacksonContextResolver().getContext(SsoIdpSessionRevocationResult.class);
+    String revokeJson =
+        revokeMapper.writeValueAsString(
+            new SsoIdpSessionRevocationResult(
+                true, "okta", 3, 2, 1, 1, "Signed out 3 active SSO sessions."));
+    assertTrue(revokeJson.contains("SsoIdpSessionRevocationResult"), revokeJson);
+    assertTrue(revokeJson.contains("\"registrationsRemoved\":3"), revokeJson);
+    assertTrue(revokeJson.contains("\"affectedUsers\":2"), revokeJson);
+    assertFalse(revokeJson.contains("subject"), revokeJson);
+  }
 }

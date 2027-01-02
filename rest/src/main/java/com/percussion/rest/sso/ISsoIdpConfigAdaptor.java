@@ -342,4 +342,50 @@ public interface ISsoIdpConfigAdaptor {
         "SSO configuration bundle import is not available",
         jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
   }
+
+  /**
+   * Active SSO session inspection for one configured provider (#9911, parent #8977, Admin):
+   * returns the live session count plus metadata-only summaries (protocol, CMS user name,
+   * opaque registration-hash prefix, timestamps — never subjects, session ids, tokens, or full
+   * registration hashes). Read-only; no IdP network call and no step-up requirement. The default
+   * implementation exists only so existing test stubs keep compiling; the sitemanage production
+   * adaptor overrides it.
+   *
+   * @param id provider id
+   * @return active sessions payload, or {@code null} when no provider with that id is stored
+   * @throws IllegalArgumentException invalid provider id (HTTP 400)
+   * @throws jakarta.ws.rs.WebApplicationException 403 non-Admin
+   */
+  default SsoIdpActiveSessions getActiveSessions(String id) {
+    throw new jakarta.ws.rs.WebApplicationException(
+        "SSO provider session inspection is not available",
+        jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
+  }
+
+  /**
+   * Emergency provider-scoped kill switch (#9911, parent #8977, Admin): revokes every live SSO
+   * session registration for the named provider and ends the affected accounts' remaining
+   * sessions. Requires the Admin role and recent verified Admin step-up MFA when enrolled (HTTP
+   * {@code 428}). Removes only the target provider's registrations (other providers' sessions
+   * are unaffected), records a provider-wide revocation tombstone so in-flight sign-ins started
+   * before the switch cannot complete on any node, cancels pending MFA/passkey login
+   * transactions for the affected accounts, bumps {@code SESSION_VERSION} for each affected
+   * account after the registration deletion commits, terminates this node's local SSO sessions
+   * for those accounts, and emits a structured SSO audit event with counts only. A pending
+   * login-transaction cancellation failure still finishes the remaining enforcement steps and
+   * then throws a retryable {@code IllegalStateException} (HTTP 409, no success audit). The
+   * default implementation exists only so existing test stubs keep compiling; the sitemanage
+   * production adaptor overrides it.
+   *
+   * @param id provider id
+   * @return counts-only revocation outcome
+   * @throws IllegalArgumentException invalid provider id (HTTP 400)
+   * @throws jakarta.ws.rs.WebApplicationException 403 non-Admin, 404 unknown provider, 409 store
+   *     unavailable or retryable pending-login cancellation failure, 428 step-up required
+   */
+  default SsoIdpSessionRevocationResult revokeAllActiveSessions(String id) {
+    throw new jakarta.ws.rs.WebApplicationException(
+        "SSO provider session revocation is not available",
+        jakarta.ws.rs.core.Response.Status.NOT_IMPLEMENTED);
+  }
 }

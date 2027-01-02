@@ -313,6 +313,70 @@ public class PSInMemorySsoStateStore implements IPSSsoStateStore {
   }
 
   @Override
+  public synchronized List<ProviderSessionSummary> findSessionRegistrationsByProvider(
+      String providerId, long nowMs) {
+    List<ProviderSessionSummary> matches = new ArrayList<>();
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      return matches;
+    }
+    for (Map.Entry<String, SessionRegistration> entry : sessionRegistrations.entrySet()) {
+      SessionRegistration row = entry.getValue();
+      if (!provider.equals(row.providerId()) || row.expiresAtEpochMs() <= nowMs) {
+        continue;
+      }
+      matches.add(
+          new ProviderSessionSummary(
+              row.protocol(),
+              row.providerId(),
+              row.userName(),
+              IPSSsoStateStore.registrationIdHashPrefix(entry.getKey()),
+              row.createdAtEpochMs(),
+              row.expiresAtEpochMs()));
+    }
+    matches.sort(java.util.Comparator.comparingLong(ProviderSessionSummary::createdAtEpochMs));
+    return matches;
+  }
+
+  @Override
+  public synchronized int removeSessionRegistrationsByProvider(String providerId, long nowMs) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      return 0;
+    }
+    pruneSessionRegistrations(nowMs);
+    List<SessionRegistration> removed = new ArrayList<>();
+    Iterator<Map.Entry<String, SessionRegistration>> it = sessionRegistrations.entrySet().iterator();
+    while (it.hasNext()) {
+      SessionRegistration row = it.next().getValue();
+      if (provider.equals(row.providerId())) {
+        removed.add(row);
+        it.remove();
+      }
+    }
+    // Subject-only tombstone per removed row (#9911, mirroring #9657): blocks in-flight
+    // sign-ins for the same subject that started before now on every node sharing this store,
+    // without touching other providers or other subjects. The stored subject hash is reused
+    // directly — the raw subject never leaves the registration row.
+    for (SessionRegistration row : removed) {
+      if (row.subjectHash() == null) {
+        continue;
+      }
+      evictOldestSessionRevocation(row.protocol());
+      sessionRevocations.put(
+          sha256HexOf(UUID.randomUUID().toString()),
+          new SessionRevocation(
+              row.protocol(),
+              row.providerId(),
+              row.subjectHash(),
+              null,
+              nowMs,
+              nowMs + SESSION_REVOCATION_TTL_MILLIS));
+    }
+    return removed.size();
+  }
+
+  @Override
   public synchronized int recordAccountSessionRevocation(
       String userName, long recordedAtEpochMs, long expiryEpochMs) {
     String user = StringUtils.trimToNull(userName);

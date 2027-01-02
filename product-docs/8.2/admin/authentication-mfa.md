@@ -212,7 +212,7 @@ Organizations can let users skip the two-step challenge on a device they trust, 
 
 When a signed-in user already has an enrolled MFA factor, sensitive actions (changing a verified email address, disabling TOTP, registering or deleting a passkey, regenerating recovery codes, revoking trusted devices, or signing out everywhere) require a recent MFA verification within `auth.mfa.stepUpWindowMinutes`. Renaming a passkey label only does not require step-up. If step-up assurance has expired, REST returns HTTP `428` (`STEP_UP_REQUIRED`), prompting the user inline to verify with a passkey, TOTP code, or recovery code before automatically retrying the action.
 
-The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), applying an SSO configuration bundle import (`POST /services/sso/idp-configs/import` with `dryRun=false` — the read-only dry-run preview is not blocked), refreshing OIDC discovery for a stored provider (`POST /services/sso/idp-configs/{id}/discovery/refresh`), manually refreshing SAML metadata from its URL (`POST /services/sso/idp-configs/{id}/metadata/refresh`; the scheduled background refresh is server-initiated and is not gated), enabling or disabling SCIM provisioning, creating, editing, rotating, or revoking a SCIM bearer token, or clearing (reactivating) a SCIM-deactivated user (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`, `PUT /services/scim/admin/tokens/{tokenId}`, `POST /services/scim/admin/tokens/{tokenId}/rotate`, `DELETE /services/scim/admin/deactivated-users/{userName}`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline — with the passkey option when the administrator has a passkey enrolled — then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked.
+The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), applying an SSO configuration bundle import (`POST /services/sso/idp-configs/import` with `dryRun=false` — the read-only dry-run preview is not blocked), refreshing OIDC discovery for a stored provider (`POST /services/sso/idp-configs/{id}/discovery/refresh`), manually refreshing SAML metadata from its URL (`POST /services/sso/idp-configs/{id}/metadata/refresh`; the scheduled background refresh is server-initiated and is not gated), enabling or disabling SCIM provisioning, creating, editing, rotating, or revoking a SCIM bearer token, or clearing (reactivating) a SCIM-deactivated user (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`, `PUT /services/scim/admin/tokens/{tokenId}`, `POST /services/scim/admin/tokens/{tokenId}/rotate`, `DELETE /services/scim/admin/deactivated-users/{userName}`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline — with the passkey option when the administrator has a passkey enrolled — then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked. Provider-scoped SSO session revocation (`POST /services/sso/idp-configs/{id}/sessions/revoke-all`) is gated the same way.
 
 ## Profile MFA REST API (`/services/auth/mfa/*`)
 
@@ -245,7 +245,7 @@ Authentication and MFA security events record structured entries under `Authenti
 
 SSO configuration, account linking, just-in-time provisioning, and SCIM provisioning mutations also write structured audit entries, under the dedicated **`SSO`** and **`SCIM`** audit modules. Review them in **Admin → System Tools → Security Audit Log** using the **SSO events** and **SCIM events** quick-filter presets, or by filtering on the module code directly.
 
-- **SSO (`SSO-2001`–`SSO-2012`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded; admin-initiated force-unlinks record the acting administrator as `actor` and `admin=true` in the detail), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail. Administrator-forced SSO sign-outs are recorded as **sessions revoked** (`SSO-2012`, counts only — never subjects or session identifiers). Self-service **sign out everywhere** is recorded under the same `SSO-2012` code with the signed-in user as both `actor` and `target` and `selfService=true` in the detail (counts only).
+- **SSO (`SSO-2001`–`SSO-2012`):** identity provider **created / updated / deleted** (including SAML metadata import), **secret rotated** (a new client secret or signing key supplied for an existing provider — the detail records only `secretChanged=true`, never the secret), **SAML metadata refreshed / refresh failed** (`SSO-2009` / `SSO-2010`) for both manual refreshes and the scheduled background refresher — the detail records only the trigger (`manual`/`scheduled`) and a sanitized, host-only error on failure, never the metadata document or credentials — **account linked / unlinked** (provider plus a short SHA-256 digest of the external subject — the raw subject is never recorded; admin-initiated force-unlinks record the acting administrator as `actor` and `admin=true` in the detail), **JIT provisioned** (a new CMS account created at first sign-in), **role sync** (claim-driven role changes for an existing account, with added/removed role names), and **IdP-initiated SAML login** (`SSO-2011`, recorded with `mode=idp-initiated` in the detail so unsolicited sign-ins are distinguishable from SP-initiated ones). Configuration events carry the provider type, enabled flag, login policy (`SSO_ONLY` / hybrid), break-glass flag, JIT flag, SSO role sync mode (`ADDITIVE` / `AUTHORITATIVE`), the metadata refresh interval (`0` = manual only), and the `allowIdpInitiated` flag in the redacted detail. Administrator-forced SSO sign-outs are recorded as **sessions revoked** (`SSO-2012`, counts only — never subjects or session identifiers). Self-service **sign out everywhere** is recorded under the same `SSO-2012` code with the signed-in user as both `actor` and `target` and `selfService=true` in the detail (counts only). Provider-scoped emergency kill switches are recorded as **provider sessions revoked** (`SSO-2014`), with the provider id as `target` and counts only in the detail (`registrationsRemoved`, `affectedUsers`, `localSessionsTerminated`, `pendingLoginTxCancelled`) — never user names, subjects, or session identifiers.
 - **SCIM admin (`SCIM-3001`–`SCIM-3008`):** provisioning **enabled / disabled**, named bearer token **created / revoked / updated (metadata edit) / rotated** (`SCIM-3007` / `SCIM-3008`, recording the token id, name, scopes, expiry, and rotation overlap minutes), and **scope denial** (`SCIM-3006`, `ACCESS_DENIED`/failure when a valid token lacks the endpoint's scope). Token events record only the non-secret token id, name, scopes, expiry, and timestamps — never the token value or its stored hash; `SCIM-3005` (previous overlap token revoked) is retained for historical audit records.
 - **SCIM provisioning (`SCIM-3101`–`SCIM-3203`):** user **created / updated (including deactivation) / deleted**, **deactivated-user reactivation** (`SCIM-3104`, recorded with the acting administrator as `actor` when an Administrator clears a stale deactivation entry — see **Deactivated users** below), and group **created / membership-synchronized / deleted**, attributed to the `scim` integration identity. Details carry active flags, role names, member counts, and whether an external ID was present — never passwords, bearer tokens, or external ID values.
 
@@ -991,8 +991,14 @@ Admin-only on this API. The staged secondary keypairs are promoted to primary th
 `POST /{id}/encryption-keypair/promote` (SAML only) — Admin-only, recent-MFA step-up `428`
 when enrolled, `409` when no secondary pair is staged (leaving the stored configuration
 unchanged), `400` for an OIDC encryption promotion, with an `SSO-2013` audit event; the
-response is the updated configuration with secrets redacted. The same JWKS document is served
-without sign-in at
+response is the updated configuration with secrets redacted. Two provider-scoped session
+endpoints support incident response: `GET /{id}/sessions` (Admin-only, read-only) returns
+`{id, count, sessions}` with metadata-only summaries (protocol, CMS user name, opaque
+registration-hash prefix, registration/expiration instants — never IdP subjects, session keys,
+tokens, or full registration hashes), and `POST /{id}/sessions/revoke-all` (Admin + recent
+step-up MFA `428` when enrolled) is the emergency kill switch described under
+**Provider-scoped active SSO sessions and emergency kill switch** below. The same JWKS document
+is served without sign-in at
 `GET /auth/sso/{providerId}/jwks` for JWKS-URI based IdP registrations
 (`application/jwk-set+json`). Saved SAML providers also expose the SP metadata
 download in Admin (**Download SP Metadata**, `GET /auth/saml/{providerId}/metadata`).
@@ -1033,6 +1039,40 @@ Existing providers keep their secrets across a dev → staging → prod promotio
 that still carries a placeholder fails save validation (fail closed), so supply the real
 secret for a provider that does not exist in the target environment yet. Import never
 bypasses provider validation and cannot change a provider's type.
+
+### Provider-scoped active SSO sessions and emergency kill switch
+
+When an IdP is compromised or must be retired urgently, administrators can inspect and revoke
+every active SSO session belonging to one configured provider without affecting the others
+(**Admin → SSO Providers**, or the Admin REST API). This complements per-user force sign-out.
+
+- **Active session count:** each provider row on **Admin → SSO Providers** shows an
+  **Active sessions** column (`{count} active`, or an em dash when the count cannot be loaded),
+  loaded from `GET /services/sso/idp-configs/{id}/sessions`. The endpoint is Admin-only and
+  read-only (no IdP network call and no step-up requirement) and returns `{id, count, sessions}`
+  where each summary carries only the protocol, the CMS user name, a short opaque
+  registration-hash prefix, and registration/retention instants. Raw IdP subjects, session
+  keys, tokens, provider secrets, and full registration hashes are never returned.
+- **Sign Out All Users (emergency kill switch):** each row offers **Sign Out All Users** with an
+  inline confirmation step (**Confirm Sign Out All** / **Cancel**) before
+  `POST /services/sso/idp-configs/{id}/sessions/revoke-all` is called. The endpoint is Admin-only
+  and requires recent Admin step-up MFA when enrolled (HTTP `428`; the Admin UI shows the inline
+  step-up prompt and retries once verified). On success the response reports counts only
+  (`registrationsRemoved`, `affectedUsers`, `localSessionsTerminated`,
+  `pendingLoginTxCancelled`) and the UI shows a localized success banner.
+- **Enforcement:** only the target provider's shared session registrations are removed (and
+  per-row subject tombstones recorded); other providers' sessions are unaffected. A
+  provider-wide revocation tombstone blocks any in-flight sign-in for that provider that started
+  before the switch, even for accounts with no registration row yet. For each affected account
+  (an account with at least one removed registration), after the registration deletion commits:
+  pending MFA/passkey login transactions are cancelled cluster-wide, `SESSION_VERSION` is bumped
+  so any remaining session for that account ends at its next request on every node, and this
+  node's local SSO sessions for the account are terminated. A pending login-transaction
+  cancellation failure still runs the remaining steps and returns a retryable HTTP `409` without
+  reporting success or writing an audit event.
+- **Audit:** a successful kill switch emits a structured `SSO-2014` audit event with the
+  provider id as the target and counts only in the detail — never user names, subjects, session
+  keys, or tokens.
 
 ### SAML 2.0 Service Provider sign-in
 

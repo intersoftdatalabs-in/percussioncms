@@ -22,6 +22,7 @@ import {
   downloadSsoSpSigningCertificate,
   fetchSsoIdpConfigBundle,
   fetchSsoIdpConfigs,
+  fetchSsoIdpSessions,
   fetchSsoJwksDiagnostics,
   fetchSsoSpJwks,
   fetchSsoSpSigningCertificatePem,
@@ -32,6 +33,7 @@ import {
   promoteSsoIdpSigningKeypair,
   refreshSsoJwks,
   refreshSsoOidcDiscovery,
+  revokeAllSsoIdpSessions,
   saveSsoIdpConfig,
   SsoIdpForbiddenError,
   SSO_IDP_CONFIG_IMPORT_ROOT,
@@ -784,5 +786,83 @@ describe("SP keypair promotion (#9799)", () => {
     await expect(promoteSsoIdpSigningKeypair("okta")).rejects.toBeInstanceOf(
       SsoIdpForbiddenError,
     );
+  });
+});
+
+describe("provider-scoped active SSO session API (#9911)", () => {
+  it("GETs active sessions and maps count plus metadata summaries", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpActiveSessions: {
+        id: "okta",
+        count: 1,
+        sessions: [
+          {
+            protocol: "OIDC",
+            userName: "alice",
+            registrationIdHashPrefix: "abcdef012345",
+            createdAtEpochMs: 1000,
+            expiresAtEpochMs: 2000,
+          },
+        ],
+      },
+    });
+
+    const out = await fetchSsoIdpSessions("okta");
+
+    const [url] = vi.mocked(client.get).mock.calls[0] as unknown as [string];
+    expect(url).toContain("/sso/idp-configs/okta/sessions");
+    expect(out.id).toBe("okta");
+    expect(out.count).toBe(1);
+    expect(out.sessions[0].userName).toBe("alice");
+    expect(out.sessions[0].registrationIdHashPrefix).toBe("abcdef012345");
+  });
+
+  it("accepts a collapsed single summary and derives the count when absent", async () => {
+    vi.mocked(client.get).mockResolvedValue({
+      SsoIdpActiveSessions: {
+        id: "okta",
+        sessions: {
+          protocol: "SAML",
+          userName: "bob",
+          registrationIdHashPrefix: "0123456789ab",
+        },
+      },
+    });
+
+    const out = await fetchSsoIdpSessions("okta");
+
+    expect(out.count).toBe(1);
+    expect(out.sessions).toHaveLength(1);
+    expect(out.sessions[0].userName).toBe("bob");
+  });
+
+  it("POSTs revoke-all and maps counts; propagates 428 and maps 403 to forbidden", async () => {
+    vi.mocked(client.post).mockResolvedValue({
+      SsoIdpSessionRevocationResult: {
+        success: true,
+        id: "okta",
+        registrationsRemoved: 3,
+        affectedUsers: 2,
+        localSessionsTerminated: 1,
+        pendingLoginTxCancelled: 4,
+        message: "Signed out 3 active SSO sessions.",
+      },
+    });
+
+    const out = await revokeAllSsoIdpSessions("okta");
+
+    const [url] = vi.mocked(client.post).mock.calls[0] as unknown as [string];
+    expect(url).toContain("/sso/idp-configs/okta/sessions/revoke-all");
+    expect(out.registrationsRemoved).toBe(3);
+    expect(out.affectedUsers).toBe(2);
+    expect(out.pendingLoginTxCancelled).toBe(4);
+
+    vi.mocked(client.post).mockRejectedValueOnce({
+      status: 428,
+      body: { error: "STEP_UP_REQUIRED" },
+    });
+    await expect(revokeAllSsoIdpSessions("okta")).rejects.toMatchObject({ status: 428 });
+    vi.mocked(client.post).mockRejectedValueOnce({ status: 403, message: "Admin required" });
+    await expect(revokeAllSsoIdpSessions("okta")).rejects.toBeInstanceOf(SsoIdpForbiddenError);
   });
 });

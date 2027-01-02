@@ -20,11 +20,14 @@ import type {
   SsoClaimMappingOutcome,
   SsoClaimMappingPreviewRequest,
   SsoClaimMappingPreviewResult,
+  SsoIdpActiveSessions,
   SsoIdpCertificate,
   SsoIdpConfig,
   SsoIdpConfigImportResult,
   SsoIdpConfigImportRow,
   SsoIdpConfigTestResult,
+  SsoIdpSessionRevocationResult,
+  SsoIdpSessionSummary,
   SsoJwksDiagnostics,
   SsoOidcDiscoveryChange,
   SsoOidcDiscoveryRefreshResult,
@@ -94,6 +97,10 @@ function unwrapOne(raw: unknown): Record<string, unknown> | null {
     "ssoIdpConfig",
     "SsoIdpConfigTestResult",
     "SsoIdpConfigImportResult",
+    "SsoIdpActiveSessions",
+    "ssoIdpActiveSessions",
+    "SsoIdpSessionRevocationResult",
+    "ssoIdpSessionRevocationResult",
     "SsoJwksDiagnostics",
     "SsoClaimMappingPreviewResult",
     "SsoOidcDiscoveryRefreshResult",
@@ -812,4 +819,96 @@ export async function downloadSsoSpSigningCertificate(
       ? `sp-secondary-signing-certificate-${id}.pem`
       : `sp-signing-certificate-${id}.pem`,
   );
+}
+
+function mapProviderSessionSummary(raw: unknown): SsoIdpSessionSummary | null {
+  const rec = asRecord(raw) ?? asRecord(asRecord(raw)?.SsoIdpSessionSummary);
+  if (!rec) {
+    return null;
+  }
+  return {
+    protocol: asString(rec.protocol),
+    userName: asString(rec.userName),
+    registrationIdHashPrefix: asString(rec.registrationIdHashPrefix),
+    createdAtEpochMs: asNumber(rec.createdAtEpochMs),
+    expiresAtEpochMs: asNumber(rec.expiresAtEpochMs),
+  };
+}
+
+/** Normalize a possibly collapsed/wrapped session list (production writer quirks, #9241). */
+function asSessionList(value: unknown): unknown[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  const rec = asRecord(value);
+  if (!rec) {
+    return value ? [value] : [];
+  }
+  for (const key of ["ArrayList", "SsoIdpSessionSummary", "sessions", "items"]) {
+    const inner = rec[key];
+    if (Array.isArray(inner)) {
+      return inner;
+    }
+    if (inner != null && inner !== value) {
+      return asSessionList(inner);
+    }
+  }
+  return [rec];
+}
+
+function mapActiveSessions(raw: unknown): SsoIdpActiveSessions {
+  const rec = unwrapOne(raw) ?? {};
+  const sessions = asSessionList(rec.sessions)
+    .map(mapProviderSessionSummary)
+    .filter((entry): entry is SsoIdpSessionSummary => entry != null);
+  const count = asNumber(rec.count);
+  return {
+    id: asString(rec.id),
+    count: typeof count === "number" && count >= 0 ? count : sessions.length,
+    sessions,
+  };
+}
+
+function mapSessionRevocationResult(raw: unknown): SsoIdpSessionRevocationResult {
+  const rec = unwrapOne(raw) ?? {};
+  const removed = asNumber(rec.registrationsRemoved);
+  return {
+    success: asBoolean(rec.success) ?? true,
+    id: asString(rec.id),
+    registrationsRemoved: typeof removed === "number" && removed >= 0 ? removed : 0,
+    affectedUsers: asNumber(rec.affectedUsers),
+    localSessionsTerminated: asNumber(rec.localSessionsTerminated),
+    pendingLoginTxCancelled: asNumber(rec.pendingLoginTxCancelled),
+    message: asString(rec.message),
+  };
+}
+
+/**
+ * GET /sso/idp-configs/{id}/sessions — Admin active SSO session inspection for one provider
+ * (#9911): live count plus metadata-only summaries (protocol, CMS user name, opaque hash
+ * prefix, timestamps). Read-only and never contacts the IdP.
+ */
+export async function fetchSsoIdpSessions(id: string): Promise<SsoIdpActiveSessions> {
+  try {
+    const raw = await get<unknown>(PATHS.ssoIdpSessions(id));
+    return mapActiveSessions(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
+}
+
+/**
+ * POST /sso/idp-configs/{id}/sessions/revoke-all — Admin-only emergency kill switch for one
+ * provider (#9911). Revokes only that provider's active SSO sessions; HTTP 428 pauses for
+ * recent-MFA step-up (the caller retries once verified).
+ */
+export async function revokeAllSsoIdpSessions(
+  id: string,
+): Promise<SsoIdpSessionRevocationResult> {
+  try {
+    const raw = await post<unknown>(PATHS.ssoIdpSessionsRevokeAll(id), {});
+    return mapSessionRevocationResult(raw);
+  } catch (err) {
+    rethrowIfForbidden(err);
+  }
 }

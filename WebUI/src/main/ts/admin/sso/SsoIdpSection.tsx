@@ -23,11 +23,13 @@ import {
   downloadSsoSpJwks,
   downloadSsoSpSigningCertificate,
   fetchSsoIdpConfigs,
+  fetchSsoIdpSessions,
   fetchSsoJwksDiagnostics,
   importSsoIdpConfigBundle,
   isSsoIdpForbiddenError,
   parseSsoIdpConfigBundleText,
   refreshSsoJwks,
+  revokeAllSsoIdpSessions,
   refreshSsoOidcDiscovery,
   importSamlMetadata,
   previewSsoClaimMapping,
@@ -249,8 +251,15 @@ export const SsoIdpSection: React.FC = () => {
     | { kind: "refreshDiscovery"; targetId: string; seq: number }
     | { kind: "bundleImport"; bundleText: string }
     | { kind: "promote"; id: string; keypair: "signing" | "encryption" }
+    | { kind: "revokeSessions"; id: string }
     | null
   >(null);
+  // Provider-scoped active SSO session counts (#9911): undefined means the count could not be
+  // loaded (shown as an em dash) — an actionable kill-switch button is always offered.
+  const [sessionCounts, setSessionCounts] = useState<Record<string, number | undefined>>({});
+  // Provider awaiting inline confirmation before the emergency "Sign Out All Users" kill switch.
+  const [pendingRevokeSessionsId, setPendingRevokeSessionsId] = useState<string | null>(null);
+  const [revokingSessionsId, setRevokingSessionsId] = useState<string | null>(null);
   // Staged secondary SP keypair awaiting in-app promotion confirmation (#9799): the dialog
   // names the keypair role; confirming calls the promote endpoint (428 pauses for step-up).
   const [promoteTarget, setPromoteTarget] = useState<
@@ -322,12 +331,31 @@ export const SsoIdpSection: React.FC = () => {
   const [bundlePreview, setBundlePreview] =
     useState<SsoIdpConfigImportResult | null>(null);
 
+  // Load the active SSO session count for every configured provider (#9911). Per-provider
+  // failures leave that count unavailable (em dash) without failing the provider table.
+  const loadSessionCounts = useCallback(async (ids: string[]): Promise<void> => {
+    const next: Record<string, number | undefined> = {};
+    await Promise.all(
+      ids.map(async (id) => {
+        try {
+          const result = await fetchSsoIdpSessions(id);
+          next[id] = result.count;
+        } catch {
+          next[id] = undefined;
+        }
+      }),
+    );
+    setSessionCounts(next);
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     setForbidden(false);
     try {
-      setConfigs(await fetchSsoIdpConfigs());
+      const loaded = await fetchSsoIdpConfigs();
+      setConfigs(loaded);
+      await loadSessionCounts(loaded.map((config) => config.id));
     } catch (err) {
       if (isSessionRedirectError(err)) {
         return;
@@ -340,7 +368,7 @@ export const SsoIdpSection: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadSessionCounts]);
 
   useEffect(() => {
     void load();
@@ -1021,6 +1049,49 @@ export const SsoIdpSection: React.FC = () => {
     }
   };
 
+  /**
+   * Emergency provider-scoped kill switch (#9911): sign out every active SSO session belonging
+   * to one identity provider. Only the target provider's sessions are revoked; the server
+   * requires recent Admin step-up MFA when enrolled, so HTTP 428 pauses the action for inline
+   * verification and replays it once verified.
+   */
+  const onRevokeProviderSessions = async (id: string): Promise<void> => {
+    if (promoteBusy || saving || metadataBusy || bundleApplying) {
+      return;
+    }
+    setPendingRevokeSessionsId(null);
+    setRevokingSessionsId(id);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await revokeAllSsoIdpSessions(id);
+      const removed = result.registrationsRemoved ?? 0;
+      setNotice(
+        message(ADMIN_MSG.SSO_SESSIONS_REVOKED)
+          .replace("{0}", String(removed))
+          .replace("{1}", id),
+      );
+      // The server cleared every live registration for this provider; reflect it locally
+      // without forcing a page reload (other providers' counts are untouched).
+      setSessionCounts((prev) => ({ ...prev, [id]: 0 }));
+    } catch (err) {
+      if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isStepUpRequiredError(err)) {
+        setStepUpAction({ kind: "revokeSessions", id });
+        return;
+      }
+      if (isSsoIdpForbiddenError(err)) {
+        setForbidden(true);
+      } else {
+        setError(formatApiError(err, message(ADMIN_MSG.ERROR_GENERIC)));
+      }
+    } finally {
+      setRevokingSessionsId(null);
+    }
+  };
+
   const onTest = async (id: string): Promise<void> => {
     setTestingId(id);
     setError(null);
@@ -1281,6 +1352,8 @@ export const SsoIdpSection: React.FC = () => {
       await onRefreshDiscovery(action);
     } else if (action.kind === "promote") {
       await onPromoteKeypair(action);
+    } else if (action.kind === "revokeSessions") {
+      await onRevokeProviderSessions(action.id);
     } else {
       await runBundleImport(false, action.bundleText);
     }
@@ -1985,6 +2058,7 @@ export const SsoIdpSection: React.FC = () => {
             message(ADMIN_MSG.SSO_COL_TYPE),
             message(ADMIN_MSG.SSO_COL_POLICY),
             message(ADMIN_MSG.SSO_COL_ENABLED),
+            message(ADMIN_MSG.SSO_SESSIONS_COL),
             message(ADMIN_MSG.SSO_COL_SECRET),
             { label: "", ariaLabel: message(ADMIN_MSG.SSO_MAPPING_REMOVE) },
           ]}
@@ -2001,6 +2075,18 @@ export const SsoIdpSection: React.FC = () => {
                 config.enabled
                   ? message(ADMIN_MSG.SSO_ENABLED_YES)
                   : message(ADMIN_MSG.SSO_ENABLED_NO),
+                {
+                  content: (
+                    <span data-testid={`sso-idp-sessions-count-${config.id}`}>
+                      {typeof sessionCounts[config.id] === "number"
+                        ? message(ADMIN_MSG.SSO_SESSIONS_COUNT).replace(
+                            "{0}",
+                            String(sessionCounts[config.id]),
+                          )
+                        : "—"}
+                    </span>
+                  ),
+                },
                 config.type === "OIDC"
                   ? config.clientSecretConfigured
                     ? message(ADMIN_MSG.SSO_SECRET_CONFIGURED)
@@ -2059,6 +2145,40 @@ export const SsoIdpSection: React.FC = () => {
                       </a>{" "}
                     </>
                   )}
+                  {pendingRevokeSessionsId === config.id ? (
+                    <>
+                      <span data-testid={`sso-idp-sessions-prompt-${config.id}`}>
+                        {message(ADMIN_MSG.SSO_SESSIONS_CONFIRM_PROMPT)
+                          .replace("{0}", String(sessionCounts[config.id] ?? 0))
+                          .replace("{1}", config.id)}
+                      </span>{" "}
+                      <button
+                        type="button"
+                        data-testid={`sso-idp-sessions-confirm-${config.id}`}
+                        disabled={revokingSessionsId === config.id}
+                        onClick={() => void onRevokeProviderSessions(config.id)}
+                      >
+                        {message(ADMIN_MSG.SSO_SESSIONS_CONFIRM)}
+                      </button>{" "}
+                      <button
+                        type="button"
+                        data-testid={`sso-idp-sessions-cancel-${config.id}`}
+                        disabled={revokingSessionsId === config.id}
+                        onClick={() => setPendingRevokeSessionsId(null)}
+                      >
+                        {message(ADMIN_MSG.CANCEL)}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid={`sso-idp-sessions-revoke-${config.id}`}
+                      disabled={revokingSessionsId === config.id}
+                      onClick={() => setPendingRevokeSessionsId(config.id)}
+                    >
+                      {message(ADMIN_MSG.SSO_SESSIONS_SIGN_OUT_ALL)}
+                    </button>
+                  )}{" "}
                   {pendingDeleteId === config.id ? (
                     <>
                       <span data-testid={`sso-idp-delete-prompt-${config.id}`}>

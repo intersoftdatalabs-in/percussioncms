@@ -540,4 +540,168 @@ public class PSSsoStateStoreDaoHermeticTest extends PSHermeticH2SpringTestSuppor
             .isAccountSessionRevoked(
                 IPSSsoStateStore.SessionProtocol.OIDC, "other9657", NOW, NOW + 3_000L));
   }
+
+  @Test
+  public void providerScopedListingAndRemovalAreIsolatedAcrossNodes() {
+    // #9911: provider-scoped inspection and kill-switch removal are scoped to one provider id.
+    // Unique provider ids and user names: the hermetic database is shared across this class.
+    PSSsoStateStoreDao nodeA = newNode();
+    PSSsoStateStoreDao nodeB = newNode();
+    long expiry = NOW + IPSSsoStateStore.SESSION_REGISTRATION_TTL_MILLIS;
+    String provider = unique("provider-a-");
+    String otherProvider = unique("provider-b-");
+    String regA = "reg-pa-" + UUID.randomUUID();
+    String regC = "reg-pc-" + UUID.randomUUID();
+    String regB = "reg-pb-" + UUID.randomUUID();
+    String regDead = "reg-pdead-" + UUID.randomUUID();
+    String regOther = "reg-other-" + UUID.randomUUID();
+    nodeA.recordSessionRegistration(
+        regA,
+        IPSSsoStateStore.SessionProtocol.OIDC,
+        provider,
+        "sub-p-a",
+        "sid-a",
+        "providerUserA9911",
+        NOW,
+        expiry);
+    nodeA.recordSessionRegistration(
+        regC,
+        IPSSsoStateStore.SessionProtocol.OIDC,
+        provider,
+        null,
+        "sid-c",
+        "providerUserC9911",
+        NOW + 500L,
+        expiry);
+    nodeA.recordSessionRegistration(
+        regB,
+        IPSSsoStateStore.SessionProtocol.SAML,
+        provider,
+        "sub-p-b",
+        "sess-b",
+        "providerUserB9911",
+        NOW + 1_000L,
+        expiry);
+    nodeA.recordSessionRegistration(
+        regDead,
+        IPSSsoStateStore.SessionProtocol.OIDC,
+        provider,
+        "sub-p-dead",
+        "sid-dead",
+        "providerUserDead9911",
+        NOW,
+        NOW + 400L);
+    nodeA.recordSessionRegistration(
+        regOther,
+        IPSSsoStateStore.SessionProtocol.OIDC,
+        otherProvider,
+        "sub-other",
+        "sid-other",
+        "providerUserOther9911",
+        NOW,
+        expiry);
+
+    var rows = nodeB.findSessionRegistrationsByProvider(provider, NOW + 2_000L);
+    assertEquals(3, rows.size());
+    // Oldest first; the expired row and the other provider's row are excluded.
+    assertEquals(IPSSsoStateStore.SessionProtocol.OIDC, rows.get(0).protocol());
+    assertEquals(provider, rows.get(0).providerId());
+    assertEquals("providerUserA9911", rows.get(0).userName());
+    assertEquals(NOW, rows.get(0).createdAtEpochMs());
+    assertEquals(expiry, rows.get(0).expiresAtEpochMs());
+    assertEquals(
+        IPSSsoStateStore.sha256Hex(regA).substring(0, 12),
+        rows.get(0).registrationIdHashPrefix());
+    assertEquals("providerUserC9911", rows.get(1).userName());
+    assertEquals(IPSSsoStateStore.SessionProtocol.SAML, rows.get(2).protocol());
+    assertEquals("providerUserB9911", rows.get(2).userName());
+    assertEquals(1, nodeB.findSessionRegistrationsByProvider(otherProvider, NOW + 2_000L).size());
+    assertTrue(nodeB.findSessionRegistrationsByProvider(unique("missing-"), NOW).isEmpty());
+    assertTrue(nodeB.findSessionRegistrationsByProvider("  ", NOW).isEmpty());
+    assertTrue(nodeB.findSessionRegistrationsByProvider(null, NOW).isEmpty());
+
+    long forcedAt = NOW + 5_000L;
+    assertEquals(3, nodeB.removeSessionRegistrationsByProvider(provider, forcedAt));
+    assertTrue(nodeB.findSessionRegistrationsByProvider(provider, forcedAt).isEmpty());
+    assertTrue(nodeA.findSessionRegistrationsByProvider(provider, forcedAt).isEmpty());
+    assertEquals(1, nodeA.findSessionRegistrationsByProvider(otherProvider, forcedAt).size());
+    // Subject-only tombstones from the removal revoke pre-kill-switch in-flight sign-ins for
+    // the removed subjects on node A, allow fresh sign-ins, and never touch other providers.
+    assertTrue(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC,
+            provider,
+            "sub-p-a",
+            "sid-new",
+            NOW,
+            forcedAt + 1));
+    assertTrue(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.SAML,
+            provider,
+            "sub-p-b",
+            "sess-new",
+            NOW,
+            forcedAt + 1));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC,
+            provider,
+            "sub-p-a",
+            "sid-new",
+            forcedAt + 1,
+            forcedAt + 2));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC,
+            provider,
+            "sub-p-c",
+            "sid-c-new",
+            NOW,
+            forcedAt + 1));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC,
+            otherProvider,
+            "sub-other",
+            "sid-new",
+            NOW,
+            forcedAt + 1));
+
+    // Provider-wide wildcard tombstone (null criteria) blocks any in-flight sign-in for the
+    // target provider across subjects/protocol scope and leaves other providers alone.
+    nodeB.recordSessionRevocation(
+        IPSSsoStateStore.SessionProtocol.OIDC,
+        provider,
+        null,
+        null,
+        forcedAt,
+        forcedAt + IPSSsoStateStore.SESSION_REVOCATION_TTL_MILLIS);
+    assertTrue(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC,
+            provider,
+            "brand-new-subject",
+            "sid-x",
+            NOW,
+            forcedAt + 1));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.OIDC,
+            otherProvider,
+            "brand-new-subject",
+            "sid-x",
+            NOW,
+            forcedAt + 1));
+    assertFalse(
+        nodeA.isSessionRevoked(
+            IPSSsoStateStore.SessionProtocol.SAML,
+            provider,
+            "brand-new-subject",
+            "sid-y",
+            NOW,
+            forcedAt + 1));
+    assertEquals(0, nodeB.removeSessionRegistrationsByProvider(provider, forcedAt + 1));
+    assertEquals(0, nodeB.removeSessionRegistrationsByProvider("  ", forcedAt));
+  }
 }

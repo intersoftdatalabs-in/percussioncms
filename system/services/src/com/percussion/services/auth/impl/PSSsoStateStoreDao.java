@@ -492,6 +492,83 @@ public class PSSsoStateStoreDao implements IPSSsoStateStore {
   }
 
   @Override
+  public List<ProviderSessionSummary> findSessionRegistrationsByProvider(
+      String providerId, long nowMs) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      return new ArrayList<>();
+    }
+    requireReady();
+    return readTransactionTemplate.execute(
+        status -> {
+          List<PSSsoSessionRegistration> rows =
+              entityManager
+                  .createQuery(
+                      "SELECT r FROM PSSsoSessionRegistration r WHERE r.providerId = :provider"
+                          + " AND r.expiresAt > :now ORDER BY r.createdAt ASC",
+                      PSSsoSessionRegistration.class)
+                  .setParameter("provider", provider)
+                  .setParameter("now", new Date(nowMs))
+                  .getResultList();
+          List<ProviderSessionSummary> matches = new ArrayList<>();
+          for (PSSsoSessionRegistration row : rows) {
+            matches.add(
+                new ProviderSessionSummary(
+                    SessionProtocol.valueOf(row.getProtocol()),
+                    row.getProviderId(),
+                    row.getUserName(),
+                    IPSSsoStateStore.registrationIdHashPrefix(row.getRegistrationIdHash()),
+                    row.getCreatedAt() == null ? 0L : row.getCreatedAt().getTime(),
+                    row.getExpiresAt() == null ? 0L : row.getExpiresAt().getTime()));
+          }
+          return matches;
+        });
+  }
+
+  @Override
+  public int removeSessionRegistrationsByProvider(String providerId, long nowMs) {
+    String provider = StringUtils.trimToNull(providerId);
+    if (provider == null) {
+      return 0;
+    }
+    requireReady();
+    Date now = new Date(nowMs);
+    Integer removed =
+        writeTransactionTemplate.execute(
+            status -> {
+              // Expired rows are dead registrations, not removals: prune so the returned count
+              // reflects live rows cleared by the kill switch (mirrors the by-user removal).
+              deleteExpiredSessionRegistrations(now);
+              List<PSSsoSessionRegistration> rows =
+                  entityManager
+                      .createQuery(
+                          "SELECT r FROM PSSsoSessionRegistration r WHERE r.providerId = :provider",
+                          PSSsoSessionRegistration.class)
+                      .setParameter("provider", provider)
+                      .getResultList();
+              // Subject-only tombstone per removed row (#9911, mirroring #9657): blocks
+              // in-flight sign-ins for the same subject that started before now on every node,
+              // reusing the stored subject hash directly. Other providers are untouched.
+              for (PSSsoSessionRegistration row : rows) {
+                if (row.getSubjectHash() != null) {
+                  evictOldestSessionRevocations(row.getProtocol());
+                  entityManager.persist(
+                      newSessionRevocation(
+                          SessionProtocol.valueOf(row.getProtocol()),
+                          row.getProviderId(),
+                          row.getSubjectHash(),
+                          null,
+                          nowMs));
+                }
+                entityManager.remove(row);
+              }
+              entityManager.flush();
+              return rows.size();
+            });
+    return removed == null ? 0 : removed;
+  }
+
+  @Override
   public int recordAccountSessionRevocation(
       String userName, long recordedAtEpochMs, long expiryEpochMs) {
     String key = IPSSsoStateStore.accountRevocationProviderKey(userName);
