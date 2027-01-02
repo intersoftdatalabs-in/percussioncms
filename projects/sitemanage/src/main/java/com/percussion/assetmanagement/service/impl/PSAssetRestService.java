@@ -1127,6 +1127,9 @@ public class PSAssetRestService {
     List<String> paths = asset.getFolderPaths();
     if (paths != null && paths.size() > 0) {
       String folderPath = paths.get(0);
+      // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9881, same as
+      // #9102/#9066/#6325/#5898) — joins the CMS finder path (PSPathUtils.getFinderPath,
+      // e.g. /Assets/...) with the form asset name for PSFormSummary, never an OS filesystem path.
       sum.setPath(PSPathUtils.getFinderPath(folderPath) + '/' + name);
     }
 
