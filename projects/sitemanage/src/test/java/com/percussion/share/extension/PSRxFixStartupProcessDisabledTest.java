@@ -97,6 +97,14 @@ class PSRxFixStartupProcessDisabledTest {
       assertFalse(
           PSRxFixStartupProcess.isStartupFixEnabled(fix, fixes, disabled), fix);
     }
+    assertTrue(
+        PSRxFixStartupProcess.parseNameList("PSFixAcls , PSFixFormUrl")
+            .equals(List.of("PSFixAcls", "PSFixFormUrl")),
+        "hand-edited spacing around commas must not leak into simple-name matching");
+    assertTrue(PSRxFixStartupProcess.parseNameList(null).isEmpty());
+    assertTrue(PSRxFixStartupProcess.parseNameList("").isEmpty());
+    assertTrue(
+        PSRxFixStartupProcess.parseNameList("PSFixAcls,").equals(List.of("PSFixAcls")));
     assertEquals("RXFIX", PSRxFixStartupProcess.getPropName());
     assertEquals("DISABLED", PSRxFixStartupProcess.getDisabledPropName());
   }

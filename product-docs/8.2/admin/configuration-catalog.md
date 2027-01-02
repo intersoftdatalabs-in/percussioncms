@@ -984,7 +984,8 @@ optional files are omitted with no error:
     callers edit `DISABLED` and `RXFIX` as process-name chip lists (each entry
     must be a simple startup-process class name — dotted fully-qualified names
     are rejected with HTTP 400 because the startup consumer matches simple
-    names) and `PSTouchFiles`,
+    names; accepted lists are saved normalized (trimmed, comma-joined)) and
+    `PSTouchFiles`,
     `PSRemovePostEditionTasks`, `PSImportCustCertificates`, and
     `PSRotateSecureKey` as boolean toggles (`true`/`false` only — the startup
     consumers enable only on the literal `true`). Saves back up the prior

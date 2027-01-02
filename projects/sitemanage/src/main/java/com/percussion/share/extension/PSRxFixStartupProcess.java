@@ -51,12 +51,8 @@ public class PSRxFixStartupProcess implements IPSStartupProcess {
       log.info("Nothing to process");
       return;
     }
-    var fixes = Arrays.asList(propValue.split(",\\s*"));
-    var disabledProp = startupProps.getProperty(getDisabledPropName());
-    var disabled =
-        StringUtils.isEmpty(disabledProp)
-            ? List.<String>of()
-            : Arrays.asList(disabledProp.split(",\\s*"));
+    var fixes = parseNameList(propValue);
+    var disabled = parseNameList(startupProps.getProperty(getDisabledPropName()));
     try {
       var fixer = getFixer(fixes, disabled);
       fixer.doFix(false, startupProcessManager);
@@ -109,6 +105,22 @@ public class PSRxFixStartupProcess implements IPSStartupProcess {
         && fixes != null
         && fixes.contains(simpleName)
         && (disabled == null || !disabled.contains(simpleName));
+  }
+
+  /**
+   * Parse a comma-separated startup name list (#9906): split on commas, trim each token, and
+   * drop blank segments — hand-edited files may space tokens on either side of a comma
+   * ({@code PSFixAcls , PSFixFormUrl}), and the simple-name matching in {@link
+   * #isStartupFixEnabled} must see the same normalized names the catalog persists.
+   */
+  static List<String> parseNameList(String propValue) {
+    if (StringUtils.isEmpty(propValue)) {
+      return List.of();
+    }
+    return Arrays.stream(propValue.split(","))
+        .map(String::trim)
+        .filter(token -> !token.isEmpty())
+        .toList();
   }
 
   static String getPropName() {

@@ -430,26 +430,35 @@ class ConfigurationCatalogStartupProcessWritableTest {
   }
 
   @Test
-  void missingPromotedKeyIsRetainedWithDefaultAndCanBeSet() throws Exception {
+  void missingPromotedKeyIsAbsentFromCatalog() throws Exception {
+    // Absent startup flags/lists mean disabled/empty to the consumers, NOT the shipped
+    // defaults (#9906 Codex r2): surfacing a retained definition with a default effective
+    // value would misreport the key as unmodified and bulk reset would skip it. Absent
+    // promoted keys therefore contribute no catalog entry, like every other absent file key.
     Files.writeString(
         startupPath,
         "PSTouchFiles=false\nPSImportCustCertificates=true\n",
         StandardCharsets.UTF_8);
     ConfigurationCatalogAdaptor adaptor = adaptor(true);
 
-    ConfigurationCatalogEntry rotate = adaptor.findEntryByKey(ROTATE_KEY);
-    assertNotNull(rotate, "a missing promoted key stays discoverable (#9906 retention)");
-    assertFalse(rotate.getReadOnly());
-    // Catalog semantics (as for absent server.properties keys): current is unset, the shipped
-    // default rides in defaultValue, and modifiedFromDefault is false (effective == default).
-    assertEquals(null, rotate.getCurrentValue(), "absent line has no current value");
-    assertEquals("true", rotate.getDefaultValue());
-    assertFalse(rotate.getModifiedFromDefault());
+    assertEquals(null, adaptor.findEntryByKey(ROTATE_KEY));
+    assertEquals(null, adaptor.findEntryByKey(DISABLED_KEY));
+    assertEquals(null, adaptor.findEntryByKey(RXFIX_KEY));
+    ConfigurationCatalogEntry touch = adaptor.findEntryByKey(TOUCH_FILES_KEY);
+    assertNotNull(touch);
+    assertFalse(touch.getReadOnly());
+  }
 
-    adaptor.updateValue(ROTATE_KEY, "false");
-    assertEquals("false", discoveredValue(ROTATE_KEY));
+  @Test
+  void startupListWritesAreNormalizedForTheConsumer() throws Exception {
+    // Whitespace around commas is accepted at the API but must persist normalized: the
+    // startup consumer splits on commas and compares simple names exactly (#9906 Codex r2).
+    ConfigurationCatalogAdaptor adaptor = adaptor(true);
+    adaptor.updateValue(DISABLED_KEY, "PSFixAcls , PSFixFormUrl");
+    assertEquals("PSFixAcls,PSFixFormUrl", discoveredValue(DISABLED_KEY));
     assertTrue(
-        Files.readString(startupPath, StandardCharsets.UTF_8).contains("PSRotateSecureKey=false"));
+        Files.readString(startupPath, StandardCharsets.UTF_8)
+            .contains("DISABLED=PSFixAcls,PSFixFormUrl"));
   }
 
   @Test

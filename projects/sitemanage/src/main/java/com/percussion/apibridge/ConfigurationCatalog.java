@@ -1238,6 +1238,10 @@ final class ConfigurationCatalog {
    */
   private static String validateListValue(String key, String value) {
     rejectLineBreaks(key, value);
+    boolean startupList =
+        (STARTUP_PROCESS_MANAGER_KEY_PREFIX + "DISABLED").equals(key)
+            || (STARTUP_PROCESS_MANAGER_KEY_PREFIX + "RXFIX").equals(key);
+    List<String> normalizedStartupTokens = startupList ? new ArrayList<>() : null;
     if (!value.isEmpty()) {
       for (String token : value.split(",", -1)) {
         if (token.isBlank()) {
@@ -1252,17 +1256,21 @@ final class ConfigurationCatalog {
         // Promoted startup-process lists (#9906): entries are startup-process / RxFix class
         // SIMPLE names, matched by the consumers against Class.getSimpleName() — a dotted
         // fully-qualified name would silently select no fix, so it is rejected here.
-        if ((STARTUP_PROCESS_MANAGER_KEY_PREFIX + "DISABLED").equals(key)
-            || (STARTUP_PROCESS_MANAGER_KEY_PREFIX + "RXFIX").equals(key)) {
-          if (!STARTUP_PROCESS_NAME.matcher(token.trim()).matches()) {
+        if (startupList) {
+          String trimmed = token.trim();
+          if (!STARTUP_PROCESS_NAME.matcher(trimmed).matches()) {
             throw invalid(
                 key,
                 "list entries must be simple startup process class names (letters, digits, '_', '$')");
           }
+          // Persist normalized tokens (#9906 Codex r2): the startup consumer splits on commas
+          // and compares simple names exactly, so "PSFixAcls , PSFixFormUrl" must be stored as
+          // "PSFixAcls,PSFixFormUrl" rather than with whitespace the consumer cannot match.
+          normalizedStartupTokens.add(trimmed);
         }
       }
     }
-    return value;
+    return normalizedStartupTokens != null ? String.join(",", normalizedStartupTokens) : value;
   }
 
   /** Simple startup-process class-name token for the promoted DISABLED/RXFIX lists (#9906). */

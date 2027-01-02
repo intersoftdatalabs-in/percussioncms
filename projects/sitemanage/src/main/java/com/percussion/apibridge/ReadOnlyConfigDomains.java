@@ -3222,10 +3222,10 @@ final class ReadOnlyConfigDomains {
    * Promoted variant of {@link #addSystemPropertiesFile} (#9906): allowlisted raw keys become
    * typed writable entries (restart-required, shipped catalog default retained for
    * reset-to-default, same secret heuristics as the read-only row they replace); every other
-   * key keeps the read-only row. Allowlisted keys absent from the file are still added as
-   * writable definitions with a null raw value (their effective value is the shipped default),
-   * so a hand-deleted or reset line stays editable/rollback-able instead of vanishing — the
-   * same retention the promoted log4j2 levels use for inherited loggers (#9836).
+   * key keeps the read-only row. Allowlisted keys absent from the file are NOT surfaced
+   * (#9906 Codex r2): the startup consumers treat an absent flag/list as disabled/empty, not
+   * as the shipped default, so a retained definition with a default effective value would
+   * misreport the key as unmodified and bulk reset would skip restoring it.
    */
   private static void addPromotedSystemPropertiesFile(
       Path path,
@@ -3236,10 +3236,8 @@ final class ReadOnlyConfigDomains {
       Set<String> promotedRawKeys,
       Accumulator acc) {
     Map<String, String> values = parseOrderedProperties(path);
-    Set<String> seen = new java.util.LinkedHashSet<>();
     for (Map.Entry<String, String> entry : values.entrySet()) {
       String rawKey = entry.getKey();
-      seen.add(rawKey);
       if (promotedRawKeys.contains(rawKey)) {
         String key = keyPrefix + "." + rawKey;
         String value = entry.getValue() == null ? "" : entry.getValue();
@@ -3275,34 +3273,9 @@ final class ReadOnlyConfigDomains {
             acc);
       }
     }
-    for (String rawKey : promotedRawKeys) {
-      if (!seen.contains(rawKey)) {
-        String key = keyPrefix + "." + rawKey;
-        acc.add(
-            writableDef(
-                key,
-                systemDisplayName(keyPrefix, rawKey, label),
-                "Setting '"
-                    + rawKey
-                    + "' from "
-                    + sourceFile
-                    + " (not present in the file; the shipped default applies). Setting it backs"
-                    + " up "
-                    + sourceFile
-                    + ", writes only this setting, and requires a restart to apply.",
-                category,
-                sourceFile,
-                promotedDataType(key, null),
-                ConfigurationCatalog.PROMOTED_PROPERTIES_DEFAULTS.get(key),
-                false,
-                true,
-                ConfigurationCatalog.VISIBILITY_ADMIN),
-            null);
-      }
-    }
   }
 
-  /** Typed data type for a promoted audit-log/startup key (#9906); falls back to value inference. */
+  /** Typed data type for a promoted startup key (#9906); falls back to value inference. */
   private static String promotedDataType(String catalogKey, String value) {
     return switch (catalogKey) {
       case "startupProcessManager.PSTouchFiles",
