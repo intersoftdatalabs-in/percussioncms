@@ -180,6 +180,7 @@ export const ASSEMBLY_MSG = {
    */
   RICH_INDENT: "perc.ui.assembly@Indent",
   RICH_OUTDENT: "perc.ui.assembly@Outdent",
+  /**
    * Inline table merge/split and caption parity (#9874, parent #8960):
    * colspan/rowspan-aware merge and split of the selected/caret cells plus
    * the plain-text caption editor (Content Editor TipTap
