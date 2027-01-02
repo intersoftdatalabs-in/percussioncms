@@ -34,6 +34,7 @@
  * QA mode: perc-devctl qa-up → TEST_CMS_URL + ADMIN_* → test:surface.
  */
 
+const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, BASE_URL } = require("./helpers/auth");
 
@@ -257,6 +258,18 @@ test.describe("Active Assembly create template from page (#9802)", () => {
     await expect(
       page.locator('[data-testid="assembly-create-from-page-dialog"]'),
     ).toHaveCount(0);
+
+    // C5 live-proof capture at the passing assertion point (#9827):
+    // success notice naming the created template + Design landing
+    // link visible, dialog closed.
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9827-create-template-from-page.png",
+      ),
+    });
 
     // Server contract: createFromPage succeeded and the page's
     // persisted templateid moved to the new template.

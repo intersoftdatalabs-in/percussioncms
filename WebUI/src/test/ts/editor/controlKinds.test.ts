@@ -215,6 +215,29 @@ describe("mergeEditorRows", () => {
     expect(body?.errorLabel).toBeUndefined();
   });
 
+  it("coerces numeric catalog defaults instead of crashing (#9827)", () => {
+    // CXF/JAXB emits numeric-looking DTO strings as JSON numbers live:
+    // percPage auto_generate_summary carries defaultValue 1 (number).
+    // AssemblyHost merges rows via useMemo, so a raw .trim() here blanked
+    // the whole Active Assembly host for real percPage items.
+    const rows = mergeEditorRows(payload, [
+      {
+        name: "sys_title",
+        label: "Title",
+        defaultValue: 1 as unknown as string,
+        errorLabel: 7 as unknown as string,
+      },
+    ]);
+    const title = rows.find((r) => r.name === "sys_title");
+    expect(title?.defaultValue).toBe("1");
+    expect(title?.errorLabel).toBe("7");
+
+    const seeded = applyContentTypeDefaults({ title: "" }, [
+      { name: "title", defaultValue: 1 as unknown as string },
+    ]);
+    expect(seeded).toEqual({ title: "1" });
+  });
+
   it("seeds defaults only into empty draft slots (#8204)", () => {
     const seeded = applyContentTypeDefaults(
       { title: "", body: "stored", upload: "", locked: "" },

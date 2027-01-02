@@ -293,6 +293,7 @@ import {
 import {
   isExplorerPageType,
   loadPageTemplates,
+  matchSiteDbName,
   siteNameFromFolderPath,
   type PageTemplateChoice,
 } from "../editor/pageTemplates";
@@ -339,6 +340,7 @@ import {
   createPageTemplateFromPage,
   listLayoutThemes,
   listLayoutWidgets,
+  listPageTemplateSites,
   listPageTemplates,
   loadPageTemplateLayout,
   type CreateTemplateFromPageInput,
@@ -8675,19 +8677,31 @@ export function AssemblyHost({
    */
   async function resolveCreateFromPageSiteName(itemId: string): Promise<string> {
     const ctx = pageOverrideContextRef.current;
-    const siteName = ctx?.page.siteName?.trim() ?? "";
-    if (siteName) {
-      return siteName;
+    let candidate = ctx?.page.siteName?.trim() ?? "";
+    if (!candidate) {
+      candidate = siteNameFromFolderPath(ctx?.page.folderPath ?? "") ?? "";
     }
-    const fromFolder = siteNameFromFolderPath(ctx?.page.folderPath ?? "") ?? "";
-    if (fromFolder) {
-      return fromFolder;
+    if (!candidate) {
+      try {
+        const loc = await loadItemLocation(itemId);
+        candidate = siteNameFromFolderPath(loc.path ?? "") ?? "";
+      } catch {
+        candidate = "";
+      }
     }
-    try {
-      const loc = await loadItemLocation(itemId);
-      return siteNameFromFolderPath(loc.path ?? "") ?? "";
-    } catch {
+    if (!candidate) {
       return "";
+    }
+    // Folder segments are display forms ("Corporate Investments"); the
+    // write contract carries the DB site name (natural id uses
+    // underscores: "Corporate_Investments"), and DAO site lookup misses
+    // on the display form (live NPE in PSTemplateDao, #9827). Match
+    // against the sites catalog; fall back to the candidate unchanged.
+    try {
+      const sites = await listPageTemplateSites();
+      return matchSiteDbName(candidate, sites);
+    } catch {
+      return candidate;
     }
   }
 

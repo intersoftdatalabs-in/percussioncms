@@ -602,6 +602,15 @@ public class PSSiteTemplateService implements IPSSiteTemplateService {
       // instead of a generic unexpected-error chrome (#9802).
       throw new WebApplicationException(e.getMessage());
     } catch (Exception e) {
+      // Log the cause server-side (#9827): the client only sees the generic
+      // message, and swallowing the stack here made live failures
+      // undiagnosable from server.log.
+      log.error(
+          "createTemplateFromPage failed for pageId={} siteId={}: {}",
+          pageToTemplatePair == null ? null : pageToTemplatePair.getPageId(),
+          pageToTemplatePair == null ? null : pageToTemplatePair.getSiteId(),
+          PSExceptionUtils.getMessageForLog(e),
+          e);
       throw new WebApplicationException(
           "There was an unexpected error creating the new template from the page.");
     }
