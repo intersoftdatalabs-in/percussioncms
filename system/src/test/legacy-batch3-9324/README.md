@@ -29,8 +29,6 @@ when its hermetic replacement lands.
 | `publisher.PSPublisherTouchItemsTest` | Touch timestamps on FastForward content ids (319/337/351/...) |
 | `pubserver.impl.PSPubServerDaoTest` | Site-manager + pub-server DAO CRUD |
 | `relationship.PSRelationshipServiceTest` | Relationship queries over seeded FastForward relationships |
-| `security.PSAclServiceTest` | ACL CRUD, large-ACL (`testLargeAclCount`, Derby `SQLGrammarException`), cache (`skipTestCache`) — 3 sites |
-| `security.loginmods.PSLoginMgrTest` | Login via backend table provider (seeded `admin1`) |
 | `sitemgr.PSSiteManagerTest` | Seeded site 301, publishing contexts and location schemes |
 | `system.PSAssignmentTypeHelperTest` | Adhoc/community assignment flows persisted via workflow/system services (pure `PSBackendRoleInfo` caching logic salvaged hermetically as `PSBackendRoleInfoTest` in `src/test/java`) |
 
@@ -80,6 +78,17 @@ archived copies removed:
   real transactional `sys_workflowService` bean over seeded FastForward workflows 4/5 (installer
   `RxffTableData.xml` rows) plus a minimal workflow-6 fixture; the archived
   `testWorkflowCommunity` method exercised the ACL service rather than the workflow service and
-  remains with the archived `PSAclServiceTest` slice.
+  is covered by the restored `PSAclServiceTest` community-visibility cases below.
+- `security.PSAclServiceTest` (#9636 slice 3) — ACL/entry/permission CRUD, serialization and
+  persist, community visibility and bulk-load coverage through the real transactional
+  `sys_aclService` bean over `PSX_ACLS` / `PSX_ACLENTRIES` / `PSX_ACLENTRYPERMISSIONS`. The
+  archived empty TODO `testLargeAclCount` (whose `2*MAX` paging threshold no longer exists) is
+  restored as a 1000-ACL full-load consistency test; `skipTestCache` (removed second-level ACL
+  cache) is restored as `testAclCacheCoherence` over the remaining object-guid-to-acl-guid map;
+  `deleteAcls` asserts the current `PSServiceSecurityException` missing-ACL contract.
+- `security.loginmods.PSLoginMgrTest` (#9636 slice 3) — real `PSLoginMgr` login through the real
+  `PSBackEndTableProvider` against a private in-memory H2 `USERLOGIN` table seeded with
+  `admin1`/`demo`; the provider's JDBC access is routed to H2 via the `PSConnectionHelper` static
+  stub and the role-manager locators are stubbed for the `loginDisabled` attribute lookup.
 
-Seven archived classes remain for #9451.
+Five archived classes remain for #9451.
