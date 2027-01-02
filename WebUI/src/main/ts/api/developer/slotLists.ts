@@ -15,6 +15,16 @@
  * limitations under the License.
  */
 
+import {
+  layoutDraftFromMap,
+  layoutDraftsEqual,
+  layoutMapFromDraft,
+  stylesDraftFromMap,
+  stylesDraftsEqual,
+  stylesMapFromDraft,
+  type SlotLayoutDraft,
+  type SlotStylesDraft,
+} from "../../design/slotLayoutStyles";
 import { normalizeDesignGapList, type DesignGap } from "./designGaps";
 import type { SlotAssociationSummary, SlotDetail } from "./types";
 
@@ -261,6 +271,15 @@ export function buildSlotUpdateBody(opts: {
   finderName: string;
   relationshipName: string;
   finderArguments: Record<string, string>;
+  /**
+   * ADR-003 layout/styles drafts (#9922). Each map is sent only when its draft
+   * differs from the draft derived from the loaded detail, so leaving the
+   * Layout & Styles tab untouched preserves existing values (including keys
+   * the editor does not know). A cleared draft sends the schema-only map,
+   * which the server treats as reset-to-defaults.
+   */
+  slotLayoutDraft?: SlotLayoutDraft;
+  slotStylesDraft?: SlotStylesDraft;
   initial: SlotDetail;
 }): SlotUpdateBody {
   const body: SlotUpdateBody = {
@@ -300,6 +319,22 @@ export function buildSlotUpdateBody(opts: {
   if (!stringMapsEqual(nextArgs, initArgs)) {
     body.finderArguments = nextArgs;
   }
+  if (opts.slotLayoutDraft != null) {
+    const initialLayout = layoutDraftFromMap(
+      normalizeSlotStringMap(opts.initial.slotLayout),
+    );
+    if (!layoutDraftsEqual(opts.slotLayoutDraft, initialLayout)) {
+      body.slotLayout = layoutMapFromDraft(opts.slotLayoutDraft);
+    }
+  }
+  if (opts.slotStylesDraft != null) {
+    const initialStyles = stylesDraftFromMap(
+      normalizeSlotStringMap(opts.initial.slotStyles),
+    );
+    if (!stylesDraftsEqual(opts.slotStylesDraft, initialStyles)) {
+      body.slotStyles = stylesMapFromDraft(opts.slotStylesDraft);
+    }
+  }
   return body;
 }
 
@@ -315,4 +350,9 @@ export function slotFinderWriteRequested(body: SlotUpdateBody): boolean {
 /** True when the PUT would replace associations (needs a held lock). */
 export function slotAssociationWriteRequested(body: SlotUpdateBody): boolean {
   return body.associations != null;
+}
+
+/** True when the PUT would write slotLayout and/or slotStyles (#9922, needs a held lock). */
+export function slotLayoutStylesWriteRequested(body: SlotUpdateBody): boolean {
+  return body.slotLayout != null || body.slotStyles != null;
 }

@@ -555,6 +555,49 @@ describe("lockSlot / updateSlotDetail finder PUT (#4059)", () => {
     });
   });
 
+  it("updateSlotDetail wraps slotLayout/slotStyles as JAXB entry lists (#9922)", async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        SlotDetail: {
+          name: "rffList",
+          slotLayout: {
+            entry: [
+              { key: "schemaVersion", value: { "@xsi.type": "xs:int", $: "1" } },
+              { key: "orientation", value: { "@xsi.type": "xs:string", $: "vertical" } },
+            ],
+          },
+          slotStyles: {
+            entry: {
+              key: "rootclass",
+              value: { "@xsi.type": "xs:string", $: "hero" },
+            },
+          },
+        },
+      }),
+    );
+    const out = await updateSlotDetail("rffList", {
+      slotLayout: { schemaVersion: 1, orientation: "vertical" },
+      slotStyles: { rootclass: "hero" },
+    });
+    // GET single/array entry envelopes flatten to plain maps on read.
+    expect(out.slotLayout).toEqual({ schemaVersion: "1", orientation: "vertical" });
+    expect(out.slotStyles).toEqual({ rootclass: "hero" });
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(String(init.body))).toEqual({
+      SlotDetail: {
+        slotLayout: {
+          entry: [
+            { key: "schemaVersion", value: 1 },
+            { key: "orientation", value: "vertical" },
+          ],
+        },
+        slotStyles: {
+          entry: [{ key: "rootclass", value: "hero" }],
+        },
+      },
+    });
+  });
+
   it("unlocked finder PUT is 409", async () => {
     fetchMock.mockResolvedValue(
       jsonResponse({ message: "Slot is not locked by the current user" }, 409),

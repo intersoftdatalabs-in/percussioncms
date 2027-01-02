@@ -18,6 +18,7 @@
 package com.percussion.services.assembly.data;
 
 import com.percussion.services.assembly.IPSTemplateSlot;
+import jakarta.xml.bind.JAXBElement;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -305,7 +306,10 @@ public final class PSSlotLayoutStyles {
       if (KEY_SCHEMA_VERSION.equals(e.getKey())) {
         out.put(KEY_SCHEMA_VERSION, schemaVersionOf(raw));
       } else {
-        out.put(e.getKey(), e.getValue());
+        Object unwrapped = unwrapWireValue(e.getValue());
+        if (unwrapped != null) {
+          out.put(e.getKey(), unwrapped);
+        }
       }
     }
     return out;
@@ -319,10 +323,36 @@ public final class PSSlotLayoutStyles {
       if (e.getKey() == null || KEY_SCHEMA_VERSION.equals(e.getKey())) {
         continue;
       }
-      if (e.getValue() != null) {
-        out.put(e.getKey(), e.getValue());
+      Object unwrapped = unwrapWireValue(e.getValue());
+      if (unwrapped != null) {
+        out.put(e.getKey(), unwrapped);
       }
     }
+  }
+
+  /**
+   * Unwrap a value bound from the REST wire for a {@code Map<String, Object>} slot
+   * layout/styles entry (#9922). CXF/JAXB binds JSON string values of Object-typed
+   * map entries as {@link JAXBElement} instances (element name {@code value}); left
+   * alone they serialize into storage as {@code <value>…</value>} text. Rows stored
+   * with that wrapper are also healed on read here. Layout/style values are tokens
+   * (orientation, columns, CSS classes), never markup, so stripping one exact
+   * outer wrapper is safe.
+   *
+   * @param v raw map value, may be {@code null}
+   * @return unwrapped scalar value, or {@code null} when the value unwraps to null
+   */
+  private static Object unwrapWireValue(Object v) {
+    if (v instanceof JAXBElement<?> element) {
+      return unwrapWireValue(element.getValue());
+    }
+    if (v instanceof String s
+        && s.length() > "<value></value>".length()
+        && s.startsWith("<value>")
+        && s.endsWith("</value>")) {
+      return s.substring("<value>".length(), s.length() - "</value>".length());
+    }
+    return v;
   }
 
   /**
@@ -335,7 +365,7 @@ public final class PSSlotLayoutStyles {
     if (map == null || !map.containsKey(KEY_SCHEMA_VERSION)) {
       return SCHEMA_VERSION;
     }
-    Object v = map.get(KEY_SCHEMA_VERSION);
+    Object v = unwrapWireValue(map.get(KEY_SCHEMA_VERSION));
     if (v instanceof Number n) {
       int i = n.intValue();
       return i >= 1 ? i : SCHEMA_VERSION;
@@ -379,8 +409,11 @@ public final class PSSlotLayoutStyles {
       }
       if (KEY_SCHEMA_VERSION.equals(e.getKey())) {
         out.put(KEY_SCHEMA_VERSION, schemaVersionOf(raw));
-      } else if (e.getValue() != null) {
-        out.put(e.getKey(), e.getValue());
+      } else {
+        Object unwrapped = unwrapWireValue(e.getValue());
+        if (unwrapped != null) {
+          out.put(e.getKey(), unwrapped);
+        }
       }
     }
     // defaultLayout()/defaultStyles() always stamp KEY_SCHEMA_VERSION into out before the loop.
