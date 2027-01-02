@@ -1893,6 +1893,21 @@ type ProblemsState =
   | { status: "error"; message: string }
   | { status: "ready"; result: ApplicationValidationResult };
 
+/**
+ * Map a failed validation fetch into the Problems section state.
+ * 404 (application not found / not visible) and 403 (Admin role required) are
+ * distinct clean states; anything else is a load error.
+ */
+function problemsErrorState(err: unknown): ProblemsState {
+  if (isApiError(err) && err.status === 404) {
+    return { status: "unavailable" };
+  }
+  if (isApiError(err) && err.status === 403) {
+    return { status: "forbidden" };
+  }
+  return { status: "error", message: panelErrMsg(err, DEV_MSG.PIPE_PROBLEMS_ERROR) };
+}
+
 interface PipelineDraftSnapshot {
   httpAdapter: string;
   httpMethod: string;
@@ -2189,6 +2204,8 @@ export function PipelineDetailPanel({
   const [testConfirm, setTestConfirm] = useState(false);
   const [testTraceUri, setTestTraceUri] = useState<string | null>(null);
   const [problems, setProblems] = useState<ProblemsState>({ status: "idle" });
+  const [revalidating, setRevalidating] = useState(false);
+  const problemsSeqRef = useRef(0);
   const [ir, setIr] = useState<PipelineIrDocument | null>(null);
   const [irError, setIrError] = useState<string | null>(null);
   const [irLoading, setIrLoading] = useState(true);
@@ -2486,6 +2503,7 @@ export function PipelineDetailPanel({
     setInvokePaging(null);
     setInvokeHtml(null);
     setProblems({ status: "idle" });
+    setRevalidating(false);
     setIr(null);
     setIrError(null);
     setIrLoading(true);
@@ -3125,33 +3143,40 @@ export function PipelineDetailPanel({
   useEffect(() => {
     if (!isAdmin || detail == null) {
       setProblems({ status: "idle" });
+      setRevalidating(false);
       return;
     }
-    let cancelled = false;
+    const seq = ++problemsSeqRef.current;
+    setRevalidating(false);
     setProblems({ status: "loading" });
     getApplicationValidation(idOrName)
       .then((result) => {
-        if (!cancelled) setProblems({ status: "ready", result });
+        if (problemsSeqRef.current === seq) setProblems({ status: "ready", result });
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
-        if (isApiError(err) && err.status === 404) {
-          setProblems({ status: "unavailable" });
-          return;
-        }
-        if (isApiError(err) && err.status === 403) {
-          setProblems({ status: "forbidden" });
-          return;
-        }
-        setProblems({
-          status: "error",
-          message: panelErrMsg(err, DEV_MSG.PIPE_PROBLEMS_ERROR),
-        });
+        if (problemsSeqRef.current !== seq) return;
+        setProblems(problemsErrorState(err));
       });
     return () => {
-      cancelled = true;
+      // Invalidate any in-flight validation request for the prior selection.
+      problemsSeqRef.current += 1;
     };
   }, [isAdmin, idOrName, detail]);
+
+  /** Re-run Admin validation for the current pipeline and refresh the Problems table. */
+  async function revalidateProblems(): Promise<void> {
+    if (!isAdmin || detail == null || revalidating) return;
+    const seq = ++problemsSeqRef.current;
+    setRevalidating(true);
+    try {
+      const result = await getApplicationValidation(idOrName);
+      if (problemsSeqRef.current === seq) setProblems({ status: "ready", result });
+    } catch (err: unknown) {
+      if (problemsSeqRef.current === seq) setProblems(problemsErrorState(err));
+    } finally {
+      if (problemsSeqRef.current === seq) setRevalidating(false);
+    }
+  }
 
   useEffect(() => {
     const key = resourceName.trim();
@@ -8898,6 +8923,26 @@ export function PipelineDetailPanel({
               <p style={{ color: catalogColors.muted, fontSize: "0.9rem" }}>
                 {DEV_MSG.PIPE_PROBLEMS_HINT}
               </p>
+              <div style={{ marginBottom: "8px" }}>
+                <button
+                  type="button"
+                  data-testid="developer-pipe-problems-revalidate"
+                  aria-label={DEV_MSG.PIPE_PROBLEMS_REVALIDATE}
+                  disabled={
+                    revalidating || problems.status === "loading" || detail == null
+                  }
+                  onClick={() => void revalidateProblems()}
+                  style={
+                    revalidating || problems.status === "loading" || detail == null
+                      ? disabledPrimary
+                      : primaryButton
+                  }
+                >
+                  {revalidating
+                    ? DEV_MSG.PIPE_PROBLEMS_REVALIDATING
+                    : DEV_MSG.PIPE_PROBLEMS_REVALIDATE}
+                </button>
+              </div>
               {problems.status === "loading" || problems.status === "idle" ? (
                 <p
                   style={{ color: catalogColors.empty }}

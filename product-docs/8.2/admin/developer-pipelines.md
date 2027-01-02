@@ -379,14 +379,18 @@ stays on `GET …/openapi`.
   result (including ordered `hookTrace` entries and `hook.<name>` post-hook meta)
   plus a **Trace** link to `GET …/lastTrace` (populated when request tracing is
   enabled).
-- **Problems** loads Admin `GET /services/pipelines/{idOrName}/validation` when
-  that endpoint is present. If validation REST is not deployed yet, the section
-  shows a soft empty state instead of failing the page. The response merges
-  classic object-store problems with **native IR structural diagnostics**
-  (codes prefixed `NATIVE_IR_`): mapper rows referencing unknown backend tank
-  table aliases, duplicate document fields, invalid conditions/transforms,
-  stale updater key columns, broken join graphs, and unsafe native selector
-  statements.
+- **Problems** loads Admin `GET /services/pipelines/{idOrName}/validation`
+  whenever a pipeline detail opens. Select **Re-validate** to re-run validation
+  on demand after edits (the button disables and reads **Re-validating…**
+  while the request runs, then refreshes the diagnostics). A **404** renders a
+  clean "validation is not available for this pipeline" message (application
+  not found or not visible) instead of failing the page; **403** renders the
+  Admin-role notice; an empty list means the application validated with no
+  errors or warnings. The response merges classic object-store problems with
+  **native IR structural diagnostics** (codes prefixed `NATIVE_IR_`): mapper
+  rows referencing unknown backend tank table aliases, duplicate document
+  fields, invalid conditions/transforms, stale updater key columns, broken
+  join graphs, and unsafe native selector statements.
 
 Graph editing remains a later slice (see detail **design gaps** when present).
 Auxiliary-file transfer ships as bundle export/import (below).
@@ -1088,18 +1092,22 @@ pipeline.http.allowedHosts=erp.example,*.corp.example,10.0.0.0/8,http://intranet
 
 ## Product path — Problems
 
-1. As **Admin**, open an application detail page. The **Problems** section loads
-   automatically.
-2. When validation REST is available, rows show severity, code, message, and
-   optional resource/path. An empty list means the application validated with no
-   errors or warnings. Native IR problems (codes starting `NATIVE_IR_`) are
-   merged into the same table and name the resource and stage path (for
-   example `resources/DatasetQ/backendTank/joins`).
-3. When validation REST is **not** available (**404**), the section shows a soft
-   empty message that validation is deferred — the rest of the detail page still
-   works (including Test invoke, Pipe IR, and Start/Stop).
-4. Non-Admin sessions do not see the Problems section. Admin callers without the
-   role on the REST path receive **403**.
+1. As **Admin**, open an application detail page and select **Runtime &
+   Diagnostics**. The **Problems** section loads automatically from
+   `GET /services/pipelines/{idOrName}/validation`.
+2. Rows show severity, code, message, and optional resource/path. An empty list
+   means the application validated with no errors or warnings. Native IR
+   problems (codes starting `NATIVE_IR_`) are merged into the same table and
+   name the resource and stage path (for example
+   `resources/DatasetQ/backendTank/joins`).
+3. Select **Re-validate** to re-run validation after edits. While the request
+   runs the button is disabled and reads **Re-validating…**; the table refreshes
+   with the new diagnostics when the response returns.
+4. A **404** renders a clean "validation is not available for this pipeline"
+   message (application not found or not visible) — the rest of the detail page
+   still works (including Test invoke, Pipe IR, and Start/Stop).
+5. Non-Admin sessions do not see the Problems section. Admin callers without the
+   role on the REST path receive **403**, which renders the Admin-role notice.
 
 ## Product path — classic XML import/export
 
@@ -1199,6 +1207,9 @@ pipeline.http.allowedHosts=erp.example,*.corp.example,10.0.0.0/8,http://intranet
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-pipe-ir.spec.js`.
 - Surface-filtered Playwright for Test invoke (+ Problems soft-assert) lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-test-invoke.spec.js`.
+- Surface-filtered Playwright for Problems live validation and Re-validate
+  lives under
+  `modules/perc-qa-automation/frontend/tests/developer-pipelines-problems.spec.js`.
 - Surface-filtered Playwright for HTTP datasource save + Test invoke lives under
   `modules/perc-qa-automation/frontend/tests/developer-pipelines-http-execute.spec.js`.
 - Surface-filtered Playwright for webhook hooks save + Test invoke lives under

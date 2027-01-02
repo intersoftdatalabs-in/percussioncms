@@ -3858,7 +3858,9 @@ public class PSDeveloperMessagesTmxParityTest {
    * Issue #8934 (Batch 5 R-S, parent #1690): all R-S Developer keys have non-blank segments in all
    * 21 ship-matrix locales; exactly 522 were back-filled and 72 were already complete. Later
    * complete additions (#9407 one key, #9408 seven keys, #9409 one key, #9921 one key) bring the
-   * backfilled scope to 532 and the R-S scope to 604 (#9947).
+   * backfilled scope to 532 and the R-S scope to 604 (#9947). #9962 added two more complete R-S
+   * keys ({@code Re-validate}, {@code Re-validating…}), bringing the backfilled scope to 534 and
+   * the R-S scope to 606.
    */
   @Test
   public void batchRsDeveloperTranslations_haveAll21ShipLocales() throws Exception {
@@ -3869,16 +3871,17 @@ public class PSDeveloperMessagesTmxParityTest {
 
     List<String> scope = resolveBatchRsScope8934(segsByTuid.keySet());
     assertTrue(
-        scope.size() >= 604,
-        "Expected at least 604 R-S Developer keys (532 backfilled + 72 already complete), got "
+        scope.size() >= 606,
+        "Expected at least 606 R-S Developer keys (534 backfilled + 72 already complete), got "
             + scope.size());
     assertEquals(
-        532,
+        534,
         resolveBatchRsBackfilledScope8934(segsByTuid.keySet()).size(),
-        "Expected exactly 532 Batch 5 R-S backfilled keys (522 from #8934 plus Stored-as-text"
+        "Expected exactly 534 Batch 5 R-S backfilled keys (522 from #8934 plus Stored-as-text"
             + " injection hint added complete by #9407 plus seven extension resource/restore"
             + " keys added complete by #9408 plus Save properties added complete by #9409 plus"
-            + " Replace rendered location with canonical URL added complete by #9921)");
+            + " Replace rendered location with canonical URL added complete by #9921 plus"
+            + " Re-validate and Re-validating… added complete by #9962)");
 
     List<String> gaps = new ArrayList<>();
     for (String tuid : scope) {
@@ -5266,9 +5269,11 @@ public class PSDeveloperMessagesTmxParityTest {
         }
       }
     }
+    // #9962 retired the deferred validation banner key (embedded literal "REST"), so the
+    // backfilled T-Z scope now carries 40 keys with embedded literals instead of 41.
     assertTrue(
-        checkedKeys >= 41,
-        "Expected at least 41 backfilled T-Z Developer keys with embedded literals, got "
+        checkedKeys >= 40,
+        "Expected at least 40 backfilled T-Z Developer keys with embedded literals, got "
             + checkedKeys);
     assertTrue(
         offenders.isEmpty(),

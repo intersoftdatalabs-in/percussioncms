@@ -2134,8 +2134,10 @@ export const DEV_MSG_KEYS = {
     "perc.ui.developer@Design-time validation problems from Admin GET …/validation when that REST is available on the server.",
   PIPE_PROBLEMS_LOADING: "perc.ui.developer@Loading validation problems…",
   PIPE_PROBLEMS_EMPTY: "perc.ui.developer@No validation problems.",
+  PIPE_PROBLEMS_REVALIDATE: "perc.ui.developer@Re-validate",
+  PIPE_PROBLEMS_REVALIDATING: "perc.ui.developer@Re-validating…",
   PIPE_PROBLEMS_UNAVAILABLE:
-    "perc.ui.developer@Validation / problems REST is not available on this server yet (deferred until wave 3 validation ships).",
+    "perc.ui.developer@Validation is not available for this pipeline (application not found or not visible).",
   PIPE_PROBLEMS_ERROR: "perc.ui.developer@Could not load validation problems.",
   PIPE_PROBLEMS_FORBIDDEN:
     "perc.ui.developer@Admin role is required to load pipeline validation problems.",
