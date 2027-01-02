@@ -15,15 +15,7 @@
  * limitations under the License.
  */
 
-import {
-  extractRestErrorMessage,
-  get,
-  getBinary,
-  isApiError,
-  post,
-  postText,
-  put,
-} from "./client";
+import { extractRestErrorMessage, get, getBinary, isApiError, post, put } from "./client";
 import { PATHS } from "./paths";
 
 /** Wire DTO for one configuration catalog entry (#9029 Slice 1). Secret values are masked. */
@@ -149,6 +141,13 @@ export type ConfigurationCatalogImportRow = {
    * {@code selectedKeys}; absent in legacy all-or-nothing results.
    */
   selected?: boolean;
+  /**
+   * Opaque optimistic-concurrency token for the key's live value at preview time (#9905). Echo
+   * the previewed tokens in the apply request's {@code expectedTokens} map so a concurrent change
+   * since the preview is rejected with HTTP 409 instead of silently overwritten. Safe to expose
+   * (keyed server-side, never a raw secret). Absent for unknown keys and legacy payloads.
+   */
+  concurrencyToken?: string;
 };
 
 /** Bulk reset row statuses emitted by {@code POST /configcatalog/reset-bulk} (#9655). */
@@ -167,6 +166,13 @@ export type ConfigurationCatalogBulkResetRow = {
   status?: string;
   restartRequired?: boolean;
   validationError?: string;
+  /**
+   * Opaque optimistic-concurrency token for the key's live value at preview time (#9905). Echo
+   * the previewed tokens in the apply request's {@code expectedTokens} map so a concurrent change
+   * since the preview is rejected with HTTP 409 instead of silently overwritten. Safe to expose
+   * (keyed server-side, never a raw secret). Absent for unknown keys and legacy payloads.
+   */
+  concurrencyToken?: string;
 };
 
 /** Preview/apply result of {@code POST /configcatalog/reset-bulk} (#9655). */
@@ -1009,6 +1015,7 @@ function asConfigurationCatalogBulkResetRow(
     status: textField(body.status),
     restartRequired: boolField(body.restartRequired),
     validationError: textField(body.validationError),
+    concurrencyToken: textField(body.concurrencyToken),
   };
 }
 
@@ -1074,6 +1081,7 @@ export function asConfigurationCatalogBulkResetResult(
 export async function bulkResetConfigurationCatalog(
   keys: string[],
   dryRun: boolean,
+  expectedTokens?: Record<string, string>,
 ): Promise<ConfigurationCatalogBulkResetResult> {
   const normalizedKeys = (keys ?? []).map((key) => (key ?? "").trim());
   if (normalizedKeys.length === 0 || normalizedKeys.some((key) => key === "")) {
@@ -1081,12 +1089,14 @@ export async function bulkResetConfigurationCatalog(
       "At least one configuration key is required",
     );
   }
+  const hasTokens = expectedTokens != null && Object.keys(expectedTokens).length > 0;
   try {
     // Root-wrapped body: CXF/Jackson UNWRAP_ROOT_VALUE binding expects the @XmlRootElement name.
     const wire = await post<unknown>(`${PATHS.CONFIG_CATALOG}/reset-bulk`, {
       ConfigurationCatalogBulkResetRequest: {
         keys: normalizedKeys,
         dryRun,
+        ...(hasTokens ? { expectedTokens } : {}),
       },
     });
     return asConfigurationCatalogBulkResetResult(wire);
@@ -1112,6 +1122,7 @@ function asConfigurationCatalogImportRow(
     restartRequired: boolField(body.restartRequired),
     validationError: textField(body.validationError),
     selected: boolField(body.selected),
+    concurrencyToken: textField(body.concurrencyToken),
   };
 }
 
@@ -1319,18 +1330,28 @@ function lineHasPropertiesSeparator(line: string): boolean {
 
 /**
  * Import a raw {@code .properties} configuration snapshot (#9561):
- * {@code POST /services/configcatalog/import?dryRun=<bool>} with a {@code text/plain} body. The
- * server parses the text (rejecting NUL/control injection, duplicate keys, malformed escapes,
- * and oversized payloads with 400 before any write) and runs the identical diff/apply pipeline
- * as the JSON import — masked secret sentinels are skipped server-side and unknown/read-only
- * keys surface as typed rows. Blank, NUL-bearing, and oversized texts are rejected locally with
- * the same messages the server produces, before any request is sent. {@code selectedKeys}
- * (#9703) restricts a {@code dryRun=false} apply to exactly those payload keys.
+ * {@code POST /services/configcatalog/import-properties} with a root-wrapped JSON body
+ * ({@code {ConfigurationCatalogPropertiesImportRequest: {propertiesText, dryRun, selectedKeys?,
+ * expectedTokens?}}}). The server parses the text (rejecting NUL/control injection, duplicate
+ * keys, malformed escapes, and oversized payloads with 400 before any write) and runs the
+ * identical diff/apply pipeline as the JSON import — masked secret sentinels are skipped
+ * server-side and unknown/read-only keys surface as typed rows. Blank, NUL-bearing, and oversized
+ * texts are rejected locally with the same messages the server produces, before any request is
+ * sent. {@code selectedKeys} (#9703) restricts a {@code dryRun=false} apply to exactly those
+ * payload keys.
+ *
+ * <p>Optimistic concurrency (#9905): {@code expectedTokens} rides in the JSON BODY, never the URL
+ * query string. In the URL, ~60 keys need roughly 8.2&nbsp;KB of {@code key:token} text and trip
+ * Jetty's 8192-byte header limit (HTTP 431 before the request reaches the resource), and a key
+ * containing {@code :} (a dynamic logger key) cannot survive the {@code key:token} split. The
+ * legacy raw {@code text/plain} endpoint ({@code POST /import?dryRun=}) still exists server-side
+ * for unconditional applies but no longer accepts expectations.
  */
 export async function importConfigurationCatalogProperties(
   text: string,
   dryRun: boolean,
   selectedKeys?: string[],
+  expectedTokens?: Record<string, string>,
 ): Promise<ConfigurationCatalogImportResult> {
   if (!text || !text.trim()) {
     throw new ConfigurationCatalogValidationError("Properties import payload is required");
@@ -1345,21 +1366,24 @@ export async function importConfigurationCatalogProperties(
   if (text.includes("\0")) {
     throw new ConfigurationCatalogValidationError("Properties import payload must not contain NUL");
   }
+  const tokenEntries = Object.entries(expectedTokens ?? {}).filter(
+    (entry): entry is [string, string] => entry[1] != null && entry[1] !== "",
+  );
+  const hasTokens = tokenEntries.length > 0;
+  // Body JSON field (#9905 follow-up): tokens (and dryRun/selectedKeys) travel in the POST body
+  // so a bulk apply never builds a multi-KB request URL; absent selectedKeys keeps the legacy
+  // all-or-nothing apply, absent/empty tokens keep the legacy unconditional apply.
+  const request = {
+    propertiesText: text,
+    dryRun,
+    ...(selectedKeys !== undefined ? { selectedKeys } : {}),
+    ...(hasTokens ? { expectedTokens: Object.fromEntries(tokenEntries) } : {}),
+  };
   try {
-    // Selective apply (#9703): repeated ?selectedKeys= parameters; absent (undefined) keeps the
-    // legacy all-or-nothing apply, a provided list restricts the apply to those keys server-side.
-    const params = new URLSearchParams();
-    params.set("dryRun", dryRun ? "true" : "false");
-    if (selectedKeys !== undefined) {
-      for (const key of selectedKeys) {
-        params.append("selectedKeys", key);
-      }
-    }
-    const wire = await postText<unknown>(
-      `${PATHS.CONFIG_CATALOG}/import?${params.toString()}`,
-      text,
-      { "Content-Type": "text/plain" },
-    );
+    // Root-wrapped body: CXF/Jackson UNWRAP_ROOT_VALUE binding expects the @XmlRootElement name.
+    const wire = await post<unknown>(`${PATHS.CONFIG_CATALOG}/import-properties`, {
+      ConfigurationCatalogPropertiesImportRequest: request,
+    });
     return asConfigurationCatalogImportResult(wire);
   } catch (err) {
     rethrowMapped(err);
@@ -1382,12 +1406,15 @@ export async function importConfigurationCatalog(
   payload: ConfigurationCatalogImportPayload,
   dryRun: boolean,
   selectedKeys?: string[],
+  expectedTokens?: Record<string, string>,
 ): Promise<ConfigurationCatalogImportResult> {
+  const hasTokens = expectedTokens != null && Object.keys(expectedTokens).length > 0;
   const request = {
     schemaVersion: payload.schemaVersion ?? CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
     ...(payload.exportedAt ? { exportedAt: payload.exportedAt } : {}),
     dryRun,
     ...(selectedKeys !== undefined ? { selectedKeys } : {}),
+    ...(hasTokens ? { expectedTokens } : {}),
     entries: (payload.entries ?? []).map((e) => ({
       key: e.key,
       currentValue: e.currentValue ?? null,
@@ -2264,15 +2291,25 @@ export async function exportConfigurationCatalogBackup(
 export async function rollbackConfigurationCatalogEntry(
   key: string,
   backupId?: string,
+  expectedCurrentValue?: string,
 ): Promise<ConfigurationCatalogEntry> {
   const trimmed = (key ?? "").trim();
   if (!trimmed) {
     throw new ConfigurationCatalogNotFoundError();
   }
   const trimmedBackupId = backupId?.trim();
+  const params = new URLSearchParams();
+  if (trimmedBackupId) {
+    params.set("backupId", trimmedBackupId);
+  }
+  // Optimistic concurrency (#9905): stale expectation is HTTP 409 with nothing restored.
+  if (expectedCurrentValue !== undefined) {
+    params.set("expectedCurrentValue", expectedCurrentValue);
+  }
+  const suffix = params.toString();
   const url =
     `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/rollback` +
-    (trimmedBackupId ? `?backupId=${encodeURIComponent(trimmedBackupId)}` : "");
+    (suffix ? `?${suffix}` : "");
   try {
     const payload = await post<unknown>(url);
     const entry = asConfigurationCatalogEntry(payload);
@@ -2294,12 +2331,18 @@ export async function rollbackConfigurationCatalogEntry(
  */
 export async function resetConfigurationCatalogEntry(
   key: string,
+  expectedCurrentValue?: string,
 ): Promise<ConfigurationCatalogEntry> {
   const trimmed = (key ?? "").trim();
   if (!trimmed) {
     throw new ConfigurationCatalogNotFoundError();
   }
-  const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/reset`;
+  // Optimistic concurrency (#9905): stale expectation is HTTP 409 with nothing written.
+  const suffix =
+    expectedCurrentValue !== undefined
+      ? `?${new URLSearchParams({ expectedCurrentValue }).toString()}`
+      : "";
+  const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/reset${suffix}`;
   try {
     const payload = await post<unknown>(url);
     const entry = asConfigurationCatalogEntry(payload);
@@ -2322,12 +2365,18 @@ export async function resetConfigurationCatalogEntry(
  */
 export async function clearConfigurationCatalogSecret(
   key: string,
+  expectedCurrentValue?: string,
 ): Promise<ConfigurationCatalogEntry> {
   const trimmed = (key ?? "").trim();
   if (!trimmed) {
     throw new ConfigurationCatalogNotFoundError();
   }
-  const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/clear-secret`;
+  // Optimistic concurrency (#9905): stale expectation is HTTP 409 with nothing cleared.
+  const suffix =
+    expectedCurrentValue !== undefined
+      ? `?${new URLSearchParams({ expectedCurrentValue }).toString()}`
+      : "";
+  const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/clear-secret${suffix}`;
   try {
     const payload = await post<unknown>(url);
     const entry = asConfigurationCatalogEntry(payload);

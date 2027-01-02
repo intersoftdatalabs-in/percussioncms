@@ -235,6 +235,14 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       ConfigurationCatalog.Definition definition, String oldRaw, String restoredRaw) {}
 
   /**
+   * One key's live value snapshot used for an optimistic-concurrency expectation check (#9905).
+   * {@code oldRaw} is the raw live value read under the per-file write lock; it is only ever
+   * surfaced to callers through {@link #maskedForAudit} in the 409 message.
+   */
+  private record ExpectationTarget(
+      ConfigurationCatalog.Definition definition, String oldRaw) {}
+
+  /**
    * Per-source-file write locks (#9702): one {@link ReentrantLock} per canonical source-file path,
    * shared across adaptor instances in this JVM (production is a singleton, but tests and embedded
    * contexts may instantiate several). Mutating operations hold the lock(s) for every file they
@@ -956,7 +964,18 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     Set<String> selectedKeys = normalizeImportSelectedKeys(request.getSelectedKeys(), entries);
     List<ImportPlan> plans = planImportEntries(entries, configXmlLookup.get(), selectedKeys);
     ImportSummary summary = summarizeImportPlans(plans, selectedKeys);
-    ImportApplyOutcome outcome = applyImportIfAllowed(dryRun, summary);
+    // Optimistic concurrency (#9905): every selected known row (CHANGED or UNCHANGED) is a
+    // verification target; unselected rows never block a selective apply. The oldRaw values were
+    // read under the per-file write lock by planImportRow, so a stale preview is rejected with
+    // 409 before any backup, write, or audit.
+    List<ExpectationTarget> expectationTargets =
+        plans.stream()
+            .filter(plan -> isImportSelected(plan, selectedKeys))
+            .filter(plan -> plan.definition() != null)
+            .map(plan -> new ExpectationTarget(plan.definition(), plan.oldRaw()))
+            .toList();
+    ImportApplyOutcome outcome =
+        applyImportIfAllowed(dryRun, summary, expectationTargets, request.getExpectedTokens());
 
     ConfigurationCatalogImportResult result = new ConfigurationCatalogImportResult();
     result.setDryRun(dryRun);
@@ -986,7 +1005,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
    */
   @Override
   public ConfigurationCatalogImportResult importProperties(String propertiesText, Boolean dryRun) {
-    return importProperties(propertiesText, dryRun, null);
+    return importProperties(propertiesText, dryRun, null, null);
   }
 
   /**
@@ -998,9 +1017,24 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   @Override
   public ConfigurationCatalogImportResult importProperties(
       String propertiesText, Boolean dryRun, List<String> selectedKeys) {
+    return importProperties(propertiesText, dryRun, selectedKeys, null);
+  }
+
+  /**
+   * Selective {@code .properties} import with optional optimistic-concurrency expectations
+   * (#9905): same fail-closed RBAC-before-parse contract; {@code expectedTokens} rides onto the
+   * parsed request so a stale preview is rejected with HTTP 409 before any write or audit.
+   */
+  @Override
+  public ConfigurationCatalogImportResult importProperties(
+      String propertiesText,
+      Boolean dryRun,
+      List<String> selectedKeys,
+      Map<String, String> expectedTokens) {
     requireWriteAccess();
     return importEntries(
-        ConfigurationCatalogPropertiesParser.toImportRequest(propertiesText, dryRun, selectedKeys));
+        ConfigurationCatalogPropertiesParser.toImportRequest(
+            propertiesText, dryRun, selectedKeys, expectedTokens));
   }
 
   /** Default a blank schema version and reject any unsupported published schema. */
@@ -1273,7 +1307,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
    * row (all-or-nothing); selective mode (#9703) blocks only on selected ones, so unselected
    * invalid/unknown rows no longer prevent applying the selected valid rows.
    */
-  private ImportApplyOutcome applyImportIfAllowed(boolean dryRun, ImportSummary summary) {
+  private ImportApplyOutcome applyImportIfAllowed(
+      boolean dryRun,
+      ImportSummary summary,
+      List<ExpectationTarget> expectationTargets,
+      Map<String, String> expectedTokens) {
     if (dryRun) {
       return new ImportApplyOutcome(List.of(), 0);
     }
@@ -1281,6 +1319,9 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       throw new IllegalArgumentException(
           "Import rejected: invalid entries for " + String.join(", ", summary.blockingKeys()));
     }
+    // Optimistic concurrency (#9905): reject a stale preview with 409 BEFORE any backup, write,
+    // or audit record; omitting expectedTokens keeps the legacy unconditional apply.
+    requireFreshExpectations(expectationTargets, expectedTokens, "re-preview before applying");
     return new ImportApplyOutcome(
         applyImport(summary.applicable()), summary.applicable().size());
   }
@@ -1302,10 +1343,16 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       return new ImportPlan(null, row, null, null);
     }
     boolean secret = ConfigurationCatalog.isSecret(definition);
-    String oldRaw = rawValue(definition, xmlValues, readOnlyRawValues);
+    // Read under the per-file write lock (#9836/#9905): a log4j2 level is re-read from disk so
+    // the preview token and the apply comparison use the live value, not a stale discovery
+    // snapshot.
+    String oldRaw = rawValueLocked(definition, xmlValues, readOnlyRawValues);
     row.setSourceFile(definition.sourceFile());
     row.setRestartRequired(definition.restartRequired());
     row.setCurrentValue(ConfigurationCatalog.maskValue(oldRaw, secret));
+    // Opaque optimistic-concurrency token for the preview (#9905): echo it as expectedTokens on
+    // apply to get 409-on-stale instead of silently overwriting a concurrent change.
+    row.setConcurrencyToken(ConfigurationCatalog.concurrencyToken(definition, oldRaw));
     // Secret sentinel guardrail: blank or the mask keeps the stored secret — the mask string
     // is never persisted as a real secret and the row never echoes the raw value.
     if (secret
@@ -1581,17 +1628,7 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     // so a lost update can never silently overwrite another administrator's edit. The message
     // carries only the masked current server state (secrets stay ********) so the caller can
     // reload/overwrite deliberately. A null expectation is the legacy unconditional update.
-    if (expectedCurrentValue != null
-        && !ConfigurationCatalog.concurrencyExpectationMatches(
-            definition, oldRaw, expectedCurrentValue)) {
-      throw new WebApplicationException(
-          "Configuration value for '"
-              + key
-              + "' changed since it was read (current: "
-              + maskedForAudit(oldRaw, secret)
-              + "). Reload the latest value before saving again.",
-          Response.Status.CONFLICT);
-    }
+    requireFreshExpectation(definition, oldRaw, expectedCurrentValue, "before saving again");
 
     // Secret rotate guardrail: blank / masked input keeps the stored secret — no file
     // write, no backup, no audit row (nothing changed), and the mask is never persisted.
@@ -1952,11 +1989,17 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
 
   @Override
   public ConfigurationCatalogEntry rollback(String key) {
-    return rollback(key, null);
+    return rollback(key, null, null);
   }
 
   @Override
   public ConfigurationCatalogEntry rollback(String key, String backupId) {
+    return rollback(key, backupId, null);
+  }
+
+  @Override
+  public ConfigurationCatalogEntry rollback(
+      String key, String backupId, String expectedCurrentValue) {
     requireWriteAccess();
     ReadOnlyConfigDomains.Discovery discovery = discovery();
     ConfigurationCatalog.Definition definition =
@@ -1973,16 +2016,23 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     // Serialize backup resolution, snapshot read, restore, and per-key refresh/audit per
     // canonical source file (#9702), so no concurrent write can land between them.
     return withFileWriteLocks(
-        List.of(target), () -> rollbackLocked(definition, discovery, backupId));
+        List.of(target),
+        () -> rollbackLocked(definition, discovery, backupId, expectedCurrentValue));
   }
 
   private ConfigurationCatalogEntry rollbackLocked(
       ConfigurationCatalog.Definition definition,
       ReadOnlyConfigDomains.Discovery discovery,
-      String backupId) {
+      String backupId,
+      String expectedCurrentValue) {
     String key = definition.key();
     Path target = targetPathFor(definition);
     try {
+      // Optimistic concurrency (#9905): verify the requested key's expected token against its
+      // live value re-read under the lock BEFORE resolving/reading a snapshot, backing up,
+      // restoring, or auditing — a stale expectation is 409 and touches nothing.
+      String liveRaw = rawValueLocked(definition, configXmlLookup.get(), discovery.rawValues());
+      requireFreshExpectation(definition, liveRaw, expectedCurrentValue, "before rolling back");
       Path backup = resolveBackup(target, key, backupId);
       byte[] backupBytes = ConfigurationCatalogFileStore.readAll(backup);
       // File-wide correctness (#9702): the restore reverts the entire source file, so compute
@@ -2327,6 +2377,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
    */
   @Override
   public ConfigurationCatalogEntry resetToDefault(String key) {
+    return resetToDefault(key, null);
+  }
+
+  @Override
+  public ConfigurationCatalogEntry resetToDefault(String key, String expectedCurrentValue) {
     requireWriteAccess();
     ReadOnlyConfigDomains.Discovery discovery = discovery();
     ConfigurationCatalog.Definition definition =
@@ -2340,16 +2395,21 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     }
     Path target = targetPathFor(definition);
     return withFileWriteLocks(
-        List.of(target), () -> resetToDefaultLocked(key, definition, discovery));
+        List.of(target),
+        () -> resetToDefaultLocked(key, definition, discovery, expectedCurrentValue));
   }
 
   private ConfigurationCatalogEntry resetToDefaultLocked(
       String key,
       ConfigurationCatalog.Definition definition,
-      ReadOnlyConfigDomains.Discovery discovery) {
+      ReadOnlyConfigDomains.Discovery discovery,
+      String expectedCurrentValue) {
     boolean secret = ConfigurationCatalog.isSecret(definition);
     Map<String, String> xmlValues = configXmlLookup.get();
     String oldRaw = rawValueLocked(definition, xmlValues, discovery.rawValues());
+    // Optimistic concurrency (#9905): stale expectation -> 409 before any backup, write, or
+    // audit; null keeps the legacy unconditional reset.
+    requireFreshExpectation(definition, oldRaw, expectedCurrentValue, "before resetting");
     // The shipped default is a catalog constant, not user input, so it is persisted verbatim
     // (null = remove the key); the cross-key guards still run so a reset can never produce a
     // rejected pair (e.g. allowedOrigins=* while allowCredentials=true).
@@ -2402,6 +2462,11 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
    */
   @Override
   public ConfigurationCatalogEntry clearSecret(String key) {
+    return clearSecret(key, null);
+  }
+
+  @Override
+  public ConfigurationCatalogEntry clearSecret(String key, String expectedCurrentValue) {
     requireWriteAccess();
     ReadOnlyConfigDomains.Discovery discovery = discovery();
     ConfigurationCatalog.Definition definition =
@@ -2415,13 +2480,15 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     }
     Path target = targetPathFor(definition);
     return withFileWriteLocks(
-        List.of(target), () -> clearSecretLocked(key, definition, discovery));
+        List.of(target),
+        () -> clearSecretLocked(key, definition, discovery, expectedCurrentValue));
   }
 
   private ConfigurationCatalogEntry clearSecretLocked(
       String key,
       ConfigurationCatalog.Definition definition,
-      ReadOnlyConfigDomains.Discovery discovery) {
+      ReadOnlyConfigDomains.Discovery discovery,
+      String expectedCurrentValue) {
     boolean secret = ConfigurationCatalog.isSecret(definition);
     if (!secret) {
       throw new IllegalArgumentException(
@@ -2439,6 +2506,10 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
     }
     Map<String, String> xmlValues = configXmlLookup.get();
     String oldRaw = rawValueLocked(definition, xmlValues, discovery.rawValues());
+    // Optimistic concurrency (#9905): check before the idempotent no-op too — a caller holding a
+    // token from a previously configured secret must see 409 when the secret was already
+    // cleared, not a misleading success. Stale -> 409 before any backup, write, or audit.
+    requireFreshExpectation(definition, oldRaw, expectedCurrentValue, "before clearing");
     if (StringUtils.isBlank(oldRaw)) {
       // Nothing configured: idempotent no-op (no write, backup, or audit row to explain).
       return entryForLiveValue(definition, oldRaw);
@@ -2571,9 +2642,29 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
           "Bulk reset rejected: invalid, read-only, or unknown keys for "
               + String.join(", ", blockingKeys));
     }
+    // Optimistic concurrency (#9905): verify every known key's previewed token against its live
+    // value read under the lock BEFORE any backup, write, or audit; a stale preview is 409 with
+    // nothing written. Omitting expectedTokens keeps the legacy unconditional apply.
+    verifyBulkResetExpectations(plans, request.getExpectedTokens());
     result.setAppliedCount(applicable.size());
     result.setBackupFileNames(applyBulkReset(applicable));
     return result;
+  }
+
+  /**
+   * Optimistic-concurrency gate for a bulk-reset apply (#9905): every known key in the batch is
+   * a verification target. Stale expectations reject the whole batch with HTTP 409 before any
+   * backup, file write, or audit record.
+   */
+  private static void verifyBulkResetExpectations(
+      List<ResetPlan> plans, Map<String, String> expectedTokens) {
+    requireFreshExpectations(
+        plans.stream()
+            .filter(plan -> plan.definition() != null)
+            .map(plan -> new ExpectationTarget(plan.definition(), plan.oldRaw()))
+            .toList(),
+        expectedTokens,
+        "re-preview before applying");
   }
 
   /** Build one bulk-reset row (validation-free defaults; cross-key rules run over all plans). */
@@ -2593,12 +2684,18 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       return new ResetPlan(null, row, null, null);
     }
     boolean secret = ConfigurationCatalog.isSecret(definition);
-    String oldRaw = rawValue(definition, xmlValues, discovery.rawValues());
+    // Read under the per-file write lock (#9836/#9905): a log4j2 level is re-read from disk so
+    // the preview token and the apply comparison use the live value, not a stale discovery
+    // snapshot.
+    String oldRaw = rawValueLocked(definition, xmlValues, discovery.rawValues());
     String resetValue = definition.defaultValue();
     row.setSourceFile(definition.sourceFile());
     row.setRestartRequired(definition.restartRequired());
     row.setCurrentValue(ConfigurationCatalog.maskValue(oldRaw, secret));
     row.setDefaultValue(ConfigurationCatalog.maskValue(resetValue, secret));
+    // Opaque optimistic-concurrency token for the preview (#9905): echo it as expectedTokens on
+    // apply to get 409-on-stale instead of silently overwriting a concurrent change.
+    row.setConcurrencyToken(ConfigurationCatalog.concurrencyToken(definition, oldRaw));
     if (definition.readOnly()) {
       row.setStatus(ConfigurationCatalogBulkResetRow.STATUS_READ_ONLY);
       row.setValidationError(
@@ -3167,6 +3264,73 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
       return "<unset>";
     }
     return ConfigurationCatalog.maskValue(rawValue, secret);
+  }
+
+  /**
+   * Optimistic-concurrency check shared by the single-key action paths (#9905, mirroring the
+   * #9794 typed-write contract): a supplied expectation that no longer matches {@code oldRaw}
+   * rejects with HTTP 409 carrying only the masked current state; {@code null} skips the check
+   * (legacy unconditional behavior).
+   */
+  private static void requireFreshExpectation(
+      ConfigurationCatalog.Definition definition,
+      String oldRaw,
+      String expectedCurrentValue,
+      String retryHint) {
+    if (expectedCurrentValue == null
+        || ConfigurationCatalog.concurrencyExpectationMatches(
+            definition, oldRaw, expectedCurrentValue)) {
+      return;
+    }
+    throw new WebApplicationException(
+        "Configuration value for '"
+            + definition.key()
+            + "' changed since it was read (current: "
+            + maskedForAudit(oldRaw, ConfigurationCatalog.isSecret(definition))
+            + "). Reload the latest value "
+            + retryHint
+            + ".",
+        Response.Status.CONFLICT);
+  }
+
+  /**
+   * Optimistic-concurrency check for the multi-key apply paths (#9905, import and bulk reset):
+   * every target whose key carries a non-null entry in {@code expectedTokens} is compared against
+   * its live raw value read under the lock. Any mismatch rejects the whole apply with HTTP 409
+   * listing the stale keys and their masked current states, before any backup, file write, or
+   * audit record; a null/empty map skips the check (legacy unconditional apply).
+   */
+  private static void requireFreshExpectations(
+      List<ExpectationTarget> targets, Map<String, String> expectedTokens, String retryHint) {
+    if (expectedTokens == null || expectedTokens.isEmpty()) {
+      return;
+    }
+    List<String> conflicts = new ArrayList<>();
+    for (ExpectationTarget target : targets) {
+      String key = target.definition().key();
+      String expected = expectedTokens.get(key);
+      if (expected == null) {
+        continue;
+      }
+      if (!ConfigurationCatalog.concurrencyExpectationMatches(
+          target.definition(), target.oldRaw(), expected)) {
+        conflicts.add(
+            key
+                + " (current: "
+                + maskedForAudit(target.oldRaw(), ConfigurationCatalog.isSecret(target.definition()))
+                + ")");
+      }
+    }
+    if (conflicts.isEmpty()) {
+      return;
+    }
+    throw new WebApplicationException(
+        "Configuration changed since the preview for: "
+            + String.join(", ", conflicts)
+            + ". Reload the latest values and "
+            + retryHint
+            + ".",
+        Response.Status.CONFLICT);
   }
 
   private ConfigurationCatalogEntry enrich(ConfigurationCatalogEntry entry) {

@@ -92,10 +92,34 @@ public final class ConfigurationCatalogPropertiesParser {
    */
   public static ConfigurationCatalogImportRequest toImportRequest(
       String text, Boolean dryRun, List<String> selectedKeys) {
+    return toImportRequest(text, dryRun, selectedKeys, null);
+  }
+
+  /**
+   * As {@link #toImportRequest(String, Boolean, List)} plus the optional per-key
+   * optimistic-concurrency expectations (#9905): {@code expectedTokens} (key to preview
+   * concurrency token) is carried verbatim (defensively copied) onto the request so an apply
+   * rejects a stale preview with HTTP 409. {@code null} keeps the legacy unconditional apply.
+   *
+   * @param text the raw {@code .properties} payload
+   * @param dryRun {@code true}/null for a preview-only diff, {@code false} to apply after review
+   * @param selectedKeys optional explicit key selection; {@code null} = legacy all-or-nothing
+   * @param expectedTokens optional per-key concurrency expectations; {@code null} = no check
+   * @return the import request whose entries carry the parsed proposed values
+   * @throws IllegalArgumentException on any malformed payload (see class Javadoc); messages never
+   *     contain payload values
+   */
+  public static ConfigurationCatalogImportRequest toImportRequest(
+      String text,
+      Boolean dryRun,
+      List<String> selectedKeys,
+      java.util.Map<String, String> expectedTokens) {
     ConfigurationCatalogImportRequest request = new ConfigurationCatalogImportRequest();
     request.setSchemaVersion(ConfigurationCatalogExport.SCHEMA_VERSION);
     request.setDryRun(dryRun);
     request.setSelectedKeys(selectedKeys == null ? null : new ArrayList<>(selectedKeys));
+    request.setExpectedTokens(
+        expectedTokens == null ? null : new java.util.LinkedHashMap<>(expectedTokens));
     request.setEntries(parse(text));
     return request;
   }

@@ -58,64 +58,91 @@ public class ConfigurationCatalogClearSecretResourceTest {
 
   @Test
   public void clearSecretDelegatesAndReturnsEntry() {
-    when(adaptor.clearSecret("auth.mail.password")).thenReturn(clearedSecretEntry());
+    when(adaptor.clearSecret("auth.mail.password", null)).thenReturn(clearedSecretEntry());
 
-    ConfigurationCatalogEntry out = resource.clearSecretEntry("auth.mail.password");
+    ConfigurationCatalogEntry out = resource.clearSecretEntry("auth.mail.password", null);
 
     assertEquals("auth.mail.password", out.getKey());
     assertFalse(out.getSecretConfigured());
     assertEquals("2026-01-01T10:00:00Z", out.getLastModifiedAt());
-    verify(adaptor).clearSecret("auth.mail.password");
+    verify(adaptor).clearSecret("auth.mail.password", null);
   }
 
   @Test
   public void clearSecretUnknownKeyIs404() {
-    when(adaptor.clearSecret("no.such.key")).thenReturn(null);
+    when(adaptor.clearSecret("no.such.key", null)).thenReturn(null);
 
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.clearSecretEntry("no.such.key"));
+        assertThrows(
+            WebApplicationException.class, () -> resource.clearSecretEntry("no.such.key", null));
     assertEquals(404, ex.getResponse().getStatus());
   }
 
   @Test
   public void clearSecretNonSecretOrRequiredIs400() {
-    when(adaptor.clearSecret("auth.mail.host"))
+    when(adaptor.clearSecret("auth.mail.host", null))
         .thenThrow(new IllegalArgumentException("not a secret entry"));
-    when(adaptor.clearSecret("custom.requiredSecretPin"))
+    when(adaptor.clearSecret("custom.requiredSecretPin", null))
         .thenThrow(new IllegalArgumentException("required secret cannot be cleared"));
 
     WebApplicationException nonSecret =
         assertThrows(
-            WebApplicationException.class, () -> resource.clearSecretEntry("auth.mail.host"));
+            WebApplicationException.class,
+            () -> resource.clearSecretEntry("auth.mail.host", null));
     assertEquals(400, nonSecret.getResponse().getStatus());
 
     WebApplicationException required =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.clearSecretEntry("custom.requiredSecretPin"));
+            () -> resource.clearSecretEntry("custom.requiredSecretPin", null));
     assertEquals(400, required.getResponse().getStatus());
   }
 
   @Test
   public void clearSecretForbiddenPassesThrough() {
-    when(adaptor.clearSecret("auth.mail.password"))
+    when(adaptor.clearSecret("auth.mail.password", null))
         .thenThrow(new WebApplicationException("Admin role required", 403));
 
     WebApplicationException ex =
         assertThrows(
-            WebApplicationException.class, () -> resource.clearSecretEntry("auth.mail.password"));
+            WebApplicationException.class,
+            () -> resource.clearSecretEntry("auth.mail.password", null));
     assertEquals(403, ex.getResponse().getStatus());
   }
 
   @Test
   public void clearSecretReadOnlyPassesThrough405() {
-    when(adaptor.clearSecret("perc-datasources.db.password"))
+    when(adaptor.clearSecret("perc-datasources.db.password", null))
         .thenThrow(new WebApplicationException("read-only", 405));
 
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.clearSecretEntry("perc-datasources.db.password"));
+            () -> resource.clearSecretEntry("perc-datasources.db.password", null));
     assertEquals(405, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void clearSecretForwardsExpectedCurrentValueAndPassesThrough409() {
+    // #9905: the expectedCurrentValue query parameter rides through verbatim to the 3-arg
+    // adaptor overload; a stale expectation surfaces as 409 untouched.
+    when(adaptor.clearSecret("auth.mail.password", "v1.read-token"))
+        .thenReturn(clearedSecretEntry());
+    ConfigurationCatalogEntry out =
+        resource.clearSecretEntry("auth.mail.password", "v1.read-token");
+    assertEquals("auth.mail.password", out.getKey());
+    verify(adaptor).clearSecret("auth.mail.password", "v1.read-token");
+
+    when(adaptor.clearSecret("auth.mail.password", "v1.stale-token"))
+        .thenThrow(
+            new WebApplicationException(
+                "Configuration value for 'auth.mail.password' changed since it was read"
+                    + " (current: ********). Reload the latest value before clearing.",
+                409));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.clearSecretEntry("auth.mail.password", "v1.stale-token"));
+    assertEquals(409, ex.getResponse().getStatus());
   }
 }

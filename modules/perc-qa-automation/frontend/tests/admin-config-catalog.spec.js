@@ -1510,6 +1510,289 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     assertQuietConsole(consoleErrors);
   });
 
+  test("stale-token import apply shows the 409 re-preview banner and echoes preview tokens (#9905)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: dry-run preview rows carry concurrencyToken; the apply echoes
+    // them as expectedTokens and the server answers 409 (another admin changed the key since
+    // the preview). The conflict banner keeps the preview visible and Re-preview fetches a
+    // fresh preview with the new value/token; nothing is written.
+    const consoleErrors = watchConsole(page);
+    const importBodies = [];
+    let previewReads = 0;
+    const stalePort = {
+      ...PORT_ENTRY,
+      currentValue: "8080",
+      modifiedFromDefault: true,
+      concurrencyToken: "v1.read-token",
+    };
+    await page.route("**/configcatalog**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (request.method() === "POST" && url.includes("/configcatalog/import")) {
+        const body = request.postDataJSON();
+        const payload = body.ConfigurationCatalogImportRequest ?? body;
+        importBodies.push(payload);
+        if (payload.dryRun !== false) {
+          previewReads += 1;
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              dryRun: true,
+              schemaVersion: "1",
+              applied: false,
+              changedCount: 1,
+              unchangedCount: 0,
+              invalidCount: 0,
+              skippedCount: 0,
+              appliedCount: 0,
+              restartRequiredKeys: ["bindPort"],
+              backupFileNames: [],
+              rows: [
+                {
+                  key: "bindPort",
+                  sourceFile: "server.properties",
+                  currentValue: previewReads === 1 ? "9992" : "8081",
+                  proposedValue: "8080",
+                  status: "CHANGED",
+                  restartRequired: true,
+                  concurrencyToken:
+                    previewReads === 1 ? "v1.read-token" : "v1.fresh-token",
+                },
+              ],
+            }),
+          });
+        }
+        return route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({
+            message:
+              "Configuration changed since the preview for: bindPort (current: 8081). Reload the latest values and re-preview before applying.",
+          }),
+        });
+      }
+      if (request.method() !== "GET") {
+        return route.continue();
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([stalePort]),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-import-button").click();
+    await page
+      .getByTestId("config-import-textarea")
+      .fill(
+        JSON.stringify({
+          schemaVersion: "1",
+          entries: [{ key: "bindPort", currentValue: "8080" }],
+        }),
+      );
+    await page.getByTestId("config-import-preview-button").click();
+    await expect(page.getByTestId("config-import-diff-table")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-import-apply-button").click();
+    await page.getByTestId("config-import-confirm-button").click();
+
+    await expect(page.getByTestId("config-import-conflict")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-import-conflict")).toContainText("8081");
+    expect(importBodies).toHaveLength(2);
+    expect(importBodies[1]).toMatchObject({
+      dryRun: false,
+      expectedTokens: { bindPort: "v1.read-token" },
+    });
+    await expect(page.getByTestId("config-import-diff-table")).toBeVisible();
+    await page.screenshot({
+      path: path.join(__dirname, "..", "test-results", "live-proof-9905-import-conflict.png"),
+    });
+
+    await page.getByTestId("config-import-conflict-repreview").click();
+    await expect(page.getByTestId("config-import-conflict")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-import-current-bindPort")).toContainText("8081");
+    expect(importBodies).toHaveLength(3);
+    expect(importBodies[2]).toMatchObject({ dryRun: true });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("stale-token bulk reset and reset action show actionable conflict banners (#9905)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    const bulkBodies = [];
+    const resetUrls = [];
+    let bulkPreviewReads = 0;
+    let detailReads = 0;
+    const stalePort = {
+      ...PORT_ENTRY,
+      currentValue: "8080",
+      modifiedFromDefault: true,
+      concurrencyToken: "v1.action-read",
+    };
+    const latestPort = {
+      ...PORT_ENTRY,
+      currentValue: "8181",
+      modifiedFromDefault: true,
+      concurrencyToken: "v1.action-fresh",
+    };
+    await page.route("**/configcatalog**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (request.method() === "POST" && url.includes("/configcatalog/reset-bulk")) {
+        const body = request.postDataJSON();
+        const payload = body.ConfigurationCatalogBulkResetRequest ?? body;
+        bulkBodies.push(payload);
+        if (payload.dryRun !== false) {
+          bulkPreviewReads += 1;
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              dryRun: true,
+              applied: false,
+              requestedCount: 1,
+              changedCount: 1,
+              unchangedCount: 0,
+              invalidCount: 0,
+              appliedCount: 0,
+              restartRequiredKeys: ["bindPort"],
+              backupFileNames: [],
+              rows: [
+                {
+                  key: "bindPort",
+                  sourceFile: "server.properties",
+                  currentValue: bulkPreviewReads === 1 ? "8080" : "8181",
+                  defaultValue: "9992",
+                  status: "CHANGED",
+                  restartRequired: true,
+                  concurrencyToken:
+                    bulkPreviewReads === 1 ? "v1.read-token" : "v1.fresh-token",
+                },
+              ],
+            }),
+          });
+        }
+        return route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({
+            message:
+              "Configuration changed since the preview for: bindPort (current: 8181). Reload the latest values and re-preview before applying.",
+          }),
+        });
+      }
+      if (request.method() === "POST" && url.includes("/configcatalog/bindPort/reset")) {
+        resetUrls.push(url);
+        return route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({
+            message:
+              "Configuration value for 'bindPort' changed since it was read (current: 8181). Reload the latest value before resetting.",
+          }),
+        });
+      }
+      if (request.method() !== "GET") {
+        return route.continue();
+      }
+      if (/\/configcatalog\/bindPort(\?|$)/.test(url)) {
+        detailReads += 1;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(detailReads === 1 ? stalePort : latestPort),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([stalePort]),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+    await expect(page.getByTestId("config-row-bindPort")).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // Bulk reset apply: preview token echoed, 409 shows the re-preview banner.
+    await page.getByTestId("config-select-bindPort").check();
+    await page.getByTestId("config-bulk-reset-button").click();
+    await expect(page.getByTestId("config-bulk-reset-row-bindPort")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId("config-bulk-reset-apply-button").click();
+    await expect(page.getByTestId("config-bulk-reset-confirm")).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.getByTestId("config-bulk-reset-confirm-ok").click();
+    await expect(page.getByTestId("config-bulk-reset-conflict")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-bulk-reset-conflict")).toContainText("8181");
+    expect(bulkBodies[1]).toMatchObject({
+      keys: ["bindPort"],
+      dryRun: false,
+      expectedTokens: { bindPort: "v1.read-token" },
+    });
+    await page.getByTestId("config-bulk-reset-conflict-repreview").click();
+    await expect(page.getByTestId("config-bulk-reset-conflict")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-bulk-reset-current-bindPort")).toContainText("8181");
+    await page.getByTestId("config-bulk-reset-close").click();
+
+    // Reset action: stale token 409 shows the action-conflict banner with Reload only.
+    await page.getByTestId("config-inspect-bindPort").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await page.getByTestId("config-reset-button").click();
+    await expect(page.getByTestId("config-reset-confirm")).toBeVisible({ timeout: 10_000 });
+    await page.getByTestId("config-reset-confirm-ok").click();
+    await expect(page.getByTestId("config-action-conflict")).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-action-conflict")).toContainText("8181");
+    expect(resetUrls).toHaveLength(1);
+    expect(resetUrls[0]).toContain("expectedCurrentValue=v1.action-read");
+    await page.screenshot({
+      path: path.join(__dirname, "..", "test-results", "live-proof-9905-action-conflict.png"),
+    });
+    await page.getByTestId("config-action-conflict-reload").click();
+    await expect(page.getByTestId("config-action-conflict")).toHaveCount(0, {
+      timeout: 20_000,
+    });
+    await expect(page.getByTestId("config-detail-current")).toContainText("8181");
+    assertQuietConsole(consoleErrors);
+  });
+
   test("403 from the API surfaces the forbidden message, not a table", async ({
     page,
   }) => {

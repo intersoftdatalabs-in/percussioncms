@@ -22,6 +22,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Redacted configuration catalog import request for {@code POST /configcatalog/import} (#9120,
@@ -42,6 +43,7 @@ public class ConfigurationCatalogImportRequest {
   private String exportedAt;
   private Boolean dryRun;
   private List<String> selectedKeys;
+  private Map<String, String> expectedTokens;
   private List<ConfigurationCatalogEntry> entries;
 
   public ConfigurationCatalogImportRequest() {}
@@ -115,6 +117,26 @@ public class ConfigurationCatalogImportRequest {
 
   public void setSelectedKeys(List<String> selectedKeys) {
     this.selectedKeys = selectedKeys;
+  }
+
+  /**
+   * Optional per-key optimistic-concurrency expectations (#9905): key to the preview row's opaque
+   * {@code concurrencyToken} (or, for non-secret keys, the exact current value). On an apply
+   * ({@code dryRun=false}) every selected/applicable key with an entry here is verified against
+   * the live value under the per-file write lock before any backup, file write, or audit; a stale
+   * expectation is HTTP 409 (nothing written). Absent/null (and keys omitted from the map) keeps
+   * the legacy unconditional apply. Ignored on a dry-run preview.
+   */
+  @Schema(
+      description =
+          "Optional per-key optimistic-concurrency expectations (key -> preview concurrencyToken);"
+              + " stale on apply is HTTP 409 with nothing written (#9905)")
+  public Map<String, String> getExpectedTokens() {
+    return expectedTokens;
+  }
+
+  public void setExpectedTokens(Map<String, String> expectedTokens) {
+    this.expectedTokens = expectedTokens;
   }
 
   /** Export-shaped entries; each entry's {@code currentValue} is the proposed value. */

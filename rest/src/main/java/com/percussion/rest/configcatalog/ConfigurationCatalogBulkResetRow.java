@@ -58,6 +58,7 @@ public class ConfigurationCatalogBulkResetRow {
   private String status;
   private Boolean restartRequired;
   private String validationError;
+  private String concurrencyToken;
 
   public ConfigurationCatalogBulkResetRow() {}
 
@@ -120,5 +121,24 @@ public class ConfigurationCatalogBulkResetRow {
 
   public void setValidationError(String validationError) {
     this.validationError = validationError;
+  }
+
+  /**
+   * Opaque optimistic-concurrency token for the row key's live value at preview time (#9905).
+   * Echo the previewed tokens back on an apply via the request's {@code expectedTokens} map so a
+   * concurrent change since the preview is rejected with HTTP 409 instead of silently overwritten.
+   * Always safe to expose (keyed server-side HMAC, never a raw secret value). {@code null} for
+   * unknown keys.
+   */
+  @Schema(
+      description =
+          "Opaque optimistic-concurrency token of the live value at preview time; echo as"
+              + " expectedTokens on apply for 409-on-stale protection (#9905)")
+  public String getConcurrencyToken() {
+    return concurrencyToken;
+  }
+
+  public void setConcurrencyToken(String concurrencyToken) {
+    this.concurrencyToken = concurrencyToken;
   }
 }

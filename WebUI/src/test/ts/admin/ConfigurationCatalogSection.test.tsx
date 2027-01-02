@@ -1073,7 +1073,11 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
     );
     // #9702: confirming rolls back to the exact snapshot the preview resolved.
-    expect(mockedRollback).toHaveBeenCalledWith("bindPort", ROLLBACK_DIFF_BACKUP_ID);
+    expect(mockedRollback).toHaveBeenCalledWith(
+      "bindPort",
+      ROLLBACK_DIFF_BACKUP_ID,
+      undefined,
+    );
     expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
   });
 
@@ -1154,7 +1158,11 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       expect(screen.getByTestId("config-detail-current").textContent).toContain("9992"),
     );
     expect(mockedRollback).toHaveBeenCalledTimes(1);
-    expect(mockedRollback).toHaveBeenCalledWith("bindPort", ROLLBACK_DIFF_BACKUP_ID);
+    expect(mockedRollback).toHaveBeenCalledWith(
+      "bindPort",
+      ROLLBACK_DIFF_BACKUP_ID,
+      undefined,
+    );
     expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Rolled back/);
   });
 
@@ -1397,7 +1405,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       );
       expect(nativeConfirmSpy).not.toHaveBeenCalled();
       expect(screen.queryByTestId("config-reset-confirm")).toBeNull();
-      expect(mockedReset).toHaveBeenCalledWith("bindPort");
+      expect(mockedReset).toHaveBeenCalledWith("bindPort", undefined);
       expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Reset to the shipped/);
       // After the reset the entry is back at its default, so the button disables again.
       expect((screen.getByTestId("config-reset-button") as HTMLButtonElement).disabled).toBe(true);
@@ -1579,7 +1587,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
 
     // A's reset still runs and updates the catalog row, but must not
     // overwrite B's detail/editor or surface A's success in B's panel.
-    await waitFor(() => expect(mockedReset).toHaveBeenCalledWith("bindPort"));
+    await waitFor(() => expect(mockedReset).toHaveBeenCalledWith("bindPort", undefined));
     await waitFor(() =>
       expect(screen.getByTestId("config-current-bindPort").textContent).toContain("9992"),
     );
@@ -1772,7 +1780,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       fireEvent.click(screen.getByTestId("config-bulk-reset-confirm-ok"));
 
       await waitFor(() =>
-        expect(mockedBulkReset).toHaveBeenCalledWith(["bindPort"], false),
+        expect(mockedBulkReset).toHaveBeenCalledWith(["bindPort"], false, undefined),
       );
       expect(await screen.findByTestId("config-bulk-reset-success")).toBeDefined();
       expect(screen.getByTestId("config-bulk-reset-success").textContent).toContain(
@@ -2056,7 +2064,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     fireEvent.click(screen.getByTestId("config-bulk-reset-confirm-ok"));
 
     await waitFor(() =>
-      expect(mockedBulkReset).toHaveBeenCalledWith(["bindPort"], false),
+      expect(mockedBulkReset).toHaveBeenCalledWith(["bindPort"], false, undefined),
     );
     await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
     await waitFor(() =>
@@ -2196,7 +2204,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("config-detail-current").textContent).toContain("9090"),
     );
-    expect(mockedRollback).toHaveBeenCalledWith("bindPort", newestId);
+    expect(mockedRollback).toHaveBeenCalledWith("bindPort", newestId, undefined);
     expect(screen.getByTestId("config-edit-success").textContent).toMatch(
       /Rolled back to the selected backup/,
     );
@@ -3460,6 +3468,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       },
       false,
       ["bindPort"],
+      undefined,
     );
     await waitFor(() =>
       expect(screen.getByTestId("config-pending-restart-banner").textContent).toContain("bindPort"),
@@ -3594,7 +3603,13 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("config-import-success").textContent).toMatch(/1 keys changed/),
     );
-    expect(mockedImportProperties).toHaveBeenNthCalledWith(2, propertiesText, false, ["bindPort"]);
+    expect(mockedImportProperties).toHaveBeenNthCalledWith(
+      2,
+      propertiesText,
+      false,
+      ["bindPort"],
+      undefined,
+    );
     expect(mockedImport).not.toHaveBeenCalled();
     expect(screen.queryByTestId("config-import-error")).toBeNull();
   });
@@ -3769,6 +3784,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       expect.objectContaining({ schemaVersion: "1" }),
       false,
       ["responseCloseDelay"],
+      undefined,
     );
   });
 
@@ -6718,5 +6734,242 @@ describe("ConfigurationCatalogSection URL deep links (#9795)", () => {
         .getByTestId("config-pending-restart-cluster-table")
         .getAttribute("aria-label"),
     ).toBe("Pending-restart cluster details");
+  });
+
+  // --- Optimistic concurrency on import / bulk reset / actions (#9905) ---
+
+  it("import apply echoes preview concurrency tokens and a 409 shows a re-preview conflict banner (#9905)", async () => {
+    const applyJson = JSON.stringify({
+      schemaVersion: "1",
+      entries: [{ key: "bindPort", currentValue: "8080" }],
+    });
+    const preview = {
+      dryRun: true,
+      schemaVersion: "1",
+      applied: false,
+      changedCount: 1,
+      unchangedCount: 0,
+      invalidCount: 0,
+      skippedCount: 0,
+      appliedCount: 0,
+      restartRequiredKeys: ["bindPort"],
+      backupFileNames: [],
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "9992",
+          proposedValue: "8080",
+          status: "CHANGED",
+          restartRequired: true,
+          concurrencyToken: "v1.read-token",
+        },
+      ],
+    };
+    const refreshed = {
+      ...preview,
+      rows: [
+        {
+          ...preview.rows[0],
+          currentValue: "8081",
+          concurrencyToken: "v1.fresh-token",
+        },
+      ],
+    };
+    mockedList.mockResolvedValue([PORT]);
+    mockedImport
+      .mockResolvedValueOnce(preview)
+      .mockRejectedValueOnce(
+        new ConfigurationCatalogConflictError(
+          "Configuration changed since the preview for: bindPort (current: 8081).",
+        ),
+      )
+      .mockResolvedValueOnce(refreshed);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-import-button"));
+    fireEvent.change(screen.getByTestId("config-import-textarea"), {
+      target: { value: applyJson },
+    });
+    fireEvent.click(screen.getByTestId("config-import-preview-button"));
+    await screen.findByTestId("config-import-apply-button");
+    fireEvent.click(screen.getByTestId("config-import-apply-button"));
+    fireEvent.click(screen.getByTestId("config-import-confirm-button"));
+
+    const banner = await screen.findByTestId("config-import-conflict");
+    expect(banner.textContent).toContain("8081");
+    // The apply echoed the preview row's token so the server rejected the stale preview.
+    expect(mockedImport).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ schemaVersion: "1" }),
+      false,
+      ["bindPort"],
+      { bindPort: "v1.read-token" },
+    );
+    // The preview stays visible; Re-preview re-runs the dry run and clears the banner.
+    expect(screen.getByTestId("config-import-diff-table")).toBeDefined();
+    expect(screen.queryByTestId("config-import-success")).toBeNull();
+    fireEvent.click(screen.getByTestId("config-import-conflict-repreview"));
+    await waitFor(() => expect(screen.queryByTestId("config-import-conflict")).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByTestId("config-import-current-bindPort").textContent).toContain(
+        "8081",
+      ),
+    );
+    expect(mockedImport).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ schemaVersion: "1" }),
+      true,
+    );
+  });
+
+  it("bulk reset apply echoes preview concurrency tokens and a 409 shows a re-preview conflict banner (#9905)", async () => {
+    const preview = {
+      dryRun: true,
+      applied: false,
+      requestedCount: 1,
+      changedCount: 1,
+      unchangedCount: 0,
+      invalidCount: 0,
+      appliedCount: 0,
+      restartRequiredKeys: ["bindPort"],
+      backupFileNames: [],
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "8080",
+          defaultValue: "9992",
+          status: "CHANGED",
+          restartRequired: true,
+          concurrencyToken: "v1.read-token",
+        },
+      ],
+    };
+    const refreshed = {
+      ...preview,
+      rows: [
+        {
+          ...preview.rows[0],
+          currentValue: "8181",
+          concurrencyToken: "v1.fresh-token",
+        },
+      ],
+    };
+    mockedList.mockResolvedValue([PORT]);
+    mockedBulkReset
+      .mockResolvedValueOnce(preview)
+      .mockRejectedValueOnce(
+        new ConfigurationCatalogConflictError(
+          "Configuration changed since the preview for: bindPort (current: 8181).",
+        ),
+      )
+      .mockResolvedValueOnce(refreshed);
+    render(<ConfigurationCatalogSection />);
+    await screen.findByTestId("config-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-select-bindPort"));
+    fireEvent.click(screen.getByTestId("config-bulk-reset-button"));
+    await screen.findByTestId("config-bulk-reset-row-bindPort");
+    fireEvent.click(screen.getByTestId("config-bulk-reset-apply-button"));
+    await screen.findByTestId("config-bulk-reset-confirm");
+    fireEvent.click(screen.getByTestId("config-bulk-reset-confirm-ok"));
+
+    const banner = await screen.findByTestId("config-bulk-reset-conflict");
+    expect(banner.textContent).toContain("8181");
+    expect(mockedBulkReset).toHaveBeenNthCalledWith(2, ["bindPort"], false, {
+      bindPort: "v1.read-token",
+    });
+    // The preview stays visible; Re-preview re-runs the dry run and clears the banner.
+    expect(screen.getByTestId("config-bulk-reset-table")).toBeDefined();
+    expect(screen.queryByTestId("config-bulk-reset-success")).toBeNull();
+    fireEvent.click(screen.getByTestId("config-bulk-reset-conflict-repreview"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("config-bulk-reset-conflict")).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("config-bulk-reset-current-bindPort").textContent).toContain(
+        "8181",
+      ),
+    );
+    expect(mockedBulkReset).toHaveBeenNthCalledWith(3, ["bindPort"], true);
+  });
+
+  it("reset stale-token 409 shows the action conflict banner and Reload re-inspects the key (#9905)", async () => {
+    const stalePort = { ...PORT, concurrencyToken: "v1.read-token" };
+    const latestPort = {
+      ...PORT,
+      currentValue: "8081",
+      concurrencyToken: "v1.fresh-token",
+    };
+    mockedList.mockResolvedValue([stalePort]);
+    mockedGet.mockResolvedValueOnce(stalePort).mockResolvedValue(latestPort);
+    mockedReset.mockRejectedValue(
+      new ConfigurationCatalogConflictError(
+        "Configuration value for 'bindPort' changed since it was read (current: 8081).",
+      ),
+    );
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-reset-button"));
+    await screen.findByTestId("config-reset-confirm");
+    fireEvent.click(screen.getByTestId("config-reset-confirm-ok"));
+
+    const banner = await screen.findByTestId("config-action-conflict");
+    expect(banner.textContent).toContain("8081");
+    expect(mockedReset).toHaveBeenCalledWith("bindPort", "v1.read-token");
+    expect(screen.queryByTestId("config-edit-error")).toBeNull();
+    // Reload re-inspects the key for its fresh value/token; the action is never retried.
+    fireEvent.click(screen.getByTestId("config-action-conflict-reload"));
+    await waitFor(() =>
+      expect(screen.getByTestId("config-detail-current").textContent).toContain("8081"),
+    );
+    expect(screen.queryByTestId("config-action-conflict")).toBeNull();
+    expect(mockedReset).toHaveBeenCalledTimes(1);
+  });
+
+  it("rollback stale-token 409 shows the action conflict banner and restores nothing (#9905)", async () => {
+    const stalePort = { ...PORT, concurrencyToken: "v1.read-token" };
+    mockedList.mockResolvedValue([stalePort]);
+    mockedGet.mockResolvedValue(stalePort);
+    mockedRollbackDiff.mockResolvedValue({
+      key: "bindPort",
+      sourceFile: "server.properties",
+      backupId: ROLLBACK_DIFF_BACKUP_ID,
+      timestamp: "2026-01-01T00:00:00Z",
+      changedCount: 1,
+      siblingChangedCount: 0,
+      rows: [
+        {
+          key: "bindPort",
+          sourceFile: "server.properties",
+          currentValue: "8080",
+          backupValue: "9992",
+          secret: false,
+          restartRequired: true,
+        },
+      ],
+    });
+    mockedRollback.mockRejectedValue(
+      new ConfigurationCatalogConflictError(
+        "Configuration value for 'bindPort' changed since it was read (current: 8080).",
+      ),
+    );
+    render(<ConfigurationCatalogSection />);
+    fireEvent.click(await screen.findByTestId("config-inspect-bindPort"));
+    await screen.findByTestId("config-detail");
+    fireEvent.click(screen.getByTestId("config-rollback-button"));
+    await screen.findByTestId("config-rollback-confirm");
+    fireEvent.click(screen.getByTestId("config-rollback-confirm-ok"));
+
+    const banner = await screen.findByTestId("config-action-conflict");
+    expect(banner.textContent).toContain("8080");
+    expect(mockedRollback).toHaveBeenCalledWith(
+      "bindPort",
+      ROLLBACK_DIFF_BACKUP_ID,
+      "v1.read-token",
+    );
+    expect(screen.queryByTestId("config-edit-error")).toBeNull();
+    expect(screen.queryByTestId("config-edit-success")).toBeNull();
   });
 });

@@ -31,6 +31,7 @@ import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -283,29 +284,29 @@ public class ConfigurationCatalogResourceTest {
   public void rollbackDelegatesAndReturnsEntry() {
     ConfigurationCatalogEntry expected = entry("bindPort");
     expected.setCurrentValue("9992");
-    when(adaptor.rollback("bindPort", null)).thenReturn(expected);
-    ConfigurationCatalogEntry out = resource.rollbackEntry("bindPort", null);
+    when(adaptor.rollback("bindPort", null, null)).thenReturn(expected);
+    ConfigurationCatalogEntry out = resource.rollbackEntry("bindPort", null, null);
     assertEquals("9992", out.getCurrentValue());
-    verify(adaptor).rollback("bindPort", null);
+    verify(adaptor).rollback("bindPort", null, null);
   }
 
   @Test
   public void rollbackUnknownKeyIs404() {
-    when(adaptor.rollback("no.such.key", null)).thenReturn(null);
+    when(adaptor.rollback("no.such.key", null, null)).thenReturn(null);
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.rollbackEntry("no.such.key", null));
+            () -> resource.rollbackEntry("no.such.key", null, null));
     assertEquals(404, ex.getResponse().getStatus());
   }
 
   @Test
   public void rollbackWithoutBackupIs404() {
-    when(adaptor.rollback("bindPort", null))
+    when(adaptor.rollback("bindPort", null, null))
         .thenThrow(new WebApplicationException("No backup available", 404));
     WebApplicationException ex =
         assertThrows(
-            WebApplicationException.class, () -> resource.rollbackEntry("bindPort", null));
+            WebApplicationException.class, () -> resource.rollbackEntry("bindPort", null, null));
     assertEquals(404, ex.getResponse().getStatus());
   }
 
@@ -313,42 +314,42 @@ public class ConfigurationCatalogResourceTest {
   public void rollbackWithQueryBackupIdDelegatesTargetedRestore() {
     ConfigurationCatalogEntry expected = entry("bindPort");
     expected.setCurrentValue("9992");
-    when(adaptor.rollback("bindPort", "server.properties.bak.20260101000000000"))
+    when(adaptor.rollback("bindPort", "server.properties.bak.20260101000000000", null))
         .thenReturn(expected);
     ConfigurationCatalogEntry out =
-        resource.rollbackEntry("bindPort", "server.properties.bak.20260101000000000");
+        resource.rollbackEntry("bindPort", "server.properties.bak.20260101000000000", null);
     assertEquals("9992", out.getCurrentValue());
-    verify(adaptor).rollback("bindPort", "server.properties.bak.20260101000000000");
+    verify(adaptor).rollback("bindPort", "server.properties.bak.20260101000000000", null);
   }
 
   @Test
   public void rollbackBlankBackupIdDelegatesToLatest() {
     // A blank backupId keeps the #9062 latest-backup behavior in the adaptor.
     ConfigurationCatalogEntry expected = entry("bindPort");
-    when(adaptor.rollback("bindPort", "  ")).thenReturn(expected);
-    resource.rollbackEntry("bindPort", "  ");
-    verify(adaptor).rollback("bindPort", "  ");
+    when(adaptor.rollback("bindPort", "  ", null)).thenReturn(expected);
+    resource.rollbackEntry("bindPort", "  ", null);
+    verify(adaptor).rollback("bindPort", "  ", null);
   }
 
   @Test
   public void rollbackInvalidBackupIdIs400() {
-    when(adaptor.rollback("bindPort", "../server.properties.bak.1"))
+    when(adaptor.rollback("bindPort", "../server.properties.bak.1", null))
         .thenThrow(new IllegalArgumentException("Invalid backupId '../server.properties.bak.1'"));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.rollbackEntry("bindPort", "../server.properties.bak.1"));
+            () -> resource.rollbackEntry("bindPort", "../server.properties.bak.1", null));
     assertEquals(400, ex.getResponse().getStatus());
   }
 
   @Test
   public void rollbackUnknownBackupIdIs404() {
-    when(adaptor.rollback("bindPort", "server.properties.bak.999"))
+    when(adaptor.rollback("bindPort", "server.properties.bak.999", null))
         .thenThrow(new WebApplicationException("Backup not found", 404));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.rollbackEntry("bindPort", "server.properties.bak.999"));
+            () -> resource.rollbackEntry("bindPort", "server.properties.bak.999", null));
     assertEquals(404, ex.getResponse().getStatus());
   }
 
@@ -360,30 +361,30 @@ public class ConfigurationCatalogResourceTest {
     expected.setModifiedFromDefault(false);
     expected.setPendingRestart(true);
     expected.setRestartRequired(true);
-    when(adaptor.resetToDefault("bindPort")).thenReturn(expected);
-    ConfigurationCatalogEntry out = resource.resetEntry("bindPort");
+    when(adaptor.resetToDefault("bindPort", null)).thenReturn(expected);
+    ConfigurationCatalogEntry out = resource.resetEntry("bindPort", null);
     assertEquals("9992", out.getCurrentValue());
     assertEquals(Boolean.TRUE, out.getPendingRestart());
-    verify(adaptor).resetToDefault("bindPort");
+    verify(adaptor).resetToDefault("bindPort", null);
   }
 
   @Test
   public void resetUnknownKeyIs4049481() {
-    when(adaptor.resetToDefault("no.such.key")).thenReturn(null);
+    when(adaptor.resetToDefault("no.such.key", null)).thenReturn(null);
     WebApplicationException ex =
         assertThrows(
-            WebApplicationException.class, () -> resource.resetEntry("no.such.key"));
+            WebApplicationException.class, () -> resource.resetEntry("no.such.key", null));
     assertEquals(404, ex.getResponse().getStatus());
   }
 
   @Test
   public void resetReadOnlyKeyIs4059481() {
-    when(adaptor.resetToDefault("log4j2.logger.com.percussion.level"))
+    when(adaptor.resetToDefault("log4j2.logger.com.percussion.level", null))
         .thenThrow(new WebApplicationException("read-only", 405));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.resetEntry("log4j2.logger.com.percussion.level"));
+            () -> resource.resetEntry("log4j2.logger.com.percussion.level", null));
     assertEquals(405, ex.getResponse().getStatus());
   }
 
@@ -391,20 +392,21 @@ public class ConfigurationCatalogResourceTest {
   public void resetForbiddenIs403Not4049481() {
     // RBAC runs in the adaptor before lookup, so a non-admin caller must not learn
     // whether a key exists (no existence oracle) — same contract as update/rollback.
-    when(adaptor.resetToDefault("bindPort"))
+    when(adaptor.resetToDefault("bindPort", null))
         .thenThrow(new WebApplicationException("Admin role required", 403));
     WebApplicationException ex =
-        assertThrows(WebApplicationException.class, () -> resource.resetEntry("bindPort"));
+        assertThrows(
+            WebApplicationException.class, () -> resource.resetEntry("bindPort", null));
     assertEquals(403, ex.getResponse().getStatus());
   }
 
   @Test
   public void resetCrossKeyViolationIs4009481() {
-    when(adaptor.resetToDefault("allowedOrigins"))
+    when(adaptor.resetToDefault("allowedOrigins", null))
         .thenThrow(new IllegalArgumentException("Invalid value for 'allowedOrigins'"));
     WebApplicationException ex =
         assertThrows(
-            WebApplicationException.class, () -> resource.resetEntry("allowedOrigins"));
+            WebApplicationException.class, () -> resource.resetEntry("allowedOrigins", null));
     assertEquals(400, ex.getResponse().getStatus());
   }
 
@@ -1295,9 +1297,10 @@ public class ConfigurationCatalogResourceTest {
     expected.setChangedCount(1);
     expected.setRows(List.of(row));
     String text = "# sourceFile: server.properties\nbindPort=8080\n";
-    when(adaptor.importProperties(text, Boolean.TRUE, null)).thenReturn(expected);
+    when(adaptor.importProperties(text, Boolean.TRUE, null, null)).thenReturn(expected);
 
-    ConfigurationCatalogImportResult out = resource.importCatalogProperties("true", null, null, text);
+    ConfigurationCatalogImportResult out =
+        resource.importCatalogProperties("true", null, null, text);
 
     assertEquals(Boolean.TRUE, out.getDryRun());
     assertEquals(1, out.getRows().size());
@@ -1306,7 +1309,7 @@ public class ConfigurationCatalogResourceTest {
     assertTrue(out.getBackupFileNames().isEmpty(), "null collections normalize to empty");
     assertEquals(0, out.getExcludedCount());
     assertEquals(1, out.getSelectedCount());
-    verify(adaptor).importProperties(text, Boolean.TRUE, null);
+    verify(adaptor).importProperties(text, Boolean.TRUE, null, null);
   }
 
   @Test
@@ -1318,7 +1321,10 @@ public class ConfigurationCatalogResourceTest {
     expected.setRows(List.of());
     String text = "bindPort=8080\nresponseCloseDelay=25\n";
     when(adaptor.importProperties(
-            text, Boolean.FALSE, List.of("bindPort", "responseCloseDelay", "requireHTTPS")))
+            text,
+            Boolean.FALSE,
+            List.of("bindPort", "responseCloseDelay", "requireHTTPS"),
+            null))
         .thenReturn(expected);
 
     ConfigurationCatalogImportResult out =
@@ -1328,7 +1334,10 @@ public class ConfigurationCatalogResourceTest {
     assertEquals(Boolean.FALSE, out.getDryRun());
     verify(adaptor)
         .importProperties(
-            text, Boolean.FALSE, List.of("bindPort", "responseCloseDelay", "requireHTTPS"));
+            text,
+            Boolean.FALSE,
+            List.of("bindPort", "responseCloseDelay", "requireHTTPS"),
+            null);
   }
 
   @Test
@@ -1344,11 +1353,11 @@ public class ConfigurationCatalogResourceTest {
     UriInfo uriInfo = mock(UriInfo.class);
     MultivaluedMap<String, String> query = new MultivaluedHashMap<>();
     when(uriInfo.getQueryParameters()).thenReturn(query);
-    when(adaptor.importProperties(text, Boolean.FALSE, null)).thenReturn(expected);
+    when(adaptor.importProperties(text, Boolean.FALSE, null, null)).thenReturn(expected);
 
     resource.importCatalogProperties("false", List.of(), uriInfo, text);
 
-    verify(adaptor).importProperties(text, Boolean.FALSE, null);
+    verify(adaptor).importProperties(text, Boolean.FALSE, null, null);
   }
 
   @Test
@@ -1364,16 +1373,16 @@ public class ConfigurationCatalogResourceTest {
     MultivaluedMap<String, String> query = new MultivaluedHashMap<>();
     query.add("selectedKeys", "");
     when(uriInfo.getQueryParameters()).thenReturn(query);
-    when(adaptor.importProperties(text, Boolean.FALSE, List.of(""))).thenReturn(expected);
+    when(adaptor.importProperties(text, Boolean.FALSE, List.of(""), null)).thenReturn(expected);
 
     resource.importCatalogProperties("false", List.of(""), uriInfo, text);
 
-    verify(adaptor).importProperties(text, Boolean.FALSE, List.of(""));
+    verify(adaptor).importProperties(text, Boolean.FALSE, List.of(""), null);
   }
 
   @Test
   public void importPropertiesNullResultIs500() {
-    when(adaptor.importProperties("bindPort=8080\n", null, null)).thenReturn(null);
+    when(adaptor.importProperties("bindPort=8080\n", null, null, null)).thenReturn(null);
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
@@ -1383,7 +1392,7 @@ public class ConfigurationCatalogResourceTest {
 
   @Test
   public void importPropertiesMalformedPayloadIs400() {
-    when(adaptor.importProperties("bindPort=8080\nbindPort=9092\n", Boolean.TRUE, null))
+    when(adaptor.importProperties("bindPort=8080\nbindPort=9092\n", Boolean.TRUE, null, null))
         .thenThrow(
             new IllegalArgumentException(
                 "Duplicate configuration key in import payload: 'bindPort'"));
@@ -1391,8 +1400,7 @@ public class ConfigurationCatalogResourceTest {
         assertThrows(
             WebApplicationException.class,
             () ->
-                resource.importCatalogProperties(
-                    "true", null, null, "bindPort=8080\nbindPort=9092\n"));
+                resource.importCatalogProperties("true", null, null, "bindPort=8080\nbindPort=9092\n"));
     assertEquals(400, ex.getResponse().getStatus());
   }
 
@@ -1400,12 +1408,13 @@ public class ConfigurationCatalogResourceTest {
   public void importPropertiesForbiddenPassesThrough403BeforeParsing() {
     // The sitemanage adaptor runs RBAC before parsing, so non-Admins get 403 even for
     // malformed properties text (never a 400 oracle).
-    when(adaptor.importProperties("not even properties", Boolean.TRUE, null))
+    when(adaptor.importProperties("not even properties", Boolean.TRUE, null, null))
         .thenThrow(new WebApplicationException("Admin role required", 403));
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> resource.importCatalogProperties("true", null, null, "not even properties"));
+            () ->
+                resource.importCatalogProperties("true", null, null, "not even properties"));
     assertEquals(403, ex.getResponse().getStatus());
   }
 
@@ -1427,7 +1436,8 @@ public class ConfigurationCatalogResourceTest {
     WebApplicationException ex =
         assertThrows(
             WebApplicationException.class,
-            () -> unconfigured.importCatalogProperties("true", null, null, "bindPort=8080\n"));
+            () ->
+                unconfigured.importCatalogProperties("true", null, null, "bindPort=8080\n"));
     assertEquals(503, ex.getResponse().getStatus());
   }
 
@@ -1457,11 +1467,11 @@ public class ConfigurationCatalogResourceTest {
     WebApplicationException rollbackEx =
         assertThrows(
             WebApplicationException.class,
-            () -> unconfigured.rollbackEntry("bindPort", null));
+            () -> unconfigured.rollbackEntry("bindPort", null, null));
     assertEquals(503, rollbackEx.getResponse().getStatus());
     WebApplicationException resetEx =
         assertThrows(
-            WebApplicationException.class, () -> unconfigured.resetEntry("bindPort"));
+            WebApplicationException.class, () -> unconfigured.resetEntry("bindPort", null));
     assertEquals(503, resetEx.getResponse().getStatus());
     WebApplicationException auditEx =
         assertThrows(
@@ -1837,5 +1847,250 @@ public class ConfigurationCatalogResourceTest {
                 resource.exportEntries(
                     null, null, null, null, null, null, null, "nope", "json"));
     assertEquals(400, ex.getResponse().getStatus());
+  }
+
+  // --- Optimistic concurrency on write paths (#9905) ---
+
+  @Test
+  public void rollbackForwardsExpectedCurrentValueAnd409PassesThrough() {
+    ConfigurationCatalogEntry expected = entry("bindPort");
+    expected.setCurrentValue("9992");
+    when(adaptor.rollback("bindPort", null, "v1.read-token")).thenReturn(expected);
+    ConfigurationCatalogEntry out = resource.rollbackEntry("bindPort", null, "v1.read-token");
+    assertEquals("9992", out.getCurrentValue());
+    verify(adaptor).rollback("bindPort", null, "v1.read-token");
+
+    when(adaptor.rollback("bindPort", null, "v1.stale-token"))
+        .thenThrow(
+            new WebApplicationException(
+                "Configuration value for 'bindPort' changed since it was read (current: 8081)."
+                    + " Reload the latest value before rolling back.",
+                409));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.rollbackEntry("bindPort", null, "v1.stale-token"));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void resetForwardsExpectedCurrentValueAnd409PassesThrough() {
+    ConfigurationCatalogEntry expected = entry("bindPort");
+    expected.setCurrentValue("9992");
+    when(adaptor.resetToDefault("bindPort", "v1.read-token")).thenReturn(expected);
+    ConfigurationCatalogEntry out = resource.resetEntry("bindPort", "v1.read-token");
+    assertEquals("9992", out.getCurrentValue());
+    verify(adaptor).resetToDefault("bindPort", "v1.read-token");
+
+    when(adaptor.resetToDefault("bindPort", "v1.stale-token"))
+        .thenThrow(
+            new WebApplicationException(
+                "Configuration value for 'bindPort' changed since it was read (current: 8081)."
+                    + " Reload the latest value before resetting.",
+                409));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class,
+            () -> resource.resetEntry("bindPort", "v1.stale-token"));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void resetBulkForwardsExpectedTokensAnd409PassesThrough() {
+    ConfigurationCatalogBulkResetRequest request =
+        new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), Boolean.FALSE);
+    request.setExpectedTokens(Map.of("bindPort", "v1.read-token"));
+    ConfigurationCatalogBulkResetResult expected = new ConfigurationCatalogBulkResetResult();
+    expected.setDryRun(false);
+    expected.setApplied(true);
+    when(adaptor.resetEntries(request)).thenReturn(expected);
+
+    ConfigurationCatalogBulkResetResult out = resource.resetBulkEntries(request);
+
+    assertEquals(Boolean.TRUE, out.getApplied());
+    verify(adaptor).resetEntries(request);
+    assertEquals("v1.read-token", request.getExpectedTokens().get("bindPort"));
+
+    ConfigurationCatalogBulkResetRequest stale =
+        new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), Boolean.FALSE);
+    stale.setExpectedTokens(Map.of("bindPort", "v1.stale-token"));
+    when(adaptor.resetEntries(stale))
+        .thenThrow(
+            new WebApplicationException(
+                "Configuration changed since the preview for: bindPort (current: 8081)."
+                    + " Reload the latest values and re-preview before applying.",
+                409));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.resetBulkEntries(stale));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  @Test
+  public void importForwardsExpectedTokensAnd409PassesThrough() {
+    ConfigurationCatalogImportRequest request =
+        new ConfigurationCatalogImportRequest(
+            ConfigurationCatalogExport.SCHEMA_VERSION,
+            null,
+            Boolean.FALSE,
+            List.of(entry("bindPort")));
+    request.setExpectedTokens(Map.of("bindPort", "v1.read-token"));
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setApplied(true);
+    when(adaptor.importEntries(request)).thenReturn(expected);
+
+    ConfigurationCatalogImportResult out = resource.importCatalog(request);
+
+    assertEquals(Boolean.TRUE, out.getApplied());
+    verify(adaptor).importEntries(request);
+    assertEquals("v1.read-token", request.getExpectedTokens().get("bindPort"));
+
+    when(adaptor.importEntries(null))
+        .thenThrow(
+            new WebApplicationException(
+                "Configuration changed since the preview for: bindPort (current: 8081)."
+                    + " Reload the latest values and re-preview before applying.",
+                409));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> resource.importCatalog(null));
+    assertEquals(409, ex.getResponse().getStatus());
+  }
+
+  // --- #9905 follow-up: expectedTokens in the JSON body, never the URL (431 + colon keys) ---
+
+  @Test
+  public void importPropertiesJsonForwardsBodyTokensForSixtyKeysAndColonKey() {
+    // 60-key bulk apply plus a colon-containing (dynamic logger) key: the whole map must reach
+    // the adaptor verbatim as a JSON body field — the old ?expectedTokens=key:token query form
+    // needed ~8.2KB of URL (Jetty 431) and split the colon key at the first ':'.
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setApplied(true);
+    expected.setAppliedCount(61);
+    expected.setRows(List.of());
+    StringBuilder text = new StringBuilder();
+    Map<String, String> tokens = new java.util.LinkedHashMap<>();
+    for (int i = 0; i < 60; i++) {
+      String key = "bulk.key." + i;
+      text.append(key).append("=v").append(i).append("\n");
+      tokens.put(key, "v1.token-" + i + "-0123456789abcdef0123456789abcdef");
+    }
+    String colonKey = "log4j2.logger.com.example:extra.level";
+    text.append("log4j2.logger.com.example\\:extra.level=DEBUG\n");
+    tokens.put(colonKey, "v1.colon-token");
+    String payload = text.toString();
+    List<String> selected = new java.util.ArrayList<>(tokens.keySet());
+    when(adaptor.importProperties(payload, Boolean.FALSE, selected, tokens)).thenReturn(expected);
+
+    ConfigurationCatalogPropertiesImportRequest request =
+        new ConfigurationCatalogPropertiesImportRequest();
+    request.setPropertiesText(payload);
+    request.setDryRun(Boolean.FALSE);
+    request.setSelectedKeys(selected);
+    request.setExpectedTokens(tokens);
+
+    ConfigurationCatalogImportResult out = resource.importCatalogPropertiesJson(request);
+
+    assertTrue(out.getApplied(), "matching body tokens must apply (stubbed adaptor)");
+    verify(adaptor).importProperties(payload, Boolean.FALSE, selected, tokens);
+  }
+
+  @Test
+  public void importPropertiesJsonStaleColonKeyTokenIs409() {
+    // The colon key must survive transport intact so the adaptor's per-key check can reject a
+    // stale expectation for that exact key with 409 (not silently skip/misparse it).
+    String colonKey = "log4j2.logger.com.example:extra.level";
+    Map<String, String> tokens = Map.of(colonKey, "v1.stale-token");
+    String payload = "log4j2.logger.com.example\\:extra.level=DEBUG\n";
+    when(adaptor.importProperties(payload, Boolean.FALSE, null, tokens))
+        .thenThrow(
+            new WebApplicationException(
+                "Configuration changed since the preview for: " + colonKey + " (current: INFO)."
+                    + " Reload the latest values and re-preview before applying.",
+                409));
+
+    ConfigurationCatalogPropertiesImportRequest request =
+        new ConfigurationCatalogPropertiesImportRequest();
+    request.setPropertiesText(payload);
+    request.setDryRun(Boolean.FALSE);
+    request.setExpectedTokens(tokens);
+
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.importCatalogPropertiesJson(request));
+    assertEquals(409, ex.getResponse().getStatus());
+    verify(adaptor).importProperties(payload, Boolean.FALSE, null, tokens);
+  }
+
+  @Test
+  public void importPropertiesJsonAbsentTokensAndNullBodyDelegateNullsToAdaptor() {
+    // No expectedTokens map = legacy unconditional apply (null forwarded); a null body delegates
+    // a null text so the adaptor's RBAC-first 400 applies (resource never parses payloads).
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setRows(List.of());
+    when(adaptor.importProperties("bindPort=8080\n", Boolean.FALSE, null, null))
+        .thenReturn(expected);
+    ConfigurationCatalogPropertiesImportRequest request =
+        new ConfigurationCatalogPropertiesImportRequest("bindPort=8080\n", Boolean.FALSE);
+    assertEquals(Boolean.FALSE, resource.importCatalogPropertiesJson(request).getDryRun());
+    verify(adaptor).importProperties("bindPort=8080\n", Boolean.FALSE, null, null);
+
+    when(adaptor.importProperties(null, null, null, null))
+        .thenThrow(new IllegalArgumentException("Properties import payload is required"));
+    WebApplicationException ex =
+        assertThrows(
+            WebApplicationException.class, () -> resource.importCatalogPropertiesJson(null));
+    assertEquals(400, ex.getResponse().getStatus());
+    verify(adaptor).importProperties(null, null, null, null);
+  }
+
+  @Test
+  public void importPropertiesLegacyTextModeForwardsNullTokens() {
+    // The legacy text/plain mode no longer accepts ?expectedTokens= (ignored if sent); it must
+    // forward null expectations so the apply stays unconditional exactly as before the removal.
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setRows(List.of());
+    String text = "bindPort=8080\n";
+    when(adaptor.importProperties(text, Boolean.FALSE, null, null)).thenReturn(expected);
+
+    resource.importCatalogProperties("false", null, null, text);
+
+    verify(adaptor).importProperties(text, Boolean.FALSE, null, null);
+  }
+
+  @Test
+  public void concurrencyTokenDtoAccessorsRoundTrip() {
+    // #9905: preview row tokens and expectedTokens maps round-trip through the wire DTOs.
+    ConfigurationCatalogImportRow importRow = new ConfigurationCatalogImportRow();
+    importRow.setConcurrencyToken("v1.import");
+    assertEquals("v1.import", importRow.getConcurrencyToken());
+
+    ConfigurationCatalogBulkResetRow resetRow = new ConfigurationCatalogBulkResetRow();
+    resetRow.setConcurrencyToken("v1.reset");
+    assertEquals("v1.reset", resetRow.getConcurrencyToken());
+
+    ConfigurationCatalogImportRequest importRequest =
+        new ConfigurationCatalogImportRequest();
+    importRequest.setExpectedTokens(Map.of("bindPort", "v1.a"));
+    assertEquals("v1.a", importRequest.getExpectedTokens().get("bindPort"));
+
+    ConfigurationCatalogBulkResetRequest resetRequest =
+        new ConfigurationCatalogBulkResetRequest();
+    resetRequest.setExpectedTokens(Map.of("bindPort", "v1.b"));
+    assertEquals("v1.b", resetRequest.getExpectedTokens().get("bindPort"));
+
+    // #9905 follow-up: the .properties JSON-body DTO carries tokens keyed by the exact catalog
+    // key, including a colon-containing logger key (no separator parsing anywhere).
+    ConfigurationCatalogPropertiesImportRequest propertiesRequest =
+        new ConfigurationCatalogPropertiesImportRequest("bindPort=8080\n", Boolean.FALSE);
+    propertiesRequest.setExpectedTokens(
+        Map.of("log4j2.logger.com.example:extra.level", "v1.colon"));
+    assertEquals(
+        "v1.colon", propertiesRequest.getExpectedTokens().get("log4j2.logger.com.example:extra.level"));
+    assertEquals("bindPort=8080\n", propertiesRequest.getPropertiesText());
+    assertEquals(Boolean.FALSE, propertiesRequest.getDryRun());
   }
 }

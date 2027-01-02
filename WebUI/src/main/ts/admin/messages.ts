@@ -998,6 +998,17 @@ export const ADMIN_MSG = {
     "perc.ui.admin.configcatalog@This configuration changed since you loaded it. Your draft has not been saved.",
   CONFIG_CONFLICT_RELOAD: "perc.ui.admin.configcatalog@Reload latest server value",
   CONFIG_CONFLICT_OVERWRITE: "perc.ui.admin.configcatalog@Overwrite with my draft",
+  // Optimistic concurrency on the other write paths (#9905): import, bulk reset, and single-key
+  // actions (reset / rollback / clear-secret) surface an actionable conflict banner instead of
+  // silently overwriting. TMX serialization for these keys follows the owning pass (cf. #9794
+  // precedent; residual #9818 sweeps pending perc.ui.admin.configcatalog keys).
+  CONFIG_CONFLICT_REPREVIEW: "perc.ui.admin.configcatalog@Re-preview latest server values",
+  CONFIG_IMPORT_CONFLICT_HEADING:
+    "perc.ui.admin.configcatalog@This configuration changed since the preview. Nothing was imported.",
+  CONFIG_BULK_RESET_CONFLICT_HEADING:
+    "perc.ui.admin.configcatalog@This configuration changed since the preview. No keys were reset.",
+  CONFIG_ACTION_CONFLICT_HEADING:
+    "perc.ui.admin.configcatalog@This configuration changed since it was loaded. The action was not applied.",
   CONFIG_ROLLBACK_OK: "perc.ui.admin.configcatalog@Rolled back to the previous backup.",
   // One-click reset to the shipped catalog default (#9481).
   CONFIG_RESET: "perc.ui.admin.configcatalog@Reset to default",

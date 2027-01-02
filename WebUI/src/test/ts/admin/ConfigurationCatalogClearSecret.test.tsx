@@ -20,6 +20,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigurationCatalogSection } from "../../../main/ts/admin/configuration/ConfigurationCatalogSection";
 import * as configApi from "../../../main/ts/api/configcatalog";
+import { ConfigurationCatalogConflictError } from "../../../main/ts/api/configcatalog";
 import type {
   ConfigurationCatalogEntry,
   ConfigurationCatalogFacets,
@@ -148,7 +149,9 @@ describe("Configuration catalog last-modified + clear-secret (#9797)", () => {
 
     fireEvent.click(screen.getByTestId("config-clear-secret-confirm-ok"));
 
-    await waitFor(() => expect(mockedClearSecret).toHaveBeenCalledWith("auth.mail.password"));
+    await waitFor(() =>
+      expect(mockedClearSecret).toHaveBeenCalledWith("auth.mail.password", undefined),
+    );
     await waitFor(() =>
       expect(screen.getByTestId("config-edit-success").textContent).toMatch(/Secret cleared/),
     );
@@ -223,5 +226,38 @@ describe("Configuration catalog last-modified + clear-secret (#9797)", () => {
     expect(entry?.lastModifiedAt).toBe("2026-01-01T10:00:00Z");
     expect(entry?.lastModifiedBy).toBe("adminUser");
     expect(entry?.currentValue).toBe("********");
+  });
+
+  it("clear-secret echoes the entry token and a 409 shows the action conflict banner (#9905)", async () => {
+    const staleSecret = { ...MAIL_SECRET, concurrencyToken: "v1.secret-token" };
+    const latestSecret = {
+      ...MAIL_SECRET,
+      currentValue: undefined,
+      secretConfigured: false,
+      concurrencyToken: "v1.fresh-token",
+    };
+    mockedClearSecret.mockRejectedValue(
+      new ConfigurationCatalogConflictError(
+        "Configuration value for 'auth.mail.password' changed since it was read (current: ********).",
+      ),
+    );
+    await openDetail(staleSecret);
+    mockedGet.mockResolvedValue(latestSecret);
+
+    fireEvent.click(screen.getByTestId("config-clear-secret-button"));
+    await screen.findByTestId("config-clear-secret-confirm");
+    fireEvent.click(screen.getByTestId("config-clear-secret-confirm-ok"));
+
+    const banner = await screen.findByTestId("config-action-conflict");
+    expect(banner.textContent).toContain("********");
+    expect(mockedClearSecret).toHaveBeenCalledWith("auth.mail.password", "v1.secret-token");
+    expect(screen.queryByTestId("config-edit-error")).toBeNull();
+    expect(mockedClearSecret).toHaveBeenCalledTimes(1);
+
+    // Reload re-inspects the key; the clear is never retried automatically.
+    fireEvent.click(screen.getByTestId("config-action-conflict-reload"));
+    await waitFor(() => expect(screen.queryByTestId("config-action-conflict")).toBeNull());
+    expect(screen.getByTestId("config-detail-secret").textContent).toContain("Not configured");
+    expect(mockedClearSecret).toHaveBeenCalledTimes(1);
   });
 });
