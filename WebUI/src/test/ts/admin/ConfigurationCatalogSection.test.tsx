@@ -4157,6 +4157,9 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(boolEditor.value).toBe("false");
     fireEvent.change(boolEditor, { target: { value: "true" } });
     fireEvent.click(screen.getByTestId("config-save-button"));
+    // #9821: restart-required edits confirm in the masked-diff dialog first.
+    await screen.findByTestId("config-save-confirm");
+    fireEvent.click(screen.getByTestId("config-save-confirm-ok"));
     await waitFor(() =>
       expect(mockedUpdate).toHaveBeenCalledWith(
         "startupProcessManager.PSTouchFiles",
@@ -4185,6 +4188,9 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
       "PSFixStaleDataForContentTypes",
     );
     fireEvent.click(screen.getByTestId("config-save-button"));
+    // #9821: restart-required edits confirm in the masked-diff dialog first.
+    await screen.findByTestId("config-save-confirm");
+    fireEvent.click(screen.getByTestId("config-save-confirm-ok"));
     await waitFor(() =>
       expect(mockedUpdate).toHaveBeenCalledWith(
         "startupProcessManager.DISABLED",
