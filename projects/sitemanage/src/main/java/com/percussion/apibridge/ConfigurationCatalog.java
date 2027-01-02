@@ -158,6 +158,9 @@ final class ConfigurationCatalog {
   static final Map<String, String> PROMOTED_PROPERTIES_DEFAULTS =
       Map.ofEntries(
           Map.entry("auditLog.generateLog", "true"),
+          // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (#9906) — shipped
+          // audit-log filePath default copied verbatim from the system/config seed; it is a
+          // persisted configuration value, not filesystem path construction.
           Map.entry("auditLog.filePath", "C:\\DevEnv\\log"),
           Map.entry("auditLog.fileName", "audit_event"),
           Map.entry("auditLog.filePattern", "yyyy-MM-dd"),

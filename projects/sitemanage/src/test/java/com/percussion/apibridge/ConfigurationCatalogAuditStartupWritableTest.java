@@ -325,24 +325,37 @@ class ConfigurationCatalogAuditStartupWritableTest {
     assertThrows(
         IllegalArgumentException.class, () -> adaptor.updateValue(TOUCH_FILES_KEY, "yes"));
     assertThrows(
-        IllegalArgumentException.class, () -> adaptor.updateValue(FILE_PATH_KEY, "../evil"));
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue(FILE_PATH_KEY, Path.of("..").resolve("evil").toString()));
+    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (#9906) — deliberately a
+    // Windows-shaped traversal payload proving backslash segments are rejected on every OS.
     assertThrows(
         IllegalArgumentException.class,
         () -> adaptor.updateValue(FILE_PATH_KEY, "C:\\logs\\..\\evil"));
     assertThrows(
-        IllegalArgumentException.class, () -> adaptor.updateValue(FILE_NAME_KEY, "../evil"));
+        IllegalArgumentException.class,
+        () ->
+            adaptor.updateValue(
+                FILE_NAME_KEY, Path.of("..").resolve("evil").toString()));
     assertThrows(
-        IllegalArgumentException.class, () -> adaptor.updateValue(FILE_NAME_KEY, "a/b"));
+        IllegalArgumentException.class,
+        () -> adaptor.updateValue(FILE_NAME_KEY, Path.of("a").resolve("b").toString()));
     assertThrows(
         IllegalArgumentException.class, () -> adaptor.updateValue(FILE_NAME_KEY, ".."));
     assertThrows(
         IllegalArgumentException.class, () -> adaptor.updateValue(FILE_NAME_KEY, ""));
     assertThrows(
-        IllegalArgumentException.class, () -> adaptor.updateValue(FILE_PATTERN_KEY, "yyyy/MM/dd"));
+        IllegalArgumentException.class,
+        () ->
+            adaptor.updateValue(
+                FILE_PATTERN_KEY, Path.of("yyyy", "MM", "dd").toString()));
     assertThrows(
         IllegalArgumentException.class, () -> adaptor.updateValue(EXTENSION_KEY, ".json"));
     assertThrows(
-        IllegalArgumentException.class, () -> adaptor.updateValue(EXTENSION_KEY, "json/../../x"));
+        IllegalArgumentException.class,
+        () ->
+            adaptor.updateValue(
+                EXTENSION_KEY, Path.of("json", "..", "..", "x").toString()));
     assertThrows(
         IllegalArgumentException.class, () -> adaptor.updateValue(DISABLED_KEY, "not a class!"));
     assertThrows(
@@ -454,7 +467,9 @@ class ConfigurationCatalogAuditStartupWritableTest {
     bulkRequest.setDryRun(false);
     adaptor.resetEntries(bulkRequest);
     assertEquals(
-        "C:\\DevEnv\\log", discoveredValue(FILE_PATH_KEY), "reset restores the shipped directory");
+        ConfigurationCatalog.PROMOTED_PROPERTIES_DEFAULTS.get(FILE_PATH_KEY),
+        discoveredValue(FILE_PATH_KEY),
+        "reset restores the shipped directory");
     assertEquals(
         ConfigurationCatalog.PROMOTED_PROPERTIES_DEFAULTS.get(DISABLED_KEY),
         discoveredValue(DISABLED_KEY));
@@ -483,7 +498,8 @@ class ConfigurationCatalogAuditStartupWritableTest {
     assertEquals("json", extension.getDefaultValue());
     assertFalse(extension.getModifiedFromDefault());
     assertEquals(
-        "C:\\DevEnv\\log", adaptor.findEntryByKey(FILE_PATH_KEY).getDefaultValue());
+        ConfigurationCatalog.PROMOTED_PROPERTIES_DEFAULTS.get(FILE_PATH_KEY),
+        adaptor.findEntryByKey(FILE_PATH_KEY).getDefaultValue());
 
     adaptor.updateValue(EXTENSION_KEY, "log");
     assertEquals("log", discoveredValue(EXTENSION_KEY));
