@@ -103,6 +103,7 @@ export interface RichInlineState {
    * (#9823); {@code "none"} keeps the Attributes button disabled with its
    * localized hint.
    */
+  attributes: RichAttributeKind;
 }
 
 const UNSAFE_ELEMENTS = new Set([
