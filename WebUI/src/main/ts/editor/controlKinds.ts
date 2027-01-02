@@ -538,11 +538,14 @@ function orderAndErrorFields(
   if (typeof sequence === "number" && Number.isFinite(sequence)) {
     out.sequence = sequence;
   }
-  const defaultValue = schema?.defaultValue ?? "";
+  // CXF/JAXB JSON can emit numeric-looking DTO strings as JSON numbers
+  // (e.g. percPage auto_generate_summary defaultValue 1, #9827) — coerce
+  // before trimming, mirroring maxLengthFromStorageSize below.
+  const defaultValue = String(schema?.defaultValue ?? "");
   if (defaultValue.trim() !== "") {
     out.defaultValue = defaultValue;
   }
-  const errorLabel = schema?.errorLabel ?? "";
+  const errorLabel = String(schema?.errorLabel ?? "");
   if (errorLabel.trim() !== "") {
     out.errorLabel = errorLabel;
   }
@@ -646,7 +649,8 @@ export function applyContentTypeDefaults(
   let next: Record<string, string> | null = null;
   for (const schema of schemaFields) {
     const name = (schema.name ?? "").trim();
-    const defaultValue = schema.defaultValue ?? "";
+    // Numeric-looking catalog defaults arrive as JSON numbers (#9827).
+    const defaultValue = String(schema.defaultValue ?? "");
     if (!name || defaultValue.trim() === "") {
       continue;
     }
