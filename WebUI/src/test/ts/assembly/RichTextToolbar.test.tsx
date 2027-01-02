@@ -434,6 +434,97 @@ describe("RichTextToolbar", () => {
     expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
   });
 
+  it("aligns the region block with pressed states and toggles off (#9914)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const center = screen.getByTestId("assembly-rich-align-center");
+    const left = screen.getByTestId("assembly-rich-align-left");
+    expect(center.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(center);
+    expect(target.querySelector("p")?.getAttribute("style")).toContain(
+      "text-align: center",
+    );
+    expect(center.getAttribute("aria-pressed")).toBe("true");
+    expect(left.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(center);
+    expect(target.querySelector("p")?.getAttribute("style") ?? "").not.toContain(
+      "text-align",
+    );
+    expect(center.getAttribute("aria-pressed")).toBe("false");
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+  });
+
+  it("indents and outdents the region block (#9914)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const indent = screen.getByTestId("assembly-rich-indent");
+    const outdent = screen.getByTestId("assembly-rich-outdent");
+    // Indent/outdent are actions (TipTap parity): no pressed state.
+    expect(indent.hasAttribute("aria-pressed")).toBe(false);
+    expect(outdent.hasAttribute("aria-pressed")).toBe(false);
+    fireEvent.click(indent);
+    expect(target.querySelector("p")?.getAttribute("style")).toContain(
+      "padding-inline-start: 40px",
+    );
+    fireEvent.click(outdent);
+    expect(target.querySelector("p")?.getAttribute("style") ?? "").not.toContain(
+      "padding-inline-start",
+    );
+    fireEvent.click(outdent);
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+  });
+
+  it("toggles inline code and a code block with pressed states (#9914)", () => {
+    const target = makeTarget("<p>About the site</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const inlineCode = screen.getByTestId("assembly-rich-code-inline");
+    expect(inlineCode.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(inlineCode);
+    expect(target.querySelector("code")?.textContent).toBe("About the site");
+    expect(inlineCode.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(inlineCode);
+    expect(target.querySelector("code")).toBeNull();
+    expect(inlineCode.getAttribute("aria-pressed")).toBe("false");
+
+    const codeBlock = screen.getByTestId("assembly-rich-code-block");
+    expect(codeBlock.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(codeBlock);
+    expect(target.querySelector("pre > code")?.textContent).toBe(
+      "About the site",
+    );
+    expect(codeBlock.getAttribute("aria-pressed")).toBe("true");
+    // Inline code inside the block reports unpressed (marks do not apply).
+    expect(inlineCode.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(codeBlock);
+    expect(target.querySelector("pre")).toBeNull();
+    expect(codeBlock.getAttribute("aria-pressed")).toBe("false");
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+  });
+
   it("inserts a horizontal rule and reports the markup (#9845)", () => {
     const target = makeTarget("<p>About the site</p>");
     const onApplied = vi.fn();
@@ -517,10 +608,15 @@ describe("RichTextToolbar", () => {
     expect(document.activeElement).toBe(
       screen.getByTestId("assembly-rich-insert-html"),
     );
-    // Horizontal rule travels between Numbered list and Insert table.
+    // Indent/outdent (#9914) travel between Numbered list and the
+    // horizontal rule, which in turn precedes Insert table.
     const numbered = screen.getByTestId("assembly-rich-numbered");
     numbered.focus();
     fireEvent.keyDown(numbered, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-indent"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-outdent"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
     expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-hrule"));
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
     expect(document.activeElement).toBe(insert);

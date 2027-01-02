@@ -533,7 +533,11 @@ appears for that region:
 | Blockquote | Toggles a blockquote around the current block; toggling again unwraps it, and the block keeps its paragraph/heading format inside the quote |
 | Bold, Italic, Underline | Toggle inline emphasis on the selection |
 | Strikethrough, Subscript, Superscript | Toggle struck-through, lowered, or raised text on the selection |
+| Align left, Align center, Align right, Justify | Sets the text alignment of the block at the cursor (or every block the selection spans); the active alignment is pressed, and choosing it again removes the alignment |
+| Inline code | Toggles `<code>` formatting on the selection; inside a code block it does nothing, since code-block text is already code |
+| Code block | Converts the block at the cursor (or every block the selection spans) into a `<pre><code>` block; choosing it again unwraps the block back to ordinary text |
 | Bulleted list, Numbered list | Toggle list formatting |
+| Indent, Outdent | Indents the block or list item at the cursor one level: a list item nests under the previous item (the first item, which cannot nest, gains start padding instead), a plain block gains start padding, and Outdent lifts the item back out or removes one padding step |
 | Horizontal rule | Inserts a divider line at the cursor (replacing any selected text) |
 | Insert table | Inserts a 3×3 table at the cursor — a header row plus two body rows — and leaves the cursor in the first body cell |
 | Add row, Delete row, Add column, Delete column | Grows or shrinks the table the cursor is in; enabled only while the cursor is inside a table. Deleting the last row or column removes the whole table |
@@ -557,7 +561,12 @@ selection to the region; a picked item whose resolved address uses an
 unsafe scheme (`javascript:`, `data:`, …) is refused with a notice and
 leaves the region markup unchanged.
 Formatting edits the region markup in place, so the normal **Save
-fields** persists it and it is still there after reload. Any inline HTML
+fields** persists it and it is still there after reload. Alignment is
+stored as an inline `text-align` style on the block (only `left`,
+`center`, `right`, and `justify` survive sanitization), indent padding as
+a bounded `padding-inline-start`, and code as `<code>` /
+`<pre><code>` markup — all of which round-trip through save and reload
+unchanged. Any inline HTML
 edit that still carries script or event markup, or a `javascript:` address,
 is refused before the save with **That HTML contains script or event markup
 that cannot be saved** and the stored value stays. (The full

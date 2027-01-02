@@ -30,19 +30,24 @@ import {
   insertRichHorizontalRule,
   insertRichHtmlFragment,
   insertRichImage,
+  indentRichBlock,
   insertRichInlineTemplate,
   insertRichTable,
   isRichImageInsertable,
   isRichImagePick,
   isSafeRichUrl,
+  outdentRichBlock,
   removeRichLink,
   restoreRichSelection,
   richInlineState,
   sanitizeRichDom,
   sanitizeRichHtml,
   setRichBlockFormat,
+  setRichTextAlign,
   toggleRichBlockquote,
+  toggleRichCodeBlock,
   toggleRichInline,
+  toggleRichInlineCode,
   toggleRichList,
 } from "../../../main/ts/assembly/richTextCommands";
 
@@ -1627,6 +1632,490 @@ describe("richTextCommands", () => {
       el.remove();
     });
   });
+  describe("alignment, indent/outdent, and code (#9914)", () => {
+    it("sanitize keeps allow-listed text-align and legacy styles, drops unsafe ones", () => {
+      const out = sanitizeRichHtml(
+        `<p style="text-align: center; color: red; background: url(javascript:alert(1))">a</p>` +
+          `<p style="text-align: sideways">b</p>` +
+          `<p style="padding-inline-start: 40px">c</p>` +
+          `<p style="padding-inline-start: 9999px">d</p>`,
+        document,
+      );
+      expect(out).toContain("text-align: center");
+      expect(out).toContain("color: red");
+      expect(out).not.toContain("url(");
+      expect(out).not.toContain("javascript:");
+      expect(out).not.toContain("sideways");
+      expect(out).toContain("padding-inline-start: 40px");
+      expect(out).not.toContain("9999px");
+    });
+
+    it("aligns only the caret block and toggles the same alignment off", () => {
+      const el = region("<p>First</p><p>Second</p>");
+      const second = el.querySelectorAll("p")[1] as HTMLElement;
+      placeCaret(second, 2);
+      expect(setRichTextAlign(el, "center")).toBe(true);
+      expect(el.querySelector("p")?.getAttribute("style")).toBeNull();
+      expect(second.getAttribute("style")).toContain("text-align: center");
+      expect(richInlineState(el).align).toBe("center");
+      // Re-applying the active alignment removes it again.
+      expect(setRichTextAlign(el, "center")).toBe(true);
+      expect(second.getAttribute("style") ?? "").not.toContain("text-align");
+      expect(richInlineState(el).align).toBeNull();
+      clearSelection();
+    });
+
+    it("aligns every block without a selection, preserving other styles", () => {
+      const el = region(
+        `<p style="color: blue">First</p><p style="color: green">Second</p>`,
+      );
+      expect(setRichTextAlign(el, "right")).toBe(true);
+      for (const p of [...el.querySelectorAll("p")]) {
+        expect(p.getAttribute("style")).toContain("text-align: right");
+      }
+      expect(el.querySelector("p")?.getAttribute("style")).toContain("color: blue");
+      expect(setRichTextAlign(el, "justify")).toBe(true);
+      expect(el.querySelector("p")?.getAttribute("style")).toContain(
+        "text-align: justify",
+      );
+      expect(richInlineState(el).align).toBe("justify");
+    });
+
+    it("wraps bare inline content in an aligned paragraph", () => {
+      const el = region("Hello <strong>world</strong>");
+      expect(setRichTextAlign(el, "center")).toBe(true);
+      const paragraph = el.querySelector("p");
+      expect(paragraph?.getAttribute("style")).toContain("text-align: center");
+      expect(paragraph?.querySelector("strong")?.textContent).toBe("world");
+    });
+
+    it("aligns a bare list item on the <li> itself", () => {
+      const el = region("<ul><li>one</li><li>two</li></ul>");
+      const second = el.querySelectorAll("li")[1] as HTMLElement;
+      placeCaret(second, 1);
+      expect(setRichTextAlign(el, "right")).toBe(true);
+      expect(second.getAttribute("style")).toContain("text-align: right");
+      expect(richInlineState(el).align).toBe("right");
+      clearSelection();
+    });
+
+    it("refuses an alignment outside the allow-list, markup untouched", () => {
+      const el = region("<p>Hello</p>");
+      const before = el.innerHTML;
+      expect(setRichTextAlign(el, "sideways" as never)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+    });
+
+    it("reports a null alignment for an invalid authored text-align", () => {
+      const el = region(`<p style="text-align: sideways">x</p>`);
+      expect(richInlineState(el).align).toBeNull();
+    });
+
+    it("steps block padding in and back out, capped at eight steps", () => {
+      const el = region("<p>Hello</p>");
+      const paragraph = el.querySelector("p") as HTMLElement;
+      placeCaret(paragraph, 2);
+      expect(indentRichBlock(el)).toBe(true);
+      expect(paragraph.getAttribute("style")).toContain(
+        "padding-inline-start: 40px",
+      );
+      expect(indentRichBlock(el)).toBe(true);
+      expect(paragraph.getAttribute("style")).toContain(
+        "padding-inline-start: 80px",
+      );
+      expect(outdentRichBlock(el)).toBe(true);
+      expect(paragraph.getAttribute("style")).toContain(
+        "padding-inline-start: 40px",
+      );
+      for (let step = 0; step < 10; step += 1) {
+        indentRichBlock(el);
+      }
+      expect(paragraph.getAttribute("style")).toContain(
+        "padding-inline-start: 320px",
+      );
+      expect(indentRichBlock(el)).toBe(false);
+      for (let step = 0; step < 10; step += 1) {
+        outdentRichBlock(el);
+      }
+      expect(paragraph.getAttribute("style") ?? "").not.toContain("padding-inline-start");
+      expect(outdentRichBlock(el)).toBe(false);
+      clearSelection();
+    });
+
+    it("nests a list item under its previous sibling and lifts it back out", () => {
+      const el = region("<ul><li>one</li><li>two</li><li>three</li></ul>");
+      const second = el.querySelectorAll("li")[1] as HTMLElement;
+      placeCaret(second, 1);
+      expect(indentRichBlock(el)).toBe(true);
+      expect(el.querySelector("li ul > li")?.textContent).toBe("two");
+      expect(el.querySelector(":scope > ul > li")?.childNodes[0]?.textContent).toBe("one");
+      expect(outdentRichBlock(el)).toBe(true);
+      const topLevel = [...el.querySelectorAll(":scope > ul > li")].map(
+        (item) => item.textContent,
+      );
+      expect(topLevel).toEqual(["one", "two", "three"]);
+      expect(el.querySelector("li ul")).toBeNull();
+      clearSelection();
+    });
+
+    it("pads the first list item when it cannot nest under a sibling", () => {
+      const el = region("<ul><li>one</li><li>two</li></ul>");
+      const first = el.querySelector("li") as HTMLElement;
+      placeCaret(first, 1);
+      expect(indentRichBlock(el)).toBe(true);
+      expect(first.getAttribute("style")).toContain(
+        "padding-inline-start: 40px",
+      );
+      expect(outdentRichBlock(el)).toBe(true);
+      expect(first.getAttribute("style") ?? "").not.toContain("padding-inline-start");
+      clearSelection();
+    });
+
+    it("wraps bare inline content in a padded paragraph on indent", () => {
+      const el = region("Hello <strong>world</strong>");
+      expect(indentRichBlock(el)).toBe(true);
+      const paragraph = el.querySelector("p");
+      expect(paragraph?.getAttribute("style")).toContain(
+        "padding-inline-start: 40px",
+      );
+      expect(paragraph?.querySelector("strong")?.textContent).toBe("world");
+      // The wrapped paragraph is now a block: outdent removes the step's
+      // padding declaration (caret-less whole-region fallback).
+      expect(outdentRichBlock(el)).toBe(true);
+      expect(paragraph?.getAttribute("style") ?? "").not.toContain(
+        "padding-inline-start",
+      );
+    });
+
+    it("toggles inline code on a selection and unwraps it again", () => {
+      const el = region("<p>Hello world</p>");
+      const text = el.querySelector("p")?.firstChild as Text;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.setStart(text, 6);
+      range.setEnd(text, 11);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(toggleRichInlineCode(el)).toBe(true);
+      expect(el.querySelector("code")?.textContent).toBe("world");
+      expect(richInlineState(el).inlineCode).toBe(true);
+      expect(richInlineState(el).codeBlock).toBe(false);
+      // Caret back inside the code element: the second toggle unwraps it.
+      placeCaret(el.querySelector("code") as HTMLElement, 1);
+      expect(toggleRichInlineCode(el)).toBe(true);
+      expect(el.querySelector("code")).toBeNull();
+      expect(el.textContent).toBe("Hello world");
+      clearSelection();
+    });
+
+    it("refuses inline code inside a code block", () => {
+      const el = region("<pre><code>x = 1</code></pre>");
+      placeCaret(el.querySelector("code") as HTMLElement, 1);
+      const before = el.innerHTML;
+      expect(toggleRichInlineCode(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+      expect(richInlineState(el).codeBlock).toBe(true);
+      expect(richInlineState(el).inlineCode).toBe(false);
+      clearSelection();
+    });
+
+    it("converts the caret block to a code block and back, keeping attributes", () => {
+      const el = region(`<p class="lead">x = 1</p>`);
+      placeCaret(el.querySelector("p") as HTMLElement, 1);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      const pre = el.querySelector("pre");
+      expect(pre?.getAttribute("class")).toBe("lead");
+      expect(pre?.querySelector("code")?.textContent).toBe("x = 1");
+      expect(richInlineState(el).codeBlock).toBe(true);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      expect(el.querySelector("pre")).toBeNull();
+      expect(el.querySelector("code")).toBeNull();
+      expect(el.textContent).toBe("x = 1");
+      clearSelection();
+    });
+
+    it("converts every block a selection spans and wraps bare runs", () => {
+      const el = region("<p>one</p><p>two</p>");
+      const paragraphs = el.querySelectorAll("p");
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.setStart(paragraphs[0].firstChild as Text, 0);
+      range.setEnd(paragraphs[1].firstChild as Text, 3);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      expect(el.querySelectorAll("pre > code")).toHaveLength(2);
+      clearSelection();
+
+      const bare = region("x = 2");
+      expect(toggleRichCodeBlock(bare)).toBe(true);
+      expect(bare.querySelector("pre > code")?.textContent).toBe("x = 2");
+    });
+
+    it("refuses align/indent/outdent on a paragraph host (host style never persists)", () => {
+      const el = document.createElement("p");
+      el.textContent = "host text";
+      document.body.appendChild(el);
+      placeCaret(el, 2);
+      expect(setRichTextAlign(el, "center")).toBe(false);
+      expect(indentRichBlock(el)).toBe(false);
+      expect(outdentRichBlock(el)).toBe(false);
+      expect(el.getAttribute("style")).toBeNull();
+      expect(el.textContent).toBe("host text");
+      clearSelection();
+    });
+
+    it("refuses paragraph wrapping in a phrasing-only span-in-paragraph host", () => {
+      // Assembled field mapped onto a <span> inside a <p>: wrapping its
+      // text in a fresh <p> would nest invalid paragraph markup that a
+      // reparse splits out of the span (#9914 review).
+      const host = document.createElement("span");
+      host.textContent = "editable";
+      const paragraph = document.createElement("p");
+      paragraph.appendChild(document.createTextNode("before "));
+      paragraph.appendChild(host);
+      paragraph.appendChild(document.createTextNode(" after"));
+      document.body.appendChild(paragraph);
+      placeCaret(host, 2);
+      const before = host.innerHTML;
+      expect(setRichTextAlign(host, "center")).toBe(false);
+      expect(indentRichBlock(host)).toBe(false);
+      expect(host.querySelector("p")).toBeNull();
+      expect(host.innerHTML).toBe(before);
+      // No descendant paragraph was nested inside the outer <p> host.
+      expect(paragraph.querySelectorAll("p")).toHaveLength(0);
+      clearSelection();
+      paragraph.remove();
+    });
+
+    it("applies align/indent to the host paragraph instead of nesting a <p> in it", () => {
+      // A phrasing run whose parent is a paragraph (built via DOM APIs, as
+      // a parser would split this shape): the run cannot take a <p>
+      // wrapper, so the host block itself carries the formatting.
+      const el = region("");
+      const paragraph = document.createElement("p");
+      paragraph.appendChild(document.createTextNode("host"));
+      const inner = document.createElement("div");
+      inner.textContent = "inner";
+      paragraph.appendChild(inner);
+      el.appendChild(paragraph);
+      placeCaret(paragraph, 2);
+      expect(setRichTextAlign(el, "center")).toBe(true);
+      expect(paragraph.getAttribute("style")).toContain("text-align: center");
+      expect(el.querySelectorAll("p")).toHaveLength(1);
+      expect(el.querySelectorAll("p p")).toHaveLength(0);
+      placeCaret(paragraph, 2);
+      expect(indentRichBlock(el)).toBe(true);
+      expect(paragraph.getAttribute("style")).toContain(
+        "padding-inline-start: 40px",
+      );
+      expect(el.querySelectorAll("p")).toHaveLength(1);
+      clearSelection();
+    });
+
+    it("preserves block attributes when toggling a code block back to a paragraph", () => {
+      const el = region(
+        `<p class="lead" id="intro" style="text-align: center; padding-inline-start: 40px">x = 1</p>`,
+      );
+      placeCaret(el.querySelector("p") as HTMLElement, 1);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      expect(el.querySelector("pre")?.getAttribute("class")).toBe("lead");
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      const paragraph = el.querySelector("p");
+      expect(paragraph?.getAttribute("class")).toBe("lead");
+      expect(paragraph?.getAttribute("id")).toBe("intro");
+      expect(paragraph?.getAttribute("style")).toContain("text-align: center");
+      expect(paragraph?.getAttribute("style")).toContain(
+        "padding-inline-start: 40px",
+      );
+      expect(paragraph?.textContent).toBe("x = 1");
+      clearSelection();
+    });
+
+    it("keeps an end-of-block caret on its paragraph across code toggle round-trips", () => {
+      const el = region("<p>one</p><p>two</p>");
+      const second = el.querySelectorAll("p")[1] as HTMLElement;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.selectNodeContents(second);
+      range.collapse(false);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      expect(el.querySelectorAll("pre")).toHaveLength(1);
+      // Unwrap: the caret anchored on the removed <code> shell must land
+      // back inside the restored paragraph, not on the region boundary.
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      const restored = doc.getSelection()?.getRangeAt(0);
+      const restoredParagraph = el.querySelectorAll("p")[1];
+      expect(restored?.collapsed).toBe(true);
+      expect(restored?.startContainer).not.toBe(el);
+      expect(
+        restoredParagraph?.contains(restored?.startContainer ?? null),
+      ).toBe(true);
+      // Third toggle converts only the caret paragraph, not the region.
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      expect(el.querySelectorAll("pre")).toHaveLength(1);
+      expect(el.querySelector("p")?.textContent).toBe("one");
+      expect(el.querySelector("pre > code")?.textContent).toBe("two");
+      clearSelection();
+    });
+
+    it("remaps a caret anchored on the <pre> itself when unwrapping", () => {
+      const el = region("<pre><code>x = 1</code></pre>");
+      const pre = el.querySelector("pre") as HTMLElement;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.setStart(pre, 1);
+      range.collapse(true);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      const paragraph = el.querySelector("p");
+      const restored = doc.getSelection()?.getRangeAt(0);
+      expect(el.querySelector("pre")).toBeNull();
+      expect(restored?.collapsed).toBe(true);
+      expect(restored?.startContainer).toBe(paragraph);
+      expect(restored?.startOffset).toBe(paragraph?.childNodes.length);
+      clearSelection();
+    });
+
+    it("indents only the deepest list item at a nested caret", () => {
+      const el = region(
+        "<ul><li>zero</li><li>one<ul><li>two</li><li>three</li></ul></li><li>four</li></ul>",
+      );
+      const items = el.querySelectorAll("li");
+      // items: zero, one, two, three, four
+      placeCaret(items[3] as HTMLElement, 1);
+      expect(indentRichBlock(el)).toBe(true);
+      // three nested under two; the ancestor items kept their levels.
+      expect(el.querySelectorAll("li ul")).toHaveLength(2);
+      const three = [...el.querySelectorAll("li")].find(
+        (item) => item.childNodes[0]?.textContent === "three",
+      );
+      expect(three?.parentElement?.parentElement?.childNodes[0]?.textContent).toBe(
+        "two",
+      );
+      const topLevel = [...el.querySelectorAll(":scope > ul > li")].map((item) =>
+        item.childNodes[0]?.textContent,
+      );
+      expect(topLevel).toEqual(["zero", "one", "four"]);
+      clearSelection();
+    });
+
+    it("indents selected sibling items together into one sublist", () => {
+      const el = region("<ul><li>one</li><li>two</li><li>three</li></ul>");
+      const items = el.querySelectorAll("li");
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.setStart(items[1].firstChild as Text, 0);
+      range.setEnd(items[2].firstChild as Text, 5);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(indentRichBlock(el)).toBe(true);
+      const nested = [...el.querySelectorAll("li ul > li")].map(
+        (item) => item.textContent,
+      );
+      expect(nested).toEqual(["two", "three"]);
+      const topLevel = [...el.querySelectorAll(":scope > ul > li")].map(
+        (item) => item.childNodes[0]?.textContent,
+      );
+      expect(topLevel).toEqual(["one"]);
+      clearSelection();
+    });
+
+    it("lifts trailing nested siblings with the item, preserving reading order", () => {
+      const el = region(
+        "<ul><li>one<ul><li>two</li><li>three</li></ul></li><li>four</li></ul>",
+      );
+      const two = [...el.querySelectorAll("li")].find(
+        (item) => item.textContent === "two",
+      ) as HTMLElement;
+      placeCaret(two, 1);
+      expect(outdentRichBlock(el)).toBe(true);
+      const topLevel = [...el.querySelectorAll(":scope > ul > li")].map(
+        (item) => item.textContent,
+      );
+      expect(topLevel).toEqual(["one", "two", "three", "four"]);
+      clearSelection();
+    });
+
+    it("indents plain blocks alongside list items in a mixed selection", () => {
+      const el = region("<p>one</p><ul><li>two</li></ul>");
+      selectContents(el);
+      expect(indentRichBlock(el)).toBe(true);
+      // The paragraph pads; the first (un-nestable) item pads too.
+      expect(el.querySelector("p")?.getAttribute("style")).toContain(
+        "padding-inline-start: 40px",
+      );
+      expect(el.querySelector("li")?.getAttribute("style")).toContain(
+        "padding-inline-start: 40px",
+      );
+      selectContents(el);
+      expect(outdentRichBlock(el)).toBe(true);
+      expect(el.querySelector("p")?.getAttribute("style") ?? "").not.toContain(
+        "padding-inline-start",
+      );
+      expect(el.querySelector("li")?.getAttribute("style") ?? "").not.toContain(
+        "padding-inline-start",
+      );
+    });
+
+    it("restores paragraph boundaries when unwrapping code blocks", () => {
+      const el = region("<p>one</p><p>two</p>");
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      expect(el.querySelectorAll("pre > code")).toHaveLength(2);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      expect(el.querySelector("pre")).toBeNull();
+      const paragraphs = [...el.querySelectorAll("p")].map((p) => p.textContent);
+      expect(paragraphs).toEqual(["one", "two"]);
+    });
+
+    it("refuses inline code when the selection spans a code block in the middle", () => {
+      const el = region(
+        "<p>before</p><pre><code>code</code></pre><p>after</p>",
+      );
+      selectContents(el);
+      const before = el.innerHTML;
+      expect(toggleRichInlineCode(el)).toBe(false);
+      expect(el.innerHTML).toBe(before);
+    });
+
+    it("keeps an end-of-block caret collapsed when converting to a code block", () => {
+      const el = region("<p>x = 1</p>");
+      const paragraph = el.querySelector("p") as HTMLElement;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.selectNodeContents(paragraph);
+      range.collapse(false);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      const restored = doc.getSelection()?.getRangeAt(0);
+      expect(restored?.collapsed).toBe(true);
+      expect(el.querySelector("pre")?.contains(restored?.startContainer ?? null)).toBe(
+        true,
+      );
+      clearSelection();
+    });
+
+    it("refuses a code block on a phrasing-only region host", () => {
+      const el = document.createElement("p");
+      el.textContent = "host text";
+      document.body.appendChild(el);
+      placeCaret(el, 1);
+      expect(toggleRichCodeBlock(el)).toBe(false);
+      expect(el.querySelector("pre")).toBeNull();
+      clearSelection();
+    });
+  });
+
   describe("Percussion inserts (#9846)", () => {
     it("inserts a sanitized HTML fragment at the caret", () => {
       const el = region("<p>Hello world</p>");

@@ -49,16 +49,22 @@ import {
   insertRichHorizontalRule,
   insertRichHtmlFragment,
   insertRichInlineTemplate,
+  indentRichBlock,
   insertRichTable,
   isSafeRichUrl,
+  outdentRichBlock,
   removeRichLink,
   restoreRichSelection,
   richInlineState,
   type RichBlockTag,
   type RichInlineState,
+  type RichTextAlign,
   setRichBlockFormat,
+  setRichTextAlign,
   toggleRichBlockquote,
+  toggleRichCodeBlock,
   toggleRichInline,
+  toggleRichInlineCode,
   toggleRichList,
 } from "./richTextCommands";
 import styles from "./AssemblyHost.module.css";
@@ -94,8 +100,16 @@ export type ToolbarButtonId =
   | "strikethrough"
   | "subscript"
   | "superscript"
+  | "alignLeft"
+  | "alignCenter"
+  | "alignRight"
+  | "alignJustify"
+  | "codeInline"
+  | "codeBlock"
   | "bullet"
   | "numbered"
+  | "indent"
+  | "outdent"
   | "hrule"
   | "tableInsert"
   | "tableAddRow"
@@ -117,7 +131,10 @@ export type ToolbarButtonId =
  * TipTap style selector), the extended inline toggles (strikethrough,
  * subscript, superscript) follow Underline, the horizontal rule and the
  * table group follow the lists, browse triggers slot in after the link
- * group when present, and Unlink sits before Clear (#9665, #9845).
+ * group when present, and Unlink sits before Clear (#9665, #9845). The
+ * alignment group, inline/block code toggles, and indent/outdent actions
+ * follow Superscript / the lists respectively (#9914, mirroring the TipTap
+ * toolbar grouping); align and code reuse the cataloged editor labels.
  */
 const BASE_BUTTON_ORDER: ToolbarButtonId[] = [
   "blockFormat",
@@ -128,8 +145,16 @@ const BASE_BUTTON_ORDER: ToolbarButtonId[] = [
   "strikethrough",
   "subscript",
   "superscript",
+  "alignLeft",
+  "alignCenter",
+  "alignRight",
+  "alignJustify",
+  "codeInline",
+  "codeBlock",
   "bullet",
   "numbered",
+  "indent",
+  "outdent",
   "hrule",
   "tableInsert",
   "tableAddRow",
@@ -211,6 +236,52 @@ function describeFormatButton(
         label: message(ASSEMBLY_MSG.RICH_SUPERSCRIPT),
         testId: "assembly-rich-superscript",
         pressed: state.superscript,
+      };
+    case "alignLeft":
+      return {
+        label: message(EDITOR_MSG.TIPTAP_ALIGN_LEFT),
+        testId: "assembly-rich-align-left",
+        pressed: state.align === "left",
+      };
+    case "alignCenter":
+      return {
+        label: message(EDITOR_MSG.TIPTAP_ALIGN_CENTER),
+        testId: "assembly-rich-align-center",
+        pressed: state.align === "center",
+      };
+    case "alignRight":
+      return {
+        label: message(EDITOR_MSG.TIPTAP_ALIGN_RIGHT),
+        testId: "assembly-rich-align-right",
+        pressed: state.align === "right",
+      };
+    case "alignJustify":
+      return {
+        label: message(EDITOR_MSG.TIPTAP_ALIGN_JUSTIFY),
+        testId: "assembly-rich-align-justify",
+        pressed: state.align === "justify",
+      };
+    case "codeInline":
+      return {
+        label: message(EDITOR_MSG.TIPTAP_CODE_INLINE),
+        testId: "assembly-rich-code-inline",
+        pressed: state.inlineCode,
+      };
+    case "codeBlock":
+      return {
+        label: message(EDITOR_MSG.TIPTAP_CODE_BLOCK),
+        testId: "assembly-rich-code-block",
+        pressed: state.codeBlock,
+      };
+    case "indent":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_INDENT),
+        testId: "assembly-rich-indent",
+      };
+    case "outdent":
+      return {
+        label: message(ASSEMBLY_MSG.RICH_OUTDENT),
+        testId: "assembly-rich-outdent",
       };
     case "hrule":
       return {
@@ -619,6 +690,41 @@ export function RichTextToolbar({
         case "superscript":
           toggleRichInline(region, "SUP");
           applied(region);
+          break;
+        case "alignLeft":
+        case "alignCenter":
+        case "alignRight":
+        case "alignJustify": {
+          const align: Record<string, RichTextAlign> = {
+            alignLeft: "left",
+            alignCenter: "center",
+            alignRight: "right",
+            alignJustify: "justify",
+          };
+          if (setRichTextAlign(region, align[id])) {
+            applied(region);
+          }
+          break;
+        }
+        case "codeInline":
+          if (toggleRichInlineCode(region)) {
+            applied(region);
+          }
+          break;
+        case "codeBlock":
+          if (toggleRichCodeBlock(region)) {
+            applied(region);
+          }
+          break;
+        case "indent":
+          if (indentRichBlock(region)) {
+            applied(region);
+          }
+          break;
+        case "outdent":
+          if (outdentRichBlock(region)) {
+            applied(region);
+          }
           break;
         case "bullet":
           toggleRichList(region, "UL");

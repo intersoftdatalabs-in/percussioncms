@@ -20,8 +20,9 @@
  * R15 / #8118). The assembled HTML node stays a plain contenteditable; this
  * module applies small deterministic DOM transforms (bold, italic, underline,
  * strikethrough, subscript, superscript, bullet/numbered lists, links,
- * clear formatting, block formats, horizontal rules, and plain table
- * insert/row/column editing — #9845) and
+ * clear formatting, block formats, horizontal rules, plain table
+ * insert/row/column editing — #9845 — plus text alignment, block/list
+ * indent-outdent, inline code, and code blocks, #9914) and
  * sanitizes the resulting markup with the same unsafe-HTML contract as the
  * React Content Editor (script/style removed, inline event handlers removed,
  * {@code javascript:} URLs rejected). Numeric node-type constants are used
@@ -36,7 +37,29 @@ import {
   PERC_INLINE_TYPE_TEMPLATE,
 } from "../editor/tiptap/tiptapPercussion";
 
-export type RichInlineTag = "STRONG" | "EM" | "U" | "S" | "SUB" | "SUP";
+export type RichInlineTag =
+  | "STRONG"
+  | "EM"
+  | "U"
+  | "S"
+  | "SUB"
+  | "SUP"
+  | "CODE";
+
+/**
+ * Text alignments the toolbar offers (#9914, TipTap TextAlign parity). The
+ * same four values are the only {@code text-align} values the sanitizer
+ * keeps, so an aligned block survives save/reload verbatim.
+ */
+export type RichTextAlign = "left" | "center" | "right" | "justify";
+
+/** The allow-listed {@code text-align} values (#9914). */
+export const RICH_TEXT_ALIGNS: readonly RichTextAlign[] = [
+  "left",
+  "center",
+  "right",
+  "justify",
+];
 
 export type RichListTag = "UL" | "OL";
 
@@ -66,6 +89,15 @@ export interface RichInlineState {
   blockquote: boolean;
   /** Selection/caret is inside (or spans) a link; gates Unlink (#9665). */
   linked: boolean;
+  /**
+   * Alignment of the caret's block (or the first block without a selection);
+   * {@code null} when no allow-listed {@code text-align} is set (#9914).
+   */
+  align: RichTextAlign | null;
+  /** Selection/region carries inline {@code <code>} outside a code block (#9914). */
+  inlineCode: boolean;
+  /** Selection/region carries a {@code <pre>} code block (#9914). */
+  codeBlock: boolean;
 }
 
 const UNSAFE_ELEMENTS = new Set([
@@ -120,14 +152,80 @@ function schemeHead(value: string): string {
 }
 
 /**
+ * A {@code padding-inline-start}/{@code padding-left} length the indent
+ * commands produce or the sanitizer keeps (#9914): a bare {@code 0} or a
+ * non-negative length in a fixed unit, so a block can never be pushed
+ * off-screen by an unbounded authored value.
+ */
+const SAFE_PADDING_LENGTH = /^(?:0|\d+(?:\.\d+)?(?:px|em|rem|%))$/i;
+
+/** Declarations that can fetch/execute content historically (IE-era plus
+ * {@code url(...)} loads) never survive a style attribute (#9914). */
+const UNSAFE_STYLE_DECLARATION =
+  /(?:url\s*\(|expression\s*\(|javascript:|vbscript:|behavior\s*:|-moz-binding)/i;
+
+/**
+ * Filter one {@code style} attribute value (#9914): {@code text-align} is
+ * allow-listed to {@link RICH_TEXT_ALIGNS} (the only alignment form the
+ * editor schema persists — the TipTap Word-paste peer reads style the same
+ * way), indent padding lengths are bounded to {@link SAFE_PADDING_LENGTH},
+ * and executable/fetching declarations drop. Other legacy declarations
+ * (color, font, …) are preserved verbatim so a formatting command never
+ * silently strips authored presentation it does not own. Returns the kept
+ * declarations, or "" when nothing survives.
+ */
+function sanitizeStyleValue(value: string): string {
+  const kept: string[] = [];
+  for (const declaration of value.split(";")) {
+    const colon = declaration.indexOf(":");
+    if (colon < 0) {
+      continue;
+    }
+    const prop = declaration.slice(0, colon).trim().toLowerCase();
+    const val = declaration.slice(colon + 1).trim();
+    if (!prop || !val || UNSAFE_STYLE_DECLARATION.test(`${prop}: ${val}`)) {
+      continue;
+    }
+    if (prop === "text-align") {
+      const align = val.toLowerCase().replace(/!important$/, "").trim();
+      if ((RICH_TEXT_ALIGNS as readonly string[]).includes(align)) {
+        kept.push(`text-align: ${align}`);
+      }
+      continue;
+    }
+    if (prop === "padding-inline-start" || prop === "padding-left") {
+      // Bound per unit: a percentage is relative to the containing block,
+      // so the px cap cannot govern it (480% would hide the block off-edge).
+      const cap = /%$/i.test(val) ? 100 : /(?:em|rem)$/i.test(val) ? 30 : 480;
+      if (SAFE_PADDING_LENGTH.test(val) && Number.parseFloat(val) <= cap) {
+        kept.push(`${prop}: ${val}`);
+      }
+      continue;
+    }
+    kept.push(`${prop}: ${val}`);
+  }
+  return kept.join("; ");
+}
+
+/**
  * Strip one element's executable attributes: inline event handlers, embedded
- * frames (`srcdoc`), and unsafe URL schemes on link/load attributes.
+ * frames (`srcdoc`), unsafe URL schemes on link/load attributes, and unsafe
+ * {@code style} declarations (#9914).
  */
 function stripUnsafeAttributes(el: Element): void {
   for (const attr of [...el.attributes]) {
     const name = attr.name.toLowerCase();
     if (name.startsWith("on") || name === "srcdoc") {
       el.removeAttribute(attr.name);
+      continue;
+    }
+    if (name === "style") {
+      const cleaned = sanitizeStyleValue(attr.value);
+      if (cleaned) {
+        el.setAttribute(attr.name, cleaned);
+      } else {
+        el.removeAttribute(attr.name);
+      }
       continue;
     }
     if (name === "srcset") {
@@ -475,6 +573,7 @@ const INLINE_TAG_ALIASES: Record<RichInlineTag, string[]> = {
   S: ["S", "STRIKE"],
   SUB: ["SUB"],
   SUP: ["SUP"],
+  CODE: ["CODE"],
 };
 
 /** Assign markup to a live element only after an inert-template sanitize
@@ -1259,12 +1358,14 @@ function wrapPhrasingRuns(
   doc: Document,
   tag: string,
   runs: Node[][],
+  setup?: (wrapper: Element) => void,
 ): boolean {
   if (runs.length === 0) {
     return false;
   }
   for (const run of runs) {
     const wrapper = doc.createElement(tag);
+    setup?.(wrapper);
     // Insert before moving the run: appendChild detaches each node from its
     // parent, so the first-run anchor must be consumed while it still sits
     // there.
@@ -1550,6 +1651,814 @@ export function removeRichLink(target: HTMLElement): boolean {
   sanitizeRichDom(target);
   restoreSnapshotSelection(target, points);
   return true;
+}
+
+/**
+ * Text alignment, indent/outdent, and code formatting (#9914, parent #8960):
+ * TipTap parity for the plain contenteditable overlay ({@code TextAlign},
+ * list-item sink/lift, {@code code} mark, and code block). Alignment is an
+ * allow-listed inline {@code text-align} on the affected blocks; indent
+ * nests list items (falling back to a bounded {@code padding-inline-start}
+ * step when an item cannot nest) or pads plain blocks by the same step, and
+ * outdent lifts an item back out or removes one padding step. Inline code
+ * reuses the inline-toggle machinery, and a code block converts the touched
+ * blocks into {@code <pre><code>} (toggling again unwraps it). Every
+ * command moves DOM nodes only (attributes via {@code setAttribute}) and
+ * finishes with {@link sanitizeRichDom}, whose style filter keeps exactly
+ * these declarations, so the markup survives save/reload.
+ */
+
+/**
+ * Region hosts that ARE the block (#9914): an assembled field mapping onto
+ * a paragraph/heading element itself. Wrapper hosts (DIV/SECTION/…) are
+ * not blocks — their inner format blocks and phrasing runs are the targets,
+ * exactly like the sibling block commands.
+ */
+const LEAF_HOST_BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6"]);
+
+/**
+ * True when a fresh {@code <p>} wrapper may be inserted directly inside
+ * {@code parent} (#9914 review): phrasing-only hosts (the guard table/rule
+ * inserts already use) and list/table structure elements cannot contain a
+ * paragraph, so wrapping a run there would nest invalid markup that a
+ * reparse splits apart (e.g. a field mapped onto a span inside a
+ * paragraph).
+ */
+function parentCanHostBlockWrapper(parent: Node | null): boolean {
+  if (parent == null || parent.nodeType !== 1) {
+    return false;
+  }
+  const el = parent as Element;
+  if (targetCannotHostBlockInsert(el as HTMLElement)) {
+    return false;
+  }
+  return ![
+    "UL",
+    "OL",
+    "TABLE",
+    "THEAD",
+    "TBODY",
+    "TFOOT",
+    "TR",
+    "COLGROUP",
+    "DL",
+    "SELECT",
+  ].includes(el.tagName);
+}
+
+/**
+ * Nearest in-region block carrying a run's formatting when the run's own
+ * parent cannot take a block wrapper: the run's parent block itself, or
+ * the enclosing format block/list item. Null when only the region host
+ * (whose own style never persists) or no block encloses the run.
+ */
+function hostBlockForRun(target: HTMLElement, run: Node[]): Element | null {
+  let el = run[0].parentElement;
+  while (el != null && el !== target) {
+    if (FORMAT_BLOCK_TAGS.has(el.tagName) || el.tagName === "LI") {
+      return el;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+/**
+ * Split phrasing runs into wrapper-permitted runs and the deduped host
+ * blocks of the rest, so align/indent can format the host block instead of
+ * nesting a {@code <p>} inside a phrasing-only parent (#9914 review).
+ */
+function partitionRunsForBlockWrap(
+  target: HTMLElement,
+  runs: Node[][],
+): { wrappable: Node[][]; hostBlocks: Element[] } {
+  const wrappable: Node[][] = [];
+  const hostBlocks: Element[] = [];
+  for (const run of runs) {
+    if (parentCanHostBlockWrapper(run[0].parentNode)) {
+      wrappable.push(run);
+    } else {
+      const host = hostBlockForRun(target, run);
+      if (host != null && !hostBlocks.includes(host)) {
+        hostBlocks.push(host);
+      }
+    }
+  }
+  return { wrappable, hostBlocks };
+}
+
+/** One indent step for non-list blocks and un-nestable items (#9914). */
+const RICH_INDENT_STEP_PX = 40;
+
+/** Deepest padding indent (#9914): eight steps from the block edge. */
+const RICH_INDENT_MAX_PX = RICH_INDENT_STEP_PX * 8;
+
+/** Ordered {@code [property, value]} pairs of an element's style attribute. */
+function stylePropsOf(el: Element): Array<[string, string]> {
+  const style = el.getAttribute("style") ?? "";
+  const props: Array<[string, string]> = [];
+  for (const declaration of style.split(";")) {
+    const colon = declaration.indexOf(":");
+    if (colon < 0) {
+      continue;
+    }
+    const prop = declaration.slice(0, colon).trim().toLowerCase();
+    const value = declaration.slice(colon + 1).trim();
+    if (prop && value) {
+      props.push([prop, value]);
+    }
+  }
+  return props;
+}
+
+/** Last-wins lookup of one style property (CSS cascade order). */
+function getStyleProp(el: Element, prop: string): string | null {
+  let found: string | null = null;
+  for (const [name, value] of stylePropsOf(el)) {
+    if (name === prop) {
+      found = value;
+    }
+  }
+  return found;
+}
+
+/**
+ * Set (or, with {@code null}, remove) one style property, preserving every
+ * other declaration. The attribute is rebuilt through
+ * {@code setAttribute}, so values are escaped by construction; callers only
+ * ever pass allow-listed values.
+ */
+function setStyleProp(el: Element, prop: string, value: string | null): void {
+  const kept = stylePropsOf(el).filter(([name]) => name !== prop);
+  if (value != null) {
+    kept.push([prop, value]);
+  }
+  if (kept.length === 0) {
+    el.removeAttribute("style");
+  } else {
+    el.setAttribute(
+      "style",
+      kept.map(([name, val]) => `${name}: ${val}`).join("; "),
+    );
+  }
+}
+
+/** The element's allow-listed {@code text-align}, or null when unset/invalid. */
+function textAlignOf(el: Element | null): RichTextAlign | null {
+  if (el == null) {
+    return null;
+  }
+  const raw = (getStyleProp(el, "text-align") ?? "").toLowerCase().trim();
+  return (RICH_TEXT_ALIGNS as readonly string[]).includes(raw)
+    ? (raw as RichTextAlign)
+    : null;
+}
+
+type PaddingInlineRead =
+  | { kind: "none" }
+  | { kind: "px"; px: number }
+  | { kind: "unsupported" };
+
+/**
+ * The element's {@code padding-inline-start} as an approximate px count
+ * ({@code em}/{@code rem} convert at 16px). Percentage and overflow lengths
+ * report {@code unsupported} so an indent step never rewrites a layout it
+ * cannot faithfully measure (#9914).
+ */
+function paddingInlineStartOf(el: Element): PaddingInlineRead {
+  const raw = getStyleProp(el, "padding-inline-start");
+  if (raw == null) {
+    return { kind: "none" };
+  }
+  const value = raw.trim();
+  if (value === "0") {
+    return { kind: "px", px: 0 };
+  }
+  const match = /^(\d+(?:\.\d+)?)(px|em|rem)$/i.exec(value);
+  if (match == null) {
+    return { kind: "unsupported" };
+  }
+  const amount = Number.parseFloat(match[1]);
+  const px = match[2].toLowerCase() === "px" ? amount : amount * 16;
+  return px > 480 ? { kind: "unsupported" } : { kind: "px", px };
+}
+
+/** Move one element's indent padding by one step; false when at the bound. */
+function adjustBlockPadding(el: Element, direction: 1 | -1): boolean {
+  const read = paddingInlineStartOf(el);
+  if (read.kind === "unsupported") {
+    return false;
+  }
+  const current = read.kind === "px" ? read.px : 0;
+  const next = current + direction * RICH_INDENT_STEP_PX;
+  if (direction > 0 && next > RICH_INDENT_MAX_PX) {
+    return false;
+  }
+  if (next <= 0) {
+    if (read.kind === "none") {
+      return false;
+    }
+    setStyleProp(el, "padding-inline-start", null);
+    return true;
+  }
+  setStyleProp(el, "padding-inline-start", `${next}px`);
+  return true;
+}
+
+/**
+ * Apply {@code align} to the blocks a selection/caret touches (#9914).
+ * Format blocks carry the style directly; a list item holding bare text
+ * (no inner paragraph) carries it on the {@code <li>}; bare phrasing runs
+ * wrap in an aligned paragraph, mirroring {@link setRichBlockFormat}. When
+ * every touched block already carries {@code align}, the alignment toggles
+ * off instead. A region whose host element IS the paragraph/heading
+ * refuses: only the host's innerHTML is saved, so a style on the host
+ * itself would never persist (Codex P2, #9914). Returns whether anything
+ * changed.
+ */
+export function setRichTextAlign(
+  target: HTMLElement,
+  align: RichTextAlign,
+): boolean {
+  if (!(RICH_TEXT_ALIGNS as readonly string[]).includes(align)) {
+    return false;
+  }
+  if (LEAF_HOST_BLOCK_TAGS.has(target.tagName)) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const range = captureRichSelection(target);
+  const points = recordSelectionPoints(range);
+  const blocks = affectedFormatBlocks(target, range);
+  const runs = intersectingPhrasingRuns(range, collectPhrasingRuns(target));
+  const items = deepestListItems(
+    [...target.querySelectorAll("li")].filter(
+      (item) =>
+        (range == null || rangeIntersectsNode(range, item)) &&
+        !blocks.some((block) => item.contains(block)),
+    ),
+  );
+  // Runs whose parent cannot host a <p> (phrasing-only host/paragraph)
+  // align their host block instead of nesting a paragraph (#9914 review).
+  const { wrappable: wrappableRuns, hostBlocks } =
+    partitionRunsForBlockWrap(target, runs);
+  const styled = [...new Set([...blocks, ...items, ...hostBlocks])];
+  let changed = false;
+  if (wrappableRuns.length === 0 && styled.length > 0) {
+    const everyAligned = styled.every((el) => textAlignOf(el) === align);
+    for (const el of styled) {
+      setStyleProp(el, "text-align", everyAligned ? null : align);
+    }
+    changed = true;
+  } else {
+    for (const el of styled) {
+      setStyleProp(el, "text-align", align);
+      changed = true;
+    }
+    changed =
+      wrapPhrasingRuns(target, doc, "p", wrappableRuns, (wrapper) =>
+        setStyleProp(wrapper, "text-align", align),
+      ) || changed;
+  }
+  if (!changed) {
+    return false;
+  }
+  sanitizeRichDom(target);
+  restoreSnapshotSelection(target, points);
+  return true;
+}
+
+/**
+ * Drop list items that merely CONTAIN another touched item (#9914, Codex
+ * P2): a caret in a nested item intersects every ancestor {@code <li>}, but
+ * only the deepest items are the selected ones — styling/nesting the
+ * ancestors would rewrite unrelated levels.
+ */
+function deepestListItems(items: Element[]): Element[] {
+  return items.filter(
+    (item) =>
+      !items.some((other) => other !== item && item.contains(other)),
+  );
+}
+
+/** List items the range touches (every item with no selection). */
+function affectedListItems(
+  target: HTMLElement,
+  range: Range | null,
+): Element[] {
+  return deepestListItems(
+    [...target.querySelectorAll("li")].filter(
+      (item) => range == null || rangeIntersectsNode(range, item),
+    ),
+  );
+}
+
+/**
+ * The sublist of {@code previous} (an {@code <li>}) that items nest into:
+ * its trailing nested list of the same kind, reused, or a fresh one
+ * appended (#9914).
+ */
+function sublistOfPrevious(
+  doc: Document,
+  previous: Element,
+  listTag: string,
+): Element {
+  let sublist = previous.lastElementChild;
+  if (sublist == null || sublist.tagName !== listTag) {
+    sublist = doc.createElement(listTag.toLowerCase());
+    previous.appendChild(sublist);
+  }
+  return sublist;
+}
+
+/**
+ * Nest the touched items under their previous sibling (#9914, TipTap
+ * {@code sinkListItem} parity): CONSECUTIVE selected siblings move together
+ * into one sublist under the item before the group, so selecting items two
+ * and three of {@code one, two, three} yields {@code one(two, three)} —
+ * never a chain {@code one(two(three))} (Codex P2). A group with no
+ * previous sibling cannot nest; its items take the padding fallback
+ * instead. Returns whether anything changed.
+ */
+function indentRichListItems(doc: Document, items: Element[]): boolean {
+  let changed = false;
+  // Consecutive-sibling groups in one parent list, processed back-to-front
+  // so a move never disturbs a later group's previous-sibling lookup.
+  const groups: Element[][] = [];
+  for (const item of items) {
+    const group = groups[groups.length - 1];
+    const last = group?.[group.length - 1];
+    if (
+      group != null &&
+      last != null &&
+      item.parentElement === last.parentElement &&
+      item.previousElementSibling === last
+    ) {
+      group.push(item);
+    } else {
+      groups.push([item]);
+    }
+  }
+  for (const group of [...groups].reverse()) {
+    const first = group[0];
+    const list = first.parentElement;
+    const previous = first.previousElementSibling;
+    if (
+      list == null ||
+      (list.tagName !== "UL" && list.tagName !== "OL") ||
+      previous == null ||
+      previous.tagName !== "LI"
+    ) {
+      for (const item of group) {
+        changed = adjustBlockPadding(item, 1) || changed;
+      }
+      continue;
+    }
+    const sublist = sublistOfPrevious(doc, previous, list.tagName);
+    for (const item of group) {
+      sublist.appendChild(item);
+    }
+    changed = true;
+  }
+  return changed;
+}
+
+/**
+ * Lift {@code item} out of its nested sublist into the parent list, right
+ * after the item that held the sublist (#9914, TipTap
+ * {@code liftListItem}). Trailing siblings still inside the sublist lift
+ * with it, in order, so lifting the first nested item can never reorder
+ * the reading sequence (Codex P2): {@code one(two, three), four} lifting
+ * {@code two} yields {@code one, two, three, four}, never
+ * {@code one, three, two, four}. An emptied sublist is removed. False when
+ * the item is not nested (the caller then removes one padding step).
+ */
+function liftRichListItem(item: Element): boolean {
+  const list = item.parentElement;
+  const holder = list?.parentElement ?? null;
+  const parentList = holder?.parentElement ?? null;
+  if (
+    list == null ||
+    holder == null ||
+    holder.tagName !== "LI" ||
+    parentList == null ||
+    (parentList.tagName !== "UL" && parentList.tagName !== "OL")
+  ) {
+    return false;
+  }
+  const lifting: Element[] = [item];
+  let sibling = item.nextElementSibling;
+  while (sibling != null && sibling.tagName === "LI") {
+    lifting.push(sibling);
+    sibling = sibling.nextElementSibling;
+  }
+  const anchor = holder.nextSibling;
+  for (const lifted of lifting) {
+    parentList.insertBefore(lifted, anchor);
+  }
+  if ([...list.children].every((child) => child.tagName !== "LI")) {
+    list.remove();
+  }
+  return true;
+}
+
+/**
+ * Indent the touched blocks/items one level (#9914): list items nest under
+ * their previous sibling (falling back to the padding step on the item when
+ * nesting is impossible, e.g. the first item), plain format blocks gain one
+ * {@link RICH_INDENT_STEP_PX} padding step, and bare phrasing runs wrap in a
+ * padded paragraph. Returns whether anything changed.
+ */
+export function indentRichBlock(target: HTMLElement): boolean {
+  if (LEAF_HOST_BLOCK_TAGS.has(target.tagName)) {
+    // Host-carried padding would never persist (innerHTML-only save);
+    // refuse like the code-block host case (Codex P2, #9914).
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const range = captureRichSelection(target);
+  const points = recordSelectionPoints(range);
+  let changed = false;
+  // List items and plain blocks/runs are independent targets (Codex P2):
+  // a selection spanning both indents both, skipping only blocks already
+  // handled through their owning list item.
+  const items = affectedListItems(target, range);
+  changed = indentRichListItems(doc, items) || changed;
+  const blocks = affectedFormatBlocks(target, range).filter(
+    (block) => !items.some((item) => item.contains(block)),
+  );
+  for (const block of blocks) {
+    changed = adjustBlockPadding(block, 1) || changed;
+  }
+  const runs = intersectingPhrasingRuns(range, collectPhrasingRuns(target));
+  // Runs whose parent cannot host a <p> pad their host block instead of
+  // nesting a paragraph (#9914 review); a host already handled above as a
+  // touched block/item must not take a second step for one command.
+  const { wrappable: wrappableRuns, hostBlocks } =
+    partitionRunsForBlockWrap(target, runs);
+  for (const host of hostBlocks) {
+    if (!blocks.includes(host) && !items.includes(host)) {
+      changed = adjustBlockPadding(host, 1) || changed;
+    }
+  }
+  changed =
+    wrapPhrasingRuns(target, doc, "p", wrappableRuns, (wrapper) =>
+      setStyleProp(wrapper, "padding-inline-start", `${RICH_INDENT_STEP_PX}px`),
+    ) || changed;
+  if (!changed) {
+    return false;
+  }
+  sanitizeRichDom(target);
+  restoreSnapshotSelection(target, points);
+  return true;
+}
+
+/**
+ * Outdent the touched blocks/items one level (#9914): nested list items
+ * lift back into the parent list, and any remaining padding (on items that
+ * could not nest, or on plain blocks) loses one step. Returns whether
+ * anything changed.
+ */
+export function outdentRichBlock(target: HTMLElement): boolean {
+  if (LEAF_HOST_BLOCK_TAGS.has(target.tagName)) {
+    return false;
+  }
+  const range = captureRichSelection(target);
+  const points = recordSelectionPoints(range);
+  let changed = false;
+  const items = affectedListItems(target, range);
+  for (const item of [...items].reverse()) {
+    changed = liftRichListItem(item) || adjustBlockPadding(item, -1) || changed;
+  }
+  const blocks = affectedFormatBlocks(target, range).filter(
+    (block) => !items.some((item) => item.contains(block)),
+  );
+  for (const block of blocks) {
+    changed = adjustBlockPadding(block, -1) || changed;
+  }
+  if (!changed) {
+    return false;
+  }
+  sanitizeRichDom(target);
+  restoreSnapshotSelection(target, points);
+  return true;
+}
+
+/**
+ * Toggle inline {@code <code>} on the selection/region (#9914, TipTap
+ * {@code toggleCode} parity), reusing the inline-toggle machinery. Refuses
+ * (markup untouched) inside a code block, where an inline code mark is
+ * meaningless, and for a whole-region toggle over a region that already
+ * carries a {@code <pre>} (wrapping a block in {@code <code>} is invalid).
+ */
+export function toggleRichInlineCode(target: HTMLElement): boolean {
+  const range = captureRichSelection(target);
+  // Any <pre> the full range meets refuses (Codex P2): checking only the
+  // endpoints misses a select-all spanning a code block in the middle,
+  // which would wrap block markup in an inline <code>. Without a
+  // selection, any pre in the region refuses the whole-region wrap too.
+  if (range != null) {
+    if (affectedCodeBlocks(target, range).length > 0) {
+      return false;
+    }
+  } else if (target.querySelector("pre") != null) {
+    return false;
+  }
+  toggleRichInline(target, "CODE");
+  return true;
+}
+
+/** Leaf {@code <pre>} elements the range touches (every one with no selection). */
+function affectedCodeBlocks(
+  target: HTMLElement,
+  range: Range | null,
+): Element[] {
+  return [...target.querySelectorAll("pre")].filter(
+    (pre) =>
+      (range == null || rangeIntersectsNode(range, pre)) &&
+      pre.querySelector("pre") == null,
+  );
+}
+
+/**
+ * Convert one block into {@code <pre><code>} in place, moving its children
+ * (attributes copy onto the {@code <pre>}). Element-anchored selection
+ * points at the replaced block remap onto the {@code <code>} so a follow-up
+ * command still finds the caret (#9914).
+ */
+function convertBlockToCodeBlock(
+  doc: Document,
+  block: Element,
+  points: SelectionPoints | null,
+): void {
+  const pre = doc.createElement("pre");
+  for (const attr of [...block.attributes]) {
+    pre.setAttribute(attr.name, attr.value);
+  }
+  const code = doc.createElement("code");
+  while (block.firstChild != null) {
+    code.appendChild(block.firstChild);
+  }
+  pre.appendChild(code);
+  block.replaceWith(pre);
+  if (points != null) {
+    // Code children mirror the block's child list, so in-range offsets
+    // (the end offset included) carry over unchanged; an offset past the
+    // last child collapses to the wrapper's end edge for BOTH endpoints,
+    // so a collapsed caret stays collapsed instead of spanning the <pre>
+    // (agy round-2 nit, #9914).
+    if (points.startNode === block) {
+      if (points.startOffset <= code.childNodes.length) {
+        points.startNode = code;
+      } else {
+        points.startNode = pre;
+        points.startOffset = 1;
+      }
+    }
+    if (points.endNode === block) {
+      if (points.endOffset <= code.childNodes.length) {
+        points.endNode = code;
+      } else {
+        points.endNode = pre;
+        points.endOffset = 1;
+      }
+    }
+  }
+}
+
+/** Wrap each run in {@code <pre><code>} in the run's own parent (#9914). */
+function wrapRunsAsCodeBlocks(
+  target: HTMLElement,
+  doc: Document,
+  runs: Node[][],
+): boolean {
+  if (runs.length === 0) {
+    return false;
+  }
+  for (const run of runs) {
+    const pre = doc.createElement("pre");
+    const code = doc.createElement("code");
+    pre.appendChild(code);
+    const parent = run[0].parentNode ?? target;
+    parent.insertBefore(pre, run[0]);
+    for (const node of run) {
+      code.appendChild(node);
+    }
+  }
+  return true;
+}
+
+/**
+ * Unwrap one {@code <pre>} (and a sole {@code <code>} shell) in place,
+ * restoring a paragraph boundary around phrasing content (Codex P2):
+ * toggling two converted paragraphs back must not glue them into one word
+ * run ({@code onetwo}). Block-level children move bare instead — a
+ * paragraph cannot wrap them. Block attributes retained on the
+ * {@code <pre>} (copied there on convert) transfer to the replacement
+ * paragraph, mirroring {@link convertBlockToCodeBlock} (#9914 review), and
+ * element-anchored selection points on the removed {@code <pre>}/{@code
+ * <code>} wrappers remap onto the replacement so the caret survives —
+ * otherwise it falls to the region boundary and the next toggle acts on
+ * the whole region.
+ */
+function unwrapCodeBlock(pre: Element, points: SelectionPoints | null): boolean {
+  const parent = pre.parentNode;
+  if (parent == null) {
+    return false;
+  }
+  const doc = pre.ownerDocument;
+  const anchor = pre.nextSibling;
+  const preIndexInParent = [...parent.childNodes].indexOf(pre);
+  const preChildren = [...pre.childNodes];
+  // Flattened replacement children (CODE shells stripped, mirroring the
+  // collect walk below), snapshotted before mutation so element-anchored
+  // offsets on the wrappers can map onto their flattened positions.
+  const flatNodes: Node[] = [];
+  const flatStartByNode = new Map<Node, number>();
+  const flatEndByNode = new Map<Node, number>();
+  const directChildrenByCode = new Map<Element, Node[]>();
+  const flatten = (node: Node): void => {
+    if (node.nodeType === 1 && (node as Element).tagName === "CODE") {
+      const code = node as Element;
+      flatStartByNode.set(code, flatNodes.length);
+      const kids = [...code.childNodes];
+      directChildrenByCode.set(code, kids);
+      for (const kid of kids) {
+        flatten(kid);
+      }
+      flatEndByNode.set(code, flatNodes.length);
+      return;
+    }
+    flatStartByNode.set(node, flatNodes.length);
+    flatNodes.push(node);
+    flatEndByNode.set(node, flatNodes.length);
+  };
+  for (const child of preChildren) {
+    flatten(child);
+  }
+  const paragraph = doc.createElement("p");
+  for (const attr of [...pre.attributes]) {
+    paragraph.setAttribute(attr.name, attr.value);
+  }
+  let hasBlockChild = false;
+  const collect = (node: Node): void => {
+    if (node.nodeType === 1 && (node as Element).tagName === "CODE") {
+      const code = node as Element;
+      while (code.firstChild != null) {
+        collect(code.firstChild);
+      }
+      // Detach the drained shell so the outer firstChild walk progresses.
+      code.remove();
+      return;
+    }
+    if (node.nodeType === 1 && BLOCK_TAGS.has((node as Element).tagName)) {
+      hasBlockChild = true;
+    }
+    paragraph.appendChild(node);
+  };
+  while (pre.firstChild != null) {
+    collect(pre.firstChild);
+  }
+  if (hasBlockChild) {
+    while (paragraph.firstChild != null) {
+      parent.insertBefore(paragraph.firstChild, anchor);
+    }
+  } else {
+    parent.insertBefore(paragraph, anchor);
+  }
+  pre.remove();
+  if (points != null) {
+    // Remap wrapper-anchored endpoints onto the replacement: the paragraph
+    // (phrasing case) or the parent slot the bare children now occupy.
+    // Boundaries inside the <pre>/<code> map to the same flattened child
+    // boundary, so a collapsed caret stays collapsed at the same spot.
+    const hostNode: Node = hasBlockChild ? parent : paragraph;
+    const baseOffset = hasBlockChild
+      ? flatNodes.length > 0
+        ? Math.max(
+            0,
+            [...parent.childNodes].findIndex((child) => child === flatNodes[0]),
+          )
+        : Math.min(preIndexInParent, parent.childNodes.length)
+      : 0;
+    const preBoundary = (offset: number): number => {
+      if (offset <= 0) {
+        return 0;
+      }
+      if (offset >= preChildren.length) {
+        return flatNodes.length;
+      }
+      return flatStartByNode.get(preChildren[offset]) ?? flatNodes.length;
+    };
+    const codeBoundary = (code: Element, offset: number): number => {
+      const kids = directChildrenByCode.get(code) ?? [];
+      if (offset <= 0) {
+        return flatStartByNode.get(code) ?? 0;
+      }
+      if (offset >= kids.length) {
+        return flatEndByNode.get(code) ?? flatNodes.length;
+      }
+      return flatStartByNode.get(kids[offset]) ?? flatNodes.length;
+    };
+    const remap = (
+      node: Node,
+      offset: number,
+    ): { node: Node; offset: number } | null => {
+      if (node === pre) {
+        return { node: hostNode, offset: baseOffset + preBoundary(offset) };
+      }
+      if (node.nodeType === 1 && directChildrenByCode.has(node as Element)) {
+        return {
+          node: hostNode,
+          offset: baseOffset + codeBoundary(node as Element, offset),
+        };
+      }
+      return null;
+    };
+    const start = remap(points.startNode, points.startOffset);
+    if (start != null) {
+      points.startNode = start.node;
+      points.startOffset = start.offset;
+    }
+    const end = remap(points.endNode, points.endOffset);
+    if (end != null) {
+      points.endNode = end.node;
+      points.endOffset = end.offset;
+    }
+  }
+  return true;
+}
+
+/**
+ * Toggle a {@code <pre><code>} code block around the touched blocks
+ * (#9914, TipTap {@code toggleCodeBlock} parity). When the touched content
+ * is already only code blocks, they unwrap back to their inline content;
+ * otherwise each touched format block (and bare phrasing run) converts,
+ * keeping its children and attributes. Refuses on a phrasing-only region
+ * host, which cannot legally contain a {@code <pre>} after reparse — the
+ * same refusal as the table/rule inserts. Returns whether anything changed.
+ */
+export function toggleRichCodeBlock(target: HTMLElement): boolean {
+  if (targetCannotHostBlockInsert(target)) {
+    return false;
+  }
+  const doc = target.ownerDocument;
+  const range = captureRichSelection(target);
+  const points = recordSelectionPoints(range);
+  const blocks = affectedFormatBlocks(target, range);
+  const runs = intersectingPhrasingRuns(range, collectPhrasingRuns(target));
+  const pres = affectedCodeBlocks(target, range);
+  let changed = false;
+  if (pres.length > 0 && blocks.length === 0 && runs.length === 0) {
+    for (const pre of [...pres].reverse()) {
+      changed = unwrapCodeBlock(pre, points) || changed;
+    }
+  } else {
+    for (const block of blocks) {
+      convertBlockToCodeBlock(doc, block, points);
+      changed = true;
+    }
+    changed = wrapRunsAsCodeBlocks(target, doc, runs) || changed;
+  }
+  if (!changed) {
+    return false;
+  }
+  sanitizeRichDom(target);
+  restoreSnapshotSelection(target, points);
+  return true;
+}
+
+/**
+ * Alignment reported for the toolbar's pressed state (#9914): the nearest
+ * allow-listed {@code text-align} walking from the caret's host element up
+ * through the region (inner blocks win over an aligned {@code <li>}), the
+ * first alignable block's value for whole-region or region-anchored
+ * carets, else {@code null}.
+ */
+function selectionAlign(target: HTMLElement): RichTextAlign | null {
+  const firstBlockAlign = (): RichTextAlign | null => {
+    const first =
+      affectedFormatBlocks(target, null)[0] ??
+      target.querySelector("li") ??
+      (FORMAT_BLOCK_TAGS.has(target.tagName) ? target : null);
+    return textAlignOf(first);
+  };
+  const range = captureRichSelection(target);
+  if (range == null || range.startContainer === target) {
+    return firstBlockAlign();
+  }
+  let el = hostElementOf(range.startContainer);
+  while (el != null) {
+    const align = textAlignOf(el);
+    if (align != null) {
+      return align;
+    }
+    if (el === target) {
+      break;
+    }
+    el = el.parentElement;
+  }
+  return null;
 }
 
 /**
@@ -2224,6 +3133,18 @@ export function richInlineState(target: HTMLElement): RichInlineState {
     blockFormat: block.blockFormat,
     blockquote: block.blockquote,
     linked: block.linked,
+    align: selectionAlign(target),
+    inlineCode: [...target.querySelectorAll("code")].some((code) => {
+      let el: Element | null = code.parentElement;
+      while (el != null && el !== target) {
+        if (el.tagName === "PRE") {
+          return false;
+        }
+        el = el.parentElement;
+      }
+      return true;
+    }),
+    codeBlock: has("pre"),
   };
 }
 
