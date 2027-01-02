@@ -39,6 +39,7 @@ import {
   buildConfigurationCatalogExportJson,
   bulkResetConfigurationCatalog,
   clearConfigurationCatalogPendingRestarts,
+  clearConfigurationCatalogSecret,
   configurationCatalogBackupExportFilename,
   CONFIG_CATALOG_AUDIT_ACTION_CLEAR,
   CONFIG_CATALOG_AUDIT_ACTION_IMPORT,
@@ -2143,5 +2144,155 @@ describe("configcatalog api", () => {
     await expect(
       clearConfigurationCatalogPendingRestarts({ keys: [] }),
     ).rejects.toBeInstanceOf(ConfigurationCatalogValidationError);
+  });
+
+  it("dry-run rows carry concurrencyToken through coercion (#9905)", () => {
+    const importResult = asConfigurationCatalogImportResult({
+      dryRun: true,
+      rows: [
+        { key: "bindPort", status: "CHANGED", concurrencyToken: "v1.import" },
+        { key: "no.such.key", status: "UNKNOWN_KEY" },
+      ],
+    });
+    expect(importResult.rows[0].concurrencyToken).toBe("v1.import");
+    expect(importResult.rows[1].concurrencyToken).toBeUndefined();
+
+    const bulkResult = asConfigurationCatalogBulkResetResult({
+      dryRun: true,
+      rows: [{ key: "bindPort", status: "CHANGED", concurrencyToken: "v1.reset" }],
+    });
+    expect(bulkResult.rows[0].concurrencyToken).toBe("v1.reset");
+  });
+
+  it("import/bulk reset apply send expectedTokens and map 409 to ConfigurationCatalogConflictError (#9905)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ dryRun: false, applied: true, appliedCount: 1, rows: [] }, 200),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await importConfigurationCatalog(
+      { entries: [{ key: "bindPort", currentValue: "8080" }] },
+      false,
+      ["bindPort"],
+      { bindPort: "v1.read-token" },
+    );
+    const importBody = JSON.parse(
+      String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(importBody.ConfigurationCatalogImportRequest.expectedTokens).toEqual({
+      bindPort: "v1.read-token",
+    });
+    // Legacy calls omit the field entirely.
+    await importConfigurationCatalog({ entries: [] }, true);
+    const legacyBody = JSON.parse(
+      String((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(legacyBody.ConfigurationCatalogImportRequest.expectedTokens).toBeUndefined();
+
+    await bulkResetConfigurationCatalog(["bindPort"], false, {
+      bindPort: "v1.reset-token",
+    });
+    const bulkBody = JSON.parse(
+      String((fetchMock.mock.calls[2] as unknown as [string, RequestInit])[1].body),
+    );
+    expect(bulkBody.ConfigurationCatalogBulkResetRequest.expectedTokens).toEqual({
+      bindPort: "v1.reset-token",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { message: "Configuration changed since the preview for: bindPort (current: 8081)." },
+          409,
+        ),
+      ),
+    );
+    await expect(
+      importConfigurationCatalog(
+        { entries: [{ key: "bindPort", currentValue: "8080" }] },
+        false,
+        ["bindPort"],
+        { bindPort: "v1.stale" },
+      ),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogConflictError);
+    await expect(
+      bulkResetConfigurationCatalog(["bindPort"], false, { bindPort: "v1.stale" }),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogConflictError);
+  });
+
+  it("properties import sends repeated expectedTokens query params and maps 409 (#9905)", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ dryRun: false, applied: true, appliedCount: 1, rows: [] }, 200),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await importConfigurationCatalogProperties("bindPort=8080\n", false, ["bindPort"], {
+      bindPort: "v1.abc",
+    });
+
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("dryRun=false");
+    expect(url).toContain("selectedKeys=bindPort");
+    expect(url).toContain("expectedTokens=bindPort%3Av1.abc");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "stale preview" }, 409)),
+    );
+    await expect(
+      importConfigurationCatalogProperties("bindPort=8080\n", false, ["bindPort"], {
+        bindPort: "v1.stale",
+      }),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogConflictError);
+  });
+
+  it("reset / rollback / clear-secret send expectedCurrentValue query param and map 409 (#9905)", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(PORT_ENTRY, 200));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await resetConfigurationCatalogEntry("bindPort", "v1.reset-token");
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      "/configcatalog/bindPort/reset?expectedCurrentValue=v1.reset-token",
+    );
+
+    await rollbackConfigurationCatalogEntry(
+      "bindPort",
+      "server.properties.bak.20260101000000000",
+      "v1.rollback-token",
+    );
+    const rollbackUrl = String(fetchMock.mock.calls[1][0]);
+    expect(rollbackUrl).toContain("/configcatalog/bindPort/rollback?");
+    expect(rollbackUrl).toContain("backupId=server.properties.bak.20260101000000000");
+    expect(rollbackUrl).toContain("expectedCurrentValue=v1.rollback-token");
+
+    await clearConfigurationCatalogSecret("auth.mail.password", "v1.secret-token");
+    expect(String(fetchMock.mock.calls[2][0])).toContain(
+      "/configcatalog/auth.mail.password/clear-secret?expectedCurrentValue=v1.secret-token",
+    );
+
+    // Legacy calls omit the query param entirely.
+    await resetConfigurationCatalogEntry("bindPort");
+    expect(String(fetchMock.mock.calls[3][0])).toBe(
+      String(fetchMock.mock.calls[0][0]).split("?")[0],
+    );
+    await rollbackConfigurationCatalogEntry("bindPort");
+    expect(String(fetchMock.mock.calls[4][0])).not.toContain("?");
+    await clearConfigurationCatalogSecret("auth.mail.password");
+    expect(String(fetchMock.mock.calls[5][0])).not.toContain("?");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ message: "stale value" }, 409)),
+    );
+    await expect(resetConfigurationCatalogEntry("bindPort", "v1.stale")).rejects.toBeInstanceOf(
+      ConfigurationCatalogConflictError,
+    );
+    await expect(
+      rollbackConfigurationCatalogEntry("bindPort", undefined, "v1.stale"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogConflictError);
+    await expect(
+      clearConfigurationCatalogSecret("auth.mail.password", "v1.stale"),
+    ).rejects.toBeInstanceOf(ConfigurationCatalogConflictError);
   });
 });

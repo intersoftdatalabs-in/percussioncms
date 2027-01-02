@@ -47,6 +47,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -140,6 +141,12 @@ class ConfigurationCatalogRollbackFileWideTest {
 
   private String persistedProp(String key) throws Exception {
     return new PSProperties(propsPath.toString()).getProperty(key);
+  }
+
+  private long backupCount() throws Exception {
+    try (Stream<Path> stream = Files.list(tempDir)) {
+      return stream.filter(p -> p.getFileName().toString().contains(".bak.")).count();
+    }
   }
 
   private List<ConfigurationCatalogAdaptor.ConfigurationChangeAudit> rollbackAudits() {
@@ -455,5 +462,43 @@ class ConfigurationCatalogRollbackFileWideTest {
     }
     assertEquals("Rhythmyx2", xmlMap.get("requestRoot"));
     assertEquals("8080", persistedProp("bindPort"));
+  }
+
+  // --- Optimistic concurrency on rollback (#9905) ---
+
+  @Test
+  void staleRollbackExpectationIs409WithoutBackupWriteOrAudit() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("bindPort", "8080");
+    String snapshotId = adaptor.history("bindPort").get(0).getBackupId();
+    assertNotNull(snapshotId);
+    String token = adaptor.findEntryByKey("bindPort").getConcurrencyToken();
+    assertNotNull(token);
+    byte[] before = Files.readAllBytes(propsPath);
+    long backupsBefore = backupCount();
+    int auditsBefore = audits.size();
+
+    WebApplicationException stale =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.rollback("bindPort", snapshotId, "v1.stale-token"));
+
+    assertEquals(409, stale.getResponse().getStatus());
+    assertTrue(stale.getMessage().contains("bindPort"), stale.getMessage());
+    assertTrue(stale.getMessage().contains("8080"), stale.getMessage());
+    assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(propsPath)));
+    assertEquals(backupsBefore, backupCount(), "stale rollback must not take a backup");
+    assertEquals(auditsBefore, audits.size(), "stale rollback must not audit");
+    assertEquals("8080", propsMap.get("bindPort"));
+
+    // Fresh token succeeds and file-wide reverts to the snapshot value.
+    ConfigurationCatalogEntry rolled = adaptor.rollback("bindPort", snapshotId, token);
+    assertEquals("9992", rolled.getCurrentValue());
+    assertEquals("9992", persistedProp("bindPort"));
+    assertTrue(audits.size() > auditsBefore);
+
+    // Omitted expectation keeps the legacy unconditional rollback.
+    ConfigurationCatalogEntry legacy = adaptor.rollback("bindPort", snapshotId);
+    assertEquals("9992", legacy.getCurrentValue());
   }
 }

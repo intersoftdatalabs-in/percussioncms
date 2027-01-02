@@ -41,7 +41,9 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
@@ -547,7 +549,11 @@ public class ConfigurationCatalogResource {
               + " UNKNOWN_KEY rows are reported but do not block the apply, cross-key validation"
               + " runs against the combined post-import state (current values plus selected rows"
               + " only), and the result carries selectedCount/excludedCount. Absent selectedKeys"
-              + " keeps the legacy all-or-nothing apply. Non-Admin callers get 403.",
+              + " keeps the legacy all-or-nothing apply. Optimistic concurrency (#9905): dry-run"
+              + " rows carry a per-key concurrencyToken; an apply may echo them as the optional"
+              + " expectedTokens map to reject a stale preview with HTTP 409 (nothing written or"
+              + " audit-logged), while omitting expectedTokens keeps the legacy unconditional"
+              + " apply. Non-Admin callers get 403.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -557,6 +563,11 @@ public class ConfigurationCatalogResource {
                     schema = @Schema(implementation = ConfigurationCatalogImportResult.class))),
         @ApiResponse(responseCode = "400", description = "Invalid payload or invalid entries"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Stale expectedTokens on apply (#9905): a key changed since the preview; nothing"
+                    + " written or audit-logged. Re-preview and retry explicitly"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Import failed")
       })
@@ -600,7 +611,11 @@ public class ConfigurationCatalogResource {
               + " restricts a dryRun=false apply to exactly those keys — unselected INVALID/"
               + " UNKNOWN_KEY rows do not block it and cross-key validation uses the combined"
               + " post-import state (current values plus selected rows only); absent keeps the"
-              + " legacy all-or-nothing apply. Duplicate keys, CR/LF/NUL in a"
+              + " legacy all-or-nothing apply. Optimistic concurrency (#9905): dry-run rows carry"
+              + " a per-key concurrencyToken; an apply may echo them as repeated"
+              + " ?expectedTokens=<key>:<token> query parameters to reject a stale preview with"
+              + " HTTP 409 (nothing written or audit-logged), while omitting them keeps the legacy"
+              + " unconditional apply. Duplicate keys, CR/LF/NUL in a"
               + " parsed key or value, malformed escapes, and oversized payloads are 400 with"
               + " nothing written. Non-Admin callers get 403 before parsing.",
       responses = {
@@ -612,6 +627,11 @@ public class ConfigurationCatalogResource {
                     schema = @Schema(implementation = ConfigurationCatalogImportResult.class))),
         @ApiResponse(responseCode = "400", description = "Invalid payload or invalid entries"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Stale expectedTokens on apply (#9905): a key changed since the preview; nothing"
+                    + " written or audit-logged. Re-preview and retry explicitly"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Import failed")
       })
@@ -629,6 +649,13 @@ public class ConfigurationCatalogResource {
                       + " all-or-nothing apply; present applies only those keys")
           @QueryParam("selectedKeys")
           List<String> selectedKeys,
+      @Parameter(
+              description =
+                  "Optional optimistic-concurrency expectations (#9905): repeatable"
+                      + " ?expectedTokens=<key>:<token> values echoing a preview row's"
+                      + " concurrencyToken; absent keeps the legacy unconditional apply")
+          @QueryParam("expectedTokens")
+          List<String> expectedTokens,
       @Context UriInfo uriInfo,
       @Parameter(description = "Raw .properties payload (key=value lines)")
           String propertiesText) {
@@ -641,7 +668,10 @@ public class ConfigurationCatalogResource {
       return normalizeImportResult(
           requireAdaptor()
               .importProperties(
-                  propertiesText, dryRunFlag, flattenSelectedKeys(selectedKeys, uriInfo)));
+                  propertiesText,
+                  dryRunFlag,
+                  flattenSelectedKeys(selectedKeys, uriInfo),
+                  parseExpectedTokensParam(expectedTokens, uriInfo)));
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {
@@ -685,6 +715,49 @@ public class ConfigurationCatalogResource {
       }
     }
     return flattened;
+  }
+
+  /**
+   * Parse the repeatable {@code ?expectedTokens=<key>:<token>} values (#9905) into the per-key
+   * expectation map. Presence is decided by {@link UriInfo#getQueryParameters()} when available
+   * (CXF injects an empty list for an absent {@code @QueryParam} collection — treating that as an
+   * explicit empty map is harmless but mirrors the {@code selectedKeys} presence rule). Absent
+   * stays {@code null} (legacy unconditional apply); malformed values (blank, missing {@code :},
+   * blank key or token) are {@link IllegalArgumentException} (400 at the caller) so a typo can
+   * never silently void the conflict check. The token is split on the first {@code :}, so the
+   * opaque {@code v1.<hex>} token (which never contains {@code :}) is preserved verbatim.
+   */
+  private static Map<String, String> parseExpectedTokensParam(
+      List<String> expectedTokens, UriInfo uriInfo) {
+    boolean present =
+        uriInfo != null
+            ? uriInfo.getQueryParameters().containsKey("expectedTokens")
+            : expectedTokens != null;
+    if (!present) {
+      return null;
+    }
+    if (expectedTokens == null || expectedTokens.isEmpty()) {
+      return null;
+    }
+    Map<String, String> parsed = new LinkedHashMap<>();
+    for (String raw : expectedTokens) {
+      if (raw == null || raw.isBlank()) {
+        throw new IllegalArgumentException("expectedTokens must not contain blank entries");
+      }
+      int sep = raw.indexOf(':');
+      if (sep <= 0 || sep == raw.length() - 1) {
+        throw new IllegalArgumentException(
+            "expectedTokens entries must be key:token pairs");
+      }
+      String key = raw.substring(0, sep).trim();
+      String token = raw.substring(sep + 1).trim();
+      if (key.isEmpty() || token.isEmpty()) {
+        throw new IllegalArgumentException(
+            "expectedTokens entries must be key:token pairs");
+      }
+      parsed.put(key, token);
+    }
+    return parsed;
   }
 
   /** Null-result guard plus null-collection normalization shared by both import modes (#9561). */
@@ -1358,7 +1431,12 @@ public class ConfigurationCatalogResource {
               + " GET /configcatalog/{key}/history; omitted/blank restores the latest backup"
               + " (the #9062 behavior). Malformed backupIds (path traversal, separators,"
               + " unrelated file names) are 400; well-formed but unknown backupIds and keys"
-              + " with no backup are 404.",
+              + " with no backup are 404. Optimistic concurrency (#9905): the optional"
+              + " expectedCurrentValue query parameter accepts the entry's opaque"
+              + " concurrencyToken (or the exact current value for non-secret keys); a stale"
+              + " expectation is HTTP 409 with the masked current state and nothing is backed"
+              + " up, restored, or audit-logged. Omitting it keeps the legacy unconditional"
+              + " rollback.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1371,13 +1449,29 @@ public class ConfigurationCatalogResource {
         @ApiResponse(
             responseCode = "405",
             description = "Configuration key is read-only (log4j2.xml / perc-datasources)"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Stale expectedCurrentValue (#9905): the value changed since it was read; nothing"
+                    + " backed up, restored, or audit-logged. Reload the latest entry and retry"
+                    + " explicitly"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Rollback failed")
       })
   public ConfigurationCatalogEntry rollbackEntry(
-      @PathParam("key") String key, @QueryParam("backupId") String backupId) {
+      @PathParam("key") String key,
+      @QueryParam("backupId") String backupId,
+      @Parameter(
+              description =
+                  "Optional optimistic-concurrency expectation (#9905): the entry's opaque"
+                      + " concurrencyToken (or the exact current value for non-secret keys);"
+                      + " stale is HTTP 409 with nothing restored. Omit for legacy unconditional"
+                      + " rollback")
+          @QueryParam("expectedCurrentValue")
+          String expectedCurrentValue) {
     try {
-      ConfigurationCatalogEntry rolledBack = requireAdaptor().rollback(key, backupId);
+      ConfigurationCatalogEntry rolledBack =
+          requireAdaptor().rollback(key, backupId, expectedCurrentValue);
       if (rolledBack == null) {
         throw new WebApplicationException("Configuration key not found", 404);
       }
@@ -1417,7 +1511,11 @@ public class ConfigurationCatalogResource {
               + " written); otherwise backs up each touched source file, writes the defaults"
               + " atomically (null defaults remove the key), audits every reset with action RESET"
               + " and masked values, and records restart-required keys pending restart. Secret"
-              + " values are never returned raw. Non-Admin callers get 403 before the payload is"
+              + " values are never returned raw. Optimistic concurrency (#9905): dry-run rows"
+              + " carry a per-key concurrencyToken; an apply may echo them as the optional"
+              + " expectedTokens map to reject a stale preview with HTTP 409 (nothing written or"
+              + " audit-logged), while omitting expectedTokens keeps the legacy unconditional"
+              + " apply. Non-Admin callers get 403 before the payload is"
               + " parsed.",
       responses = {
         @ApiResponse(
@@ -1431,6 +1529,11 @@ public class ConfigurationCatalogResource {
             responseCode = "400",
             description = "Invalid payload, blank/duplicate key, or blocked apply"),
         @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Stale expectedTokens on apply (#9905): a key changed since the preview; nothing"
+                    + " written or audit-logged. Re-preview and retry explicitly"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Bulk reset failed")
       })
@@ -1487,7 +1590,12 @@ public class ConfigurationCatalogResource {
               + " response. Keys with no shipped default (null) are removed from the source file"
               + " so the consumer default applies — the literal \"null\" is never written."
               + " Cross-key guards reject a reset that would produce an invalid pair (400,"
-              + " nothing written). Secrets are never returned raw.",
+              + " nothing written). Optimistic concurrency (#9905): the optional"
+              + " expectedCurrentValue query parameter accepts the entry's opaque"
+              + " concurrencyToken (or the exact current value for non-secret keys); a stale"
+              + " expectation is HTTP 409 with the masked current state and nothing is backed"
+              + " up, written, or audit-logged. Omitting it keeps the legacy unconditional reset."
+              + " Secrets are never returned raw.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1500,12 +1608,27 @@ public class ConfigurationCatalogResource {
         @ApiResponse(
             responseCode = "405",
             description = "Configuration key is read-only (log4j2.xml / perc-datasources)"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Stale expectedCurrentValue (#9905): the value changed since it was read; nothing"
+                    + " backed up, written, or audit-logged. Reload the latest entry and retry"
+                    + " explicitly"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Reset failed (backup restored)")
       })
-  public ConfigurationCatalogEntry resetEntry(@PathParam("key") String key) {
+  public ConfigurationCatalogEntry resetEntry(
+      @PathParam("key") String key,
+      @Parameter(
+              description =
+                  "Optional optimistic-concurrency expectation (#9905): the entry's opaque"
+                      + " concurrencyToken (or the exact current value for non-secret keys);"
+                      + " stale is HTTP 409 with nothing written. Omit for legacy unconditional"
+                      + " reset")
+          @QueryParam("expectedCurrentValue")
+          String expectedCurrentValue) {
     try {
-      ConfigurationCatalogEntry reset = requireAdaptor().resetToDefault(key);
+      ConfigurationCatalogEntry reset = requireAdaptor().resetToDefault(key, expectedCurrentValue);
       if (reset == null) {
         throw new WebApplicationException("Configuration key not found", 404);
       }
@@ -1541,7 +1664,12 @@ public class ConfigurationCatalogResource {
               + " action CLEAR_SECRET (******** to <unset>), and flags restart-required keys"
               + " pendingRestart=true. Non-secret keys and required (non-nullable) secrets are"
               + " 400 with nothing written; read-only keys are 405. Clearing an unconfigured"
-              + " secret is an idempotent no-op. Secrets are never returned raw.",
+              + " secret is an idempotent no-op. Optimistic concurrency (#9905): the optional"
+              + " expectedCurrentValue query parameter accepts the entry's opaque"
+              + " concurrencyToken (the raw secret and the ******** mask never match); a stale"
+              + " expectation is HTTP 409 with the masked current state and nothing is backed up,"
+              + " written, or audit-logged. Omitting it keeps the legacy unconditional clear."
+              + " Secrets are never returned raw.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -1556,12 +1684,26 @@ public class ConfigurationCatalogResource {
         @ApiResponse(
             responseCode = "405",
             description = "Configuration key is read-only (log4j2.xml / perc-datasources)"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Stale expectedCurrentValue (#9905): the secret changed since it was read;"
+                    + " nothing backed up, written, or audit-logged. Reload the latest entry and"
+                    + " retry explicitly"),
         @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
         @ApiResponse(responseCode = "500", description = "Clear failed (backup restored)")
       })
-  public ConfigurationCatalogEntry clearSecretEntry(@PathParam("key") String key) {
+  public ConfigurationCatalogEntry clearSecretEntry(
+      @PathParam("key") String key,
+      @Parameter(
+              description =
+                  "Optional optimistic-concurrency expectation (#9905): the entry's opaque"
+                      + " concurrencyToken; stale is HTTP 409 with nothing written. Omit for"
+                      + " legacy unconditional clear")
+          @QueryParam("expectedCurrentValue")
+          String expectedCurrentValue) {
     try {
-      ConfigurationCatalogEntry cleared = requireAdaptor().clearSecret(key);
+      ConfigurationCatalogEntry cleared = requireAdaptor().clearSecret(key, expectedCurrentValue);
       if (cleared == null) {
         throw new WebApplicationException("Configuration key not found", 404);
       }

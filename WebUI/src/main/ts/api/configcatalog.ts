@@ -149,6 +149,13 @@ export type ConfigurationCatalogImportRow = {
    * {@code selectedKeys}; absent in legacy all-or-nothing results.
    */
   selected?: boolean;
+  /**
+   * Opaque optimistic-concurrency token for the key's live value at preview time (#9905). Echo
+   * the previewed tokens in the apply request's {@code expectedTokens} map so a concurrent change
+   * since the preview is rejected with HTTP 409 instead of silently overwritten. Safe to expose
+   * (keyed server-side, never a raw secret). Absent for unknown keys and legacy payloads.
+   */
+  concurrencyToken?: string;
 };
 
 /** Bulk reset row statuses emitted by {@code POST /configcatalog/reset-bulk} (#9655). */
@@ -167,6 +174,13 @@ export type ConfigurationCatalogBulkResetRow = {
   status?: string;
   restartRequired?: boolean;
   validationError?: string;
+  /**
+   * Opaque optimistic-concurrency token for the key's live value at preview time (#9905). Echo
+   * the previewed tokens in the apply request's {@code expectedTokens} map so a concurrent change
+   * since the preview is rejected with HTTP 409 instead of silently overwritten. Safe to expose
+   * (keyed server-side, never a raw secret). Absent for unknown keys and legacy payloads.
+   */
+  concurrencyToken?: string;
 };
 
 /** Preview/apply result of {@code POST /configcatalog/reset-bulk} (#9655). */
@@ -1009,6 +1023,7 @@ function asConfigurationCatalogBulkResetRow(
     status: textField(body.status),
     restartRequired: boolField(body.restartRequired),
     validationError: textField(body.validationError),
+    concurrencyToken: textField(body.concurrencyToken),
   };
 }
 
@@ -1074,6 +1089,7 @@ export function asConfigurationCatalogBulkResetResult(
 export async function bulkResetConfigurationCatalog(
   keys: string[],
   dryRun: boolean,
+  expectedTokens?: Record<string, string>,
 ): Promise<ConfigurationCatalogBulkResetResult> {
   const normalizedKeys = (keys ?? []).map((key) => (key ?? "").trim());
   if (normalizedKeys.length === 0 || normalizedKeys.some((key) => key === "")) {
@@ -1081,12 +1097,14 @@ export async function bulkResetConfigurationCatalog(
       "At least one configuration key is required",
     );
   }
+  const hasTokens = expectedTokens != null && Object.keys(expectedTokens).length > 0;
   try {
     // Root-wrapped body: CXF/Jackson UNWRAP_ROOT_VALUE binding expects the @XmlRootElement name.
     const wire = await post<unknown>(`${PATHS.CONFIG_CATALOG}/reset-bulk`, {
       ConfigurationCatalogBulkResetRequest: {
         keys: normalizedKeys,
         dryRun,
+        ...(hasTokens ? { expectedTokens } : {}),
       },
     });
     return asConfigurationCatalogBulkResetResult(wire);
@@ -1112,6 +1130,7 @@ function asConfigurationCatalogImportRow(
     restartRequired: boolField(body.restartRequired),
     validationError: textField(body.validationError),
     selected: boolField(body.selected),
+    concurrencyToken: textField(body.concurrencyToken),
   };
 }
 
@@ -1331,6 +1350,7 @@ export async function importConfigurationCatalogProperties(
   text: string,
   dryRun: boolean,
   selectedKeys?: string[],
+  expectedTokens?: Record<string, string>,
 ): Promise<ConfigurationCatalogImportResult> {
   if (!text || !text.trim()) {
     throw new ConfigurationCatalogValidationError("Properties import payload is required");
@@ -1353,6 +1373,15 @@ export async function importConfigurationCatalogProperties(
     if (selectedKeys !== undefined) {
       for (const key of selectedKeys) {
         params.append("selectedKeys", key);
+      }
+    }
+    // Optimistic concurrency (#9905): repeatable ?expectedTokens=<key>:<token> values echo the
+    // preview row tokens so a stale apply is 409 instead of silently overwriting a change.
+    if (expectedTokens != null) {
+      for (const [key, token] of Object.entries(expectedTokens)) {
+        if (token != null && token !== "") {
+          params.append("expectedTokens", `${key}:${token}`);
+        }
       }
     }
     const wire = await postText<unknown>(
@@ -1382,12 +1411,15 @@ export async function importConfigurationCatalog(
   payload: ConfigurationCatalogImportPayload,
   dryRun: boolean,
   selectedKeys?: string[],
+  expectedTokens?: Record<string, string>,
 ): Promise<ConfigurationCatalogImportResult> {
+  const hasTokens = expectedTokens != null && Object.keys(expectedTokens).length > 0;
   const request = {
     schemaVersion: payload.schemaVersion ?? CONFIG_CATALOG_EXPORT_SCHEMA_VERSION,
     ...(payload.exportedAt ? { exportedAt: payload.exportedAt } : {}),
     dryRun,
     ...(selectedKeys !== undefined ? { selectedKeys } : {}),
+    ...(hasTokens ? { expectedTokens } : {}),
     entries: (payload.entries ?? []).map((e) => ({
       key: e.key,
       currentValue: e.currentValue ?? null,
@@ -2264,15 +2296,25 @@ export async function exportConfigurationCatalogBackup(
 export async function rollbackConfigurationCatalogEntry(
   key: string,
   backupId?: string,
+  expectedCurrentValue?: string,
 ): Promise<ConfigurationCatalogEntry> {
   const trimmed = (key ?? "").trim();
   if (!trimmed) {
     throw new ConfigurationCatalogNotFoundError();
   }
   const trimmedBackupId = backupId?.trim();
+  const params = new URLSearchParams();
+  if (trimmedBackupId) {
+    params.set("backupId", trimmedBackupId);
+  }
+  // Optimistic concurrency (#9905): stale expectation is HTTP 409 with nothing restored.
+  if (expectedCurrentValue !== undefined) {
+    params.set("expectedCurrentValue", expectedCurrentValue);
+  }
+  const suffix = params.toString();
   const url =
     `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/rollback` +
-    (trimmedBackupId ? `?backupId=${encodeURIComponent(trimmedBackupId)}` : "");
+    (suffix ? `?${suffix}` : "");
   try {
     const payload = await post<unknown>(url);
     const entry = asConfigurationCatalogEntry(payload);
@@ -2294,12 +2336,18 @@ export async function rollbackConfigurationCatalogEntry(
  */
 export async function resetConfigurationCatalogEntry(
   key: string,
+  expectedCurrentValue?: string,
 ): Promise<ConfigurationCatalogEntry> {
   const trimmed = (key ?? "").trim();
   if (!trimmed) {
     throw new ConfigurationCatalogNotFoundError();
   }
-  const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/reset`;
+  // Optimistic concurrency (#9905): stale expectation is HTTP 409 with nothing written.
+  const suffix =
+    expectedCurrentValue !== undefined
+      ? `?${new URLSearchParams({ expectedCurrentValue }).toString()}`
+      : "";
+  const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/reset${suffix}`;
   try {
     const payload = await post<unknown>(url);
     const entry = asConfigurationCatalogEntry(payload);
@@ -2322,12 +2370,18 @@ export async function resetConfigurationCatalogEntry(
  */
 export async function clearConfigurationCatalogSecret(
   key: string,
+  expectedCurrentValue?: string,
 ): Promise<ConfigurationCatalogEntry> {
   const trimmed = (key ?? "").trim();
   if (!trimmed) {
     throw new ConfigurationCatalogNotFoundError();
   }
-  const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/clear-secret`;
+  // Optimistic concurrency (#9905): stale expectation is HTTP 409 with nothing cleared.
+  const suffix =
+    expectedCurrentValue !== undefined
+      ? `?${new URLSearchParams({ expectedCurrentValue }).toString()}`
+      : "";
+  const url = `${PATHS.CONFIG_CATALOG}/${encodeURIComponent(trimmed)}/clear-secret${suffix}`;
   try {
     const payload = await post<unknown>(url);
     const entry = asConfigurationCatalogEntry(payload);

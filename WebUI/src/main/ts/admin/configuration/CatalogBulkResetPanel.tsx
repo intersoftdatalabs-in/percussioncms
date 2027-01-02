@@ -34,8 +34,16 @@ export interface CatalogBulkResetPanelProps {
   writeBlocked: boolean;
   error: string | null;
   success: string | null;
+  /**
+   * Server 409 conflict message when the apply was rejected because a key changed since the
+   * preview (#9905), or {@code null} when no conflict is showing. The preview stays visible
+   * while set; re-preview fetches fresh tokens.
+   */
+  conflict: string | null;
   onClose: () => void;
   onApply: () => void;
+  /** Re-run the dry-run preview to fetch fresh values and concurrency tokens (#9905). */
+  onRepreview: () => void;
 }
 
 /**
@@ -52,8 +60,10 @@ export function CatalogBulkResetPanel({
   writeBlocked,
   error,
   success,
+  conflict,
   onClose,
   onApply,
+  onRepreview,
 }: CatalogBulkResetPanelProps): React.ReactElement {
   const canApply =
     result != null &&
@@ -112,6 +122,33 @@ export function CatalogBulkResetPanel({
         <p data-testid="config-bulk-reset-loading" style={{ color: "#475569" }}>
           {message(ADMIN_MSG.CONFIG_BULK_RESET_LOADING)}
         </p>
+      )}
+      {conflict && (
+        <div
+          role="alert"
+          data-testid="config-bulk-reset-conflict"
+          style={{
+            marginBottom: 8,
+            border: "1px solid #f59e0b",
+            borderRadius: 8,
+            padding: 12,
+            color: "#92400e",
+          }}
+        >
+          <p style={{ margin: "0 0 4px", fontWeight: 600 }}>
+            {message(ADMIN_MSG.CONFIG_BULK_RESET_CONFLICT_HEADING)}
+          </p>
+          <p style={{ margin: "0 0 8px" }}>{conflict}</p>
+          <button
+            type="button"
+            data-testid="config-bulk-reset-conflict-repreview"
+            style={buttonStyle}
+            disabled={loading || applying || writeBlocked}
+            onClick={onRepreview}
+          >
+            {message(ADMIN_MSG.CONFIG_CONFLICT_REPREVIEW)}
+          </button>
+        </div>
       )}
       {error && (
         <p role="alert" data-testid="config-bulk-reset-error" style={{ color: "#b91c1c" }}>

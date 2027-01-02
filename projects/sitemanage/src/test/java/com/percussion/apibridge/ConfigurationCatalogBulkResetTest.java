@@ -19,6 +19,7 @@ package com.percussion.apibridge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -460,5 +461,73 @@ class ConfigurationCatalogBulkResetTest {
         Files.readString(propsPath, StandardCharsets.UTF_8));
     assertEquals(0, backupCount());
     assertTrue(audits.isEmpty());
+  }
+
+  // --- Optimistic concurrency on bulk reset preview/apply (#9905) ---
+
+  @Test
+  void previewRowsCarryConcurrencyTokensAndStaleApplyIs409WithoutWrite() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    ConfigurationCatalogBulkResetResult preview =
+        adaptor.resetEntries(
+            new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), Boolean.TRUE));
+    String token = preview.getRows().get(0).getConcurrencyToken();
+    assertNotNull(token, "dry-run preview row must carry the concurrency token (#9905)");
+    assertTrue(token.startsWith("v1."), "token must be the opaque v1 form: " + token);
+    assertNull(
+        adaptor
+            .resetEntries(
+                new ConfigurationCatalogBulkResetRequest(List.of("no.such.key"), Boolean.TRUE))
+            .getRows()
+            .get(0)
+            .getConcurrencyToken(),
+        "unknown keys have no live value to token");
+
+    // Another administrator changes the key between preview and apply: stale token -> 409 with
+    // fresh masked details and nothing is written, backed up, or audit-logged.
+    propsMap.put("bindPort", "8181");
+    byte[] before = Files.readAllBytes(propsPath);
+    ConfigurationCatalogBulkResetRequest stale =
+        new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), Boolean.FALSE);
+    stale.setExpectedTokens(Map.of("bindPort", token));
+    WebApplicationException ex =
+        assertThrows(WebApplicationException.class, () -> adaptor.resetEntries(stale));
+    assertEquals(409, ex.getResponse().getStatus());
+    assertTrue(ex.getMessage().contains("bindPort"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("8181"), ex.getMessage());
+    assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(propsPath)));
+    assertEquals(0, backupCount(), "stale apply must not back up or write");
+    assertTrue(audits.isEmpty(), "stale apply must not audit");
+    assertEquals("8181", propsMap.get("bindPort"));
+
+    // Fresh preview token from the latest live value succeeds and audits the reset.
+    String freshToken =
+        adaptor
+            .resetEntries(
+                new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), Boolean.TRUE))
+            .getRows()
+            .get(0)
+            .getConcurrencyToken();
+    ConfigurationCatalogBulkResetRequest fresh =
+        new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), Boolean.FALSE);
+    fresh.setExpectedTokens(Map.of("bindPort", freshToken));
+    ConfigurationCatalogBulkResetResult applied = adaptor.resetEntries(fresh);
+    assertTrue(applied.getApplied());
+    assertEquals(1, applied.getAppliedCount());
+    assertEquals("9992", persistedProp("bindPort"));
+    assertEquals(1, audits.size());
+  }
+
+  @Test
+  void bulkResetWithoutExpectedTokensKeepsLegacyUnconditionalBehavior() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    ConfigurationCatalogBulkResetResult applied =
+        adaptor.resetEntries(
+            new ConfigurationCatalogBulkResetRequest(List.of("bindPort"), Boolean.FALSE));
+
+    assertTrue(applied.getApplied(), "omitted expectedTokens must stay unconditional");
+    assertEquals("9992", persistedProp("bindPort"));
+    assertEquals(1, audits.size());
   }
 }

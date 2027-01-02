@@ -35,10 +35,18 @@ export interface CatalogImportPanelProps {
   writeBlocked: boolean;
   importConfirming: boolean;
   importSuccess: string | null;
+  /**
+   * Server 409 conflict message when the apply was rejected because a key changed since the
+   * preview (#9905), or {@code null} when no conflict is showing. The preview stays visible
+   * while set; re-preview fetches fresh tokens.
+   */
+  importConflict: string | null;
   onClose: () => void;
   onTextChange: (value: string) => void;
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onPreview: () => void;
+  /** Re-run the dry-run preview to fetch fresh values and concurrency tokens (#9905). */
+  onRepreview: () => void;
   /** Selective apply (#9703): receives the operator-selected actionable row keys in diff order. */
   onApply: (selectedKeys: string[]) => void;
   onConfirmingChange: (confirming: boolean) => void;
@@ -58,10 +66,12 @@ export function CatalogImportPanel({
   writeBlocked,
   importConfirming,
   importSuccess,
+  importConflict,
   onClose,
   onTextChange,
   onFileChange,
   onPreview,
+  onRepreview,
   onApply,
   onConfirmingChange,
 }: CatalogImportPanelProps): React.ReactElement {
@@ -269,6 +279,33 @@ export function CatalogImportPanel({
         <p data-testid="config-import-confirm-hint" style={{ color: "#92400e" }}>
           {message(ADMIN_MSG.CONFIG_IMPORT_CONFIRM_HINT)}
         </p>
+      )}
+      {importConflict && (
+        <div
+          role="alert"
+          data-testid="config-import-conflict"
+          style={{
+            marginTop: 8,
+            border: "1px solid #f59e0b",
+            borderRadius: 8,
+            padding: 12,
+            color: "#92400e",
+          }}
+        >
+          <p style={{ margin: "0 0 4px", fontWeight: 600 }}>
+            {message(ADMIN_MSG.CONFIG_IMPORT_CONFLICT_HEADING)}
+          </p>
+          <p style={{ margin: "0 0 8px" }}>{importConflict}</p>
+          <button
+            type="button"
+            data-testid="config-import-conflict-repreview"
+            style={buttonStyle}
+            disabled={importPreviewing || importApplying || writeBlocked}
+            onClick={onRepreview}
+          >
+            {message(ADMIN_MSG.CONFIG_CONFLICT_REPREVIEW)}
+          </button>
+        </div>
       )}
       {importError && (
         <p role="alert" data-testid="config-import-error" style={{ color: "#b91c1c" }}>

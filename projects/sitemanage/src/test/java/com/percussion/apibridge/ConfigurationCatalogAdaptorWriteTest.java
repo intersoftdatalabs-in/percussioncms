@@ -255,6 +255,44 @@ class ConfigurationCatalogAdaptorWriteTest {
         rotated.getConcurrencyToken().equals(token), "secret token must rotate after a change");
   }
 
+  // --- Optimistic concurrency on reset-to-default (#9905) ---
+
+  @Test
+  void staleResetExpectationIs409WithoutBackupWriteOrAudit() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    adaptor.updateValue("responseCloseDelay", "25");
+    String token = adaptor.findEntryByKey("responseCloseDelay").getConcurrencyToken();
+    assertNotNull(token);
+    byte[] before = Files.readAllBytes(propsPath);
+    long backupsBefore = backupCount();
+    int auditsBefore = audits.size();
+
+    WebApplicationException stale =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.resetToDefault("responseCloseDelay", "v1.stale-token"));
+
+    assertEquals(409, stale.getResponse().getStatus());
+    assertTrue(stale.getMessage().contains("responseCloseDelay"), stale.getMessage());
+    assertTrue(stale.getMessage().contains("25"), stale.getMessage());
+    assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(propsPath)));
+    assertEquals(backupsBefore, backupCount(), "stale reset must not back up or write");
+    assertEquals(auditsBefore, audits.size(), "stale reset must not audit");
+    assertEquals("25", propsMap.get("responseCloseDelay"));
+
+    // Fresh token resets to the shipped default and audits.
+    ConfigurationCatalogEntry reset = adaptor.resetToDefault("responseCloseDelay", token);
+    assertEquals("10", reset.getCurrentValue());
+    assertEquals("10", persistedProp("responseCloseDelay"));
+    assertEquals(auditsBefore + 1, audits.size());
+    assertEquals("RESET", audits.get(audits.size() - 1).action());
+
+    // Omitted expectation keeps the legacy unconditional reset.
+    adaptor.updateValue("responseCloseDelay", "25");
+    assertEquals("10", adaptor.resetToDefault("responseCloseDelay").getCurrentValue());
+    assertEquals("10", persistedProp("responseCloseDelay"));
+  }
+
   @Test
   void liveReloadKeyWriteIsNotPendingRestart() throws Exception {
     ConfigurationCatalogEntry updated = adaptor(() -> true).updateValue("responseCloseDelay", "25");

@@ -445,6 +445,31 @@ export function initialEditValue(entry: ConfigurationCatalogEntry): string {
   return raw;
 }
 
+/**
+ * Collect the per-key concurrency tokens echoed by a dry-run preview (#9905) into the
+ * {@code expectedTokens} map an apply sends back. Only rows with a key and a token are included;
+ * when {@code keys} is supplied only those keys are kept (selective import apply). Returns
+ * {@code undefined} when no token is available, so legacy payloads send nothing and keep the
+ * unconditional apply.
+ */
+export function concurrencyTokensByKey(
+  rows: ReadonlyArray<{ key?: string; concurrencyToken?: string }> | null | undefined,
+  keys?: ReadonlyArray<string>,
+): Record<string, string> | undefined {
+  const wanted = keys ? new Set(keys) : null;
+  const tokens: Record<string, string> = {};
+  for (const row of rows ?? []) {
+    if (!row?.key || !row.concurrencyToken) {
+      continue;
+    }
+    if (wanted && !wanted.has(row.key)) {
+      continue;
+    }
+    tokens[row.key] = row.concurrencyToken;
+  }
+  return Object.keys(tokens).length > 0 ? tokens : undefined;
+}
+
 export const inputStyle: React.CSSProperties = {
   padding: "6px 10px",
   border: "1px solid #cbd5e1",

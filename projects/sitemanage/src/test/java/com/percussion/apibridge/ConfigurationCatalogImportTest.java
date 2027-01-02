@@ -638,4 +638,136 @@ class ConfigurationCatalogImportTest {
     assertTrue(audits.isEmpty());
     assertEquals("9992", propsMap.get("bindPort"));
   }
+
+  // --- Optimistic concurrency on import preview/apply (#9905) ---
+
+  private static ConfigurationCatalogImportRequest withTokens(
+      ConfigurationCatalogImportRequest request, Map<String, String> expectedTokens) {
+    request.setExpectedTokens(expectedTokens);
+    return request;
+  }
+
+  @Test
+  void previewRowsCarryConcurrencyTokensAndStaleApplyIs409WithoutWrite() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    ConfigurationCatalogImportResult preview =
+        adaptor.importEntries(request(Boolean.TRUE, importEntry("bindPort", "8080")));
+    String token = rowByKey(preview, "bindPort").getConcurrencyToken();
+    assertNotNull(token, "dry-run preview row must carry the concurrency token (#9905)");
+    assertTrue(token.startsWith("v1."), "token must be the opaque v1 form: " + token);
+    assertNull(
+        rowByKey(
+                adaptor.importEntries(request(Boolean.TRUE, importEntry("no.such.key", "x"))),
+                "no.such.key")
+            .getConcurrencyToken(),
+        "unknown keys have no live value to token");
+
+    // Another administrator changes the key between preview and apply: the stale preview token
+    // is 409 with fresh masked details and nothing is written, backed up, or audit-logged.
+    propsMap.put("bindPort", "8081");
+    byte[] before = Files.readAllBytes(propsPath);
+    WebApplicationException stale =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.importEntries(
+                    withTokens(
+                        request(Boolean.FALSE, importEntry("bindPort", "8080")),
+                        Map.of("bindPort", token))));
+    assertEquals(409, stale.getResponse().getStatus());
+    assertTrue(stale.getMessage().contains("bindPort"), stale.getMessage());
+    assertTrue(stale.getMessage().contains("8081"), stale.getMessage());
+    assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(propsPath)));
+    assertEquals(0, backupCount(), "stale apply must not back up or write");
+    assertTrue(audits.isEmpty(), "stale apply must not audit");
+    assertEquals("8081", propsMap.get("bindPort"));
+
+    // A fresh preview token from the latest live value succeeds and audits the import.
+    String freshToken =
+        rowByKey(
+                adaptor.importEntries(request(Boolean.TRUE, importEntry("bindPort", "8080"))),
+                "bindPort")
+            .getConcurrencyToken();
+    ConfigurationCatalogImportResult applied =
+        adaptor.importEntries(
+            withTokens(
+                request(Boolean.FALSE, importEntry("bindPort", "8080")),
+                Map.of("bindPort", freshToken)));
+    assertTrue(applied.getApplied());
+    assertEquals(1, applied.getAppliedCount());
+    assertEquals("8080", persistedProp("bindPort"));
+    assertEquals(1, audits.size());
+  }
+
+  @Test
+  void applyWithoutExpectedTokensKeepsLegacyUnconditionalBehavior() {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    ConfigurationCatalogImportResult applied =
+        adaptor.importEntries(request(Boolean.FALSE, importEntry("bindPort", "8080")));
+
+    assertTrue(applied.getApplied(), "omitted expectedTokens must stay unconditional");
+    assertEquals("8080", propsMap.get("bindPort"));
+    assertEquals(1, audits.size());
+  }
+
+  @Test
+  void selectiveApplyIgnoresStaleTokensForUnselectedRows() {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    ConfigurationCatalogImportResult preview =
+        adaptor.importEntries(
+            selectiveRequest(
+                Boolean.TRUE,
+                List.of("bindPort"),
+                importEntry("bindPort", "8080"),
+                importEntry("responseCloseDelay", "25")));
+    String bindPortToken = rowByKey(preview, "bindPort").getConcurrencyToken();
+    assertNotNull(bindPortToken);
+
+    // The unselected responseCloseDelay changed since the preview; its stale expectation must
+    // not block the selected bindPort row.
+    propsMap.put("responseCloseDelay", "30");
+    Map<String, String> tokens = new HashMap<>();
+    tokens.put("bindPort", bindPortToken);
+    tokens.put("responseCloseDelay", "v1.stale-token");
+    ConfigurationCatalogImportResult applied =
+        adaptor.importEntries(
+            withTokens(
+                selectiveRequest(
+                    Boolean.FALSE,
+                    List.of("bindPort"),
+                    importEntry("bindPort", "8080"),
+                    importEntry("responseCloseDelay", "25")),
+                tokens));
+
+    assertTrue(applied.getApplied());
+    assertEquals("8080", propsMap.get("bindPort"));
+    assertEquals("30", propsMap.get("responseCloseDelay"));
+    assertEquals(1, audits.size());
+  }
+
+  @Test
+  void propertiesImportHonorsExpectedTokens() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    String text = "bindPort=8080\n";
+    ConfigurationCatalogImportResult preview = adaptor.importProperties(text, true);
+    String token = rowByKey(preview, "bindPort").getConcurrencyToken();
+    assertNotNull(token, "properties dry-run row must carry the concurrency token (#9905)");
+
+    WebApplicationException stale =
+        assertThrows(
+            WebApplicationException.class,
+            () ->
+                adaptor.importProperties(
+                    text, false, null, Map.of("bindPort", "v1.stale-token")));
+    assertEquals(409, stale.getResponse().getStatus());
+    assertEquals("9992", propsMap.get("bindPort"));
+    assertTrue(audits.isEmpty());
+
+    ConfigurationCatalogImportResult applied =
+        adaptor.importProperties(text, false, null, Map.of("bindPort", token));
+    assertTrue(applied.getApplied());
+    assertEquals("8080", persistedProp("bindPort"));
+    assertEquals(1, audits.size());
+  }
 }

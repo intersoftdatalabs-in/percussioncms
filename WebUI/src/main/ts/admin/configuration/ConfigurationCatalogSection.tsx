@@ -73,6 +73,7 @@ import {
   AUDIT_PAGE_SIZE,
   EMPTY_AUDIT_FILTERS,
   buttonStyle,
+  concurrencyTokensByKey,
   distinctSorted,
   initialEditValue,
   isListEntry,
@@ -180,6 +181,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [bulkResetApplying, setBulkResetApplying] = useState(false);
   const [bulkResetError, setBulkResetError] = useState<string | null>(null);
   const [bulkResetSuccess, setBulkResetSuccess] = useState<string | null>(null);
+  // Optimistic-concurrency 409 banner for bulk reset (#9905): the preview stays visible and
+  // Re-preview re-runs the dry run for fresh tokens; nothing is silently overwritten.
+  const [bulkResetConflict, setBulkResetConflict] = useState<string | null>(null);
   const [bulkResetConfirmOpen, setBulkResetConfirmOpen] = useState(false);
   const bulkResetButtonRef = useRef<HTMLButtonElement | null>(null);
   // Reset-confirm suspension (#9560 round 2): while the modal confirm is open,
@@ -258,6 +262,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // while the detail panel offers Reload (discard draft, fetch latest) or Overwrite (retry the
   // preserved draft with a fresh token). The draft in editValue is untouched while this shows.
   const [editConflict, setEditConflict] = useState<string | null>(null);
+  // Optimistic-concurrency 409 banner for single-key actions (reset / rollback / clear-secret,
+  // #9905): unlike the save draft banner there is no draft to overwrite, so it offers Reload
+  // latest server value only and the action is never retried automatically.
+  const [actionConflict, setActionConflict] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   // Redacted catalog export format (#9558): JSON keeps the #9068 default; CSV/.properties
   // download the server-rendered body for the same active filters.
@@ -272,6 +280,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const [importApplying, setImportApplying] = useState(false);
   const [importConfirming, setImportConfirming] = useState(false);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  // Optimistic-concurrency 409 banner for import apply (#9905): the preview stays visible and
+  // Re-preview re-runs the dry run for fresh tokens; nothing is silently overwritten.
+  const [importConflict, setImportConflict] = useState<string | null>(null);
   // Shared write-busy state (#9121): a targeted rollback (rollingBackId) is a
   // write to the same file as Save / roll-back-last, and import apply / bulk
   // reset replace whole config files, so no competing write may start while
@@ -924,6 +935,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
         setEditError(null);
         setEditSuccess(null);
         setEditConflict(null);
+        setActionConflict(null);
         // Invalidate any history load started for the previously selected key
         // during this detail-loading window, so a late response for the old key
         // can never populate the newly selected key's history panel (#9121).
@@ -1056,6 +1068,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
       // #9794 conflict banner: its "preserved draft" has just been replaced by this result,
       // so leaving it up would offer an overwrite of a draft that no longer exists.
       setEditConflict(null);
+      // The same fresh entry supersedes an action-conflict banner (#9905): its stale entry
+      // snapshot (and token) has just been replaced by the server result.
+      setActionConflict(null);
     },
     [applyUpdatedEntryToCatalog],
   );
@@ -1513,6 +1528,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
     void inspect(selected.key);
   }, [selected, inspect, writeBusy]);
 
+  // Action-conflict Reload (#9905): discard the stale entry snapshot and re-inspect the key so
+  // the latest value and a fresh concurrencyToken are loaded; inspect() clears the banner and
+  // no action is retried automatically.
+  const reloadActionConflict = useCallback(() => {
+    if (!selected?.key || writeBusy) {
+      return;
+    }
+    void inspect(selected.key);
+  }, [selected, inspect, writeBusy]);
+
   // Conflict Overwrite (#9794): keep the draft, fetch the entry's fresh token, and retry the
   // same write once with it. A further concurrent change re-raises the banner with the draft
   // still preserved; other failures surface exactly like a normal save failure.
@@ -1642,6 +1667,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setImportResult(null);
     setImportConfirming(false);
     setImportSuccess(null);
+    setImportConflict(null);
   }, []);
 
   const closeImport = useCallback(() => {
@@ -1694,7 +1720,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
       setBulkResetPreview(null);
       setBulkResetError(null);
       setBulkResetSuccess(null);
+      setBulkResetConflict(null);
     }
+    setActionConflict(null);
     setSelectedKeys([]);
   }, [facets, importOpen, auditOpen, historyOpen, bulkResetOpen, resetImportState]);
 
@@ -1706,6 +1734,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setImportConfirming(false);
     setImportSuccess(null);
     setImportError(null);
+    setImportConflict(null);
   }, []);
 
   const handleImportFile = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1720,6 +1749,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
       setImportResult(null);
       setImportConfirming(false);
       setImportSuccess(null);
+      setImportConflict(null);
     } catch {
       setImportError(message(ADMIN_MSG.CONFIG_IMPORT_ERROR));
     }
@@ -1730,18 +1760,23 @@ export const ConfigurationCatalogSection: React.FC = () => {
   // .properties text is posted raw (text/plain) for the server-side parser. Either way the
   // server answers with the same typed dry-run diff (dryRun=true) and no file is touched.
   const submitImport = useCallback(
-    async (dryRun: boolean, selectedKeys?: string[]) => {
+    async (
+      dryRun: boolean,
+      selectedKeys?: string[],
+      expectedTokens?: Record<string, string>,
+    ) => {
       // Preview (selectedKeys undefined) keeps the established two-argument API calls; only a
-      // selective apply (#9703) passes the explicit key list through.
+      // selective apply (#9703) passes the explicit key list through, and an apply echoing
+      // preview concurrency tokens (#9905) passes expectedTokens as the last argument.
       if (detectConfigurationCatalogImportFormat(importText) === "properties") {
         return selectedKeys === undefined
           ? importConfigurationCatalogProperties(importText, dryRun)
-          : importConfigurationCatalogProperties(importText, dryRun, selectedKeys);
+          : importConfigurationCatalogProperties(importText, dryRun, selectedKeys, expectedTokens);
       }
       const payload = parseConfigurationCatalogImportJson(importText);
       return selectedKeys === undefined
         ? importConfigurationCatalog(payload, dryRun)
-        : importConfigurationCatalog(payload, dryRun, selectedKeys);
+        : importConfigurationCatalog(payload, dryRun, selectedKeys, expectedTokens);
     },
     [importText],
   );
@@ -1754,6 +1789,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setImportError(null);
     setImportSuccess(null);
     setImportConfirming(false);
+    setImportConflict(null);
     try {
       const result = await submitImport(true);
       setImportResult(result);
@@ -1785,8 +1821,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setImportApplying(true);
     setImportError(null);
     setImportSuccess(null);
+    setImportConflict(null);
     try {
-      const result = await submitImport(false, selectedKeys);
+      // Optimistic concurrency (#9905): echo the preview tokens for the selected rows so a
+      // concurrent change since the preview is 409 instead of being silently overwritten.
+      const expectedTokens = concurrencyTokensByKey(importResult?.rows, selectedKeys);
+      const result = await submitImport(false, selectedKeys, expectedTokens);
       setImportResult(result);
       setImportConfirming(false);
       setImportSuccess(message(ADMIN_MSG.CONFIG_IMPORT_APPLIED, [result.appliedCount]));
@@ -1815,7 +1855,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
         return;
       }
       setImportConfirming(false);
-      if (err instanceof ConfigurationCatalogValidationError) {
+      if (err instanceof ConfigurationCatalogConflictError) {
+        // #9905: stale preview token — show the conflict banner and keep the preview visible so
+        // the operator can Re-preview fresh values/tokens; nothing was written.
+        setImportConflict(err.message);
+      } else if (err instanceof ConfigurationCatalogValidationError) {
         setImportError(err.message);
       } else if (err instanceof ConfigurationCatalogForbiddenError) {
         setImportError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
@@ -1825,7 +1869,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setImportApplying(false);
     }
-  }, [submitImport, load, loadFacets, canEdit, writeBusy]);
+  }, [submitImport, load, loadFacets, canEdit, writeBusy, importResult]);
 
   // Rollback preview (#9702): fetch the masked file-wide affected-keys diff and open the
   // confirmation dialog. No rollback API write runs here — only the explicit confirm does.
@@ -1887,6 +1931,9 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
     const inspectedKey = pending.key;
     const gen = inspectionGen.current;
+    // Optimistic concurrency (#9905): the inspected entry's token guards the rollback; a stale
+    // token is 409 with nothing restored/audited.
+    const expectedCurrentValue = selected.concurrencyToken;
     setPendingRollback(null);
     if (pending.targeted) {
       setRollingBackId(pending.backupId ?? null);
@@ -1895,10 +1942,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
     }
     setEditError(null);
     setEditSuccess(null);
+    setActionConflict(null);
     try {
       const updated = await rollbackConfigurationCatalogEntry(
         inspectedKey,
         pending.backupId,
+        expectedCurrentValue,
       );
       // File-wide restore (#9702): the server reverts every key in the source
       // file, not just the requested one, so the single returned entry cannot
@@ -1963,7 +2012,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
       }
     } catch (err) {
       if (inspectionGen.current === gen) {
-        handleEditFailure(err);
+        if (err instanceof ConfigurationCatalogConflictError) {
+          setActionConflict(err.message);
+        } else {
+          handleEditFailure(err);
+        }
       }
     } finally {
       setRollingBack(false);
@@ -2028,8 +2081,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setResetting(true);
     setEditError(null);
     setEditSuccess(null);
+    setActionConflict(null);
     try {
-      const updated = await resetConfigurationCatalogEntry(inspectedKey);
+      // Optimistic concurrency (#9905): stale expectation is 409 with nothing written/audited.
+      const updated = await resetConfigurationCatalogEntry(
+        inspectedKey,
+        selected.concurrencyToken,
+      );
       // #9172: same stale-completion guard as save/rollback — catalog row always updates;
       // detail/editor/history only for the still-current inspection.
       if (inspectionGen.current === gen) {
@@ -2043,7 +2101,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
       }
     } catch (err) {
       if (inspectionGen.current === gen) {
-        handleEditFailure(err);
+        if (err instanceof ConfigurationCatalogConflictError) {
+          setActionConflict(err.message);
+        } else {
+          handleEditFailure(err);
+        }
       }
     } finally {
       setResetting(false);
@@ -2095,8 +2157,13 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setClearingSecret(true);
     setEditError(null);
     setEditSuccess(null);
+    setActionConflict(null);
     try {
-      const updated = await clearConfigurationCatalogSecret(inspectedKey);
+      // Optimistic concurrency (#9905): stale expectation is 409 with nothing cleared/audited.
+      const updated = await clearConfigurationCatalogSecret(
+        inspectedKey,
+        selected.concurrencyToken,
+      );
       if (inspectionGen.current === gen) {
         applyUpdatedEntry(updated);
         setEditSuccess(message(ADMIN_MSG.CONFIG_CLEAR_SECRET_OK));
@@ -2108,7 +2175,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
       }
     } catch (err) {
       if (inspectionGen.current === gen) {
-        handleEditFailure(err);
+        if (err instanceof ConfigurationCatalogConflictError) {
+          setActionConflict(err.message);
+        } else {
+          handleEditFailure(err);
+        }
       }
     } finally {
       setClearingSecret(false);
@@ -2125,16 +2196,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
     canEdit,
   ]);
 
-  // Bulk reset-to-default (#9655): open the in-app preview panel for the selected modified
-  // writable keys and fetch the server-side dry-run diff (nothing is written).
-  const openBulkReset = useCallback(async () => {
-    if (!canEdit || activeSelectedKeys.length === 0 || writeBusy) {
-      return;
-    }
-    const keys = [...activeSelectedKeys];
-    setBulkResetKeys(keys);
-    setBulkResetOpen(true);
-    setBulkResetPreview(null);
+  // Shared dry-run preview loader for bulk reset (#9655, #9905): rows carry per-key
+  // concurrencyToken values echoed on apply so a concurrent change is 409 instead of silently
+  // overwritten. Never writes; a fresh preview supersedes any conflict banner.
+  const loadBulkResetPreview = useCallback(async (keys: string[]) => {
+    setBulkResetConflict(null);
     setBulkResetError(null);
     setBulkResetSuccess(null);
     setBulkResetLoading(true);
@@ -2155,7 +2221,29 @@ export const ConfigurationCatalogSection: React.FC = () => {
     } finally {
       setBulkResetLoading(false);
     }
-  }, [activeSelectedKeys, writeBusy, canEdit]);
+  }, []);
+
+  // Bulk reset-to-default (#9655): open the in-app preview panel for the selected modified
+  // writable keys and fetch the server-side dry-run diff (nothing is written).
+  const openBulkReset = useCallback(async () => {
+    if (!canEdit || activeSelectedKeys.length === 0 || writeBusy) {
+      return;
+    }
+    const keys = [...activeSelectedKeys];
+    setBulkResetKeys(keys);
+    setBulkResetOpen(true);
+    setBulkResetPreview(null);
+    await loadBulkResetPreview(keys);
+  }, [activeSelectedKeys, writeBusy, canEdit, loadBulkResetPreview]);
+
+  // Conflict Re-preview (#9905): discard the stale preview and fetch fresh values/tokens for the
+  // same key set; nothing is written (dryRun=true).
+  const repreviewBulkReset = useCallback(() => {
+    if (bulkResetKeys.length === 0 || writeBusy || bulkResetLoading || bulkResetApplying) {
+      return;
+    }
+    void loadBulkResetPreview(bulkResetKeys);
+  }, [bulkResetKeys, writeBusy, bulkResetLoading, bulkResetApplying, loadBulkResetPreview]);
 
   const closeBulkReset = useCallback(() => {
     if (bulkResetLoading || bulkResetApplying) {
@@ -2166,6 +2254,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setBulkResetPreview(null);
     setBulkResetError(null);
     setBulkResetSuccess(null);
+    setBulkResetConflict(null);
     restoreFocusTo(bulkResetButtonRef.current);
   }, [bulkResetLoading, bulkResetApplying]);
 
@@ -2190,8 +2279,16 @@ export const ConfigurationCatalogSection: React.FC = () => {
     setBulkResetApplying(true);
     setBulkResetError(null);
     setBulkResetSuccess(null);
+    setBulkResetConflict(null);
     try {
-      const result = await bulkResetConfigurationCatalog(bulkResetKeys, false);
+      // Optimistic concurrency (#9905): echo the preview tokens so a concurrent change since
+      // the preview is 409 with nothing written/audited.
+      const expectedTokens = concurrencyTokensByKey(bulkResetPreview?.rows);
+      const result = await bulkResetConfigurationCatalog(
+        bulkResetKeys,
+        false,
+        expectedTokens,
+      );
       setBulkResetPreview(result);
       setBulkResetSuccess(
         message(ADMIN_MSG.CONFIG_BULK_RESET_APPLIED, [
@@ -2242,7 +2339,11 @@ export const ConfigurationCatalogSection: React.FC = () => {
       if (isSessionRedirectError(err)) {
         return;
       }
-      if (err instanceof ConfigurationCatalogValidationError) {
+      if (err instanceof ConfigurationCatalogConflictError) {
+        // #9905: stale preview token — show the conflict banner and keep the preview visible so
+        // the operator can Re-preview fresh values/tokens; nothing was written.
+        setBulkResetConflict(err.message);
+      } else if (err instanceof ConfigurationCatalogValidationError) {
         setBulkResetError(err.message);
       } else if (err instanceof ConfigurationCatalogForbiddenError) {
         setBulkResetError(message(ADMIN_MSG.CONFIG_EDIT_FORBIDDEN));
@@ -2283,6 +2384,7 @@ export const ConfigurationCatalogSection: React.FC = () => {
   const closeDetail = useCallback(() => {
     setSelected(null);
     setEditConflict(null);
+    setActionConflict(null);
     resetHistory();
     restoreFocusTo(detailTriggerRef.current);
   }, [resetHistory]);
@@ -2818,10 +2920,12 @@ export const ConfigurationCatalogSection: React.FC = () => {
           }
           importConfirming={importConfirming}
           importSuccess={importSuccess}
+          importConflict={importConflict}
           onClose={closeImport}
           onTextChange={handleImportTextChange}
           onFileChange={(e) => void handleImportFile(e)}
           onPreview={() => void previewImport()}
+          onRepreview={() => void previewImport()}
           onApply={(selectedKeys) => void applyImport(selectedKeys)}
           onConfirmingChange={setImportConfirming}
         />
@@ -2869,8 +2973,10 @@ export const ConfigurationCatalogSection: React.FC = () => {
           writeBlocked={writeBusy || detailLoading || bulkResetLoading}
           error={bulkResetError}
           success={bulkResetSuccess}
+          conflict={bulkResetConflict}
           onClose={closeBulkReset}
           onApply={() => void applyBulkReset()}
+          onRepreview={repreviewBulkReset}
         />
       )}
 
@@ -2957,6 +3063,8 @@ export const ConfigurationCatalogSection: React.FC = () => {
           editError={editError}
           editSuccess={editSuccess}
           editConflict={editConflict}
+          actionConflict={actionConflict}
+          onReloadActionConflict={reloadActionConflict}
           onReloadConflict={reloadConflict}
           onOverwriteConflict={() => void overwriteConflict()}
           onClose={closeDetail}

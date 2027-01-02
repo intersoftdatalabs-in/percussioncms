@@ -191,8 +191,34 @@ public interface IConfigurationCatalogAdaptor {
    */
   default ConfigurationCatalogImportResult importProperties(
       String propertiesText, Boolean dryRun, List<String> selectedKeys) {
+    return importProperties(propertiesText, dryRun, selectedKeys, null);
+  }
+
+  /**
+   * Selective {@code .properties} import with optional optimistic-concurrency expectations
+   * (#9703, #9905): identical to {@link #importProperties(String, Boolean, List)} except the
+   * parsed request additionally carries {@code expectedTokens} (key to the preview row's opaque
+   * {@code concurrencyToken}, or an exact current value for non-secret keys). On an apply
+   * ({@code dryRun=false}) a stale expectation is HTTP 409 with nothing written; {@code null}
+   * keeps the legacy unconditional apply. Implementations should override this to run the
+   * fail-closed Admin check <em>before</em> parsing (the default parses first); the production
+   * sitemanage adaptor does.
+   *
+   * @param propertiesText the raw {@code .properties} payload
+   * @param dryRun {@code true} (also the default when {@code null}) for a preview-only diff;
+   *     {@code false} applies after review
+   * @param selectedKeys optional explicit key selection; {@code null} = legacy all-or-nothing
+   * @param expectedTokens optional per-key concurrency expectations; {@code null} = no check
+   * @return typed per-key diff/validation rows and summary counts, never {@code null}
+   */
+  default ConfigurationCatalogImportResult importProperties(
+      String propertiesText,
+      Boolean dryRun,
+      List<String> selectedKeys,
+      java.util.Map<String, String> expectedTokens) {
     return importEntries(
-        ConfigurationCatalogPropertiesParser.toImportRequest(propertiesText, dryRun, selectedKeys));
+        ConfigurationCatalogPropertiesParser.toImportRequest(
+            propertiesText, dryRun, selectedKeys, expectedTokens));
   }
 
   /**
@@ -419,6 +445,32 @@ public interface IConfigurationCatalogAdaptor {
   ConfigurationCatalogEntry rollback(String key, String backupId);
 
   /**
+   * Rollback with optimistic concurrency (#9905). Behaves exactly like {@link #rollback(String,
+   * String)} when {@code expectedCurrentValue} is {@code null} (legacy unconditional rollback).
+   * When an expectation is supplied, implementations compare it against the requested key's live
+   * value inside the per-file write lock and, when stale, throw a {@code WebApplicationException}
+   * with status {@code 409} (message carrying the masked current server state) without backing
+   * up, writing, restoring, or auditing anything. The expectation is the entry's opaque {@code
+   * concurrencyToken}; for non-secret entries the exact current value is also accepted. Secret
+   * expectations are only ever the opaque token — never a raw secret or the mask.
+   *
+   * <p>The default implementation delegates to {@link #rollback(String, String)} so existing test
+   * stubs and legacy bridges keep compiling and working unchanged; the production sitemanage
+   * adaptor overrides this method.
+   *
+   * @param key exact catalog key
+   * @param backupId managed backup file name, or {@code null}/blank for the latest backup
+   * @param expectedCurrentValue optional concurrency token / expected live value, or {@code null}
+   *     to skip the check
+   * @return the entry after rollback (secret masked), or {@code null} when the key is not in the
+   *     catalog
+   */
+  default ConfigurationCatalogEntry rollback(
+      String key, String backupId, String expectedCurrentValue) {
+    return rollback(key, backupId);
+  }
+
+  /**
    * One-click reset of {@code key} to its shipped catalog default (#9481). Admin role required
    * (fail-closed before any lookup); read-only keys are rejected with {@code 405} before any file
    * is touched. The prior source file is backed up first (so a reset can be undone by rolling
@@ -436,6 +488,31 @@ public interface IConfigurationCatalogAdaptor {
    *     catalog
    */
   ConfigurationCatalogEntry resetToDefault(String key);
+
+  /**
+   * Reset-to-default with optimistic concurrency (#9905). Behaves exactly like {@link
+   * #resetToDefault(String)} when {@code expectedCurrentValue} is {@code null} (legacy
+   * unconditional reset). When an expectation is supplied, implementations compare it against the
+   * key's live value inside the per-file write lock and, when stale, throw a {@code
+   * WebApplicationException} with status {@code 409} (message carrying the masked current server
+   * state) without backing up, writing, or auditing anything. The expectation is the entry's
+   * opaque {@code concurrencyToken}; for non-secret entries the exact current value is also
+   * accepted. Secret expectations are only ever the opaque token — never a raw secret or the
+   * mask.
+   *
+   * <p>The default implementation delegates to {@link #resetToDefault(String)} so existing test
+   * stubs and legacy bridges keep compiling and working unchanged; the production sitemanage
+   * adaptor overrides this method.
+   *
+   * @param key exact catalog key
+   * @param expectedCurrentValue optional concurrency token / expected live value, or {@code null}
+   *     to skip the check
+   * @return the entry after reset (secret masked), or {@code null} when the key is not in the
+   *     catalog
+   */
+  default ConfigurationCatalogEntry resetToDefault(String key, String expectedCurrentValue) {
+    return resetToDefault(key);
+  }
 
   /**
    * Bulk reset of an explicit list of keys to their shipped catalog defaults (#9655, child of
@@ -512,5 +589,27 @@ public interface IConfigurationCatalogAdaptor {
    */
   default ConfigurationCatalogEntry clearSecret(String key) {
     return null;
+  }
+
+  /**
+   * Explicit clear-secret with optimistic concurrency (#9905). Behaves exactly like {@link
+   * #clearSecret(String)} when {@code expectedCurrentValue} is {@code null} (legacy unconditional
+   * clear). When an expectation is supplied, implementations compare it against the key's live
+   * secret value (the opaque {@code concurrencyToken}; the raw secret and the {@code ********}
+   * mask never match) inside the per-file write lock and, when stale, throw a {@code
+   * WebApplicationException} with status {@code 409} (message carrying the masked current state)
+   * without backing up, writing, or auditing anything.
+   *
+   * <p>The default implementation delegates to {@link #clearSecret(String)} so existing test
+   * stubs and legacy bridges keep compiling and working unchanged; the production sitemanage
+   * adaptor overrides this method.
+   *
+   * @param key exact catalog key
+   * @param expectedCurrentValue optional concurrency token, or {@code null} to skip the check
+   * @return the entry after clearing (secret masked, not configured), or {@code null} when the
+   *     key is not in the catalog
+   */
+  default ConfigurationCatalogEntry clearSecret(String key, String expectedCurrentValue) {
+    return clearSecret(key);
   }
 }

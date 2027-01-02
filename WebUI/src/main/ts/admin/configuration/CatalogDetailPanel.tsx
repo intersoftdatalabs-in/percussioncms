@@ -105,6 +105,14 @@ export interface CatalogDetailPanelProps {
    * optimistic-concurrency conflict is showing. The draft stays in the editor while set.
    */
   editConflict?: string | null;
+  /**
+   * Server 409 conflict message when a single-key action (reset / rollback / clear-secret) was
+   * rejected because the entry changed since it was loaded (#9905), or {@code null}. No draft
+   * exists for these actions, so the banner offers Reload latest server value only.
+   */
+  actionConflict?: string | null;
+  /** Reload the latest server entry after an action conflict (#9905). */
+  onReloadActionConflict?: () => void;
   onClose: () => void;
   /** Reload the latest server entry, discarding the draft (#9794 conflict banner). */
   onReloadConflict?: () => void;
@@ -178,6 +186,8 @@ export function CatalogDetailPanel({
   editError,
   editSuccess,
   editConflict = null,
+  actionConflict = null,
+  onReloadActionConflict,
   onClose,
   onReloadConflict,
   onOverwriteConflict,
@@ -511,6 +521,35 @@ export function CatalogDetailPanel({
           </button>
         )}
       </form>
+      {actionConflict && (
+        <div
+          role="alert"
+          data-testid="config-action-conflict"
+          style={{
+            marginTop: 12,
+            border: "1px solid #f59e0b",
+            borderRadius: 8,
+            padding: 12,
+            color: "#92400e",
+          }}
+        >
+          <p style={{ margin: "0 0 4px", fontWeight: 600 }}>
+            {message(ADMIN_MSG.CONFIG_ACTION_CONFLICT_HEADING)}
+          </p>
+          <p style={{ margin: "0 0 8px" }}>{actionConflict}</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <button
+              type="button"
+              data-testid="config-action-conflict-reload"
+              style={buttonStyle}
+              disabled={writeBusy || entryReadOnly}
+              onClick={onReloadActionConflict}
+            >
+              {message(ADMIN_MSG.CONFIG_CONFLICT_RELOAD)}
+            </button>
+          </div>
+        </div>
+      )}
       {editConflict && (
         <div
           role="alert"

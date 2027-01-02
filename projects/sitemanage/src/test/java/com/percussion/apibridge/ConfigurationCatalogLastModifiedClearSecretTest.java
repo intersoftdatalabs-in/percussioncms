@@ -332,4 +332,49 @@ class ConfigurationCatalogLastModifiedClearSecretTest {
     assertEquals(backupsBefore, backupCount(), "no-op clear must not back up or write");
     assertFalse(auditText().contains("CLEAR_SECRET"), "no-op clear must not audit");
   }
+
+  // --- Optimistic concurrency on clear-secret (#9905) ---
+
+  @Test
+  void staleClearSecretExpectationIs409AndMasksTheCurrentSecret() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    String token = adaptor.findEntryByKey("auth.mail.password").getConcurrencyToken();
+    assertNotNull(token);
+    assertFalse(token.contains(OLD_SECRET), "token must never expose the raw secret");
+    byte[] before = Files.readAllBytes(propsPath);
+    long backupsBefore = backupCount();
+
+    for (String staleExpectation : List.of("v1.stale-token", OLD_SECRET, "********")) {
+      WebApplicationException stale =
+          assertThrows(
+              WebApplicationException.class,
+              () -> adaptor.clearSecret("auth.mail.password", staleExpectation));
+      assertEquals(409, stale.getResponse().getStatus());
+      assertFalse(
+          stale.getMessage().contains(OLD_SECRET), "409 message must mask the current secret");
+      assertTrue(stale.getMessage().contains("********"), stale.getMessage());
+    }
+
+    assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(propsPath)));
+    assertEquals(backupsBefore, backupCount(), "stale clear must not back up or write");
+    assertEquals(OLD_SECRET, propsMap.get("auth.mail.password"));
+    assertFalse(auditText().contains("CLEAR_SECRET"), "stale clear must not audit");
+
+    // Fresh token clears the secret and audits; omitted expectation stays legacy.
+    ConfigurationCatalogEntry cleared = adaptor.clearSecret("auth.mail.password", token);
+    assertFalse(cleared.getSecretConfigured());
+    assertNull(persistedProp("auth.mail.password"));
+    assertTrue(auditText().contains("CLEAR_SECRET"));
+  }
+
+  @Test
+  void clearSecretWithoutExpectedValueKeepsLegacyUnconditionalBehavior() throws Exception {
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+
+    ConfigurationCatalogEntry cleared = adaptor.clearSecret("auth.mail.password");
+
+    assertFalse(cleared.getSecretConfigured());
+    assertNull(persistedProp("auth.mail.password"));
+    assertTrue(auditText().contains("CLEAR_SECRET"));
+  }
 }
