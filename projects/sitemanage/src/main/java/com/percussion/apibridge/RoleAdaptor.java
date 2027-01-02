@@ -859,33 +859,11 @@ public class RoleAdaptor implements IRoleAdaptor {
     if (communities == null || communities.isEmpty()) {
       return out;
     }
-    List<IPSGuid> ids = new ArrayList<>();
-    Map<Long, String> communityNames = new HashMap<>();
-    for (IPSCatalogSummary summary : communities) {
-      if (summary == null || summary.getGUID() == null) {
-        continue;
-      }
-      ids.add(summary.getGUID());
-      communityNames.put(summary.getGUID().longValue(), summary.getName());
-    }
-    if (ids.isEmpty()) {
+    CommunityIndex index = indexCommunities(communities);
+    if (index.ids().isEmpty()) {
       return out;
     }
-
-    String session = currentSession();
-    String user = currentUser();
-    List<PSCommunity> loaded;
-    try {
-      // Read-only catalog — no design lock.
-      loaded = securityDesignWs.loadCommunities(ids, false, false, session, user);
-    } catch (PSErrorResultsException e) {
-      log.warn("Partial community load while building roles browse catalog: {}", e.getMessage());
-      loaded = partialCommunities(e, ids);
-    } catch (RuntimeException e) {
-      log.error("Failed to load communities for roles browse catalog", e);
-      throw new WebApplicationException(e, Response.Status.INTERNAL_SERVER_ERROR);
-    }
-
+    List<PSCommunity> loaded = loadCommunities(index.ids());
     if (loaded == null) {
       return out;
     }
@@ -893,25 +871,79 @@ public class RoleAdaptor implements IRoleAdaptor {
       if (community == null) {
         continue;
       }
-      String communityName =
-          StringUtils.isNotBlank(community.getName())
-              ? community.getName()
-              : communityNames.get(community.getGUID() != null ? community.getGUID().longValue() : -1L);
-      if (StringUtils.isBlank(communityName) || community.getRoleAssociations() == null) {
+      String communityName = communityName(community, index.names());
+      if (StringUtils.isBlank(communityName)) {
         continue;
       }
-      for (IPSGuid roleGuid : community.getRoleAssociations()) {
-        if (roleGuid == null) {
-          continue;
-        }
-        String roleName = roleIdToName.get(roleGuid.longValue());
-        if (StringUtils.isBlank(roleName)) {
-          continue;
-        }
-        out.computeIfAbsent(roleName, k -> new LinkedHashSet<>()).add(communityName);
-      }
+      addCommunityRoles(community, communityName, roleIdToName, out);
     }
     return out;
+  }
+
+  /** Community GUIDs and catalog names collected from the design-object summaries. */
+  private record CommunityIndex(List<IPSGuid> ids, Map<Long, String> names) {}
+
+  /** Collect GUIDs and fallback catalog names for community summaries that carry a GUID. */
+  private static CommunityIndex indexCommunities(List<IPSCatalogSummary> communities) {
+    List<IPSGuid> ids = new ArrayList<>();
+    Map<Long, String> names = new HashMap<>();
+    for (IPSCatalogSummary summary : communities) {
+      if (summary == null || summary.getGUID() == null) {
+        continue;
+      }
+      ids.add(summary.getGUID());
+      names.put(summary.getGUID().longValue(), summary.getName());
+    }
+    return new CommunityIndex(ids, names);
+  }
+
+  /**
+   * Load the communities read-only. Partial loads are logged and mapped through {@link
+   * #partialCommunities}; unexpected failures surface as HTTP 500.
+   */
+  private List<PSCommunity> loadCommunities(List<IPSGuid> ids) {
+    String session = currentSession();
+    String user = currentUser();
+    try {
+      // Read-only catalog — no design lock.
+      return securityDesignWs.loadCommunities(ids, false, false, session, user);
+    } catch (PSErrorResultsException e) {
+      log.warn("Partial community load while building roles browse catalog: {}", e.getMessage());
+      return partialCommunities(e, ids);
+    } catch (RuntimeException e) {
+      log.error("Failed to load communities for roles browse catalog", e);
+      throw new WebApplicationException(e, Response.Status.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /** Community name, falling back to the design catalog name when the loaded name is blank. */
+  private static String communityName(PSCommunity community, Map<Long, String> communityNames) {
+    if (StringUtils.isNotBlank(community.getName())) {
+      return community.getName();
+    }
+    Long id = community.getGUID() != null ? community.getGUID().longValue() : -1L;
+    return communityNames.get(id);
+  }
+
+  /** Record each mapped role association of one community under the community name. */
+  private static void addCommunityRoles(
+      PSCommunity community,
+      String communityName,
+      Map<Long, String> roleIdToName,
+      Map<String, Set<String>> out) {
+    if (community.getRoleAssociations() == null) {
+      return;
+    }
+    for (IPSGuid roleGuid : community.getRoleAssociations()) {
+      if (roleGuid == null) {
+        continue;
+      }
+      String roleName = roleIdToName.get(roleGuid.longValue());
+      if (StringUtils.isBlank(roleName)) {
+        continue;
+      }
+      out.computeIfAbsent(roleName, k -> new LinkedHashSet<>()).add(communityName);
+    }
   }
 
   private List<PSCommunity> partialCommunities(PSErrorResultsException e, List<IPSGuid> ids) {
