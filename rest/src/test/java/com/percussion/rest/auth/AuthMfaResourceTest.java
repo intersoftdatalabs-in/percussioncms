@@ -144,6 +144,19 @@ class AuthMfaResourceTest {
             PasskeyRegisterFinishRequest.class);
     assertEquals("tx1", pkDecoded.getChallengeTxId());
     assertEquals("Laptop", pkDecoded.getLabel());
+
+    ObjectMapper sessionsMapper =
+        new JacksonContextResolver().getContext(MySsoSessionListResponse.class);
+    MySsoSessionListResponse sessions =
+        new MySsoSessionListResponse(
+            List.of(new MySsoSessionSummary("SAML", "corp-saml", "0123456789ab", 1L, 2L)), true);
+    JsonNode sessionsRoot = treeMapper.readTree(sessionsMapper.writeValueAsString(sessions));
+    assertTrue(sessionsRoot.has("MySsoSessionListResponse"));
+    JsonNode firstSession =
+        sessionsRoot.get("MySsoSessionListResponse").get("sessions").get(0);
+    assertEquals("SAML", firstSession.get("protocol").asString());
+    assertEquals("corp-saml", firstSession.get("providerId").asString());
+    assertTrue(sessionsRoot.get("MySsoSessionListResponse").get("passkeyAvailable").asBoolean());
   }
 
   @Test
@@ -211,6 +224,51 @@ class AuthMfaResourceTest {
     assertEquals(
         428,
         assertThrows(WebApplicationException.class, resource::revokeAllTrustedDevices)
+            .getResponse()
+            .getStatus());
+  }
+
+  @Test
+  void delegatesSsoSessionEndpointsAndMapsStepUpConflictAndAuth() {
+    IAuthMfaAdaptor adaptor = mock(IAuthMfaAdaptor.class);
+    AuthMfaResource resource = new AuthMfaResource(adaptor);
+
+    MySsoSessionSummary session =
+        new MySsoSessionSummary("OIDC", "corp", "abcdef012345", 1795000000000L, 1795003600000L);
+    when(adaptor.listMySsoSessions())
+        .thenReturn(new MySsoSessionListResponse(List.of(session), true));
+    MySsoSessionListResponse listed = resource.listMySsoSessions();
+    assertEquals(1, listed.getSessions().size());
+    assertEquals("OIDC", listed.getSessions().get(0).getProtocol());
+    assertEquals("corp", listed.getSessions().get(0).getProviderId());
+    assertTrue(listed.isPasskeyAvailable());
+
+    when(adaptor.revokeAllMySsoSessions())
+        .thenReturn(new MfaActionResult(true, "Signed out everywhere."));
+    assertTrue(resource.revokeAllMySsoSessions().isSuccess());
+
+    doThrow(new PSStepUpRequiredException("Step up required"))
+        .when(adaptor)
+        .revokeAllMySsoSessions();
+    assertEquals(
+        428,
+        assertThrows(WebApplicationException.class, resource::revokeAllMySsoSessions)
+            .getResponse()
+            .getStatus());
+
+    doThrow(new IllegalStateException("Failed to cancel pending login transactions"))
+        .when(adaptor)
+        .revokeAllMySsoSessions();
+    assertEquals(
+        409,
+        assertThrows(WebApplicationException.class, resource::revokeAllMySsoSessions)
+            .getResponse()
+            .getStatus());
+
+    doThrow(new SecurityException("No session")).when(adaptor).listMySsoSessions();
+    assertEquals(
+        401,
+        assertThrows(WebApplicationException.class, resource::listMySsoSessions)
             .getResponse()
             .getStatus());
   }

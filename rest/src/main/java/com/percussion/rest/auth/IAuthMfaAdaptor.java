@@ -49,4 +49,17 @@ public interface IAuthMfaAdaptor {
   MfaActionResult revokeTrustedDevice(String deviceId);
 
   MfaActionResult revokeAllTrustedDevices();
+
+  /**
+   * Lists the signed-in user's own live SSO session registrations (#9909), metadata-only,
+   * oldest first, plus whether an enrolled passkey is available for step-up.
+   */
+  MySsoSessionListResponse listMySsoSessions();
+
+  /**
+   * Self-service sign-out everywhere (#9909): requires recent step-up when MFA is enrolled,
+   * then clears the signed-in user's SSO session registrations, cancels pending login
+   * transactions, bumps {@code SESSION_VERSION}, and terminates this node's local SSO sessions.
+   */
+  MfaActionResult revokeAllMySsoSessions();
 }

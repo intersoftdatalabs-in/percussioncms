@@ -1308,6 +1308,13 @@ export const PATHS = {
   authMfaTrustedDevice(deviceId: string) {
     return `${SERVICES_ROOT}/auth/mfa/trusted-devices/${encodeURIComponent(deviceId)}`;
   },
+  /** Self-service active SSO sessions and sign-out everywhere (#9909). */
+  get AUTH_MFA_SESSIONS() {
+    return `${SERVICES_ROOT}/auth/mfa/sessions`;
+  },
+  get AUTH_MFA_SESSIONS_REVOKE_ALL() {
+    return `${SERVICES_ROOT}/auth/mfa/sessions/revoke-all`;
+  },
   /** Administrator break-glass MFA recovery endpoint (Milestone 5). */
   get AUTH_ADMIN_RECOVERY() {
     return `${SERVICES_ROOT}/auth/admin/recovery`;

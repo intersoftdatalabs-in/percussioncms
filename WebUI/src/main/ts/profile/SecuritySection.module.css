@@ -115,7 +115,8 @@
 }
 
 .primaryButton,
-.secondaryButton {
+.secondaryButton,
+.dangerButton {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -153,6 +154,19 @@
   background: var(--color-surface, #fff);
   color: var(--color-primary, #4a6aa3);
   border-color: var(--color-border, #d8dee9);
+}
+
+.dangerButton {
+  background: var(--color-surface, #fff);
+  color: var(--color-danger-text, #7a1a12);
+  border-color: var(--color-danger-border, #fecaca);
+}
+
+.primaryButton:disabled,
+.secondaryButton:disabled,
+.dangerButton:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .errorBox {

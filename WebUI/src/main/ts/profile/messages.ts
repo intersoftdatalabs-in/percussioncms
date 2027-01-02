@@ -302,4 +302,21 @@ export const PROFILE_MSG = {
     "perc.ui.profile.modern@Trusted device revoked.",
   MFA_TRUSTED_DEVICES_REVOKED_ALL_SUCCESS:
     "perc.ui.profile.modern@All trusted devices revoked.",
+
+  // Self-service active SSO sessions and sign-out everywhere (#9909)
+  SSO_SESSIONS_TITLE: "perc.ui.profile.modern@Active SSO sessions",
+  SSO_SESSIONS_BODY:
+    "perc.ui.profile.modern@Sessions where an identity provider signed you in to this account. Sign out everywhere to end them on every device.",
+  SSO_SESSIONS_LOADING: "perc.ui.profile.modern@Loading active sessions…",
+  SSO_SESSIONS_LOAD_ERROR:
+    "perc.ui.profile.modern@Could not load your active SSO sessions.",
+  SSO_SESSIONS_EMPTY: "perc.ui.profile.modern@No active SSO sessions.",
+  SSO_SESSIONS_ISSUED_AT: "perc.ui.profile.modern@Issued {0}",
+  SSO_SESSIONS_SIGN_OUT_ALL: "perc.ui.profile.modern@Sign out everywhere",
+  SSO_SESSIONS_CONFIRM:
+    "perc.ui.profile.modern@Sign out everywhere? This ends all of your active sessions on every device, including this one.",
+  SSO_SESSIONS_REVOKED_SUCCESS:
+    "perc.ui.profile.modern@You were signed out everywhere. Sign in again to continue.",
+  SSO_SESSIONS_ERROR:
+    "perc.ui.profile.modern@Could not sign out everywhere. Try again.",
 } as const;
