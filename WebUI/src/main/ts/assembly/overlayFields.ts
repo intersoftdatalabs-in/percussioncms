@@ -51,6 +51,7 @@ import {
   keywordContainsNul,
   type KeywordOption,
 } from "../editor/widgets/KeywordFieldWidget";
+import { bindRichTextPasteGuard } from "./richTextPaste";
 
 export { keywordContainsNul };
 
@@ -2210,6 +2211,10 @@ function mountContentEditableHit(
   if (field?.kind === "html") {
     html.setAttribute("data-assembly-value", ASSEMBLY_VALUE_HTML);
     markOverlayRequired(html, field.required);
+    // Word/Office and unsafe clipboard HTML is intercepted before it can
+    // land raw in the preview DOM (#9913); the guard re-checks the value
+    // kind per paste, so a repainted non-HTML node stays inert.
+    bindRichTextPasteGuard(html);
   } else if (field?.kind === "text") {
     html.setAttribute("data-assembly-value", ASSEMBLY_VALUE_TEXT);
     markOverlayRequired(html, field.required);
