@@ -1449,12 +1449,10 @@ test.describe("assembly host rich-text toolbar", () => {
         /saved/i,
         { timeout: 10_000 },
       );
-      expect(puts.some((bodyText) => bodyText.includes('colspan="2"'))).toBeTruthy();
-      expect(
-        puts.some((bodyText) =>
-          bodyText.includes("<caption>Quarterly results</caption>"),
-        ),
-      ).toBeTruthy();
+      // PUT bodies are JSON, so attribute quotes arrive backslash-escaped.
+      const savedHtml = puts.join("\n").replace(/\\"/g, '"');
+      expect(savedHtml).toContain('colspan="2"');
+      expect(savedHtml).toContain("<caption>Quarterly results</caption>");
 
       // Reload keeps the merged header cell and the caption.
       await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
