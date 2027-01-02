@@ -564,6 +564,34 @@ that cannot be saved** and the stored value stays. (The full
 TipTap toolbar with text/highlight color and bookmarks lives in the
 Content Editor — see [Content Editor](id:admin-content-editor).)
 
+#### Pasting into an inline HTML region
+
+Pasting into an inline rich-text region runs the clipboard payload
+through the same cleanup the Content Editor applies on paste, before
+anything reaches the assembled page:
+
+- **Word / Docs / Office HTML** keeps its meaning and loses its wrapper:
+  Office namespaced markup (`o:`/`w:`/`m:`…), `mso-*` classes and styles,
+  style/XML metadata blocks, and conditional comments are removed;
+  Word list paragraphs become real bulleted or numbered lists (nested
+  levels included); tables stay tables with header cells and merged
+  (`colspan`/`rowspan`) cells intact; links keep safe addresses.
+- **Any paste** loses unsafe markup either way: `script`, style, frame,
+  and similar elements, inline event handlers (`onclick`, `onerror`, …),
+  `srcdoc`, and `javascript:` / `data:` / `vbscript:` addresses are
+  stripped while the surrounding text is kept.
+- **Plain-text pastes** insert as text — line breaks are preserved and
+  markup-looking text stays literal. When a paste's HTML cleans up to
+  nothing (for example it held only a script), the clipboard's plain-text
+  rendition is used instead; a paste that is unsafe-only changes nothing.
+
+The cleaned markup lands at the cursor (replacing the selection), marks
+the session dirty like any other inline edit, and is what **Save fields**
+persists — reload the assembly host and the saved region still shows the
+sanitized HTML. This interceptor covers inline HTML regions in Active
+Assembly; single-line text, long-text, and number regions keep their
+plain native paste behavior.
+
 ## Page workflow and check-out
 
 The host chrome carries the page's workflow bar even while you assemble:
