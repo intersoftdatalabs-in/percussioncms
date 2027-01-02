@@ -25,4 +25,4 @@ _No issues._
 
 ### Codex review
 
-No actionable defects were identified against the supplied merge base. All 117 profile tests and 7 auth API tests passed; backend builds and live-CMS tests were not run.
+No actionable defects were identified against the supplied merge base. All 125 focused profile and authentication API tests passed; backend builds and live-CMS tests were not run.
