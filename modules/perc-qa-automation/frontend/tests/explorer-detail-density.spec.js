@@ -83,6 +83,64 @@ async function installDensityRoutes(page) {
       body: JSON.stringify(LISTING),
     });
   });
+  // Synthetic row ids must not hit real identity/checkout lookups (they log
+  // server.log ERROR rows for non-GUID ids). Benign empty responses.
+  await page.route("**/rest/explorer/identity/batch", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: "{}",
+    });
+  });
+  await page.route("**/rest/editor/items/**/checkout-owner**", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        EditorItemLockInfo: {
+          itemName: "",
+          checkOutUser: "",
+          currentUser: "Admin",
+          assignmentType: "Reader",
+        },
+      }),
+    });
+  });
+  await page.route(
+    "**/itemmanagement/workflow/getTransitions/**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ItemStateTransition: {
+            transitionTriggers: [],
+            commentRequiredTriggers: [],
+          },
+        }),
+      });
+    },
+  );
+  // #9920: view prefs sync to /services/preferences; stub it here so this
+  // local-cache spec stays isolated (server sync is proven by
+  // explorer-detail-preferences.spec.js).
+  await page.route("**/services/preferences**", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          UserPreferenceList: { UserPreference: [] },
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ status: 200, message: "OK" }),
+    });
+  });
   return { listingHits: () => listingHits };
 }
 
