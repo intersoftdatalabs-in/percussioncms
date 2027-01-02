@@ -112,8 +112,15 @@ test.describe("Profile active SSO sessions #9909 @profile @security @sso @sessio
     ).resolves.toMatch(/Active SSO sessions/i);
 
     // Live self-service REST contract: metadata-only summaries + passkey hint.
+    // Match WebUI detectServicesRoot(): the QA cell serves the CMS under
+    // /Rhythmyx, so a context-less /services fetch would hit the SPA fallback.
     const api = await page.evaluate(async () => {
-      const res = await fetch("/services/auth/mfa/sessions", {
+      const services = window.location.pathname
+        .toLowerCase()
+        .startsWith("/rhythmyx/")
+        ? "/Rhythmyx/services"
+        : "/services";
+      const res = await fetch(`${services}/auth/mfa/sessions`, {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
       });
@@ -123,13 +130,19 @@ test.describe("Profile active SSO sessions #9909 @profile @security @sso @sessio
       } catch {
         body = null;
       }
-      return { status: res.status, body };
+      return { status: res.status, contentType: res.headers.get("content-type"), body };
     });
     expect(api.status).toBe(200);
-    const root = (api.body && (api.body.MySsoSessionListResponse || api.body)) || {};
-    expect(Array.isArray(root.sessions)).toBe(true);
+    expect(api.body).not.toBeNull();
+    const root = api.body.MySsoSessionListResponse || api.body;
+    // The REST mapper omits empty collections (NON_EMPTY inclusion), so an
+    // empty session list is absent rather than [] — treat absent as empty.
+    if (root.sessions !== undefined) {
+      expect(Array.isArray(root.sessions)).toBe(true);
+    }
+    const sessions = Array.isArray(root.sessions) ? root.sessions : [];
     expect(typeof root.passkeyAvailable).toBe("boolean");
-    for (const row of root.sessions) {
+    for (const row of sessions) {
       for (const key of Object.keys(row)) {
         expect(
           ALLOWED_SESSION_KEYS.has(key),
