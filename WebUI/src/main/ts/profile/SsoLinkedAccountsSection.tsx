@@ -15,6 +15,12 @@
  */
 
 import React, { useCallback, useEffect, useState } from "react";
+import {
+  getMyMfaStatus,
+  isStepUpRequiredError,
+  verifyMfaStepUp,
+  type MfaStepUpResponse,
+} from "../api/auth";
 import { formatApiError, isSessionRedirectError } from "../api/client";
 import { withCmsContextPrefix } from "../api/paths";
 import {
@@ -29,6 +35,7 @@ import {
 import { i18nKeyAttr } from "../i18n/i18nDom";
 import { message } from "../i18n/message";
 import type { LoginSsoProvider } from "../login/types";
+import { InlineStepUpPrompt } from "./InlineStepUpPrompt";
 import { PROFILE_MSG } from "./messages";
 import styles from "./SecuritySection.module.css";
 
@@ -37,6 +44,10 @@ export interface SsoLinkedAccountsSectionProps {
   loadLinks?: () => Promise<SsoAccountLink[]>;
   unlinkLink?: (providerId: string, subject: string) => Promise<void>;
   loadProviders?: () => Promise<LoginSsoProvider[]>;
+  verifyStepUp?: (
+    code: string,
+    recoveryCode?: boolean,
+  ) => Promise<MfaStepUpResponse>;
 }
 
 type LoadState =
@@ -79,21 +90,57 @@ function formatLinkedAt(epochMs: number | undefined): string | null {
  * Profile SSO account linking (#8981). Lists the signed-in user's own links, starts
  * explicit linking handshakes (authenticated-session + IdP proof on the server), and
  * unlinks with an inline confirmation. Never renders another user's links.
+ *
+ * <p>Unlinking requires recent MFA step-up when the user has an enrolled factor (#9912,
+ * parent #8977): an HTTP 428 {@code STEP_UP_REQUIRED} response opens the inline step-up
+ * prompt (with the passkey option when the user has a passkey) and retries the unlink
+ * once verification succeeds.
  */
 export function SsoLinkedAccountsSection({
   loadLinks = fetchMySsoLinks,
   unlinkLink = unlinkMySsoLink,
   loadProviders = loadPublicProviders,
+  verifyStepUp = verifyMfaStepUp,
 }: SsoLinkedAccountsSectionProps = {}): React.ReactElement {
   const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingStepUpLink, setPendingStepUpLink] =
+    useState<SsoAccountLink | null>(null);
+  const [stepUpPasskeyAvailable, setStepUpPasskeyAvailable] =
+    useState<boolean>(false);
+
+  // Passkey availability for the inline step-up prompt (#9912, matching #9777):
+  // fetched lazily when the prompt opens so passkey-only users see the passkey
+  // verification action instead of only TOTP/recovery-code entry.
+  useEffect(() => {
+    if (!pendingStepUpLink) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await getMyMfaStatus();
+        if (!cancelled) {
+          setStepUpPasskeyAvailable((status?.passkeyCount ?? 0) > 0);
+        }
+      } catch {
+        if (!cancelled) {
+          setStepUpPasskeyAvailable(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingStepUpLink]);
 
   const load = useCallback(async () => {
     setLoadState({ status: "loading" });
     setActionError(null);
     setConfirmKey(null);
+    setPendingStepUpLink(null);
     try {
       const [links, providers] = await Promise.all([loadLinks(), loadProviders()]);
       setLoadState({ status: "ready", links, providers });
@@ -115,20 +162,22 @@ export function SsoLinkedAccountsSection({
     void load();
   }, [load]);
 
-  const onUnlink = async (link: SsoAccountLink): Promise<void> => {
+  const executeUnlink = async (link: SsoAccountLink): Promise<void> => {
     const key = linkKey(link.providerId, link.subject);
-    if (confirmKey !== key) {
-      setConfirmKey(key);
-      return;
-    }
     setBusyKey(key);
     setActionError(null);
     try {
       await unlinkLink(link.providerId, link.subject);
       setConfirmKey(null);
+      setPendingStepUpLink(null);
       await load();
     } catch (err) {
       if (isSessionRedirectError(err)) {
+        return;
+      }
+      if (isStepUpRequiredError(err)) {
+        setConfirmKey(null);
+        setPendingStepUpLink(link);
         return;
       }
       setActionError(
@@ -136,6 +185,24 @@ export function SsoLinkedAccountsSection({
       );
     } finally {
       setBusyKey(null);
+    }
+  };
+
+  const onUnlink = async (link: SsoAccountLink): Promise<void> => {
+    const key = linkKey(link.providerId, link.subject);
+    if (confirmKey !== key) {
+      setConfirmKey(key);
+      return;
+    }
+    setConfirmKey(null);
+    await executeUnlink(link);
+  };
+
+  const onStepUpVerified = async (): Promise<void> => {
+    const link = pendingStepUpLink;
+    setPendingStepUpLink(null);
+    if (link) {
+      await executeUnlink(link);
     }
   };
 
@@ -247,6 +314,15 @@ export function SsoLinkedAccountsSection({
                 </p>
               ))}
           </>
+        ) : null}
+        {pendingStepUpLink ? (
+          <InlineStepUpPrompt
+            testIdPrefix="perc-profile-sso-links-stepup"
+            passkeyAvailable={stepUpPasskeyAvailable}
+            verifyStepUp={verifyStepUp}
+            onVerified={onStepUpVerified}
+            onCancel={() => setPendingStepUpLink(null)}
+          />
         ) : null}
       </div>
     </section>

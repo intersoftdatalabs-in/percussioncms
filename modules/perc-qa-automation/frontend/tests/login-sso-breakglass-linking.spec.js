@@ -257,4 +257,117 @@ test.describe("SSO login page, break-glass, and linking (#8981)", () => {
       `/auth/saml/${SAML_PROVIDER_ID}/login?`,
     );
   });
+
+  test("unlink prompts for step-up on HTTP 428 and retries (#9912)", async () => {
+    test.setTimeout(120_000);
+    const page = await adminContext.newPage();
+    const providerId = `qa-9912-oidc-${SUFFIX}`;
+    let linked = true;
+    let stepUpAnswered = false;
+    try {
+      // Simulate an enrolled-MFA user with a linked identity: the QA admin has no
+      // real link or MFA factor, so list/DELETE are stubbed here. The first DELETE
+      // answers HTTP 428 STEP_UP_REQUIRED (same interception pattern as
+      // admin-sso-idp.spec.js / admin-scim-provisioning.spec.js), then the inline
+      // prompt verifies and the retried DELETE lands.
+      await page.route("**/services/sso/account-links**", async (route) => {
+        const request = route.request();
+        if (request.method() === "GET") {
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify(
+              linked
+                ? [
+                    {
+                      providerId,
+                      providerType: "OIDC",
+                      subject: "sub-qa-9912",
+                      linkedAtEpochMs: Date.now(),
+                    },
+                  ]
+                : [],
+            ),
+          });
+        }
+        if (request.method() === "DELETE") {
+          if (!stepUpAnswered) {
+            stepUpAnswered = true;
+            return route.fulfill({
+              status: 428,
+              contentType: "application/json",
+              body: JSON.stringify({
+                error: "STEP_UP_REQUIRED",
+                message: "Recent MFA verification is required",
+              }),
+            });
+          }
+          linked = false;
+          return route.fulfill({ status: 204 });
+        }
+        return route.continue();
+      });
+      await page.route("**/services/auth/mfa/status", async (route) => {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            ProfileMfaStatus: {
+              userName: "admin",
+              mfaMode: "optional",
+              mfaRequired: false,
+              totpEnabled: false,
+              passkeyCount: 0,
+              recoveryCodesRemaining: 0,
+              canDisableTotp: false,
+              stepUpActive: false,
+              stepUpExpiresAt: null,
+            },
+          }),
+        });
+      });
+      await page.route("**/services/auth/mfa/step-up", async (route) => {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            verified: true,
+            expiresAtEpochMs: Date.now() + 300_000,
+            message: "Step-up verification succeeded.",
+          }),
+        });
+      });
+
+      await page.goto(
+        `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=profile&_=${Date.now()}`,
+        { waitUntil: "domcontentloaded" },
+      );
+      await expect(
+        page.getByTestId(`perc-profile-sso-link-row-${providerId}`),
+      ).toBeVisible({ timeout: 30_000 });
+
+      await page.getByTestId(`perc-profile-sso-unlink-${providerId}`).click();
+      await page.getByTestId(`perc-profile-sso-unlink-${providerId}`).click();
+
+      // The paused unlink prompts inline instead of surfacing a generic error.
+      await expect(
+        page.getByTestId("perc-profile-sso-links-stepup-input"),
+      ).toBeVisible({ timeout: 15_000 });
+      await page.screenshot({
+        path: "test-results/live-proof-9912-sso-unlink-stepup.png",
+      });
+      await page.getByTestId("perc-profile-sso-links-stepup-input").fill("123456");
+      await page.getByTestId("perc-profile-sso-links-stepup-submit").click();
+
+      // After verification the unlink is retried and the row disappears.
+      await expect(
+        page.getByTestId("perc-profile-sso-links-stepup-input"),
+      ).toHaveCount(0, { timeout: 15_000 });
+      await expect(
+        page.getByTestId(`perc-profile-sso-link-row-${providerId}`),
+      ).toHaveCount(0, { timeout: 15_000 });
+    } finally {
+      await page.close().catch(() => {});
+    }
+  });
 });

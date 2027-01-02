@@ -210,7 +210,7 @@ Organizations can let users skip the two-step challenge on a device they trust, 
 
 ## Step-up authentication for sensitive self-service changes
 
-When a signed-in user already has an enrolled MFA factor, sensitive actions (changing a verified email address, disabling TOTP, registering or deleting a passkey, regenerating recovery codes, revoking trusted devices, or signing out everywhere) require a recent MFA verification within `auth.mfa.stepUpWindowMinutes`. Renaming a passkey label only does not require step-up. If step-up assurance has expired, REST returns HTTP `428` (`STEP_UP_REQUIRED`), prompting the user inline to verify with a passkey, TOTP code, or recovery code before automatically retrying the action.
+When a signed-in user already has an enrolled MFA factor, sensitive actions (changing a verified email address, disabling TOTP, registering or deleting a passkey, regenerating recovery codes, revoking trusted devices, signing out everywhere, or unlinking a linked SSO account) require a recent MFA verification within `auth.mfa.stepUpWindowMinutes`. Renaming a passkey label only does not require step-up. If step-up assurance has expired, REST returns HTTP `428` (`STEP_UP_REQUIRED`), prompting the user inline to verify with a passkey, TOTP code, or recovery code before automatically retrying the action.
 
 The same gate protects the high-risk administrator mutations in this document: saving, deleting, or importing SAML metadata for an SSO identity provider (`PUT`/`DELETE /services/sso/idp-configs/{id}`, `POST /services/sso/idp-configs/{id}/metadata/import`), applying an SSO configuration bundle import (`POST /services/sso/idp-configs/import` with `dryRun=false` — the read-only dry-run preview is not blocked), refreshing OIDC discovery for a stored provider (`POST /services/sso/idp-configs/{id}/discovery/refresh`), manually refreshing SAML metadata from its URL (`POST /services/sso/idp-configs/{id}/metadata/refresh`; the scheduled background refresh is server-initiated and is not gated), enabling or disabling SCIM provisioning, creating/revoking a SCIM bearer token, or clearing (reactivating) a SCIM-deactivated user (`PUT /services/scim/admin/config`, `POST`/`DELETE /services/scim/admin/tokens`, `DELETE /services/scim/admin/deactivated-users/{userName}`). When the acting administrator has an enrolled MFA factor but no recent verification, these endpoints return HTTP `428` (`STEP_UP_REQUIRED`) and the Admin UI prompts inline — with the passkey option when the administrator has a passkey enrolled — then retries the paused mutation once verification succeeds. Administrators without an enrolled MFA factor are not blocked.
 
@@ -1409,7 +1409,10 @@ recorded automatically when an
 OIDC sign-in carries a **verified** email (`email_verified=true`); an unverified email
 claim never creates a link and never selects an existing account. Unlinking is available
 from the same profile section (with confirmation) and affects only the signed-in user's
-own links. In clustered production links persist in the shared database table
+own links. When the signed-in user has an enrolled MFA factor, unlinking requires a recent
+step-up verification (HTTP `428` `STEP_UP_REQUIRED`); the profile prompts inline — with the
+passkey option when a passkey is enrolled — and retries the unlink after verification, while
+users without MFA enrolled unlink immediately. In clustered production links persist in the shared database table
 `PSX_SSO_ACCOUNT_LINK` (see [HA / clustered SSO state](#ha--clustered-sso-state-saml-replay-records-pending-logins-session-registries-revocations-and-single-logout));
 the legacy `rxconfig/SsoIdp/account-links.json` registry is imported once on first use after the
 schema upgrade and otherwise remains only as the single-node/test fallback. Self-service REST:
