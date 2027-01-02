@@ -19,6 +19,8 @@ import com.percussion.rest.auth.IAuthMfaAdaptor;
 import com.percussion.rest.auth.MfaActionResult;
 import com.percussion.rest.auth.MfaStepUpRequest;
 import com.percussion.rest.auth.MfaStepUpResponse;
+import com.percussion.rest.auth.MySsoSessionListResponse;
+import com.percussion.rest.auth.MySsoSessionSummary;
 import com.percussion.rest.auth.PasskeyListResponse;
 import com.percussion.rest.auth.PasskeyOptionsRequest;
 import com.percussion.rest.auth.PasskeyOptionsResponse;
@@ -158,5 +160,19 @@ public class TestAuthMfaAdaptor implements IAuthMfaAdaptor {
   @Override
   public MfaActionResult revokeAllTrustedDevices() {
     return new MfaActionResult(true, "All trusted devices revoked");
+  }
+
+  @Override
+  public MySsoSessionListResponse listMySsoSessions() {
+    return new MySsoSessionListResponse(
+        List.of(
+            new MySsoSessionSummary(
+                "OIDC", "corp-stub", "0123456789ab", 1_795_000_000_000L, 1_795_003_600_000L)),
+        false);
+  }
+
+  @Override
+  public MfaActionResult revokeAllMySsoSessions() {
+    return new MfaActionResult(true, "Signed out everywhere");
   }
 }

@@ -176,6 +176,23 @@ export interface TrustedDeviceListResponse {
   rememberDeviceDays: number;
 }
 
+/**
+ * One active SSO session for the signed-in user (#9909). Metadata only — never
+ * raw IdP subjects, session indexes, tokens, or full registration hashes.
+ */
+export interface MySsoSessionSummary {
+  protocol: string;
+  providerId: string;
+  registrationIdHashPrefix: string;
+  createdAtEpochMs: number | null;
+  expiresAtEpochMs: number | null;
+}
+
+export interface MySsoSessionListResponse {
+  sessions: MySsoSessionSummary[];
+  passkeyAvailable: boolean;
+}
+
 export interface AdminRecoveryRequest {
   targetUserName: string;
   verificationNote: string;

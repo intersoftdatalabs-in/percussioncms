@@ -39,6 +39,10 @@ import {
 import { PROFILE_MSG } from "./messages";
 import styles from "./SecuritySection.module.css";
 import {
+  ActiveSsoSessionsSection,
+  type ActiveSsoSessionsSectionProps,
+} from "./ActiveSsoSessionsSection";
+import {
   SsoLinkedAccountsSection,
   type SsoLinkedAccountsSectionProps,
 } from "./SsoLinkedAccountsSection";
@@ -56,6 +60,8 @@ export interface SecuritySectionProps {
   mfaPanelProps?: MfaSecurityPanelProps;
   /** Optional SSO-linking overrides (#8981), passed to {@link SsoLinkedAccountsSection}. */
   ssoLinksProps?: SsoLinkedAccountsSectionProps;
+  /** Optional active-SSO-sessions overrides (#9909), passed to {@link ActiveSsoSessionsSection}. */
+  ssoSessionsProps?: ActiveSsoSessionsSectionProps;
 }
 
 type LoadState =
@@ -75,6 +81,7 @@ export function SecuritySection({
   changePassword = changeMyPassword,
   mfaPanelProps,
   ssoLinksProps,
+  ssoSessionsProps,
 }: SecuritySectionProps = {}): React.ReactElement {
   const reactId = useId();
   const formId = `perc-profile-security-form-${reactId}`;
@@ -396,6 +403,8 @@ export function SecuritySection({
       <MfaSecurityPanel {...mfaPanelProps} />
 
       <SsoLinkedAccountsSection {...ssoLinksProps} />
+
+      <ActiveSsoSessionsSection {...ssoSessionsProps} />
     </div>
   );
 }

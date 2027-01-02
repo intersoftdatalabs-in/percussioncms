@@ -15,10 +15,13 @@
  */
 package com.percussion.apibridge;
 
+import com.intsof.percussioncms.auditlog.codes.SsoAuditErrorCodes;
 import com.percussion.rest.auth.IAuthMfaAdaptor;
 import com.percussion.rest.auth.MfaActionResult;
 import com.percussion.rest.auth.MfaStepUpRequest;
 import com.percussion.rest.auth.MfaStepUpResponse;
+import com.percussion.rest.auth.MySsoSessionListResponse;
+import com.percussion.rest.auth.MySsoSessionSummary;
 import com.percussion.rest.auth.PasskeyListResponse;
 import com.percussion.rest.auth.PasskeyOptionsRequest;
 import com.percussion.rest.auth.PasskeyOptionsResponse;
@@ -37,6 +40,9 @@ import com.percussion.rest.auth.TrustedDeviceListResponse;
 import com.percussion.rest.auth.TrustedDeviceSummary;
 import com.percussion.server.PSRequest;
 import com.percussion.server.PSServer;
+import com.percussion.services.audit.PSSystemAuditLogger;
+import com.percussion.services.auth.IPSAuthSecurityDao;
+import com.percussion.services.auth.PSAuthServiceLocator;
 import com.percussion.services.auth.mfa.IPSMfaService;
 import com.percussion.services.auth.mfa.PSPasskeyOptions;
 import com.percussion.services.auth.mfa.PSPasskeyRegisterOutcome;
@@ -45,6 +51,7 @@ import com.percussion.services.auth.mfa.PSProfileMfaStatus;
 import com.percussion.services.auth.mfa.PSTotpConfirmOutcome;
 import com.percussion.services.auth.mfa.PSTotpEnrollmentStart;
 import com.percussion.services.auth.mfa.PSTrustedDeviceSummary;
+import com.percussion.services.auth.sso.IPSSsoStateStore;
 import com.percussion.servlets.PSSecurityFilter;
 import com.percussion.share.service.exception.PSDataServiceException;
 import com.percussion.system.utils.PSSiteManageBean;
@@ -52,10 +59,14 @@ import com.percussion.user.data.PSCurrentUser;
 import com.percussion.user.service.IPSUserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 
@@ -69,11 +80,46 @@ import org.springframework.context.annotation.Lazy;
 @Lazy
 public class AuthMfaAdaptor implements IAuthMfaAdaptor {
 
+  private static final Logger log = LogManager.getLogger(AuthMfaAdaptor.class);
+
   private final IPSUserService userService;
   private final IPSMfaService mfaService;
   private final Supplier<HttpSession> sessionSupplier;
   private final Supplier<String> clientIpSupplier;
   private final Supplier<String> originSupplier;
+
+  /**
+   * Shared SSO state store for self-service active sessions and sign-out everywhere (#9909).
+   * Injected optionally; when no setter injection happened (isolated unit tests, contexts
+   * without the system bean), {@link #resolveSsoStateStore()} lazily falls back to the {@code
+   * sys_ssoStateStore} service-locator bean — the same lazy resolution the Admin inspector
+   * (#9657) uses. Listing degrades to an empty list when no store is resolvable; revocation
+   * fails with a clear "unavailable" conflict.
+   */
+  private IPSSsoStateStore ssoStateStore;
+
+  @Autowired(required = false)
+  public void setSsoStateStore(IPSSsoStateStore ssoStateStore) {
+    this.ssoStateStore = ssoStateStore;
+  }
+
+  /** Package-visible seam for isolated unit tests. */
+  void setSsoStateStoreForTest(IPSSsoStateStore ssoStateStore) {
+    this.ssoStateStore = ssoStateStore;
+  }
+
+  /** Authentication security DAO for sign-out everywhere (#9909); lazily resolved like above. */
+  private IPSAuthSecurityDao authSecurityDao;
+
+  @Autowired(required = false)
+  public void setAuthSecurityDao(IPSAuthSecurityDao authSecurityDao) {
+    this.authSecurityDao = authSecurityDao;
+  }
+
+  /** Package-visible seam for isolated unit tests. */
+  void setAuthSecurityDaoForTest(IPSAuthSecurityDao authSecurityDao) {
+    this.authSecurityDao = authSecurityDao;
+  }
 
   @Autowired
   public AuthMfaAdaptor(IPSUserService userService, IPSMfaService mfaService) {
@@ -313,6 +359,123 @@ public class AuthMfaAdaptor implements IAuthMfaAdaptor {
     PSCurrentUser current = loadCurrentUser();
     mfaService.revokeAllProfileTrustedDevices(current.getName(), sessionSupplier.get());
     return new MfaActionResult(true, "All trusted devices revoked.");
+  }
+
+  @Override
+  public MySsoSessionListResponse listMySsoSessions() {
+    PSCurrentUser current = loadCurrentUser();
+    String userName = current.getName();
+    IPSSsoStateStore store = resolveSsoStateStore();
+    List<MySsoSessionSummary> sessions = new ArrayList<>();
+    if (store != null) {
+      for (IPSSsoStateStore.SessionRegistrationSummary row :
+          store.findSessionRegistrationsByUser(userName, System.currentTimeMillis())) {
+        sessions.add(
+            new MySsoSessionSummary(
+                row.protocol() == null ? null : row.protocol().name(),
+                row.providerId(),
+                row.registrationIdHashPrefix(),
+                row.createdAtEpochMs(),
+                row.expiresAtEpochMs()));
+      }
+      sessions.sort(
+          Comparator.comparing(
+              MySsoSessionSummary::getCreatedAtEpochMs,
+              Comparator.nullsFirst(Long::compareTo)));
+    }
+    return new MySsoSessionListResponse(sessions, hasEnrolledPasskey(userName));
+  }
+
+  @Override
+  public MfaActionResult revokeAllMySsoSessions() {
+    PSCurrentUser current = loadCurrentUser();
+    String userName = current.getName();
+    // Enrolled users must verify recently; unenrolled users are not blocked (matches the
+    // self-service step-up contract: HTTP 428 when the step-up window has lapsed).
+    mfaService.requireStepUpIfEnrolled(userName, sessionSupplier.get());
+    IPSSsoStateStore store = resolveSsoStateStore();
+    if (store == null) {
+      throw new IllegalStateException("SSO session store is unavailable");
+    }
+    IPSAuthSecurityDao securityDao = resolveAuthSecurityDao();
+    if (securityDao == null) {
+      throw new IllegalStateException("Authentication security store is unavailable");
+    }
+    // Same shared enforcement sequence as the Admin force sign-out (#9657/#9751) so the
+    // lock-order separation and pending-login-tx failure propagation stay identical.
+    SsoSessionRevocationSequence.Outcome outcome =
+        SsoSessionRevocationSequence.revokeAll(userName, store, securityDao, "sign-out");
+    auditSelfServiceSsoSessionsRevoked(userName, outcome);
+    if (outcome.registrationsRemoved() == 0) {
+      return new MfaActionResult(true, "Signed out everywhere.");
+    }
+    String what =
+        outcome.registrationsRemoved() == 1
+            ? "1 active SSO session"
+            : outcome.registrationsRemoved() + " active SSO sessions";
+    return new MfaActionResult(true, "Signed out " + what + " everywhere.");
+  }
+
+  private boolean hasEnrolledPasskey(String userName) {
+    try {
+      var passkeys = mfaService.listProfilePasskeys(userName);
+      return passkeys != null && !passkeys.isEmpty();
+    } catch (RuntimeException ex) {
+      log.debug("Passkey availability check skipped: {}", ex.getMessage());
+      return false;
+    }
+  }
+
+  private static void auditSelfServiceSsoSessionsRevoked(
+      String userName, SsoSessionRevocationSequence.Outcome outcome) {
+    try {
+      // Counts only: never provider/subject/session-key material (#9909, mirroring #9657).
+      PSSystemAuditLogger.ssoEvent(
+          SsoAuditErrorCodes.SESSIONS_REVOKED,
+          userName,
+          userName,
+          "selfService=true registrationsRemoved="
+              + outcome.registrationsRemoved()
+              + " localSessionsTerminated="
+              + outcome.localSessionsTerminated()
+              + " pendingLoginTxCancelled="
+              + outcome.pendingLoginTxCancelled());
+    } catch (RuntimeException ex) {
+      log.debug(
+          "Audit emission skipped for self-service SSO sessions revoked: {}", ex.getMessage());
+    }
+  }
+
+  private IPSSsoStateStore resolveSsoStateStore() {
+    if (ssoStateStore != null) {
+      return ssoStateStore;
+    }
+    try {
+      IPSSsoStateStore bean = PSAuthServiceLocator.getSsoStateStore();
+      if (bean != null) {
+        ssoStateStore = bean;
+      }
+      return bean;
+    } catch (RuntimeException ex) {
+      log.debug("SSO state store bean unavailable: {}", ex.getMessage());
+      return null;
+    }
+  }
+
+  private IPSAuthSecurityDao resolveAuthSecurityDao() {
+    if (authSecurityDao != null) {
+      return authSecurityDao;
+    }
+    try {
+      IPSAuthSecurityDao bean = PSAuthServiceLocator.getAuthSecurityDao();
+      if (bean != null) {
+        authSecurityDao = bean;
+      }
+      return bean;
+    } catch (RuntimeException ex) {
+      log.debug("Auth security DAO bean unavailable: {}", ex.getMessage());
+      return null;
+    }
   }
 
   private static TrustedDeviceSummary toTrustedDeviceSummaryDto(PSTrustedDeviceSummary src) {

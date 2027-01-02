@@ -19,6 +19,8 @@ import { PATHS } from "../paths";
 import type {
   MfaActionResult,
   MfaStepUpResponse,
+  MySsoSessionListResponse,
+  MySsoSessionSummary,
   PasskeyListResponse,
   PasskeyOptionsResponse,
   PasskeyRegisterFinishResponse,
@@ -433,4 +435,54 @@ export async function verifyMyPasskeyStepUp(
     },
   });
   return unwrapMfaStepUpResponse(payload);
+}
+
+function asNullableNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function normalizeSsoSessionSummary(raw: unknown): MySsoSessionSummary | null {
+  const rec = asRecord(raw);
+  if (!rec) {
+    return null;
+  }
+  return {
+    protocol: asString(rec.protocol),
+    providerId: asString(rec.providerId),
+    registrationIdHashPrefix: asString(rec.registrationIdHashPrefix),
+    createdAtEpochMs: asNullableNumber(rec.createdAtEpochMs),
+    expiresAtEpochMs: asNullableNumber(rec.expiresAtEpochMs),
+  };
+}
+
+export function unwrapMySsoSessionListResponse(
+  payload: unknown,
+): MySsoSessionListResponse {
+  const body = unwrapRoot(
+    payload,
+    "MySsoSessionListResponse",
+    "mySsoSessionListResponse",
+  );
+  const rawList = body.sessions;
+  const items = Array.isArray(rawList) ? rawList : rawList ? [rawList] : [];
+  return {
+    sessions: items
+      .map(normalizeSsoSessionSummary)
+      .filter(
+        (item): item is MySsoSessionSummary =>
+          item !== null &&
+          (item.providerId.length > 0 || item.protocol.length > 0),
+      ),
+    passkeyAvailable: Boolean(body.passkeyAvailable),
+  };
+}
+
+export async function listMySsoSessions(): Promise<MySsoSessionListResponse> {
+  const payload = await get<unknown>(PATHS.AUTH_MFA_SESSIONS);
+  return unwrapMySsoSessionListResponse(payload);
+}
+
+export async function revokeAllMySsoSessions(): Promise<MfaActionResult> {
+  const payload = await post<unknown>(PATHS.AUTH_MFA_SESSIONS_REVOKE_ALL);
+  return unwrapMfaActionResult(payload);
 }

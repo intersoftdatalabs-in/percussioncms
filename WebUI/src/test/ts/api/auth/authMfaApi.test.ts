@@ -23,8 +23,10 @@ import {
   getMyMfaStatus,
   isStepUpRequiredError,
   listMyPasskeys,
+  listMySsoSessions,
   listMyTrustedDevices,
   regenerateMyRecoveryCodes,
+  revokeAllMySsoSessions,
   revokeAllMyTrustedDevices,
   revokeMyTrustedDevice,
   renameMyPasskey,
@@ -353,5 +355,40 @@ describe("authMfaApi", () => {
     const revokedAll = await revokeAllMyTrustedDevices();
     expect(vi.mocked(del).mock.calls[1][0]).toContain("/auth/mfa/trusted-devices");
     expect(revokedAll.message).toContain("All trusted devices revoked.");
+  });
+
+  it("unwraps my SSO session list and calls revoke-all (#9909)", async () => {
+    vi.mocked(get).mockResolvedValueOnce({
+      MySsoSessionListResponse: {
+        sessions: [
+          {
+            protocol: "OIDC",
+            providerId: "corp",
+            registrationIdHashPrefix: "abcdef012345",
+            createdAtEpochMs: 1795000000000,
+            expiresAtEpochMs: 1795003600000,
+          },
+          { protocol: "", providerId: "", registrationIdHashPrefix: "drop-me" },
+        ],
+        passkeyAvailable: true,
+      },
+    });
+
+    const listed = await listMySsoSessions();
+    expect(vi.mocked(get).mock.calls[0][0]).toContain("/auth/mfa/sessions");
+    expect(listed.passkeyAvailable).toBe(true);
+    expect(listed.sessions).toHaveLength(1);
+    expect(listed.sessions[0].providerId).toBe("corp");
+    expect(listed.sessions[0].createdAtEpochMs).toBe(1795000000000);
+    expect(listed.sessions[0].expiresAtEpochMs).toBe(1795003600000);
+
+    vi.mocked(post).mockResolvedValueOnce({
+      MfaActionResult: { success: true, message: "Signed out everywhere." },
+    });
+    const revoked = await revokeAllMySsoSessions();
+    expect(vi.mocked(post).mock.calls[0][0]).toContain(
+      "/auth/mfa/sessions/revoke-all",
+    );
+    expect(revoked.success).toBe(true);
   });
 });

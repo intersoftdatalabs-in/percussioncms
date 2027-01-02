@@ -52,6 +52,8 @@ import org.springframework.beans.factory.annotation.Autowired;
  *   POST   /Rhythmyx/services/auth/mfa/totp/confirm
  *   DELETE /Rhythmyx/services/auth/mfa/totp
  *   POST   /Rhythmyx/services/auth/mfa/recovery-codes/regenerate
+ *   GET    /Rhythmyx/services/auth/mfa/sessions
+ *   POST   /Rhythmyx/services/auth/mfa/sessions/revoke-all
  * </pre>
  */
 @PSSiteManageBean(value = "restAuthMfaResource")
@@ -311,6 +313,53 @@ public class AuthMfaResource {
       })
   public MfaActionResult revokeAllTrustedDevices() {
     return executeMapped(() -> requireAdaptor().revokeAllTrustedDevices());
+  }
+
+  @GET
+  @Path("/sessions")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "List the signed-in user's active SSO sessions (metadata only, #9909)",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK",
+            content = @Content(schema = @Schema(implementation = MySsoSessionListResponse.class))),
+        @ApiResponse(responseCode = "401", description = "Not authenticated"),
+        @ApiResponse(responseCode = "503", description = "Adaptor unavailable")
+      })
+  public MySsoSessionListResponse listMySsoSessions() {
+    return executeMapped(() -> requireAdaptor().listMySsoSessions());
+  }
+
+  @POST
+  @Path("/sessions/revoke-all")
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(
+      summary = "Sign out everywhere for the signed-in user (#9909)",
+      description =
+          "Self-service global sign-out: clears the signed-in user's SSO session registrations"
+              + " on every node, cancels pending MFA/passkey login transactions, terminates this"
+              + " node's local SSO sessions, and bumps SESSION_VERSION so remaining sessions end"
+              + " at their next request. Requires recent step-up MFA when enrolled (HTTP 428)."
+              + " Answers HTTP 409 (retryable) when the session store is unavailable or pending"
+              + " login transaction cancellation fails (#9751).",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "Signed out everywhere",
+            content = @Content(schema = @Schema(implementation = MfaActionResult.class))),
+        @ApiResponse(responseCode = "401", description = "Not authenticated"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "SSO session store unavailable, or pending login transaction cancellation"
+                    + " failed (retryable)"),
+        @ApiResponse(responseCode = "428", description = "Step-up MFA required"),
+        @ApiResponse(responseCode = "503", description = "Adaptor unavailable")
+      })
+  public MfaActionResult revokeAllMySsoSessions() {
+    return executeMapped(() -> requireAdaptor().revokeAllMySsoSessions());
   }
 
   private <T> T executeMapped(Supplier<T> call) {
