@@ -1867,6 +1867,123 @@ describe("richTextCommands", () => {
       clearSelection();
     });
 
+    it("refuses paragraph wrapping in a phrasing-only span-in-paragraph host", () => {
+      // Assembled field mapped onto a <span> inside a <p>: wrapping its
+      // text in a fresh <p> would nest invalid paragraph markup that a
+      // reparse splits out of the span (#9914 review).
+      const host = document.createElement("span");
+      host.textContent = "editable";
+      const paragraph = document.createElement("p");
+      paragraph.appendChild(document.createTextNode("before "));
+      paragraph.appendChild(host);
+      paragraph.appendChild(document.createTextNode(" after"));
+      document.body.appendChild(paragraph);
+      placeCaret(host, 2);
+      const before = host.innerHTML;
+      expect(setRichTextAlign(host, "center")).toBe(false);
+      expect(indentRichBlock(host)).toBe(false);
+      expect(host.querySelector("p")).toBeNull();
+      expect(host.innerHTML).toBe(before);
+      // No descendant paragraph was nested inside the outer <p> host.
+      expect(paragraph.querySelectorAll("p")).toHaveLength(0);
+      clearSelection();
+      paragraph.remove();
+    });
+
+    it("applies align/indent to the host paragraph instead of nesting a <p> in it", () => {
+      // A phrasing run whose parent is a paragraph (built via DOM APIs, as
+      // a parser would split this shape): the run cannot take a <p>
+      // wrapper, so the host block itself carries the formatting.
+      const el = region("");
+      const paragraph = document.createElement("p");
+      paragraph.appendChild(document.createTextNode("host"));
+      const inner = document.createElement("div");
+      inner.textContent = "inner";
+      paragraph.appendChild(inner);
+      el.appendChild(paragraph);
+      placeCaret(paragraph, 2);
+      expect(setRichTextAlign(el, "center")).toBe(true);
+      expect(paragraph.getAttribute("style")).toContain("text-align: center");
+      expect(el.querySelectorAll("p")).toHaveLength(1);
+      expect(el.querySelectorAll("p p")).toHaveLength(0);
+      placeCaret(paragraph, 2);
+      expect(indentRichBlock(el)).toBe(true);
+      expect(paragraph.getAttribute("style")).toContain(
+        "padding-inline-start: 40px",
+      );
+      expect(el.querySelectorAll("p")).toHaveLength(1);
+      clearSelection();
+    });
+
+    it("preserves block attributes when toggling a code block back to a paragraph", () => {
+      const el = region(
+        `<p class="lead" id="intro" style="text-align: center; padding-inline-start: 40px">x = 1</p>`,
+      );
+      placeCaret(el.querySelector("p") as HTMLElement, 1);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      expect(el.querySelector("pre")?.getAttribute("class")).toBe("lead");
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      const paragraph = el.querySelector("p");
+      expect(paragraph?.getAttribute("class")).toBe("lead");
+      expect(paragraph?.getAttribute("id")).toBe("intro");
+      expect(paragraph?.getAttribute("style")).toContain("text-align: center");
+      expect(paragraph?.getAttribute("style")).toContain(
+        "padding-inline-start: 40px",
+      );
+      expect(paragraph?.textContent).toBe("x = 1");
+      clearSelection();
+    });
+
+    it("keeps an end-of-block caret on its paragraph across code toggle round-trips", () => {
+      const el = region("<p>one</p><p>two</p>");
+      const second = el.querySelectorAll("p")[1] as HTMLElement;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.selectNodeContents(second);
+      range.collapse(false);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      expect(el.querySelectorAll("pre")).toHaveLength(1);
+      // Unwrap: the caret anchored on the removed <code> shell must land
+      // back inside the restored paragraph, not on the region boundary.
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      const restored = doc.getSelection()?.getRangeAt(0);
+      const restoredParagraph = el.querySelectorAll("p")[1];
+      expect(restored?.collapsed).toBe(true);
+      expect(restored?.startContainer).not.toBe(el);
+      expect(
+        restoredParagraph?.contains(restored?.startContainer ?? null),
+      ).toBe(true);
+      // Third toggle converts only the caret paragraph, not the region.
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      expect(el.querySelectorAll("pre")).toHaveLength(1);
+      expect(el.querySelector("p")?.textContent).toBe("one");
+      expect(el.querySelector("pre > code")?.textContent).toBe("two");
+      clearSelection();
+    });
+
+    it("remaps a caret anchored on the <pre> itself when unwrapping", () => {
+      const el = region("<pre><code>x = 1</code></pre>");
+      const pre = el.querySelector("pre") as HTMLElement;
+      const doc = el.ownerDocument;
+      const range = doc.createRange();
+      range.setStart(pre, 1);
+      range.collapse(true);
+      const selection = doc.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      expect(toggleRichCodeBlock(el)).toBe(true);
+      const paragraph = el.querySelector("p");
+      const restored = doc.getSelection()?.getRangeAt(0);
+      expect(el.querySelector("pre")).toBeNull();
+      expect(restored?.collapsed).toBe(true);
+      expect(restored?.startContainer).toBe(paragraph);
+      expect(restored?.startOffset).toBe(paragraph?.childNodes.length);
+      clearSelection();
+    });
+
     it("indents only the deepest list item at a nested caret", () => {
       const el = region(
         "<ul><li>zero</li><li>one<ul><li>two</li><li>three</li></ul></li><li>four</li></ul>",

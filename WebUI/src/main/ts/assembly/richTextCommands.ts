@@ -1676,6 +1676,77 @@ export function removeRichLink(target: HTMLElement): boolean {
  */
 const LEAF_HOST_BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6"]);
 
+/**
+ * True when a fresh {@code <p>} wrapper may be inserted directly inside
+ * {@code parent} (#9914 review): phrasing-only hosts (the guard table/rule
+ * inserts already use) and list/table structure elements cannot contain a
+ * paragraph, so wrapping a run there would nest invalid markup that a
+ * reparse splits apart (e.g. a field mapped onto a span inside a
+ * paragraph).
+ */
+function parentCanHostBlockWrapper(parent: Node | null): boolean {
+  if (parent == null || parent.nodeType !== 1) {
+    return false;
+  }
+  const el = parent as Element;
+  if (targetCannotHostBlockInsert(el as HTMLElement)) {
+    return false;
+  }
+  return ![
+    "UL",
+    "OL",
+    "TABLE",
+    "THEAD",
+    "TBODY",
+    "TFOOT",
+    "TR",
+    "COLGROUP",
+    "DL",
+    "SELECT",
+  ].includes(el.tagName);
+}
+
+/**
+ * Nearest in-region block carrying a run's formatting when the run's own
+ * parent cannot take a block wrapper: the run's parent block itself, or
+ * the enclosing format block/list item. Null when only the region host
+ * (whose own style never persists) or no block encloses the run.
+ */
+function hostBlockForRun(target: HTMLElement, run: Node[]): Element | null {
+  let el = run[0].parentElement;
+  while (el != null && el !== target) {
+    if (FORMAT_BLOCK_TAGS.has(el.tagName) || el.tagName === "LI") {
+      return el;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+/**
+ * Split phrasing runs into wrapper-permitted runs and the deduped host
+ * blocks of the rest, so align/indent can format the host block instead of
+ * nesting a {@code <p>} inside a phrasing-only parent (#9914 review).
+ */
+function partitionRunsForBlockWrap(
+  target: HTMLElement,
+  runs: Node[][],
+): { wrappable: Node[][]; hostBlocks: Element[] } {
+  const wrappable: Node[][] = [];
+  const hostBlocks: Element[] = [];
+  for (const run of runs) {
+    if (parentCanHostBlockWrapper(run[0].parentNode)) {
+      wrappable.push(run);
+    } else {
+      const host = hostBlockForRun(target, run);
+      if (host != null && !hostBlocks.includes(host)) {
+        hostBlocks.push(host);
+      }
+    }
+  }
+  return { wrappable, hostBlocks };
+}
+
 /** One indent step for non-list blocks and un-nestable items (#9914). */
 const RICH_INDENT_STEP_PX = 40;
 
@@ -1827,9 +1898,13 @@ export function setRichTextAlign(
         !blocks.some((block) => item.contains(block)),
     ),
   );
-  const styled = [...blocks, ...items];
+  // Runs whose parent cannot host a <p> (phrasing-only host/paragraph)
+  // align their host block instead of nesting a paragraph (#9914 review).
+  const { wrappable: wrappableRuns, hostBlocks } =
+    partitionRunsForBlockWrap(target, runs);
+  const styled = [...new Set([...blocks, ...items, ...hostBlocks])];
   let changed = false;
-  if (runs.length === 0 && styled.length > 0) {
+  if (wrappableRuns.length === 0 && styled.length > 0) {
     const everyAligned = styled.every((el) => textAlignOf(el) === align);
     for (const el of styled) {
       setStyleProp(el, "text-align", everyAligned ? null : align);
@@ -1841,7 +1916,7 @@ export function setRichTextAlign(
       changed = true;
     }
     changed =
-      wrapPhrasingRuns(target, doc, "p", runs, (wrapper) =>
+      wrapPhrasingRuns(target, doc, "p", wrappableRuns, (wrapper) =>
         setStyleProp(wrapper, "text-align", align),
       ) || changed;
   }
@@ -2016,8 +2091,18 @@ export function indentRichBlock(target: HTMLElement): boolean {
     changed = adjustBlockPadding(block, 1) || changed;
   }
   const runs = intersectingPhrasingRuns(range, collectPhrasingRuns(target));
+  // Runs whose parent cannot host a <p> pad their host block instead of
+  // nesting a paragraph (#9914 review); a host already handled above as a
+  // touched block/item must not take a second step for one command.
+  const { wrappable: wrappableRuns, hostBlocks } =
+    partitionRunsForBlockWrap(target, runs);
+  for (const host of hostBlocks) {
+    if (!blocks.includes(host) && !items.includes(host)) {
+      changed = adjustBlockPadding(host, 1) || changed;
+    }
+  }
   changed =
-    wrapPhrasingRuns(target, doc, "p", runs, (wrapper) =>
+    wrapPhrasingRuns(target, doc, "p", wrappableRuns, (wrapper) =>
       setStyleProp(wrapper, "padding-inline-start", `${RICH_INDENT_STEP_PX}px`),
     ) || changed;
   if (!changed) {
@@ -2168,16 +2253,53 @@ function wrapRunsAsCodeBlocks(
  * restoring a paragraph boundary around phrasing content (Codex P2):
  * toggling two converted paragraphs back must not glue them into one word
  * run ({@code onetwo}). Block-level children move bare instead — a
- * paragraph cannot wrap them.
+ * paragraph cannot wrap them. Block attributes retained on the
+ * {@code <pre>} (copied there on convert) transfer to the replacement
+ * paragraph, mirroring {@link convertBlockToCodeBlock} (#9914 review), and
+ * element-anchored selection points on the removed {@code <pre>}/{@code
+ * <code>} wrappers remap onto the replacement so the caret survives —
+ * otherwise it falls to the region boundary and the next toggle acts on
+ * the whole region.
  */
-function unwrapCodeBlock(pre: Element): boolean {
+function unwrapCodeBlock(pre: Element, points: SelectionPoints | null): boolean {
   const parent = pre.parentNode;
   if (parent == null) {
     return false;
   }
   const doc = pre.ownerDocument;
   const anchor = pre.nextSibling;
+  const preIndexInParent = [...parent.childNodes].indexOf(pre);
+  const preChildren = [...pre.childNodes];
+  // Flattened replacement children (CODE shells stripped, mirroring the
+  // collect walk below), snapshotted before mutation so element-anchored
+  // offsets on the wrappers can map onto their flattened positions.
+  const flatNodes: Node[] = [];
+  const flatStartByNode = new Map<Node, number>();
+  const flatEndByNode = new Map<Node, number>();
+  const directChildrenByCode = new Map<Element, Node[]>();
+  const flatten = (node: Node): void => {
+    if (node.nodeType === 1 && (node as Element).tagName === "CODE") {
+      const code = node as Element;
+      flatStartByNode.set(code, flatNodes.length);
+      const kids = [...code.childNodes];
+      directChildrenByCode.set(code, kids);
+      for (const kid of kids) {
+        flatten(kid);
+      }
+      flatEndByNode.set(code, flatNodes.length);
+      return;
+    }
+    flatStartByNode.set(node, flatNodes.length);
+    flatNodes.push(node);
+    flatEndByNode.set(node, flatNodes.length);
+  };
+  for (const child of preChildren) {
+    flatten(child);
+  }
   const paragraph = doc.createElement("p");
+  for (const attr of [...pre.attributes]) {
+    paragraph.setAttribute(attr.name, attr.value);
+  }
   let hasBlockChild = false;
   const collect = (node: Node): void => {
     if (node.nodeType === 1 && (node as Element).tagName === "CODE") {
@@ -2205,6 +2327,65 @@ function unwrapCodeBlock(pre: Element): boolean {
     parent.insertBefore(paragraph, anchor);
   }
   pre.remove();
+  if (points != null) {
+    // Remap wrapper-anchored endpoints onto the replacement: the paragraph
+    // (phrasing case) or the parent slot the bare children now occupy.
+    // Boundaries inside the <pre>/<code> map to the same flattened child
+    // boundary, so a collapsed caret stays collapsed at the same spot.
+    const hostNode: Node = hasBlockChild ? parent : paragraph;
+    const baseOffset = hasBlockChild
+      ? flatNodes.length > 0
+        ? Math.max(
+            0,
+            [...parent.childNodes].findIndex((child) => child === flatNodes[0]),
+          )
+        : Math.min(preIndexInParent, parent.childNodes.length)
+      : 0;
+    const preBoundary = (offset: number): number => {
+      if (offset <= 0) {
+        return 0;
+      }
+      if (offset >= preChildren.length) {
+        return flatNodes.length;
+      }
+      return flatStartByNode.get(preChildren[offset]) ?? flatNodes.length;
+    };
+    const codeBoundary = (code: Element, offset: number): number => {
+      const kids = directChildrenByCode.get(code) ?? [];
+      if (offset <= 0) {
+        return flatStartByNode.get(code) ?? 0;
+      }
+      if (offset >= kids.length) {
+        return flatEndByNode.get(code) ?? flatNodes.length;
+      }
+      return flatStartByNode.get(kids[offset]) ?? flatNodes.length;
+    };
+    const remap = (
+      node: Node,
+      offset: number,
+    ): { node: Node; offset: number } | null => {
+      if (node === pre) {
+        return { node: hostNode, offset: baseOffset + preBoundary(offset) };
+      }
+      if (node.nodeType === 1 && directChildrenByCode.has(node as Element)) {
+        return {
+          node: hostNode,
+          offset: baseOffset + codeBoundary(node as Element, offset),
+        };
+      }
+      return null;
+    };
+    const start = remap(points.startNode, points.startOffset);
+    if (start != null) {
+      points.startNode = start.node;
+      points.startOffset = start.offset;
+    }
+    const end = remap(points.endNode, points.endOffset);
+    if (end != null) {
+      points.endNode = end.node;
+      points.endOffset = end.offset;
+    }
+  }
   return true;
 }
 
@@ -2230,7 +2411,7 @@ export function toggleRichCodeBlock(target: HTMLElement): boolean {
   let changed = false;
   if (pres.length > 0 && blocks.length === 0 && runs.length === 0) {
     for (const pre of [...pres].reverse()) {
-      changed = unwrapCodeBlock(pre) || changed;
+      changed = unwrapCodeBlock(pre, points) || changed;
     }
   } else {
     for (const block of blocks) {
