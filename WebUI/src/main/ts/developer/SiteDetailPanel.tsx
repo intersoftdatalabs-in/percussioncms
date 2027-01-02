@@ -45,6 +45,12 @@ import {
   refKey,
   toNamedObjectRefPayload,
 } from "./contentTypeWorkflows";
+import {
+  CANONICAL_DISTS,
+  isValidCanonicalDist,
+  normalizeCanonicalDist,
+} from "../publishing/siteCanonicalDist";
+import { parseCanonicalReplace } from "../publishing/siteCanonicalReplace";
 import { panelErrMsg } from "./errors";
 import { DEV_MSG } from "./messages";
 import { ObjectAclSection } from "./ObjectAclSection";
@@ -55,6 +61,22 @@ import { VirtualSiteSourcePanel } from "./VirtualSiteSourcePanel";
 /** Canonical flag as rendered by the catalog badge (`SitesPanel.tsx`) and this panel. */
 function siteCanonicalFlag(site: SiteDef): boolean {
   return (site.isCanonical ?? site.canonical) === true;
+}
+
+/**
+ * Stored canonical distribution normalized when it is a valid {@code pages}/
+ * {@code sections} token; otherwise the trimmed raw value ({@code ""} when the
+ * payload omitted it) so an untouched partial save omits the field and the
+ * server preserves whatever is stored (#9921).
+ */
+function siteCanonicalDistValue(site: SiteDef): string {
+  const raw = (site.canonicalDist ?? "").trim();
+  return isValidCanonicalDist(raw) ? normalizeCanonicalDist(raw) : raw;
+}
+
+/** Canonical-replace flag; omitted/string payload variants follow the Publishing panel parser (#9921). */
+function siteCanonicalReplaceFlag(site: SiteDef): boolean {
+  return parseCanonicalReplace(site.canonicalReplace) === true;
 }
 
 const inputStyle: React.CSSProperties = {
@@ -107,6 +129,11 @@ export function SiteDetailPanel({
   );
   // #9851 canonical tag rendering flag (wire `canonical` / `isCanonical`).
   const [isCanonical, setIsCanonical] = useState(() => siteCanonicalFlag(site));
+  // #9921 canonical distribution (pages/sections) + canonicalReplace flag.
+  const [canonicalDist, setCanonicalDist] = useState(() => siteCanonicalDistValue(site));
+  const [canonicalReplace, setCanonicalReplace] = useState(() =>
+    siteCanonicalReplaceFlag(site),
+  );
   const [additionalHeadContent, setAdditionalHeadContent] = useState(
     site.siteAdditionalHeadContent || "",
   );
@@ -131,6 +158,12 @@ export function SiteDetailPanel({
   );
   const [baselineIsCanonical, setBaselineIsCanonical] = useState(() =>
     siteCanonicalFlag(site),
+  );
+  const [baselineCanonicalDist, setBaselineCanonicalDist] = useState(() =>
+    siteCanonicalDistValue(site),
+  );
+  const [baselineCanonicalReplace, setBaselineCanonicalReplace] = useState(() =>
+    siteCanonicalReplaceFlag(site),
   );
   const [baselineAdditionalHeadContent, setBaselineAdditionalHeadContent] = useState(
     site.siteAdditionalHeadContent || "",
@@ -198,6 +231,8 @@ export function SiteDetailPanel({
     setOverrideSystemJQuery(site.overrideSystemJQuery === true);
     setOverrideSystemJQueryUI(site.overrideSystemJQueryUI === true);
     setIsCanonical(siteCanonicalFlag(site));
+    setCanonicalDist(siteCanonicalDistValue(site));
+    setCanonicalReplace(siteCanonicalReplaceFlag(site));
     setAdditionalHeadContent(site.siteAdditionalHeadContent || "");
     setAfterBodyOpenContent(site.siteAfterBodyOpenContent || "");
     setBeforeBodyCloseContent(site.siteBeforeBodyCloseContent || "");
@@ -207,6 +242,8 @@ export function SiteDetailPanel({
     setBaselineOverrideSystemJQuery(site.overrideSystemJQuery === true);
     setBaselineOverrideSystemJQueryUI(site.overrideSystemJQueryUI === true);
     setBaselineIsCanonical(siteCanonicalFlag(site));
+    setBaselineCanonicalDist(siteCanonicalDistValue(site));
+    setBaselineCanonicalReplace(siteCanonicalReplaceFlag(site));
     setBaselineAdditionalHeadContent(site.siteAdditionalHeadContent || "");
     setBaselineAfterBodyOpenContent(site.siteAfterBodyOpenContent || "");
     setBaselineBeforeBodyCloseContent(site.siteBeforeBodyCloseContent || "");
@@ -218,7 +255,7 @@ export function SiteDetailPanel({
       setNewTplName("");
       setTplError(null);
     }
-  }, [site.description, site.baseUrl, site.workflowName, site.siteProtocol, site.defaultDocument, site.defaultFileExtention, site.overrideSystemJQuery, site.overrideSystemJQueryUI, site.isCanonical, site.canonical, site.siteAdditionalHeadContent, site.siteAfterBodyOpenContent, site.siteBeforeBodyCloseContent, site.associatedTemplates, site.associatedTemplatesGap, siteKey]);
+  }, [site.description, site.baseUrl, site.workflowName, site.siteProtocol, site.defaultDocument, site.defaultFileExtention, site.overrideSystemJQuery, site.overrideSystemJQueryUI, site.isCanonical, site.canonical, site.canonicalDist, site.canonicalReplace, site.siteAdditionalHeadContent, site.siteAfterBodyOpenContent, site.siteBeforeBodyCloseContent, site.associatedTemplates, site.associatedTemplatesGap, siteKey]);
 
   // Catalog list rows omit associatedTemplates; load the site detail so the
   // Templates tab edits real server state instead of an empty baseline.
@@ -284,6 +321,7 @@ export function SiteDetailPanel({
         if (bodyText.includes("siteProtocol")) return DEV_MSG.SITE_PROTOCOL_INVALID;
         if (bodyText.includes("defaultDocument")) return DEV_MSG.SITE_DEFAULT_DOC_INVALID;
         if (bodyText.includes("defaultFileExtention")) return DEV_MSG.SITE_DEFAULT_EXT_INVALID;
+        if (bodyText.includes("canonicalDist")) return DEV_MSG.SITE_CANONICAL_DIST_INVALID;
         return DEV_MSG.SITE_UNKNOWN_WORKFLOW;
       }
     }
@@ -318,6 +356,10 @@ export function SiteDetailPanel({
   const jqueryDirty = overrideSystemJQuery !== baselineOverrideSystemJQuery;
   const jqueryUIDirty = overrideSystemJQueryUI !== baselineOverrideSystemJQueryUI;
   const canonicalDirty = isCanonical !== baselineIsCanonical;
+  // #9921: a blank/unknown stored distribution stays the baseline so an
+  // untouched save omits canonicalDist and preserves the stored value.
+  const canonicalDistDirty = canonicalDist !== baselineCanonicalDist;
+  const canonicalReplaceDirty = canonicalReplace !== baselineCanonicalReplace;
   const headContentDirty = additionalHeadContent.trim() !== baselineAdditionalHeadContent.trim();
   const afterBodyDirty = afterBodyOpenContent.trim() !== baselineAfterBodyOpenContent.trim();
   const beforeBodyDirty = beforeBodyCloseContent.trim() !== baselineBeforeBodyCloseContent.trim();
@@ -325,7 +367,9 @@ export function SiteDetailPanel({
   const defaultDocInvalid = defaultDocDirty && !isValidSiteDefaultDocument(defaultDocument);
   const defaultExtInvalid =
     defaultExtDirty && !isValidSiteDefaultFileExtention(defaultFileExtention);
-  const settingsInvalid = protocolInvalid || defaultDocInvalid || defaultExtInvalid;
+  const canonicalDistInvalid = canonicalDistDirty && !isValidCanonicalDist(canonicalDist);
+  const settingsInvalid =
+    protocolInvalid || defaultDocInvalid || defaultExtInvalid || canonicalDistInvalid;
   const dirty =
     description !== baselineDescription ||
     baseUrl !== baselineBaseUrl ||
@@ -337,6 +381,8 @@ export function SiteDetailPanel({
     jqueryDirty ||
     jqueryUIDirty ||
     canonicalDirty ||
+    canonicalDistDirty ||
+    canonicalReplaceDirty ||
     headContentDirty ||
     afterBodyDirty ||
     beforeBodyDirty;
@@ -375,6 +421,8 @@ export function SiteDetailPanel({
     setOverrideSystemJQuery(baselineOverrideSystemJQuery);
     setOverrideSystemJQueryUI(baselineOverrideSystemJQueryUI);
     setIsCanonical(baselineIsCanonical);
+    setCanonicalDist(baselineCanonicalDist);
+    setCanonicalReplace(baselineCanonicalReplace);
     setAdditionalHeadContent(baselineAdditionalHeadContent);
     setAfterBodyOpenContent(baselineAfterBodyOpenContent);
     setBeforeBodyCloseContent(baselineBeforeBodyCloseContent);
@@ -469,6 +517,13 @@ export function SiteDetailPanel({
         : typeof saved.canonical === "boolean"
           ? saved.canonical
           : isCanonical;
+    const nextCanonicalDist =
+      saved.canonicalDist !== undefined
+        ? siteCanonicalDistValue(saved)
+        : canonicalDist;
+    const parsedSavedReplace = parseCanonicalReplace(saved.canonicalReplace);
+    const nextCanonicalReplace =
+      parsedSavedReplace !== null ? parsedSavedReplace : canonicalReplace;
     const nextHeadContent = saved.siteAdditionalHeadContent ?? additionalHeadContent.trim();
     const nextAfterBodyContent =
       saved.siteAfterBodyOpenContent ?? afterBodyOpenContent.trim();
@@ -484,6 +539,8 @@ export function SiteDetailPanel({
     setOverrideSystemJQuery(nextOverrideJQuery);
     setOverrideSystemJQueryUI(nextOverrideJQueryUI);
     setIsCanonical(nextIsCanonical);
+    setCanonicalDist(nextCanonicalDist);
+    setCanonicalReplace(nextCanonicalReplace);
     setAdditionalHeadContent(nextHeadContent);
     setAfterBodyOpenContent(nextAfterBodyContent);
     setBeforeBodyCloseContent(nextBeforeBodyContent);
@@ -498,6 +555,8 @@ export function SiteDetailPanel({
     setBaselineOverrideSystemJQuery(nextOverrideJQuery);
     setBaselineOverrideSystemJQueryUI(nextOverrideJQueryUI);
     setBaselineIsCanonical(nextIsCanonical);
+    setBaselineCanonicalDist(nextCanonicalDist);
+    setBaselineCanonicalReplace(nextCanonicalReplace);
     setBaselineAdditionalHeadContent(nextHeadContent);
     setBaselineAfterBodyOpenContent(nextAfterBodyContent);
     setBaselineBeforeBodyCloseContent(nextBeforeBodyContent);
@@ -521,6 +580,10 @@ export function SiteDetailPanel({
       ...(jqueryDirty ? { overrideSystemJQuery } : {}),
       ...(jqueryUIDirty ? { overrideSystemJQueryUI } : {}),
       ...(canonicalDirty ? { canonical: isCanonical } : {}),
+      ...(canonicalDistDirty
+        ? { canonicalDist: normalizeCanonicalDist(canonicalDist) }
+        : {}),
+      ...(canonicalReplaceDirty ? { canonicalReplace } : {}),
       ...(headContentDirty
         ? { siteAdditionalHeadContent: additionalHeadContent.trim() }
         : {}),
@@ -539,7 +602,9 @@ export function SiteDetailPanel({
           ? DEV_MSG.SITE_PROTOCOL_INVALID
           : defaultDocInvalid
             ? DEV_MSG.SITE_DEFAULT_DOC_INVALID
-            : DEV_MSG.SITE_DEFAULT_EXT_INVALID,
+            : defaultExtInvalid
+              ? DEV_MSG.SITE_DEFAULT_EXT_INVALID
+              : DEV_MSG.SITE_CANONICAL_DIST_INVALID,
       );
       return;
     }
@@ -737,6 +802,10 @@ export function SiteDetailPanel({
                 </div>
               ) : null}
             </dd>
+            {/* #9921: pageBasedSite stays read-only on this surface — it defines
+                the site type/structure and the Publishing shell owns its toggle
+                (SitePageBasedPanel); flipping the type from Developer detail
+                would split that ownership. The value is still shown here. */}
             <dt>{DEV_MSG.SITE_COL_PAGE_BASED}</dt>
             <dd style={{ margin: 0 }}>
               {site.pageBasedSite ? DEV_MSG.SITE_YES : DEV_MSG.SITE_NO}
@@ -753,6 +822,54 @@ export function SiteDetailPanel({
                   onChange={(e) => setIsCanonical(e.target.checked)}
                 />
                 <span>{isCanonical ? DEV_MSG.SITE_YES : DEV_MSG.SITE_NO}</span>
+              </label>
+            </dd>
+            <dt>{DEV_MSG.SITE_COL_CANONICAL_DIST}</dt>
+            <dd style={{ margin: 0 }}>
+              <select
+                data-testid="developer-site-canonical-dist"
+                style={inputStyle}
+                value={canonicalDist}
+                disabled={fieldsLocked || saveBusy || deleteBusy}
+                aria-label={DEV_MSG.SITE_COL_CANONICAL_DIST}
+                aria-invalid={canonicalDistInvalid || undefined}
+                aria-describedby={
+                  canonicalDistInvalid ? "developer-site-canonical-dist-error" : undefined
+                }
+                onChange={(e) => setCanonicalDist(e.target.value)}
+              >
+                {!isValidCanonicalDist(canonicalDist) ? (
+                  <option value={canonicalDist}>{canonicalDist || "—"}</option>
+                ) : null}
+                {CANONICAL_DISTS.map((dist) => (
+                  <option key={dist} value={dist}>
+                    {dist}
+                  </option>
+                ))}
+              </select>
+              {canonicalDistInvalid ? (
+                <div
+                  id="developer-site-canonical-dist-error"
+                  role="alert"
+                  data-testid="developer-site-canonical-dist-error"
+                  style={{ color: catalogColors.error, marginTop: "4px" }}
+                >
+                  {DEV_MSG.SITE_CANONICAL_DIST_INVALID}
+                </div>
+              ) : null}
+            </dd>
+            <dt>{DEV_MSG.SITE_FLAG_CANONICAL_REPLACE}</dt>
+            <dd style={{ margin: 0 }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                <input
+                  type="checkbox"
+                  data-testid="developer-site-canonical-replace"
+                  checked={canonicalReplace}
+                  disabled={fieldsLocked || saveBusy || deleteBusy}
+                  aria-label={DEV_MSG.SITE_FLAG_CANONICAL_REPLACE}
+                  onChange={(e) => setCanonicalReplace(e.target.checked)}
+                />
+                <span>{canonicalReplace ? DEV_MSG.SITE_YES : DEV_MSG.SITE_NO}</span>
               </label>
             </dd>
             <dt>{DEV_MSG.SITE_COL_WORKFLOW}</dt>
