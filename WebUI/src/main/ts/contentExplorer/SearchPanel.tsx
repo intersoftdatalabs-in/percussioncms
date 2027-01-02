@@ -803,13 +803,8 @@ export function queryFromSearchFields(
   return "";
 }
 
-/** Lower-cased stored-search operators the date-range form round-trips (#9917). */
-const DATE_RANGE_OPERATORS: ReadonlySet<string> = new Set([
-  SEARCH_SAVE_EQUAL_OPERATOR.toLowerCase(),
-  SEARCH_SAVE_BETWEEN_OPERATOR.toLowerCase(),
-  SEARCH_SAVE_GTE_OPERATOR.toLowerCase(),
-  SEARCH_SAVE_LTE_OPERATOR.toLowerCase(),
-]);
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const END_OF_DAY_PATTERN = /^\d{4}-\d{2}-\d{2} 23:59:59$/;
 
 function isDateRangeFieldName(fieldName: string): boolean {
   return (
@@ -818,49 +813,69 @@ function isDateRangeFieldName(fieldName: string): boolean {
   );
 }
 
+/** Editor date drafts a stored row round-trips to exactly. */
+interface ModeledDateRange {
+  from: string;
+  to: string;
+}
+
 /**
- * Apply one modeled date-range row onto the draft (#9917): {@code between}
- * splits {@code "from,to"}, one-sided operators fill one bound, and a legacy
- * {@code equal} row from the pre-#9917 form hydrates that day as both bounds.
+ * Parse a stored date-range row only when the date-only form can round-trip
+ * it without changing the stored value (#9917): `between
+ * "from,yyyy-MM-dd 23:59:59"`, `greaterThanEqual "yyyy-MM-dd"`, and
+ * `lessThanEqual "yyyy-MM-dd 23:59:59"` (plus a legacy date-only `equal` day
+ * row from the pre-#9917 form). Any timestamp bound the date inputs cannot
+ * represent returns null so the row is carried unchanged instead of being
+ * rewritten to midnight.
  */
+function parseModeledDateRange(
+  operator: string,
+  value: string,
+): ModeledDateRange | null {
+  if (operator === SEARCH_SAVE_BETWEEN_OPERATOR.toLowerCase()) {
+    const comma = value.indexOf(",");
+    if (comma < 0) {
+      return null;
+    }
+    const from = value.slice(0, comma).trim();
+    const to = value.slice(comma + 1).trim();
+    if (!DATE_ONLY_PATTERN.test(from) || !END_OF_DAY_PATTERN.test(to)) {
+      return null;
+    }
+    return { from, to: to.slice(0, 10) };
+  }
+  if (operator === SEARCH_SAVE_GTE_OPERATOR.toLowerCase()) {
+    return DATE_ONLY_PATTERN.test(value) ? { from: value, to: "" } : null;
+  }
+  if (operator === SEARCH_SAVE_LTE_OPERATOR.toLowerCase()) {
+    return END_OF_DAY_PATTERN.test(value)
+      ? { from: "", to: value.slice(0, 10) }
+      : null;
+  }
+  // Legacy exact-date row: hydrates as a single-day inclusive range.
+  if (operator === SEARCH_SAVE_EQUAL_OPERATOR.toLowerCase()) {
+    return DATE_ONLY_PATTERN.test(value) ? { from: value, to: value } : null;
+  }
+  return null;
+}
+
+/** Apply one modeled date-range row onto the draft; unmodeled rows are ignored. */
 function applyDateRangeRow(
   next: SearchAdvancedCriteria,
   fieldName: string,
   operator: string,
   value: string,
 ): void {
-  const created = fieldName === SEARCH_FIELD_CREATED_DATE;
-  const day = dateInputValue(value);
-  if (operator === SEARCH_SAVE_BETWEEN_OPERATOR.toLowerCase()) {
-    const comma = value.indexOf(",");
-    const from = dateInputValue((comma >= 0 ? value.slice(0, comma) : value).trim());
-    const to = dateInputValue(comma >= 0 ? value.slice(comma + 1).trim() : "");
-    if (created) {
-      next.createdFrom = from;
-      next.createdTo = to;
-    } else {
-      next.modifiedFrom = from;
-      next.modifiedTo = to;
-    }
+  const range = parseModeledDateRange(operator, value);
+  if (range == null) {
     return;
   }
-  if (operator === SEARCH_SAVE_GTE_OPERATOR.toLowerCase()) {
-    if (created) next.createdFrom = day;
-    else next.modifiedFrom = day;
-    return;
-  }
-  if (operator === SEARCH_SAVE_LTE_OPERATOR.toLowerCase()) {
-    if (created) next.createdTo = day;
-    else next.modifiedTo = day;
-    return;
-  }
-  // Legacy exact-date row: hydrates as a single-day inclusive range.
-  if (created) {
-    next.createdFrom = day;
-    next.createdTo = day;
+  if (fieldName === SEARCH_FIELD_CREATED_DATE) {
+    next.createdFrom = range.from;
+    next.createdTo = range.to;
   } else {
-    next.modifiedFrom = day;
-    next.modifiedTo = day;
+    next.modifiedFrom = range.from;
+    next.modifiedTo = range.to;
   }
 }
 
@@ -903,10 +918,7 @@ export function advancedFromSearchFields(
           break;
       }
     }
-    if (
-      isDateRangeFieldName(name) &&
-      DATE_RANGE_OPERATORS.has(operator)
-    ) {
+    if (isDateRangeFieldName(name)) {
       applyDateRangeRow(next, name, operator, value);
     }
   }
@@ -919,11 +931,11 @@ export function advancedFromSearchFields(
  * <p>Mirrors {@link queryFromSearchFields} + {@link advancedFromSearchFields}:
  * the first {@code sys_title}/{@code like} row, every non-blank
  * {@code equal} row on the content type / workflow state / author field
- * names, and every non-blank date-range row on the created / modified date
- * field names ({@code equal}/{@code between}/{@code greaterThanEqual}/
- * {@code lessThanEqual}) are modeled (the form round-trips them); every
- * other row — other field names, other operators, repeat title rows — is
- * unmodeled. Field-name matching is case-insensitive,
+ * names, and every round-trippable date-range row on the created / modified
+ * date field names (see {@link parseModeledDateRange}; timestamp bounds the
+ * date inputs cannot represent stay unmodeled) are modeled (the form
+ * round-trips them); every other row — other field names, other operators,
+ * repeat title rows — is unmodeled. Field-name matching is case-insensitive,
  * mirroring {@code SearchAdaptor.applyFields}. Callers preserve these rows across
  * Edit-criteria → Save-criteria so a PUT never silently drops server-side
  * criteria the form cannot display ({@code SearchAdaptor.applyFields}
@@ -964,7 +976,7 @@ export function unmodeledSearchFields(
     if (
       value &&
       isDateRangeFieldName(name) &&
-      DATE_RANGE_OPERATORS.has(operator)
+      parseModeledDateRange(operator, value) != null
     ) {
       continue;
     }

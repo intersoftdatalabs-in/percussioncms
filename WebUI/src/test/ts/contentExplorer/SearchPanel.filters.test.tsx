@@ -312,6 +312,52 @@ describe("SearchPanel structured filters (#9917)", () => {
     expect(unmodeledSearchFields(oneSided)).toEqual([]);
   });
 
+  it("timestamp date bounds the date inputs cannot represent stay unmodeled and ride along", () => {
+    const timestampGte = {
+      fieldName: SEARCH_FIELD_CREATED_DATE,
+      operator: SEARCH_SAVE_GTE_OPERATOR,
+      fieldValue: "2026-01-01 12:00:00",
+    };
+    const timestampEqual = {
+      fieldName: SEARCH_FIELD_MODIFIED_DATE,
+      operator: "equal",
+      fieldValue: "2026-01-05 08:30:00",
+    };
+    const dateOnlyLte = {
+      fieldName: SEARCH_FIELD_MODIFIED_DATE,
+      operator: SEARCH_SAVE_LTE_OPERATOR,
+      fieldValue: "2026-02-28",
+    };
+    const timestampBetween = {
+      fieldName: SEARCH_FIELD_CREATED_DATE,
+      operator: SEARCH_SAVE_BETWEEN_OPERATOR,
+      fieldValue: "2026-01-01 12:00:00,2026-01-31 23:59:59",
+    };
+    const carried = [
+      timestampGte,
+      timestampEqual,
+      dateOnlyLte,
+      timestampBetween,
+    ];
+    expect(advancedFromSearchFields(carried)).toEqual(
+      EMPTY_ADVANCED_CRITERIA,
+    );
+    expect(unmodeledSearchFields(carried)).toEqual(carried);
+
+    const canonical = buildSavedSearchFields("", {
+      ...EMPTY_ADVANCED_CRITERIA,
+      createdFrom: "2026-01-01",
+      createdTo: "2026-01-31",
+    });
+    expect(unmodeledSearchFields([...carried, ...canonical])).toEqual(carried);
+    expect(advancedFromSearchFields([...carried, ...canonical])).toMatchObject(
+      {
+        createdFrom: "2026-01-01",
+        createdTo: "2026-01-31",
+      },
+    );
+  });
+
   it("Edit criteria hydrates the date-range and selector drafts from saved rows", {
     timeout: PANEL_TEST_TIMEOUT,
   }, async () => {
