@@ -175,6 +175,26 @@ class ConfigurationCatalogCsvParserTest {
   }
 
   @Test
+  void toImportRequestCarriesExpectedTokens() {
+    // #9905 follow-up: the 4-arg overload carries the preview expectations verbatim
+    // (defensively copied) so the adaptor freshness check can reject a stale apply with 409.
+    java.util.Map<String, String> tokens = new java.util.LinkedHashMap<>();
+    tokens.put("bindPort", "v1.dGVzdA");
+    ConfigurationCatalogImportRequest request =
+        ConfigurationCatalogCsvParser.toImportRequest(
+            "key,currentValue\nbindPort,8080\n", Boolean.FALSE, List.of("bindPort"), tokens);
+
+    assertEquals(tokens, request.getExpectedTokens());
+    request.getExpectedTokens().put("bindPort", "mutated");
+    assertEquals("v1.dGVzdA", tokens.get("bindPort"), "expectedTokens must be defensively copied");
+
+    ConfigurationCatalogImportRequest legacy =
+        ConfigurationCatalogCsvParser.toImportRequest(
+            "key,currentValue\nbindPort,8080\n", Boolean.FALSE, List.of("bindPort"));
+    assertEquals(null, legacy.getExpectedTokens(), "3-arg form keeps the unconditional legacy apply");
+  }
+
+  @Test
   void rejectsNullBlankAndHeaderOnlyPayloads() {
     assertThrows(IllegalArgumentException.class, () -> ConfigurationCatalogCsvParser.parse(null));
     assertThrows(IllegalArgumentException.class, () -> ConfigurationCatalogCsvParser.parse(""));

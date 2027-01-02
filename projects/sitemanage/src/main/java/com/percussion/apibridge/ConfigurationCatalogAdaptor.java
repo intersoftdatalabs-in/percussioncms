@@ -1063,9 +1063,24 @@ public class ConfigurationCatalogAdaptor implements IConfigurationCatalogAdaptor
   @Override
   public ConfigurationCatalogImportResult importCsv(
       String csvText, Boolean dryRun, List<String> selectedKeys) {
+    return importCsv(csvText, dryRun, selectedKeys, null);
+  }
+
+  /**
+   * Selective CSV import with optional optimistic-concurrency expectations (#9907, #9905): same
+   * fail-closed RBAC-before-parse contract; {@code expectedTokens} rides onto the parsed request
+   * so a stale preview is rejected with HTTP 409 before any write or audit.
+   */
+  @Override
+  public ConfigurationCatalogImportResult importCsv(
+      String csvText,
+      Boolean dryRun,
+      List<String> selectedKeys,
+      Map<String, String> expectedTokens) {
     requireWriteAccess();
     return importEntries(
-        ConfigurationCatalogCsvParser.toImportRequest(csvText, dryRun, selectedKeys));
+        ConfigurationCatalogCsvParser.toImportRequest(
+            csvText, dryRun, selectedKeys, expectedTokens));
   }
 
   /** Default a blank schema version and reject any unsupported published schema. */

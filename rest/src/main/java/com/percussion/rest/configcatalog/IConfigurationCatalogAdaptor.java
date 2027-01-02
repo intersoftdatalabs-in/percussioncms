@@ -227,8 +227,8 @@ public interface IConfigurationCatalogAdaptor {
    * ConfigurationCatalogCsvParser} into the JSON-pipeline request and delegated to {@link
    * #importEntries(ConfigurationCatalogImportRequest)}, so validation, masked-secret skipping,
    * backups, audit, and rollback semantics are identical to a JSON import of the same entries —
-   * including the per-file write lock and (once the sibling optimistic-concurrency slice lands)
-   * its token checks, which run inside {@code importEntries}. Implementations should override this
+   * including the per-file write lock and the optimistic-concurrency token checks (#9905), which
+   * run inside {@code importEntries}. Implementations should override this
    * to run the fail-closed Admin check <em>before</em> parsing (the default parses first); the
    * production sitemanage adaptor does.
    *
@@ -260,8 +260,34 @@ public interface IConfigurationCatalogAdaptor {
    */
   default ConfigurationCatalogImportResult importCsv(
       String csvText, Boolean dryRun, List<String> selectedKeys) {
+    return importCsv(csvText, dryRun, selectedKeys, null);
+  }
+
+  /**
+   * Selective CSV import with optional optimistic-concurrency expectations (#9907, #9905):
+   * identical to {@link #importCsv(String, Boolean, List)} except the parsed request
+   * additionally carries {@code expectedTokens} (key to the preview row's opaque
+   * {@code concurrencyToken}, or an exact current value for non-secret keys). On an apply
+   * ({@code dryRun=false}) a stale expectation is HTTP 409 with nothing written; {@code null}
+   * keeps the legacy unconditional apply. Implementations should override this to run the
+   * fail-closed Admin check <em>before</em> parsing (the default parses first); the production
+   * sitemanage adaptor does.
+   *
+   * @param csvText the raw {@code text/csv} payload
+   * @param dryRun {@code true} (also the default when {@code null}) for a preview-only diff;
+   *     {@code false} applies after review
+   * @param selectedKeys optional explicit key selection; {@code null} = legacy all-or-nothing
+   * @param expectedTokens optional per-key concurrency expectations; {@code null} = no check
+   * @return typed per-key diff/validation rows and summary counts, never {@code null}
+   */
+  default ConfigurationCatalogImportResult importCsv(
+      String csvText,
+      Boolean dryRun,
+      List<String> selectedKeys,
+      java.util.Map<String, String> expectedTokens) {
     return importEntries(
-        ConfigurationCatalogCsvParser.toImportRequest(csvText, dryRun, selectedKeys));
+        ConfigurationCatalogCsvParser.toImportRequest(
+            csvText, dryRun, selectedKeys, expectedTokens));
   }
 
   /**

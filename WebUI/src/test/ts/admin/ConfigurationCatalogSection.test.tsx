@@ -3666,7 +3666,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     expect(screen.queryByTestId("config-import-error")).toBeNull();
   });
 
-  it("detects pasted CSV by its header row and previews/applies via text/csv (#9907)", async () => {
+  it("detects pasted CSV by its header row and previews/applies via the CSV JSON body (#9907)", async () => {
     // (LF line endings: a textarea normalizes CRLF to LF, and the server parser accepts both.)
     const csvText =
       "key,currentValue\nbindPort,8080\nresponseCloseDelay,25\nauth.mail.password,********\n";
@@ -3690,6 +3690,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
           proposedValue: "8080",
           status: "CHANGED",
           restartRequired: true,
+          concurrencyToken: "v1.dGVzdA",
         },
         {
           key: "responseCloseDelay",
@@ -3698,6 +3699,7 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
           proposedValue: "25",
           status: "CHANGED",
           restartRequired: false,
+          concurrencyToken: "v1.dGVzdA",
         },
         {
           key: "auth.mail.password",
@@ -3754,10 +3756,14 @@ describe("ConfigurationCatalogSection (#9029 Slice 1)", () => {
     await waitFor(() =>
       expect(screen.getByTestId("config-import-success").textContent).toMatch(/2 keys changed/),
     );
-    expect(mockedImportCsv).toHaveBeenNthCalledWith(2, csvText, false, [
-      "bindPort",
-      "responseCloseDelay",
-    ]);
+    // Apply echoes the preview concurrency tokens (#9905) so a stale CSV apply is 409.
+    expect(mockedImportCsv).toHaveBeenNthCalledWith(
+      2,
+      csvText,
+      false,
+      ["bindPort", "responseCloseDelay"],
+      { bindPort: "v1.dGVzdA", responseCloseDelay: "v1.dGVzdA" },
+    );
     expect(mockedImportProperties).not.toHaveBeenCalled();
     expect(mockedImport).not.toHaveBeenCalled();
     expect(screen.queryByTestId("config-import-error")).toBeNull();

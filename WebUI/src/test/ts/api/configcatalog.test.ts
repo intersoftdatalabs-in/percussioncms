@@ -1481,7 +1481,6 @@ describe("configcatalog api", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
->>>>>>> db1617a7a0 (feat(configcatalog): CSV round-trip import (text/csv) and backup snapshot export format picker (#9907))
   it("importConfigurationCatalogProperties POSTs the JSON-body envelope and parses the result (#9561, #9905 follow-up)", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse(

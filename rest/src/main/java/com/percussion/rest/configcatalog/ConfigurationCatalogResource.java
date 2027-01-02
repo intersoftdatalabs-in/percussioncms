@@ -744,9 +744,86 @@ public class ConfigurationCatalogResource {
       // valid false may enable writes; anything else malformed is 400 here, before the adaptor
       // (and any write) is reached.
       Boolean dryRunFlag = parseOptionalBoolean(dryRun, "dryRun");
+      // No expectedTokens on this legacy raw-text mode (#9905 follow-up): the query-string form
+      // was removed for the .properties mode (Jetty 431 at bulk scale + colon-key misparsing)
+      // and CSV mirrors it. OCC-protected applies go through the JSON-body endpoint below; a
+      // legacy ?expectedTokens= parameter is ignored.
       return normalizeImportResult(
           requireAdaptor()
               .importCsv(csvText, dryRunFlag, flattenSelectedKeys(selectedKeys, uriInfo)));
+    } catch (WebApplicationException e) {
+      throw e;
+    } catch (IllegalArgumentException e) {
+      throw new WebApplicationException(e.getMessage(), 400);
+    } catch (Exception e) {
+      throw new WebApplicationException(e, 500);
+    }
+  }
+
+  /**
+   * Redacted CSV import with the JSON-body contract (#9907, #9905 follow-up). Same CSV pipeline
+   * as the raw-text {@code POST /import} mode above, but {@code csvText}, {@code dryRun},
+   * {@code selectedKeys}, and {@code expectedTokens} all ride in the JSON request body:
+   * optimistic-concurrency expectations in the URL query ({@code ?expectedTokens=<key>:<token>})
+   * exceed Jetty's 8192-byte header limit at bulk scale (HTTP 431 before this resource is
+   * reached) and misparse keys containing {@code :}, so the token map is a JSON object keyed by
+   * the exact catalog key here (mirroring {@code /import-properties}). Admin only, fail-closed:
+   * the adaptor runs the Admin check before the CSV text is parsed, exactly as on the raw-text
+   * path (this method only extracts DTO fields — transport, never payload parsing). A null body
+   * delegates a null text, which the adaptor rejects 400 after the RBAC check.
+   */
+  @POST
+  @Path("/import-csv")
+  @Consumes({MediaType.APPLICATION_JSON})
+  @Produces({MediaType.APPLICATION_JSON})
+  @Operation(
+      summary =
+          "Import a redacted configuration catalog CSV text via JSON body (dry-run, then apply)",
+      description =
+          "Admin only. Consumes a JSON body {csvText, dryRun, selectedKeys?, expectedTokens?}"
+              + " and feeds the raw RFC 4180 CSV text through the identical typed diff/validation"
+              + " pipeline as the JSON import: per-key rows (key, sourceFile, currentValue,"
+              + " proposedValue, status, restartRequired, validationError, selected),"
+              + " masked-secret skipping, and (only with dryRun=false) backup, atomic apply,"
+              + " masked audit, and pending-restart recording. dryRun defaults to true; absent"
+              + " selectedKeys keeps the legacy all-or-nothing apply. Optimistic concurrency"
+              + " (#9905): the expectedTokens map (key -> preview concurrencyToken) rides in the"
+              + " request BODY — never the URL — so a bulk apply of ~60 keys stays far below"
+              + " Jetty's 8192-byte header limit and keys containing ':' (dynamic logger keys)"
+              + " are carried verbatim; a stale expectation is HTTP 409 (nothing written or"
+              + " audit-logged), while omitting the map keeps the legacy unconditional apply."
+              + " Spreadsheet formula-neutralization markers emitted by the CSV export are"
+              + " reversed on import so exported values round-trip. Duplicate keys, malformed"
+              + " quoting, wrong field counts, NUL, missing header columns, and oversized"
+              + " payloads are 400 with nothing written. Non-Admin callers get 403 before"
+              + " parsing.",
+      responses = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "OK (diff rows, or applied result when dryRun=false)",
+            content =
+                @Content(
+                    schema = @Schema(implementation = ConfigurationCatalogImportResult.class))),
+        @ApiResponse(responseCode = "400", description = "Invalid payload or invalid entries"),
+        @ApiResponse(responseCode = "403", description = "Admin role required"),
+        @ApiResponse(
+            responseCode = "409",
+            description =
+                "Stale expectedTokens on apply (#9905): a key changed since the preview; nothing"
+                    + " written or audit-logged. Re-preview and retry explicitly"),
+        @ApiResponse(responseCode = "503", description = "Adaptor not configured"),
+        @ApiResponse(responseCode = "500", description = "Import failed")
+      })
+  public ConfigurationCatalogImportResult importCatalogCsvJson(
+      ConfigurationCatalogCsvImportRequest request) {
+    try {
+      return normalizeImportResult(
+          requireAdaptor()
+              .importCsv(
+                  request == null ? null : request.getCsvText(),
+                  request == null ? null : request.getDryRun(),
+                  request == null ? null : request.getSelectedKeys(),
+                  request == null ? null : request.getExpectedTokens()));
     } catch (WebApplicationException e) {
       throw e;
     } catch (IllegalArgumentException e) {

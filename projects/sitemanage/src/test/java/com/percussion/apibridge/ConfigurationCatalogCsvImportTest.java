@@ -365,6 +365,40 @@ class ConfigurationCatalogCsvImportTest {
   }
 
   @Test
+  void csvStaleExpectedTokenIs409WithoutWriteAndFreshTokenApplies() throws Exception {
+    // #9907/#9905 follow-up: the 4-arg CSV overload rides expectedTokens onto the parsed request,
+    // so the shared freshness check rejects a stale preview with 409 before any backup, write,
+    // or audit — and a fresh preview token applies normally.
+    ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
+    String text = "key,currentValue\nbindPort,8080\n";
+    ConfigurationCatalogImportResult preview = adaptor.importCsv(text, Boolean.TRUE);
+    String token = rowByKey(preview, "bindPort").getConcurrencyToken();
+    assertNotNull(token, "dry-run preview row must carry the concurrency token (#9905)");
+    assertTrue(token.startsWith("v1."), "token must be the opaque v1 form: " + token);
+
+    propsMap.put("bindPort", "8081");
+    byte[] before = Files.readAllBytes(propsPath);
+    WebApplicationException stale =
+        assertThrows(
+            WebApplicationException.class,
+            () -> adaptor.importCsv(text, Boolean.FALSE, null, Map.of("bindPort", token)));
+    assertEquals(409, stale.getResponse().getStatus());
+    assertTrue(stale.getMessage().contains("bindPort"), stale.getMessage());
+    assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(propsPath)));
+    assertEquals(0, backupCount(), "stale apply must not back up or write");
+    assertTrue(audits.isEmpty(), "stale apply must not audit");
+    assertEquals("8081", propsMap.get("bindPort"));
+
+    String freshToken =
+        rowByKey(adaptor.importCsv(text, Boolean.TRUE), "bindPort").getConcurrencyToken();
+    ConfigurationCatalogImportResult applied =
+        adaptor.importCsv(text, Boolean.FALSE, null, Map.of("bindPort", freshToken));
+    assertTrue(applied.getApplied());
+    assertEquals("8080", persistedProp("bindPort"));
+    assertEquals(1, audits.size());
+  }
+
+  @Test
   void selectiveCsvApplyIgnoresUnselectedInvalidAndUnknownRows() throws Exception {
     ConfigurationCatalogAdaptor adaptor = adaptor(() -> true);
     ConfigurationCatalogImportResult result =

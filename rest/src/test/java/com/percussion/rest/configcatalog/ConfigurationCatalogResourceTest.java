@@ -1528,6 +1528,41 @@ public class ConfigurationCatalogResourceTest {
   }
 
   @Test
+  public void importCatalogCsvJsonDelegatesBodyFieldsIncludingExpectedTokens() {
+    // #9907/#9905 follow-up: the JSON-body CSV endpoint forwards csvText/dryRun/selectedKeys and
+    // the expectedTokens map verbatim to the 4-arg adaptor freshness-check overload.
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setDryRun(false);
+    expected.setRows(List.of());
+    String text = "key,currentValue\nbindPort,8080\n";
+    Map<String, String> tokens = Map.of("bindPort", "v1.dGVzdA");
+    when(adaptor.importCsv(text, Boolean.FALSE, List.of("bindPort"), tokens)).thenReturn(expected);
+    ConfigurationCatalogCsvImportRequest request = new ConfigurationCatalogCsvImportRequest();
+    request.setCsvText(text);
+    request.setDryRun(Boolean.FALSE);
+    request.setSelectedKeys(List.of("bindPort"));
+    request.setExpectedTokens(tokens);
+
+    ConfigurationCatalogImportResult out = resource.importCatalogCsvJson(request);
+
+    assertEquals(Boolean.FALSE, out.getDryRun());
+    verify(adaptor).importCsv(text, Boolean.FALSE, List.of("bindPort"), tokens);
+  }
+
+  @Test
+  public void importCatalogCsvJsonNullBodyDelegatesNulls() {
+    // Mirrors /import-properties: a null body delegates nulls so the adaptor rejects 400 after
+    // its fail-closed Admin check (never a resource-level NPE/500).
+    ConfigurationCatalogImportResult expected = new ConfigurationCatalogImportResult();
+    expected.setRows(List.of());
+    when(adaptor.importCsv(null, null, null, null)).thenReturn(expected);
+
+    resource.importCatalogCsvJson(null);
+
+    verify(adaptor).importCsv(null, null, null, null);
+  }
+
+  @Test
   public void importCsvMalformedPayloadIs400() {
     when(adaptor.importCsv("key,currentValue\nbindPort,8080\nbindPort,9092\n", Boolean.TRUE, null))
         .thenThrow(
