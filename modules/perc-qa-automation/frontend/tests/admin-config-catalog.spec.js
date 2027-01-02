@@ -522,6 +522,23 @@ const AUDIT_LOG_ENTRY = {
   readOnly: true,
 };
 
+const STARTUP_DISABLED_ENTRY = {
+  key: "startupProcessManager.DISABLED",
+  displayName: "Disabled startup processes",
+  category: "Diagnostics",
+  sourceFile: "startupProcessManager.properties",
+  dataType: "list",
+  currentValue: "PSFixZerosInRelationshipProperties, PSFixOrphanedManagedLinks",
+  defaultValue:
+    "PSFixZerosInRelationshipProperties, PSFixOrphanedManagedLinks, PSFixStaleDataForContentTypes",
+  allowEmpty: true,
+  secret: false,
+  restartRequired: true,
+  visibility: "ADMIN",
+  modifiedFromDefault: true,
+  readOnly: false,
+};
+
 const OBJECTSTORE_SECRET_ENTRY = {
   key: "objectStore.loginPw",
   displayName: "Object store login password",
@@ -677,16 +694,19 @@ const RXREPOSITORY_SERVER_ENTRY = {
 
 const STARTUP_PROCESS_ENTRY = {
   key: "startupProcessManager.PSTouchFiles",
-  displayName: "Startup process PSTouchFiles",
+  displayName: "Touch web resources at startup",
   category: "Diagnostics",
   sourceFile: "startupProcessManager.properties",
   dataType: "boolean",
   currentValue: "false",
+  defaultValue: "false",
+  allowedValues: ["true", "false"],
+  allowEmpty: false,
   secret: false,
   restartRequired: true,
   visibility: "ADMIN",
   modifiedFromDefault: false,
-  readOnly: true,
+  readOnly: false,
 };
 
 const BROWSER_UI_ENTRY = {
@@ -3793,6 +3813,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     const auditGenerate = summary.auditLog.find((e) => e.key === "auditLog.generateLog");
     if (auditGenerate) {
       expect(auditGenerate.category).toBe("Audit");
+      // Read-only: audit-log.properties has no runtime consumer (#9906 Codex P2-1).
       expect(auditGenerate.readOnly).toBe(true);
       expect(auditGenerate.visibility).toBe("ADMIN");
       expect(["true", "false"]).toContain(String(auditGenerate.currentValue));
@@ -4099,7 +4120,6 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     for (const entry of [
       RXREPOSITORY_SECRET_ENTRY,
       RXREPOSITORY_SERVER_ENTRY,
-      STARTUP_PROCESS_ENTRY,
       BROWSER_UI_ENTRY,
     ]) {
       await expect(page.getByTestId(`config-readonly-${entry.key}`)).toBeVisible({
@@ -4107,6 +4127,10 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       });
       await expect(page.getByTestId(`config-visibility-${entry.key}`)).toContainText("Admin");
     }
+    // Promoted since #9906: the startup flag carries no Read-only badge.
+    await expect(
+      page.getByTestId("config-readonly-startupProcessManager.PSTouchFiles"),
+    ).toHaveCount(0);
     await expect(page.getByTestId("config-current-rxrepository.PWD")).toContainText("********");
     await expect(page.getByTestId("config-current-rxrepository.DB_SERVER")).toContainText(
       "jdbc:mysql://dbhost.example:3306/CMDB",
@@ -4206,7 +4230,8 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     );
     if (touchFiles) {
       expect(touchFiles.category).toBe("Diagnostics");
-      expect(touchFiles.readOnly).toBe(true);
+      // Promoted writable since #9906.
+      expect(touchFiles.readOnly).toBe(false);
       expect(touchFiles.visibility).toBe("ADMIN");
       expect(["true", "false"]).toContain(String(touchFiles.currentValue));
     }
@@ -4218,7 +4243,7 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
     }
   });
 
-  test("live repository and startup read-only entries reject PUT and rollback with 405 (#9314)", async ({
+  test("live repository read-only entries reject PUT and rollback with 405 (#9314; startup promoted #9906)", async ({
     page,
   }) => {
     await loginAsAdmin(page);
@@ -4237,7 +4262,9 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
         headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
       }
       const outcomes = [];
-      for (const sourceFile of ["rxrepository.properties", "startupProcessManager.properties"]) {
+      // #9906: startupProcessManager keys are promoted writable, so the 405 probe runs only
+      // against rxrepository (still read-only); a PUT at a promoted key could succeed live.
+      for (const sourceFile of ["rxrepository.properties"]) {
         const listResponse = await fetch(
           `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
           { headers },
@@ -4290,6 +4317,228 @@ test.describe("Admin Configuration Catalog @config-catalog @admin", () => {
       expect(source.putStatus).toBe(405);
       expect(source.rollbackStatus).toBe(405);
     }
+  });
+
+  test("promoted startup knobs render editable typed editors and save (#9906)", async ({
+    page,
+  }) => {
+    // Deterministic intercept: startupProcessManager.PSTouchFiles is a writable true/false
+    // select and startupProcessManager.DISABLED is a writable chip list; both save via PUT.
+    const consoleErrors = watchConsole(page);
+    const putBodies = [];
+    await page.route("**/configcatalog**", async (route) => {
+      const request = route.request();
+      const url = request.url();
+      if (url.includes("/configcatalog/facets")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(FACETS_PAYLOAD),
+        });
+      }
+      if (request.method() === "PUT") {
+        const body = request.postDataJSON();
+        putBodies.push({ url, body });
+        const value = body?.ConfigurationValueUpdate?.value || body?.value || "";
+        const base = url.includes("startupProcessManager.DISABLED")
+          ? STARTUP_DISABLED_ENTRY
+          : STARTUP_PROCESS_ENTRY;
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ ...base, currentValue: value }),
+        });
+      }
+      if (request.method() !== "GET") {
+        return route.continue();
+      }
+      const payload = url.includes("/configcatalog/startupProcessManager.DISABLED")
+        ? STARTUP_DISABLED_ENTRY
+        : url.includes("/configcatalog/startupProcessManager.PSTouchFiles")
+          ? STARTUP_PROCESS_ENTRY
+          : [STARTUP_PROCESS_ENTRY, STARTUP_DISABLED_ENTRY];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(payload),
+      });
+    });
+
+    await loginAsAdmin(page);
+    await openConfigurationCatalog(page);
+
+    await page.getByTestId("config-inspect-startupProcessManager.PSTouchFiles").click();
+    await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-readonly-hint")).toHaveCount(0);
+    await expect(
+      page.getByTestId("config-readonly-startupProcessManager.PSTouchFiles"),
+    ).toHaveCount(0);
+    const boolEditor = page.getByTestId("config-edit-input");
+    await expect(boolEditor).toHaveJSProperty("tagName", "SELECT");
+    await expect(boolEditor).toBeEnabled();
+    await expect(boolEditor).toHaveValue("false");
+    await boolEditor.selectOption("true");
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-detail-current")).toContainText("true");
+    expect(putBodies).toHaveLength(1);
+    expect(putBodies[0]?.body?.ConfigurationValueUpdate?.value).toBe("true");
+
+    await page.getByTestId("config-inspect-startupProcessManager.DISABLED").click();
+    await expect(page.getByTestId("config-list-editor")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("config-list-token-0")).toContainText(
+      "PSFixZerosInRelationshipProperties",
+    );
+    await page.getByTestId("config-list-input").fill("PSFixStaleDataForContentTypes");
+    await page.getByTestId("config-list-add-button").click();
+    await expect(page.getByTestId("config-list-token-2")).toContainText(
+      "PSFixStaleDataForContentTypes",
+    );
+    await page.getByTestId("config-save-button").click();
+    await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+    expect(putBodies).toHaveLength(2);
+    expect(putBodies[1]?.body?.ConfigurationValueUpdate?.value).toBe(
+      "PSFixZerosInRelationshipProperties,PSFixOrphanedManagedLinks,PSFixStaleDataForContentTypes",
+    );
+
+    await page.screenshot({
+      path: path.join(
+        __dirname,
+        "..",
+        "test-results",
+        "live-proof-9906-promoted-startup-knobs.png",
+      ),
+    });
+    assertQuietConsole(consoleErrors);
+  });
+
+  test("live startup knobs are writable typed, audit siblings stay read-only, invalid boolean rejected (#9906)", async ({
+    page,
+  }) => {
+    const consoleErrors = watchConsole(page);
+    await loginAsAdmin(page);
+    await gotoConfigurationCatalogShell(page);
+
+    const summary = await page.evaluate(async (baseUrl) => {
+      const meta = (name) =>
+        document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+      const token =
+        (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+      const headers = {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+      }
+      const fetchEntries = async (sourceFile) => {
+        const response = await fetch(
+          `${baseUrl}/Rhythmyx/services/configcatalog?sourceFile=${encodeURIComponent(sourceFile)}`,
+          { headers },
+        );
+        const body = JSON.parse(await response.text());
+        return Array.isArray(body)
+          ? body
+          : body.ConfigurationCatalogEntry || body.entries || [];
+      };
+      const startup = await fetchEntries("startupProcessManager.properties");
+      const auditLog = await fetchEntries("audit-log.properties");
+      const invalidBoolean = await fetch(
+        `${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent("startupProcessManager.PSTouchFiles")}`,
+        {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            ConfigurationValueUpdate: { value: "yes" },
+          }),
+        },
+      );
+      return { startup, auditLog, invalidStatus: invalidBoolean.status };
+    }, BASE_URL);
+
+    test.skip(
+      summary.startup.length === 0,
+      "no startupProcessManager file discovered on this cell layout",
+    );
+    const touch = summary.startup.find((e) => e.key === "startupProcessManager.PSTouchFiles");
+    if (touch) {
+      expect(touch.readOnly).toBe(false);
+      expect(touch.dataType).toBe("boolean");
+      expect(touch.restartRequired).toBe(true);
+      expect(touch.visibility).toBe("ADMIN");
+      expect(["true", "false"]).toContain(String(touch.currentValue));
+    }
+    const disabled = summary.startup.find((e) => e.key === "startupProcessManager.DISABLED");
+    if (disabled) {
+      expect(disabled.readOnly).toBe(false);
+      expect(disabled.dataType).toBe("list");
+    }
+    const rxfix = summary.startup.find((e) => e.key === "startupProcessManager.RXFIX");
+    if (rxfix) {
+      expect(rxfix.readOnly).toBe(false);
+      expect(rxfix.dataType).toBe("list");
+    }
+    const auditGenerate = summary.auditLog.find((e) => e.key === "auditLog.generateLog");
+    if (auditGenerate) {
+      // audit-log.properties has no runtime consumer: its knobs stay read-only (#9906).
+      expect(auditGenerate.readOnly).toBe(true);
+    }
+    // Bad boolean for a promoted startup flag is rejected before write, live (#9906).
+    expect(summary.invalidStatus).toBe(400);
+
+    // UI save round-trip on the active detail panel, restored in finally.
+    const original = String(touch?.currentValue || "false");
+    const flipped = original === "true" ? "false" : "true";
+    try {
+      await loginAsAdmin(page);
+      await openConfigurationCatalog(page);
+      await page.getByTestId("config-search-input").fill("startupProcessManager.PSTouchFiles");
+      await page.getByTestId("config-refresh").click();
+      await page.getByTestId("config-inspect-startupProcessManager.PSTouchFiles").click();
+      await expect(page.getByTestId("config-detail")).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId("config-readonly-hint")).toHaveCount(0);
+      const editor = page.getByTestId("config-edit-input");
+      await expect(editor).toHaveJSProperty("tagName", "SELECT");
+      await expect(editor).toBeEnabled();
+      await editor.selectOption(flipped);
+      await page.getByTestId("config-save-button").click();
+      await expect(page.getByTestId("config-edit-success")).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId("config-detail-current")).toContainText(flipped);
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "..",
+          "test-results",
+          "live-proof-9906-config-startup-writable.png",
+        ),
+      });
+    } finally {
+      await page.evaluate(
+        async ({ baseUrl, key, value }) => {
+          const meta = (name) =>
+            document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") || "";
+          const token =
+            (window.OWASP_CSRFTOKEN && window.OWASP_CSRFTOKEN.token) || meta("_csrf") || "";
+          const headers = {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+          };
+          if (token) {
+            headers[meta("_csrf_header") || "OWASP-CSRFTOKEN"] = token;
+          }
+          await fetch(
+            `${baseUrl}/Rhythmyx/services/configcatalog/${encodeURIComponent(key)}`,
+            {
+              method: "PUT",
+              headers,
+              body: JSON.stringify({ ConfigurationValueUpdate: { value } }),
+            },
+          );
+        },
+        { baseUrl: BASE_URL, key: "startupProcessManager.PSTouchFiles", value: original },
+      );
+    }
+    assertQuietConsole(consoleErrors);
   });
 
   test("Admin sees the new auth/security catalog keys live (#9119)", async ({

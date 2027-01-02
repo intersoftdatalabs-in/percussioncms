@@ -46,9 +46,15 @@ import org.apache.commons.lang3.StringUtils;
  * perc-datasources} definitions; #9237 — outbound {@code allowedUrls}/{@code blockedUrls}
  * patterns, {@code proxy-config.xml}, and {@code delivery-servers.xml}) are appended at read
  * time by {@code ReadOnlyConfigDomains} with {@code readOnly=true}; they are never written
- * through this catalog. The one promoted exception is the CMS {@code log4j2.xml} logger levels
+ * through this catalog. The promoted exceptions are the CMS {@code log4j2.xml} logger levels
  * (#9836): discovered writable typed-enum entries ({@link #LOG4J2_LEVEL_VALUES}) written back
  * to {@code log4j2.xml} by the adaptor; appender paths and every DTS log4j2 file stay read-only.
+ * The {@code startupProcessManager.properties} flags (#9906) are likewise discovered as typed
+ * writable entries (allowlisted keys only, see
+ * {@link #isPromotedPropertiesCatalogKey(String)}); {@code audit-log.properties} stays fully
+ * read-only — it has no runtime consumer in the current product (the legacy CADF file audit was
+ * removed; {@code PSSystemAuditLogger} writes through Log4j/repository sinks), so exposing its
+ * knobs as editable would report successful pending-restart edits that change nothing.
  *
  * <p>Pure and server-singleton-free so masking/search behavior is unit-testable: callers inject
  * the live-value lookup. Secret classification is defense-in-depth — an entry is secret when the
@@ -114,6 +120,91 @@ final class ConfigurationCatalog {
     }
     String upper = value.trim().toUpperCase(Locale.ROOT);
     return LOG4J2_LEVEL_SET.contains(upper) ? upper : value.trim();
+  }
+
+  /** Catalog-key prefix for {@code startupProcessManager.properties} entries (#9314, #9906). */
+  static final String STARTUP_PROCESS_MANAGER_KEY_PREFIX = "startupProcessManager.";
+
+  /**
+   * Raw {@code startupProcessManager.properties} keys promoted to typed writable entries (#9906):
+   * the two process-name lists and the four boolean startup flags whose consumers enable only on
+   * the literal {@code true} (case-insensitive).
+   */
+  static final Set<String> STARTUP_PROCESS_MANAGER_PROMOTED_RAW_KEYS =
+      Set.of(
+          "DISABLED",
+          "RXFIX",
+          "PSTouchFiles",
+          "PSRemovePostEditionTasks",
+          "PSImportCustCertificates",
+          "PSRotateSecureKey");
+
+  /**
+   * Shipped defaults for the promoted {@code startupProcessManager.properties} keys (#9906),
+   * mirroring {@code system/config/startupProcessManager.properties}.
+   * Reset-to-default writes these verbatim (never removes the key), so the promoted definition
+   * stays discoverable in its file after a reset. Keyed by catalog key.
+   */
+  static final Map<String, String> PROMOTED_PROPERTIES_DEFAULTS =
+      Map.ofEntries(
+          Map.entry(
+              "startupProcessManager.DISABLED",
+              "PSFixZerosInRelationshipProperties, PSFixOrphanedManagedLinks,"
+                  + " PSFixStaleDataForContentTypes"),
+          Map.entry(
+              "startupProcessManager.RXFIX",
+              "PSFixBrokenRelationships,PSFixNextNumberTable,PSFixInvalidFolderRelationships,"
+                  + "PSFixOrphanedContentChangeEvents,PSFixPageCatalog,PSFixAcls,PSFixFormUrl,"
+                  + "PSFixWidgetVisibility"),
+          Map.entry("startupProcessManager.PSTouchFiles", "false"),
+          Map.entry("startupProcessManager.PSRemovePostEditionTasks", "true"),
+          Map.entry("startupProcessManager.PSImportCustCertificates", "true"),
+          Map.entry("startupProcessManager.PSRotateSecureKey", "true"));
+
+  /** True for a promoted {@code startupProcessManager.<rawKey>} catalog key (#9906 allowlist). */
+  static boolean isPromotedStartupProcessManagerKey(String key) {
+    return key != null
+        && key.startsWith(STARTUP_PROCESS_MANAGER_KEY_PREFIX)
+        && STARTUP_PROCESS_MANAGER_PROMOTED_RAW_KEYS.contains(
+            key.substring(STARTUP_PROCESS_MANAGER_KEY_PREFIX.length()));
+  }
+
+  /** True for any promoted startup-process catalog key (#9906), regardless of origin. */
+  static boolean isPromotedPropertiesCatalogKey(String key) {
+    return isPromotedStartupProcessManagerKey(key);
+  }
+
+  /**
+   * True for a writable promoted {@code startupProcessManager.properties} definition (#9906):
+   * not read-only, sourced from that file, and on the allowlist.
+   */
+  static boolean isWritablePromotedPropertiesKey(Definition definition) {
+    if (definition == null || definition.readOnly()) {
+      return false;
+    }
+    if (ReadOnlyConfigDomains.SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES.equals(
+        definition.sourceFile())) {
+      return isPromotedStartupProcessManagerKey(definition.key());
+    }
+    return false;
+  }
+
+  /**
+   * Raw property name to persist/read for one definition (#9906): promoted catalog keys carry a
+   * domain prefix ({@code startupProcessManager.PSTouchFiles}) that is not part of the file, so
+   * the prefix is stripped; every other definition persists under its catalog key verbatim
+   * (server.properties keys are already raw names).
+   */
+  static String rawPropertyKey(Definition definition) {
+    if (definition == null) {
+      return null;
+    }
+    if (isPromotedStartupProcessManagerKey(definition.key())
+        && ReadOnlyConfigDomains.SOURCE_STARTUP_PROCESS_MANAGER_PROPERTIES.equals(
+            definition.sourceFile())) {
+      return definition.key().substring(STARTUP_PROCESS_MANAGER_KEY_PREFIX.length());
+    }
+    return definition.key();
   }
 
   /**
@@ -1147,9 +1238,21 @@ final class ConfigurationCatalog {
    */
   private static String validateListValue(String key, String value) {
     rejectLineBreaks(key, value);
+    boolean startupList =
+        (STARTUP_PROCESS_MANAGER_KEY_PREFIX + "DISABLED").equals(key)
+            || (STARTUP_PROCESS_MANAGER_KEY_PREFIX + "RXFIX").equals(key);
+    List<String> normalizedStartupTokens = startupList ? new ArrayList<>() : null;
     if (!value.isEmpty()) {
       for (String token : value.split(",", -1)) {
         if (token.isBlank()) {
+          // Startup lists tolerate runtime-generated empty segments (#9906 Codex r3):
+          // PSStartupProcessManager.removeStartupProcess blanks executed fix names in place,
+          // leaving values like ",PSFixFormUrl" that the catalog itself then exports.
+          // Skipping blanks here (as the consumer parser does) keeps export/import round
+          // trips working; every other list key still rejects blank entries.
+          if (startupList) {
+            continue;
+          }
           throw invalid(key, "list entries must not be blank");
         }
         if (isAaguidListKey(key) && !PSWebAuthnConfigResolver.isValidAaguid(token)) {
@@ -1158,10 +1261,35 @@ final class ConfigurationCatalog {
         if (TRUSTED_PROXIES_KEY.equals(key) && !isValidTrustedProxyEntry(token)) {
           throw invalid(key, "list entries must be IP addresses or CIDR blocks");
         }
+        // Promoted startup-process lists (#9906): entries are startup-process / RxFix class
+        // SIMPLE names, matched by the consumers against Class.getSimpleName() — a dotted
+        // fully-qualified name would silently select no fix, so it is rejected here.
+        if (startupList) {
+          normalizedStartupTokens.add(validateStartupListToken(key, token));
+        }
       }
     }
-    return value;
+    return normalizedStartupTokens != null ? String.join(",", normalizedStartupTokens) : value;
   }
+
+  /**
+   * Validate one promoted startup-list token (#9906) and return its trimmed persisted form: the
+   * startup consumer splits on commas and compares simple names exactly, so spaced lists must
+   * be stored normalized rather than with whitespace the consumer cannot match.
+   */
+  private static String validateStartupListToken(String key, String token) {
+    String trimmed = token.trim();
+    if (!STARTUP_PROCESS_NAME.matcher(trimmed).matches()) {
+      throw invalid(
+          key,
+          "list entries must be simple startup process class names (letters, digits, '_', '$')");
+    }
+    return trimmed;
+  }
+
+  /** Simple startup-process class-name token for the promoted startup lists (#9906). */
+  private static final Pattern STARTUP_PROCESS_NAME =
+      Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*");
 
   /** Trusted reverse-proxy list for SSO client-IP resolution (#9841). */
   static final String TRUSTED_PROXIES_KEY = "auth.sso.rateLimit.trustedProxies";
@@ -1673,7 +1801,14 @@ final class ConfigurationCatalog {
           "allowLinksToOrphans",
           "isWidgetBuilderActive",
           "allowTrueInlineTemplates",
-          "allowExternalAvatarFetch");
+          "allowExternalAvatarFetch",
+          // #9906: the startup-process flags are enabled only by the literal true
+          // (equalsIgnoreCase("true") in PSTouchFiles et al.); yes/no would persist a value
+          // the consumers read as false.
+          "startupProcessManager.PSTouchFiles",
+          "startupProcessManager.PSRemovePostEditionTasks",
+          "startupProcessManager.PSImportCustCertificates",
+          "startupProcessManager.PSRotateSecureKey");
 
   private static String validateBoolean(String key, String value) {
     String lower = value.toLowerCase(Locale.ROOT);
