@@ -1015,4 +1015,280 @@ describe("RichTextToolbar", () => {
     expect(second.innerHTML).toBe("<p>Reloaded body</p>");
     expect(first.innerHTML).toContain("<strong>");
   });
+
+  it("disables the Attributes button with a localized hint outside a link or image (#9823)", () => {
+    const target = makeTarget("<p>plain text</p>");
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    const button = screen.getByTestId(
+      "assembly-rich-attr-inspector",
+    ) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByTestId("assembly-rich-attr-hint").textContent).toBe(
+      "Select a link or an image to edit its attributes.",
+    );
+    expect(screen.queryByTestId("assembly-rich-attr-dialog")).toBeNull();
+  });
+
+  it("edits a link target and title through the Attributes dialog (#9823)", () => {
+    const target = makeTarget(
+      '<p>See <a href="https://example.com">the site</a> now</p>',
+    );
+    const anchor = target.querySelector("a") as HTMLElement;
+    const text = anchor.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(text, 2);
+    range.collapse(true);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const button = screen.getByTestId(
+      "assembly-rich-attr-inspector",
+    ) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect(screen.queryByTestId("assembly-rich-attr-hint")).toBeNull();
+    fireEvent.click(button);
+    expect(
+      screen.getByTestId("assembly-rich-attr-dialog").getAttribute("role"),
+    ).toBe("dialog");
+    const select = screen.getByTestId(
+      "assembly-rich-attr-target",
+    ) as HTMLSelectElement;
+    expect(select.value).toBe("");
+    expect(
+      (screen.getByTestId("assembly-rich-attr-title") as HTMLInputElement).value,
+    ).toBe("");
+    fireEvent.change(select, { target: { value: "_blank" } });
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-title"), {
+      target: { value: "Open the site" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(anchor.getAttribute("target")).toBe("_blank");
+    expect(anchor.getAttribute("title")).toBe("Open the site");
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+    expect(screen.queryByTestId("assembly-rich-attr-dialog")).toBeNull();
+
+    // Reopening prefills the stored values; Same window clears the target.
+    fireEvent(document, new Event("selectionchange"));
+    fireEvent.click(button);
+    expect(
+      (screen.getByTestId("assembly-rich-attr-target") as HTMLSelectElement).value,
+    ).toBe("_blank");
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-target"), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-title"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(anchor.hasAttribute("target")).toBe(false);
+    expect(anchor.hasAttribute("title")).toBe(false);
+    selection?.removeAllRanges();
+  });
+
+  it("rejects an invalid image dimension and leaves the DOM unchanged (#9823)", () => {
+    const target = makeTarget(
+      '<p><img src="/logo.png" alt="Logo" width="100"></p>',
+    );
+    const img = target.querySelector("img") as HTMLElement;
+    const range = document.createRange();
+    range.selectNode(img);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    fireEvent(document, new Event("selectionchange"));
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-inspector"));
+    expect(
+      (screen.getByTestId("assembly-rich-attr-alt") as HTMLInputElement).value,
+    ).toBe("Logo");
+    expect(
+      (screen.getByTestId("assembly-rich-attr-width") as HTMLInputElement).value,
+    ).toBe("100");
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-alt"), {
+      target: { value: "Site logo" },
+    });
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-width"), {
+      target: { value: "12.5" },
+    });
+    const before = target.innerHTML;
+    const widthInput = screen.getByTestId(
+      "assembly-rich-attr-width",
+    ) as HTMLInputElement;
+    widthInput.focus();
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(screen.getByTestId("assembly-rich-attr-error").textContent).toBe(
+      "Width and height must be whole numbers.",
+    );
+    expect(screen.getByTestId("assembly-rich-attr-error").getAttribute("role")).toBe(
+      "alert",
+    );
+    expect(target.innerHTML).toBe(before);
+    expect(screen.getByTestId("assembly-rich-attr-dialog")).toBeTruthy();
+    // Focus stays in the dialog on the offending field — never the editable
+    // region — so correcting the value cannot act on the selected image
+    // (Codex round-2 P2).
+    expect(document.activeElement).toBe(widthInput);
+    expect(onApplied).not.toHaveBeenCalled();
+
+    // Correcting the value applies every image attribute at once.
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-width"), {
+      target: { value: "320" },
+    });
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-height"), {
+      target: { value: "240" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(img.getAttribute("alt")).toBe("Site logo");
+    expect(img.getAttribute("width")).toBe("320");
+    expect(img.getAttribute("height")).toBe("240");
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+    expect(screen.queryByTestId("assembly-rich-attr-dialog")).toBeNull();
+    selection?.removeAllRanges();
+  });
+
+  it("closes the Attributes dialog with Escape and returns focus to its button (#9823)", () => {
+    const target = makeTarget('<p><a href="/x">the site</a></p>');
+    const text = target.querySelector("a")?.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(text, 1);
+    range.collapse(true);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    const button = screen.getByTestId(
+      "assembly-rich-attr-inspector",
+    ) as HTMLButtonElement;
+    fireEvent.click(button);
+    const dialog = screen.getByTestId("assembly-rich-attr-dialog");
+    // Opening focuses the first dialog field.
+    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-attr-target"));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByTestId("assembly-rich-attr-dialog")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    // The close control does the same.
+    fireEvent.click(button);
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-close"));
+    expect(screen.queryByTestId("assembly-rich-attr-dialog")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    selection?.removeAllRanges();
+  });
+
+  it("applies the inspector from a region with a lone link and no selection (#9823)", () => {
+    const target = makeTarget('<p><a href="https://example.com">the site</a></p>');
+    document.getSelection()?.removeAllRanges();
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const button = screen.getByTestId(
+      "assembly-rich-attr-inspector",
+    ) as HTMLButtonElement;
+    // The lone link is the whole-region fallback, so the button is enabled.
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-title"), {
+      target: { value: "Only link" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(target.querySelector("a")?.getAttribute("title")).toBe("Only link");
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+    expect(screen.queryByTestId("assembly-rich-attr-dialog")).toBeNull();
+  });
+
+  it("keeps a decorative empty alt when only image dimensions change (#9823)", () => {
+    const target = makeTarget('<p><img src="/spacer.gif" alt=""></p>');
+    const img = target.querySelector("img") as HTMLElement;
+    const range = document.createRange();
+    range.selectNode(img);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    fireEvent(document, new Event("selectionchange"));
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-inspector"));
+    expect(
+      (screen.getByTestId("assembly-rich-attr-alt") as HTMLInputElement).value,
+    ).toBe("");
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-width"), {
+      target: { value: "48" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(img.getAttribute("width")).toBe("48");
+    expect(img.hasAttribute("alt")).toBe(true);
+    expect(img.getAttribute("alt")).toBe("");
+    selection?.removeAllRanges();
+  });
+
+  it("keeps the inspector kind and target stable when the selection moves (#9823)", () => {
+    const target = makeTarget(
+      '<p><img src="/logo.png" alt="Logo"> <a href="/x">link</a></p>',
+    );
+    const img = target.querySelector("img") as HTMLElement;
+    const anchor = target.querySelector("a") as HTMLElement;
+    const range = document.createRange();
+    range.selectNode(img);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    render(<RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />);
+    fireEvent(document, new Event("selectionchange"));
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-inspector"));
+    expect(screen.getByTestId("assembly-rich-attr-width")).toBeTruthy();
+
+    // Move the live selection onto the link while the dialog is open.
+    const linkText = anchor.firstChild as Text;
+    const linkRange = document.createRange();
+    linkRange.setStart(linkText, 1);
+    linkRange.collapse(true);
+    selection?.removeAllRanges();
+    selection?.addRange(linkRange);
+    fireEvent(document, new Event("selectionchange"));
+
+    // The dialog stays on the opened image: image fields, no link fields.
+    expect(screen.getByTestId("assembly-rich-attr-width")).toBeTruthy();
+    expect(screen.queryByTestId("assembly-rich-attr-target")).toBeNull();
+    // Image validation still applies and leaves both elements untouched.
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-width"), {
+      target: { value: "abc" },
+    });
+    const before = target.innerHTML;
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(screen.getByTestId("assembly-rich-attr-error").textContent).toBe(
+      "Width and height must be whole numbers.",
+    );
+    expect(target.innerHTML).toBe(before);
+    // A valid Apply edits the opened image, never the link.
+    fireEvent.change(screen.getByTestId("assembly-rich-attr-width"), {
+      target: { value: "64" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-attr-apply"));
+    expect(img.getAttribute("width")).toBe("64");
+    expect(anchor.hasAttribute("title")).toBe(false);
+    expect(anchor.hasAttribute("width")).toBe(false);
+    selection?.removeAllRanges();
+  });
 });
