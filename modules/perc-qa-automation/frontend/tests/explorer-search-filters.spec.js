@@ -151,13 +151,15 @@ test.describe("Explorer SearchPanel structured filters (#9917)", () => {
         )
         .toBeGreaterThan(0);
 
-      // Free-text fallback still accepts a value outside the suggestions.
-      await contentInput.fill("Custom Content Type");
-      expect(await contentInput.inputValue()).toBe("Custom Content Type");
-
       const clear = panel.locator('[data-testid="search-panel-filter-clear"]');
       await expect(clear).toBeDisabled();
       expect(await clear.textContent()).toMatch(/Clear filters/i);
+
+      // Free-text fallback still accepts a value outside the suggestions and
+      // enables Clear filters.
+      await contentInput.fill("Custom Content Type");
+      expect(await contentInput.inputValue()).toBe("Custom Content Type");
+      await expect(clear).toBeEnabled();
     },
   );
 

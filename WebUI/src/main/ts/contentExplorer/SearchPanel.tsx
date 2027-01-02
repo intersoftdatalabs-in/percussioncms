@@ -608,27 +608,56 @@ function pushDateRangeRow(
   from: string,
   to: string,
 ): void {
-  const f = (from ?? "").trim();
-  const t = (to ?? "").trim();
+  const f = dateInputValue((from ?? "").trim());
+  const t = dateInputValue((to ?? "").trim());
   if (!f && !t) {
     return;
   }
-  const row: SearchFieldSummary = {
-    fieldName,
-    displayName,
-    operator: SEARCH_SAVE_BETWEEN_OPERATOR,
-    fieldValue: `${f},${t}`,
-    fieldType: "Date",
-    position: rows.length,
-  };
-  if (!f) {
-    row.operator = SEARCH_SAVE_LTE_OPERATOR;
-    row.fieldValue = t;
-  } else if (!t) {
-    row.operator = SEARCH_SAVE_GTE_OPERATOR;
-    row.fieldValue = f;
+  if (f && t) {
+    rows.push({
+      fieldName,
+      displayName,
+      operator: SEARCH_SAVE_BETWEEN_OPERATOR,
+      fieldValue: `${f},${savedRangeUpperBound(t)}`,
+      fieldType: "Date",
+      position: rows.length,
+    });
+  } else if (f) {
+    rows.push({
+      fieldName,
+      displayName,
+      operator: SEARCH_SAVE_GTE_OPERATOR,
+      fieldValue: f,
+      fieldType: "Date",
+      position: rows.length,
+    });
+  } else {
+    rows.push({
+      fieldName,
+      displayName,
+      operator: SEARCH_SAVE_LTE_OPERATOR,
+      fieldValue: savedRangeUpperBound(t),
+      fieldType: "Date",
+      position: rows.length,
+    });
   }
-  rows.push(row);
+}
+
+/**
+ * Saved-search upper date bounds must cover the whole day: the design-search
+ * execution path treats a bare `yyyy-MM-dd` `<=` (and the upper leg of
+ * `between`) as midnight, unlike the ad-hoc Lucene date-range query (#9917).
+ * Encoding the upper bound at 23:59:59 keeps `between` / `lessThanEqual`
+ * inclusive through the selected day.
+ */
+function savedRangeUpperBound(value: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value} 23:59:59` : value;
+}
+
+/** Editor date inputs only carry the calendar day; drop any stored time suffix. */
+function dateInputValue(value: string): string {
+  const match = /^(\d{4}-\d{2}-\d{2})(?:$|[ T])/.exec(value);
+  return match ? match[1] : value;
 }
 
 /** Transport + state contract for the saved-search manage hook (#6075). */
@@ -801,10 +830,11 @@ function applyDateRangeRow(
   value: string,
 ): void {
   const created = fieldName === SEARCH_FIELD_CREATED_DATE;
+  const day = dateInputValue(value);
   if (operator === SEARCH_SAVE_BETWEEN_OPERATOR.toLowerCase()) {
     const comma = value.indexOf(",");
-    const from = (comma >= 0 ? value.slice(0, comma) : value).trim();
-    const to = comma >= 0 ? value.slice(comma + 1).trim() : "";
+    const from = dateInputValue((comma >= 0 ? value.slice(0, comma) : value).trim());
+    const to = dateInputValue(comma >= 0 ? value.slice(comma + 1).trim() : "");
     if (created) {
       next.createdFrom = from;
       next.createdTo = to;
@@ -815,22 +845,22 @@ function applyDateRangeRow(
     return;
   }
   if (operator === SEARCH_SAVE_GTE_OPERATOR.toLowerCase()) {
-    if (created) next.createdFrom = value;
-    else next.modifiedFrom = value;
+    if (created) next.createdFrom = day;
+    else next.modifiedFrom = day;
     return;
   }
   if (operator === SEARCH_SAVE_LTE_OPERATOR.toLowerCase()) {
-    if (created) next.createdTo = value;
-    else next.modifiedTo = value;
+    if (created) next.createdTo = day;
+    else next.modifiedTo = day;
     return;
   }
   // Legacy exact-date row: hydrates as a single-day inclusive range.
   if (created) {
-    next.createdFrom = value;
-    next.createdTo = value;
+    next.createdFrom = day;
+    next.createdTo = day;
   } else {
-    next.modifiedFrom = value;
-    next.modifiedTo = value;
+    next.modifiedFrom = day;
+    next.modifiedTo = day;
   }
 }
 

@@ -268,14 +268,16 @@ describe("SearchPanel structured filters (#9917)", () => {
       contentType: "Page",
       workflowState: "Live",
     });
+    // Upper bounds carry 23:59:59 so saved-search <= includes the whole day;
+    // the form hydration below still shows the date-only value.
     expect(byField(both, SEARCH_FIELD_CREATED_DATE)).toMatchObject({
       operator: SEARCH_SAVE_BETWEEN_OPERATOR,
-      fieldValue: "2026-01-01,2026-01-31",
+      fieldValue: "2026-01-01,2026-01-31 23:59:59",
       fieldType: "Date",
     });
     expect(byField(both, SEARCH_FIELD_MODIFIED_DATE)).toMatchObject({
       operator: SEARCH_SAVE_BETWEEN_OPERATOR,
-      fieldValue: "2026-02-01,2026-02-28",
+      fieldValue: "2026-02-01,2026-02-28 23:59:59",
       fieldType: "Date",
     });
     expect(advancedFromSearchFields(both)).toMatchObject({
@@ -299,7 +301,7 @@ describe("SearchPanel structured filters (#9917)", () => {
     });
     expect(byField(oneSided, SEARCH_FIELD_MODIFIED_DATE)).toMatchObject({
       operator: SEARCH_SAVE_LTE_OPERATOR,
-      fieldValue: "2026-03-31",
+      fieldValue: "2026-03-31 23:59:59",
     });
     expect(advancedFromSearchFields(oneSided)).toMatchObject({
       createdFrom: "2026-03-01",
