@@ -1282,6 +1282,15 @@ export const EXPLORER_MSG = {
    * the confirm and the report with only the holder in the detail.
    */
   BULK_PUBLISH_CHECKED_OUT: "perc.ui.explorer@Checked out to {user}",
+  /**
+   * Single-item Publish Now lock guard (#9876, parent #4530): mirrors the
+   * Take Down guard (#7879) / Stage guard (#7891) / Schedule guard (#7909) —
+   * the item is checked out to another user, so dispatch stops before the
+   * confirm and names the holder instead of publishing a locked row.
+   * Folder Publish Now reuses {@link BULK_PUBLISH_CHECKED_OUT} per child.
+   */
+  PUBLISH_CHECKED_OUT:
+    "perc.ui.explorer@Cannot publish {name}: checked out to {user}",
   BULK_PUBLISH_NOTHING_PUBLISHABLE:
     "perc.ui.explorer@Nothing in the selection can be published. Locked items and folders are not published.",
   /**

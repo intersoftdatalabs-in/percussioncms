@@ -1380,7 +1380,12 @@ async function publishFolderSelection(
   if (!ok) {
     return { kind: "rest" };
   }
-  const result = await publishSelectedFolder(folder);
+  // Per-child checkout-lock preflight (#9876, parent #4530): locked
+  // children are named and skipped inside publishSelectedFolder while
+  // the rest of the folder still publishes.
+  const result = await publishSelectedFolder(folder, {
+    lookupLock: ctx.lookupTakedownLock ?? lookupCheckoutOwner,
+  });
   const nothing =
     result.publishedIds.length === 0 &&
     result.failures.length === 0 &&
@@ -3060,7 +3065,8 @@ async function handlePurgeAction(
 
 /**
  * Checked-out / locked preflight shared by single-item Take Down (#7879),
- * Stage, and Remove-from-Staging (#7891, parent #4530). Returns the
+ * Stage, and Remove-from-Staging (#7891), Schedule (#7909), and Publish
+ * Now (#9876, parent #4530). Returns the
  * blocking result when another user holds the checkout — naming the holder
  * instead of firing the action at a locked row — and null when the action
  * may proceed (not checked out, own checkout, or a failed lookup, which
@@ -4007,6 +4013,17 @@ async function handlePublishNowAction(action: MenuAction, ctx: ActionDispatchCon
     }
     if (isFolder(item)) {
       return publishFolderSelection(ctx, item);
+    }
+    // Checked-out / locked guard (#9876, parent #4530): mirrors the
+    // single-item Take Down / Stage / Schedule guards — stop before the
+    // confirm with a clear message when another user holds the checkout.
+    const publishBlocked = await checkoutLockBlock(
+      ctx,
+      item,
+      EXPLORER_MSG.PUBLISH_CHECKED_OUT,
+    );
+    if (publishBlocked) {
+      return publishBlocked;
     }
     const ok = await dispatchConfirm(ctx,
       EXPLORER_MSG.CONFIRM_PUBLISH_NOW,
