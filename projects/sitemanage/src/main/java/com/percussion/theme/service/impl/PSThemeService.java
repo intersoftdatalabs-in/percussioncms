@@ -537,6 +537,10 @@ public class PSThemeService implements IPSThemeService {
   public PSThemeSummary createFromDefault(String newTheme)
       throws DataServiceLoadException, DataServiceNotFoundException, DataServiceSaveException {
     notEmpty(newTheme);
+    // CWE-22/CWE-23: segment-check at the entry point, mirroring create()/delete()
+    // (alert #2166; previously validation happened only transitively via
+    // getNewThemeFolder after the default-theme root was resolved)
+    PSPathInjectionGuard.requireSafeFileName(newTheme);
 
     // get the existing theme directory
     File existingThemeFolder = getOriginalThemeFolder();
