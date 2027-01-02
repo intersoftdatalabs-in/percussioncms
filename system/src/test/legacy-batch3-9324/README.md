@@ -91,4 +91,4 @@ archived copies removed:
   `admin1`/`demo`; the provider's JDBC access is routed to H2 via the `PSConnectionHelper` static
   stub and the role-manager locators are stubbed for the `loginDisabled` attribute lookup.
 
-Six archived classes remain for #9451.
+Five archived classes remain for #9451.
