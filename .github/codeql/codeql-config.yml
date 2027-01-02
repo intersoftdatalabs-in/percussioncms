@@ -862,3 +862,34 @@ query-filters:
         Same custom-barrier FP family as #2110-2114/#2148-2151; CodeQL
         does not model the barrier. Tests: richTextCommands.test.ts,
         RichTextToolbar.test.tsx.
+  # --- js/xss residual (security-audit #2167, tiptapWordPaste DOMParser) ---
+  # Runtime (this PR): sanitizeWordPastedHtml parses pasted Word HTML only
+  # into an inert DOMParser document (scripts/event handlers never fire
+  # there), then sanitizeNode applies the keep-tag allowlist: script/style/
+  # xml/meta/link subtrees dropped, unknown/office elements unwrapped,
+  # every attribute dropped except a[href] (isPastedLinkHrefSafe rejects
+  # javascript:/data:/vbscript: incl. entity/control-char spellings),
+  # img[src] (isPastedImageSrcSafe rejects javascript:/vbscript: and
+  # non-image data:), img[alt], td/th colspan/rowspan, text-align style.
+  # CodeQL does not model this custom barrier (same verified-FP family as
+  # #2122 parseFromString and #2161/#2162 template.innerHTML in this file).
+  # Tests: tiptapWordPaste.test.ts hostile-payload cases (#2167).
+  - exclude:
+      id: js/xss
+      paths:
+        - "WebUI/src/main/ts/editor/tiptap/tiptapWordPaste.ts"
+        - "**/tiptap/tiptapWordPaste.ts"
+      reason: >-
+        Alert #2167 (security-audit tracking #9967): user-provided HTML at
+        DOMParser.parseFromString in sanitizeWordPastedHtml. The parse
+        target is an inert document never attached to the live DOM; the
+        allowlist sanitizer then strips script subtrees, event handlers,
+        active elements (iframe/form/object/svg-math foreign content),
+        and active-scheme href/src values before body.innerHTML is
+        re-serialized to the editor paste transform. Runtime fix in the
+        same PR: isPastedImageSrcSafe drops javascript:/vbscript: and
+        non-image data: img sources (data:image/*, http(s), and relative
+        sources retained). Short same-line // codeql[js/xss] on the exact
+        sink line documents the residual. Tests: tiptapWordPaste.test.ts
+        (script/on*/iframe/svg stripped; entity/tab-obfuscated hrefs and
+        active-scheme img srcs dropped; data:image kept).

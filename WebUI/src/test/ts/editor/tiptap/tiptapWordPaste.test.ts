@@ -13,6 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  isPastedImageSrcSafe,
   isPastedLinkHrefSafe,
   looksLikeWordHtml,
   markTipTapWordPasteCapable,
@@ -156,6 +157,66 @@ describe("tiptapWordPaste", () => {
     expect(out).toContain("<ul><li>One</li></ul>");
     expect(out).toContain("<ol><li>Two</li></ol>");
     expect(out).toContain("<ul><li>Three</li></ul>");
+  });
+
+  // Alert #2167 (js/xss at the DOMParser sink): hostile Word-marked
+  // payloads must lose every active element, event handler, and
+  // active-scheme URL before the sanitized HTML is re-serialized. The
+  // DOMParser document is inert and sanitizeNode then applies the
+  // allowlist; these cases pin that contract end to end.
+  it("strips script subtrees, event handlers, and active elements (#2167)", () => {
+    const word =
+      '<p class="MsoNormal" onclick="alert(1)">A<script>alert(1)</script>B' +
+      '<img src="x.png" onerror="alert(1)" alt="y">' +
+      '<iframe srcdoc="<script>alert(1)</script>"></iframe>' +
+      '<svg onload="alert(1)"><a xlink:href="javascript:alert(1)"><text>click</text></a></svg></p>';
+    const out = sanitizeWordPastedHtml(word);
+    expect(out).not.toContain("<script");
+    expect(out).not.toContain("alert(1)");
+    expect(out).not.toContain("onerror");
+    expect(out).not.toContain("onclick");
+    expect(out).not.toContain("onload");
+    expect(out).not.toContain("<iframe");
+    expect(out).not.toContain("javascript:");
+    expect(out).toContain("AB");
+    expect(out).toContain('src="x.png"');
+  });
+
+  it("drops entity- and control-obfuscated javascript hrefs (#2167)", () => {
+    const word =
+      '<p class="MsoNormal"><a href="&#106;avascript:alert(1)">a</a>' +
+      '<a href="java\tscript:alert(1)">b</a></p>';
+    const out = sanitizeWordPastedHtml(word);
+    expect(out).not.toContain("javascript:");
+    expect(out).toContain(">a</a>");
+    expect(out).toContain(">b</a>");
+  });
+
+  it("drops active-scheme image sources but keeps contracted ones (#2167)", () => {
+    const word =
+      '<p class="MsoNormal"><img src="javascript:alert(1)" alt="bad">' +
+      '<img src="data:text/html,<script>alert(1)</script>" alt="bad2">' +
+      '<img src="data:image/png;base64,AAA" alt="good">' +
+      '<img src="/Rhythmyx/Assets/i.png" alt="rel"></p>';
+    const out = sanitizeWordPastedHtml(word);
+    expect(out).not.toContain("javascript:");
+    expect(out).not.toContain("data:text/html");
+    expect(out).not.toContain("<script");
+    expect(out).toContain('src="data:image/png;base64,AAA"');
+    expect(out).toContain('src="/Rhythmyx/Assets/i.png"');
+  });
+
+  it("applies the pasted-image source policy (#2167)", () => {
+    expect(isPastedImageSrcSafe("data:image/png;base64,AAA")).toBe(true);
+    expect(isPastedImageSrcSafe("DATA:IMAGE/JPEG;base64,AAA")).toBe(true);
+    expect(isPastedImageSrcSafe("https://example.com/i.png")).toBe(true);
+    expect(isPastedImageSrcSafe("/Rhythmyx/Assets/i.png")).toBe(true);
+    expect(isPastedImageSrcSafe("javascript:alert(1)")).toBe(false);
+    expect(isPastedImageSrcSafe("  JaVaScRiPt:alert(1)")).toBe(false);
+    expect(isPastedImageSrcSafe("vbscript:msgbox(1)")).toBe(false);
+    expect(isPastedImageSrcSafe("data:text/html,<p>x</p>")).toBe(false);
+    expect(isPastedImageSrcSafe("")).toBe(false);
+    expect(isPastedImageSrcSafe("https://example.com/\u0000x")).toBe(false);
   });
 
   it("publishes the Word-paste capability marker on module load (#5945)", () => {
