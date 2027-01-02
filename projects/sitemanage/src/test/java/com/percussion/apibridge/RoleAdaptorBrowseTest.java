@@ -43,6 +43,7 @@ import com.percussion.services.workflow.data.PSWorkflowRole;
 import com.percussion.utils.guid.IPSGuid;
 import com.percussion.webservices.security.IPSSecurityDesignWs;
 import jakarta.ws.rs.WebApplicationException;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -195,6 +196,34 @@ class RoleAdaptorBrowseTest {
 
     RoleBrowseCatalog catalog = adaptor.browseRoles(null, null);
     assertTrue(catalog.getRoles().isEmpty());
+  }
+
+  @Test
+  void browse_nullRoleSummariesIsEmptyCatalog() throws Exception {
+    when(securityDesignWs.findRoles(isNull())).thenReturn(null);
+    when(securityDesignWs.findCommunities(isNull())).thenReturn(List.of());
+    when(workflowService.findWorkflowsByName(null)).thenReturn(List.of());
+
+    RoleBrowseCatalog catalog = adaptor.browseRoles(null, null);
+    assertTrue(catalog.getRoles().isEmpty());
+  }
+
+  @Test
+  void browse_skipsNullBlankAndGuidlessSummariesAndSortsCaseInsensitively() throws Exception {
+    IPSCatalogSummary alpha = roleSummary("Alpha", null, guid(101));
+    IPSCatalogSummary beta = roleSummary("beta", null, null);
+    IPSCatalogSummary blank = roleSummary("   ", null, guid(102));
+    when(securityDesignWs.findRoles(isNull()))
+        .thenReturn(Arrays.asList(beta, null, blank, alpha));
+    when(securityDesignWs.findCommunities(isNull())).thenReturn(List.of());
+    when(workflowService.findWorkflowsByName(null)).thenReturn(List.of());
+    when(roleService.find(any())).thenReturn(null);
+
+    RoleBrowseCatalog catalog = adaptor.browseRoles(null, null);
+    assertEquals(2, catalog.getRoles().size());
+    assertEquals("Alpha", catalog.getRoles().get(0).getName());
+    assertEquals("beta", catalog.getRoles().get(1).getName());
+    assertTrue(byName(catalog, "beta").getCommunities().isEmpty());
   }
 
   private static RoleBrowseEntry byName(RoleBrowseCatalog catalog, String name) {

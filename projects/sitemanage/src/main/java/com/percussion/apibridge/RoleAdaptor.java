@@ -713,74 +713,20 @@ public class RoleAdaptor implements IRoleAdaptor {
   public RoleBrowseCatalog browseRoles(URI baseUri, String groupFilter) {
     requireAdmin();
     RoleBrowseGroup filter = RoleBrowseGroup.fromWire(groupFilter);
+    RoleCatalogScan scan = scanRoleSummaries(securityDesignWs.findRoles(null));
 
-    List<IPSCatalogSummary> roleSummaries = securityDesignWs.findRoles(null);
-    Map<String, String> descriptions = new HashMap<>();
-    Map<String, String> homePages = new HashMap<>();
-    Map<Long, String> roleIdToName = new HashMap<>();
-    List<String> roleNames = new ArrayList<>();
-    if (roleSummaries != null) {
-      for (IPSCatalogSummary summary : roleSummaries) {
-        if (summary == null || StringUtils.isBlank(summary.getName())) {
-          continue;
-        }
-        String name = summary.getName();
-        roleNames.add(name);
-        // Design-object summaries do not store a description (PSRole#getDescription is
-        // always null). Create and update persist the text on the backend role.
-        // Home page is metadata, not a catalog-summary field.
-        StoredRoleFields stored = storedRoleFields(name);
-        String description = summary.getDescription();
-        if (StringUtils.isBlank(description)) {
-          description = stored.description();
-        }
-        if (StringUtils.isNotBlank(description)) {
-          descriptions.put(name, description.trim());
-        }
-        if (StringUtils.isNotBlank(stored.homePage())) {
-          homePages.put(name, stored.homePage().trim());
-        }
-        if (summary.getGUID() != null) {
-          roleIdToName.put(summary.getGUID().longValue(), name);
-        }
-      }
-    }
-
-    Map<String, Set<String>> communitiesByRole = loadCommunityMembership(roleIdToName);
+    Map<String, Set<String>> communitiesByRole = loadCommunityMembership(scan.roleIdToName());
     Map<String, Set<String>> workflowsByRole = loadWorkflowMembership();
 
     List<RoleBrowseEntry> entries = new ArrayList<>();
-    for (String name : roleNames) {
-      Set<String> communities =
-          communitiesByRole.getOrDefault(name, Set.of()).stream()
-              .collect(Collectors.toCollection(() -> new TreeSet<>(String.CASE_INSENSITIVE_ORDER)));
-      Set<String> workflows =
-          workflowsByRole.getOrDefault(name, Set.of()).stream()
-              .collect(Collectors.toCollection(() -> new TreeSet<>(String.CASE_INSENSITIVE_ORDER)));
-
-      List<String> groups = new ArrayList<>();
-      if (!communities.isEmpty()) {
-        groups.add(RoleBrowseGroup.COMMUNITY.getWireValue());
-      }
-      if (!workflows.isEmpty()) {
-        groups.add(RoleBrowseGroup.WORKFLOW.getWireValue());
-      }
-      if (groups.isEmpty()) {
-        groups.add(RoleBrowseGroup.UNASSIGNED.getWireValue());
-      }
-
+    for (String name : scan.roleNames()) {
+      Set<String> communities = sortedRoleSet(communitiesByRole, name);
+      Set<String> workflows = sortedRoleSet(workflowsByRole, name);
+      List<String> groups = roleGroups(communities, workflows);
       if (filter != null && !groups.contains(filter.getWireValue())) {
         continue;
       }
-
-      RoleBrowseEntry entry = new RoleBrowseEntry();
-      entry.setName(name);
-      entry.setDescription(descriptions.get(name));
-      entry.setHomePage(homePages.get(name));
-      entry.setGroups(groups);
-      entry.setCommunities(new ArrayList<>(communities));
-      entry.setWorkflows(new ArrayList<>(workflows));
-      entries.add(entry);
+      entries.add(toBrowseEntry(name, scan, groups, communities, workflows));
     }
 
     entries.sort(
@@ -792,6 +738,86 @@ public class RoleAdaptor implements IRoleAdaptor {
       catalog.setGroup(filter.getWireValue());
     }
     return catalog;
+  }
+
+  /** Catalog data collected from the design-object role summaries. */
+  private record RoleCatalogScan(
+      List<String> roleNames,
+      Map<String, String> descriptions,
+      Map<String, String> homePages,
+      Map<Long, String> roleIdToName) {}
+
+  /** Index defined role summaries by name, description, home page, and GUID. */
+  private RoleCatalogScan scanRoleSummaries(List<IPSCatalogSummary> roleSummaries) {
+    List<String> roleNames = new ArrayList<>();
+    Map<String, String> descriptions = new HashMap<>();
+    Map<String, String> homePages = new HashMap<>();
+    Map<Long, String> roleIdToName = new HashMap<>();
+    if (roleSummaries == null) {
+      return new RoleCatalogScan(roleNames, descriptions, homePages, roleIdToName);
+    }
+    for (IPSCatalogSummary summary : roleSummaries) {
+      if (summary == null || StringUtils.isBlank(summary.getName())) {
+        continue;
+      }
+      String name = summary.getName();
+      roleNames.add(name);
+      // Design-object summaries do not store a description (PSRole#getDescription is
+      // always null). Create and update persist the text on the backend role.
+      // Home page is metadata, not a catalog-summary field.
+      StoredRoleFields stored = storedRoleFields(name);
+      String description = summary.getDescription();
+      if (StringUtils.isBlank(description)) {
+        description = stored.description();
+      }
+      if (StringUtils.isNotBlank(description)) {
+        descriptions.put(name, description.trim());
+      }
+      if (StringUtils.isNotBlank(stored.homePage())) {
+        homePages.put(name, stored.homePage().trim());
+      }
+      if (summary.getGUID() != null) {
+        roleIdToName.put(summary.getGUID().longValue(), name);
+      }
+    }
+    return new RoleCatalogScan(roleNames, descriptions, homePages, roleIdToName);
+  }
+
+  /** Case-insensitive sorted membership names for one role. */
+  private static Set<String> sortedRoleSet(Map<String, Set<String>> byRole, String name) {
+    return byRole.getOrDefault(name, Set.of()).stream()
+        .collect(Collectors.toCollection(() -> new TreeSet<>(String.CASE_INSENSITIVE_ORDER)));
+  }
+
+  /** Wire group labels for a role: community, workflow, or unassigned when neither. */
+  private static List<String> roleGroups(Set<String> communities, Set<String> workflows) {
+    List<String> groups = new ArrayList<>();
+    if (!communities.isEmpty()) {
+      groups.add(RoleBrowseGroup.COMMUNITY.getWireValue());
+    }
+    if (!workflows.isEmpty()) {
+      groups.add(RoleBrowseGroup.WORKFLOW.getWireValue());
+    }
+    if (groups.isEmpty()) {
+      groups.add(RoleBrowseGroup.UNASSIGNED.getWireValue());
+    }
+    return groups;
+  }
+
+  private static RoleBrowseEntry toBrowseEntry(
+      String name,
+      RoleCatalogScan scan,
+      List<String> groups,
+      Set<String> communities,
+      Set<String> workflows) {
+    RoleBrowseEntry entry = new RoleBrowseEntry();
+    entry.setName(name);
+    entry.setDescription(scan.descriptions().get(name));
+    entry.setHomePage(scan.homePages().get(name));
+    entry.setGroups(groups);
+    entry.setCommunities(new ArrayList<>(communities));
+    entry.setWorkflows(new ArrayList<>(workflows));
+    return entry;
   }
 
   /** Description and home page from the backend role, or blanks when the lookup fails. */
