@@ -327,10 +327,10 @@ class ConfigurationCatalogAuditStartupWritableTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> adaptor.updateValue(FILE_PATH_KEY, Path.of("..").resolve("evil").toString()));
-    // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (#9906) — deliberately a
-    // Windows-shaped traversal payload proving backslash segments are rejected on every OS.
     assertThrows(
         IllegalArgumentException.class,
+        // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (#9906) — deliberately a
+        // Windows-shaped traversal payload proving backslash segments are rejected on every OS.
         () -> adaptor.updateValue(FILE_PATH_KEY, "C:\\logs\\..\\evil"));
     assertThrows(
         IllegalArgumentException.class,
