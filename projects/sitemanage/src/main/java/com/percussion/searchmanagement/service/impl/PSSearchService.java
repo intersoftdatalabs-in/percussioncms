@@ -471,7 +471,6 @@ public class PSSearchService implements IPSSearchService {
 
   @Override
   public PSSearchCriteria validateSearchCriteria(PSSearchCriteria criteria) {
-    PSSearchDateRangeCriteria.validateDateRangeCriteria(criteria);
     SecureStringUtils.DatabaseType type = null;
     if (systemService.isMySQL()) {
       type = SecureStringUtils.DatabaseType.MYSQL;

@@ -85,6 +85,8 @@ public class PSSearchRestService {
   /** Sanitize any input for invalid characters / parameters. */
   protected void sanitizeCriteria(PSSearchCriteria criteria) {
     if (criteria != null) {
+      // Typed date-range bounds must be ISO dates with start <= end (#9917).
+      PSSearchDateRangeCriteria.validateDateRangeCriteria(criteria);
       var q = criteria.getQuery();
       if (q != null) {
         q = SecureStringUtils.sanitizeStringForHTML(q);

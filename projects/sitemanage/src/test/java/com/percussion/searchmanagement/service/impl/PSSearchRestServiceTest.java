@@ -60,6 +60,33 @@ class PSSearchRestServiceTest {
   }
 
   @Test
+  void sanitizeCriteriaRejectsInvalidDateRangeBounds() {
+    PSSearchRestService restService = new PSSearchRestService(null, null, null);
+    PSSearchCriteria badFormat = new PSSearchCriteria();
+    badFormat.setCreatedFrom("01/02/2026");
+    var invalid =
+        assertThrows(IllegalArgumentException.class, () -> restService.sanitizeCriteria(badFormat));
+    assertTrue(invalid.getMessage().contains("createdFrom"));
+
+    PSSearchCriteria reversed = new PSSearchCriteria();
+    reversed.setModifiedFrom("2026-05-01");
+    reversed.setModifiedTo("2026-04-30");
+    var reversedEx =
+        assertThrows(IllegalArgumentException.class, () -> restService.sanitizeCriteria(reversed));
+    assertTrue(reversedEx.getMessage().contains("modifiedFrom"));
+
+    PSSearchCriteria valid = new PSSearchCriteria();
+    valid.setQuery("q");
+    valid.setCreatedFrom("2026-01-01");
+    valid.setCreatedTo("2026-01-31");
+    valid.setModifiedFrom("2026-02-01");
+    restService.sanitizeCriteria(valid);
+    assertEquals("2026-01-01", valid.getCreatedFrom());
+    assertEquals("2026-01-31", valid.getCreatedTo());
+    assertEquals("2026-02-01", valid.getModifiedFrom());
+  }
+
+  @Test
   void sanitizeCriteriaHandlesNullAndEmptySearchFields() {
     PSSearchRestService restService = new PSSearchRestService(null, null, null);
     PSSearchCriteria criteria = new PSSearchCriteria();
