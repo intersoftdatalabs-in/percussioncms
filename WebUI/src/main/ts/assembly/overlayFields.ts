@@ -435,6 +435,125 @@ export function nulHtmlFieldNames(
   return names;
 }
 
+/** Elements whose mere presence is executable or embeds active content. */
+const UNSAFE_HTML_ELEMENTS = new Set([
+  "SCRIPT",
+  "STYLE",
+  "IFRAME",
+  "OBJECT",
+  "EMBED",
+  "LINK",
+  "META",
+  "FORM",
+  "BASE",
+  "TEMPLATE",
+  // SVG SMIL/animation mutators can set a link attribute to javascript:
+  // after the static markup passes (same contract as the rich-text
+  // sanitizer's UNSAFE_ELEMENTS).
+  "ANIMATE",
+  "ANIMATECOLOR",
+  "ANIMATEMOTION",
+  "ANIMATETRANSFORM",
+  "SET",
+  "DISCARD",
+  "MPATH",
+  "HANDLER",
+]);
+
+/** URL attributes whose value can navigate or load. */
+const UNSAFE_HTML_URL_ATTRS = new Set([
+  "href",
+  "src",
+  "action",
+  "formaction",
+  "xlink:href",
+]);
+
+const UNSAFE_HTML_SCHEMES = ["javascript:", "data:", "vbscript:"];
+
+function unsafeHtmlScheme(value: string): boolean {
+  const head = value.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
+  return UNSAFE_HTML_SCHEMES.some((scheme) => head.startsWith(scheme));
+}
+
+/** Attribute-aware unsafe check: real event handlers and unsafe URL schemes. */
+function unsafeHtmlAttribute(name: string, value: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower.startsWith("on") || lower === "srcdoc") {
+    return true;
+  }
+  if (lower === "srcset") {
+    return value
+      .split(",")
+      .some((candidate) => unsafeHtmlScheme(candidate.trim()));
+  }
+  return UNSAFE_HTML_URL_ATTRS.has(lower) && unsafeHtmlScheme(value);
+}
+
+/**
+ * True when HTML markup carries executable or active content: script/style/
+ * frame/form elements, inline event-handler attributes, {@code srcdoc}, or
+ * {@code javascript:}/{@code data:}/{@code vbscript:} URLs on link/load
+ * attributes. Attribute-aware (unlike the Content Editor regex heuristic):
+ * ordinary text or URL query parameters such as {@code ?only=published}
+ * are never mistaken for an event handler. Parsing uses an inert DOMParser
+ * document, so nothing runs before the check.
+ */
+export function htmlContainsUnsafeMarkup(value: string): boolean {
+  const html = value ?? "";
+  if (html.trim().length === 0) {
+    return false;
+  }
+  if (typeof DOMParser === "undefined") {
+    // Non-DOM environment: fall back to the narrow executable-tag check.
+    return /<\s*(?:script|iframe|object|embed)\b/i.test(html);
+  }
+  const parsed = new DOMParser().parseFromString(
+    `<body>${html}</body>`,
+    "text/html",
+  );
+  // Query the whole parsed document (html/head/body and descendants): a
+  // wrapper like <body onload> merges its attributes onto parsed.body, and
+  // head-only elements must be inspected too.
+  for (const el of [...parsed.querySelectorAll("*")]) {
+    if (UNSAFE_HTML_ELEMENTS.has(el.tagName.toUpperCase())) {
+      return true;
+    }
+    for (const attr of [...el.attributes]) {
+      if (unsafeHtmlAttribute(attr.name, attr.value)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * HTML fields among the submitted, changed edits whose value carries unsafe
+ * markup (script/frame/form elements, inline event handlers, unsafe URL
+ * schemes). The inline toolbar sanitizes every insert; this gate blocks
+ * unsafe markup that reaches a save another way before any PUT. Only values
+ * actually being written are checked: an untouched stored HTML field must
+ * not block an unrelated field save or inline commit. Ordinary text and URL
+ * query parameters are never treated as executable attributes.
+ */
+export function unsafeHtmlFieldNames(
+  fields: readonly Pick<OverlayField, "name" | "kind">[],
+  edits: readonly OverlayFieldEdit[],
+  baseline: ReadonlyMap<string, string>,
+): string[] {
+  const htmlNames = new Set(
+    fields.filter((field) => field.kind === "html").map((field) => field.name),
+  );
+  const names = new Set<string>();
+  for (const edit of changedOverlayEdits([...edits], baseline)) {
+    if (htmlNames.has(edit.name) && htmlContainsUnsafeMarkup(edit.value)) {
+      names.add(edit.name);
+    }
+  }
+  return [...names];
+}
+
 /**
  * True when a link value contains a NUL.
  * A NUL cannot be stored in item field XML / JDBC text.

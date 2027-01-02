@@ -542,6 +542,9 @@ appears for that region:
 | Browse managed link | Opens the content picker; picking a managed page or asset links the current selection to it (with its dependent-id reference) without leaving the editor |
 | Insert image | Opens the content picker; picking a managed image inserts it at the cursor/selection with its alt text and dependent-id reference |
 | Unlink | Removes the link at the cursor/selection, keeping the linked text; enabled only while the cursor or selection is inside a link |
+| Insert HTML fragment | Opens a panel for a raw HTML snippet; on insert the snippet is sanitized — script/style/frame elements, inline event handlers, and `javascript:`/`data:`/`vbscript:` addresses are stripped or refused, and a snippet that is entirely unsafe leaves the region unchanged |
+| Insert global variable | Opens a panel listing the CMS global variables (the REST `percglobalvariables` table, falling back to manual name entry when the table cannot load); inserting writes the stored `perc-global-variable-marker` span with the variable's value |
+| Insert inline template | Opens a panel that browses to a CMS item and loads its allowed snippet-template variants; choosing a variant and **Apply** writes an inline-template link (`rxinlineslot="105"`, `inlinetype="rxvariant"`, with the item's `sys_dependentid` and the variant's `sys_dependentvariantid`) at the cursor. The link text stays editable after the pick; editing the path clears the picked item and variant so **Apply** disables again until another item is browsed. **Apply** stays disabled until an item and variant resolve, and an unsafe path such as `javascript:` is never inserted |
 | Clear formatting | Removes inline formatting from the selection |
 
 The toolbar is one Tab stop with arrow-key travel (the block-format
@@ -554,7 +557,10 @@ selection to the region; a picked item whose resolved address uses an
 unsafe scheme (`javascript:`, `data:`, …) is refused with a notice and
 leaves the region markup unchanged.
 Formatting edits the region markup in place, so the normal **Save
-fields** persists it and it is still there after reload. (The full
+fields** persists it and it is still there after reload. Any inline HTML
+edit that still carries script or event markup, or a `javascript:` address,
+is refused before the save with **That HTML contains script or event markup
+that cannot be saved** and the stored value stays. (The full
 TipTap toolbar with text/highlight color and bookmarks lives in the
 Content Editor — see [Content Editor](id:admin-content-editor).)
 

@@ -164,6 +164,32 @@ describe("pageEditorChrome helpers (spec 998 T016)", () => {
     ]);
   });
 
+  it("refuses unsafe HTML metadata edits before save (#9846)", () => {
+    const rows = [
+      {
+        name: "page_description",
+        value: "<p>Safe</p>",
+        control: "sys_default_richtext_editor",
+        label: "Body",
+        readOnly: false,
+        kind: "html",
+        required: false,
+      },
+    ] as unknown as Parameters<typeof validateMetadataDraft>[0];
+    expect(
+      validateMetadataDraft(rows, {
+        page_description: '<p onclick="alert(1)">x</p>',
+      }),
+    ).toEqual([
+      { name: "page_description", reason: "unsafe", kind: "html" },
+    ]);
+    expect(
+      validateMetadataDraft(rows, {
+        page_description: "<p>Safe change</p>",
+      }),
+    ).toEqual([]);
+  });
+
   it("patches only this item's metadata rows from an applied autosave draft", () => {
     const rows = buildPageMetadataPanel(payload, schema).rows;
     expect(

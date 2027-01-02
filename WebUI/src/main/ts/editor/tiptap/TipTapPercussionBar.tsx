@@ -67,7 +67,6 @@ import {
   findAllowedTemplateMenus,
   mapActionMenusToMenuActions,
 } from "../../api/contentExplorer/actionMenuApi";
-import type { MenuAction } from "../../api/contentExplorer/types";
 import { fetchGlobalVariables } from "../../api/dashboard/gadgetApi";
 import type { GlobalVariableEntry } from "../../api/dashboard/gadgetApi";
 import { fetchInlineRenderLink } from "../../api/contentExplorer/renderLinkApi";
@@ -95,6 +94,7 @@ import {
 import { ContentPickerDialog, type ContentPickerSelection } from "./ContentPickerDialog";
 import { TipTapRovingContext, TipTapToolButton } from "./TipTapToolbar";
 import { isPastedLinkHrefSafe } from "./tiptapWordPaste";
+import { collectTemplateChoices, type TemplateChoice } from "./tiptapTemplateChoices";
 
 export interface TipTapPercussionBarProps {
   /** Mounted editor. Null (pre-mount) renders disabled controls. */
@@ -391,76 +391,6 @@ interface PanelProps {
   /** Stable dialog element id, wired to the invoking trigger's aria-controls. */
   dialogId: string;
   onClose: () => void;
-}
-
-/** Snippet-template choice offered after a managed inline-template pick. */
-interface TemplateChoice {
-  id: string;
-  label: string;
-}
-
-/**
- * Read the snippet-template id out of a mapped template menu action —
- * same parameter/query contract the Explorer Active Assembly preview uses
- * ({@code sys_template} / {@code templateId} / {@code sys_variantid}).
- */
-function templateIdFromMenuAction(action: MenuAction): number | null {
-  for (const p of action.parameters ?? []) {
-    const key = (p.name ?? "").toLowerCase();
-    if (key === "sys_template" || key === "templateid" || key === "sys_variantid") {
-      const id = Number(p.value);
-      if (Number.isFinite(id) && id > 0) {
-        return id;
-      }
-    }
-  }
-  try {
-    const params = new URL(action.url ?? "", "http://localhost/").searchParams;
-    let raw: string | null = null;
-    params.forEach((value, key) => {
-      if (raw != null) {
-        return;
-      }
-      const normalized = key.toLowerCase();
-      if (
-        normalized === "sys_template" ||
-        normalized === "templateid" ||
-        normalized === "sys_variantid"
-      ) {
-        raw = value;
-      }
-    });
-    const id = raw == null ? NaN : Number(raw);
-    if (Number.isFinite(id) && id > 0) {
-      return id;
-    }
-  } catch {
-    /* relative or absent action URL: no template id */
-  }
-  return null;
-}
-
-/** Depth-first snippet-template choices from mapped template menus. */
-function collectTemplateChoices(actions: readonly MenuAction[]): TemplateChoice[] {
-  const out: TemplateChoice[] = [];
-  const seen = new Set<string>();
-  const visit = (list: readonly MenuAction[]): void => {
-    for (const action of list) {
-      const id = templateIdFromMenuAction(action);
-      if (id != null) {
-        const key = String(id);
-        if (!seen.has(key)) {
-          seen.add(key);
-          out.push({ id: key, label: action.label || action.name });
-        }
-      }
-      if (action.children && action.children.length > 0) {
-        visit(action.children);
-      }
-    }
-  };
-  visit(actions);
-  return out;
 }
 
 function PanelShell({

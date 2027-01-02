@@ -20,6 +20,58 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RichTextToolbar } from "../../../main/ts/assembly/RichTextToolbar";
 
+vi.mock("../../../main/ts/api/dashboard/gadgetApi", () => ({
+  fetchGlobalVariables: vi.fn().mockRejectedValue(new Error("offline")),
+}));
+vi.mock("../../../main/ts/contentBrowser/ContentBrowser", () => ({
+  ContentBrowser: (props: {
+    onConfirm?: (selection: {
+      items: Array<{ id: string; path: string; name?: string }>;
+    }) => void;
+  }) => (
+    <div data-testid="mock-content-browser">
+      <button
+        type="button"
+        data-testid="mock-content-browser-pick"
+        onClick={() =>
+          props.onConfirm?.({
+            items: [
+              {
+                id: "4242",
+                path: "/Sites/corp/teasers/news",
+                name: "News teaser",
+              },
+            ],
+          })
+        }
+      >
+        pick
+      </button>
+    </div>
+  ),
+}));
+vi.mock("../../../main/ts/api/contentExplorer/renderLinkApi", () => ({
+  fetchInlineRenderLink: vi.fn().mockResolvedValue({
+    url: "/Sites/corp/teasers/news",
+    sys_dependentid: 4242,
+    sys_dependentvariantid: 7,
+    title: "News teaser",
+  }),
+}));
+vi.mock("../../../main/ts/api/contentExplorer/actionMenuApi", () => ({
+  findAllowedTemplateMenus: vi.fn().mockResolvedValue([
+    {
+      id: 9,
+      name: "PromoSnippet",
+      label: "Promo snippet",
+      sortRank: 1,
+      menuType: "MENUITEM",
+      parameters: [{ name: "sys_template", value: "512" }],
+    },
+  ]),
+  mapActionMenusToMenuActions: vi.fn((menus: unknown[]) => menus),
+}));
+
 function makeTarget(html: string): HTMLElement {
   const el = document.createElement("div");
   el.innerHTML = html;
@@ -460,8 +512,11 @@ describe("RichTextToolbar", () => {
     insert.focus();
     fireEvent.keyDown(insert, { key: "ArrowRight" });
     // Add/delete row/column and delete-table are disabled outside a table,
-    // so travel lands on the link button.
-    expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-link"));
+    // so travel lands on the next enabled control — the Percussion insert
+    // group (#9846) leads the link group.
+    expect(document.activeElement).toBe(
+      screen.getByTestId("assembly-rich-insert-html"),
+    );
     // Horizontal rule travels between Numbered list and Insert table.
     const numbered = screen.getByTestId("assembly-rich-numbered");
     numbered.focus();
@@ -469,5 +524,196 @@ describe("RichTextToolbar", () => {
     expect(document.activeElement).toBe(screen.getByTestId("assembly-rich-hrule"));
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
     expect(document.activeElement).toBe(insert);
+  });
+  it("inserts a sanitized raw HTML fragment from the panel and reports markup (#9846)", () => {
+    const target = makeTarget("<p>Hello world</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const trigger = screen.getByTestId("assembly-rich-insert-html");
+    fireEvent.click(trigger);
+    const dialog = screen.getByTestId("assembly-rich-html-dialog");
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    const input = screen.getByTestId("assembly-rich-html-input");
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, {
+      target: {
+        value:
+          '<p onclick="alert(1)">Hi <a href="javascript:alert(2)">x</a></p><script>alert(3)</script>',
+      },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-html-apply"));
+    expect(screen.queryByTestId("assembly-rich-html-dialog")).toBeNull();
+    expect(target.innerHTML).toContain("Hi");
+    expect(target.innerHTML).not.toMatch(/script/i);
+    expect(target.innerHTML).not.toMatch(/onclick/i);
+    expect(target.innerHTML).not.toMatch(/javascript:/i);
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+    // Focus is not returned to the trigger: in the live preview the region
+    // keeps focus so the canvas does not auto-commit on a blur before Save.
+    expect(document.activeElement).not.toBe(trigger);
+    document.getSelection()?.removeAllRanges();
+  });
+
+  it("refuses an all-unsafe HTML fragment and Escape closes the panel (#9846)", () => {
+    const target = makeTarget("<p>Hello</p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    const trigger = screen.getByTestId("assembly-rich-insert-html");
+    fireEvent.click(trigger);
+    fireEvent.change(screen.getByTestId("assembly-rich-html-input"), {
+      target: { value: "<script>alert(1)</script>" },
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-html-apply"));
+    expect(screen.getByTestId("assembly-rich-html-error")).toBeTruthy();
+    expect(screen.getByTestId("assembly-rich-html-dialog")).toBeTruthy();
+    expect(target.innerHTML).toBe("<p>Hello</p>");
+    expect(onApplied).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByTestId("assembly-rich-html-input"), {
+      key: "Escape",
+    });
+    expect(screen.queryByTestId("assembly-rich-html-dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("inserts a hosted Percussion global variable marker (#9846)", () => {
+    const hosted = { siteName: "Acme" };
+    (window as unknown as Record<string, unknown>).PercGlobalVariablesData =
+      hosted;
+    try {
+      const target = makeTarget("<p>Welcome to </p>");
+      const onApplied = vi.fn();
+      render(
+        <RichTextToolbar
+          target={target}
+          fieldName="body"
+          fieldLabel="Body"
+          onApplied={onApplied}
+        />,
+      );
+      fireEvent.click(screen.getByTestId("assembly-rich-variable"));
+      const select = screen.getByTestId(
+        "assembly-rich-variable-input",
+      ) as HTMLSelectElement;
+      expect(select.value).toBe("siteName");
+      fireEvent.click(screen.getByTestId("assembly-rich-variable-apply"));
+      const marker = target.querySelector(
+        "span.perc-global-variable-marker",
+      );
+      expect(marker).not.toBeNull();
+      expect(marker?.getAttribute("title")).toBe("siteName");
+      expect(marker?.textContent).toBe("Acme");
+      expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+      expect(screen.queryByTestId("assembly-rich-variable-dialog")).toBeNull();
+      document.getSelection()?.removeAllRanges();
+    } finally {
+      delete (window as unknown as Record<string, unknown>).PercGlobalVariablesData;
+    }
+  });
+
+  it("falls back to manual variable entry when the catalog cannot load (#9846)", async () => {
+    const target = makeTarget("<p>Hello</p>");
+    render(
+      <RichTextToolbar target={target} fieldName="body" fieldLabel="Body" />,
+    );
+    fireEvent.click(screen.getByTestId("assembly-rich-variable"));
+    const input = (await screen.findByTestId(
+      "assembly-rich-variable-input",
+    )) as HTMLInputElement;
+    await vi.waitFor(() => {
+      expect(input.tagName).toBe("INPUT");
+      expect(screen.getByTestId("assembly-rich-variable-load-failed")).toBeTruthy();
+    });
+    fireEvent.change(input, { target: { value: "customVar" } });
+    fireEvent.click(screen.getByTestId("assembly-rich-variable-apply"));
+    const marker = target.querySelector("span.perc-global-variable-marker");
+    expect(marker?.getAttribute("title")).toBe("customVar");
+    expect(marker?.textContent).toBe("");
+    document.getSelection()?.removeAllRanges();
+  });
+
+  it("inserts a managed inline template anchor and refuses an unsafe path (#9846)", async () => {
+    const target = makeTarget("<p>Read </p>");
+    const onApplied = vi.fn();
+    render(
+      <RichTextToolbar
+        target={target}
+        fieldName="body"
+        fieldLabel="Body"
+        onApplied={onApplied}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("assembly-rich-inline-template"));
+    // Apply stays disabled until a CMS item and its snippet variant resolve.
+    const apply = screen.getByTestId(
+      "assembly-rich-template-apply",
+    ) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("assembly-rich-template-browse"));
+    fireEvent.click(await screen.findByTestId("mock-content-browser-pick"));
+    const templateSelect = (await screen.findByTestId(
+      "assembly-rich-template-select",
+    )) as HTMLSelectElement;
+    expect(templateSelect.value).toBe("512");
+    await vi.waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-rich-template-apply") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    fireEvent.click(screen.getByTestId("assembly-rich-template-apply"));
+    const anchor = target.querySelector("a");
+    expect(anchor?.getAttribute("href")).toBe("/Sites/corp/teasers/news");
+    expect(anchor?.textContent).toBe("News teaser");
+    expect(anchor?.getAttribute("rxinlineslot")).toBe("105");
+    expect(anchor?.getAttribute("inlinetype")).toBe("rxvariant");
+    expect(anchor?.getAttribute("sys_dependentid")).toBe("4242");
+    expect(anchor?.getAttribute("sys_dependentvariantid")).toBe("512");
+    expect(anchor?.getAttribute("data-jcrpath")).toBe(
+      "/Sites/corp/teasers/news",
+    );
+    expect(onApplied).toHaveBeenCalledWith(target.innerHTML);
+    expect(screen.queryByTestId("assembly-rich-template-dialog")).toBeNull();
+
+    // Editing the path invalidates the picked item/variant: Apply disables
+    // and the existing anchor stays untouched.
+    const before = target.innerHTML;
+    fireEvent.click(screen.getByTestId("assembly-rich-inline-template"));
+    fireEvent.click(screen.getByTestId("assembly-rich-template-browse"));
+    fireEvent.click(await screen.findByTestId("mock-content-browser-pick"));
+    await screen.findByTestId("assembly-rich-template-select");
+    await vi.waitFor(() => {
+      expect(
+        (screen.getByTestId("assembly-rich-template-apply") as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+    });
+    fireEvent.change(screen.getByTestId("assembly-rich-template-path"), {
+      target: { value: "javascript:alert(1)" },
+    });
+    const invalidatedApply = screen.getByTestId(
+      "assembly-rich-template-apply",
+    ) as HTMLButtonElement;
+    expect(invalidatedApply.disabled).toBe(true);
+    expect(
+      screen.queryByTestId("assembly-rich-template-select"),
+    ).toBeNull();
+    fireEvent.click(invalidatedApply);
+    expect(target.innerHTML).toBe(before);
+    expect(target.querySelectorAll("a")).toHaveLength(1);
+    document.getSelection()?.removeAllRanges();
   });
 });

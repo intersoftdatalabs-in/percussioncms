@@ -29,7 +29,13 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { message } from "../i18n/message";
+import { EDITOR_MSG } from "../editor/messages";
 import { ASSEMBLY_MSG } from "./messages";
+import {
+  RichHtmlInsertPanel,
+  RichTemplateInsertPanel,
+  RichVariableInsertPanel,
+} from "./RichTextPercussionPanels";
 import {
   addRichTableColumn,
   addRichTableRow,
@@ -39,10 +45,14 @@ import {
   deleteRichTable,
   deleteRichTableColumn,
   deleteRichTableRow,
+  insertRichGlobalVariable,
   insertRichHorizontalRule,
+  insertRichHtmlFragment,
+  insertRichInlineTemplate,
   insertRichTable,
   isSafeRichUrl,
   removeRichLink,
+  restoreRichSelection,
   richInlineState,
   type RichBlockTag,
   type RichInlineState,
@@ -72,6 +82,9 @@ export interface RichTextToolbarProps {
   onBrowseManagedImage?: (selection: Range | null) => void;
 }
 
+/** Percussion insertion panels hosted by the toolbar (#9846). */
+type PanelKind = "html" | "variable" | "template";
+
 export type ToolbarButtonId =
   | "blockFormat"
   | "blockquote"
@@ -90,6 +103,9 @@ export type ToolbarButtonId =
   | "tableAddCol"
   | "tableDeleteCol"
   | "tableDelete"
+  | "insertHtml"
+  | "variable"
+  | "inlineTemplate"
   | "link"
   | "linkBrowse"
   | "imageBrowse"
@@ -121,6 +137,9 @@ const BASE_BUTTON_ORDER: ToolbarButtonId[] = [
   "tableAddCol",
   "tableDeleteCol",
   "tableDelete",
+  "insertHtml",
+  "variable",
+  "inlineTemplate",
   "link",
 ];
 
@@ -245,6 +264,21 @@ function describeFormatButton(
         testId: "assembly-rich-numbered",
         pressed: state.numbered,
       };
+    case "insertHtml":
+      return {
+        label: message(EDITOR_MSG.TIPTAP_PERC_INSERT_HTML),
+        testId: "assembly-rich-insert-html",
+      };
+    case "variable":
+      return {
+        label: message(EDITOR_MSG.TIPTAP_PERC_GLOBAL_VARIABLE),
+        testId: "assembly-rich-variable",
+      };
+    case "inlineTemplate":
+      return {
+        label: message(EDITOR_MSG.TIPTAP_PERC_INLINE_TEMPLATE),
+        testId: "assembly-rich-inline-template",
+      };
     case "unlink":
       // Enabled only when the selection/caret is inside a link (#9665);
       // disabled controls drop out of the roving travel order.
@@ -266,7 +300,7 @@ interface ToolbarButtonProps {
   index: number;
   tabStop: boolean;
   registerRef: (index: number, el: HTMLElement | null) => void;
-  onRun: (id: ToolbarButtonId) => void;
+  onRun: (id: ToolbarButtonId, trigger: HTMLElement | null) => void;
   onNavigate: (event: React.KeyboardEvent, index: number) => void;
   onFocusButton: (index: number) => void;
   state: RichInlineState;
@@ -352,7 +386,7 @@ function ToolbarButton(props: ToolbarButtonProps): React.ReactElement {
           data-testid="assembly-rich-link"
           aria-label={message(ASSEMBLY_MSG.RICH_LINK)}
           {...shared}
-          onClick={() => onRun(id)}
+          onClick={(event) => onRun(id, event.currentTarget)}
         >
           {message(ASSEMBLY_MSG.RICH_LINK)}
         </button>
@@ -373,7 +407,7 @@ function ToolbarButton(props: ToolbarButtonProps): React.ReactElement {
       {...pressedProps}
       {...disabledProps}
       {...shared}
-      onClick={() => onRun(id)}
+      onClick={(event) => onRun(id, event.currentTarget)}
     >
       {descriptor.label}
     </button>
@@ -413,6 +447,13 @@ export function RichTextToolbar({
   const [activeIndex, setActiveIndex] = useState(0);
   const buttonRefs = useRef<Array<HTMLElement | null>>([]);
   const linkInputRef = useRef<HTMLInputElement | null>(null);
+  /**
+   * Open Percussion insertion panel (#9846) and the selection snapshot taken
+   * when it opened, so the insert lands at the author's original caret.
+   */
+  const [panel, setPanel] = useState<PanelKind | null>(null);
+  const panelSnapshotRef = useRef<Range | null>(null);
+  const panelTriggerRef = useRef<HTMLElement | null>(null);
 
   // Direct typing in the contenteditable region does not re-render React, so
   // pressed states would stay stale until the next toolbar interaction.
@@ -469,6 +510,48 @@ export function RichTextToolbar({
     [onApplied],
   );
 
+  const openInsertPanel = useCallback(
+    (region: HTMLElement, kind: PanelKind, trigger: EventTarget | null): void => {
+      panelSnapshotRef.current = captureRichSelection(region);
+      panelTriggerRef.current =
+        trigger instanceof HTMLElement ? trigger : null;
+      setLinkError(null);
+      setPanel(kind);
+    },
+    [],
+  );
+
+  const closeInsertPanel = useCallback((): void => {
+    setPanel(null);
+    panelSnapshotRef.current = null;
+    panelTriggerRef.current?.focus();
+  }, []);
+
+  /** Restore the opening selection, run the insert, and report markup. */
+  const applyInsert = useCallback(
+    (region: HTMLElement, edit: () => boolean): boolean => {
+      restoreRichSelection(region, panelSnapshotRef.current);
+      return edit();
+    },
+    [],
+  );
+
+  const finishInsert = useCallback(
+    (region: HTMLElement): void => {
+      setPanel(null);
+      panelSnapshotRef.current = null;
+      setAppliedCount((count) => count + 1);
+      onApplied?.(region.innerHTML);
+      // Keep focus in the edited region (applyInsert restored the selection
+      // there): the preview's canvas inline-commit fires on region blur, so
+      // moving focus back to the trigger would auto-save the insertion
+      // before the author asks to Save. Cancel/Escape still returns focus
+      // to the trigger via closeInsertPanel.
+      panelTriggerRef.current = null;
+    },
+    [onApplied],
+  );
+
   const applyLink = useCallback(
     (region: HTMLElement): void => {
       if (!isSafeRichUrl(linkUrl)) {
@@ -497,7 +580,11 @@ export function RichTextToolbar({
   );
 
   const runCommand = useCallback(
-    (region: HTMLElement, id: ToolbarButtonId): void => {
+    (
+      region: HTMLElement,
+      id: ToolbarButtonId,
+      trigger: HTMLElement | null,
+    ): void => {
       setLinkError(null);
       switch (id) {
         case "blockFormat":
@@ -576,6 +663,15 @@ export function RichTextToolbar({
             applied(region);
           }
           break;
+        case "insertHtml":
+          openInsertPanel(region, "html", trigger);
+          break;
+        case "variable":
+          openInsertPanel(region, "variable", trigger);
+          break;
+        case "inlineTemplate":
+          openInsertPanel(region, "template", trigger);
+          break;
         case "link":
           // First activation focuses the address field; a second activation
           // (or Enter in the field) applies the typed address as the link.
@@ -604,7 +700,14 @@ export function RichTextToolbar({
           break;
       }
     },
-    [applied, applyLink, linkUrl, onBrowseManagedImage, onBrowseManagedLink],
+    [
+      applied,
+      applyLink,
+      linkUrl,
+      onBrowseManagedImage,
+      onBrowseManagedLink,
+      openInsertPanel,
+    ],
   );
 
   const registerRef = useCallback(
@@ -677,9 +780,10 @@ export function RichTextToolbar({
   const state = richInlineState(region);
 
   return (
-    <div
-      className={styles.richToolbar}
-      role="toolbar"
+    <>
+      <div
+        className={styles.richToolbar}
+        role="toolbar"
       aria-label={message(ASSEMBLY_MSG.RICH_TOOLBAR, [fieldLabel])}
       data-testid="assembly-rich-toolbar"
       data-field={fieldName}
@@ -694,7 +798,7 @@ export function RichTextToolbar({
           index={index}
           tabStop={index === activeIndex}
           registerRef={registerRef}
-          onRun={(buttonId) => runCommand(region, buttonId)}
+          onRun={(buttonId, trigger) => runCommand(region, buttonId, trigger)}
           onNavigate={(event, buttonIndex) => navigate(region, event, buttonIndex)}
           onFocusButton={focusButton}
           state={state}
@@ -717,6 +821,39 @@ export function RichTextToolbar({
           {linkError}
         </span>
       ) : null}
-    </div>
+      </div>
+      {panel === "html" ? (
+        <RichHtmlInsertPanel
+          fieldName={fieldName}
+          onCancel={closeInsertPanel}
+          onApplied={() => finishInsert(region)}
+          onApply={(fragment) =>
+            applyInsert(region, () => insertRichHtmlFragment(region, fragment))
+          }
+        />
+      ) : null}
+      {panel === "variable" ? (
+        <RichVariableInsertPanel
+          fieldName={fieldName}
+          onCancel={closeInsertPanel}
+          onApplied={() => finishInsert(region)}
+          onApply={(variableName, value) =>
+            applyInsert(region, () =>
+              insertRichGlobalVariable(region, variableName, value),
+            )
+          }
+        />
+      ) : null}
+      {panel === "template" ? (
+        <RichTemplateInsertPanel
+          fieldName={fieldName}
+          onCancel={closeInsertPanel}
+          onApplied={() => finishInsert(region)}
+          onApply={(ref) =>
+            applyInsert(region, () => insertRichInlineTemplate(region, ref))
+          }
+        />
+      ) : null}
+    </>
   );
 }

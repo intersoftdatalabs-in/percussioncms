@@ -27,6 +27,7 @@ import type {
   OverlayField,
   OverlayFieldEdit,
 } from "../../../main/ts/assembly/overlayFields";
+import { EDITOR_MSG } from "../../../main/ts/editor/messages";
 import { message } from "../../../main/ts/i18n/message";
 
 function field(
@@ -190,5 +191,98 @@ describe("AssemblyHost field save helpers", () => {
 
     expect(count.value).toBe("7");
     expect(title.value).toBe("Draft title");
+  });
+  it("refuses unsafe HTML markup on save and names the field (#9846)", () => {
+    const fields = [
+      field({ name: "description", kind: "html", value: "<p>Safe</p>" }),
+      field({ name: "title", kind: "text", value: "Old" }),
+    ];
+    const edits: OverlayFieldEdit[] = [
+      {
+        contentId: "42",
+        name: "description",
+        value: '<p onclick="alert(1)">Click</p>',
+      },
+    ];
+    const validation = validateFieldEdits(
+      fields,
+      edits,
+      new Map<string, string>([["42\ndescription", "<p>Safe</p>"]]),
+    );
+
+    expect(validation.hasErrors).toBe(true);
+    expect(validation.unsafeHtml).toEqual(["description"]);
+    const errors = buildFieldSaveErrors(fields, validation);
+    expect(errors.description).toBe(message(EDITOR_MSG.HTML_UNSAFE));
+    expect(pickFieldSaveNotice(fields, validation)).toBe(
+      message(EDITOR_MSG.HTML_UNSAFE),
+    );
+
+    // Safe markup (including a safe link, a URL query parameter that looks
+    // like an event-handler assignment, and ordinary text naming a scheme)
+    // keeps passing the gate.
+    for (const value of [
+      '<p>See <a href="https://example.com">site</a></p>',
+      '<p><a href="/search?only=published">Search</a></p>',
+      "<p>javascript: is a URL scheme</p>",
+      '<p><a href="mailto:editors@example.com">Mail</a></p>',
+      '<p><svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg></p>',
+    ]) {
+      const safe = validateFieldEdits(
+        fields,
+        [{ contentId: "42", name: "description", value }],
+        new Map<string, string>(),
+      );
+      expect(safe.unsafeHtml, value).toEqual([]);
+      expect(safe.hasErrors, value).toBe(false);
+    }
+  });
+
+  it("ignores untouched stored HTML when another field is saved (#9846)", () => {
+    const fields = [
+      field({
+        name: "description",
+        kind: "html",
+        value: '<iframe src="https://stored.example/legacy"></iframe>',
+      }),
+      field({ name: "title", kind: "text", value: "Old" }),
+    ];
+    const baseline = new Map<string, string>([
+      ["42\ndescription", fields[0].value],
+      ["42\ntitle", "Old"],
+    ]);
+    const validation = validateFieldEdits(
+      fields,
+      [
+        { contentId: "42", name: "description", value: fields[0].value },
+        { contentId: "42", name: "title", value: "New title" },
+      ],
+      baseline,
+    );
+    expect(validation.unsafeHtml).toEqual([]);
+    expect(validation.hasErrors).toBe(false);
+  });
+
+  it("refuses script tags and javascript: URLs in HTML fields too (#9846)", () => {
+    const fields = [field({ name: "description", kind: "html", value: "" })];
+    for (const value of [
+      "<script>alert(1)</script>",
+      '<a href="javascript:alert(1)">x</a>',
+      '<img src="/a.png" onerror="alert(1)">',
+      '<iframe srcdoc="<p>x</p>"></iframe>',
+      '<a href="data:text/html,x">x</a>',
+      '<svg><a href="/x"><animate attributeName="href" values="javascript:alert(1)" dur="1ms"/></a></svg>',
+      '<svg><set attributeName="href" to="javascript:alert(1)"/></svg>',
+      '<body onload="alert(1)"><p>Hello</p></body>',
+      '<html onmouseover="alert(1)"><p>Hello</p></html>',
+    ]) {
+      const validation = validateFieldEdits(
+        fields,
+        [{ contentId: "42", name: "description", value }],
+        new Map<string, string>(),
+      );
+      expect(validation.unsafeHtml).toEqual(["description"]);
+      expect(validation.hasErrors).toBe(true);
+    }
   });
 });

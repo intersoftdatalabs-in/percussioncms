@@ -1110,4 +1110,240 @@ test.describe("assembly host rich-text toolbar", () => {
       assertQuiet(blocked, consoleErrors);
     },
   );
+  test(
+    "raw HTML insert is sanitized on insert and persists through Save (#9846)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const html = { current: OLD_HTML };
+      const puts = await installAssemblyRoutes(page, { html });
+      const { body } = await openToolbar(page);
+
+      await page.locator('[data-testid="assembly-rich-insert-html"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-html-dialog"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      await page
+        .locator('[data-testid="assembly-rich-html-input"]')
+        .fill(
+          '<p onclick="alert(1)">Safe <strong>markup</strong></p><script>window.__percXss = 1</script>',
+        );
+      await page.locator('[data-testid="assembly-rich-html-apply"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-html-dialog"]'),
+      ).toHaveCount(0, { timeout: 10_000 });
+      await expect
+        .poll(async () => body.evaluate((el) => el.innerHTML))
+        .toContain("<strong>markup</strong>");
+      const inserted = await body.evaluate((el) => el.innerHTML);
+      expect(inserted).not.toMatch(/script/i);
+      expect(inserted).not.toMatch(/onclick/i);
+      expect(puts, "inserting without Save must not write").toEqual([]);
+
+      // C5 Live Proof (#9846): capture the passing surface with the inserted
+      // sanitized raw HTML in the region. Committed copy:
+      // docs/ai-generated/proofs/issue-9846-richtext-percussion.png
+      await page.screenshot({
+        path: "test-results/live-proof-9846-richtext-percussion.png",
+        fullPage: true,
+      });
+
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(/saved/i, {
+        timeout: 10_000,
+      });
+      expect(puts.some((bodyText) => bodyText.includes("<strong>markup</strong>"))).toBeTruthy();
+      expect(puts.some((bodyText) => /<script/i.test(bodyText))).toBe(false);
+      expect(puts.some((bodyText) => /onclick/i.test(bodyText))).toBe(false);
+
+      // Reload keeps the safe markup and never resurrects the script.
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloaded = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const reloadedBody = reloaded.locator(
+        '[data-testid="assembly-inline-field-description"]',
+      );
+      await expect
+        .poll(async () => reloadedBody.evaluate((el) => el.innerHTML))
+        .toContain("<strong>markup</strong>");
+      expect(await reloadedBody.evaluate((el) => el.innerHTML)).not.toMatch(/script/i);
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "Percussion global variable insert persists through Save (#9846)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const html = { current: OLD_HTML };
+      const puts = await installAssemblyRoutes(page, { html });
+      await page.route(
+        "**/metadatamanagement/metadata/percglobalvariables",
+        (route) =>
+          route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              metaData: {
+                key: "percglobalvariables",
+                data: JSON.stringify({
+                  company_name: "Acme REST",
+                }),
+              },
+            }),
+          }),
+      );
+      const { body } = await openToolbar(page);
+
+      await page.locator('[data-testid="assembly-rich-variable"]').click();
+      const variableInput = page.locator(
+        '[data-testid="assembly-rich-variable-input"]',
+      );
+      await expect(variableInput).toBeVisible({ timeout: 10_000 });
+      await expect(variableInput).toHaveJSProperty("tagName", "SELECT");
+      await page.locator('[data-testid="assembly-rich-variable-apply"]').click();
+      await expect
+        .poll(async () =>
+          body.evaluate((el) => {
+            const marker = el.querySelector("span.perc-global-variable-marker");
+            return marker
+              ? `${marker.getAttribute("title")}|${marker.textContent}`
+              : "";
+          }),
+        )
+        .toBe("company_name|Acme REST");
+      expect(puts, "inserting without Save must not write").toEqual([]);
+
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(/saved/i, {
+        timeout: 10_000,
+      });
+      expect(
+        puts.some((bodyText) => bodyText.includes("perc-global-variable-marker")),
+      ).toBeTruthy();
+      expect(puts.some((bodyText) => bodyText.includes("Acme REST"))).toBeTruthy();
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloaded = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const reloadedBody = reloaded.locator(
+        '[data-testid="assembly-inline-field-description"]',
+      );
+      await expect
+        .poll(async () =>
+          reloadedBody.evaluate((el) => {
+            const marker = el.querySelector("span.perc-global-variable-marker");
+            return marker ? marker.getAttribute("title") : "";
+          }),
+        )
+        .toBe("company_name");
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
+
+  test(
+    "managed inline template insert persists the variant relationship (#9846)",
+    { tag: ["@assembly-richtext-toolbar", "@explorer"] },
+    async ({ page }) => {
+      const { blocked, consoleErrors } = watchNoise(page);
+      const html = { current: OLD_HTML };
+      const puts = await installAssemblyRoutes(page, { html });
+      const renderLink = {
+        current: {
+          url: "/Sites/Corporate_Investments/Pages",
+          title: "Corporate pages",
+          sys_dependentid: 4242,
+          sys_dependentvariantid: 7,
+        },
+      };
+      await installRenderLinkRoute(page, renderLink);
+      const { body } = await openToolbar(page);
+
+      await page.locator('[data-testid="assembly-rich-inline-template"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-template-dialog"]'),
+      ).toBeVisible({ timeout: 10_000 });
+      // Apply stays disabled until the picked item and its snippet variant
+      // resolve (the server requires both relationship ids on a variant
+      // anchor — PSInlineLinkField.processInlineLink throws otherwise).
+      await expect(
+        page.locator('[data-testid="assembly-rich-template-apply"]'),
+      ).toBeDisabled();
+      await page.locator('[data-testid="assembly-rich-template-browse"]').click();
+      const dialog = await pickFirstPageItem(page);
+      await dialog.locator('[data-testid="content-browser-confirm"]').click();
+      const templateSelect = page.locator(
+        '[data-testid="assembly-rich-template-select"]',
+      );
+      await expect(templateSelect).toBeVisible({ timeout: 20_000 });
+      await expect(templateSelect).toHaveValue("7");
+      await expect(
+        page.locator('[data-testid="assembly-rich-template-apply"]'),
+      ).toBeEnabled();
+      await page.locator('[data-testid="assembly-rich-template-apply"]').click();
+      await expect(
+        page.locator('[data-testid="assembly-rich-template-dialog"]'),
+      ).toHaveCount(0, { timeout: 10_000 });
+      await expect
+        .poll(async () =>
+          body.evaluate((el) => {
+            const anchor = el.querySelector("a");
+            return anchor
+              ? `${anchor.getAttribute("rxinlineslot")}|${anchor.getAttribute("inlinetype")}|${anchor.getAttribute("sys_dependentid")}|${anchor.getAttribute("sys_dependentvariantid")}|${(anchor.getAttribute("href") || "").startsWith("/Sites") ? "site" : "other"}`
+              : "";
+          }),
+        )
+        .toBe("105|rxvariant|4242|7|site");
+      expect(puts, "inserting without Save must not write").toEqual([]);
+
+      await page.locator('[data-testid="assembly-field-save"]').click();
+      await expect(page.locator('[data-testid="assembly-field-notice"]')).toContainText(/saved/i, {
+        timeout: 10_000,
+      });
+      // PUT bodies JSON-escape the HTML; read the persisted description value.
+      const savedDescription = puts
+        .map((bodyText) => {
+          try {
+            const parsed = JSON.parse(bodyText);
+            const rows = parsed.fields || parsed.Fields || [];
+            const row = rows.find(
+              (entry) => (entry.name || entry.Name) === "description",
+            );
+            return String(row?.value ?? row?.Value ?? "");
+          } catch {
+            return "";
+          }
+        })
+        .join("");
+      expect(savedDescription).toContain('inlinetype="rxvariant"');
+      expect(savedDescription).toContain('rxinlineslot="105"');
+      expect(savedDescription).toContain('sys_dependentid="4242"');
+      expect(savedDescription).toContain('sys_dependentvariantid="7"');
+
+      await page.goto(assemblySpaUrl(BASE_URL, "contentId=42&templateId=7"));
+      await expect(page.locator('[data-testid="assembly-host"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      const reloaded = page.frameLocator('[data-testid="assembly-preview-frame"]');
+      const reloadedBody = reloaded.locator(
+        '[data-testid="assembly-inline-field-description"]',
+      );
+      await expect
+        .poll(async () =>
+          reloadedBody.evaluate((el) => {
+            const anchor = el.querySelector("a");
+            return anchor
+              ? `${anchor.getAttribute("inlinetype")}|${anchor.getAttribute("sys_dependentvariantid")}`
+              : "";
+          }),
+        )
+        .toBe("rxvariant|7");
+      assertQuiet(blocked, consoleErrors);
+    },
+  );
 });
