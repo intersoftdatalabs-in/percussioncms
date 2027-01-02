@@ -729,9 +729,7 @@ public class PSRecycleService implements IPSRecycleService {
     }
     // mkd-code-review[paths.hardcoded_sep]: adjudicated intentional (issue #9919,
     // same as #6359/#6367) — slash joins the item name to the CMS repository path, not an OS path.
-    StringBuilder destination =
-        new StringBuilder(
-            PSPathUtils.getFolderPath(target) + "/" + sysTitleOrFallback(renameTarget.item()));
+    StringBuilder destination = new StringBuilder(PSPathUtils.getFolderPath(target) + "/" + sysTitleOrFallback(renameTarget.item()));
     ensureUniqueDestination(destination, true, renameTarget.item().getContentId());
     persistRenameIfChanged(guid, renameTarget.item(), destination, RECYCLED_TYPE, folder);
   }
