@@ -28,6 +28,7 @@
 const path = require("path");
 const { test, expect } = require("@playwright/test");
 const { loginAsAdmin, loginAsEditor, BASE_URL } = require("./helpers/auth");
+const { proofScreenshot } = require("./helpers/proof-shot");
 
 function adminToolsUrl() {
   return `${BASE_URL}/Rhythmyx/cm/app/spa.jsp?entry=admin&tab=tools&_=${Date.now()}`;
@@ -1611,6 +1612,7 @@ test.describe("Admin Auth & MFA Readiness @auth-readiness @admin", () => {
     await expect(
       page.getByTestId("auth-factor-sso-session-row-0"),
     ).toContainText("corp-saml");
+    await proofScreenshot(page, "issue-9951-admin-single-session-revoke.png");
     await expect(page.getByTestId("admin-section-error")).toHaveCount(0);
     expect(consoleErrors).toEqual([]);
   });

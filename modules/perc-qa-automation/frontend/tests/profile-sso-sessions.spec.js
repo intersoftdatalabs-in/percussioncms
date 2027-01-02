@@ -309,6 +309,7 @@ test.describe("Profile active SSO sessions #9909 @profile @security @sso @sessio
     await expect(
       page.getByTestId("perc-profile-sso-sessions-list"),
     ).toContainText("corp-saml (SAML)");
+    await proofScreenshot(page, "issue-9951-profile-single-session-revoke.png");
     expect(relevantConsoleErrors(consoleErrors)).toEqual([]);
   });
 });
