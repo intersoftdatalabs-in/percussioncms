@@ -4217,6 +4217,11 @@ export const DEV_MSG_KEYS = {
   SITE_RENAME_ERROR: "perc.ui.developer@Could not rename site.",
   SITE_FLAG_PAGE: "perc.ui.developer@Page-based",
   SITE_FLAG_CANONICAL: "perc.ui.developer@Canonical",
+  SITE_COL_CANONICAL_DIST: "perc.ui.developer@Canonical distribution",
+  SITE_FLAG_CANONICAL_REPLACE:
+    "perc.ui.developer@Replace rendered location with canonical URL",
+  SITE_CANONICAL_DIST_INVALID:
+    "perc.ui.developer@Choose pages or sections. Any other value is not saved",
   SITE_YES: "perc.ui.developer@Yes",
   SITE_NO: "perc.ui.developer@No",
   SITE_BACK: "perc.ui.developer@Back to list",

@@ -16,7 +16,7 @@
  */
 
 /**
- * Developer site canonical flag edit parity (#9851 / parent #1690).
+ * Developer site canonical flag + distribution/replace edit parity (#9851, #9921 / parent #1690).
  *
  * Runs against a disposable test-owned site (created via the wizard and
  * deleted in cleanup) so a failed assertion can never leave a shared site's
@@ -105,6 +105,47 @@ async function deleteDisposableSite(page, siteName) {
   await page.locator('[data-testid="developer-site-delete"]').click();
   await page.locator('[data-testid="developer-catalog-confirm-submit"]').click();
   await expect(page.locator('[data-testid="developer-site-detail"]')).toHaveCount(0, {
+    timeout: 20_000,
+  });
+}
+
+function disposableSiteName9921() {
+  const stamp = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+  return `Perc9921Site${stamp}`.slice(0, 50);
+}
+
+/** Create a throwaway site via the New-site wizard; lands on its detail panel. */
+async function createDisposableSite9921(page) {
+  const name = disposableSiteName9921();
+  await page.locator('[data-testid="developer-site-new"]').click();
+  await expect(page.locator('[data-testid="developer-site-create"]')).toBeVisible();
+  await page.locator('[data-testid="developer-site-create-name"]').fill(name);
+  await page.locator('[data-testid="developer-site-create-wizard-next"]').click();
+  await page
+    .locator('[data-testid="developer-site-create-description"]')
+    .fill("Disposable #9921 canonical fields parity site");
+  await page.locator('[data-testid="developer-site-create-save"]').click();
+  await expect(page.locator('[data-testid="developer-site-detail"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  return name;
+}
+
+async function restoreCanonicalFields(page, originalDist, originalReplace) {
+  await page.locator('[data-testid="developer-site-lock-edit"]').click();
+  const dist = page.locator('[data-testid="developer-site-canonical-dist"]');
+  await expect(dist).toBeEnabled();
+  // A blank stored distribution cannot be rewritten (server rejects blank on
+  // update); the disposable site is deleted right after restore anyway.
+  if (originalDist) {
+    await dist.selectOption(originalDist);
+  }
+  const box = page.locator('[data-testid="developer-site-canonical-replace"]');
+  if ((await box.isChecked()) !== originalReplace) {
+    await box.click();
+  }
+  await page.locator('[data-testid="developer-site-lock-save"]').click();
+  await expect(page.locator('[data-testid="developer-site-save-notice"]')).toBeVisible({
     timeout: 20_000,
   });
 }
@@ -211,6 +252,119 @@ test.describe("Developer site canonical parity (#9851)", () => {
 
       await page.locator('[data-testid="developer-site-lock-cancel"]').click();
       await expect(box).toBeChecked({ checked: originalChecked });
+    } finally {
+      await deleteDisposableSite(page, siteName);
+    }
+    guards.assertClean();
+  });
+
+  test("Admin can edit canonical distribution and replace and the values persist after reload (#9921)", async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    const guards = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+    await page.goto(developerSitesUrl(), { waitUntil: "networkidle" });
+    await expect(page.locator('[data-testid="tab-developer-sites"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    const siteName = await createDisposableSite9921(page);
+    const dist = page.locator('[data-testid="developer-site-canonical-dist"]');
+    const replace = page.locator('[data-testid="developer-site-canonical-replace"]');
+
+    const originalDist = (await dist.inputValue()).trim().toLowerCase();
+    const originalReplace = await replace.isChecked();
+    const flippedDist = originalDist === "pages" ? "sections" : "pages";
+    const flippedReplace = !originalReplace;
+    expect(["pages", "sections", ""]).toContain(originalDist);
+    await expect(dist).toBeDisabled();
+    await expect(replace).toBeDisabled();
+
+    let mutated = true;
+    try {
+      try {
+        await page.locator('[data-testid="developer-site-lock-edit"]').click();
+        await expect(dist).toBeEnabled();
+        await expect(replace).toBeEnabled();
+        await dist.selectOption(flippedDist);
+        if (flippedReplace) {
+          await replace.check();
+        } else {
+          await replace.uncheck();
+        }
+        await expect(dist).toHaveValue(flippedDist);
+        await page.locator('[data-testid="developer-site-lock-save"]').click();
+        await expect(page.locator('[data-testid="developer-site-save-notice"]')).toBeVisible({
+          timeout: 20_000,
+        });
+        await expect(dist).toHaveValue(flippedDist);
+        if (flippedReplace) {
+          await expect(replace).toBeChecked();
+        } else {
+          await expect(replace).not.toBeChecked();
+        }
+        await page.screenshot({
+          path: path.join(
+            __dirname,
+            "..",
+            "test-results",
+            "live-proof-9921-site-canonical-fields.png",
+          ),
+        });
+
+        // Reopen from the catalog to prove GET persistence of both fields.
+        await openSiteByName(page, siteName);
+        await expect(dist).toHaveValue(flippedDist);
+        if (flippedReplace) {
+          await expect(replace).toBeChecked();
+        } else {
+          await expect(replace).not.toBeChecked();
+        }
+      } finally {
+        if (mutated) {
+          await openSiteByName(page, siteName);
+          await restoreCanonicalFields(page, originalDist, originalReplace);
+          mutated = false;
+        }
+      }
+    } finally {
+      await deleteDisposableSite(page, siteName);
+    }
+    guards.assertClean();
+  });
+
+  test("Cancel restores canonical distribution and replace without writing (#9921)", async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    const guards = attachConsoleGuards(page);
+    await loginAsAdmin(page);
+    await page.goto(developerSitesUrl(), { waitUntil: "networkidle" });
+    await expect(page.locator('[data-testid="tab-developer-sites"]')).toBeVisible({
+      timeout: 20_000,
+    });
+    const siteName = await createDisposableSite9921(page);
+    try {
+      const dist = page.locator('[data-testid="developer-site-canonical-dist"]');
+      const replace = page.locator('[data-testid="developer-site-canonical-replace"]');
+      const originalDist = (await dist.inputValue()).trim().toLowerCase();
+      const originalReplace = await replace.isChecked();
+      const flippedDist = originalDist === "pages" ? "sections" : "pages";
+      await page.locator('[data-testid="developer-site-lock-edit"]').click();
+      await dist.selectOption(flippedDist);
+      if (originalReplace) {
+        await replace.uncheck();
+      } else {
+        await replace.check();
+      }
+
+      await page.locator('[data-testid="developer-site-lock-cancel"]').click();
+      await expect(dist).toHaveValue(originalDist);
+      if (originalReplace) {
+        await expect(replace).toBeChecked();
+      } else {
+        await expect(replace).not.toBeChecked();
+      }
     } finally {
       await deleteDisposableSite(page, siteName);
     }

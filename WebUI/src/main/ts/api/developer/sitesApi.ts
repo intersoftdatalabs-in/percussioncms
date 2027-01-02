@@ -742,7 +742,7 @@ export async function renameSite(nameOrId: string, newName: string): Promise<Sit
   return unwrapSitePayload(payload);
 }
 
-/** PUT /services/sites/{nameOrId} — Admin. Updates description, base URL, site protocol/default document/extension, HTML injection and jQuery override fields, head/body content, optional workflowName, and optional associatedTemplates (present list replaces, empty clears). Omitted fields preserve stored values (#9407). */
+/** PUT /services/sites/{nameOrId} — Admin. Updates description, base URL, site protocol/default document/extension, HTML injection and jQuery override fields, head/body content, canonical flag/distribution/replace, optional workflowName, and optional associatedTemplates (present list replaces, empty clears). Omitted fields preserve stored values (#9407, #9851, #9921). */
 export async function updateSite(
   nameOrId: string,
   body: SiteWriteBody,

@@ -150,7 +150,7 @@ named Sites. A successful HTTP 200 with Site entries — including `SiteList`, n
 `Site`/`sites`/`item` wraps, or `SiteSummary` — must populate the table (never a silent
 blank). Load failures show **Could not load sites** rather than the empty state.
 
-### Edit site HTML injection, jQuery, protocol, default document, and canonical flag
+### Edit site HTML injection, jQuery, protocol, default document, and canonical settings
 
 On **Developer → Sites**, open a site and click **Edit** on the **General** tab to change
 the site-level publishing settings that were previously read-only or missing:
@@ -164,6 +164,16 @@ the site-level publishing settings that were previously read-only or missing:
   enables or disables rendering of the site's canonical URL tags. The site catalog
   **Flags** column shows **Canonical** only while this flag is enabled, so the catalog
   badge and the checkbox stay in sync after save and reload.
+- **Canonical distribution** (`canonicalDist`) — select that chooses whether canonical
+  URLs point to `pages` or `sections`. Only those two values are accepted; a blank or
+  unsupported value is rejected with **400** and does not change the stored value.
+- **Replace rendered location with canonical URL** (`canonicalReplace`) — checkbox that
+  chooses whether canonical URLs replace the rendered location. This is the same
+  setting the Publishing shell exposes; editing it in either place updates the one
+  stored site value.
+- **Page-based** stays read-only on this screen: it defines the site type/structure,
+  and the Publishing shell owns its toggle, so Developer → Sites shows the current
+  value without offering a second place to flip the site type.
 - **Override system jQuery** and **Override system jQuery UI** — checkboxes that store
   the site-level overrides instead of the system libraries.
 - **Additional head content** (`siteAdditionalHeadContent`), **After body open content**
@@ -175,7 +185,8 @@ the site-level publishing settings that were previously read-only or missing:
 Invalid protocol, default-document, or extension values are flagged on the field and
 **Save** does not call the server until they are corrected; the REST API
 (`PUT /services/sites/{nameOrId}`) rejects the same values with **400**. The REST write
-is partial: a field that is omitted (including the canonical flag, jQuery override
+is partial: a field that is omitted (including the canonical flag, canonical
+distribution, canonical URL replace, jQuery override
 flags, protocol, default document, and default file extension) preserves the stored
 value, so saving a description-only change never resets the other settings. **Cancel**
 restores every field to the last saved values.

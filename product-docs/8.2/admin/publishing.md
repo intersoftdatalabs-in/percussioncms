@@ -231,7 +231,10 @@ column as **Canonical** (plus **Page-based** when the site is page-based) and su
 reload. **Cancel** restores the previously loaded value without writing. Omitting
 `canonical` on update preserves the stored flag, so unrelated partial site saves never
 reset it; a create request that omits the flag uses the wire default `true`. Canonical
-distribution and canonical URL replace remain separate settings.
+distribution (`canonicalDist`, `pages` or `sections`) and canonical URL replace
+(`canonicalReplace`) are separate settings and are also editable from
+**Developer → Sites** alongside this flag; **Page-based** stays read-only there
+because the Publishing toggle above owns the site type.
 
 ### Set the open site page-based flag (Publishing shell)
 

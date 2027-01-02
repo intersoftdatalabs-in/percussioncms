@@ -852,6 +852,209 @@ describe("SiteDetailPanel", () => {
     ).toBe(true);
   });
 
+  it("renders canonical distribution and replace gated behind Edit (#9921)", () => {
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonicalDist: "sections", canonicalReplace: true }}
+        onBack={() => undefined}
+      />,
+    );
+    const dist = screen.getByTestId("developer-site-canonical-dist") as HTMLSelectElement;
+    const replace = screen.getByTestId(
+      "developer-site-canonical-replace",
+    ) as HTMLInputElement;
+    expect(dist.value).toBe("sections");
+    expect(dist).toBeDisabled();
+    expect(dist.getAttribute("aria-label")).toBe(DEV_MSG.SITE_COL_CANONICAL_DIST);
+    expect(replace.checked).toBe(true);
+    expect(replace).toBeDisabled();
+    expect(replace.getAttribute("aria-label")).toBe(DEV_MSG.SITE_FLAG_CANONICAL_REPLACE);
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    expect(dist).not.toBeDisabled();
+    expect(replace).not.toBeDisabled();
+  });
+
+  it("normalizes a stored canonical distribution case/space-insensitively (#9921)", async () => {
+    updateSite.mockResolvedValue({
+      ...sampleSite,
+      description: "changed",
+      canonicalDist: "sections",
+      associatedTemplates: [],
+    });
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonicalDist: " Sections " }}
+        onBack={() => undefined}
+      />,
+    );
+    expect(
+      (screen.getByTestId("developer-site-canonical-dist") as HTMLSelectElement).value,
+    ).toBe("sections");
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-description-input"), {
+      target: { value: "changed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledWith(
+        "Corporate",
+        expect.objectContaining({ description: "changed" }),
+      );
+    });
+    const payload = updateSite.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty("canonicalDist");
+    expect(payload).not.toHaveProperty("canonicalReplace");
+  });
+
+  it("saves changed canonicalDist and canonicalReplace and adopts the readback (#9921)", async () => {
+    updateSite.mockResolvedValue({
+      ...sampleSite,
+      canonicalDist: "sections",
+      canonicalReplace: false,
+      associatedTemplates: [],
+    });
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonicalDist: "pages", canonicalReplace: true }}
+        onBack={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-canonical-dist"), {
+      target: { value: "sections" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-canonical-replace"));
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledWith(
+        "Corporate",
+        expect.objectContaining({ canonicalDist: "sections", canonicalReplace: false }),
+      );
+    });
+    const payload = updateSite.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty("canonical");
+    expect(payload).not.toHaveProperty("siteProtocol");
+    expect(
+      (screen.getByTestId("developer-site-canonical-dist") as HTMLSelectElement).value,
+    ).toBe("sections");
+    expect(
+      (screen.getByTestId("developer-site-canonical-replace") as HTMLInputElement).checked,
+    ).toBe(false);
+    // Readback became the baseline: re-entering Edit starts clean (Save disabled).
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    expect(screen.getByTestId("developer-site-lock-save")).toBeDisabled();
+  });
+
+  it("omits untouched canonicalDist and canonicalReplace when saving other fields (#9921)", async () => {
+    updateSite.mockResolvedValue({
+      ...sampleSite,
+      description: "changed",
+      canonicalDist: "sections",
+      canonicalReplace: false,
+      associatedTemplates: [],
+    });
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonicalDist: "sections", canonicalReplace: false }}
+        onBack={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-description-input"), {
+      target: { value: "changed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledWith(
+        "Corporate",
+        expect.objectContaining({ description: "changed" }),
+      );
+    });
+    const payload = updateSite.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty("canonicalDist");
+    expect(payload).not.toHaveProperty("canonicalReplace");
+  });
+
+  it("shows an unknown stored canonicalDist and preserves it on an unrelated save (#9921)", async () => {
+    updateSite.mockResolvedValue({
+      ...sampleSite,
+      description: "changed",
+      canonicalDist: "files",
+      associatedTemplates: [],
+    });
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonicalDist: "files" }}
+        onBack={() => undefined}
+      />,
+    );
+    expect(
+      (screen.getByTestId("developer-site-canonical-dist") as HTMLSelectElement).value,
+    ).toBe("files");
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-description-input"), {
+      target: { value: "changed" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(updateSite).toHaveBeenCalledWith(
+        "Corporate",
+        expect.objectContaining({ description: "changed" }),
+      );
+    });
+    const payload = updateSite.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty("canonicalDist");
+  });
+
+  it("restores canonicalDist and canonicalReplace on Cancel (#9921)", () => {
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonicalDist: "pages", canonicalReplace: true }}
+        onBack={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-canonical-dist"), {
+      target: { value: "sections" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-canonical-replace"));
+    fireEvent.click(screen.getByTestId("developer-site-lock-cancel"));
+    expect(
+      (screen.getByTestId("developer-site-canonical-dist") as HTMLSelectElement).value,
+    ).toBe("pages");
+    expect(
+      (screen.getByTestId("developer-site-canonical-replace") as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(screen.getByTestId("developer-site-canonical-dist")).toBeDisabled();
+  });
+
+  it("maps a backend canonicalDist 400 to the canonical distribution message (#9921)", async () => {
+    updateSite.mockRejectedValue({
+      status: 400,
+      statusText: "Bad Request",
+      body: "canonicalDist must be pages or sections",
+    });
+    render(
+      <SiteDetailPanel
+        site={{ ...sampleSite, canonicalDist: "pages" }}
+        onBack={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("developer-site-lock-edit"));
+    fireEvent.change(screen.getByTestId("developer-site-canonical-dist"), {
+      target: { value: "sections" },
+    });
+    fireEvent.click(screen.getByTestId("developer-site-lock-save"));
+    await waitFor(() => {
+      expect(screen.getByTestId("developer-site-save-error").textContent).toContain(
+        DEV_MSG.SITE_CANONICAL_DIST_INVALID,
+      );
+    });
+    expect(screen.getByTestId("developer-site-save-error").textContent).not.toContain(
+      DEV_MSG.SITE_UNKNOWN_WORKFLOW,
+    );
+  });
+
   it("pins client-only localEditMode: /services/sites has no lock endpoint (#9072)", () => {
     render(<SiteDetailPanel site={sampleSite} onBack={() => undefined} />);
     expect(screen.getByTestId("developer-site-lock-icon").getAttribute("aria-label")).toBe(
