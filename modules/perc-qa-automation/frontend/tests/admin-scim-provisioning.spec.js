@@ -643,8 +643,11 @@ test.describe("Admin SCIM Provisioning (#9124, #9366)", () => {
     const rotatedAuth = { Authorization: `Bearer ${rotatedToken}` };
     expect((await request.get(usersUrl, { headers: rotatedAuth })).status()).toBe(200);
     await rotatedRow.scrollIntoViewIfNeeded();
+    // Mask the shown-once plaintext so the committed proof screenshot never carries a token
+    // value (the ephemeral QA token is revoked by afterEach cleanup; masking is still required).
     await page.screenshot({
       path: "test-results/live-proof-9910-scim-rotate-edit.png",
+      mask: [freshValue],
     });
     expect(consoleErrors).toEqual([]);
   });
