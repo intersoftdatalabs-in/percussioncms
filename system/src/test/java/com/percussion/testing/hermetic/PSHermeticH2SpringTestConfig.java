@@ -40,6 +40,8 @@ import com.percussion.services.locking.impl.PSObjectLockService;
 import com.percussion.services.memory.IPSCacheAccess;
 import com.percussion.services.schedule.IPSSchedulingService;
 import com.percussion.services.schedule.impl.PSSchedulingService;
+import com.percussion.services.security.IPSAclService;
+import com.percussion.services.security.impl.PSAclService;
 import com.percussion.services.system.IPSSystemService;
 import com.percussion.services.system.impl.PSSystemService;
 import com.percussion.services.ui.IPSUiService;
@@ -430,6 +432,18 @@ public class PSHermeticH2SpringTestConfig {
     PSManagedLinkDao dao = new PSManagedLinkDao();
     dao.setGuidManager(guidManager);
     return dao;
+  }
+
+  /**
+   * Real {@link PSAclService} bean wired to the hermetic entity manager and Spring transactions
+   * (the production bean id {@code sys_aclService}). Restores the archived ACL CRUD, community
+   * visibility and bulk-load coverage (#9636).
+   *
+   * @return transactional ACL service bean
+   */
+  @Bean(name = "sys_aclService")
+  public IPSAclService aclService() {
+    return new PSAclService();
   }
 
   private static void seed(DataSource dataSource) {

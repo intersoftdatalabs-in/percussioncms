@@ -59,6 +59,9 @@
     <class>com.percussion.services.workflow.data.PSContentApproval</class>
     <class>com.percussion.cms.objectstore.PSComponentSummary</class>
     <class>com.percussion.services.relationship.data.PSRelationshipData</class>
+    <class>com.percussion.services.security.data.PSAclImpl</class>
+    <class>com.percussion.services.security.data.PSAclEntryImpl</class>
+    <class>com.percussion.services.security.data.PSAccessLevelImpl</class>
     <exclude-unlisted-classes>true</exclude-unlisted-classes>
   </persistence-unit>
 </persistence>
